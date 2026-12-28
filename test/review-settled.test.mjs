@@ -15,7 +15,7 @@ import { lateResiduals, recordPass, reviewStep } from '../plugins/aidrian/lib/re
 import { reviewProblem, stepProblems } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { capProblem } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { bodyAccepts, contextFindings, heldWaiver as heldWaiverOf, MAX_RESIDUAL_CHARS, MAX_RESIDUALS, MAX_SETTLED, namedBy, offeredCarried, recordSettled, residualTexts, RULED_HEADING, ruledLines, settledBrief, settledEntries, splitRuled, withEndedWaivers } from '../plugins/aidrian/lib/review/settled.mjs';
-import { emptyState, prunePasses, readLocalState, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, prunePasses, readLocalState, recordFile, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { blocks, execReading, freshId, recordFindings, repeatStands, stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { releaseHolds } from '../plugins/aidrian/lib/review/holds.mjs';
 import { fillWithheld, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
@@ -1172,7 +1172,12 @@ test('a step that read the record before a release keeps it in every pass, with 
   const [hold] = rerun.passes['slice:a'].carried;
   const newer = { ...rerun.passes['slice:a'], at: '2026-01-02T03:09:00.000Z', recording: 'rerun', carried: [{ ...hold, attested: OLD }], open: 1 };
   rerun.passes['slice:a'] = newer;
-  writeLocalState(r.project, rerun, { repo: 'o/r' });
+  const releasedRecord = readFileSync(recordFile(r.project, 7, 'o/r'), 'utf8');
+  assert.throws(() => writeLocalState(r.project, rerun, { repo: 'o/r' }), /changed pass/u);
+  assert.equal(readFileSync(recordFile(r.project, 7, 'o/r'), 'utf8'), releasedRecord, 'the refusal changes no persisted bytes');
+  const retry = read();
+  retry.passes['slice:a'] = newer;
+  writeLocalState(r.project, retry, { repo: 'o/r' });
   assert.deepEqual([held(), read().passes['slice:a']], [[], { ...newer, carried: [] }], 'a result recorded after the one the release changed is kept, without the hold it carried');
   // Another finding a second writer gave the id, then a report of the released one that the release never read.
   for (const [label, entry, group] of [['another finding', { id: 'R1-1', mint: '0000000b', ruled_id: undefined, attested: OLD }, 'carried'], ['a later report', {}, 'ruled']]) {
@@ -1194,8 +1199,20 @@ test('a step that repacks the slice that holds a finding saves over no attest ma
   const during = (change, hold = { attested: OLD }, passes = [SLICE]) => {
     const record = heldRecord(r, pr += 1, { hold, passes });
     const step = record.read();
+    const opened = structuredClone(step);
     change(record);
-    writeLocalState(r.project, repacked(step), { repo: 'o/r' });
+    const before = record.read();
+    const bytes = readFileSync(recordFile(r.project, pr, 'o/r'), 'utf8');
+    const candidate = repacked(step);
+    if (JSON.stringify(candidate.passes[SLICE]) !== JSON.stringify(opened.passes[SLICE])) {
+      // A stale deletion meets a concurrent attest/release of the same pass.
+      if (JSON.stringify(before.passes[SLICE]) !== JSON.stringify(opened.passes[SLICE])) {
+        assert.throws(() => writeLocalState(r.project, candidate, { repo: 'o/r' }), /changed pass/u);
+        assert.deepEqual(record.read(), before, 'refusal leaves the recorded release and security marks intact');
+        assert.equal(readFileSync(recordFile(r.project, pr, 'o/r'), 'utf8'), bytes, 'refusal changes no persisted bytes');
+        writeLocalState(r.project, repacked(record.read()), { repo: 'o/r' });
+      } else writeLocalState(r.project, candidate, { repo: 'o/r' });
+    } else writeLocalState(r.project, candidate, { repo: 'o/r' });
     return [record.held(), SLICE in repacked(record.read()).passes];
   };
   assert.deepEqual(during(attest(CROSS)), [['R1-1'], true], 'an attest over the cross pass');

@@ -13,6 +13,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, runGit } from './git.mjs';
@@ -24,7 +25,8 @@ import { recordsFolder, stateDir } from './project.mjs';
 import { givenRepo, originRepo, remoteRepos, repoName } from './remotes.mjs';
 import { answersFor } from './review/flows.mjs';
 import { HUMAN } from './review/quota.mjs';
-import { legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed } from './review/state.mjs';
+import { adoptedCopy, answerPending, legacyFor, ownedBy, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed, withReviewLocks, writeLocalState } from './review/state.mjs';
+import { isAncestor } from './review/diff.mjs';
 import { FINDING_MARKER } from './review/inline.mjs';
 
 // The markers that start a post the engine itself makes: a finding's (lib/review/inline.mjs), the review summary's, and
@@ -71,11 +73,12 @@ const plainRecordFile = (project, pr) => path.join(recordsFolder(stateDir(projec
 const recordFile = (project, pr, repo = null) => path.join(recordsFolder(stateDir(project)), `pr-${pr}${repoKey(repo)}.json`);
 
 
-function readRecordFile(file, pr) {
+function readRecordFile(file, pr, { strict = false } = {}) {
   let record;
   try {
     record = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
+  } catch (error) {
+    if (strict && !['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
     return null;
   }
   if (record?.pr !== pr) return null;
@@ -91,12 +94,12 @@ function readRecordFile(file, pr) {
 // A record found nowhere in this project's state folder is looked for in the folders a change of remotes left behind
 // (state.mjs recordFolders), under the same rules. When the repository's own file and an old-name record for it both
 // sit in one folder, as when a session on an older plugin attested under the old name, the one recorded later counts.
-export function readRecord(project, pr, given = null) {
+export function readRecord(project, pr, given = null, options = {}) {
   const repo = repoName(given) ?? originRepo(project);
-  if (repo === null) return readRecordFile(plainRecordFile(project, pr), pr);
+  if (repo === null) return readRecordFile(plainRecordFile(project, pr), pr, options);
   for (const [at, dir] of recordFolders(project).entries()) {
-    const own = readRecordFile(path.join(dir, `pr-${pr}${repoKey(repo)}.json`), pr);
-    const old = legacyFor(project, readRecordFile(path.join(dir, `pr-${pr}.json`), pr), repo, { own: at === 0 });
+    const own = readRecordFile(path.join(dir, `pr-${pr}${repoKey(repo)}.json`), pr, options);
+    const old = legacyFor(project, readRecordFile(path.join(dir, `pr-${pr}.json`), pr, options), repo, { own: at === 0 });
     if (own && repoName(own.repo ?? null) !== null && repoName(own.repo) !== repo) return null;
     if (own && old) return String(old.recordedAt ?? '') > String(own.recordedAt ?? '') ? old : own;
     if (own || old) return own ?? old;
@@ -115,12 +118,12 @@ const AGENT_PASS = /^agent:[\w-]+(?::\S+)?$/u;
 // is the reviewer's word, as the plain record is, and like it names a commit attest checked when it recorded it.
 // With `repo`, only a record of that repository counts (one naming none counts for any): a review of origin#5 is no
 // review of upstream#5.
-export function gateReview(project, pr, repo = null) {
+export function gateReview(project, pr, repo = null, options = {}) {
   const target = repoName(repo);
   const ofRepo = (named) => target === null || repoName(named ?? null) === null || repoName(named) === target;
-  const record = readRecord(project, pr, target);
+  const record = readRecord(project, pr, target, options);
   if (record && ofRepo(record.repo)) return record;
-  const state = readLocalState(project, pr, target ?? undefined);
+  const state = readLocalState(project, pr, target ?? undefined, { ...options, snapshot: false });
   if (!ofRepo(state?.repo)) return null;
   for (const [id, pass] of Object.entries(state?.passes ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
     if (!AGENT_PASS.test(id) || pass?.files !== null || typeof pass?.head !== 'string' || !SHA.test(pass.head)) continue;
@@ -134,9 +137,17 @@ export function gateReview(project, pr, repo = null) {
 // Writes `record` to its repository's file, never over another repository's, and moves an old-name record of its own
 // repository there: as the review record does (state.mjs writeAt).
 export function writeRecord(project, record) {
+  return withGateLocks(project, record.pr, record.repo ?? null, () => writeGateRecord(project, record));
+}
+
+const gateCompanions = (project, pr, repo) => recordFolders(project).flatMap((dir) =>
+  [`pr-${pr}${repoKey(repo)}.json`, `pr-${pr}.json`].map((name) => ({ file: path.join(dir, name), prepare: () => {} })));
+const withGateLocks = (project, pr, repo, fn) => withReviewLocks(project, pr, repo, fn, gateCompanions(project, pr, repo));
+
+function writeGateRecord(project, record, options = {}) {
   const file = recordFile(project, record.pr, record.repo ?? null);
   const plain = plainRecordFile(project, record.pr);
-  const old = readRecordFile(plain, record.pr);
+  const old = readRecordFile(plain, record.pr, options);
   if (file === plain && old && repoName(old.repo ?? null) !== null) throw new Error(`the review of #${record.pr} on record under its old name is ${repoName(old.repo)}'s, and a record that names no repository does not replace it`);
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, `${JSON.stringify({ ...record, recordedAt: new Date().toISOString() }, null, 2)}\n`);
@@ -154,18 +165,26 @@ export function judgeRequests(requests, { project, config, env = process.env, or
   if (!gate.enabled || requests.length === 0) return null;
   const targetOf = (request) => repoName(request.repo) ?? origin;
   const ours = requests.filter((request) => request.repo === null || origin === null || remotes.includes(repoName(request.repo)) || repoName(request.repo) === origin);
-  if (env[OVERRIDE] === '1') {
-    for (const request of ours) {
-      if (request.pr !== null && !gateReview(project, request.pr, targetOf(request))) writeRecord(project, { pr: request.pr, repo: targetOf(request), head: null, reviewer: 'override', findings: 0, fixed: 0, note: OVERRIDE });
-    }
-    return null;
-  }
   const attested = (request) => {
     const target = targetOf(request);
     return (request.markers ?? []).some((marker) => marker.pr === request.pr && target !== null && marker.repo === target);
   };
-  const missing = ours.find((request) => request.pr === null || (!attested(request) && !gateReview(project, request.pr, targetOf(request))));
-  return missing ? denyReason(missing.pr, gate.checklist) : null;
+  for (const request of ours) {
+    try {
+      if (env[OVERRIDE] === '1') {
+        if (request.pr !== null) withGateLocks(project, request.pr, targetOf(request), () => {
+          if (!gateReview(project, request.pr, targetOf(request), { strict: true })) writeGateRecord(project, { pr: request.pr, repo: targetOf(request), head: null, reviewer: 'override', findings: 0, fixed: 0, note: OVERRIDE }, { strict: true });
+        });
+      } else if (request.pr === null || (!attested(request) && !withGateLocks(project, request.pr, targetOf(request), () => gateReview(project, request.pr, targetOf(request), { strict: true })))) {
+        return denyReason(request.pr, gate.checklist);
+      }
+    } catch {
+      // This is a known gated request, including an override whose audit could not be saved.
+      // Letting a persistence error escape would make both hook callers authorize it.
+      return 'Blocked: the review request record could not be locked, read, or saved. Retry the request after the other review command finishes.';
+    }
+  }
+  return null;
 }
 
 export function denyReason(pr, checklist) {
@@ -288,9 +307,23 @@ export async function runAttest(args, project, config = null, { forge } = {}) {
     return 0;
   }
   const record = { pr, repo, head: flags.head, reviewer: flags.reviewer, findings, fixed, note: flags.note ?? null };
-  writeRecord(project, record);
-  // The gate review recorded as dispatched (`aidrian pr request --kind review`) is no longer owed.
-  (await import('./review/pending.mjs')).answerOwed(project, pr, 'review', { head: flags.head, by: 'attest', repo });
+  withGateLocks(project, pr, repo, () => {
+    const state = readLocalState(project, pr, repo);
+    if (!state) return writeGateRecord(project, record);
+    const answer = (value) => answerPending(value, 'review', { head: flags.head, by: 'attest', repo, isAncestor: (a, b) => isAncestor(project.root, a, b) });
+    const scoped = structuredClone(state);
+    ownedBy(scoped, repo);
+    const preview = adoptedCopy(project, scoped);
+    const answered = answer(preview);
+    // The outer transaction holds every source: a gate-only attestation must not promote stale detailed evidence.
+    // Adoption alone still needs the detailed write and its source marks, even when no obligation is answered.
+    if (!answered && isDeepStrictEqual(preview.pending, state.pending)) return writeGateRecord(project, record);
+    writeLocalState(project, state, {
+      repo, companions: gateCompanions(project, pr, repo),
+      decide: () => answer(state),
+      beforeWrite: () => writeGateRecord(project, record),
+    });
+  });
   console.log(`recorded the review of pull request #${pr} at ${flags.head.slice(0, 7)}`);
   console.log('`aidrian pr await-review --request` adds this marker by itself; paste it only into a request posted by hand:');
   console.log(markerFor(record));

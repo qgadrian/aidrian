@@ -8,7 +8,7 @@
 //   or to ask the Human with the question tool, named as the host's model calls it. It goes second: the Human is waiting
 //   on that work now, and the session-length reminder writes its marker only when it fires, so it fires at the next stop.
 // - The review-loop check (lib/stop-review-loop.mjs): under config.json `github.reviewLoop` "auto", the turn opened or
-//   updated a draft pull request and ran no review after it, as lib/transcript.mjs turnActions reads the turn since the
+//   updated a draft pull request and ran no review after it, as lib/transcript-actions.mjs turnActions reads the turn since the
 //   Human's last prompt. The agent is sent back to run the `pr-review-loop` skill. It comes third: work the run still
 //   owes comes before the wording of its report. It reads Claude Code transcripts only. A host with no transcript reader
 //   supplies the turn's review step as `review_evidence` instead, and the continuation object (lib/continuation.mjs)
@@ -43,7 +43,7 @@
 //   file, mode 0600, renamed over it, so no write follows a symlink there.
 // Each check sends a turn back at most once (checkReason), and the merge hand-back check once per refusal.
 // `stop_hook_active` is true on every stop after a turn's first send-back, so on such a stop the checks run only when the
-// turn's last send-back is one of theirs, as the transcript shows it (lib/transcript.mjs SENT_BACK), and only those that
+// turn's last send-back is one of theirs, as the transcript shows it (lib/transcript-actions.mjs SENT_BACK), and only those that
 // have not sent the turn back yet, with the merge hand-back check, which reads its own send-backs, always: the stop that
 // ends a direct run's review loop, after the review-loop check sent it back, still checks its report, and a refusal the
 // continuation gets after the merge hand-back send-back is asked for. The result hold runs
@@ -68,17 +68,17 @@ import { deny, isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost, humanPrompts } from '../lib/hosts/index.mjs';
 import { findProject } from '../lib/project.mjs';
 import { resultHoldReason } from '../lib/project-run-guard.mjs';
-import { recordResume, resolvedHandoff, resumeState } from '../lib/resume-tokens.mjs';
-import { continuation, sampleReminder, stopMarkerPath, stopReminder } from '../lib/session-length.mjs';
+import { recordResumeSample, resolvedHandoff, resumeState } from '../lib/resume-tokens.mjs';
+import { continuation, foldedReminder, foldUsage, newUsageFold, sampleReminder, stopMarkerPath, stopReminder } from '../lib/session-length.mjs';
 import { ANNOUNCE_LEAD, announcedWork, QUESTION_TOOL } from '../lib/stop-announce.mjs';
 import { HAND_BACK_LEAD, handBack, INBOX, inboxOwed, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
 import { REVIEW_LOOP_LEAD, reviewLoopOwed, reviewStepFeedback } from '../lib/stop-review-loop.mjs';
-import { readText, SENT_BACK, sentBackLines, turnActions } from '../lib/transcript.mjs';
+import { newResumeFold } from '../lib/transcript.mjs';
+import { SENT_BACK, sentBackLines, turnActionsFile } from '../lib/transcript-actions.mjs';
+import { openTranscript } from '../lib/transcript-lines.mjs';
+import { lastReplyFile } from '../lib/names.mjs';
+import { isGateRefusal } from '../lib/pr-auto-merge-verdicts.mjs';
 import { issueHeld, liftAttended, readUnattendedMark } from '../lib/unattended-mark.mjs';
-
-// A refusal as the transcript holds the gate's output: its plain line, or its --json object's reason, whose quotes the
-// transcript's own JSON escapes (lib/transcript.mjs gateVerdicts reads both).
-const GATE_REFUSAL = ['auto-merge off for #', '\\"reason\\":\\"paths\\"'];
 
 // The start of each check's reason, by which its send-back is known (sentBack).
 const MARKS = [ANNOUNCE_LEAD, REVIEW_LOOP_LEAD, MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD];
@@ -97,30 +97,69 @@ export async function handle(input) {
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
   const { config } = loadConfig(project);
-  const { session } = config;
   const host = detectHost({ input });
   // A stop no hook sent back reads the transcript for the checks and the reminder, and a stop a hook caused for the checks.
-  const text = (settled || caused) && typeof input.transcript_path === 'string' ? readText(input.transcript_path) : null;
+  let reader = null;
+  if ((settled || caused) && typeof input.transcript_path === 'string') {
+    try {
+      reader = openTranscript(input.transcript_path);
+    } catch {
+      // Null is a failed read, not an empty transcript. Keep the existing payload fallback and silent fail-open.
+    }
+  }
+  try {
+    return await stopWithTranscript(input, project, config, host, reader);
+  } finally {
+    reader?.close();
+  }
+}
+
+async function stopWithTranscript(input, project, config, host, reader) {
+  const { session } = config;
+  const settled = input.stop_hook_active === false;
+  const caused = input.stop_hook_active === true;
   if (settled || caused) {
     const review = await obligations(project, config, input);
-    const reason = checkReason(review.input, host.capabilities.transcripts === false ? null : text, config, host, review);
+    const transcript = host.capabilities.transcripts === false ? null : reader;
+    const hasReply = typeof review.input.last_assistant_message === 'string' && review.input.last_assistant_message.trim();
+    const payload = transcript && !hasReply
+      ? { ...review.input, last_assistant_message: transcriptRead(() => lastReplyFile(transcript)) } : review.input;
+    const reason = checkReason(payload, transcript, config, host, review);
     if (reason) deny(reason);
   }
   const marker = stopMarkerPath(input.session_id);
   if (marker === null) return;
   if (await endsTerminal(host, project, config, input)) return;
   if (!settled) return;
-  const usage = text ?? input.usage_lines;
-  const history = typeof usage === 'string' && usage.length > 0;
+  const usage = input.usage_lines;
+  let history = reader ? reader.size > 0 : typeof usage === 'string' && usage.length > 0;
   if (!history && (host.capabilities.contextSample !== true || !input.context_sample)) return;
   const state = history ? resumeState(project, config) : null;
   const workTools = host.capabilities.transcripts === false ? null : host.capabilities.workTools;
-  if (text && state && workTools) recordResume(state, input.session_id, text, workTools);
+  let fold = reader && history && session.handoff.mode !== 'off' ? newUsageFold() : null;
+  let resume = reader && history && state && workTools?.length ? newResumeFold(workTools) : null;
+  if (fold || resume) {
+    const complete = transcriptRead(() => {
+      for (const { line } of reader.forward()) {
+        if (fold) foldUsage(fold, line);
+        resume?.add(line);
+        if (!fold && resume.done) break;
+      }
+      return true;
+    });
+    if (!complete) {
+      // No partial request map or resume sample is evidence. The host's independent fallback still is.
+      fold = null;
+      resume = null;
+      history = typeof usage === 'string' && usage.length > 0;
+    }
+  }
+  if (resume) recordResumeSample(state, input.session_id, resume.result);
   if (session.handoff.mode === 'off') return;
   const handoff = history ? resolvedHandoff(session.handoff, state) : session.handoff;
   const earlier = readOwnText(marker, MARKER_CAP);
-  const decide = history ? stopReminder : sampleReminder;
-  const source = history ? usage : input.context_sample;
+  const decide = fold ? foldedReminder : history ? stopReminder : sampleReminder;
+  const source = fold ?? (history ? usage : input.context_sample);
   // The route is read only on a stop that fires: on the background route it asks git for the base branch's config.
   let reminder = decide(source, handoff, earlier, {}, host.capabilities.contextSample === true);
   if (!reminder) return;
@@ -128,6 +167,15 @@ export async function handle(input) {
   writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
   if (reminder.reason) deny(reminder.reason);
+}
+
+// Only descriptor-reading stages run here, never a check, its effects, or deny/HookExit.
+function transcriptRead(read) {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 if (isMain(import.meta.url)) await runHook(handle);
@@ -167,21 +215,25 @@ async function obligations(project, config, input) {
 }
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
-// only when sentBack lets it. `transcript` is null on a host whose transcripts lib/transcript.mjs cannot read.
+// only when sentBack lets it. `transcript` is a captured descriptor reader, or null on a host without a transcript.
 function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [] }) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
-  // The transcript is parsed once, for the checks that read the turn, and only when one can fire: under "auto", or when
-  // it holds a refusal as the gate prints it (GATE_REFUSAL), or on a stop a hook caused, when it holds a send-back. The
-  // parse is their whole cost on a long session.
+  // Only the final turn is folded for actions, once. A candidate only selects the read; settled calls decide refusals.
   let actions;
   const turn = () => {
     if (actions !== undefined) return actions;
-    const parse = typeof transcript === 'string' && (settled
-      ? reviewLoop === 'auto' || GATE_REFUSAL.some((form) => transcript.includes(form))
-      : transcript.includes(SENT_BACK));
-    actions = parse ? turnActions(transcript) : null;
+    const candidate = () => {
+      for (const { line } of transcript.reverse()) {
+        if (settled ? isGateRefusal(line) : line.includes(SENT_BACK)) return true;
+      }
+      return false;
+    };
+    actions = transcriptRead(() => {
+      const parse = transcript && ((settled && reviewLoop === 'auto') || candidate());
+      return parse ? turnActionsFile(transcript) : null;
+    });
     return actions;
   };
   const spent = settled ? new Set() : sentBack(turn());
@@ -189,11 +241,11 @@ function checkReason(input, transcript, config, host, review = { announced: null
   const unread = () => (alone ??= noHumanReads(input));
   if (spent === null) return null;
   const checks = [
-    [ANNOUNCE_LEAD, () => announcedWork(input, transcript, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
+    [ANNOUNCE_LEAD, () => announcedWork(input, null, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
     [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced,
       siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch })],
-    [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, transcript, turn(), { human: names.human, unread })],
-    [HAND_BACK_LEAD, () => handBack(input, transcript, { human: names.human }) ?? (unread() ? inboxOwed(input, transcript, { human: names.human }) : null)],
+    [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, null, turn(), { human: names.human, unread })],
+    [HAND_BACK_LEAD, () => handBack(input, null, { human: names.human }) ?? (unread() ? inboxOwed(input, null, { human: names.human }) : null)],
   ];
   for (const [mark, check] of checks) {
     // The merge hand-back check reads its own send-backs, one per refusal (mergeHandBack), so a refusal after its

@@ -10,11 +10,11 @@ import { holdsMerge, listOf, notedPlan, parseFindings, recordFindings } from './
 import { answersFor, parseVerdicts } from './flows.mjs';
 import { closingRange, readReading } from './dispatch.mjs';
 import { releaseHolds } from './holds.mjs';
-import { recordHumanSignoff } from './signoff-store.mjs';
+import { recordHumanSignoff, signoffCompanion } from './signoff-store.mjs';
 import { gitPaths } from './publish.mjs';
 import * as quota from './quota.mjs';
 import { countedFor } from './settled-bot.mjs';
-import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, writeLocalState } from './state.mjs';
+import { FINISHED, heldMessage, noteOutcome, otherRecordMessage, otherRecordRepo, readRecord, sameCommit, SHA_FULL, unchangedReview, writeLocalState } from './state.mjs';
 
 // The record to change, as readRecord gives it: the newer of this machine's and the one in the pull request's
 // comments (`remote`, as remoteState read them), so a write never builds on a stale copy. A held comment newer than
@@ -33,11 +33,21 @@ function current(project, pr, repo, remote, reading) {
   return record.state;
 }
 
-// A write's `decide` that refuses a record another write moved since this command read it. Known limit: records take no
-// lock, so a write between that check and this command's own write is lost (state.mjs takeRecorded).
-const ifUnmoved = ({ pr, repo }) => (_taken, moved) => {
-  if (moved) throw new Error(`the review record of ${repo}#${pr} changed while this command ran, so nothing was recorded: run the command again`);
-};
+// A write's locked final decision refuses evidence changed since this command read it.
+const ifUnmoved = ({ pr, repo, flow, invariant, stage }) => unchangedReview(pr, (state) => ({
+  rounds: state?.rounds,
+  outcome: state?.outcome,
+  plan: state?.planNote,
+  signoffable: state?.signoffable,
+  disputes: state?.disputes,
+  invariants: state?.invariants,
+  signoff: state?.signoffs?.[flow],
+  rulings: state?.overrulings?.filter((entry) => entry.flow === flow && (!invariant || entry.invariant === invariant)),
+  acceptances: state?.acceptances?.filter((entry) => entry.flow === flow && (!invariant || entry.invariant === invariant)),
+  stops: stage ? state?.quotaStops?.filter((stop) => stop.stage === stage) : undefined,
+  passes: Object.fromEntries(Object.entries(state?.passes ?? {}).filter(([, pass]) =>
+    pass.verdicts?.some((verdict) => verdict.flow === flow && (!invariant || verdict.invariant === invariant)))),
+}), `the review record of ${repo}#${pr} changed while this command ran, so nothing was recorded: run the command again`);
 
 // The forge's reading of pull request `pr`, as a function readRecord calls only when it needs it: the same forge
 // remoteState reads the comments through.
@@ -117,7 +127,7 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
     plan: notedPlan(state), stage: note?.stage ?? null, range: closingRange(project.root, base), released,
   });
   reopenOutcome(state);
-  writeLocalState(project, state, { repo });
+  writeLocalState(project, state, { repo, decide: () => reopenOutcome(state) });
   return recorded;
 }
 
@@ -126,8 +136,7 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
 // An attest after it that leaves a pass of the noted plan (findings.mjs notedPlan; every pass without a note) with `open`
 // above 0, its own pass or another whose count a security twin raised (findings.mjs holdUnacceptable), notes the outcome
 // as `incomplete` on the head it covered, so both wait until the next step judges that head again.
-// Known limit: two attests at once after a finished review can write a stale `received` back over this, as a write
-// takes in another's passes, not its outcome (state.mjs takeRecorded).
+// Rechecked after the locked merge, so an independent attest cannot restore a stale finished outcome.
 function reopenOutcome(state) {
   const outcome = isObject(state.outcome) ? state.outcome : null;
   if (!outcome || !FINISHED.has(outcome.status) || typeof outcome.head !== 'string') return;
@@ -164,8 +173,7 @@ export function recordSignoff(project, { pr, repo, storeHead = null, storeUrl, f
   if (full === null) throw new Error(`the sign-off store takes the full head commit the sign-off is for, not ${head}`);
   state.signoffs[flow] = { head, by, at: new Date().toISOString() };
   if (!dryRun) {
-    writeLocalState(project, state, { repo, decide: (taken, moved) => {
-      if (select) ifUnmoved({ pr, repo })(taken, moved);
+    writeLocalState(project, state, { repo, companions: [signoffCompanion(repo, pr)], decide: ifUnmoved({ pr, repo, flow }), beforeWrite: () => {
       recordHumanSignoff({ repo, pr, flow, head: full, by, host: signoffHost(storeUrl, repo, pr) });
     } });
   }
@@ -189,7 +197,7 @@ export function recordOverrule(project, { pr, repo, flow, invariant, head, by, r
   const entry = { flow, invariant, head, by, reason: reason.trim().slice(0, 300), at: new Date().toISOString(), ...(answers ? { answers, covered } : {}) };
   state.overrulings = [...(state.overrulings ?? []).filter((each) => !(each.flow === flow && each.invariant === invariant && sameCommit(each.head, head))), entry];
   state.overrides = [...state.overrides, `${by} overruled the violated verdict on ${flow}/${invariant} at ${head.slice(0, 7)}: ${entry.reason}`];
-  if (!dryRun) writeLocalState(project, state, { repo, decide: ifUnmoved({ pr, repo }) });
+  if (!dryRun) writeLocalState(project, state, { repo, decide: ifUnmoved({ pr, repo, flow, invariant }) });
   return entry;
 }
 
@@ -211,7 +219,7 @@ export function recordAccept(project, { pr, repo, flow, invariant, head, by, rea
   const kind = checkEvidence(evidence);
   const entry = { flow, invariant, head, by, reason: reason.trim().slice(0, 300), evidence, kind, at: new Date().toISOString() };
   state.acceptances = [...(state.acceptances ?? []).filter((each) => !(each.flow === flow && each.invariant === invariant && sameCommit(each.head, head))), entry];
-  if (!dryRun) writeLocalState(project, state, { repo });
+  if (!dryRun) writeLocalState(project, state, { repo, decide: ifUnmoved({ pr, repo, flow, invariant }) });
   return entry;
 }
 
@@ -225,6 +233,6 @@ export function recordStageSignoff(project, { pr, repo, stage, head, by, remote 
   if (!stops.length) throw new Error(`no Human review of the ${stage} stage is waiting on ${head.slice(0, 7)} of #${pr}: --stage signs off only a stage the Human chose to review after its reviewer ran out of quota`);
   const signoff = { by, at: new Date().toISOString() };
   for (const stop of stops) stop.signoff = signoff;
-  if (!dryRun) writeLocalState(project, state, { repo });
+  if (!dryRun) writeLocalState(project, state, { repo, decide: ifUnmoved({ pr, repo, stage }) });
   return signoff;
 }

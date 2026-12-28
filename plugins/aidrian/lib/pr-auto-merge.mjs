@@ -964,7 +964,7 @@ function detailLines({ others, guardedPathsLetThrough: lifted }) {
   return lifted ? [...lines, `guarded paths the config let through (github.autoMerge.includeGuardedPaths): ${lifted.map((each) => JSON.stringify(each)).join(', ')}`] : lines;
 }
 // `text` with each line break and control character escaped as JSON escapes one, so a quoted path reads back as it was.
-// The Stop hook takes a verdict from any line of the output (transcript.mjs gateVerdicts), and a sentence may carry text
+// The Stop hook takes a verdict from any line of the output (pr-auto-merge-verdicts.mjs gateVerdicts), and a sentence may carry text
 // of the review record or the forge, such as a flow's name.
 const onOneLine = (text) => text.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (each) => `\\u${each.codePointAt(0).toString(16).padStart(4, '0')}`);
 // Every line of the plain answer for `result`, `first` before the details, each one physical line.

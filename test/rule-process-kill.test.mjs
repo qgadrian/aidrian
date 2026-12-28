@@ -1,14 +1,17 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { test } from 'node:test';
 
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { firstSentence } from '../plugins/aidrian/lib/hook-deny.mjs';
 import { check as grepChainCheck } from '../plugins/aidrian/lib/rules/grep-exit-chain.mjs';
 import { check } from '../plugins/aidrian/lib/rules/process-kill.mjs';
 
-const decideForCommand = (command, env) => {
-  const reason = check(command, { env });
+// Historical listing cases use Linux's argument-printing -a; platform differences are explicit below.
+const decideForCommand = (command, env, platform = 'linux') => {
+  const reason = check(command, { env, platform });
   return reason ? { decision: 'deny', reason } : { decision: 'allow' };
 };
 
@@ -716,7 +719,22 @@ const REPLACEMENTS = [
   ['ps aux', 'ps -ax -o pid,ppid,pcpu,rss,etime,ucomm'],
   ['ps -ef', 'ps -e -o pid,ppid,pcpu,rss,etime,ucomm'],
   ['ps', 'ps -o pid,ppid,pcpu,rss,etime,ucomm'],
-  ['ps -Ao pcpu,command -r | head -12', 'ps -Ar -o pcpu,ucomm | head -12'],
+  ['ps -Ao pcpu,command -r | head -12', 'ps -A -o pcpu,ucomm | head -12'],
+  ['ps -Am -o pid,args', 'ps -A -o pid,ucomm'],
+  ['ps -C node -o pid,args', 'ps -o pid,ucomm'],
+  ['ps -Cnode -o pid,args', 'ps -o pid,ucomm'],
+  ['ps -eCnode -o pid,args', 'ps -e -o pid,ucomm'],
+  ['ps -g 123 -o pid,args', 'ps -g 123 -o pid,ucomm'],
+  ['ps -t - -o pid,args', 'ps -t - -o pid,ucomm'],
+  ['ps -t- -o pid,args', 'ps -t - -o pid,ucomm'],
+  ['ps -G123 -o pid,args', 'ps -G 123 -o pid,ucomm'],
+  ['ps -ag123 -o pid,args', 'ps -a -g 123 -o pid,ucomm'],
+  ['ps -rmp123 -o pid,args', 'ps -p 123 -o pid,ucomm'],
+  ['ps -C -p 123 -o pid,args', 'ps -p 123 -o pid,ucomm', 'darwin'],
+  ['ps -g123 -o pid,args', 'ps -g 123 -o pid,ucomm', 'darwin'],
+  ['ps -G 123 -o pid,args', 'ps -G 123 -o pid,ucomm', 'darwin'],
+  ['ps -aG123 -o pid,args', 'ps -a -G 123 -o pid,ucomm', 'darwin'],
+  ['pgrep -afl node', 'pgrep -d, -af node | xargs -r ps -o pid=,ppid=,etime=,ucomm= -p', 'darwin'],
   ['ps -p 14274 -o pid,command | cat', 'ps -p 14274 -o pid,ucomm | cat'],
   ['ps -o pid,pcpu,etime,args -p $p 2>/dev/null | tail -1', 'ps -p "$p" -o pid,pcpu,etime,ucomm 2>/dev/null | tail -1'],
   ['ps -o "%p %a" -p 1', 'ps -p 1 -o pid,ucomm'],
@@ -734,14 +752,90 @@ const REPLACEMENTS = [
 ];
 
 test('a listing deny names first the exact command to run instead, and that command runs', () => {
-  for (const [command, replacement] of REPLACEMENTS) {
-    const { decision, reason } = decideForCommand(command, NO_OVERRIDE);
+  for (const [command, replacement, platform = 'linux'] of REPLACEMENTS) {
+    const { decision, reason } = decideForCommand(command, NO_OVERRIDE, platform);
     assert.equal(decision, 'deny', command);
     assert.ok(reason.startsWith(`Blocked: this process listing prints full command lines. Run this instead:\n\n  ${replacement}\n`), `${command}\n${reason}`);
-    assert.equal(check(replacement, { env: NO_OVERRIDE }), null, `the replacement passes the process rules: ${replacement}`);
+    assert.equal(check(replacement, { env: NO_OVERRIDE, platform }), null, `the replacement passes the process rules: ${replacement}`);
     assert.equal(grepChainCheck(replacement, { env: {} }), null, `and the grep rule: ${replacement}`);
     assert.equal(firstSentence(reason), 'this process listing prints full command lines.', 'the dispatch log keys the rule as before');
     assertParses(replacement);
+  }
+});
+
+test('a Linux command-name selector is omitted with its operand, never read as BSD flags', () => {
+  const { decision, reason } = decideForCommand('ps -C node -o pid,args', NO_OVERRIDE, 'linux');
+  assert.equal(decision, 'deny');
+  assert.ok(reason.includes('Run this instead:\n\n  ps -o pid,ucomm\n'), reason);
+});
+
+test('only Linux terminal selection accepts a literal dash operand', () => {
+  for (const command of ['ps -t - -o pid,ucomm', 'ps -t- -o pid,ucomm']) {
+    assert.equal(decideForCommand(command, NO_OVERRIDE, 'linux').decision, 'allow', command);
+    assert.equal(decideForCommand(command, NO_OVERRIDE, 'darwin').decision, 'deny', command);
+  }
+  for (const platform of ['linux', 'darwin']) {
+    for (const command of ['ps -o pid,ucomm -t', 'ps -t -o pid,ucomm', 'ps -g - -o pid,ucomm', 'ps -G - -o pid,ucomm']) {
+      assert.equal(decideForCommand(command, NO_OVERRIDE, platform).decision, 'deny', `${platform}: ${command}`);
+    }
+  }
+});
+
+test('listing decisions use the target platform through wrappers and substitutions', () => {
+  for (const platform of ['darwin', 'linux']) {
+    const decision = (command) => decideForCommand(command, NO_OVERRIDE, platform).decision;
+    for (const command of ['pgrep -a node', 'pgrep -af node', 'pgrep -al node', 'pgrep -a "$NAME"', "sh -c 'pgrep -a node'", 'echo "$(pgrep -a node)"', 'echo node | xargs pgrep -a']) {
+      assert.equal(decision(command), platform === 'darwin' ? 'allow' : 'deny', `${platform}: ${command}`);
+    }
+    for (const command of ['pgrep -afl node', 'pgrep --list-full node', 'ps -L -o args', 'ps -o args -L', 'ps -Lf', 'ps -L $FLAGS', 'ps -L --format=pid,args', 'ps -L aux', 'ps -o comm= -p 123', 'ps -g -o args', 'ps -G -o args', 'ps g aux -o pid,ucomm']) {
+      assert.equal(decision(command), 'deny', `${platform}: ${command}`);
+    }
+    for (const command of ['ps -g 123 -o pid,ucomm', 'ps -G123 -o pid,ucomm', 'ps -ag123 -o pid,ucomm']) {
+      assert.equal(decision(command), 'allow', `${platform}: ${command}`);
+    }
+    assert.equal(decision('ps -L'), platform === 'darwin' ? 'allow' : 'deny');
+    assert.equal(decision("sh -c 'ps -L'"), platform === 'darwin' ? 'allow' : 'deny');
+    assert.equal(decision('ps -C node -o pid,ucomm'), platform === 'linux' ? 'allow' : 'deny');
+    assert.equal(decision('ps -C -o pid,ucomm'), platform === 'darwin' ? 'allow' : 'deny');
+    assert.equal(decision('ps -g 123 -o pid,ucomm; kill $PID'), 'deny', 'group selection grants no ownership');
+    assert.equal(decision('ps -p 123 -o pid,ucomm; kill $PID'), 'allow');
+  }
+  for (const command of ['pgrep -a node', 'ps -L', 'ps -C node -o pid,args']) {
+    assert.equal(check(command, { env: NO_OVERRIDE }), check(command, { env: NO_OVERRIDE, platform: process.platform }));
+  }
+});
+
+test('generated ps formats execute against a controlled PID without its sentinel argument', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX ps` }, async (t) => {
+  const sentinel = 'PROCESS_LISTING_PRIVATE_SENTINEL_397';
+  // process-proof: a live child supplies a known PID with a controlled argument that safe ps output must omit.
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', sentinel], { stdio: 'ignore' });
+  const exited = once(child, 'exit');
+  t.after(async () => { child.kill(); await exited; });
+  await once(child, 'spawn');
+  const cpuOrName = process.platform === 'darwin' ? '-C' : '-C node';
+  const commands = [
+    `ps -p ${child.pid} -o pid=,args=`,
+    `ps ${cpuOrName} -p ${child.pid} -o pid=,args=`,
+    `ps -rmp${child.pid} -o pid=,ppid=,etime=,command=`,
+    `pgrep -fl ${sentinel}`,
+  ];
+  for (const command of commands) {
+    const { decision, reason } = decideForCommand(command, NO_OVERRIDE, process.platform);
+    assert.equal(decision, 'deny');
+    const replacement = /Run this instead:\n\n {2}(.+)\n/u.exec(reason)?.[1];
+    assert.ok(replacement, 'the controlled listing has a replacement');
+    assert.equal(check(replacement, { env: NO_OVERRIDE }), null);
+    const args = replacement.slice(replacement.lastIndexOf('ps ') + 3).split(' ');
+    if (args.at(-1) === '-p') args.push(String(child.pid));
+    // process-proof: the host ps must accept each generated format and PID selector, not merely parse as shell text.
+    const result = spawnSync('ps', args, { encoding: 'utf8' });
+    assert.equal(result.status, 0, 'ps accepted the generated format');
+    assert.equal(result.stderr, '', 'ps reported no syntax error');
+    assert.ok(!result.stdout.includes(sentinel), 'the private sentinel never reaches listing output');
+    const rows = result.stdout.trim().split('\n');
+    assert.equal(rows.length, 1, 'only the controlled process is selected');
+    assert.equal(Number(rows[0].trim().split(/\s+/u)[0]), child.pid);
+    assert.ok(/^\s*\d+(?:\s+\d+\s+[\d:-]+)?\s+\S+\s*$/u.test(rows[0]), 'only PID, optional parent/elapsed time, and accounting name are printed');
   }
 });
 
@@ -768,6 +862,7 @@ test('each top denied listing shape of issue 130 is denied with a replacement th
 
 // bash -n: the line parses. Skipped where bash is missing.
 function assertParses(line) {
+  // process-proof: bash validates the generated replacement's quoting and pipeline syntax without executing it.
   const result = spawnSync('bash', ['-n', '-c', line], { encoding: 'utf8' });
   if (result.error?.code === 'ENOENT') return;
   assert.equal(result.status, 0, `bash -n: ${line}\n${result.stderr}`);

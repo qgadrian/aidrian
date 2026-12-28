@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -14,7 +14,7 @@ import { HOSTS, humanAnswer } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { cappedOn, delegates, delegationFor, issueRef, lowOnly, parseDelegate, runDelegate } from '../plugins/aidrian/lib/review/delegation.mjs';
-import { DELEGATION_HEADING, emptyState, readLocalState, stateFromComment, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { DELEGATION_HEADING, emptyState, readLocalState, recordFile, stateFromComment, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as mergeCheck, checkMcp } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { check as delegateCheck } from '../plugins/aidrian/lib/rules/review-delegate.mjs';
 
@@ -327,6 +327,25 @@ test('the rule reads every call of a chain, in a shell string, and refuses one i
   assert.match(hook.stderr, /records that the Human left the ship decision/u);
 });
 
+test('a delegation preserves an independent signoff made while its issue is checked', async (t) => {
+  // process-proof: delegation must check its issue against the repository's real base policy.
+  const r = repo(t, { review: { record: 'local' } });
+  r.record(5, stopped());
+  let changed = false;
+  const onIssue = () => {
+    if (changed) return;
+    changed = true;
+    const state = readLocalState(r.project(), 5, 'acme/notes');
+    state.signoffs.other = { head: HEAD, by: 'tester', at: T0 };
+    writeLocalState(r.project(), state);
+  };
+  assert.equal((await delegate(t, r, ['--issue', '9'], { issues: OPEN_ISSUE, onIssue })).code, 0);
+  const saved = readLocalState(r.project(), 5, 'acme/notes');
+  assert.equal(changed, true);
+  assert.equal(saved.signoffs.other.by, 'tester');
+  assert.equal(saved.delegations.at(-1).issue, 'acme/notes#9');
+});
+
 test('aidrian pr delegate records the answer with the follow-up issue, and posts it when the record is not local', async (t) => {
   const r = repo(t, { review: { record: 'local' } });
   r.record(5, stopped());
@@ -389,13 +408,16 @@ test('aidrian pr delegate refuses a follow-up issue it cannot hold to, a moved h
   // A request recorded while the issue is read: the write would lose it, so nothing is written.
   const r = repo(t);
   r.record(5, stopped());
+  let bytes;
   const onIssue = () => {
     const state = readLocalState(r.project(), 5);
     state.pending.push({ id: 'late', kind: 'request', head: HEAD, at: T0, by: 'the Human' });
     writeLocalState(r.project(), state);
+    bytes = readFileSync(recordFile(r.project(), 5, 'acme/notes'), 'utf8');
   };
   await assert.rejects(delegate(t, r, ['--issue', '9'], { issues: OPEN_ISSUE, onIssue }), /the review record of #5 changed while the answer was recorded: run again/u);
   assert.equal(readLocalState(r.project(), 5).delegations, undefined);
+  assert.equal(readFileSync(recordFile(r.project(), 5, 'acme/notes'), 'utf8'), bytes);
 });
 
 test('AC1: the Human leaves it to the session with only low findings open and an issue filed, and the merge runs with no second question', async (t) => {

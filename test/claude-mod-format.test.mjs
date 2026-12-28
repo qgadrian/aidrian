@@ -342,6 +342,8 @@ test('the plan`s progress draws last, pairs the fraction with the phase word, an
     [progress('implementing', { total: 4, complete: 2, inProgress: 1, pending: 1 }), '📋 implementing · 50% (2/4 marked complete)'],
     [progress('in review', { total: 3, complete: 3 }), '📋 in review · 100% (3/3 marked complete)'],
     [progress('implementing', { total: 3, complete: 2 }), '📋 implementing · 66% (2/3 marked complete)'],
+    // The count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%.
+    [progress('implementing', { total: 50, complete: 29 }), '📋 implementing · 58% (29/50 marked complete)'],
     [progress('done', { total: 4, complete: 4 }), '📋 done · 4/4 marked complete'],
     [progress('not started', { total: 2, pending: 2 }), '📋 not started · 0% (0/2 marked complete)'],
     [progress('planning'), '📋 planning'],

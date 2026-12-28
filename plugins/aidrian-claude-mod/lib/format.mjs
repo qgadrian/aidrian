@@ -216,6 +216,8 @@ export function harnessParts({ lessons, decisions, worktrees, audits }) {
 // `📋 done · 4/4 marked complete`, with no percentage: finished plans are kept as the durable record, so a `100%` of one
 // would draw as a live task that has just finished. The fraction never draws without the phase word, and with no slice
 // the word stands alone; nothing draws for a phase the snapshot could not name, so no fraction draws by itself.
+// The count is multiplied before it is divided: `29 / 50 * 100` is the double just below 58, which would floor to 57
+// beside a fraction every reader sees as 58%.
 export function progressParts(progress) {
   if (!isObject(progress)) return [];
   const phase = textOf(progress.phase, DISPLAY_CAPS.name);
@@ -223,7 +225,7 @@ export function progressParts(progress) {
   const { total, complete } = isObject(progress.slices) ? progress.slices : {};
   if (!isCount(total) || !isCount(complete) || total === 0) return [part(`📋 ${phase}`)];
   const marked = `${complete}/${total} marked complete`;
-  const words = phase === 'done' ? `done · ${marked}` : `${phase} · ${Math.floor((complete / total) * 100)}% (${marked})`;
+  const words = phase === 'done' ? `done · ${marked}` : `${phase} · ${Math.floor((complete * 100) / total)}% (${marked})`;
   return [part(`📋 ${words}`)];
 }
 

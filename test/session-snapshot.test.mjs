@@ -1667,6 +1667,8 @@ test('the line pairs the fraction with the phase word, and shows neither without
   assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 4, complete: 2 }) }), '📋 implementing · 50% (2/4 marked complete)');
   assert.equal(line({ plan: 'p.md', phase: 'in review', slices: counts({ total: 3, complete: 3 }) }), '📋 in review · 100% (3/3 marked complete)');
   assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 3, complete: 2 }) }), '📋 implementing · 66% (2/3 marked complete)', 'the whole-number floor: one slice short never reads 100%');
+  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 50, complete: 29 }) }), '📋 implementing · 58% (29/50 marked complete)',
+    'the count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%');
   assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 4, complete: 4 }) }), '📋 done · 4/4 marked complete', 'a finished plan shows no percentage');
   assert.equal(line({ plan: 'p.md', phase: 'not started', slices: counts({ total: 2, pending: 2 }) }), '📋 not started · 0% (0/2 marked complete)');
   assert.equal(line({ plan: 'p.md', phase: 'planning', slices: counts({}) }), '📋 planning', 'with no slice the phase word stands alone');

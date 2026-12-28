@@ -51,14 +51,15 @@ function changeRows(pr, detail) {
 // word, and a `done` plan shows no percentage: finished plans are kept as the durable record, so a `100%` of one would
 // read as a live task that has just finished. With no slice the word stands alone; a phase the snapshot could not name
 // shows nothing, so no fraction ever stands by itself. In detail the plan's own file name follows, as a change's
-// title does.
+// title does. The count is multiplied before it is divided: `29 / 50 * 100` is the double just below 58, which would
+// floor to 57 beside a fraction every reader sees as 58%.
 function progressRows(progress, detail) {
   if (!progress?.phase) return [];
   const { total = 0, complete = 0 } = progress.slices ?? {};
   const row = [span(`📋 Plan: ${progress.phase}`)];
   if (total > 0) {
     const marked = `${complete} of ${total} slices marked complete`;
-    row.push(span(' · ', 'muted'), span(progress.phase === 'done' ? marked : `${Math.floor((complete / total) * 100)}% (${marked})`));
+    row.push(span(' · ', 'muted'), span(progress.phase === 'done' ? marked : `${Math.floor((complete * 100) / total)}% (${marked})`));
   }
   const rows = [row];
   if (detail && progress.plan) rows.push([span(progress.plan, 'muted')]);

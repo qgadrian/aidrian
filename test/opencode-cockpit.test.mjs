@@ -100,6 +100,9 @@ test('the plan row pairs its phase word with the slices marked complete, and a d
   // The whole-number floor, so a plan one slice short of finished never reads 100%.
   const nearly = { progress: { plan: 'p.md', phase: 'implementing', slices: counted(3, 2) } };
   assert.deepEqual(plain(rows(nearly)), ['📋 Plan: implementing · 66% (2 of 3 slices marked complete)']);
+  // The count is multiplied before it is divided: dividing first floors 29 of 50 to 57 beside a fraction that reads 58%.
+  const half = { progress: { plan: 'p.md', phase: 'implementing', slices: counted(50, 29) } };
+  assert.deepEqual(plain(rows(half)), ['📋 Plan: implementing · 58% (29 of 50 slices marked complete)']);
 });
 
 test('the plan row stands down for no plan, an unnamed phase, the key off, and a snapshot that predates it', () => {

@@ -351,6 +351,10 @@ const unavailableSegment = (errors) => {
   return `⚠️ unavailable: ${names.length === SECTIONS.length ? 'every section' : names.join(', ')}`;
 };
 
+// The whole-number floor of `part` of `whole`, the count multiplied before it is divided: `29 / 50 * 100` is the double
+// just below 58, which would floor to 57 beside a fraction every reader sees as 58%.
+const percent = (part, whole) => Math.floor((part * 100) / whole);
+
 // The resolved plan's progress, the line's last segment: the phase word, then the whole-number floor of the slices
 // marked complete with the fraction behind it, `📋 implementing · 50% (2/4 marked complete)`, so a plan one slice short
 // of finished never reads `100%`. A plan whose frontmatter is already `complete` gives `📋 done · 4/4 marked complete`,
@@ -363,7 +367,7 @@ function progressSegment(progress) {
   if (!(total > 0)) return `📋 ${progress.phase}`;
   const marked = `${complete}/${total} marked complete`;
   if (progress.phase === 'done') return `📋 done · ${marked}`;
-  return `📋 ${progress.phase} · ${Math.floor((complete / total) * 100)}% (${marked})`;
+  return `📋 ${progress.phase} · ${percent(complete, total)}% (${marked})`;
 }
 
 // The snapshot as one line of plain text for a status line: its segments that hold something, joined by ` · `, or ''.

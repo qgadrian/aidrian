@@ -13,16 +13,21 @@
 //   - the caveats about the rules a generated role carries are printed before the first write, never after the last,
 //     so a run that throws between them cannot install a role and say nothing about what its rules mean;
 //   - the retirements run before the writes, and one write that fails stops neither the rest nor them, so a grant the
-//     project has narrowed is gone even where an unrelated role could not be written.
+//     project has narrowed is gone even where an unrelated role could not be written;
+//   - the writes that make room run before the ones that take it, and each is held against what the run has completed
+//     rather than what it planned, so a removal or a shrink that failed cannot let a later write pass the budget.
 
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { SOURCE_FOLDER, registration } from './agent-registration.mjs';
+import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
+import { DEFINITION_CAP, readDefinition } from './hosts/claude-code-agents.mjs';
+import {
+  ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine,
+} from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
 const usage = 'preview | sync --opencode [--dry-run | --check]';
@@ -33,12 +38,25 @@ const WORDS = {
   'out-of-sync': 'out of sync',
   unregistered: 'not registered',
 };
-// What a retired generated definition is retired for, in each mode's own words.
+// What a retired generated definition is retired for, in each mode's own words. `refused` and `unestablished` are two
+// different claims and must read as two: the first says the translation read the source and will not carry it over,
+// which is a verdict on the source; the second says this reader could not establish the source's frontmatter, which is
+// a verdict on the reader, and its line has to carry what follows from that -- that whatever the source now grants,
+// a revocation included, is **not** installed, and that the fix is the frontmatter at the line the role's own refusal
+// names. Saying `the translation no longer carries over` for both asserted a reading that never happened.
 const RETIRED = {
   gone: 'generated with no source left',
   refused: 'generated for a source the translation no longer carries over',
   budget: 'generated for a source this run refuses to rewrite',
+  unestablished: 'generated for a source this reader could not establish, so whatever that source now grants is not installed',
 };
+
+// What a run that writes says when the file is gone, which carries the same distinction: the removal, the reason it is
+// this reader's limit and not a verdict on the source, what is therefore not installed, and what to do about it.
+const REMOVED = {
+  unestablished: (target) => `removed ${target}, since this reader could not establish its source: whatever that source now grants, a revocation included, is not installed; fix the frontmatter at the line its refusal names and run again`,
+};
+const removedLine = (removal) => (REMOVED[removal.why] ?? ((target) => `removed ${target}`))(removal.target);
 
 // Everything this command prints, one line per argument, each escaped whole before anything is joined (shownLine): a
 // project's own file names, frontmatter keys and values reach these lines, and both a path and a decoded quoted key may
@@ -90,8 +108,24 @@ function write(root, { target, current, text }) {
   }
 }
 
-function remove(root, { target, current }) {
-  if (reread(root, target) !== current) throw new Error(`${target}: file changed during sync`);
+// Removes a generated definition after reading it again and matching it, byte for byte, against the file the scan read
+// (`digest`). Decoded text was not enough: two byte sequences that are no UTF-8 at all decode to the same replacement
+// character, so a file replaced by a different malformed one compared equal.
+//
+// **The window this does not close.** There is no compare-and-unlink: the comparison is one system call and the
+// removal is another, and `unlink` takes a path, not the descriptor the comparison read. A writer that replaces the
+// path between the two has its replacement removed, and no ordering of these calls prevents it. What the comparison
+// does rule out is the common case -- a file changed before this run reached it -- and the lock in the git folder
+// rules out another run of this command. Neither covers an editor or a checkout writing at that moment
+// (docs/project-folder.md).
+export function remove(root, { target, digest }) {
+  // Read with the same reader the scan used: it opens nonblocking, so a path replaced by a FIFO never hangs this run
+  // with the sync lock in its hand, and it reads nothing larger than a definition, so a replacement of any size is
+  // turned away before its bytes are read rather than after. A plain read of the path gave up both.
+  const found = readDefinition(path.join(root, target), DEFINITION_CAP, { digest: true });
+  if (typeof digest !== 'string' || !found?.digest || found.digest !== digest) {
+    throw new Error(`${target}: file changed during sync`);
+  }
   try {
     unlinkSync(path.join(root, target));
   } catch (error) {
@@ -102,6 +136,55 @@ function remove(root, { target, current }) {
 // The roles a sync would write: an unregistered one, and one whose generated definition no longer matches its source.
 const changed = (roles) => roles.filter((role) => ['unregistered', 'out-of-sync'].includes(role.state));
 
+// The roles this run actually wrote, each held against what the run has **completed** rather than what it planned: the
+// whole-run projection credits every removal and every shrink, and a run goes on after one of those fails, so a later
+// addition could pass the limit the projection was taken against and leave the folders unreadable to the next scan.
+// The writes that make room go first, smallest change in bytes first, so no moment of a run that stops part way --
+// a failure, an interruption -- leaves the folders larger than the finished run would. A write is refused for a limit
+// it makes worse, never for one it finds broken and brings closer (worseCapacity): folders already past a limit come
+// back under it through these writes, and refusing them all is a state no rerun can leave.
+function publish(root, updates, folders, failures) {
+  const written = new Set();
+  const retired = new Set();
+  for (const role of [...updates].sort((a, b) => writeChange(a).bytes - writeChange(b).bytes)) {
+    const change = writeChange(role);
+    const over = folders.worse(change);
+    if (over) {
+      failures.push(`${role.target}: not written (it would leave the folders OpenCode reads at ${over}, which the next run could not read whole); rerun sync after resolving it`);
+      staleGrant(root, role, folders, failures, retired);
+      continue;
+    }
+    try {
+      write(root, role);
+      folders.apply(change);
+      written.add(role);
+    } catch (error) {
+      failures.push(error.message);
+      staleGrant(root, role, folders, failures, retired);
+    }
+  }
+  return { written, retired };
+}
+
+// A write that did not happen leaves the installed definition exactly where it was, and with it every rule the source
+// no longer yields: a role narrowed from a shell to a read-only one keeps asking OpenCode to run commands its source
+// stopped granting. That is the state a run refused whole already answers for (agent-registration.mjs budgetAnswer), by
+// the same rule, so a file that grants more than its source now does is retired here too, whether the write was refused
+// for the budget or failed outright. A file that asks for nothing new keeps the definition it has, since retiring that
+// buys no safety and costs a project a working role. The removal re-reads the file and compares it with the one the
+// scan read, so a definition another writer has since changed is never the one this takes away.
+function staleGrant(root, role, folders, failures, retired) {
+  if (typeof role.current !== 'string' || !grantsMoreThan(role.current, role.permissions)) return;
+  const removal = { target: role.target, current: role.current, bytes: role.currentBytes, digest: role.currentDigest };
+  try {
+    remove(root, removal);
+    folders.apply(removalChange(removal));
+    retired.add(role);
+  } catch (error) {
+    failures.push(error.message);
+  }
+}
+
 // What a run says it did or would do to a role it writes, so a dry run never reads as a write and a check never reads
 // as either: a state alone for `--check`, and the file for the other two.
 function wording(values) {
@@ -111,7 +194,7 @@ function wording(values) {
 }
 
 function sync(root, values) {
-  const { stop, roles, removals } = registration(root);
+  const { stop, roles, removals, inventory } = registration(root);
   if (stop) throw new Error(stop);
   const refused = roles.filter((role) => role.state === 'refused');
   const conflicts = roles.filter((role) => role.state === 'conflict');
@@ -119,33 +202,33 @@ function sync(root, values) {
   const writing = !values.check && !values['dry-run'];
   const said = wording(values);
   const failures = [];
+  const folders = ledger(inventory);
   // Before the first file is touched, not after the last: a role installed by a run that then threw would otherwise
   // carry rules nothing had said anything about.
   if (writing && (updates.length || removals.length)) print(...caveats(roles));
   for (const removal of removals) {
     if (!writing) {
-      print(`${removal.id}: ${values.check ? RETIRED[removal.why] : 'would remove'} (${removal.target})`);
+      // A dry run is the mode whose whole purpose is reading a deletion before it happens, so it says why: `would
+      // remove` alone told a reader nothing about which claim the removal makes, least of all that the source's own
+      // changes are not installed either. Every mode now names the reason.
+      const reason = RETIRED[removal.why];
+      print(`${removal.id}: ${values.check ? reason : `would remove: ${reason}`} (${removal.target})`);
       continue;
     }
     try {
       remove(root, removal);
-      print(`${removal.id}: removed ${removal.target}`);
+      folders.apply(removalChange(removal));
+      print(`${removal.id}: ${removedLine(removal)}`);
     } catch (error) {
       failures.push(error.message);
       print(`${removal.id}: still there (${removal.target})`);
     }
   }
+  const { written, retired } = writing ? publish(root, updates, folders, failures) : { written: new Set(updates), retired: new Set() };
   for (const role of roles) {
-    let wrote = updates.includes(role);
-    if (wrote && writing) {
-      try {
-        write(root, role);
-      } catch (error) {
-        failures.push(error.message);
-        wrote = false;
-      }
-    }
+    const wrote = written.has(role);
     print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));
+    if (retired.has(role)) print(`${role.id}: removed ${role.target}`);
   }
   const drift = updates.length + removals.length + refused.length + conflicts.length;
   if (!drift) print('Project agents are up to date for OpenCode');

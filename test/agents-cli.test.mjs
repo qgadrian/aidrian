@@ -2,13 +2,14 @@
 // overwrites. Every case runs on its own mkdtemp Git checkout, through cliCall in the test's own process.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { SOURCE_FOLDER, registration } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { SOURCE_FOLDER, registration, removalChange } from '../plugins/aidrian/lib/agent-registration.mjs';
+import { remove } from '../plugins/aidrian/lib/agents-cli.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -327,7 +328,8 @@ test('a folder the scan cannot read whole stops the run and registers nothing', 
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
 });
 
-// A read that failed is not a verdict on what a source grants, so it retires nothing: the definition an earlier sync
+// A source whose **bytes** could not be read is the source failing, not this reader, so it retires nothing: the
+// definition an earlier sync
 // wrote from a source that was readable then is working state, and removing it on an unreadable source would destroy
 // that state on no evidence. The role is still refused, by itself, and the run still exits 1.
 test('a source that cannot be read leaves its generated definition exactly where it is', async (t) => {
@@ -416,24 +418,364 @@ test('an over-budget run retires only the roles whose grants narrowed', async (t
   const { get, put, run, source } = fixture(t);
   source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
   source('reworded-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  // The filler is installed first, so the folders are already nearly full when the two rewrites below are judged.
+  // Each write is now judged on its own (blockedWrites), so the role this test is about has to be a **blocked** write:
+  // a fixture where it fits is a fixture where nothing retires, whatever its name says.
   assert.equal((await run('sync', '--opencode')).status, 0);
   const kept = get(target('reworded-reviewer'));
-  // One narrows its grant; the other only changes its instructions, which is out of sync and grants nothing new.
-  source('narrowed-reviewer', { extra: ['tools: Read'] });
-  source('reworded-reviewer', { extra: ['tools: Read, Write, Edit, Bash'], body: 'Review only the diff.' });
-  const count = 17;
-  const size = Math.floor((SCAN_BUDGET.bytes - 4000) / count);
-  for (let each = 0; each < count; each += 1) {
-    const head = definition({ name: `filler-${each}`, body: '' });
-    put(`${SOURCE_FOLDER}/filler-${each}.md`, head + 'x'.repeat(size - Buffer.byteLength(head)));
+  assert.match(get(target('narrowed-reviewer')), /"action":"shell"/);
+  // The folders OpenCode reads are filled by hand-written definitions rather than by more sources, so the source scan
+  // stays well inside its own budget and only the target folder is near its cap.
+  const head = '---\ndescription: "Theirs."\nmode: subagent\n---\n\n';
+  let pad = SCAN_BUDGET.bytes - Buffer.byteLength(kept, 'utf8') - Buffer.byteLength(get(target('narrowed-reviewer')), 'utf8') - 20_000;
+  for (let each = 0; pad > 0; each += 1) {
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(take - head.length));
+    pad -= take;
   }
+
+  // Both grow past what is left, so both writes are blocked. One narrows its grant as it grows; the other only
+  // changes its instructions, which is out of sync and grants nothing new.
+  // The narrowing one grows more, so it is judged after the other: a shrinking write would simply be written, which
+  // is what this rule now allows, and then nothing here would be refused at all.
+  source('narrowed-reviewer', { extra: ['tools: Read'], body: 'xxxxxxxx\n'.repeat(6_000) });
+  source('reworded-reviewer', { extra: ['tools: Read, Write, Edit, Bash'], body: 'xxxxxxxx\n'.repeat(3_000) });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(`${result.stdout}${result.stderr}`, /narrowed-reviewer: refused: writing it would leave the folders OpenCode reads at/, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /narrowed-reviewer: removed \.opencode\/agents\/narrowed-reviewer\.md/, result.stdout);
+  assert.throws(() => get(target('narrowed-reviewer')), { code: 'ENOENT' }, 'a grant the source no longer yields stays installed');
+  assert.doesNotMatch(result.stdout, /reworded-reviewer: removed/, result.stdout);
+  assert.match(result.stdout, /reworded-reviewer: refused: writing it would leave the folders OpenCode reads at/);
+  assert.equal(get(target('reworded-reviewer')), kept, 'a role that granted nothing new keeps the definition it had');
+  // And a role that fits is untouched by another role's refusal: the hand-written padding is still kept, not removed.
+  assert.equal(typeof get(`${TARGET_FOLDER}/theirs-0.md`), 'string');
+});
+
+// What the installed file grants is read off its frontmatter alone. Read from the whole file, a `permissions:` line in
+// the role's own instructions answered for a table this reader cannot read back, so a deny-only example in the body
+// made a shell grant read as no wider than a read-only source, and the over-budget run that cannot replace that file
+// left it installed with the wider rules.
+test('an over-budget run retires an installed table it cannot read back, whatever its instructions say', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('edited-reviewer', { extra: ['tools: Read'] });
+  // Its generated file, hand-edited to a permission table written as a YAML block list, with a deny-only example
+  // standing at the start of a line of the prompt. The marker is untouched, so the file is still this command's own.
+  put(target('edited-reviewer'), [
+    '---', GENERATED_MARKER, 'description: "Reviews a change."', 'mode: subagent', 'permissions:',
+    '  - action: "*"', '    resource: "*"', '    effect: deny', '  - action: shell', '    resource: "*"',
+    '    effect: ask', '---', '', 'Review the change. Write its table as', 'permissions: [{"action":"*","resource":"*","effect":"deny"}]', '',
+  ].join('\n'));
+  // The folders are filled by hand-written definitions, and this role's own source grows, so **its** write is the one
+  // the budget blocks: with each write judged on its own, a fixture where it fits is one where nothing retires.
+  const head = '---\ndescription: "Theirs."\nmode: subagent\n---\n\n';
+  let pad = SCAN_BUDGET.bytes - 40_000;
+  for (let each = 0; pad > 0; each += 1) {
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(take - head.length));
+    pad -= take;
+  }
+  source('edited-reviewer', { extra: ['tools: Read'], body: 'xxxxxxxx\n'.repeat(6_000) });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /edited-reviewer: refused: writing it would leave the folders OpenCode reads at/, result.stdout);
+  assert.match(result.stdout, /edited-reviewer: removed \.opencode\/agents\/edited-reviewer\.md/);
+  assert.throws(() => get(target('edited-reviewer')), { code: 'ENOENT' }, 'the rules it carried are not left installed');
+});
+
+// A key the mapping does not read is recorded by name, and its value is neither read nor judged. No host ever loads a
+// source -- the folders a host reads roles from are all under `.opencode/`, and the sources are in `.claude/agents` --
+// and the definition this command generates carries the names of the dropped keys and none of their text, so there is
+// nothing a value of theirs could break. Judging them refused forms every other reader accepts, and a refused source
+// retires the role an earlier sync generated, so each refusal took a role a project had running.
+test('a source is registered whatever the values of the keys the mapping does not read', async (t) => {
+  const { get, put, run } = fixture(t);
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---',
+    'name: local-reviewer',
+    'description: Reviews a change against the project rules.',
+    'tools: Read, Grep, Glob',
+    'model: sonnet # fallback: haiku',
+    'thresholds: {1: a, 2: b}',
+    'escapes: ["\\u0041", \'it\'\'s\']',
+    'servers:',
+    '  - one',
+    '    - two',
+    '---',
+    '',
+    'Review the change.',
+    '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  // The keys the mapping does read are read unchanged, and the ones it does not are named to the role, never quoted.
+  const text = get(target('local-reviewer'));
+  assert.match(text, /description: "Reviews a change against the project rules\."/);
+  assert.deepEqual(JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).map((rule) => `${rule.action}:${rule.effect}`),
+    ['*:deny', 'read:ask', 'grep:ask', 'glob:ask']);
+  assert.match(text, /Settings of your source that do not apply here: model, thresholds, escapes, servers\./);
+  assert.doesNotMatch(text, /sonnet|haiku|one|two/u, 'no text of a value the mapping dropped reaches the definition');
+  assert.equal((await run('sync', '--opencode', '--check')).status, 0);
+});
+
+// **The narrowing the parser brings.** An ignored key's value is still never resolved -- no tag applied, no alias
+// followed, no judgement of what it means -- but the document it stands in is now parsed as a whole, so a source that
+// is not YAML at all is refused where it used to be read for the keys the mapping needs. That is the host's own
+// answer: every folder a role is loaded from is read with a real YAML parser, so a document this one refuses is one no
+// host reads a role from, and registering from it generated a role for a file the host would not load.
+test('a source whose ignored value is not YAML at all is refused, naming the line', async (t) => {
+  const { get, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read', 'escapes: ["\\q"]'] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-reviewer: refused: line 5: invalid escape sequence \\q/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+});
+
+// Where a value ends is a question both readers of a definition must ask, and it is not the question of whether the
+// value is YAML. The plugin reads the source's own keys, and those keys decide what the role may do: an unclosed
+// `model: [` above a `tools: Read, Bash` leaves that `tools` a line YAML reads as data inside the collection, so a
+// reader that took it for the field would grant a role from a line that is no field at all. The source is refused by
+// the span rule, and because the bytes were read and this reader is what could not read them, the definition an
+// earlier sync generated for **that** role goes with the refusal. Another role's definition is untouched by it.
+test('a mapped key below a value that does not end on its own line grants nothing', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('settled-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = readFileSync(path.join(cwd, target('settled-reviewer')));
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews.', 'model: [', 'tools: Read, Bash', '---', '', 'Review.', '',
+  ].join('\n'));
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 1);
-  assert.match(result.stdout, /narrowed-reviewer: removed \.opencode\/agents\/narrowed-reviewer\.md/);
-  assert.throws(() => get(target('narrowed-reviewer')), { code: 'ENOENT' });
-  assert.doesNotMatch(result.stdout, /reworded-reviewer: removed/, result.stdout);
-  assert.match(result.stdout, /reworded-reviewer: refused: writing them would leave the folders OpenCode reads at/);
-  assert.equal(get(target('reworded-reviewer')), kept, 'a role that granted nothing new keeps the definition it had');
+  // The parser names the line the open collection ran into, which is the mapped key it would have swallowed.
+  assert.match(result.stdout, /local-reviewer: refused: line 5: flow sequence in block collection must be sufficiently indented and end with a \]/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'no definition is written from the swallowed line');
+  // The refusal takes this role's own definition and no other: `settled-reviewer` is untouched by it.
+  assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed);
+});
+
+// The other half of that rule, and the destructive half: punctuation inside a plain scalar is not syntax. An
+// apostrophe in a description, a stray bracket in one, or a quote inside an item of a flow sequence all read as the
+// characters they are. Reading them as openers refused the definition, and on a file the host loads it stopped the
+// whole run, so one apostrophe anywhere in a project would have cost it every role.
+test('ordinary punctuation in a value is no unterminated value, in a source or in a definition already there', async (t) => {
+  const { get, put, run } = fixture(t);
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', "description: Reviewer's notes [draft], \"as written\"",
+    'tools: [Read, Grep]', 'models: [a, a"b]', 'notes: Review tasks [draft', '---', '', 'Review.', '',
+  ].join('\n'));
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nnotes: Reviewer\'s own [draft\n---\n\nTheirs.\n');
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-reviewer: wrote \.opencode\/agents\/local-reviewer\.md/);
+  assert.match(get(target('local-reviewer')), /description: "Reviewer's notes \[draft\], \\"as written\\""/);
+  assert.match(get(target('local-reviewer')), /Settings of your source that do not apply here: models, notes\./);
+});
+
+// A file whose frontmatter block never closes is a file this reader could not frame, which is not the same answer as a
+// file with no frontmatter at all: the first is a limit of this reader, the second a source that says nothing. Both
+// take the installed definition now -- an unestablished source fails closed -- but they say different things about
+// why, and only the second claims the translation read the source.
+test('a frontmatter block that never closes says so, and claims its stem where the host would load it', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = readFileSync(path.join(cwd, target('local-reviewer')));
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, '---\nname: local-reviewer\ndescription: Reviews.\n\nReview.\n');
+  const refused = await run('sync', '--opencode');
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /local-reviewer: refused: line 1: its frontmatter block is opened by "---" and never closed/);
+  // A limit of this reader, so the installed grant goes and the line says the revocation is not installed either.
+  assert.match(refused.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof installed, 'object');
+
+  // The same shape in a folder the host reads claims that file's own stem, and the run reports it and goes on.
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nname: something\n\nTheirs.\n');
+  const discovered = await run('sync', '--opencode');
+  assert.equal(discovered.status, 1, 'the source above is still refused, which is what this exit says');
+  assert.match(discovered.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(line 1: its frontmatter block is opened by "---" and never closed\)/);
+  assert.doesNotMatch(discovered.stderr, /theirs/u, 'no file stops the run for what its frontmatter might have held');
+});
+
+// Clearing a tool list is the plainest revocation a source can carry, and both spellings of it must revoke. A bare
+// `tools:` was refused as a value this reader could not establish, which preserves the installed definition, while
+// `tools: ""` reached the verdict that retires it: one spelling kept the shell grant the other took away.
+test('every spelling of an emptied tool list retires the grant it revokes', async (t) => {
+  // One checkout for every spelling: each round installs the shell-capable role again, clears the list the next way
+  // and must lose the same grant, so the spellings are varied in the same project rather than in seven of them.
+  const { get, run, source } = fixture(t);
+  for (const cleared of ['tools:', 'tools: ""', 'tools: # cleared', 'tools: null', 'tools: ~', "tools: ''", 'tools: "" # cleared']) {
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, cleared);
+    assert.match(get(target('local-reviewer')), /"action":"shell"/, cleared);
+    source('local-reviewer', { extra: [cleared] });
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 1, cleared);
+    assert.match(result.stdout, /local-reviewer: refused: `tools` has an empty value; write a value, or leave the key out/, cleared);
+    assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/, cleared);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, cleared);
+  }
+});
+
+// A comment after a flow collection is a comment; a hash inside one of its quoted items is part of that item. Reading
+// the first spaced hash as a comment cut the collection in half and refused `tools` as an unterminated sequence, which
+// is a false refusal on the keys the mapping actually reads -- the half of this reader that measures clean against a
+// real parser.
+// Both spellings of a quoted item, because only the double-quoted one was covered when this was first fixed and the
+// single-quoted one kept its bug: YAML's only escape inside single quotes is the doubled apostrophe, and reading the
+// first of that pair as the closing quote cut the value at a hash after it, or left the collection open over one.
+test('a hash inside a quoted item is part of it, in either quote, and a comment after the collection is not', async (t) => {
+  const { get, run, source } = fixture(t);
+  const asked = (text) => JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).filter((rule) => rule.effect === 'ask').map((rule) => rule.action);
+  source('local-reviewer', { extra: [
+    'tools: [Read, Grep] # the usual',
+    'models: ["a #1", b] # a note',
+    "notes: ['it'' #one', 'two'] # and one more",
+    "aside: 'it'' #one'",
+  ] });
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.deepEqual(asked(get(target('local-reviewer'))), ['read', 'grep'], 'the comment went, the tools stayed');
+
+  // The item's own hash reaches the mapping, which refuses it for what it is -- no plain tool name -- rather than for a
+  // sequence this reader cut short. A scoped rule spelled with the doubled apostrophe must reach it too: that refusal
+  // is what retires a definition whose source has narrowed, and a value cut short never gets there.
+  for (const tools of ['tools: ["Read #1", "Grep"]', "tools: ['Bash(git diff:*)'' #scoped']", "tools: ['Read'' #1']"]) {
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, tools);
+    assert.ok(asked(get(target('local-reviewer'))).includes('shell'), tools);
+    source('local-reviewer', { extra: [tools] });
+    const refused = await run('sync', '--opencode');
+    assert.equal(refused.status, 1, tools);
+    assert.match(refused.stdout, /local-reviewer: refused: Expected plain tool names/, tools);
+    assert.doesNotMatch(refused.stdout, /unterminated flow sequence|does not end on its own line/u, `${tools}: the value was read whole`);
+    // And because the mapping reached its verdict, the wider rules of the earlier sync are gone.
+    assert.match(refused.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/, tools);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, tools);
+  }
+});
+
+// **What cannot be read decides which way a refusal fails**, and the two unreadables are not the same thing.
+//   unread         the bytes are unavailable. The source is what cannot be read, nothing says its content changed, and
+//                  the installed file came from a source that was readable when it was written: it stands. Retiring
+//                  here would make one symlink a denial of every role in the project.
+//   unestablished  the bytes were read and the content is in hand; this reader is what could not read it. The installed
+//                  grant then stands on an untrusted reader's say-so, so the grant goes. A source narrowing a shell to
+//                  a read-only role must not keep the shell because the reader could not parse the file around it.
+test('a refusal of this reader fails closed, and one of the bytes preserves', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  const install = async () => {
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0);
+    const installed = readFileSync(path.join(cwd, target('local-reviewer')));
+    assert.match(installed.toString('utf8'), /"action":"shell"/);
+    return installed;
+  };
+
+  // Frontmatter this reader cannot establish, while the source revokes the shell: the file goes, and the line says
+  // the reading failed, that the revocation is not installed either, and what to do about it.
+  await install();
+  source('local-reviewer', { extra: ['tools: Read', 'model: one', 'model: two'] });
+  const unestablished = await run('sync', '--opencode');
+  assert.equal(unestablished.status, 1);
+  assert.match(unestablished.stdout, /local-reviewer: refused: `model` \(line 6\): the key appears twice/);
+  assert.match(unestablished.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source: whatever that source now grants, a revocation included, is not installed; fix the frontmatter at the line its refusal names and run again/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, 'the shell it could not vouch for is gone');
+
+  // The bytes of the source, not this reader: the installed definition is left byte for byte where it was.
+  const installed = await install();
+  chmodSync(path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`), 0o000);
+  let unread;
+  try {
+    unread = await run('sync', '--opencode');
+  } finally {
+    chmodSync(path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`), 0o600);
+  }
+  assert.equal(unread.status, 1);
+  assert.match(unread.stdout, /local-reviewer: refused: \.claude\/agents\/local-reviewer\.md: not a readable regular file/);
+  assert.doesNotMatch(unread.stdout, /local-reviewer: removed/, unread.stdout);
+  assert.deepEqual(readFileSync(path.join(cwd, target('local-reviewer'))), installed, 'byte for byte where it was');
+
+  // An installed definition that demonstrably grants nothing past the deny-all has no grant to revoke, so a source
+  // this reader cannot establish costs it nothing: there is nothing there to fail closed about.
+  const denyOnly = `---\n${GENERATED_MARKER}\ndescription: "Reviews."\nmode: subagent\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n---\n\nReview it.\n`;
+  put(target('local-reviewer'), denyOnly);
+  source('local-reviewer', { extra: ['tools: Read', 'model: one', 'model: two'] });
+  const nothingToLose = await run('sync', '--opencode');
+  assert.equal(nothingToLose.status, 1);
+  assert.match(nothingToLose.stdout, /local-reviewer: refused: `model` \(line 6\): the key appears twice/);
+  assert.doesNotMatch(nothingToLose.stdout, /local-reviewer: removed/, nothingToLose.stdout);
+  assert.equal(get(target('local-reviewer')), denyOnly, 'a role granting nothing keeps the file it had');
+
+  // A source that was read and does not carry over: its installed rules are rules this mapping would not write now,
+  // and its line makes the other claim -- the translation read it and will not carry it.
+  await install();
+  source('local-reviewer', { extra: ['tools: Read', 'permissionMode: acceptEdits'] });
+  const understood = await run('sync', '--opencode');
+  assert.equal(understood.status, 1);
+  assert.match(understood.stdout, /local-reviewer: refused: permissionMode "acceptEdits" has no OpenCode equivalent/);
+  assert.match(understood.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md$/mu);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+});
+
+// **These two were fixtures that pinned a defect.** Both shapes are ordinary YAML a real loader reads -- a note folded
+// over the line below it, and a comment above an indentless tool list -- and both were asserted here as deletions of an
+// installed role, which turned the reader's own bugs into this suite's contract. They assert the role **survives** now:
+// an edit to an ignored note, or a comment above a list, changes what the role is granted by nothing at all.
+test('an ordinary edit a loader reads keeps the role it belongs to, and its grant', async (t) => {
+  const shapes = [
+    ['a note folded over the line below it', ['tools: Read, Write, Edit, Bash', 'notes: First line', '  [draft'],
+      ['read', 'edit', 'shell']],
+    ['a comment above an indentless tool list', ['tools: # only read', '- Read'], ['read']],
+    ['a comment above an indented tool list', ['tools: # only read', '  - Read', '  - Grep'], ['read', 'grep']],
+    ['a nested block scalar holding a bracket', ['tools: Read', 'notes:', '  body: |', '    [a', '    b'], ['read']],
+  ];
+  for (const [what, extra, granted] of shapes) {
+    const { get, put, run, source } = fixture(t);
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    assert.equal((await run('sync', '--opencode')).status, 0, what);
+    assert.match(get(target('local-reviewer')), /"action":"shell"/, what);
+
+    put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+      '---', 'name: local-reviewer', 'description: Reviews a change.', ...extra, '---', '', 'Review it.', '',
+    ].join('\n'));
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 0, `${what}: ${result.stdout}${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /local-reviewer: (refused|removed)/u, `${what}: nothing about this edit refuses the role`);
+    const text = get(target('local-reviewer'));
+    assert.deepEqual(JSON.parse(/^permissions: (\[.*\])$/mu.exec(text)[1]).filter((rule) => rule.effect === 'ask').map((rule) => rule.action),
+      granted, `${what}: the grant is what the source says, read as a loader reads it`);
+  }
+});
+
+// The retirement those two used to stand for, on a source that really is one this reader cannot establish: the same
+// key twice, which no loader reads either. Every mode says it in its own words.
+test('a source this reader cannot establish loses its installed grant', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+
+  source('local-reviewer', { extra: ['tools: Read', 'model: one', 'model: two'] });
+  const previewed = await run('preview');
+  assert.equal(previewed.status, 0);
+  assert.match(previewed.stdout, /local-reviewer: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/);
+  const checked = await run('sync', '--opencode', '--check');
+  assert.equal(checked.status, 1);
+  assert.match(checked.stdout, /local-reviewer: generated for a source this reader could not establish/);
+  const dry = await run('sync', '--opencode', '--dry-run');
+  assert.equal(dry.status, 1, 'the role is refused, which this exit says');
+  assert.match(dry.stdout, /local-reviewer: would remove: generated for a source this reader could not establish, so whatever that source now grants is not installed \(\.opencode\/agents\/local-reviewer\.md\)/);
+  assert.equal(typeof get(target('local-reviewer')), 'string', 'a dry run removes nothing');
+
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md, since this reader could not establish its source/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof cwd, 'string');
 });
 
 // A source the translation stops carrying over leaves the rules of an earlier sync installed, so its generated file is
@@ -453,7 +795,9 @@ test('a generated definition whose source became refused is retired, and every m
   const checked = await run('sync', '--opencode', '--check');
   assert.equal(checked.status, 1);
   assert.match(checked.stdout, /local-reviewer: generated for a source the translation no longer carries over/);
-  assert.match((await run('sync', '--opencode', '--dry-run')).stdout, /local-reviewer: would remove \(\.opencode\/agents\/local-reviewer\.md\)/);
+  // Every mode means every mode, `--dry-run` included: it is the one whose purpose is reading a deletion before it
+  // happens, so it names the reason rather than saying only that something would go.
+  assert.match((await run('sync', '--opencode', '--dry-run')).stdout, /local-reviewer: would remove: generated for a source the translation no longer carries over \(\.opencode\/agents\/local-reviewer\.md\)/);
   assert.match(get(target('local-reviewer')), /"action":"shell"/);
 
   const written = await run('sync', '--opencode');
@@ -502,10 +846,11 @@ test('a linked folder above the sources is refused, and nothing below it is read
 // The render adds metadata, permissions and a prompt to a source that passed the input cap on its own, so a sync that
 // judged its input alone could leave the folders OpenCode reads larger than the next scan reads, and then no later
 // check, update or retirement of any role happens at all.
-test('a sync that would leave the agents folders over the scan budget writes nothing', async (t) => {
+test('a sync over the scan budget writes what fits and refuses by name what does not', async (t) => {
   const { get, put, run, source } = fixture(t);
-  // A role registered before the folders grew, whose source then narrows its Bash grant to a scoped rule: it is
-  // out-of-sync, its generated file is still this command's own, and the rules in that file are the wider ones.
+  // A role registered before the folders grew, whose source then narrows its Bash grant: it is out-of-sync, its
+  // generated file is still this command's own, and the rules in that file are the wider ones. Its write **shrinks**,
+  // so the budget lets it through and the revocation lands -- which is the whole point of judging writes one by one.
   source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
   assert.equal((await run('sync', '--opencode')).status, 0);
   assert.match(get(target('narrowed-reviewer')), /"action":"shell"/);
@@ -522,15 +867,22 @@ test('a sync that would leave the agents folders over the scan budget writes not
     put(`${SOURCE_FOLDER}/${id}.md`, head + 'x'.repeat(size - Buffer.byteLength(head)));
   }
   const result = await run('sync', '--opencode');
-  assert.equal(result.status, 1);
-  assert.match(result.stdout, /local-reviewer-0: refused: writing them would leave the folders OpenCode reads at \d+ bytes, over the 1048576 a scan reads, which the next run could not read whole; nothing is written/);
-  for (const id of ids) assert.throws(() => get(target(id)), { code: 'ENOENT' }, id);
-  // The narrowed role is refused like the rest, and the file carrying its earlier, wider rules is retired all the
-  // same: a stale grant goes whatever else the run cannot do, in the one state that also refuses to replace it.
-  assert.match(result.stdout, /narrowed-reviewer: refused: writing them would leave the folders OpenCode reads at/);
-  assert.match(result.stdout, /narrowed-reviewer: removed \.opencode\/agents\/narrowed-reviewer\.md/);
-  assert.throws(() => get(target('narrowed-reviewer')), { code: 'ENOENT' });
-  // A budget that refuses unrelated additions does not keep a stale grant installed: the retirement still runs.
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  const refused = ids.filter((id) => new RegExp(`${id}: refused: writing it would leave the folders OpenCode reads at \\d+ bytes, over the 1048576 a scan reads, which the next run could not read whole; it is not written`, 'u').test(result.stdout));
+  const written = ids.filter((id) => {
+    try {
+      return typeof get(target(id)) === 'string';
+    } catch {
+      return false;
+    }
+  });
+  assert.ok(refused.length > 0, `no role was refused for the budget:\n${result.stdout}`);
+  assert.ok(written.length > 0, 'no role was written, so the budget refused writes that fit');
+  assert.deepEqual(written.filter((id) => refused.includes(id)), [], 'a role was both written and refused');
+  // The revocation landed: the narrowed role is rewritten, and no file of it carries the shell rule it dropped.
+  assert.match(result.stdout, /narrowed-reviewer: rewrote \.opencode\/agents\/narrowed-reviewer\.md/, result.stdout);
+  assert.doesNotMatch(get(target('narrowed-reviewer')), /"action":"shell"/);
+  // And a stale grant with no source at all still goes, whatever else the run cannot do.
   put(`${TARGET_FOLDER}/stale-reviewer.md`, `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: [{"action":"shell","resource":"*","effect":"ask"}]\n---\n\nOld.\n`);
   const again = await run('sync', '--opencode');
   assert.equal(again.status, 1);
@@ -539,11 +891,9 @@ test('a sync that would leave the agents folders over the scan budget writes not
   assert.equal((await run('preview')).status, 0, 'preview reports the same state and never fails for it');
 });
 
-// `aidrian check` asks for the inventory by name, which renders nothing, so it judges the budget on each source's own
-// size: a floor for what its render would be, since the render only ever adds. Without that the check reported no
-// budget at all and ended by offering a command that would refuse every write. The floor is sure of what it names and
-// silent where it cannot be, so a check may say nothing of a projection a sync still refuses, and never the reverse.
-test('an inventory asked by name still names a budget its sources alone pass', async (t) => {
+// `aidrian check` asks for the inventory by name, which hands on no definition, and judges the budget on the same
+// projection the writing run does: the render decides it, so the two cannot differ about a run the sync would refuse.
+test('an inventory asked by name names the budget the writing run refuses', async (t) => {
   const { cwd, put, run } = fixture(t);
   const size = 60_000;
   // Definitions already in the folders the host reads, which the next scan must read too.
@@ -557,13 +907,84 @@ test('an inventory asked by name still names a budget its sources alone pass', a
   }
   const named = registration(cwd, { names: true });
   assert.equal(named.stop, null);
-  const refused = named.roles.filter((role) => role.state === 'refused' && /over the 1048576 a scan reads/u.test(role.reason));
-  assert.equal(refused.length, named.roles.length, JSON.stringify(named.roles.map((role) => [role.id, role.state])));
+  // Each write is judged on its own, so the budget names the ones that cannot land and leaves the rest alone. The
+  // inventory asked by name reaches the same verdicts as the writing run, which is what this test is for.
+  const refused = named.roles.filter((role) => role.state === 'refused' && /over the 1048576 a scan reads/u.test(role.reason ?? ''));
+  assert.ok(refused.length > 0, JSON.stringify(named.roles.map((role) => [role.id, role.state])));
+  assert.ok(refused.length < named.roles.length, 'every write was refused, so the ones that fit were discarded with them');
   assert.deepEqual(named.roles.map((role) => role.text), named.roles.map(() => null), 'by name renders nothing');
-  // The writing answer refuses the same run, and writes nothing.
+  // The writing run refuses exactly the same roles, and writes the others.
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 1);
-  assert.match(result.stdout, /local-reviewer-0: refused: writing them would leave the folders OpenCode reads at/);
+  for (const role of refused) {
+    assert.match(result.stdout, new RegExp(`${role.id}: refused: writing it would leave the folders OpenCode reads at`, 'u'), `${role.id}: ${result.stdout}`);
+  }
+});
+
+// A source's own size is no floor for what it renders to: translation drops the value of every key the mapping does not
+// read, and normalizes line endings, so a source can be larger than the definition made from it by the whole of an
+// ignored block scalar. A projection taken from that size could claim, near the aggregate cap, that a sync will refuse
+// every write when it fits -- a check speaking where it should be silent, which is the direction that costs a project
+// the command. The budget is projected from the render in both answers, so neither claims what the other will not do.
+test('an inventory asked by name claims no refusal for a source that renders smaller than it is', async (t) => {
+  const { cwd, get, put, run } = fixture(t);
+  // The folders the host reads start just under the cap, so any real growth passes it.
+  const head = `---\ndescription: "Theirs."\nmode: subagent\n---\n\n`;
+  const size = 60_000;
+  for (let each = 0; each < 17; each += 1) put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(size - head.length));
+  // A source whose bulk is the value of a key the mapping never reads: 60 KB in, a few hundred bytes out.
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews a change against the project rules.', 'notes: |',
+    ...Array.from({ length: 2_300 }, () => '  padding padding padding'), '---', '', 'Review the change.', '',
+  ].join('\n'));
+  const named = registration(cwd, { names: true });
+  assert.equal(named.stop, null);
+  assert.deepEqual(named.roles.map((role) => [role.id, role.state]), [['local-reviewer', 'unregistered']]);
+  // The writing run is the proof of what the check may claim: it writes the role.
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.equal(typeof get(target('local-reviewer')), 'string');
+});
+
+// The same claim from the other side: counting a generated file at the size it has now, while the run that is being
+// projected would rewrite it smaller, overestimates as surely as the floor underestimated. A role already registered
+// is read as out of sync against its render here, so the projection counts what the sync would leave, not what stands.
+test('an inventory asked by name counts a registered role at what the sync would leave, not what stands', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { body: 'x'.repeat(60_000) });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const head = `---\ndescription: "Theirs."\nmode: subagent\n---\n\n`;
+  for (let each = 0; each < 16; each += 1) put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(60_000 - head.length));
+  // Its source shrinks to nothing, and a second source asks for the room that frees.
+  source('local-reviewer');
+  source('z-reviewer', { body: 'x'.repeat(50_000) });
+  const named = registration(cwd, { names: true });
+  assert.deepEqual(named.roles.filter((role) => role.state === 'refused'), [], JSON.stringify(named.roles.map((role) => [role.id, role.state, role.reason])));
+  assert.deepEqual(named.roles.map((role) => [role.id, role.state]), [['local-reviewer', 'out-of-sync'], ['z-reviewer', 'unregistered']]);
+  assert.deepEqual(named.roles.map((role) => role.text), [null, null], 'by name hands on no definition');
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.equal(typeof get(target('z-reviewer')), 'string');
+  assert.doesNotMatch(get(target('local-reviewer')), /xxxx/);
+});
+
+// Both layers claim the role, and the documented answer is to report the conflict and leave the file exactly as it is.
+// Config claims were read for the IDs that still had a source, so a project that removed the source in the same change
+// that moved the role into config -- the very move this rule covers -- had the old definition retired instead.
+test('a config entry claiming a generated definition whose source is gone is a conflict, not a retirement', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const written = get(target('local-reviewer'));
+  rmSync(path.join(cwd, `${SOURCE_FOLDER}/local-reviewer.md`));
+  put('opencode.json', `${JSON.stringify({ agents: { 'local-reviewer': { mode: 'subagent' } } }, null, 2)}\n`);
+  for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
+    const result = await run(...args);
+    assert.equal(result.status, args[0] === 'preview' ? 0 : 1, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stdout, /local-reviewer: defined twice; also defined in opencode\.json, and \.opencode\/agents\/local-reviewer\.md defines it here too; remove one of the two/, args.join(' '));
+    assert.doesNotMatch(result.stdout, /local-reviewer: (removed|would remove|generated with no source left)/u, args.join(' '));
+    assert.equal(get(target('local-reviewer')), written, args.join(' '));
+  }
 });
 
 // The render adds its marker, fields and preamble to a source that passed the input cap on its own, so a source just
@@ -581,6 +1002,418 @@ test('a source whose generated definition would pass the per-file cap is refused
   // The role that fits is written all the same, and the folder the next scan reads stays readable.
   assert.equal(typeof get(target('small-reviewer')), 'string');
   assert.ok(Buffer.byteLength(get(target('small-reviewer')), 'utf8') <= DEFINITION_CAP);
+});
+
+// The scan that reads a generated definition back reads the file as the checkout holds it, not as the write left it.
+// A checkout that gives these committed files CRLF hands it one byte more a line, so a definition measured at its LF
+// size alone could pass the per-file cap on the way out and be rejected by that very scan on the way back -- which
+// stops the whole run before any role's ownership is read, and leaves no check, update or retirement of any of them.
+test('a definition is measured at the size a CRLF checkout gives it, not the size the write leaves', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('small-reviewer');
+  // Many short lines: well inside the cap as written, and over it once every line ending is CRLF.
+  const lines = 22_000;
+  put(`${SOURCE_FOLDER}/wide-reviewer.md`, definition({ name: 'wide-reviewer', body: 'x\n'.repeat(lines) }));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1, result.stdout);
+  assert.match(result.stdout, /wide-reviewer: refused: its definition would be \d+ bytes, over the 65536 a scan reads; shorten its instructions/);
+  assert.throws(() => get(target('wide-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof get(target('small-reviewer')), 'string');
+  // What the refusal is for: a file of that size in the folders the host reads stops the next run before any role's
+  // ownership is read. The role that was written stays inside the cap in either checkout.
+  const kept = get(target('small-reviewer'));
+  writeFileSync(path.join(cwd, target('small-reviewer')), kept.replaceAll('\n', '\r\n'));
+  rmSync(path.join(cwd, `${SOURCE_FOLDER}/wide-reviewer.md`));
+  const again = await run('sync', '--opencode', '--check');
+  assert.equal(again.status, 0, `${again.stdout}${again.stderr}`);
+  assert.match(again.stdout, /small-reviewer: up to date/);
+});
+
+// The whole-run projection credits every removal and every shrink it plans, and the run goes on after one of them
+// fails, so a later write could pass the very limit the projection was taken against and leave the folders unreadable
+// to the next scan. Each write is held against what the run has **completed** instead.
+test('a removal that failed does not credit the budget it would have freed', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  // Generated definitions with no source left, in a folder nothing can be unlinked from: discovery reads them, and
+  // every retirement fails. A read-only subfolder, not a read-only target folder, so the writes still run.
+  const locked = path.join(cwd, TARGET_FOLDER, 'locked');
+  mkdirSync(locked, { recursive: true });
+  const stale = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n---\n\nOld.\n`;
+  for (let each = 0; each < SCAN_BUDGET.files; each += 1) writeFileSync(path.join(locked, `orphan-${each}.md`), stale);
+  source('local-reviewer');
+  chmodSync(locked, 0o500);
+  let result;
+  try {
+    result = await run('sync', '--opencode');
+  } finally {
+    chmodSync(locked, 0o700);
+  }
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /locked\/orphan-0: still there \(\.opencode\/agents\/locked\/orphan-0\.md\)/);
+  assert.match(result.stderr, new RegExp(`\\.opencode/agents/local-reviewer\\.md: not written \\(it would leave the folders OpenCode reads at ${SCAN_BUDGET.files + 1} definitions, over the ${SCAN_BUDGET.files} a scan reads, which the next run could not read whole\\); rerun sync after resolving it`, 'u'));
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  // What the refusal is for: the folders the host reads are still ones the next run can read whole.
+  const after = await run('sync', '--opencode');
+  assert.equal(after.status, 0, `${after.stdout}${after.stderr}`);
+  assert.equal(typeof get(target('local-reviewer')), 'string');
+});
+
+// Discovery charges a file to the budget by what it read from the disk; a removal must credit back the number it was
+// charged, and no other. Subtracting the size of the decoded text instead freed bytes the folder never held: a byte no
+// encoding claims decodes to a replacement character three bytes wide, so retiring one file credited two bytes a
+// character more than it took, in the preflight and in the ledger alike.
+test('retiring a definition credits the budget exactly what discovery charged it', async (t) => {
+  const { cwd, put, run } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\n`;
+  // A generated definition with no source left, holding a byte that is no UTF-8 sequence, as a legacy encoding leaves.
+  const odd = Buffer.concat([Buffer.from(`${head}caf`, 'utf8'), Buffer.from([0xe9]), Buffer.from('\n', 'utf8')]);
+  put(target('plain-reviewer'), `${head}Old.\n`);
+  writeFileSync(path.join(cwd, target('legacy-reviewer')), odd);
+  const measured = odd.length + Buffer.byteLength(`${head}Old.\n`, 'utf8');
+
+  const { inventory, removals } = registration(cwd);
+  assert.deepEqual(removals.map((each) => each.id).sort(), ['legacy-reviewer', 'plain-reviewer']);
+  assert.ok(inventory.bytes >= measured, `the charge is never under what was read: ${inventory.bytes} of ${measured}`);
+  // Retiring both leaves the folders accounted at nothing, which is what they hold: no credit exceeds its charge.
+  const left = removals.reduce((bytes, each) => bytes + removalChange(each).bytes, inventory.bytes);
+  assert.equal(left, 0, 'a removal credits back the bytes discovery charged, not the bytes a re-encoding would take');
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+});
+
+// A write that does not happen leaves the installed definition in place, and with it every rule the source no longer
+// grants: a role narrowed from a shell to a read-only one keeps asking OpenCode to run commands its source stopped
+// granting. A run refused whole already retires such a file; a run refused one write at a time must too, or the budget
+// becomes a way to keep a revoked shell permission installed.
+test('a rewrite the budget refuses retires the grant its source stopped yielding', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('narrowed-reviewer')), /"action":"shell"/);
+  // A definition of the project's own, written **before** the run that must leave it alone: a file created after the
+  // command returns can witness neither its removal nor a change to it.
+  const theirs = '---\ndescription: "Theirs."\nmode: subagent\n---\n\nTheirs alone.\n';
+  put(`${TARGET_FOLDER}/unrelated.md`, theirs);
+  // Generated definitions with no source left, in a folder nothing can be unlinked from: the projection counts on
+  // retiring them, and every retirement fails, so the room the rewrite below was projected to have is not there.
+  const locked = path.join(cwd, TARGET_FOLDER, 'locked');
+  mkdirSync(locked, { recursive: true });
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\n`;
+  for (let each = 0; each < 17; each += 1) writeFileSync(path.join(locked, `orphan-${each}.md`), head + 'x'.repeat(60_000 - head.length));
+  // The source narrows its grant to Read and grows its instructions, so the rewrite needs room the run no longer has.
+  source('narrowed-reviewer', { extra: ['tools: Read'], body: 'x'.repeat(40_000) });
+  chmodSync(locked, 0o500);
+  let result;
+  try {
+    result = await run('sync', '--opencode');
+  } finally {
+    chmodSync(locked, 0o700);
+  }
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: not written \(it would leave the folders OpenCode reads at \d+ bytes, over the 1048576 a scan reads/);
+  assert.match(result.stdout, /narrowed-reviewer: removed \.opencode\/agents\/narrowed-reviewer\.md/);
+  assert.throws(() => get(target('narrowed-reviewer')), { code: 'ENOENT' }, 'the shell rule its source revoked is not left installed');
+  assert.equal(get(`${TARGET_FOLDER}/unrelated.md`), theirs, 'the project`s own definition is there, unchanged');
+});
+
+// The same rule where the rewrite fails outright rather than being refused: the retirement is attempted, and where the
+// filesystem refuses that too the run says so, rather than reporting one failure and leaving the wider rules installed.
+test('a rewrite that fails attempts the same retirement, and says so when it cannot', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = get(target('narrowed-reviewer'));
+  source('narrowed-reviewer', { extra: ['tools: Read'] });
+  const folder = path.join(cwd, TARGET_FOLDER);
+  chmodSync(folder, 0o500);
+  let result;
+  try {
+    result = await run('sync', '--opencode');
+  } finally {
+    chmodSync(folder, 0o700);
+  }
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: not written \(EACCES\)/);
+  assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: not removed \(EACCES\); rerun sync after resolving it/);
+  assert.equal(get(target('narrowed-reviewer')), installed, 'the file is still there, which is why the run reports it');
+});
+
+// A generated definition keeps the allowance of the checkout that reads it widest, whether this run writes it or keeps
+// it. Counting a file this command wrote at the bytes an LF checkout holds, while reserving CRLF bytes only for the
+// files written in that one invocation, let each LF sync accept a little more than the next CRLF checkout can read,
+// until discovery stopped before it could check, update or retire any role at all.
+test('a generated definition kept from an earlier sync carries the same CRLF allowance as one written now', async (t) => {
+  const { cwd, get, put, run } = fixture(t);
+  // Each definition is 54,000 bytes as written and 60,000 once every line ending is CRLF: 17 of them are inside the
+  // budget either way, and the eighteenth fits only if the seventeen are counted at their smaller form.
+  const body = 'xxxxxxxx\n'.repeat(6_000);
+  const ids = Array.from({ length: 17 }, (each, index) => `local-reviewer-${index}`);
+  for (const id of ids) put(`${SOURCE_FOLDER}/${id}.md`, definition({ name: id, body }));
+  const first = await run('sync', '--opencode');
+  assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
+  const written = get(target(ids[0]));
+  assert.ok(Buffer.byteLength(written, 'utf8') < DEFINITION_CAP, 'each one is inside the per-file cap as written');
+
+  put(`${SOURCE_FOLDER}/one-too-many.md`, definition({ name: 'one-too-many', body }));
+  const second = await run('sync', '--opencode');
+  assert.equal(second.status, 1, `${second.stdout}${second.stderr}`);
+  assert.match(second.stdout, /one-too-many: refused: writing it would leave the folders OpenCode reads at \d+ bytes, over the 1048576 a scan reads/);
+  assert.throws(() => get(target('one-too-many')), { code: 'ENOENT' });
+  // What the refusal is for: with the folder checked out CRLF, the next run still reads it whole and reports the roles.
+  rmSync(path.join(cwd, `${SOURCE_FOLDER}/one-too-many.md`));
+  for (const id of ids) writeFileSync(path.join(cwd, target(id)), get(target(id)).replaceAll('\n', '\r\n'));
+  const crlf = await run('sync', '--opencode', '--check');
+  assert.match(crlf.stdout, new RegExp(`${ids[0]}: up to date`, 'u'), `${crlf.stdout}${crlf.stderr}`);
+  assert.doesNotMatch(`${crlf.stdout}${crlf.stderr}`, /could not read the folder whole|over the 1048576/u);
+});
+
+// The same rule, where the shrink is **not** enough: the test above ends back under the budget, which let the whole
+// plan keep being held against the end state rather than against the direction it moves in. A checkout over the limit
+// by more than its rewrites free is the ordinary case -- one definition shrinks today, another tomorrow -- and
+// refusing every one of them wedged it, with the stale-grant rule then retiring a role whose rewrite would have run.
+// So the write lands, the folders come closer to the limit, and the run still says they are over it.
+test('a rewrite that shrinks the folders without clearing the excess still runs, and the revocation in it lands', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  const body = (lines) => 'xxxxxxxx\n'.repeat(lines);
+  source('a-reviewer', { body: body(5_000), extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const before = get(target('a-reviewer'));
+  assert.match(before, /"action":"shell"/, 'the grant the edit below revokes');
+
+  // The state this finding is about: folders a scan **does** read whole, whose CRLF projection is past the budget, and
+  // past it by more than this rewrite frees -- the ordinary case, where one definition shrinks today and another
+  // tomorrow. The projection charges a byte per line of a generated file, so filling to 500 bytes under the budget
+  // leaves roughly the body's 5,000 lines over it, against the 2,000 bytes shrinking that body by 200 lines frees.
+  const head = '---\ndescription: "Theirs."\nmode: subagent\n---\n\n';
+  let pad = SCAN_BUDGET.bytes - Buffer.byteLength(before, 'utf8') - 500;
+  for (let each = 0; pad > 0; each += 1) {
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(take - head.length));
+    pad -= take;
+  }
+  source('a-reviewer', { body: body(4_800), extra: ['tools: Read'] });
+
+  const result = await run('sync', '--opencode');
+  assert.match(result.stdout, new RegExp(`a-reviewer: rewrote ${TARGET_FOLDER}/a-reviewer\\.md`, 'u'), `${result.stdout}${result.stderr}`);
+  const after = get(target('a-reviewer'));
+  assert.ok(Buffer.byteLength(after, 'utf8') < Buffer.byteLength(before, 'utf8'), 'the folders are closer to the limit than the run found them');
+  assert.doesNotMatch(after, /"action":"shell"/, 'the revocation reached the host rather than being refused with the write');
+  // And the role is still there: a refused write retires the definition, which is the loss this finding named.
+  assert.match(after, /"action":"read"/);
+});
+
+// **A dry run promises what the run does.** The preflight used to hold the plan to its net change, so a plan whose
+// net was a reduction passed it while a growing write inside that plan was still refused at its turn: the dry run
+// reported a rewrite the run then would not make, and because a write the run cannot make still retires a file that
+// grants what its source no longer yields, a growing rewrite that also revoked a permission deleted the role. Both
+// paths ask the same ledger in the same order now, so the plan is refused before anything is written.
+test('a dry run says of each role exactly what the run then does to it, over the budget', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  const body = (lines) => 'xxxxxxxx\n'.repeat(lines);
+  source('a-reviewer', { body: body(5_000), extra: ['tools: Read, Write, Edit, Bash'] });
+  source('z-reviewer', { body: body(1_000), extra: ['tools: Read'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const before = ['a-reviewer', 'z-reviewer'].map((id) => get(target(id)));
+  assert.match(before[0], /"action":"shell"/);
+
+  // Over what a scan reads once the generated pair is counted as a CRLF checkout gives it, with the plan's **net** a
+  // reduction: one role shrinks by more than the other grows, and the growing one still crosses the limit at its turn.
+  const head = '---\ndescription: "Theirs."\nmode: subagent\n---\n\n';
+  let pad = SCAN_BUDGET.bytes - before.reduce((total, text) => total + Buffer.byteLength(text, 'utf8'), 0) - 1_000;
+  for (let each = 0; pad > 0; each += 1) {
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(take - head.length));
+    pad -= take;
+  }
+  source('a-reviewer', { body: body(4_300), extra: ['tools: Read, Write, Edit, Bash'] });
+  source('z-reviewer', { body: body(1_400), extra: ['tools: Read'] });
+
+  // **The property is agreement, per role.** The preflight held the plan to its net change once, so a dry run could
+  // promise a rewrite the run then refused -- and a refused write whose file grants what the source no longer yields
+  // retires that file, which cost the role. Both paths ask the same ledger in the same order now, so every verdict a
+  // dry run gives is the verdict the run gives.
+  const dry = await run('sync', '--opencode', '--dry-run');
+  const real = await run('sync', '--opencode');
+  const verdicts = (text) => Object.fromEntries(['a-reviewer', 'z-reviewer'].map((id) => [id,
+    new RegExp(`${id}: (would rewrite|would write|rewrote|wrote|refused|up to date)`, 'u').exec(text)?.[1]?.replace(/^would /u, '')]));
+  const promised = verdicts(dry.stdout);
+  const happened = verdicts(`${real.stdout}${real.stderr}`);
+  assert.deepEqual(promised, { 'a-reviewer': 'rewrite', 'z-reviewer': 'refused' }, `${dry.stdout}`);
+  assert.deepEqual(happened, { 'a-reviewer': 'rewrote', 'z-reviewer': 'refused' }, `${real.stdout}${real.stderr}`);
+  assert.equal(dry.status, real.status, `the dry run and the run disagree:\n${dry.stdout}\n---\n${real.stdout}`);
+  // The shrink landed, bringing the folders closer to the limit; the write that would have crossed did not happen.
+  assert.ok(Buffer.byteLength(get(target('a-reviewer')), 'utf8') < Buffer.byteLength(before[0], 'utf8'));
+  assert.equal(get(target('z-reviewer')), before[1], 'the blocked write replaced nothing');
+});
+
+// **An oversized source is bytes this run never read**, so the role it generated stays exactly as it stands. The
+// retirement table said otherwise for a while, putting it with the sources this reader could not establish, which
+// retire: an operator reading that would take an oversized edit for a completed revocation, when the installed grant
+// is in fact untouched. The code has always classed it `unread`; this is what holds the two together.
+test('a source grown past the cap keeps its installed definition, byte for byte', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = get(target('local-reviewer'));
+  assert.match(installed, /"action":"shell"/);
+
+  // The same source, narrowed to Read and grown past what one definition may be: the narrowing is invisible here,
+  // because the bytes were never read.
+  const head = definition({ name: 'local-reviewer', extra: ['tools: Read'], body: '' });
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, head + 'x'.repeat(DEFINITION_CAP + 1 - Buffer.byteLength(head)));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-reviewer: refused: \.claude\/agents\/local-reviewer\.md: not a readable regular file of at most 65536 bytes/);
+  assert.doesNotMatch(result.stdout, /local-reviewer: removed/u, 'an unread source is no verdict on what is installed');
+  assert.equal(get(target('local-reviewer')), installed, 'the installed definition is left exactly as it stands');
+});
+
+// Both layers claim the role whatever wrote the Markdown definition: the conflict is the project's to resolve, and a
+// run that reported neither claim left a project believing its own agents were in order.
+test('a config entry claiming a hand-written definition with no source is a conflict too', async (t) => {
+  const { get, put, run } = fixture(t);
+  const own = '---\ndescription: "Ours."\nmode: subagent\n---\n\nOurs alone.\n';
+  put('.opencode/mode/local-reviewer.md', own);
+  put('opencode.json', `${JSON.stringify({ agents: { 'local-reviewer': { mode: 'subagent' } } }, null, 2)}\n`);
+  for (const args of [['preview'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
+    const result = await run(...args);
+    assert.equal(result.status, args[0] === 'preview' ? 0 : 1, `${args.join(' ')}: ${result.stdout}${result.stderr}`);
+    assert.match(result.stdout, /local-reviewer: defined twice; also defined in opencode\.json, and \.opencode\/mode\/local-reviewer\.md defines it here too/, args.join(' '));
+    assert.doesNotMatch(result.stdout, /up to date for OpenCode/u, args.join(' '));
+    assert.equal(get('.opencode/mode/local-reviewer.md'), own, args.join(' '));
+  }
+});
+
+// Folders can be over the budget before this run touches anything: a checkout written under an earlier sizing policy
+// is, and the only way back under it is the rewrites that shrink it. Holding each write against a limit it finds
+// broken refused every one of them, so the run changed nothing, every rerun refused the same way, and the stale-grant
+// rule then retired a role whose rewrite would have fitted. A write is refused for a limit it makes worse instead.
+test('a shrinking rewrite runs while the folders are over the budget, and brings them back under it', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  const body = (lines) => 'xxxxxxxx\n'.repeat(lines);
+  source('a-reviewer', { body: body(5_000) });
+  source('z-reviewer', { body: body(5_000) });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = ['a-reviewer', 'z-reviewer'].map((id) => get(target(id)));
+  const crlf = installed.reduce((total, text) => total + Buffer.byteLength(text, 'utf8') + text.split('\n').length - 1, 0);
+
+  // The project's own definitions fill the folders to just over what a scan reads once the generated pair is counted
+  // at the size a CRLF checkout gives it: over by less than the two rewrites below free together, and by more than
+  // either frees alone, so neither can go first unless a write may shrink a folder already past the limit.
+  const head = '---\ndescription: "Theirs."\nmode: subagent\n---\n\n';
+  let pad = SCAN_BUDGET.bytes + 9_000 - crlf;
+  for (let each = 0; pad > 0; each += 1) {
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/theirs-${each}.md`, head + 'x'.repeat(take - head.length));
+    pad -= take;
+  }
+  source('a-reviewer', { body: body(4_500) });
+  source('z-reviewer', { body: body(4_500) });
+
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  for (const id of ['a-reviewer', 'z-reviewer']) {
+    assert.match(result.stdout, new RegExp(`${id}: rewrote ${TARGET_FOLDER}/${id}\\.md`, 'u'), result.stdout);
+    assert.ok(Buffer.byteLength(get(target(id)), 'utf8') < Buffer.byteLength(installed[0], 'utf8'), id);
+  }
+  // Back under the budget, and the next run has nothing left to refuse.
+  const after = await run('sync', '--opencode', '--check');
+  assert.equal(after.status, 0, `${after.stdout}${after.stderr}`);
+  assert.doesNotMatch(`${after.stdout}${after.stderr}`, /over the 1048576|could not read the folder whole/u);
+  assert.equal(typeof cwd, 'string');
+});
+
+// What a definition is recognised by before it is removed, exercised on a file that **changed after the scan read it**:
+// anything less cannot tell the check from no check at all. Decoded text was not enough, because two byte sequences
+// that are no UTF-8 decode to the same replacement character, so a file replaced by a different malformed one compared
+// equal to the one the scan read and was removed in its place.
+test('a definition replaced after the scan is left where it is, however its bytes decode', async (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\ncaf`;
+  const bytes = (byte) => Buffer.concat([Buffer.from(head, 'utf8'), Buffer.from([byte]), Buffer.from('\n', 'utf8')]);
+  put(target('legacy-reviewer'), `${head}\n`);
+  const file = path.join(cwd, target('legacy-reviewer'));
+  writeFileSync(file, bytes(0xff));
+
+  // What the scan recorded of the file as it was then.
+  const [recorded] = registration(cwd).removals;
+  assert.match(recorded.digest, /^[0-9a-f]{64}$/u);
+
+  // Another writer replaces it with different bytes that decode to the very same text, and the removal must refuse.
+  writeFileSync(file, bytes(0xfe));
+  assert.equal(readFileSync(file, 'utf8'), recorded.current, 'decoded, the replacement reads as the file that was scanned');
+  assert.throws(() => remove(cwd, recorded), /legacy-reviewer\.md: file changed during sync/u);
+  assert.deepEqual(readFileSync(file), bytes(0xfe), 'the replacement is still there, byte for byte');
+
+  // Put the scanned bytes back, and the same call removes the file it did read.
+  writeFileSync(file, bytes(0xff));
+  remove(cwd, recorded);
+  assert.throws(() => readFileSync(file), { code: 'ENOENT' });
+});
+
+// A path replaced by something a plain read would block on, or by more bytes than a definition may hold: the retirement
+// reads with the scan's own reader, so it turns such a path away instead of hanging with the sync lock in its hand or
+// reading a replacement of any size before looking at it.
+test('a retirement turns away a path that is no readable definition of its size', async (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\n`;
+  put(target('legacy-reviewer'), `${head}Old.\n`);
+  const file = path.join(cwd, target('legacy-reviewer'));
+  const [recorded] = registration(cwd).removals;
+
+  for (const [what, replace] of [
+    ['a definition past the cap', () => writeFileSync(file, head + 'x'.repeat(DEFINITION_CAP))],
+    ['a directory', () => mkdirSync(file)],
+  ]) {
+    rmSync(file, { force: true, recursive: true });
+    replace();
+    assert.throws(() => remove(cwd, recorded), /file changed during sync/u, what);
+    rmSync(file, { force: true, recursive: true });
+  }
+
+  // A FIFO with no writer is the one replacement a blocking open never returns from, so the call runs in a child this
+  // test can outlive: in this process a read that blocked would hang the suite and the assertion below would never be
+  // reached, which is the shape the case is here to rule out. The kill is far above the milliseconds the call costs.
+  // process-proof: no node API makes a FIFO, and the retirement must meet a real one.
+  execFileSync('mkfifo', [file]);
+  const probe = `import { remove } from ${JSON.stringify(path.resolve('plugins/aidrian/lib/agents-cli.mjs'))};\n`
+    + `try { remove(${JSON.stringify(cwd)}, ${JSON.stringify(recorded)}); console.log('REMOVED'); }\n`
+    + `catch (error) { console.log(error.message); }\n`;
+  // process-proof: a read that blocks has to be abandonable, which only a child this test outlives makes it.
+  const read = spawnSync(process.execPath, ['--input-type=module', '-e', probe], { encoding: 'utf8', timeout: 30_000 });
+  assert.equal(read.signal, null, `the read blocked on a FIFO and the child had to be killed: ${read.signal}`);
+  assert.match(read.stdout, /legacy-reviewer\.md: file changed during sync/u, `${read.stdout}${read.stderr}`);
+  rmSync(file, { force: true });
+});
+
+// The other half of the same rule: a write that makes room runs before one that takes it, so no moment of a run that
+// stops part way -- a failure, an interruption -- leaves the folders larger than the finished run does. In file-name
+// order the growth came first and, held against what had completed, would have been refused for a budget the shrink
+// below it frees.
+test('a write that frees room runs before one that takes it', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  const body = (bytes) => 'x'.repeat(bytes);
+  source('a-reviewer');
+  source('z-reviewer', { body: body(60_000) });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const sizes = ['a-reviewer', 'z-reviewer'].map((id) => Buffer.byteLength(get(target(id)), 'utf8'));
+  // a-reviewer grows by what z-reviewer gives back, and the folders start so full that only one of the two fits.
+  source('a-reviewer', { body: body(60_000) });
+  source('z-reviewer');
+  const growth = Buffer.byteLength(get(target('z-reviewer')), 'utf8') - sizes[0];
+  let pad = SCAN_BUDGET.bytes - sizes[0] - sizes[1] - growth + 2_000;
+  for (let each = 0; pad > 0; each += 1) {
+    const head = `---\ndescription: "Theirs."\nmode: subagent\n---\n\n`;
+    const take = Math.min(pad, 60_000);
+    put(`${TARGET_FOLDER}/padding-${each}.md`, head + body(take - head.length));
+    pad -= take;
+  }
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  for (const id of ['a-reviewer', 'z-reviewer']) assert.match(result.stdout, new RegExp(`${id}: rewrote ${TARGET_FOLDER}/${id}\\.md`, 'u'), result.stdout);
+  assert.match(get(target('a-reviewer')), /xxxx/);
+  assert.doesNotMatch(get(target('z-reviewer')), /xxxx/);
+  assert.equal(typeof cwd, 'string');
 });
 
 // A write that fails must not keep a grant the project has narrowed: the retirements run first, and one failure stops
@@ -699,29 +1532,290 @@ test('a control character in a path is escaped in every line the command prints'
   assert.throws(() => get(target('other')), { code: 'ENOENT' });
 });
 
-// A definition already there whose frontmatter **no parser reads** stops the whole run: the `name:` in it was never
-// established, so the role it claims is unknown, and an unknown claim leaves every role's state unknown. The line
-// names the file and the line and ends with what clears it.
-//
-// Every value below is one the carried parser refuses, and none of them is a shape it reads: an anchor, an alias, a
-// tag it resolves and a folded value were each on this list while a hand-rolled reader stood here, and each is
-// ordinary YAML that stops nothing now. A row that the parser reads would assert the stop and never reach it.
-test('a discovered definition whose frontmatter no parser reads stops the run, and says what clears it', async (t) => {
+// **A definition's role is its file name**, so a definition this reader cannot read claims its stem like any other and
+// stops nothing. Everything the sync needs of such a file asks no YAML: the stem, the marker on its first line, a byte
+// comparison for drift, a measured size. The guard that used to stop the whole run here was the reason four rounds of
+// scanner bugs were catastrophic rather than merely wrong, and it never covered the case it was written for: it could
+// not see `"na\x6de":` or an explicit `? name`, both of which a real parser resolves to a `name` key.
+test('a definition the reader cannot read claims its stem, and holds back only a role not installed yet', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  // Installed while nothing unreadable stands, so the loop below measures a role the run **maintains**. The fixture
+  // this replaces registered its own subject in the first iteration, after which no iteration could have shown
+  // whether a fresh registration proceeds.
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+  source('fresh-reviewer', { extra: ['tools: Read'] });
+
+  // The last two shapes are from the stop this replaced, kept so the coverage of a document no parser reads does not go
+  // with the stop: a tab in the indentation, and a `": "` on another key. **A doubled key is not on this list, and
+  // measured it should not be**: `uniqueKeys` is off for the identity read, so a doubled `extra` leaves the `name`
+  // question answered -- there is none -- and the role really is the stem. The host agrees by loading nothing at all
+  // from such a file: on the installed 2.6.7, `.opencode/agent/dupkey.md` and a `dupnamed.md` carrying both a `name`
+  // and a doubled key appear in no agent list, so neither claims a role there and neither can collide with one here.
+  for (const frontmatter of ['model: [', 'model: [\nname: something', 'model: [\n"na\\x6de": something', 'model: [\n? name',
+    'skills:\n\t- knowledge', 'extra: Reviews: carefully']) {
+    put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\n${frontmatter}\n---\n\nTheirs.\n`);
+    // The source narrows while that file stands: the revocation must still reach the host.
+    source('local-reviewer', { extra: ['tools: Read'] });
+    const kept = await run('sync', '--opencode');
+    const said = `${kept.stdout}${kept.stderr}`;
+    assert.match(said, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(/, `${frontmatter}: ${said}`);
+    assert.doesNotMatch(get(target('local-reviewer')), /"action":"shell"/, `${frontmatter}: the installed role was not maintained`);
+    assert.throws(() => get(target('theirs')), { code: 'ENOENT' }, frontmatter);
+    // And the role that is not installed yet is the one held back, by name, with the reason and the fix.
+    assert.match(said, /fresh-reviewer: refused: \.opencode\/mode\/theirs\.md is a definition this reader could not parse, and OpenCode may still load it under a `name` it recovers/, `${frontmatter}: ${said}`);
+    assert.throws(() => get(target('fresh-reviewer')), { code: 'ENOENT' }, frontmatter);
+    source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+    await run('sync', '--opencode');
+  }
+  // With that file gone, the held role registers: the hold lasts exactly as long as the file does.
+  rmSync(path.join(cwd, '.opencode/mode/theirs.md'), { force: true });
+  const freed = await run('sync', '--opencode');
+  assert.equal(freed.status, 0, `${freed.stdout}${freed.stderr}`);
+  assert.equal(typeof get(target('fresh-reviewer')), 'string');
+});
+
+// **A fence this reader will not frame is the same hold, and used to be a permission bypass.** The host's framing is
+// wider than this reader's on four counts, each measured on the installed OpenCode 2.6.7 with `opencode debug agents`,
+// one definition per shape in `.opencode/agent`: a trailing space after the opening `---` loaded as `beta`, a leading
+// byte-order mark as `delta`, a `---x` closing fence as `gamma`, and a block with no closing fence whose lines are all
+// YAML as `alpha`. Read as files with no block, each was reported as holding its own stem, no role was held back, and
+// the sync wrote a second definition for the role the host already loads -- measured end to end, the host then merged
+// both tables last-match-wins and the role carried the hand-written `{'*','*',allow}` as its last matching rule. The
+// deny-first table is a floor on what a role's **own definition** grants, which is the one thing a second definition
+// for that role takes away. So the framing that failed is a failed read like any other: the file is named, every role
+// not installed yet waits, and nothing says the role is the file's own stem.
+test('a fence only the host frames holds a role back, and is never reported as holding its own stem', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  source('fresh-reviewer', { extra: ['tools: Read'] });
+  // Each shape declares `name: local-reviewer` with a rule allowing everything, the file the bypass was measured with:
+  // if the hold fails, the sync writes `.opencode/agents/fresh-reviewer.md` while this stands.
+  const claim = ['name: local-reviewer', 'description: Theirs.', 'permissions:', '  - { action: "*", resource: "*", effect: allow }'].join('\n');
+  for (const [what, text] of [
+    ['a trailing space after the opening fence', `--- \n${claim}\n---\n\nTheirs.\n`],
+    ['a leading byte-order mark', `\uFEFF---\n${claim}\n---\n\nTheirs.\n`],
+    ['a closing fence written ---x', `---\n${claim}\n---x\n\nTheirs.\n`],
+    ['no closing fence at all, every line below it YAML', `---\n${claim}\n`],
+  ]) {
+    put('.opencode/mode/theirs.md', text);
+    const result = await run('sync', '--opencode');
+    const said = `${result.stdout}${result.stderr}`;
+    // A held role is a refused role, so the run exits 1 and the operator is told rather than left with a quiet pass.
+    assert.equal(result.status, 1, `${what}: ${said}`);
+    // The file is named at all, which a reader that framed nothing here never did: it reported no such file.
+    assert.match(said, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(line 1: its frontmatter block is opened by/u, `${what}: ${said}`);
+    // And it is named as a file whose role this reader does not know, never as one whose role is its file name.
+    assert.match(said, /so the role it claims may not be its file name/u, `${what}: ${said}`);
+    assert.doesNotMatch(said, /so it carries no fields here and its role is its file name/u, `${what}: ${said}`);
+    assert.match(said, /fresh-reviewer: refused: \.opencode\/mode\/theirs\.md is a definition this reader could not parse/u, `${what}: ${said}`);
+    assert.throws(() => get(target('fresh-reviewer')), { code: 'ENOENT' }, `${what}: a second definition was written for a role the host already loads`);
+    // The role already installed is still maintained beside it, so a revocation would still reach the host.
+    assert.equal(typeof get(target('local-reviewer')), 'string', what);
+  }
+  // The hold lasts exactly as long as the file does, here as for a document that framed and would not parse.
+  rmSync(path.join(cwd, '.opencode/mode/theirs.md'), { force: true });
+  const freed = await run('sync', '--opencode');
+  assert.equal(freed.status, 0, `${freed.stdout}${freed.stderr}`);
+  assert.equal(typeof get(target('fresh-reviewer')), 'string');
+});
+
+// **The one claim a file name does not settle**, now read rather than guessed at. A hand-written definition whose
+// `name` differs from its stem is one the host gives another ID than this does, and a definition written for that name
+// would be a second file claiming one role. The parser reads that name in every spelling, so the stop below covers the
+// escaped and explicit keys the regex that stood here could not see, and the folded, quoted, aliased and flow-mapped
+// values it never resolved. The regex is gone, and with it the refusal of every unwritten role that one unreadable
+// file used to cause.
+test('a definition claiming another role stops the run, in every spelling of the key and of its value', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read'] });
+  const claims = [
+    ['a folded value', 'name: >-\n  local-reviewer'],
+    ['a literal value', 'name: |-\n  local-reviewer'],
+    ['a quoted value', '"name": "local-reviewer"'],
+    ['an escaped key', '"na\\u006de": local-reviewer'],
+    ['an explicit key', '? name\n: local-reviewer'],
+    // These two are the whole frontmatter, since a root flow mapping and an indented root mapping are the document's
+    // own shape rather than a line inside one.
+    ['a root flow mapping', '{name: local-reviewer, description: "Theirs."}', true],
+    ['a uniformly indented root mapping', '  name: local-reviewer\n  description: "Theirs."', true],
+    ['an aliased value', 'anchored: &who local-reviewer\nname: *who'],
+  ];
+  for (const [what, frontmatter, whole] of claims) {
+    put('.opencode/mode/theirs.md', whole
+      ? `---\n${frontmatter}\n---\n\nTheirs.\n`
+      : `---\ndescription: "Theirs."\n${frontmatter}\n---\n\nTheirs.\n`);
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 1, `${what}: ${result.stdout}${result.stderr}`);
+    assert.match(`${result.stdout}${result.stderr}`, /\.opencode\/mode\/theirs\.md: its frontmatter claims the role "local-reviewer", not "theirs", its file name, so discovery is ambiguous for every role/, what);
+    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, `${what}: nothing is written while two files claim one role`);
+  }
+});
+
+// **What used to turn one unrelated error into a repository-wide refusal.** The predicate that stood here marked a
+// file's identity unresolved whenever a parse problem met a `name`-shaped line, and then held back every role that was
+// not installed yet. A valid `display name:` beside an ordinary `name:` triggered it, telling the operator to fix a
+// name that was already plain, and so did a `name:` written in a prompt below a fence the reader had not framed.
+// A document the parser reads has a name, and that is the end of the question; one it cannot read is one no host reads
+// a role from either, so it claims nothing and holds nothing back.
+test('a parse failure or a second name-shaped key refuses no role but its own', async (t) => {
+  const { get, run, source, put } = fixture(t);
+  source('fresh-reviewer', { extra: ['tools: Read'] });
+  for (const [what, body] of [
+    ['a valid key that only looks like a name', '---\ndescription: "Theirs."\nname: theirs\ndisplay name: Theirs.\n---\n\nTheirs.\n'],
+    ['a name written in a prompt below an unframed fence', '---\ndescription: "Theirs."\nmodel: [\n\nWrite it like this:\n\nname: fresh-reviewer\n'],
+    ['a document no parser reads', '---\ndescription: "Theirs."\nescapes: ["\\q"]\n---\n\nTheirs.\n'],
+  ]) {
+    put('.opencode/mode/theirs.md', body);
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 0, `${what}: ${result.stdout}${result.stderr}`);
+    assert.doesNotMatch(result.stdout, /fresh-reviewer: refused/u, `${what}: a role of its own was refused for another file's problem`);
+    assert.equal(typeof get(target('fresh-reviewer')), 'string', what);
+  }
+});
+
+// A role's ID is set in its frontmatter and nowhere else, so a `name:` line in a prompt -- a YAML snippet in the
+// instructions, say -- says nothing about which role a file claims. Searching the whole file for one stopped every
+// sync in a project that documented its own frontmatter inside a prompt.
+test('a name in a prompt is no claim on a role, and stops nothing', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
-  for (const value of ['model: [', 'extra: "unterminated', 'extra: one\nextra: two', 'skills:\n\t- knowledge', 'extra: Reviews: carefully']) {
+  // A source whose ID is the one the prompt below names: if anything read that prompt, this role would read as taken.
+  source('example');
+  // Both are installed before the unreadable file appears, so what the prompt does is measured on roles the run
+  // maintains, and the hold on a role that is not installed yet is measured in its own test.
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const prompt = ['Theirs.', '', 'Write the frontmatter like this:', '', '```yaml', 'name: example', 'id: example', '```', ''];
+  put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n---\n\n${prompt.join('\n')}`);
+  const result = await run('sync', '--opencode');
+  assert.match(`${result.stdout}${result.stderr}`, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read/);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /claims the role|ambiguous/u, 'the prompt named no role, so nothing claims one');
+  assert.equal(typeof get(target('example')), 'string', 'the role the prompt names keeps its definition');
+
+  // **A file whose fence never closes holds a role back too**, because the host's own framing has no such refusal:
+  // finding no closing `---` it takes everything below the opening fence as the block. Measured on the installed
+  // 2.6.7 with `opencode debug agents`: `---\nname: alpha\ndescription: A.\n`, with no closing fence at all, loads
+  // as `alpha`. What this body does there cannot be told apart from that without reimplementing the host's parse and
+  // its retry, so it is held back like any other document this reader could not read, and the file is named.
+  put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\nmodel: [\n\n${prompt.join('\n')}`);
+  source('fresh-reviewer');
+  const unframed = await run('sync', '--opencode');
+  assert.equal(unframed.status, 1, `${unframed.stdout}${unframed.stderr}`);
+  assert.match(unframed.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(/u);
+  assert.match(unframed.stdout, /fresh-reviewer: refused: \.opencode\/mode\/theirs\.md is a definition this reader could not parse/u);
+  assert.throws(() => get(target('fresh-reviewer')), { code: 'ENOENT' }, 'a role not installed yet waits for that file to be fixed');
+  // The role already installed is still maintained beside it, so a revocation reaches the host regardless.
+  assert.equal(typeof get(target('example')), 'string');
+});
+
+// A definition this reader could not read is reported wherever it stands, including where no source and no config
+// entry has anything to do with it. A run that printed "No project agents found" over such a file reported absence
+// where there is a file it could not read, and exited 0 saying so.
+test('a definition the reader could not read is reported even when nothing else claims it', async (t) => {
+  const { put, run } = fixture(t);
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nmodel: [\n---\n\nTheirs.\n');
+  const previewed = await run('preview');
+  assert.equal(previewed.status, 0, `${previewed.stdout}${previewed.stderr}`);
+  assert.doesNotMatch(previewed.stdout, /No project agents found/u, 'absence is not what this project holds');
+  assert.match(previewed.stdout, /theirs: hand-written; kept, not regenerated: \.opencode\/mode\/theirs\.md; its frontmatter could not be read \(line 3: flow sequence in block collection must be sufficiently indented and end with a \]\)/);
+  // And where a config entry claims the same ID, the conflict names the failed read too.
+  put('opencode.json', `${JSON.stringify({ agents: { theirs: { mode: 'subagent' } } }, null, 2)}\n`);
+  const conflicted = await run('sync', '--opencode');
+  assert.equal(conflicted.status, 1);
+  assert.match(conflicted.stdout, /theirs: defined twice; also defined in opencode\.json, and \.opencode\/mode\/theirs\.md defines it here too; its frontmatter could not be read \(/);
+});
+
+// A file that opens a frontmatter block and closes it on the next line **has** a closing fence, so it is a definition
+// with an empty block and not one this reader could not frame. The difference is which refusal it gets, and a refusal
+// of the second kind preserves an installed definition that a file saying nothing has no claim to keep.
+test('a frontmatter block with nothing in it is a closed block, and is refused as such', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('local-reviewer')), /"action":"shell"/);
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, '---\n---\n\nReview.\n');
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: refused: no name in its frontmatter/, result.stdout);
+  assert.doesNotMatch(result.stdout, /never closed/u, 'an empty block is framed, so it is read and judged');
+  // Read and judged, so the definition generated from what this source used to say goes with it.
+  assert.match(result.stdout, /local-reviewer: removed \.opencode\/agents\/local-reviewer\.md/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.equal(typeof cwd, 'string');
+});
+
+// A flow collection that opens on the line **below** the key carries on past the key's span just as one on the key's
+// own line does, and the field at column zero under it is then a line no host reads as a field. Reading only the text
+// after the colon missed it, and the sync granted a role from that field.
+test('a collection that opens below the key carries the field under it, whichever line it opened on', async (t) => {
+  const { cwd, get, put, run, source } = fixture(t);
+  source('settled-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  const installed = readFileSync(path.join(cwd, target('settled-reviewer')));
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews.', 'model:', '  [', 'tools: Read, Bash', '---', '', 'Review.', '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 1);
+  assert.match(result.stdout, /local-reviewer: refused: line 6: flow sequence in block collection must be sufficiently indented and end with a \]/);
+  assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
+  assert.deepEqual(readFileSync(path.join(cwd, target('settled-reviewer'))), installed, 'another role is untouched by it');
+  // A collection that opens below the key and closes there is a value like any other.
+  put(`${SOURCE_FOLDER}/local-reviewer.md`, [
+    '---', 'name: local-reviewer', 'description: Reviews.', 'model:', '  [a, b]', 'tools: Read', '---', '', 'Review.', '',
+  ].join('\n'));
+  const fine = await run('sync', '--opencode');
+  assert.equal(fine.status, 0, `${fine.stdout}${fine.stderr}`);
+  assert.match(fine.stdout, /local-reviewer: wrote/);
+});
+
+// A quoted key in a flow mapping takes its value with no space after the colon, so the value's own opening quote is a
+// quote and its `#` is part of the string. Requiring the space read the quote as punctuation and the hash as a comment,
+// which left the mapping open and stopped every sync in a project carrying one.
+test('a flow mapping whose quoted key is followed straight by its value is a value that ends', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  put('.opencode/mode/theirs.md', '---\ndescription: "Theirs."\nprompts: {"prompt":"Try #help"}\n---\n\nTheirs.\n');
+  put(`${SOURCE_FOLDER}/local-editor.md`, [
+    '---', 'name: local-editor', 'description: Reviews.', 'prompts: {"prompt":"Try #help", "other":"x"}',
+    'tools: Read', '---', '', 'Review.', '',
+  ].join('\n'));
+  const result = await run('sync', '--opencode');
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.match(result.stdout, /local-editor: wrote \.opencode\/agents\/local-editor\.md/);
+  assert.match(get(target('local-editor')), /"action":"read"/);
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /does not end on its own line/u);
+});
+
+// A definition already there whose value does not end on its own line costs it the fields this reader would have taken
+// from it, and nothing else: its role is its file name, so the run reports the read that failed and goes on. Framing is
+// the whole of what this asks of such a file -- whether the host can load it is the host's own answer, and a value this
+// reader does not resolve, such as an anchor or a tag, ends where its line does.
+// Every fixture here is a document no YAML loader reads, so none of them is a file OpenCode loads as a role: what a
+// valid `name` this reader cannot read would do is the open question of R5-24, not something these cases cover.
+test('a discovered definition whose value does not end on its own line is kept and reported, not refused', async (t) => {
+  const { get, put, run, source } = fixture(t);
+  source('local-reviewer');
+  // Installed first, so each iteration measures a role the run maintains while that file stands.
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  // A definition already there claims its own file name, so a value that does not end on its line costs it the fields
+  // this reader would have taken from it and nothing else: the run reports the read that failed and goes on.
+  for (const value of ['model: [', 'extra: "unterminated', 'extra: {a: [b', "extra: 'unterminated", 'model: [\nname: something']) {
     put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
     const result = await run('sync', '--opencode');
-    assert.equal(result.status, 1, value);
-    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: (?:`[^`]+` \(line \d+\)|line \d+): .*, so which role it defines is unknown; fix its frontmatter at that line, then run again$/mu, value);
-    assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, value);
+    assert.match(`${result.stdout}${result.stderr}`, /other: hand-written; kept, not regenerated: \.opencode\/mode\/other\.md; its frontmatter could not be read \(/u, value);
+    assert.equal(typeof get(target('local-reviewer')), 'string', value);
   }
-  // And a definition the parser **does** read stops nothing, which is what keeps the rows above a statement about
-  // documents no parser reads rather than about a reader's own limits.
-  put('.opencode/mode/other.md', '---\ndescription: "Theirs."\nnope: &anchor x\nalso: *anchor\n---\n\nTheirs.\n');
-  const read = await run('sync', '--opencode');
-  assert.equal(read.status, 0, read.stdout + read.stderr);
-  assert.equal(typeof get(target('local-reviewer')), 'string', 'a definition the parser reads holds back no role');
+  // A value this reader does not resolve ends where its line ends, so the file claims its own stem and the run goes on.
+  for (const value of ['nope: &anchor x', 'extra: !!str hi', 'model: sonnet # fallback: haiku']) {
+    put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
+    const result = await run('sync', '--opencode');
+    assert.equal(result.status, 0, `${value}: ${result.stdout}${result.stderr}`);
+    assert.equal(typeof get(target('local-reviewer')), 'string', value);
+    assert.doesNotMatch(`${result.stdout}${result.stderr}`, /other\.md/u, value);
+  }
 });
 
 // A value may hold a newline as well as an escape: a double-quoted YAML key decodes JSON escapes, so `"a\nb"` is a key

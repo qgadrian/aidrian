@@ -4,7 +4,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { decodeScalar, frontmatter, frontmatterBlock, frontmatterBody, unclosedFence } from '../plugins/aidrian/lib/frontmatter.mjs';
+import { decodeScalar, frontmatter, frontmatterBlock, frontmatterBody, lenientFence, unclosedFence } from '../plugins/aidrian/lib/frontmatter.mjs';
 import * as lint from '../plugins/aidrian/lib/lint.mjs';
 
 test('lint re-exports the readers this module owns', () => {
@@ -30,5 +30,38 @@ test('an empty frontmatter block closes on its own second line, whatever the bod
   assert.equal(frontmatterBlock('---\nname: local-reviewer\n\nReview.\n'), null);
   assert.equal(unclosedFence('---\nname: local-reviewer\n\nReview.\n'), 'line 1: its frontmatter block is opened by "---" and never closed');
   assert.equal(unclosedFence('# No block at all\n'), null, 'a file with no block is a different answer from one with no fence');
+});
+
+// **A fence this module will not frame is never read as a file with nothing in it.** The reader a host reads these
+// folders with, `gray-matter`, frames four shapes this one refuses, and loads each file under the `name` inside it.
+// Measured on the installed OpenCode 2.6.7 with `opencode debug agents`, one definition per shape in `.opencode/agent`:
+// `--- ` loaded as `beta`, a byte-order mark before `---` as `delta`, a `---x` closing fence as `gamma`, and a block
+// with no closing fence whose lines are all YAML as `alpha`. Reported as "no block here", each let the sync write a
+// second definition for a role the host already loads, whose merged table ends in the hand-written rule. So each one
+// answers with the framing that failed, and the caller holds the role back (definition-fields.mjs, claimedRole).
+test('a fence only a wider reader frames says so, rather than reading as a file with no block', () => {
+  const closed = 'line 1: its frontmatter block is opened by "---" and never closed';
+  const opened = 'line 1: its frontmatter block is opened by a "---" line this reader does not accept as a fence';
+  for (const [what, text, expected] of [
+    ['a trailing space after the opening fence', '--- \nname: beta\ndescription: B.\n---\n\nB.\n', opened],
+    ['a leading byte-order mark', '\uFEFF---\nname: delta\ndescription: C.\n---\n\nC.\n', opened],
+    ['a carriage return and a space after the fence', '--- \r\nname: beta\n---\r\n\r\nB.\r\n', opened],
+    ['a closing fence written ---x', '---\nname: gamma\ndescription: D.\n---x\n\nD.\n', closed],
+    ['no closing fence at all, every line below it YAML', '---\nname: alpha\ndescription: A.\n', closed],
+    ['no closing fence at all, with a prose body', '---\nname: zeta\n\nZeta prose.\n', closed],
+  ]) {
+    assert.equal(frontmatterBlock(text), null, `${what}: this module frames no block here`);
+    assert.equal(lenientFence(text), expected, what);
+  }
+  // What no reader frames stays what it was: a file with no block at all, and the one shape `gray-matter` skips too.
+  // Four dashes on line 1 is that shape -- measured, it loads under its own stem with no field read from it -- so it
+  // claims nothing here either, and holding a role back for it would refuse a project a role over ordinary prose.
+  for (const text of ['# No block at all\n', '', 'name: beta\n', '----\nname: epsilon\n----\n\nE.\n', '\n---\nname: beta\n---\n']) {
+    assert.equal(lenientFence(text), null, JSON.stringify(text));
+  }
+  // A block this module does frame is framed, byte-order mark or not: the wider reader is asked only where this one
+  // found no block, so a file that frames cleanly never reaches it.
+  assert.equal(lenientFence('---\nname: local-reviewer\n---\n\nReview.\n'), null);
+  assert.equal(lenientFence('---\n---\n\nReview.\n'), null, 'an empty block is framed, so nothing is held back for it');
 });
 

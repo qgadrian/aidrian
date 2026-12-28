@@ -26,7 +26,12 @@ const PINNED = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'))
 
 // Every file of the package this plugin carries: the compiled CommonJS of the read path, and the licence it ships
 // under, which the copy must carry with it (ISC, attribution only).
-const wanted = (relative) => relative === 'LICENSE' || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !relative.endsWith('cli.mjs'));
+// The extension filter already leaves out the CLI, which the package ships as `dist/cli.mjs`; `dist/test-events.js` is
+// named because it is `.js` and **nothing in the carried tree requires it** -- checked across the tree and across every
+// reader of the plugin -- so carrying it would put third-party code in the plugin that no code of the plugin can reach.
+const UNWANTED = new Set([path.join('dist', 'test-events.js')]);
+const wanted = (relative) => relative === 'LICENSE'
+  || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !UNWANTED.has(relative));
 
 // Every entry under `dir` that is not a directory, with whether it is a **regular** file. A symbolic link is reported
 // rather than followed: `readFileSync` follows one, so a carried file replaced by a link to the installed package, or

@@ -306,9 +306,9 @@ plugin used before it carried this parser read a bare root key spelled `true`, `
 `FALSE`, `null`, `Null` or `NULL` as an ordinary ignored key, and registered the definition around it. Those nine
 resolve to a boolean or to null, so the same bytes are refused now, and the next `aidrian agents sync`
 **retires the role the earlier one generated** — no edit by anyone, and the source still exports. Quote the key,
-`"true": note`, and the role registers again. `aidrian agents check` names such a retirement before a sync performs
-it, so run it first after the upgrade. A root key that is a number, a timestamp or `~` is not in that set: the earlier
-reader refused those too, so for them nothing was generated and nothing is retired.
+`"true": note`, and the role registers again. `aidrian agents sync --opencode --check` names such a retirement, writes
+nothing and exits 1, so run it before the first sync after upgrading. A root key that is a number, a timestamp or `~`
+is not in that set: the earlier reader refused those too, so for them nothing was generated and nothing is retired.
 
 **What a reader accepts and what a command exports are two questions.** The paragraph above is about the first alone.
 A document both readers decode is still refused by both commands whenever the mapping or the shared validator cannot

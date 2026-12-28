@@ -186,8 +186,9 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
   `false`, `False`, `FALSE`, `null`, `Null`, `NULL`) as an ordinary ignored key, and the definition around one
   registered. The parser resolves those nine to a boolean or to null, so the same bytes are now refused, and a sync
   after the upgrade **retires the role an earlier sync generated from them**, with no edit by anyone. An operator whose
-  source carries such a root key quotes it — `"true": note` — and the role registers again; `aidrian agents check`
-  names the retirement before a sync performs it. `5: note`, `1.5`, `~`, `.inf` and `0x1f` are **not** in that set:
+  source carries such a root key quotes it — `"true": note` — and the role registers again;
+  `aidrian agents sync --opencode --check` names such a retirement, writes nothing and exits 1, so it is the run to make
+  before the first sync after upgrading. `5: note`, `1.5`, `~`, `.inf` and `0x1f` are **not** in that set:
   the earlier reader refused those too, so for them this is export divergence alone and no role was ever generated.
   Measured by running both readers over each spelling, this branch's and the merge base's
   (`plugins/aidrian/lib/frontmatter.mjs` at 43e37f69c).

@@ -2779,9 +2779,20 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   holds the announce check: its end wakes the session.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
-The draft check reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`).
+The draft check reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`).
 On Codex, whose rollout is not read, it is silent.
 It runs after the announce check and before the merge hand-back check.
+
+The file-backed Stop uses one regular descriptor and captures its end once. It scans backwards to the last qualifying
+prompt, then folds that complete turn forwards without an arbitrary tail limit. With no prompt it starts at byte zero;
+early evidence in a long final turn remains eligible. UTF-8, CRLF and valid final rows without a newline are preserved.
+The reply fallback keeps its own boundary and can include the previous turn. Payload-only hosts keep their supplied reply
+and review evidence. Whole-session reminder and resume calculations stream independently of the turn boundary and never
+use a display usage cache as authority. An unreadable transcript follows the existing fail-open and payload fallback.
+
+`npm test -- test/stop-transcript-cost.test.mjs` measures the actual settled hook, including reminder and resume work,
+on an incrementally built 300 MB fixture: user plus system CPU at most 5 seconds and isolated peak RSS growth below
+300 MB. Wall time is diagnostic, not a deadline.
 
 An automatic review can also stop after the CLI requests a reviewer or finishes a batch of a split review. On Claude Code and OpenCode,
 the first unprompted Stop can remind the root once when this turn loaded `pr-review-loop` and the
@@ -2984,7 +2995,7 @@ earlier in the turn, is read there as well.
   refusal as the gate prints it.
 - A subagent's calls are not read, so a gate an `orchestrator` runs is its own report's to hand over.
 
-It reads Claude Code transcripts only (`lib/transcript.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
 It runs after the review-loop check and before the hand-back check, since its item carries the rating that check asks for;
 the hand-back check still reads the report that adds the item.
 
@@ -3037,7 +3048,7 @@ stop that ends its continuation, unless this check sent the turn back already.
 The announce, review-loop, and hand-back checks each send a turn back at most once, and the merge hand-back check once a refusal.
 Claude Code marks every stop after a turn's first send-back with `stop_hook_active: true`, and writes each send-back's
 reason into the transcript as a `user` entry marked `isMeta` whose text starts `Stop hook feedback:`
-(`lib/transcript.mjs` `turnActions`). On such a stop the hook runs the checks that have not sent the turn back yet,
+(`lib/transcript-actions.mjs` `turnActions`). On such a stop the hook runs the checks that have not sent the turn back yet,
 when the turn's last send-back is one of theirs.
 The merge hand-back check runs on it even after its own send-back, and asks only for a refusal no send-back of its own named.
 A send-back is a check's when a line of it starts with that check's

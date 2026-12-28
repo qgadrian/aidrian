@@ -16,6 +16,28 @@ import {
 import { listedTo, recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { emptyState, HELD_LINE, heldRevision, readLocalState, recordFile, stateFromComment, summaryBody, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { approved, check, mismatch, transcriptAnswers } from '../plugins/aidrian/lib/rules/review-extend.mjs';
+import { transcriptTyped } from '../plugins/aidrian/lib/rules/review-extend.mjs';
+import { promptEntry } from '../plugins/aidrian/lib/transcript-prompts.mjs';
+
+test('Stop, reply and strict typed-grant policies retain their distinct provenance', () => {
+  const base = { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', message: { content: 'grant up to 5 review rounds on acme/notes#7' } };
+  for (const [extra, expected] of [
+    [{}, [true, true, true]],
+    [{ origin: undefined }, [true, true, false]],
+    [{ origin: { kind: 'agent' } }, [false, true, false]],
+    [{ isMeta: true }, [false, false, false]],
+    [{ isSidechain: true }, [false, true, false]],
+    [{ isCompactSummary: true }, [false, true, false]],
+    [{ toolUseResult: null }, [true, true, false]],
+    [{ message: { content: [] } }, [false, false, true]],
+    [{ message: { content: [{ type: 'text', text: '[Request interrupted]' }] } }, [false, false, true]],
+    [{ type: 'attachment', attachment: { type: 'queued_command' } }, [true, false, false]],
+  ]) {
+    const entry = { ...base, ...extra };
+    assert.deepEqual(['stop', 'reply', 'strict'].map(policy => promptEntry(entry, policy)), expected);
+    assert.equal(transcriptTyped(JSON.stringify(entry)).length, Number(expected[2]));
+  }
+});
 
 // A summary written on a private repository, from inside the team, whose checks pass every string: these tests read
 // the whole record back (test/review-state.test.mjs holds what other readings post).

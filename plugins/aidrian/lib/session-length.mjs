@@ -48,7 +48,7 @@ export const newUsageFold = () => ({ requests: new Map(), compactions: 0 });
 
 // Folds the whole lines of `text` into `fold`, and returns it. Text split at a line feed folds as the whole would.
 export function foldUsage(fold, text) {
-  aggregateUsage(text, { firstTs: null, lastTs: null, requests: fold.requests, tools: new Map(), effort: null, efforts: new Set() });
+  aggregateUsage(text, { firstTs: null, lastTs: null, requests: fold.requests, tools: new Map(), effort: null, efforts: new Set() }, false);
   for (const line of text.split('\n')) {
     if (!line.includes('compact_boundary')) continue;
     try {
@@ -225,6 +225,11 @@ function statusFromCounts(usage, handoff, counts) {
 // turn back to ask for a handoff the gate would not continue, and the reminder backs off as after a skipped firing.
 export function stopReminder(text, handoff, markerText, continuation = {}, reconcileSamples = false) {
   const fold = foldUsage(newUsageFold(), text);
+  return foldedReminder(fold, handoff, markerText, continuation, reconcileSamples);
+}
+
+// Both text and uncached file callers use this calculation, including the boundary reconciliation.
+export function foldedReminder(fold, handoff, markerText, continuation = {}, reconcileSamples = false) {
   const usage = { ...foldedUsage(fold), boundary: fold.boundary };
   if (!usage.calls) return null;
   const previous = readMarker(markerText, usage.compactions, handoff.costRatio);

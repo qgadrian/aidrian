@@ -9,7 +9,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { blockingSegment, stat } from './checkout-writes.mjs';
-import { definitionFields, frontmatterBody } from './frontmatter.mjs';
+import { definitionFields } from './definition-fields.mjs';
+import { frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
@@ -291,14 +292,16 @@ function discover(root) {
 // The ID the host gives a definition: its path stem below the folder, unless a string `name` in its frontmatter
 // overrides it, which an `id` is read as too. A frontmatter this reader cannot read whole stops the run: which ID the
 // file claims is then unknown, and a definition claiming another role's ID makes discovery ambiguous for every role.
-// It is read with the same reader as a source, so a quoted `"name"` key, which YAML and the host both read as `name`,
-// claims its role here too rather than falling back to the file name.
+// It is read with the same parser as a source (lib/definition-fields.mjs), so every spelling of the key and of its
+// value the host reads -- a quoted `"name"`, an explicit `? name`, a folded, aliased or flow-mapped value -- claims its
+// role here too rather than falling back to the file name.
 function claimedId(text, stem, file) {
   const { fields, problem } = definitionFields(text, { needed: IDENTITY });
-  // Every key is read, not only the identity ones: a value this reader cannot judge may carry on to the next line and
-  // swallow the `name:` below it, so a file holding one really does leave its claim unknown. It stops the whole run,
-  // like an ambiguous `name`, so the line ends with what clears it.
-  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown; put its value on one line, or remove the anchor, alias or tag, then run again` };
+  // Every key is read, not only the identity ones: a document the parser refuses is one whose `name` was never
+  // established, so a file holding one really does leave its claim unknown. It stops the whole run, like an ambiguous
+  // `name`, so the line ends with what clears it: the fix is the frontmatter at the line the refusal names, and no
+  // longer "put the value on one line", which was advice about a reader that folded nothing.
+  if (problem) return { problem: `${file}: ${problem}, so which role it defines is unknown; fix its frontmatter at that line, then run again` };
   for (const key of IDENTITY) {
     const value = fields[key];
     if (typeof value === 'string' && value !== '') return { id: value, stem, claimed: value };

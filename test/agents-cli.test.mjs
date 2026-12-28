@@ -255,13 +255,14 @@ test('a refused role writes nothing and exits 1 while every supported role is wr
   source('local-editor', { extra: ['permissionMode: acceptEdits'] });
   source('scoped', { extra: ['tools: Bash(git diff:*)'] });
   put(`${SOURCE_FOLDER}/aidrian-reviewer.md`, definition({ name: 'aidrian-reviewer' }));
-  put(`${SOURCE_FOLDER}/broken.md`, '---\nname: broken\ndescription: Reviews.\ntools: &shared [Read]\n---\n\nBody.\n');
+  // An anchored list is read now, so what stands for a source the reader refuses is one no parser reads.
+  put(`${SOURCE_FOLDER}/broken.md`, '---\nname: broken\ndescription: Reviews.\ntools: "Read\n---\n\nBody.\n');
   const result = await run('sync', '--opencode');
   assert.equal(result.status, 1);
   assert.match(result.stdout, /local-editor: refused: permissionMode "acceptEdits" has no OpenCode equivalent/);
   assert.match(result.stdout, /scoped: refused: Expected plain tool names/);
   assert.match(result.stdout, /aidrian-reviewer: refused: its file name is no usable OpenCode agent ID/);
-  assert.match(result.stdout, /broken: refused: `tools` \(line 4\): an anchor or an alias/);
+  assert.match(result.stdout, /broken: refused: line 4: missing closing "quote/);
   assert.equal(typeof get(target('local-reviewer')), 'string');
   for (const id of ['local-editor', 'scoped', 'aidrian-reviewer', 'broken']) {
     assert.throws(() => get(target(id)), { code: 'ENOENT' }, id);
@@ -698,33 +699,46 @@ test('a control character in a path is escaped in every line the command prints'
   assert.throws(() => get(target('other')), { code: 'ENOENT' });
 });
 
-// A definition already there whose frontmatter holds a value this reader cannot judge stops the whole run: such a value
-// may carry on to the next line and swallow the `name:` below it, so the role it claims is unknown, and an unknown
-// claim leaves every role's state unknown. The line names the file and the line and ends with what clears it.
-test('a discovered definition with a value this reader cannot judge stops the run, and says what clears it', async (t) => {
+// A definition already there whose frontmatter **no parser reads** stops the whole run: the `name:` in it was never
+// established, so the role it claims is unknown, and an unknown claim leaves every role's state unknown. The line
+// names the file and the line and ends with what clears it.
+//
+// Every value below is one the carried parser refuses, and none of them is a shape it reads: an anchor, an alias, a
+// tag it resolves and a folded value were each on this list while a hand-rolled reader stood here, and each is
+// ordinary YAML that stops nothing now. A row that the parser reads would assert the stop and never reach it.
+test('a discovered definition whose frontmatter no parser reads stops the run, and says what clears it', async (t) => {
   const { get, put, run, source } = fixture(t);
   source('local-reviewer');
-  for (const value of ['nope: &anchor x', 'extra: !!str hi', 'model: [', 'extra: "unterminated']) {
+  for (const value of ['model: [', 'extra: "unterminated', 'extra: one\nextra: two', 'skills:\n\t- knowledge', 'extra: Reviews: carefully']) {
     put('.opencode/mode/other.md', `---\ndescription: "Theirs."\n${value}\n---\n\nTheirs.\n`);
     const result = await run('sync', '--opencode');
     assert.equal(result.status, 1, value);
-    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: `\w+` \(line \d\): .*, so which role it defines is unknown; put its value on one line, or remove the anchor, alias or tag, then run again$/mu, value);
+    assert.match(result.stderr, /^\.opencode\/mode\/other\.md: (?:`[^`]+` \(line \d+\)|line \d+): .*, so which role it defines is unknown; fix its frontmatter at that line, then run again$/mu, value);
     assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' }, value);
   }
+  // And a definition the parser **does** read stops nothing, which is what keeps the rows above a statement about
+  // documents no parser reads rather than about a reader's own limits.
+  put('.opencode/mode/other.md', '---\ndescription: "Theirs."\nnope: &anchor x\nalso: *anchor\n---\n\nTheirs.\n');
+  const read = await run('sync', '--opencode');
+  assert.equal(read.status, 0, read.stdout + read.stderr);
+  assert.equal(typeof get(target('local-reviewer')), 'string', 'a definition the parser reads holds back no role');
 });
 
 // A value may hold a newline as well as an escape: a double-quoted YAML key decodes JSON escapes, so `"a\nb"` is a key
 // with a real line break in it, and a POSIX file name may hold one outright. Escaping each line after a split would
 // make such a newline a split point instead of a character, and the role's own reason would print a line of its own --
 // one saying whatever the project wrote, such as another role confirmed up to date. Each value is escaped whole, before
-// anything is joined, so one role is one line.
+// anything is joined, so one role is one line. A key is what still carries a project's own text into a refusal on this
+// path, now that the value of a key the mapping does not read is neither read nor judged.
 test('a reason holding a decoded newline prints on one line, forging none', async (t) => {
   const { put, run } = fixture(t);
+  const key = '"a\\nlocal-reviewer: up to date"';
   put(`${SOURCE_FOLDER}/local-reviewer.md`, [
     '---',
     'name: local-reviewer',
     'description: Reviews.',
-    '"a\\nlocal-reviewer: up to date": [',
+    `${key}: one`,
+    `${key}: two`,
     '---',
     '',
     'Review.',
@@ -734,7 +748,7 @@ test('a reason holding a decoded newline prints on one line, forging none', asyn
   assert.equal(result.status, 1);
   const printed = result.stdout.split('\n').filter((line) => line !== '');
   assert.deepEqual(printed.filter((line) => line.startsWith('local-reviewer:')).length, 1, result.stdout);
-  assert.match(printed[0], /^local-reviewer: refused: `a\\u000alocal-reviewer: up to date` \(line 4\): an unterminated flow collection$/);
+  assert.match(printed[0], /^local-reviewer: refused: `a\\u000alocal-reviewer: up to date` \(line 5\): the key appears twice$/);
   assert.doesNotMatch(result.stdout, /^local-reviewer: up to date$/mu, 'no line the project wrote stands on its own');
 });
 

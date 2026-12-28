@@ -212,8 +212,10 @@ and affect ignored files. Keep this path out of unattended workflows.
 with no JSON pasted in by hand. `aidrian agents preview` reports each source's state and everything it loses on
 the way, `--dry-run` writes nothing, and `--check` exits nonzero on drift. The command, its refusals, and what it
 never overwrites are in [A project's own agents](../project-folder.md#a-projects-own-agents). It runs from an
-installed plugin, with no `npm ci`: it reads the frontmatter with Node built-ins alone
-([Agents](../agent-sources.md)). The exporter below stays the review and comparison tool.
+installed plugin, with no `npm ci`: the `yaml` parser it reads the frontmatter with is carried in the plugin itself
+(`lib/vendor/yaml`, [adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), because two of the three hosts install the
+plugin as a Git checkout with no `node_modules` beside it ([Agents](../agent-sources.md)). The exporter below stays the
+review and comparison tool.
 
 What the host does with such a file was read on 2026-12-26 from the scan patterns of the config-agent plugin
 (`opencode.config.agent`) of the installed OpenCode 2.6.7 binary, not from a live dispatch, and nothing in that
@@ -293,16 +295,45 @@ Duplicate IDs or any failed selection leave stdout empty.
 
 The mapping from a definition's tools to OpenCode permissions, the skill rules and the prompt preamble are the
 plugin's own (`lib/hosts/opencode-agent-files.mjs`), which this exporter imports: one definition cannot mean two
-things to a registration and to this review. The two differ in their readers alone — this one reads YAML, the
-registration reads frontmatter with Node built-ins — and the verdict on a source is shared too, so what they can differ
-in is what each reader can read at all. Their equivalence test runs a table of fixtures through both, the refused forms
-as well as the accepted ones, and holds two rules: where both accept, the permissions and the warnings are equal, and
-whatever this reader refuses the built-in one refuses too. The built-in reader is the stricter of the two: it refuses an
-anchor, an alias, a folded value and a block list whose items sit at different indentations, which YAML resolves. A form
-newly accepted by either belongs in that table, by its convention rather than by a check: which inputs each reader
-accepts is a grammar, so what the table holds is checked and what it omits cannot be. A key the mapping does not read is still a key the host parses, so a
-value the built-in reader cannot vouch for refuses the role rather than passing a file this exporter, the lint and the
-host all reject.
+things to a registration and to this review. **Both read with the same parser**, the copy the plugin carries, and both
+judge a document sound by the same four faults — a parser warning, a dangling alias, a doubled key at any depth and a
+key that is no scalar — asked of the whole document and never of one key, so **neither accepts a document the other
+refuses**, in either direction, over a corpus of 3,803 generated documents and the shapes their test names by hand.
+That corpus is a measurement over a bounded set of documents, not a proof over YAML's grammar.
+
+**One known difference sits outside that corpus**, and it is about which keys a *root* mapping may have, not about
+soundness: a root key YAML resolves to something other than text — `5: note`, `true: note` — is a key the exporter
+names and ignores, and a refusal at the registration's read. Export a source carrying one and the comparison below will
+show a role the sync will not keep. Quote such a key (`"5": note`) and both read it. Whether the registration should
+read a key by the exporter's own stringification is an open mapping-policy question
+([adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), not a defect of either reader.
+
+**And for nine of those spellings the refusal is new, so a sync retires a role it generated before.** The reader the
+plugin used before it carried this parser read a bare root key spelled `true`, `True`, `TRUE`, `false`, `False`,
+`FALSE`, `null`, `Null` or `NULL` as an ordinary ignored key, and registered the definition around it. Those nine
+resolve to a boolean or to null, so the same bytes are refused now, and the next `aidrian agents sync`
+**retires the role the earlier one generated** — no edit by anyone, and the source still exports. Quote the key,
+`"true": note`, and the role registers again. `aidrian agents sync --opencode --check` names such a retirement, writes
+nothing and exits 1, so run it before the first sync after upgrading. A root key that is a number, a timestamp or `~`
+is not in that set: the earlier reader refused those too, so for them nothing was generated and nothing is retired.
+
+**What a reader accepts and what a command exports are two questions.** The paragraph above is about the first alone.
+A document both readers decode is still refused by both commands whenever the mapping or the shared validator cannot
+carry what it decoded to, and that is where the registration and this exporter read differently: the registration
+refuses a key the mapping reads whose value is a nested map or a scalar that is no text **at the read**, naming the key
+and its line, while this exporter's reader resolves such a value and hands it to the same shared mapping and the same
+shared validator, which refuse it there instead. `tools: {read: true}`, which is OpenCode's own native spelling for a
+permission and so the form most likely to be carried across by hand, decodes in both and exports from neither: here as
+`a needed key cannot carry a nested map`, there as `Expected plain tool names`. A boolean `description` decodes in both
+too, and is refused here by its own line and there by the shared validator, as `no description in its frontmatter`.
+So over every form their equivalence table holds the two commands accept the same sources and differ in **which stage
+refuses and in the words it uses**, never in whether a source exports. Outside that table the root-key difference
+named above does change whether a source exports, in the one direction stated there. Read the message rather than inferring the
+stage from it: a refusal from either command names what in the file it is about.
+Their equivalence test runs a table of fixtures through both, the refused forms as well as the accepted ones, and holds
+two rules: where both accept, the permissions and the warnings are equal, and whatever this reader refuses the built-in
+one refuses too. A form newly accepted by either belongs in that table, by its convention rather than by a check: which
+inputs each reader accepts is a grammar, so what the table holds is checked and what it omits cannot be.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions.

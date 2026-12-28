@@ -1,0 +1,74 @@
+// The YAML reader the plugin carries, as the plugin's own file: `lib/vendor/yaml`, a byte-for-byte copy of the `yaml`
+// package this repository pins, written and checked by `scripts/vendor-yaml.mjs`.
+//
+// **Why a copy and not a dependency.** Two of the three hosts install this plugin as a Git checkout with no
+// `node_modules` beside it -- `claude plugin install` and `codex plugin marketplace` clone the repository, and nothing
+// runs `npm install` for either -- so a bare `import 'yaml'` throws ERR_MODULE_NOT_FOUND in every hook that loads it.
+// Only OpenCode installs the plugin folder as a package, where a dependency would resolve. One parser has to serve all
+// three, so it is carried here (docs/working-agreement.md).
+//
+// The plugin folder declares no `type`, so the vendored `.js` is CommonJS and `createRequire` loads it exactly as the
+// package's own entry does. This module is the only place that path is named.
+import { createRequire } from 'node:module';
+
+const vendored = createRequire(import.meta.url)('./vendor/yaml/dist/index.js');
+
+export const { LineCounter, isAlias, isMap, isScalar, isSeq, visit } = vendored;
+
+// **The parser's own debug switches, held off while it runs.** `LOG_TOKENS` makes it `console.log` every lexical token
+// of the source and `LOG_STREAM` makes the composer `console.dir` the whole token tree (vendor/yaml/dist/parse/parser.js
+// and dist/compose/composer.js), both straight to **stdout** and neither through this project's own escaping. What it
+// is handed is a project agent's frontmatter, so either switch puts the text of a definition -- an ignored key's value
+// among it, which nothing else here ever prints -- into whatever captured the command's output, and into the stdout a
+// caller is parsing as this command's machine-readable answer.
+//
+// Neither switch is anything a session sets on purpose: both are inherited, from an exported shell variable or from a
+// parent process, and **both count `0` as on**, since `process.env` holds strings and `'0'` is truthy. That is what
+// makes this a boundary and not a debug flag: nobody who sets `LOG_TOKENS=0` to turn logging off is asking for a
+// definition on stdout. The carried tree may not be edited -- the byte check against the pin is the carry's whole
+// defence (docs/adr/0001-carry-the-pinned-yaml-parser.md) -- so the environment the parser runs in is controlled here
+// instead, which is also the only place the vendored path is named. An unset variable is left unset, and one that was
+// set is restored, so nothing downstream of a caller that does want it loses it.
+const DEBUG_SWITCHES = ['LOG_TOKENS', 'LOG_STREAM'];
+
+export function withoutParserLogging(read) {
+  const held = DEBUG_SWITCHES.filter((name) => name in process.env).map((name) => [name, process.env[name]]);
+  if (held.length === 0) return read();
+  for (const [name] of held) delete process.env[name];
+  try {
+    return read();
+  } finally {
+    for (const [name, value] of held) process.env[name] = value;
+  }
+}
+
+// **And the parser's own warning channel, held off for every read.** `logLevel` is `'warn'` by default, and a warning
+// the parser raises is written with `process.emitWarning`, which Node prints to **stderr** -- with the construct it
+// warns about in the text. Converting a document is one of the places that happens: a key whose resolved value is no
+// string, such as a scalar tagged `!!binary` or `!!timestamp`, is stringified for a JS object key and the warning
+// quotes the **decoded** key, so a definition's own bytes reach stderr out of a read that returned success and raised
+// nothing (dist/nodes/addPairToJSMap.js stringifyKey). `logLevel` is therefore set here, where the environment
+// switches are held, rather than at each call: the two are one boundary -- what the parser may print about what it was
+// handed -- and a caller that forgot one would have had to remember the other. It is `'error'`, the level the checkout
+// exporter already read at, and a caller may still pass its own.
+//
+// What a warning *means* is unaffected: `logLevel` governs printing alone. A document's warnings stay on
+// `document.warnings`, which is where this plugin's own reader reads them from (lib/definition-fields.mjs soundness),
+// so a warned document is refused exactly as before and only the printing stops.
+//
+// Every read of a definition in this plugin goes through here, so none of them can print one.
+export const parseDocument = (source, options) => withoutParserLogging(() => vendored.parseDocument(source, { logLevel: 'error', ...options }));
+
+// **One key written twice, as one definition.** This is the comparator the parser's own `uniqueKeys` option uses when
+// it is left at its default (dist/compose/util-map-includes.js), and it is exported so that every reader of a
+// definition in this repository compares keys by it rather than by a second rule of its own: the plugin's reader
+// applies this repository's own words to a doubled key at every depth, and the checkout exporter leaves the judgement
+// to the parser, so the two agreed only for as long as nobody wrote a key the two rules compare differently. `Set`
+// membership was such a rule: it equates `NaN` with itself where `===` does not, so `{.nan: a, .nan: b}` was one key
+// twice to the plugin -- which retires the role an earlier sync generated -- and two keys to the parser the exporter
+// and every host load with. A test holds this function against the parser's own answer over a table (R2-9).
+export const sameKey = (a, b) => a === b || (vendored.isScalar(a) && vendored.isScalar(b) && a.value === b.value);
+
+// The version the copy is of. `scripts/vendor-yaml.mjs --check` holds the tree to the version package.json pins, and a
+// test holds this constant to the same pin, so a raised pin that was not re-vendored cannot pass as this one.
+export const YAML_VERSION = '2.9.1';

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, profileLabel, rows, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -608,6 +608,36 @@ test('stalled discovery cannot hold the next poll or launch Codex after its dead
   assert.deepEqual(view.writes, []);
   t.mock.timers.tick(120000);
   assert.deepEqual(view.counts(), [2, 1, 2], 'late discovery cannot schedule another poll');
+});
+
+// A row says how long it has been working, and the work it is doing is the ask it was last given: a session asked again
+// is working on the newer ask, not on the one it finished with.
+test('runStart takes the last ask of a session, and the first message when it has none of its own', () => {
+  const at = time => ({ type: 'user', time: { created: time } });
+  const reply = time => ({ type: 'assistant', time: { created: time } });
+  assert.equal(runStart([at(100), reply(200)]), 100);
+  assert.equal(runStart([at(100), reply(200), at(300), reply(400)]), 300, 'the newer ask');
+  assert.equal(runStart([{ role: 'user', time: { created: 50 } }]), 50, 'either way a message names its role');
+  assert.equal(runStart([reply(200), reply(300)]), 200, 'with no ask of its own, the first message it has');
+  assert.equal(runStart([]), null, 'messages not loaded yet are no start');
+  assert.equal(runStart(undefined), null);
+  assert.equal(runStart([{ type: 'user' }, { type: 'user', time: {} }]), null, 'a message with no time is no start');
+});
+
+// A duration that counted from when the sidebar first looked would read as the work's age without being it, so a row
+// with no start shows none. A clock that moved backwards has no duration either.
+test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it cannot date', () => {
+  assert.equal(elapsedLabel(0, 0), '0s');
+  assert.equal(elapsedLabel(0, 59_000), '59s');
+  assert.equal(elapsedLabel(0, 60_000), '1m00s');
+  assert.equal(elapsedLabel(0, 192_000), '3m12s');
+  assert.equal(elapsedLabel(0, 3_599_000), '59m59s');
+  assert.equal(elapsedLabel(0, 3_600_000), '1h00m');
+  assert.equal(elapsedLabel(0, 3_900_000), '1h05m');
+  assert.equal(elapsedLabel(0, 90_000_000), '25h00m', 'a long run is still hours, not days');
+  assert.equal(elapsedLabel(null, 1000), null);
+  assert.equal(elapsedLabel(1000, null), null);
+  assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
 });
 
 test('an idle child stays visible until its last background shell ends', () => {

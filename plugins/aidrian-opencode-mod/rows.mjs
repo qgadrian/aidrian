@@ -92,6 +92,32 @@ export function profileLabel(sessions, id) {
   return name ? `profile ${name}` : 'no named profile';
 }
 
+// When the work a row is showing began: the message that asked for it, which is the last one of the session's own user
+// messages, since a session that was asked again is working on the newer ask. A session with no user message of its own
+// falls back to its first message, and one whose messages are not loaded yet, or carry no time, has no start at all:
+// the row then shows no duration rather than one counted from when this sidebar happened to look.
+export function runStart(messages) {
+  if (!Array.isArray(messages)) return null;
+  const timed = messages.filter(message => Number.isFinite(message?.time?.created));
+  const asked = timed.filter(message => message.type === 'user' || message.role === 'user');
+  const start = asked.length ? asked.at(-1).time.created : timed[0]?.time?.created;
+  return Number.isFinite(start) ? start : null;
+}
+
+// How long that work has been going, in the units a reader of a sidebar needs: seconds under a minute, minutes and
+// seconds under an hour, hours and minutes above it. A start in the future, which a clock change can leave behind, and
+// a start that is not there, have no duration.
+export function elapsedLabel(startedAt, now) {
+  if (!Number.isFinite(startedAt) || !Number.isFinite(now)) return null;
+  const ms = now - startedAt;
+  if (ms < 0) return null;
+  const seconds = Math.floor(ms / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m${String(seconds % 60).padStart(2, '0')}s`;
+  return `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
+}
+
 export function agentEntries(data, root, detail = false) {
   const owners = new Set();
   try {

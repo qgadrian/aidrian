@@ -1455,6 +1455,16 @@ panel long; this is not a bounded completion history. Idle rows use only cached 
 details, so opening the panel does not fetch historical transcripts. A mounted row that becomes
 running or shell-waiting synchronizes its messages if its cache is empty.
 
+A row that is working also says how long it has been at it, beside its state, as `3m12s`: seconds under a
+minute, minutes and seconds under an hour, then hours and minutes. It is counted from the ask that row is
+working on, the last message of its own the session was given, since a session asked again is working on
+the newer ask; a session with no ask of its own, such as one started with a reply already in hand, counts
+from its first message. A row whose messages are not loaded yet, or carry no time, shows no duration at
+all: one counted from when this sidebar first looked would read as the age of the work without being it.
+An idle row shows none either, since it is not working. The age follows the same five-second clock as the
+rest of the sidebar, so it moves in steps of about that, and a shell-waiting row counts from its ask too,
+which includes the wait.
+
 OpenCode's [TUI data API at 2.6.7](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/plugin/src/tui/context.ts)
 exposes only `running` and `idle`. Idle never means successful, failed or cancelled; no such outcome is
 inferred from a shell ending or from the last message. Unrecognised session statuses are omitted.

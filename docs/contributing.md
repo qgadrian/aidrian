@@ -169,6 +169,12 @@ A test that does not test the deadline itself gives the code the time the test s
   "at once" is no wait at all.
 - A "fast" claim bounds processor time: `process.cpuUsage()` around an in-process call, or
   `node --import test/fixtures/cpu-used.mjs <cli>` with `CPU_USED_LOG`, which counts that process alone.
+  That bounds a large fixture only loosely: a neighbour's memory traffic is charged back as this process's user time, so
+  the constant comes from the `Tests (Node N, S/6)` jobs by the [budget rule](test-processes.md#child-process-budget),
+  never from one machine. The 300 MB Stop fold spans 1.60 to 5.32 seconds across the shards while the bytes its
+  descriptor reads are identical on every runner, so it asserts both ([the file-backed
+  Stop](hooks.md#review-loop-check)): a second traversal costs under 2x the processor time and only the byte count
+  catches it, and only processor time catches a per-line cost.
 - A kill a test gives a run it starts, such as spawnSync's `timeout`, stops a run that never ends and asserts nothing.
   Set it far above any time the run can take, never at the deadline the code races: that kill counts node's own start
   and every read before the code under test, which a loaded machine stretches while the work stays the same, so it fails

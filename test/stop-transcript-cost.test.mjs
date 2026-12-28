@@ -199,7 +199,7 @@ test('handoff off stops at the resume result and skips history with no resume co
   }
 });
 
-test('a settled 300 MB Stop includes uncached reminder and resume work within CPU and peak RSS bounds', t => {
+test('a settled 300 MB Stop includes uncached reminder and resume work in one forward pass, within CPU and peak RSS bounds', t => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'stop-cost-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const cwd = path.join(base, 'project');
@@ -220,7 +220,8 @@ test('a settled 300 MB Stop includes uncached reminder and resume work within CP
   const batch = noise.repeat(128);
   for (let size = statSync(transcript).size; size < 300 * 1024 * 1024; size += Buffer.byteLength(batch)) appendFileSync(transcript, batch);
   appendFileSync(transcript, human('report') + request('last', 20_000, [{ type: 'text', text: 'Done.' }]));
-  assert.ok(statSync(transcript).size >= 300 * 1024 * 1024);
+  const size = statSync(transcript).size;
+  assert.ok(size >= 300 * 1024 * 1024);
   const bootstrap = `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
@@ -228,18 +229,34 @@ test('a settled 300 MB Stop includes uncached reminder and resume work within CP
     const started = process.hrtime.bigint();
     let reminder = false;
     let displayCacheReads = 0;
+    let transcriptBytes = 0;
+    let descriptor;
     const open = fs.openSync;
+    const read = fs.readSync;
+    const close = fs.closeSync;
     fs.openSync = function(file, ...args) {
       if (String(file).endsWith('aidrian-session-length-cost-stop')) reminder = true;
       if (String(file).endsWith('/usage.json')) displayCacheReads += 1;
-      return open.call(this, file, ...args);
+      const fd = open.call(this, file, ...args);
+      if (String(file) === ${JSON.stringify(transcript)}) descriptor = fd;
+      return fd;
+    };
+    // Descriptor numbers are reused, so the count stops at the close: a later file must never be charged to it.
+    fs.closeSync = function(fd, ...args) {
+      if (fd === descriptor) descriptor = undefined;
+      return close.call(this, fd, ...args);
+    };
+    fs.readSync = function(fd, ...args) {
+      const got = read.call(this, fd, ...args);
+      if (fd === descriptor) transcriptBytes += got;
+      return got;
     };
     syncBuiltinESMExports();
     process.env.CLAUDECODE = '1';
     process.argv[1] = ${JSON.stringify(HOOK)};
     process.on('exit', () => fs.writeFileSync(${JSON.stringify(metrics)}, JSON.stringify({
       ...process.cpuUsage(), rssGrowth: (process.resourceUsage().maxRSS - baseline) * 1024,
-      wallMs: Number(process.hrtime.bigint() - started) / 1e6, reminder, displayCacheReads
+      wallMs: Number(process.hrtime.bigint() - started) / 1e6, reminder, displayCacheReads, transcriptBytes
     })));
     await import(${JSON.stringify(pathToFileURL(HOOK).href)});
   `;
@@ -254,11 +271,29 @@ test('a settled 300 MB Stop includes uncached reminder and resume work within CP
   assert.equal(result.stdout, '');
   assert.equal(result.stderr, '');
   const measured = JSON.parse(readFileSync(metrics, 'utf8'));
-  t.diagnostic(JSON.stringify(measured));
+  t.diagnostic(JSON.stringify({ ...measured, size, overhead: measured.transcriptBytes - size }));
   assert.equal(measured.reminder, true, 'the actual reminder read its marker');
   assert.equal(measured.displayCacheReads, 0, 'display usage cache is not Stop authority');
   assert.deepEqual(JSON.parse(readFileSync(path.join(state, 'resume-tokens.json'), 'utf8')).samples,
     [{ session: 'cost-stop', tokens: 10_000, at: Date.parse(at) }], 'the actual resume path persisted its sample');
-  assert.ok(measured.user + measured.system <= 5_000_000, 'Stop CPU exceeds five seconds');
+  // Exactly one forward pass, which is the regression the processor-time bound below stands in for, measured where no
+  // runner's load can move it: the usage and resume fold reads every byte once, and the final-turn checks add only the
+  // backward scan's single 64 KB chunk and the turn it then folds forward from the prompt that scan found, 65,728 bytes
+  // over this 315 MB fixture. The 1 MB allowance is 16 times that overhead, so a second traversal of as little as 1% of
+  // the transcript fails here; a change to the 64 KB chunk of lib/transcript-lines.mjs re-derives this line. The lower
+  // bound is the complete fold: an arbitrary tail limit, or an early break, reads less than the whole file.
+  assert.ok(measured.transcriptBytes >= size && measured.transcriptBytes <= size + 1024 * 1024,
+    `one forward pass reads ${size} bytes and at most 1 MB of final-turn overhead, not ${measured.transcriptBytes}`);
+  // Ten seconds, derived from the CI samples this diagnostic prints rather than from one machine, by the budget rule of
+  // docs/test-processes.md: 1.5 times the largest count seen, from the `Tests (Node N, S/6)` jobs, because "one commit's
+  // time varies by more than half between runners". Unchanged code measured user plus system of 1.60-2.15 s on Node 24,
+  // 1.99-3.21 s on Node 26, and 2.49, 3.50, 4.90, 5.00, 5.16, 5.32 s on Node 22, which alone runs with
+  // AIDRIAN_TEST_GIT=real so its siblings in the shard spawn real git: a 3.3x spread on identical code, of which three
+  // samples exceed the 5 s this bound replaces. 1.5 x 5.32 = 7.98, rounded to 10, which is 1.9x the observed maximum
+  // because those six samples were taken from runs picked for failing and so are biased toward the tail. A 300 MB parse
+  // is memory-bandwidth bound, so this number carries the runner's spare bandwidth and bounds only gross per-byte cost;
+  // the one-pass assertion above is the part that holds under load. Re-derive it from the diagnostic line of all three
+  // Node shards, never from a local run alone.
+  assert.ok(measured.user + measured.system <= 10_000_000, 'Stop CPU exceeds ten seconds');
   assert.ok(measured.rssGrowth < 300 * 1024 * 1024, 'isolated peak RSS growth reaches 300 MB');
 });

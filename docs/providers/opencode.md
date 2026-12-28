@@ -353,10 +353,10 @@ resolve to a boolean or to null, so the same bytes are refused now, and the next
 `"true": note`, and the role registers again. Measured on this branch against the reader on `main`, with one source
 carrying `true: note`: `main` wrote `.opencode/agents/local-reviewer.md`, this reader removed it with
 `this reader could not establish its source`, and the quoted key registered it again.
-`aidrian agents sync --opencode --dry-run` names such a removal before a sync performs it, as `would remove`, and
-`aidrian agents preview` reports it without writing, so run one of the two first after the upgrade. A root key that is
-a number, a timestamp or `~` is not in that set: the earlier reader refused those too, so for them nothing was
-generated and nothing is retired.
+`aidrian agents sync --opencode --check` names such a retirement, writes nothing and exits 1, so it is the run to make
+before the first sync after upgrading; `--dry-run` names the same removal as `would remove`, and `agents preview`
+reports it. A root key that is a number, a timestamp or `~` is not in that set: the earlier reader refused those too,
+so for them nothing was generated and nothing is retired.
 
 Both checkout commands reject malformed frontmatter, YAML warnings and non-scalar keys
 without printing parser excerpts. Only exporter stdout contains definitions — including under an inherited `LOG_TOKENS`

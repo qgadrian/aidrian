@@ -31,9 +31,11 @@ export function preferences(options, saved = {}) {
   };
 }
 
+// The command comes along: taking a Claude reading runs it, and it is configured at the root rather than under the
+// provider options, so without this `claudeLimits` would be on and nothing would ever take one.
 export function resolveProviderOptions(options, enabled, codex) {
   const usage = options.providerUsage;
-  return { ...usage, enabled, codexLimits: codex ?? usage?.codexLimits };
+  return { ...usage, enabled, binary: options.binary, codexLimits: codex ?? usage?.codexLimits };
 }
 
 export function parseField(key, input) {

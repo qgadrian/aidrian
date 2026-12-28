@@ -24,6 +24,12 @@ export function claudeEnabled(options) {
 // it — the provider starts Claude Code with its hooks off — so without this the row only ever ages. One is taken when
 // there is no reading or the one there has gone stale, which is the line the row itself is dated by, and the command
 // asked refuses to spend when the reading is fresher than it was told, so a poll that races one wastes nothing.
+// The attempt this process has in flight, and the moment another may be made. One cockpit, or several in one terminal,
+// ask once between them; and a reading that cost a reply and published nothing is not asked for again on the next poll,
+// which is what a Claude mod without its own `shareLimits` produces: a reply spent and nothing written. Tests reset it.
+export const claudeAttempt = { taking: null, nextAt: 0 };
+export const QUIET_AFTER_NOTHING_MS = 1800000;
+
 export function refreshDue(limits, now) {
   const taken = (limits ?? []).map(item => item.at).filter(Number.isFinite);
   return taken.length === 0 || now - Math.max(...taken) >= 600000;
@@ -85,9 +91,11 @@ function providerRows(totals, options) {
   const always = options.alwaysShowProviders;
   const pins = new Set(Array.isArray(always) ? always : []);
   if (options.codexLimits === true) pins.add('openai');
+  // A cockpit that takes its own Claude reading shows it, however the provider list reads.
+  if (claudeEnabled(options)) pins.add('anthropic');
   if (always === true) {
     if (codexEnabled(options)) pins.add('openai');
-    if (options.shareLimits === true || claudeEnabled(options)) pins.add('anthropic');
+    if (options.shareLimits === true) pins.add('anthropic');
     if (options.goLimits !== false) pins.add('opencode-go');
   }
   for (const id of pins) {
@@ -275,7 +283,7 @@ function refreshClaude(binary) {
     if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
     const child = spawn(binary, ['limits', 'refresh'], { stdio: 'ignore', timeout: 150000 });
     child.once('error', reject);
-    child.once('close', () => resolve());
+    child.once('close', code => (code === 0 ? resolve() : reject(new Error(`limits refresh: ${code}`))));
   });
 }
 
@@ -288,7 +296,9 @@ export function eligibleSources(options, ids) {
   const eligible = new Set();
   if (options.enabled === false) return eligible;
   if (ids.includes('openai') && codexEnabled(options)) eligible.add('openai');
-  if (ids.includes('anthropic') && (options.shareLimits === true || claudeEnabled(options))) eligible.add('anthropic');
+  // `claudeLimits` is enough on its own: a session here records its usage under the provider it ran through, never under
+  // `anthropic`, so waiting for that id to appear in the list would wait for ever.
+  if (claudeEnabled(options) || (ids.includes('anthropic') && options.shareLimits === true)) eligible.add('anthropic');
   if (options.goLimits !== false) eligible.add('opencode-go');
   return eligible;
 }
@@ -312,7 +322,13 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
   if (eligible.has('anthropic')) jobs.push(async () => {
     const limits = await sources.last('anthropic', Date.now());
     signal.throwIfAborted();
-    if (claudeEnabled(options) && refreshDue(limits, Date.now())) void sources.refresh(options.binary).catch(() => {});
+    const at = Date.now();
+    if (claudeEnabled(options) && claudeAttempt.taking === null && at >= claudeAttempt.nextAt && refreshDue(limits, at)) {
+      claudeAttempt.taking = sources.refresh(options.binary)
+        .then(() => { claudeAttempt.nextAt = 0; })
+        .catch(() => { claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
+        .finally(() => { claudeAttempt.taking = null; });
+    }
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };
   });
   if (eligible.has('opencode-go')) jobs.push(async () => {

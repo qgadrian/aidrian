@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { last, publish, recent, windows } from '../plugins/aidrian/lib/subscription-cache.mjs';
-import { ageLabel, claudeEnabled, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
+import { ageLabel, claudeAttempt, claudeEnabled, codexWindows, countdown, eligibleSources, findCodex, mergeGroups, providerGroups, readingLabel, readingState, providerUsage, refreshDue, sessionUsage, subscriptions, usageLabel, usageThresholds, windowLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { meter, meterTones } from '../plugins/aidrian-opencode-mod/meter.mjs';
 
 test('Codex windows are identified by duration even on weekly-only plans', () => {
@@ -266,18 +266,25 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
   const at = Date.now();
   const live = [{ kind: 'seven_day', percent: 40, resetsAt: at + 86400000, at }];
   const taken = [];
+  let reading = live;
+  let answer = async () => {};
   const sources = {
     findCodex: async () => undefined,
     readCodex: async () => [],
     publish: async () => {},
     last: async () => reading,
-    refresh: async binary => { taken.push(binary); },
+    refresh: async binary => { taken.push(binary); return answer(); },
   };
-  let reading = live;
   const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
-  const run = () => subscriptions(options, async () => undefined, new AbortController().signal, ['anthropic'], sources);
+  const run = async (extra = {}) => {
+    const groups = await subscriptions({ ...options, ...extra }, async () => undefined, new AbortController().signal, [], sources);
+    await claudeAttempt.taking;
+    return groups;
+  };
+  claudeAttempt.taking = null;
+  claudeAttempt.nextAt = 0;
 
-  assert.equal((await run())[0].name, 'Anthropic · Claude', 'the row is there without shareLimits');
+  assert.equal((await run())[0].name, 'Anthropic · Claude', 'the row is there without shareLimits and without the id in the list');
   assert.deepEqual(taken, [], 'a fresh reading buys nothing');
 
   reading = [{ ...live[0], at: at - 600000 }];
@@ -286,13 +293,47 @@ test('claudeLimits takes a reading when the mirrored one has aged out, and never
 
   reading = [];
   await run();
-  assert.deepEqual(taken.length, 2, 'and so is no reading at all');
+  assert.equal(taken.length, 2, 'and so is no reading at all');
 
   taken.length = 0;
-  await subscriptions({ ...options, claudeLimits: false }, async () => undefined, new AbortController().signal, ['anthropic'], sources);
-  assert.deepEqual(taken, [], 'off unless asked for');
-  await subscriptions({ claudeLimits: true }, async () => undefined, new AbortController().signal, ['anthropic'], sources);
-  assert.deepEqual(taken, [], 'and never without the command to take it with');
+  await run({ claudeLimits: false });
+  await run({ binary: undefined });
+  assert.deepEqual(taken, [], 'off unless asked for, and never without the command to take it with');
+});
+
+// A reply spent on a reading that was never published is a reply spent for nothing, which a Claude mod without its own
+// sharing produces every time. One of those buys quiet rather than another reply on the next poll.
+test('claudeLimits asks once at a time, and waits after a reply that published nothing', async () => {
+  const taken = [];
+  let settle;
+  const sources = {
+    findCodex: async () => undefined,
+    readCodex: async () => [],
+    publish: async () => {},
+    last: async () => [],
+    refresh: async binary => { taken.push(binary); return new Promise((resolve, reject) => { settle = { resolve, reject }; }); },
+  };
+  const options = { claudeLimits: true, binary: '/bin/aidrian', goLimits: false };
+  const poll = () => subscriptions(options, async () => undefined, new AbortController().signal, [], sources);
+  claudeAttempt.taking = null;
+  claudeAttempt.nextAt = 0;
+
+  await poll();
+  await poll();
+  assert.equal(taken.length, 1, 'the second poll joins the attempt in flight rather than making another');
+
+  settle.reject(new Error('unwritten'));
+  await claudeAttempt.taking;
+  assert.ok(claudeAttempt.nextAt > Date.now(), 'a reply that published nothing buys quiet');
+  await poll();
+  assert.equal(taken.length, 1, 'and the next poll spends nothing');
+
+  claudeAttempt.nextAt = 0;
+  await poll();
+  assert.equal(taken.length, 2, 'once the wait is over it asks again');
+  settle.resolve();
+  await claudeAttempt.taking;
+  assert.equal(claudeAttempt.nextAt, 0, 'a reading taken clears the wait');
 });
 
 // The line the row itself is dated by: a reading is due again where the row starts calling it stale.

@@ -1797,10 +1797,14 @@ Subscription meters are independent of the Context meter:
   out, through `aidrian limits refresh`, rather than only mirroring one another client left. No session
   OpenCode starts can write that reading ([The shared Claude reading](#the-shared-claude-reading)), so
   without this the row only ever ages, and nothing outside the cockpit has to be scheduled to keep it
-  current. It is off by default, because taking a reading costs one short reply: the poll takes one only
-  when there is no reading or the one there has reached the same ten-minute line the row is dated by, the
-  command itself refuses to spend on a reading that is already fresh, and the taking is left running so the
-  row shows what is on disk now and the next poll shows what arrived. The row appears for this on its own,
+  current. It needs the [Claude Code mod](../../plugins/aidrian-claude-mod/README.md) installed with its own
+  `shareLimits` on, since that mod is what publishes a measurement; without it a reading costs a reply and
+  writes nothing. It is off by default, because taking a reading costs one short reply: the poll takes one
+  only when there is no reading or the one there has reached the same ten-minute line the row is dated by,
+  the command itself refuses to spend on a reading that is already fresh, and the taking is left running so
+  the row shows what is on disk now and the next poll shows what arrived. One terminal takes one reading at
+  a time, however many cockpits are open in it, and a reply that published nothing buys half an hour's quiet
+  rather than another reply on the next poll. The row appears for this on its own,
   without `shareLimits`, and the reading lands in the same file that setting reads. A cockpit polls only
   while its sidebar is mounted in the launch directory, so readings are taken while someone is looking at
   them and not otherwise.

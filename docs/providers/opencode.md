@@ -4461,7 +4461,11 @@ deliberate, and smaller than a command printed without the checks that would jus
   assert. Run bare the command also performs its own selection through `gh`'s default repository, so its verdict
   may be about another pull request of the same branch name; it names the pull request and the head its verdict
   is about, which is what the reader checks against the pull request in hand.
-  `pr-auto-merge` carries that same disclosure where it names the command.
+  `pr-auto-merge` carries that same disclosure where it names the command, the draft verdict `unproven`, exit 4
+  included. That clause is pinned as text nowhere: `test/opencode-merge-bodies.test.mjs` runs the held-back draft
+  through `computeVerdict` and requires the verdict it answers, with the exit `EXIT_BY_VERDICT` gives that verdict,
+  of every delivered body naming the command and of this section. A change to the function therefore fails every
+  text still stating its old answer, which a digest over those texts cannot see.
   **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
   only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
   "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of

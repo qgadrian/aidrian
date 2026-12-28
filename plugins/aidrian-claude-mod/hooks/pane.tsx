@@ -7,7 +7,7 @@ import type { Part, Row, Segment } from '../lib/format.mjs'
 import { agentRowParts, cacheTtlOf, cleanModel, dateMs, effortOf, formatDuration, issueOf, passResponse, repoOf } from '../lib/pane-data.mjs'
 import { cacheTone, cacheWords } from '../lib/cache-clock.mjs'
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS } from '../lib/servers.mjs'
-import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, sharesNow } from '../lib/snapshot-client.mjs'
+import { configDirOf, refreshLimits, findTranscript, ownPlace, poller, runnerFor, runSnapshot, sharesNow, usableLimits } from '../lib/snapshot-client.mjs'
 
 // The band above the prompt and the aidrian-mod pane. Everything the snapshot, the Linear lookup, or git gives is drawn
 // through lib/format.mjs, which cleans each string and writes no escape sequence. No hook here starts a process: each
@@ -750,7 +750,15 @@ export async function recordUsage($: EngineInterface, measured: SessionMeasureIn
   const latest: Usage = { contextPercent: measured.context.percent ?? null, contextWindow: measured.context.window, limits }
 
   await update($, usage, () => latest)
-  pendingLimits.current = { at: await $.clock.now(), limits: limits.filter(item => item.kind === 'five_hour' || item.kind === 'seven_day') }
+  const at = await $.clock.now()
+  const shareable = usableLimits(limits, at)
+
+  // A measurement with no window worth publishing queues nothing and erases nothing: publishing it would replace a
+  // good reading on disk with an empty one, and would spend this session's next publication on it. Whatever is queued
+  // is still the last reading worth sharing. The pane draws `latest` above, measured windows and all.
+  if (shareable.length > 0) {
+    pendingLimits.current = { at, limits: shareable }
+  }
 }
 
 // The limits this session measured, published through the exchange for another client's sidebar, which has no way of

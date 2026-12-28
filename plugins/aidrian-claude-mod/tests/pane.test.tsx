@@ -337,6 +337,24 @@ describe('the limit exchange off the terminal', () => {
     expect(published(state).length).toBe(1)
   })
 
+  // An empty reading published over a good one leaves the sidebar mirroring it with nothing, and would spend this
+  // session's publication for two minutes on it, so the valid measurement right behind it would wait.
+  test('a measurement with no usable window publishes nothing and leaves the next one its turn', SHARING, async ($, on) => {
+    on('session.measure', () => ({ changed: [] }))
+    const state = world({ files: new Set([...BASE_FILES, SCRIPT]) })
+    const clock = await startIn($, on, state, 'desktop')
+
+    await $.session.measure({ context: { percent: 40, window: 200_000 }, rateLimits: [] } as never)
+    await clock.settle()
+
+    expect(published(state)).toEqual([])
+
+    await measure($)
+    await clock.settle()
+
+    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }] }])
+  })
+
   test('a session that shares nothing publishes nothing', async ($, on) => {
     on('session.measure', () => ({ changed: [] }))
     const state = world({ files: new Set([...BASE_FILES, SCRIPT]) })

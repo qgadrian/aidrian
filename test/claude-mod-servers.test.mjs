@@ -13,7 +13,7 @@ import test from 'node:test';
 import { bandSegments, changesParts } from '../plugins/aidrian-claude-mod/lib/format.mjs';
 import { ISSUE_TOOL, issueLookup, LINEAR_SERVERS, ticketPrefixes } from '../plugins/aidrian-claude-mod/lib/servers.mjs';
 import {
-  exchangeLimits, findCli, findTranscript, OSASCRIPT, poller, refreshLimits, runnerFor, runSnapshot, SESSION_ID, SHARE_EVERY_MS, sharesNow, SNAPSHOT_TIMEOUT_MS,
+  exchangeLimits, findCli, findTranscript, OSASCRIPT, poller, refreshLimits, runnerFor, runSnapshot, SESSION_ID, SHARE_EVERY_MS, sharesNow, SNAPSHOT_TIMEOUT_MS, usableLimits,
   snapshotArgs,
 } from '../plugins/aidrian-claude-mod/lib/snapshot-client.mjs';
 import { SESSION_ID as AIDRIAN_SESSION_ID } from '../plugins/aidrian/lib/handoff-markers.mjs';
@@ -129,6 +129,20 @@ test('sharesNow: a session with a measurement and no poller publishes, at most e
   assert.equal(sharesNow({ ...session, at: SHARE_EVERY_MS - 1, lastAt: 0 }), false, 'one publication per window, however many replies');
   assert.equal(sharesNow({ ...session, at: SHARE_EVERY_MS, lastAt: 0 }), true);
   assert.equal(sharesNow({ ...session, at: 5, lastAt: 1000 }), true, 'a clock that went backwards blocks no later measurement');
+});
+
+// An empty reading published over a good one leaves the sidebar mirroring it with nothing, so a measurement with no
+// window worth sharing is never queued: an account with no subscription windows, a reset time that does not parse, and
+// one that has already passed all reach this.
+test('usableLimits: a named window whose reset lies ahead, and nothing else', () => {
+  const ahead = { kind: 'seven_day', percent: 30, resetsAt: 1000 };
+  assert.deepEqual(usableLimits([ahead], 999), [ahead]);
+  assert.deepEqual(usableLimits([ahead], 1000), [], 'a window that has reset describes nothing');
+  assert.deepEqual(usableLimits([{ ...ahead, kind: 'monthly' }], 0), [], 'only the two shared windows');
+  assert.deepEqual(usableLimits([{ ...ahead, resetsAt: null }], 0), [], 'a reset time that did not parse');
+  assert.deepEqual(usableLimits([], 0), []);
+  assert.deepEqual(usableLimits(undefined, 0), []);
+  assert.deepEqual(usableLimits([{ kind: 'five_hour', percent: 0, resetsAt: 5 }, ahead], 0).length, 2);
 });
 
 test('limit exchange only runs the installed helper through the checked runner', async () => {

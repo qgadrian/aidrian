@@ -267,6 +267,17 @@ export async function findTranscript(io, { configDir, session }) {
 // How often a session publishes the limits it measured itself, when no pane poller publishes them for it.
 export const SHARE_EVERY_MS = 120000;
 
+const SHARED_KINDS = new Set(['five_hour', 'seven_day']);
+
+// The windows of a measurement worth publishing: a named window whose reset still lies ahead, which is what the
+// exchange's own validation keeps. An engine reports no window at all for an account without a subscription, only the
+// weekly one on a plan with no five-hour window, and a reset time that does not parse or has already passed. A reading
+// with none of them publishes as an empty one, and an empty reading on disk does not read as "no limits" but as "no
+// reading": it replaces a good reading another session took, and the sidebar mirroring it has nothing left to show.
+export function usableLimits(limits, at) {
+  return (limits ?? []).filter((item) => SHARED_KINDS.has(item?.kind) && Number.isFinite(item?.resetsAt) && item.resetsAt > at);
+}
+
 // Whether this session publishes the measurement it holds. A terminal session's pane poller already publishes on its
 // own schedule, so the measure hook stays out of its way; on every other surface, such as the SDK, a `-p` run, or the
 // desktop app, no poller runs and an unpublished measurement dies with the process. That is the case this exists for:

@@ -244,7 +244,16 @@ export default Plugin.define({
       // How long this row has been working, from the ask it is working on. An idle row is not working, and a row whose
       // messages carry no start shows none: a duration counted from when this sidebar first looked would read as the
       // work's age and not be it. The clock ticks every five seconds, as the rest of the sidebar's ages do.
-      const elapsed = createMemo(() => props.state === "idle" ? null : elapsedLabel(runStart(messages()), now()))
+      // A prompt waiting to be delivered sits in the same cache as the messages, so the ids of the queued ones are read
+      // and left out. A host that cannot answer for them leaves the duration to the messages alone, as before.
+      const queued = () => {
+        try {
+          return new Set((sessions.pending?.list?.(props.id) ?? []).map((entry: { id?: string }) => entry?.id).filter(Boolean))
+        } catch {
+          return new Set<string>()
+        }
+      }
+      const elapsed = createMemo(() => props.state === "idle" ? null : elapsedLabel(runStart(messages(), queued()), now()))
       return <box flexDirection="column">
         <box flexDirection="row" flexWrap="wrap">
           <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>

@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, CACHE_PAGE, elapsedLabel, profileLabel, rows, runStart, snapshotLines } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -622,6 +622,32 @@ test('runStart takes the last ask of a session, and the first message when it ha
   assert.equal(runStart([]), null, 'messages not loaded yet are no start');
   assert.equal(runStart(undefined), null);
   assert.equal(runStart([{ type: 'user' }, { type: 'user', time: {} }]), null, 'a message with no time is no start');
+});
+
+// The host keeps a prompt waiting to be delivered in the same cache as the messages. Counting from one would restart the
+// clock on work that never paused: an agent forty minutes into an ask would read as seconds old the moment a follow-up
+// was typed.
+test('runStart leaves out a prompt that is only queued', () => {
+  const messages = [
+    { id: 'm1', type: 'user', time: { created: 100 } },
+    { id: 'm2', type: 'assistant', time: { created: 200 } },
+    { id: 'm3', type: 'user', time: { created: 900 } },
+  ];
+  assert.equal(runStart(messages), 900, 'with nothing queued, the newest ask is the ask');
+  assert.equal(runStart(messages, new Set(['m3'])), 100, 'queued, so the ask it is working on is the older one');
+  // Both asks queued leaves a reply that no delivered ask explains, which the host does not produce; the cache is short,
+  // so the reply it holds is still the start of what it holds.
+  assert.equal(runStart(messages, new Set(['m1', 'm3'])), 200);
+});
+
+// A cache filled a page at a time begins wherever that page began. Taking its oldest reply as the session's first
+// message would date a long run from the middle of itself and read as minutes when it has been hours.
+test('runStart dates nothing from a cache that was paged and holds no ask', () => {
+  const reply = index => ({ id: `m${index}`, type: 'assistant', time: { created: 1000 + index } });
+  const page = Array.from({ length: CACHE_PAGE }, (_, index) => reply(index));
+  assert.equal(runStart(page), null, 'a page of replies and no ask dates nothing');
+  assert.equal(runStart(page.slice(1)), 1001, 'under a page, the cache holds the start');
+  assert.equal(runStart([...page, { id: 'ask', type: 'user', time: { created: 5000 } }]), 5000, 'an ask in it still dates it');
 });
 
 // A duration that counted from when the sidebar first looked would read as the work's age without being it, so a row

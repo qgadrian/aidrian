@@ -92,15 +92,27 @@ export function profileLabel(sessions, id) {
   return name ? `profile ${name}` : 'no named profile';
 }
 
-// When the work a row is showing began: the message that asked for it, which is the last one of the session's own user
-// messages, since a session that was asked again is working on the newer ask. A session with no user message of its own
-// falls back to its first message, and one whose messages are not loaded yet, or carry no time, has no start at all:
-// the row then shows no duration rather than one counted from when this sidebar happened to look.
-export function runStart(messages) {
+// How many messages a session's cache holds when it was filled a page at a time, rather than from the start. A cache of
+// at least this many has been paged, so what it begins with is not what the session began with.
+export const CACHE_PAGE = 20;
+
+// When the work a row is showing began: the message that asked for it, which is the last of the session's own user
+// messages, since a session asked again is working on the newer ask. A prompt still queued is not an ask yet — the host
+// keeps queued prompts in the same cache as user messages, and counting from one would restart the clock on work that
+// never paused — so `queued` names those to leave out.
+//
+// A session with no ask of its own, such as one that was handed a reply, counts from its first message, but only when
+// the cache can hold the start: a cache filled a page at a time begins wherever that page began, and the oldest reply in
+// it is the start of nothing. A session whose messages are not loaded yet, whose messages carry no time, or whose ask is
+// off the page has no start, and a row with no start shows no duration rather than one counted from when this sidebar
+// happened to look.
+export function runStart(messages, queued = new Set()) {
   if (!Array.isArray(messages)) return null;
-  const timed = messages.filter(message => Number.isFinite(message?.time?.created));
+  const timed = messages.filter(message => Number.isFinite(message?.time?.created) && !queued.has(message?.id));
   const asked = timed.filter(message => message.type === 'user' || message.role === 'user');
-  const start = asked.length ? asked.at(-1).time.created : timed[0]?.time?.created;
+  if (asked.length) return asked.at(-1).time.created;
+  if (timed.length >= CACHE_PAGE) return null;
+  const start = timed[0]?.time?.created;
   return Number.isFinite(start) ? start : null;
 }
 

@@ -1,14 +1,15 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { driver } from '../scripts/opencode-attended-proof.mjs';
-import { children, columns, expected, failedStep, first, heading, keys, keyStep, last, mark, opened, palette, program,
-  rows, scrollSteps, segments, title, verifyScroll, waitCodes } from '../scripts/opencode-cockpit-scroll-proof.mjs';
+import { children, columns, expected, failedStep, first, heading, keys, keyStep, last, mark, opened, palette, prepare,
+  program, rows, scrollSteps, segments, setupFailure, title, verifyScroll,
+  waitCodes } from '../scripts/opencode-cockpit-scroll-proof.mjs';
 import { framesShow, readFrames } from '../scripts/terminal-screen.mjs';
 
 // One frame of the open panel, as a renderer paints it: the session title on the first row, the section heading, and
@@ -23,50 +24,79 @@ const panel = from => `\x1b[?2026h\x1b[2J\x1b[1;4HScrollTrial\x1b[2;71H${heading
 // like beside one it does not.
 const overlay = () => `\x1b[?2026h\x1b[13;45H${palette}\x1b[15;45HSwitch session\x1b[16;45HNew session\x1b[?2026l`;
 
-// A recording of the run. `scrolls` says whether the pagedown moved the view, which no release has yet painted: with it
-// off, this is the recording OpenCode 2.6.7 gave, in which every scroll key paints nothing between two palette steps
-// that paint.
-const recording = ({ scrolls = false } = {}) => panel(1) + panel(1)
+// A recording of the run. `scrolls` says whether the pagedown moved the view, which no release has yet painted, and
+// `quiet` what a scroll key wrote: with both left alone, this is the recording OpenCode 2.6.7 gave, in which every
+// scroll key writes nothing at all between palette steps that paint, and the last palette's dismissal reads the panel
+// still open behind it.
+const recording = ({ scrolls = false, quiet = '' } = {}) => panel(1) + panel(1)
   + mark('palette') + overlay()
   + mark('dismiss') + panel(1)
-  + mark('focus')
+  + mark('focus') + quiet
   + mark('pagedown') + (scrolls ? panel(12) : '')
   + mark('jkey')
   + mark('end')
-  + mark('again') + overlay();
+  + mark('again') + overlay()
+  + mark('closing') + panel(1);
 
 test('a recording is cut into one segment per step, each carrying the step it was painted for', () => {
   const cut = segments(recording());
   assert.deepEqual(cut.map(segment => segment.step), expected.map(segment => segment.step));
   assert.ok(cut[0].bytes.includes(first));
   assert.ok(cut[1].bytes.includes(palette));
-  assert.deepEqual(cut.slice(3, 7).map(segment => segment.bytes), ['', '', '', '']);
+  assert.ok(cut.at(-1).bytes.includes(first));
+  // The four scroll keys wrote nothing at all, which is the recording this reading was taken for.
+  assert.deepEqual(cut.slice(3, 7).map(segment => [segment.step, segment.bytes]),
+    [['focus', ''], ['pagedown', ''], ['jkey', ''], ['end', '']]);
   // No mark at all is the one segment the panel opened in, not an error: a run that pressed nothing is still a
   // recording of the panel.
   assert.deepEqual(segments(panel(1)), [{ step: 'open', bytes: panel(1) }]);
   assert.deepEqual(segments(''), [{ step: 'open', bytes: '' }]);
 });
 
-test('the panel opens longer than the window and no key scrolls it, with the palette answering on either side', () => {
+test('the panel opens longer than the window and no key scrolls it, and it is read again after the keys', () => {
   const read = verifyScroll(recording());
   assert.deepEqual(read.map(({ step, frames }) => [step, frames > 0]), [['open', true], ['palette', true],
-    ['dismiss', true], ['focus', false], ['pagedown', false], ['jkey', false], ['end', false], ['again', true]]);
+    ['dismiss', true], ['focus', false], ['pagedown', false], ['jkey', false], ['end', false], ['again', true],
+    ['closing', true]]);
   // The heading counts more rows than any frame of the open panel shows, which is what says the panel is longer than
   // the window: a key that scrolled it would have had somewhere to scroll to.
   assert.deepEqual(read[0].read, { [first]: true, [heading]: true, [last]: false });
   assert.deepEqual(read[1].read, { [palette]: true });
   assert.deepEqual(read[7].read, { [palette]: true });
+  // The palette is a global binding, so the two steps that open it say the keys reached the program and nothing about
+  // the panel. These two read the panel itself, before the scroll keys and after them: open, on its first rows, with
+  // the last row still off screen.
+  assert.deepEqual(read[2].read, { [first]: true, [last]: false });
+  assert.deepEqual(read[8].read, { [first]: true, [last]: false });
 });
 
-// The whole risk of this reading, and the reason it is taken one grid at a time. A release whose pagedown does scroll
-// repaints the rows that changed, and the cells the repaint leaves alone still hold the rows that scrolled off. Read on
-// a single grid, such a recording reports the first row on screen after the scroll, so one grid cannot tell a scrolled
-// view from the view before it. Only the per-step read refuses that.
-test('a scrolled view read on one grid still reports the row that left the screen', () => {
+// A frame is not a byte. The reader starts a frame only for a painted or erased cell, so a synchronized block of
+// cursor moves and colour changes alone reads as no frame although the program answered the key. A step read for
+// answering nothing is therefore read for both.
+test('a scroll key that wrote bytes which paint no frame still fails the reading', () => {
+  const parked = '\x1b[?2026h\x1b[5;5H\x1b[0m\x1b[12;80H\x1b[38;5;8m\x1b[?2026l';
+  assert.deepEqual(readFrames(parked, { rows, columns }), [],
+    'the fixture must paint no frame, or it tests the frame assertion instead of the byte one');
+  assert.throws(() => verifyScroll(recording({ quiet: parked })),
+    /nothing is painted for `pane\.focus\.right`: the focus segment wrote \d+ bytes that painted no frame/u);
+});
+
+// The whole risk of this reading, and the reason the recording is cut. An uncut recording is read as one list of
+// frames, and `framesShow` answers from any frame in it, so the frames of the steps before a key answer for that key
+// too. Read whole, a recording whose pagedown does scroll still reports the row that left the screen as on screen,
+// because the frames painted before the scroll are in the same list. Only the per-step read, which starts each step's
+// list at that step's own key, can say which step painted what.
+test('an uncut recording answers for a key from the frames painted before it', () => {
   const scrolled = recording({ scrolls: true });
-  const oneGrid = readFrames(segments(scrolled).map(segment => segment.bytes).join(''), { rows, columns });
-  assert.ok(framesShow(oneGrid, first) && framesShow(oneGrid, last),
-    'the fixture must reproduce the false positive it exists to refuse; one grid has stopped reporting both rows');
+  const whole = readFrames(segments(scrolled).map(segment => segment.bytes).join(''), { rows, columns });
+  assert.ok(framesShow(whole, first) && framesShow(whole, last),
+    'the fixture must reproduce the false pass it exists to refuse; the uncut recording has stopped reporting both rows');
+  // It is the list that answers wrongly, not any one screen in it: the frame the scroll painted does not hold the
+  // departed row, and a frame painted before the key, in the same list, does.
+  const scroll = whole.findIndex(lines => framesShow([lines], last));
+  assert.ok(scroll > 0, 'the fixture must paint the scrolled view in a frame of its own');
+  assert.ok(!framesShow([whole[scroll]], first), 'the frame the scroll painted must not hold the departed row');
+  assert.ok(framesShow(whole.slice(0, scroll), first), 'a frame painted before the key must hold the departed row');
   const perStep = readFrames(segments(scrolled)[4].bytes, { rows, columns });
   assert.ok(framesShow(perStep, last), 'the scrolled segment must hold the row the scroll brought on screen');
   assert.ok(!framesShow(perStep, first), 'the scrolled segment must not hold the row the scroll took off screen');
@@ -83,17 +113,19 @@ test('a release whose keys do paint fails the reading instead of passing as this
 
 test('a reading fails when a step is missing, or a segment is not the step it was painted for', () => {
   const short = recording().replace(mark('end'), '');
-  assert.throws(() => verifyScroll(short), /holds 7 step segments, not the 8 the run keys through/u);
+  assert.throws(() => verifyScroll(short), /holds 8 step segments, not the 9 the run keys through/u);
   const wrong = recording().replace(mark('jkey'), mark('kkey'));
   assert.throws(() => verifyScroll(wrong), /segment 5 was painted for kkey, not jkey/u);
 });
 
 test('the steps open the panel, then press one key each, and a timeout names the stage', () => {
   assert.deepEqual(scrollSteps().map(([label]) => label), ['the session', 'the open panel', 'the palette key',
-    'the dismiss key', 'the focus key', 'the pagedown key', 'the jkey key', 'the end key', 'the again key']);
-  assert.deepEqual(waitCodes(), [80, 81, 82, 83, 84, 85, 86, 87, 88]);
+    'the dismiss key', 'the focus key', 'the pagedown key', 'the jkey key', 'the end key', 'the again key',
+    'the closing key']);
+  assert.deepEqual(waitCodes(), [80, 81, 82, 83, 84, 85, 86, 87, 88, 89]);
   assert.equal(failedStep(81), 'the open panel');
-  assert.equal(failedStep(89), null);
+  assert.equal(failedStep(89), 'the closing key');
+  assert.equal(failedStep(90), null);
   // The panel is waited on by a row title, never by the heading: the count rises as each child arrives and the
   // renderer repaints the digits alone, so the heading the cells hold is never in the stream in one piece.
   assert.equal(opened, first);
@@ -116,6 +148,24 @@ test('the sequences the reader refuses are still refused, and this recording hol
   // The mark's own bytes would fail the read if one ever reached it from a renderer rather than from the key step, so
   // a stray NUL cuts nothing silently.
   assert.throws(() => readFrames(`\x1b[?2026h${mark('pagedown')}\x1b[?2026l`), /Unmodelled control byte 0/u);
+});
+
+// A setup that stops half way would otherwise be read as a panel missing rows: a family of ten children leaves the
+// heading at `Agents · 10`, and the run would fail on a missing string rather than on the setup. The probe writes the
+// stage it stopped in beside the release it recorded, and the run reads that first.
+test('the disposable plugin writes out the stage a stopped setup reached, and the run reads it', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cockpit-scroll-setup-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  prepare(dir, 1234);
+  const source = readFileSync(join(dir, 'config/opencode/plugins/trial/tui.ts'), 'utf8');
+  assert.match(source, /writeFileSync\(join\(directory, 'setup-error'\), `\$\{stage\}/u);
+  for (const stage of ['the release', 'the root session', 'the selected root', 'the open panel']) {
+    assert.ok(source.includes(`stage = '${stage}'`), `the probe must name ${stage} as a stage it can stop in`);
+  }
+  // Nothing written is nothing to report, and a stage written is reported by its own words.
+  assert.equal(setupFailure(dir), null);
+  writeFileSync(join(dir, 'setup-error'), 'child 10 of 24: Unexpected child');
+  assert.equal(setupFailure(dir), 'child 10 of 24: Unexpected child');
 });
 
 test('the key step sends its own keys to the program it drives, after its own mark',

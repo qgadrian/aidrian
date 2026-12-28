@@ -7,17 +7,19 @@
 // which is a finding of the run rather than a reason to extend the reader.
 //
 // It is read one grid per step, for the reason the sibling resize reading is read one grid per width
-// (`scripts/opencode-sidebar-resize-proof.mjs`): the grid is fixed-size by contract, and a renderer repaints only the
-// cells that changed, so rows painted before a key are still in a grid that was never cut and would read as though the
-// key had brought them there. Each step is read on its own fresh grid, so what is read in a step's segment was painted
-// after that step's own key, and what is absent from it was not.
+// (`scripts/opencode-sidebar-resize-proof.mjs`). An uncut recording is read as one list of frames, and `framesShow`
+// answers from any frame in it, so a row an earlier step painted answers for a later step as though that step's key had
+// brought it there; the grid is fixed-size by contract besides. Each step is read on its own fresh grid, so what is
+// read in a step's segment was painted after that step's own key, and what is absent from it was not.
 //
 // Two of the steps press a key the host does answer, `ctrl+p` for the command palette, before and after the scroll
 // keys. Without them a step that paints nothing says only that nothing was painted; with them it says the run's keys
-// were reaching a live program on either side of it.
+// were reaching a live program on either side of it. That palette is a global binding, though, so it says nothing about
+// the panel: the closing step dismisses the last palette and reads the panel underneath it, still open and still on its
+// first rows, which is what makes the reading of the keys between them a reading of the panel.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +71,7 @@ export const keys = {
   jkey: ['j'],
   end: ['\x1b[F'],
   again: ['\x10'],
+  closing: ['\x1b'],
 };
 
 // Cuts a recording into one segment per step. The first segment is whatever was painted before any key, which is the
@@ -87,21 +90,31 @@ export function segments(bytes) {
 // anything on screen at all, `holds` is read as a presence and `omits` as an absence, both on a grid that holds only
 // the cells painted after this step's own key.
 //
-// The scroll keys paint nothing: no frame, no byte. The panel is longer than the window, as its own heading counts
-// more rows than any frame of the run ever shows, and the palette steps on either side show the keys were reaching the
-// program. So this is not a scroll the reader could not read; it is a scroll that does not happen.
+// The scroll keys paint nothing: no frame, and no byte either, which is asserted separately because a frame is not a
+// byte. Nothing but a painted or erased cell starts a frame, so a synchronized block of cursor moves or colour changes
+// alone would read as no frame while the program was plainly answering the key. Both are therefore required of a step
+// that is read for answering nothing.
+//
+// The panel is longer than the window, as its own heading counts more rows than any frame of the run ever shows. That
+// has to be read again *after* the scroll keys, which is what the closing step is for: the palette steps show a key
+// reaching the program, but `command.palette.show` is a global binding that fires whatever the panel is doing, so they
+// say nothing about the panel. The step that dismisses the last palette repaints the panel underneath it, and reads it
+// still open, still on its first rows, with the last row still off screen.
 export const expected = [
   { step: 'open', paints: true, holds: [first, heading], omits: [last],
     label: 'the panel opens on its first rows, with more rows than the window holds' },
   { step: 'palette', paints: true, holds: [palette], omits: [],
     label: 'the palette answers a key before the scroll keys' },
-  { step: 'dismiss', paints: true, holds: [], omits: [], label: 'the palette closes again' },
+  { step: 'dismiss', paints: true, holds: [first], omits: [last],
+    label: 'the panel is behind the palette, on its first rows' },
   { step: 'focus', paints: false, holds: [], omits: [], label: 'nothing is painted for `pane.focus.right`' },
   { step: 'pagedown', paints: false, holds: [], omits: [], label: 'nothing is painted for pagedown' },
   { step: 'jkey', paints: false, holds: [], omits: [], label: 'nothing is painted for j' },
   { step: 'end', paints: false, holds: [], omits: [], label: 'nothing is painted for end' },
   { step: 'again', paints: true, holds: [palette], omits: [],
     label: 'the palette answers a key after the scroll keys' },
+  { step: 'closing', paints: true, holds: [first], omits: [last],
+    label: 'the panel is still open on its first rows after the scroll keys' },
 ];
 
 // Reads each segment on its own grid. A row read in a segment was painted after that segment's key, and a row absent
@@ -117,6 +130,13 @@ export function verifyScroll(bytes, cases = expected) {
     assert.equal(frames.length > 0, paints, paints
       ? `${label}: the ${step} segment painted no frame`
       : `${label}: the ${step} segment painted ${frames.length} ${frames.length === 1 ? 'frame' : 'frames'}`);
+    // No frame is not no byte: the reader starts a frame only for a painted or erased cell, so cursor moves and
+    // colour changes alone leave none behind. A step read for answering nothing must have written nothing.
+    if (!paints) {
+      assert.equal(segment.bytes, '',
+        `${label}: the ${step} segment wrote ${segment.bytes.length} bytes that painted no frame: ${
+          JSON.stringify(segment.bytes.slice(0, 200))}`);
+    }
     for (const text of holds) {
       assert.ok(framesShow(frames, text), `${label}: no frame of the ${step} segment held \`${text}\``);
     }
@@ -159,20 +179,33 @@ export const program = dump => driver(`[${scrollSteps().map(([, source]) => sour
 // Runs inside the disposable CLI. It creates one root, a family of empty children for the panel to list, and opens the
 // panel through its own palette command. No prompt is sent, so the loopback provider is never reached. The release is
 // recorded before the session work, so a reading always knows which release painted it even when what follows fails.
+//
+// A setup that stops half way is written out by the stage it stopped in, for the same reason: a family of ten children
+// leaves the heading at `Agents · 10`, and without this the run would fail on a missing string rather than on the
+// setup that never finished.
 async function probe(ctx, directory, count) {
-  writeFileSync(join(directory, 'version'), JSON.stringify({ version: ctx.app.version }));
-  const location = ctx.location ?? ctx.data.location.default();
-  const root = await ctx.client.session.create({ location, title: 'ScrollTrial' });
-  if (root.parentID != null) throw new Error('Unexpected root');
-  for (let index = 1; index <= count; index++) {
-    const child = await ctx.client.session.create({
-      parentID: root.id, title: `ScrollRow${String(index).padStart(2, '0')}`,
-    });
-    if (child.parentID !== root.id) throw new Error('Unexpected child');
+  let stage = 'the release';
+  try {
+    writeFileSync(join(directory, 'version'), JSON.stringify({ version: ctx.app.version }));
+    stage = 'the root session';
+    const location = ctx.location ?? ctx.data.location.default();
+    const root = await ctx.client.session.create({ location, title: 'ScrollTrial' });
+    if (root.parentID != null) throw new Error('Unexpected root');
+    for (let index = 1; index <= count; index++) {
+      stage = `child ${index} of ${count}`;
+      const child = await ctx.client.session.create({
+        parentID: root.id, title: `ScrollRow${String(index).padStart(2, '0')}`,
+      });
+      if (child.parentID !== root.id) throw new Error('Unexpected child');
+    }
+    stage = 'the selected root';
+    ctx.ui.router.navigate({ type: 'session', sessionID: root.id });
+    await ctx.data.session.sync(root.id);
+    stage = 'the open panel';
+    ctx.keymap.dispatch('aidrian.cockpit');
+  } catch (error) {
+    writeFileSync(join(directory, 'setup-error'), `${stage}: ${error?.message ?? error}`);
   }
-  ctx.ui.router.navigate({ type: 'session', sessionID: root.id });
-  await ctx.data.session.sync(root.id);
-  ctx.keymap.dispatch('aidrian.cockpit');
 }
 
 export class ScrollFailure extends Error {}
@@ -196,13 +229,24 @@ export function prepare(dir, port) {
   `);
 }
 
+// What the probe wrote out if its setup stopped, so a run says that rather than failing on what the setup never
+// painted. It is read on both paths, because a setup that stopped is also why a step would time out.
+export const setupFailure = dir => {
+  const file = join(dir, 'setup-error');
+  return existsSync(file) ? readFileSync(file, 'utf8') : null;
+};
+
 async function launch(dir, port, requests) {
   prepare(dir, port);
   const dump = join(dir, 'screen');
   await runTerminal(dir, program(dump)).catch(cause => {
+    const setup = setupFailure(dir);
+    if (setup) throw new ScrollFailure(`the setup stopped at ${setup}`, { cause });
     const failed = failedStep(cause?.code);
     throw failed ? new ScrollFailure(`the run never reached ${failed}`, { cause }) : cause;
   });
+  const setup = setupFailure(dir);
+  if (setup) throw new ScrollFailure(`the setup stopped at ${setup}`);
   const read = verifyScroll(readFileSync(dump));
   assert.deepEqual(requests, [], 'the scroll run reached the model');
   return { read, version: JSON.parse(readFileSync(join(dir, 'version'), 'utf8')).version };
@@ -229,9 +273,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const where = read.map(({ step, frames }) =>
       `${step}: ${frames} ${frames === 1 ? 'frame' : 'frames'}`).join('; ');
     console.log(`OpenCode ${version}: the cockpit panel opens on \`${first}\` with \`${heading}\` rows behind it, and ` +
-      `no key scrolls it. \`pane.focus.right\`, pagedown, j and end each painted nothing at all, \`${last}\` never ` +
-      `reached a cell, and ctrl+p painted \`${palette}\` before and after them, so the keys were reaching the ` +
-      `program (${where}). Every byte of the paint was read: no sequence of it is one the reader refuses.`);
+      `no key scrolls it. \`pane.focus.right\`, pagedown, j and end wrote no byte at all and painted no frame, and ` +
+      `\`${last}\` never reached a cell. ctrl+p painted \`${palette}\` before and after them, so the keys were ` +
+      `reaching the program, and dismissing that last palette read the panel still open on \`${first}\` with ` +
+      `\`${last}\` still off screen (${where}). Every byte of the paint was read: no sequence of it is one the ` +
+      'reader refuses.');
   } catch (error) {
     console.error(error instanceof ShutdownUnconfirmed ? 'Shutdown unconfirmed; retained disposable home.'
       : error instanceof ScrollFailure ? `OpenCode cockpit scroll proof failed: ${error.message}.`

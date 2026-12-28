@@ -1578,16 +1578,20 @@ nothing said:
   then the read that could not finish, below.
 
 A plan **matches** the session when every identifier its frontmatter `workspace_decision` holds names this checkout,
-and at least one does: `worktree_path` equal, string for string, to that entry's path, and `branch_name` equal, string
-for string, to that entry's branch. One identifier naming another checkout is a conflict, not a match, even beside one
-that agrees: a `worktree_path` of this checkout beside a `branch_name` of another branch is the plan of a worktree that
-has since switched branches, and a `branch_name` of this branch beside a `worktree_path` of another checkout is a
-worktree-bound plan of a clone that shares this one's origin, and so its state folder. Counting either would show
-another task's progress as this session's.
-String for string, as `links` compares a row's `cwd`: no filesystem call is made on a plan's own text, so a
-`worktree_path` holding prose rather than a path, which real plans hold, is no path to compare and so no identifier at
-all, and its `branch_name` alone decides, as it does in the `new_branch` and `current_branch` modes, which carry no
-`worktree_path`. A checkout git lists with no branch, such as one detached during a rebase, carries no branch to
+and at least one does: an absolute `worktree_path` that is a spelling of that entry's path, and `branch_name` equal,
+string for string, to that entry's branch. One identifier naming another checkout is a conflict, not a match, even
+beside one that agrees: a `worktree_path` of this checkout beside a `branch_name` of another branch is the plan of a
+worktree that has since switched branches, and a `branch_name` of this branch beside a `worktree_path` of another
+checkout is a worktree-bound plan of a clone that shares this one's origin, and so its state folder. Counting either
+would show another task's progress as this session's.
+A **spelling** of that path is the same path, by the disk's own case rule, or one that resolves to it: git lists a
+worktree by its resolved path, while a plan carries the spelling its planner was given, and `git.worktrees.dir` may
+point through a symlink, which `aidrian worktree new --plan` prints as it is configured. So two spellings of one
+checkout are one checkout, and a path that resolves elsewhere, or that no folder answers for, is another checkout and a
+conflict. The plan's text reaches the filesystem only where the spellings differ, and only to resolve it. A relative
+`worktree_path`, such as the prose real plans hold, is no path to compare and so no identifier at all, and its
+`branch_name` alone decides, as it does in the `new_branch` and `current_branch` modes, which carry no `worktree_path`.
+A checkout git lists with no branch, such as one detached during a rebase, carries no branch to
 compare either, so the plan's path alone decides. Either key may be absent; a value the frontmatter reader refuses, and
 an empty one, name no branch and no path, so neither can match.
 The scan lists the state folder's own `plans/`, the folder `aidrian plan` edits in, and reads the first 4 KiB of each

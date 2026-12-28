@@ -1648,6 +1648,38 @@ test('a plan whose two workspace identifiers disagree names no checkout, and one
   assert.equal(progressSection(ctx, { path: '/w/notes/.worktrees/other', branch: null }, detached), null, 'and no plan names a detached checkout it does not name by path');
 });
 
+test('a plan naming this checkout in another spelling of its path matches; one naming another checkout still does not', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const trees = path.join(env.base, 'trees');
+  const tree = path.join(trees, 'task');
+  mkdirSync(tree, { recursive: true });
+  // What `git.worktrees.dir` pointing through a symlink leaves: git lists the worktree by its resolved path, and the
+  // plan carries the spelling `aidrian worktree new --plan` printed, which is the configured one.
+  const link = path.join(env.base, 'linked');
+  symlinkSync(trees, link);
+  const checkout = { path: tree, branch: 'feat/task' };
+  const read = (files) => {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    const errors = new Set();
+    return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
+  };
+  const slices = ['complete', 'pending'];
+  const marked = counts({ total: 2, complete: 1, pending: 1 });
+  const spelled = read({ 'spelled.md': planText({ worktree: path.join(link, 'task'), branch: checkout.branch, slices }) });
+  assert.deepEqual(spelled, { progress: { plan: 'spelled.md', phase: 'implementing', slices: marked }, errors: [] },
+    'two spellings of one checkout are one checkout, so the path agrees with the branch instead of conflicting with it');
+  const alone = read({ 'alone.md': planText({ worktree: path.join(link, 'task'), slices }) });
+  assert.deepEqual(alone, { progress: { plan: 'alone.md', phase: 'implementing', slices: marked }, errors: [] }, 'and such a spelling is an identifier on its own');
+  const sibling = read({ 'sibling.md': planText({ worktree: path.join(link, 'other'), branch: checkout.branch, slices }) });
+  assert.deepEqual(sibling, { progress: null, errors: [] },
+    'a path that resolves to another checkout under the same spelling is a conflict, not a spelling of this one');
+  const gone = read({ 'gone.md': planText({ worktree: path.join(env.base, 'removed', 'task'), branch: checkout.branch, slices }) });
+  assert.deepEqual(gone, { progress: null, errors: [] }, 'and so is one no folder answers for, such as a checkout of another machine');
+});
+
 test('two plans of one branch resolve to the live one, and two live ones leave the section silent', (t) => {
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());

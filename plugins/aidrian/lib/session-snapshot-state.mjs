@@ -116,9 +116,9 @@ export function sessionCheckout(cwd, list, top = null, listedFrom = null) {
 // The checkout a plan is resolved against, as sessionCheckout gives it with `listed`: whether the worktree list could be
 // read at all. `list` and `listedFrom` are the thunks the worktrees section shares, so no git call is added and a list
 // read once is read once. A list that could not be read leaves the folder git itself named for this one, which names
-// the checkout by path on its own, so a plan whose `worktree_path` names it is still counted; what that list alone
-// could give, the branch, is gone, so a plan that names only a branch is a read the section could not finish, which it
-// says rather than answering "no plan" from a list it never read.
+// the checkout by path on its own, so a plan whose `worktree_path` names it is still counted; the branch is what only
+// that list could give, so a plan naming one alone is a read the section could not finish, which it says rather than
+// answering "no plan" from a list it never read.
 export function planCheckout(cwd, top, list, listedFrom) {
   try {
     const checkout = sessionCheckout(cwd, list(), top, listedFrom());
@@ -131,16 +131,15 @@ export function planCheckout(cwd, top, list, listedFrom) {
 
 // The checkout of `real` when no entry of the list names it: the folder git itself reported as the top of this one,
 // with the branch only the list can give, or null when that folder does not hold `real` either. Several layouts get
-// here, and in each an entry of the list names a folder that is no checkout of `real`, so a plan of this session would
-// otherwise vanish with nothing said. With `git init --separate-git-dir`, `git worktree list` gives the repository's
-// metadata directory in place of the main checkout, so no entry names the checkout at all, and that entry carries its
-// branch (metadataBranch) — but only where the list was read from this very checkout (`listedFrom`), which is where
-// that metadata directory is this repository's own. A list read anywhere else describes another repository: from a
-// linked worktree of such a repository the list is read from the metadata directory's parent, and for a project run's
-// attempt clone mainRoot sends it to the run's source repository, which names no folder of the clone. Either of those
-// may hold its own metadata directory, whose branch is another task's, so no branch is borrowed from it: the branch
-// stays null and a plan's `worktree_path` alone can name the checkout. The branch of such a checkout would need a read
-// of HEAD this section does not make, since it starts no process of its own.
+// here, and in each the list names no checkout of `real`, so a plan of this session would otherwise vanish with nothing
+// said. With `git init --separate-git-dir`, `git worktree list` gives the repository's metadata directory in place of
+// the main checkout, so no entry names the checkout at all, and that entry carries its branch (metadataBranch) — but
+// only where the list was read from this very checkout (`listedFrom`), which is where that metadata directory is this
+// repository's own. Read anywhere else the list describes another repository, whose own metadata directory carries
+// another task's branch: from a linked worktree of such a repository it is read from the metadata directory's parent,
+// and for a project run's attempt clone mainRoot sends it to the run's source repository, which names no folder of the
+// clone. So no branch is borrowed from it, and a plan's `worktree_path` alone names such a checkout; its branch would
+// need a read of HEAD this section does not make, since it starts no process of its own.
 function ownCheckout(real, top, list, listedFrom) {
   const root = typeof top === 'string' ? resolvedPath(top) : null;
   if (root === null || !isWithin(foldCase(root), foldCase(real))) return null;
@@ -268,15 +267,17 @@ function planHead(file, uid) {
 // worktree that has since switched branches, and a `branch_name` of this branch beside a `worktree_path` of another
 // checkout is a worktree-bound plan of a clone that shares this one's origin, and so its state folder. Counting either
 // would show another task's progress as this session's.
-// String for string, as `links` compares a row's `cwd` with the worktree list. No filesystem call is made on a plan's
-// own text: a `worktree_path` holding prose rather than a path, which real plans hold, is no path to compare and so no
-// identifier at all, and its `branch_name` alone still decides, as it does in the `new_branch` and `current_branch`
-// modes, which carry no `worktree_path`. A checkout git lists with no branch, such as one detached during a rebase,
-// carries no branch to compare either, so its path alone decides. A key that is absent, empty, or one the readers
-// refuse is null and names neither.
+// A `worktree_path` names this checkout where it is a spelling of the path git lists (samePlace): git lists a worktree
+// by its resolved path, while a plan carries the spelling its planner was given — `git.worktrees.dir` may point through
+// a symlink, and `aidrian worktree new --plan` prints the configured spelling for the plan to record — so two spellings
+// of one checkout are one checkout, and a path that resolves elsewhere is another. A relative `worktree_path`, such as
+// the prose real plans hold, is no path to compare and so no identifier at all, and its `branch_name` alone still
+// decides, as it does in the `new_branch` and `current_branch` modes, which carry no `worktree_path`. A checkout git
+// lists with no branch, such as one detached during a rebase, carries no branch to compare either, so its path alone
+// decides. A key that is absent, empty, or one the readers refuse is null and names neither.
 function namesCheckout({ branchName, worktreePath }, checkout) {
   const verdicts = [
-    worktreePath !== null && path.isAbsolute(worktreePath) ? worktreePath === checkout.path : null,
+    worktreePath !== null && path.isAbsolute(worktreePath) ? samePlace(worktreePath, checkout.path) : null,
     branchName !== null && checkout.branch !== null ? branchName === checkout.branch : null,
   ];
   return verdicts.includes(true) && !verdicts.includes(false);

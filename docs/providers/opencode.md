@@ -1836,7 +1836,7 @@ What it answers, and what each answer is worth:
 | `fresh` | younger than `--max-age`; nothing was run and nothing was spent |
 | `refreshed` | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
 | `unwritten` | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
-| `unavailable` | nothing was run: no checked `claude` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
+| `unavailable` | nothing was run: no checked `claude` or `node` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
 | `unreadable` | the file is there and holds no reading this can use — unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
 | `failed` | the run itself failed, or gave no reply inside its timeout |
 
@@ -1844,11 +1844,13 @@ The run is capped at one turn: print mode otherwise runs as many as it is asked 
 this machine's own can ask for another, so a reading could cost any number of replies. A timeout ends a
 run that does not answer. The run inherits the caller's credentials, so the executable is chosen the way
 the cockpit chooses Codex — an absolute PATH entry, outside the checkout this is called from, owned by
-this user and writable by nobody else — and it is given that same boundary as its own PATH, since the mod
-inside it looks up node against it and judges that lookup against a temporary folder, which vouches for
-nothing. The fence is by folder, as the cockpit's Codex lookup fences by folder: a PATH folder outside
-the checkout that holds a link into it is still taken, and such a PATH is already what every other tool
-on this machine resolves against.
+this user and writable by nobody else, and it is given a PATH with every folder of that checkout taken
+out, since the mod inside the run looks up node against that PATH while judging the lookup against a
+temporary folder, which vouches for nothing. Without a checked `node` nothing is run at all, since the
+publication it exists for could not happen. The fence is by folder rather than by resolved executable: a
+PATH of checked executables alone cannot authenticate, because the host reads its credentials through
+tools of the system's own — on macOS `/usr/bin/security` for the keychain — and such a run answers
+`Not logged in` and measures nothing.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and

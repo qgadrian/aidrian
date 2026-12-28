@@ -91,10 +91,10 @@ const within = (directory, target) => {
 // `claude` on PATH, and this hands the caller's credentials to whatever it runs, so the checks are the same ones the
 // cockpit's Codex lookup makes. The folder the run happens in is not one of them: a temporary folder cannot vouch for
 // an executable chosen before it existed.
-export async function findClaude(pathValue = process.env.PATH ?? '', directory = process.cwd()) {
+export async function findChecked(name, pathValue = process.env.PATH ?? '', directory = process.cwd()) {
   const project = await projectOf(await realpath(directory).catch(() => directory));
   for (const dir of pathValue.split(path.delimiter).filter((entry) => entry && path.isAbsolute(entry))) {
-    const binary = path.join(dir, 'claude');
+    const binary = path.join(dir, name);
     try {
       const target = await realpath(binary);
       if (within(project, await realpath(dir)) || within(project, target)) continue;
@@ -109,10 +109,14 @@ export async function findClaude(pathValue = process.env.PATH ?? '', directory =
   return null;
 }
 
-// The PATH the run is given: the same boundary the executable passed, applied to every lookup the run itself makes. The
-// mod inside it resolves node against this PATH and judges it against the run's own folder, a temporary one that
-// vouches for nothing, so without this a checkout's node could run under the caller's account even though the `claude`
-// chosen was outside it.
+export const findClaude = (pathValue, directory) => findChecked('claude', pathValue, directory);
+
+// The PATH the run is given: the caller's, with every folder inside the checkout this is called from taken out, since
+// the mod inside the run looks up node against that PATH and judges the lookup against the run's own folder, a temporary
+// one that vouches for nothing. The fence is by folder, not by resolved executable: a PATH of checked executables alone
+// cannot authenticate at all, because Claude Code reads its credentials through tools of the system's own — on macOS
+// `/usr/bin/security` for the keychain — and a run without them answers `Not logged in` and measures nothing. A folder
+// outside the checkout holding a link into it is therefore still passed, which the pull request states as a residual.
 export async function safePath(pathValue = process.env.PATH ?? '', directory = process.cwd()) {
   const project = await projectOf(await realpath(directory).catch(() => directory));
   const kept = [];
@@ -226,8 +230,13 @@ async function run(args, { exec = promisify(execFile) } = {}) {
     return print({ status: 'unavailable', spent: false, reason: `${named}: the run would bill that key, which reports no subscription window`, ...shown(before, now) });
   }
 
-  const binary = await findClaude();
+  const binary = await findChecked('claude');
   if (!binary) return print({ status: 'unavailable', spent: false, reason: 'no claude on PATH outside this checkout', ...shown(before, now) });
+
+  // The mod publishes by running node, so a run without one spends a reply and writes nothing.
+  if (await findChecked('node') === null) {
+    return print({ status: 'unavailable', spent: false, reason: 'no node on PATH outside this checkout: the run could not publish what it measures', ...shown(before, now) });
+  }
 
   // No lock stands between two runs started at once: the one this repository has releases as soon as its callback
   // returns a promise, which is before any of the work below, so it would promise what it cannot keep. Two runs

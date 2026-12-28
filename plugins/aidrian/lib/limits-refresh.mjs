@@ -233,9 +233,11 @@ async function run(args, { exec = promisify(execFile) } = {}) {
   const binary = await findChecked('claude');
   if (!binary) return print({ status: 'unavailable', spent: false, reason: 'no claude on PATH outside this checkout', ...shown(before, now) });
 
-  // The mod publishes by running node, so a run without one spends a reply and writes nothing.
-  if (await findChecked('node') === null) {
-    return print({ status: 'unavailable', spent: false, reason: 'no node on PATH outside this checkout: the run could not publish what it measures', ...shown(before, now) });
+  // The mod publishes by running node, so a run without one spends a reply and writes nothing. The node checked here is
+  // the one the run will resolve: the same PATH it is given, not the caller's, which can hold another ahead of it.
+  const runPath = await safePath();
+  if (await findChecked('node', runPath) === null) {
+    return print({ status: 'unavailable', spent: false, reason: 'no node on the PATH the run is given: it could not publish what it measures', ...shown(before, now) });
   }
 
   // No lock stands between two runs started at once: the one this repository has releases as soon as its callback
@@ -245,7 +247,7 @@ async function run(args, { exec = promisify(execFile) } = {}) {
   try {
     await exec(binary, refreshArgs({ model: values.model }), {
       cwd: workspace,
-      env: { ...process.env, PATH: await safePath() },
+      env: { ...process.env, PATH: runPath },
       timeout: TIMEOUT_MS,
       maxBuffer: 1048576,
     });

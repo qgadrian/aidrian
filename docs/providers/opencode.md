@@ -1827,16 +1827,33 @@ so the fall is read in that list and not in accumulated output, as for a row dis
 Terminal width is a hand reading. The reading above is at 140 columns. At 100 columns, read from
 the terminal's own output with the children still held, OpenCode mounts no sidebar at all: none of the
 cockpit's sidebar section is visible, and of the cockpit only its prompt-footer `no named profile` label
-remains, beside OpenCode's own `↓1 subagent` status. Whether the section comes back on the way out of a
-narrow terminal is **not read**: after a resize to 140 the heading never reached the reader, and accumulated
-output cannot tell a section that did not return from one redrawn as the few cells that changed. Reading
-that needs a person at the terminal, or a reader of the rendered cells rather than the bytes written to them.
+remains, beside OpenCode's own `↓1 subagent` status.
+
+Whether the section comes back on the way out of a narrow terminal **is read**, by
+`node scripts/opencode-sidebar-resize-proof.mjs`, from the rendered cells rather than the bytes written to them.
+On OpenCode 2.6.7, in a disposable 42-row standalone terminal sized to 140, then 100, then 140 columns, with one
+empty root selected and no prompt sent, the cockpit's own `Aidrian` heading is on screen at 140, no frame holds it
+at 100, and it is painted again on the way back to 140 beside `Local snapshot unavailable` and `Cache · TTL unknown`.
+That run holds no children, so of the 100-column state above it reads the cockpit half alone, and agrees with it from
+the cells: the only cockpit text left at 100 is the footer's `no named profile`. OpenCode's own `↓1 subagent` status
+is no part of this reading.
+
+Two scopes belong to the absence at 100, and to anything argued from it: it is the settle window after the resize,
+and it is a terminal that blanks revealed columns rather than reflowing them. What the reading tests is OpenCode
+remounting a `sidebar.content` slot on a widening, not a decision of this plugin's; every per-mount owner the
+section has is constructed inside the component body, so a remount gets fresh state and no disposed mount can
+poison a later one.
+
+Searching accumulated output for that heading is no reading of it in either direction, which is why this one is
+taken from the cells: the driver's stripped-stream matcher joins runs painted on different rows once the escapes
+are gone, so a multi-word heading such as `Running agents · 1` is not there to match even when the screen was
+right, and a section that did not return cannot be told from one redrawn as the few cells that changed.
 
 The criterion's remaining clauses, beside those terminal widths and the concurrent children above:
 
 | Clause | Where the plugin holds it |
 |---|---|
-| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one, the same limit as the terminal widths above. That reading needs a person at the terminal or a reader of rendered cells. |
+| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one. Reading the cells closes that gap only where the paint arrives as sequences the reader models, and whether the panel's scrolling does has never been recorded — the resize reading above settles nothing about it, since a resize and a scrollbox are different paint paths. That reading needs a recording of its own, or a person at the terminal. |
 | Refresh | `test/opencode-cockpit.test.mjs`. **Aidrian: Refresh cockpit** raises one signal, and every read in the cockpit takes it. The places that take it are compared as a set rather than a count, so one added or dropped is named rather than silently absorbed; a read that never asks for the signal at all is invisible to that comparison, since no check can decide what counts as a read. The reads themselves are held against the 15-second deadline, late and superseded readings, a disposed mount, a retained reading and the two-minute poll. |
 | Saved preferences and removal | `test/opencode-settings.test.mjs`. Only **Save changes** writes: **Cancel**, an abandoned field prompt and leaving the list with no choice write nothing. **Restore inherited settings** empties the saved object, and the next edit then starts from what `cli.json` inherits rather than from the built-in default, so one toggle turns a section the CLI disabled back on. |
 | Disabled reads | `test/opencode-settings.test.mjs` and `test/subscription-meters.test.mjs`. `enabled: false` yields no totals, no pins and no rows and starts no request, not even a provider lookup for a previously active Codex or Claude source; `goLimits: false`, and `codexLimits: false` beside a `codexBinary`, each stop their own read; and a mounted refresh whose provider usage is turned off clears its rows and stops polling. |
@@ -4451,8 +4468,22 @@ double-width glyph shifts the rest of its own run as far as the next cursor move
 because a box narrower than the window wraps its own prose.
 
 This is the reader the hand readings elsewhere on this page ask for, where accumulated output could not tell a
-section that did not return from one redrawn in part. Those readings are still **not read**: each needs a run of its
-own.
+section that did not return from one redrawn in part. One of them is now read with it: the cockpit's sidebar
+section leaving a narrow terminal and coming back, by `node scripts/opencode-sidebar-resize-proof.mjs`. Scrolling
+the panel still needs a recording of its own.
+
+**A resize is not a scroll**, so reading one needs no extension of this reader. The repaint a `SIGWINCH` brings is
+cursor moves, erases and text, every one of them already modelled: on OpenCode 2.6.7 a 140 → 100 → 140 recording
+held no `CSI r`, no `CSI S` or `CSI T`, no `CSI L` or `CSI M`, and no `ESC M`. The driver resizes from the parent
+with `termios.tcsetwinsize` as one step's callable, which it already accepts in place of keys.
+
+What such a reading does need is **one read per width**, because the grid is fixed-size by contract. Read a
+140 → 100 run on a single 140-wide grid and it reports the heading present whether or not the section returned: the
+frames of both widths land in one list, and the cells the narrow repaint left untouched still hold it. That false
+pass is reproduced against the reader in `test/opencode-sidebar-resize-proof.test.mjs`, and refusing it is the whole
+reason the run is cut at each resize and read once per width. Per-width reads are also required for plain
+correctness, since the grid wraps text at its own `columns`: a 100-column segment read on a 140-wide grid puts its
+own text in other cells, and a column the narrow window does not have is clamped into the last one it does.
 
 On OpenCode 2.6.7 the run printed `4 replaced descriptions and 4 project overrides read back as rendered.`
 

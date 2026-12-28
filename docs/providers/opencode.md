@@ -296,11 +296,19 @@ That corpus is a measurement over a bounded set of documents, not a proof over Y
 
 **One known difference sits outside that corpus**, and it is about which keys a *root* mapping may have, not about
 soundness: a root key YAML resolves to something other than text — `5: note`, `true: note` — is a key the exporter
-names and ignores, and a refusal at the registration's read, which **retires the role an earlier sync generated** from
-the same bytes. Export a source carrying one and the comparison below will show a role the sync will not keep. Quote
-such a key (`"5": note`) and both read it. Whether the registration should read a key by the exporter's own
-stringification is an open mapping-policy question
+names and ignores, and a refusal at the registration's read. Export a source carrying one and the comparison below will
+show a role the sync will not keep. Quote such a key (`"5": note`) and both read it. Whether the registration should
+read a key by the exporter's own stringification is an open mapping-policy question
 ([adr/0001](../adr/0001-carry-the-pinned-yaml-parser.md)), not a defect of either reader.
+
+**And for nine of those spellings the refusal is new, so a sync retires a role it generated before.** The reader the
+plugin used before it carried this parser read a bare root key spelled `true`, `True`, `TRUE`, `false`, `False`,
+`FALSE`, `null`, `Null` or `NULL` as an ordinary ignored key, and registered the definition around it. Those nine
+resolve to a boolean or to null, so the same bytes are refused now, and the next `aidrian agents sync`
+**retires the role the earlier one generated** — no edit by anyone, and the source still exports. Quote the key,
+`"true": note`, and the role registers again. `aidrian agents check` names such a retirement before a sync performs
+it, so run it first after the upgrade. A root key that is a number, a timestamp or `~` is not in that set: the earlier
+reader refused those too, so for them nothing was generated and nothing is retired.
 
 **What a reader accepts and what a command exports are two questions.** The paragraph above is about the first alone.
 A document both readers decode is still refused by both commands whenever the mapping or the shared validator cannot

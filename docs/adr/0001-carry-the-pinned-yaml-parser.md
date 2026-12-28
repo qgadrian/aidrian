@@ -174,10 +174,20 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
   deciding whether the policy should read the map, belongs to the slice that owns what the sync does with a read value.
 - The same slice owns a second residual of that policy, and this one **does** part the two commands: `definition-fields.mjs`
   refuses a *root* key that is no string, where the exporter's `toJS` stringifies it, so `5: note` and `true: note` are
-  an ignored key named `5` or `true` to the exporter and a refusal to `aidrian agents sync` — which retires the role an
-  earlier sync generated from the same bytes, the destructive direction. Both readers *decode* such a document; what
-  differs is the mapping, which reads a key by `typeof key.value === 'string'` rather than by the stringification every
-  loader uses. Closing it means picking one of the two and saying so at both commands, and it is the same question as a
-  needed key whose value is a nested map, so the two belong to one decision rather than to two fixes. Until then it is
-  stated where a person meets it ([the guide](../providers/opencode.md)) and in both scripts' own comments, and the
-  containment corpus does not reach it, so no test claims otherwise.
+  an ignored key named `5` or `true` to the exporter and a refusal to `aidrian agents sync`. Both readers *decode* such
+  a document; what differs is the mapping, which reads a key by `typeof key.value === 'string'` rather than by the
+  stringification every loader uses. Closing it means picking one of the two and saying so at both commands, and it is
+  the same question as a needed key whose value is a nested map, so the two belong to one decision rather than to two
+  fixes. Until then it is stated where a person meets it ([the guide](../providers/opencode.md)) and in both scripts'
+  own comments, and the containment corpus does not reach it, so no test claims otherwise.
+- **For part of that shape the refusal is new here, and it retires a role on upgrade** — which is this change's, even
+  though the alignment above is the other slice's. The reader this change replaces matched a bare root key against
+  `[A-Za-z_][\w-]*`, so it read `true`, `false` and `null` in any of YAML's spellings (`true`, `True`, `TRUE`,
+  `false`, `False`, `FALSE`, `null`, `Null`, `NULL`) as an ordinary ignored key, and the definition around one
+  registered. The parser resolves those nine to a boolean or to null, so the same bytes are now refused, and a sync
+  after the upgrade **retires the role an earlier sync generated from them**, with no edit by anyone. An operator whose
+  source carries such a root key quotes it — `"true": note` — and the role registers again; `aidrian agents check`
+  names the retirement before a sync performs it. `5: note`, `1.5`, `~`, `.inf` and `0x1f` are **not** in that set:
+  the earlier reader refused those too, so for them this is export divergence alone and no role was ever generated.
+  Measured by running both readers over each spelling, this branch's and the merge base's
+  (`plugins/aidrian/lib/frontmatter.mjs` at 43e37f69c).

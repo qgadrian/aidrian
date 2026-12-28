@@ -28,8 +28,11 @@
 //
 // **R3-13 is one such shape, and it is still open**, so no row here holds it and this header says so instead: a root
 // key YAML resolves to something other than text -- `5: note`, `true: note` -- is an ignored key named `5` or `true`
-// to the exporter, which stringifies it as every loader does, and a refusal at the plugin's read, which retires the
-// role an earlier sync generated. The tables below generate no such root key, so nothing measured here is wrong; what
+// to the exporter, which stringifies it as every loader does, and a refusal at the plugin's read. For the nine
+// spellings of `true`, `false` and `null` that refusal is **new with this parser** -- the reader it replaces read them
+// as ordinary ignored keys -- so a sync retires the role an earlier one generated from the same bytes; for `5`, a
+// timestamp or `~` the earlier reader refused the source too, so nothing is retired and the divergence is the
+// exporter's alone. The tables below generate no such root key, so nothing measured here is wrong; what
 // would be wrong is reading "the two accept the same documents" off this file. Which of the two readings the mapping
 // should take is the mapping-policy question docs/adr/0001-carry-the-pinned-yaml-parser.md routes to the slice that
 // owns what the sync does with a read value, and a row asserting today's divergence would pin a defect rather than

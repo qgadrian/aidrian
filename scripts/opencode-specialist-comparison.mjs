@@ -163,8 +163,11 @@ function main(project, ...ids) {
       //
       // One shape outside that corpus is **known** to part the two readers, in the other direction: a root key YAML
       // resolves to something other than text -- `5: note`, `true: note` -- is an ignored key to the reader here and a
-      // refusal at the read there, so such a source exports from this command while the sync retires the role it once
-      // generated. It never reaches this line, which is why this report cannot say so: a role missing from a sync is
+      // refusal at the read there, so such a source exports from this command while the sync will not keep the role.
+      // For the nine spellings of `true`, `false` and `null` the sync **retires** a role it generated before the
+      // plugin carried this parser, which read those as ordinary ignored keys; for a number, a timestamp or `~` the
+      // earlier reader refused the source too, so there is no role to retire, only this divergence.
+      // It never reaches this line, which is why this report cannot say so: a role missing from a sync is
       // not something a comparison of exported definitions sees. That is the mapping-policy question
       // `docs/adr/0001-carry-the-pinned-yaml-parser.md` routes to the slice that owns what the sync does with a read
       // value.

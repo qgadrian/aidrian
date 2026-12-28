@@ -21,6 +21,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -28,9 +29,11 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-// `lib/yaml.mjs` is loaded inside the case that needs it, not here: it loads the carried copy, so a manifest change
-// that breaks the copy would otherwise fail this whole file at its imports, and the case that names that manifest
-// would never run to say so.
+// `lib/yaml.mjs` is loaded inside the case that needs it, not here, and there only **after** that case has established
+// whose bytes the carried tree holds (R4-16): it loads and executes the carried copy, so a manifest change that breaks
+// the copy would otherwise fail this whole file at its imports, with the case that names that manifest never running
+// to say so, and a link on the path to the tree would have this file execute code from outside the checkout before it
+// rejected the link.
 //
 // The root comes from `fileURLToPath` and never from `URL.pathname`, which leaves every filesystem character
 // percent-encoded: in a checkout whose path holds a space -- `Review Checkout`, as a reviewer's second clone of this
@@ -84,8 +87,6 @@ function packageFiles() {
 test('the carried parser is the pinned yaml package, byte for byte, by this test`s own comparison', async () => {
   const { version, files } = packageFiles();
   assert.equal(version, PINNED, 'the installed yaml is not the pinned one: run npm ci');
-  const { YAML_VERSION } = await import('../plugins/aidrian/lib/yaml.mjs');
-  assert.equal(YAML_VERSION, PINNED, 'lib/yaml.mjs names another version than package.json pins');
 
   // **Every directory from this repository's root down to the tree**, each asked with `lstatSync` before anything is
   // read through it: `readdirSync` and `statSync` follow a link wherever a directory belongs, so this file's own walk
@@ -105,9 +106,38 @@ test('the carried parser is the pinned yaml package, byte for byte, by this test
   assert.deepEqual(differing, [], 'a carried file differs from the pinned package, so the copy was edited or the pin was raised without a re-vendor');
   assert.ok(here.size > 50, `only ${here.size} files are carried, which is no parser`);
 
+  // **Only now is the parser loaded** (R4-16). `lib/yaml.mjs` imports the carried tree, which executes it, and this
+  // import stood above the checks that establish whose bytes those are: with a link at any component on the path, this
+  // test ran JavaScript from outside the checkout and *then* rejected the link. The production `--check` path compares
+  // the bytes without importing the parser at all, so the test was the weaker of the two, which is the wrong way
+  // round. The version it names is a fact about this repository's own file and holds just as well after the bytes.
+  const { YAML_VERSION } = await import('../plugins/aidrian/lib/yaml.mjs');
+  assert.equal(YAML_VERSION, PINNED, 'lib/yaml.mjs names another version than package.json pins');
+
   // And the script says the same thing, from its own reading.
   const { drift } = await import('../scripts/vendor-yaml.mjs');
   assert.deepEqual(drift(), [], 'run node scripts/vendor-yaml.mjs and commit what changes');
+});
+
+// **And that order is held, not left to the next edit** (R4-16). The case above may not load the parser before it has
+// established whose bytes it is loading, and nothing but the order of two lines says so; an edit that hoists the import
+// back to the top of the case, or to the top of the file, would leave this file executing code from outside the
+// checkout whenever a component of the path is a link, and no assertion in it would notice. So the order is read off
+// this file's own source, which is the only place the fact lives.
+test('this file loads the carried parser only after it has established whose bytes it holds', () => {
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  const at = (needle) => {
+    const index = source.indexOf(needle);
+    assert.notEqual(index, -1, `this file no longer holds ${needle}, so the order below is being read off nothing`);
+    return index;
+  };
+  const loads = at("await import('../plugins/aidrian/lib/yaml.mjs')");
+  assert.ok(at('linkedAbove(ROOT, VENDOR_RELATIVE)') < loads,
+    'the carried parser is loaded before the path to it is checked for a link, so this file executes code from outside the checkout and rejects the link after');
+  assert.ok(at("assert.deepEqual(differing, []") < loads,
+    'the carried parser is loaded before its bytes are compared with the pinned package, so this file executes unverified code and verifies it after');
+  assert.deepEqual(source.split('\n').filter((line) => /^import .* from '\.\.\/plugins\//u.test(line)), [],
+    'a static import of the plugin loads it as this file loads, before any case has checked anything: load it inside the case instead');
 });
 
 // **And every file of it is tracked**, which a `dist/` line in .gitignore silently undid once: the copy was on disk and
@@ -277,6 +307,23 @@ function check(root) {
   }
 }
 
+// What the **write** -- the script with no `--check`, the command the report tells a maintainer to run -- reported in
+// that root: { status, stderr }.
+function vendorWrite(root) {
+  try {
+    // process-proof: what the write does to the filesystem, and whether it refuses, only running it shows
+    const stdout = execFileSync(process.execPath, [path.join(root, 'scripts/vendor-yaml.mjs')], { cwd: root, encoding: 'utf8' });
+    return { status: 0, stdout, stderr: '' };
+  } catch (error) {
+    return { status: error.status, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') };
+  }
+}
+
+// Every file under `dir` by relative path, each with a digest of its bytes: what a checkout holds, to compare before
+// with after. A digest and not the bytes, so a row that fails names the files that changed rather than printing half
+// a megabyte of base64 for a parser nobody is reading in a test report.
+const snapshot = (dir) => new Map(walk(dir).map(({ relative }) => [relative, createHash('sha256').update(readFileSync(path.join(dir, relative))).digest('hex')]));
+
 // **A known-bad copy must be refused, and the refusal must not come from `drift()` alone.** `scripts/vendor-yaml.mjs`
 // is an unguarded root script outside the workflow carve-out, so one edit returning `[]` would silence `check:static`
 // and any test that only asked `drift()`. This runs the real script, unmodified, against a copy spoiled in all three
@@ -363,6 +410,60 @@ test('--check refuses a link at any directory above the carried tree, however we
       `${linked}: the linked component itself must be named, not the tree below it`);
     assert.doesNotMatch(result.stderr, /missing: /u, `${linked}: one fault on the path is the whole report, not 75 missing files`);
     assert.deepEqual(linkedAbove(root, VENDOR_RELATIVE), [linked], `${linked}: this file's own walk must name the same component`);
+
+    // **And the report must not answer a linked parent by telling the maintainer to run the write** (R4-15): that
+    // command follows the link and removes the tree it points at, so the remedy names replacing the link first. The
+    // row below holds what happens if someone runs it anyway.
+    assert.match(result.stderr, new RegExp(`^Replace ${linked.replaceAll('/', '\\/')} with a real directory first`, 'mu'),
+      `${linked}: the report must name replacing the linked directory, not a re-vendor that writes through it`);
+    assert.doesNotMatch(result.stderr, /^Run npm ci, then node scripts\/vendor-yaml\.mjs/mu,
+      `${linked}: the plain re-vendor line is the remedy for a drifted copy, and here it is the destructive one`);
+  }
+});
+
+// **And the write refuses that link too, leaving the tree it points at whole** (R4-15). The path walk ran in `--check`
+// alone: the check named the linked parent and then closed by telling the maintainer to run this script, and this
+// script's `rmSync`, `mkdirSync` and `writeFileSync` all follow a link above the tree. So the write removed the
+// *other* checkout's carried parser, local work in it and all, recreated this copy there, and left the link in place
+// -- a deletion in a working tree nobody named, fired by the check doing its job.
+//
+// The link here points at a second temporary checkout with a file of its own under the carried tree, and what every
+// row asserts is that that checkout is byte for byte what it was. A row that asserted only a non-zero exit could not
+// fail for the harm this is about, since the harm is the deletion and not the status.
+test('the write refuses a link at any directory above the carried tree, and leaves the tree it points at whole', (t) => {
+  const control = fixtureRoot(t);
+  assert.equal(vendorWrite(control.root).status, 0, 'the write must succeed on an untouched fixture, or the rows below prove nothing');
+
+  for (const linked of ['plugins', 'plugins/aidrian', 'plugins/aidrian/lib', 'plugins/aidrian/lib/vendor']) {
+    const { root } = fixtureRoot(t);
+
+    // Another checkout of this repository, reached through the link: its own copy of the carried tree, and a file in
+    // it that stands for whatever local work the real case would discard.
+    const other = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-other-checkout-')));
+    t.after(() => rmSync(other, { force: true, recursive: true }));
+    const carried = path.join(other, VENDOR_RELATIVE);
+    mkdirSync(path.dirname(carried), { recursive: true });
+    cpSync(VENDOR_PATH, carried, { recursive: true });
+    writeFileSync(path.join(carried, 'LOCAL-WORK.txt'), 'uncommitted work in the other checkout\n');
+    const before = snapshot(carried);
+
+    const at = path.join(root, linked);
+    rmSync(at, { force: true, recursive: true });
+    symlinkSync(path.join(other, linked), at, 'dir');
+    assert.ok(readFileSync(path.join(root, VENDOR_RELATIVE, 'dist/index.js')).equals(readFileSync(path.join(VENDOR_PATH, 'dist/index.js'))),
+      `${linked}: the link must be read through to the other checkout's copy, or it is not the case this refuses`);
+
+    const result = vendorWrite(root);
+
+    // **The other checkout first, and before the exit status**: the harm is the deletion, so that is what this row
+    // fails for. Asked before the status, a regression cannot be read as a refusal that merely stopped reporting.
+    assert.deepEqual(snapshot(carried), before,
+      `${linked}: the write changed the tree the link points at, which is another checkout's copy of the parser`);
+    assert.ok(lstatSync(at).isSymbolicLink(), `${linked}: the link itself must still be there for the maintainer to replace`);
+
+    assert.equal(result.status, 1, `${linked}: the write must refuse a linked directory above the carried tree`);
+    assert.match(result.stderr, new RegExp(`was not written: not a directory: ${linked.replaceAll('/', '\\/')}: replace it with a real directory`, 'u'),
+      `${linked}: the refusal must name the linked component and what replaces it`);
   }
 });
 

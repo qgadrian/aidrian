@@ -66,8 +66,8 @@ function source() {
   return { files };
 }
 
-// The first directory component between the repository root and the carried tree that is not a real directory, as the
-// one line naming it, or `{}` -- and `{ absent: true }` where a component simply is not there yet.
+// The first directory component between the repository root and the carried tree that is not a real directory, as
+// `{ at, problem }` naming it, or `{}` -- and `{ absent: true }` where a component simply is not there yet.
 //
 // **Every component, asked with `lstatSync` and never `statSync`.** `walk` reports a link where a carried *file*
 // belongs, but `readdirSync` and `statSync` follow one at **any** directory above them, and a link anywhere on this
@@ -92,7 +92,8 @@ function linkedAbove() {
       return { absent: true };
     }
     // The path is reported in the repository's own spelling, with `/`, as every other line of this report is.
-    if (!entry.isDirectory()) return { problem: `not a directory: ${path.relative(ROOT, at).split(path.sep).join('/')}` };
+    const shown = path.relative(ROOT, at).split(path.sep).join('/');
+    if (!entry.isDirectory()) return { at: shown, problem: `not a directory: ${shown}` };
   }
   return {};
 }
@@ -133,7 +134,19 @@ export function drift() {
   return problems;
 }
 
+// Writes the copy: { count } or the one line saying why nothing was written.
+//
+// **The path is walked here too, and not in `--check` alone** (R4-15). `rmSync`, `mkdirSync` and `writeFileSync` all
+// follow a linked directory above the tree, so a write through one removes the tree the link points at -- another
+// checkout's carried copy, local edits and all -- and puts this copy there with the link still in place. That is not a
+// hypothetical ordering: `--check` reports the link and the report used to end by telling the maintainer to run this
+// very script, so the write fired exactly when the check had just done its job. The refusal therefore belongs to the
+// write itself, and the report names replacing the link instead (`remedy`).
 function write() {
+  const { problem: linked } = linkedAbove();
+  if (linked) {
+    return { problem: `${linked}: replace it with a real directory, because writing the copy would follow the link and remove the tree it points at` };
+  }
   const read = source();
   if (read.problem) return { problem: read.problem };
   const from = read.files;
@@ -150,13 +163,26 @@ function write() {
   return { count: from.size };
 }
 
+// What clears the report, which is not always a re-vendor: where a directory above the carried tree is a link, the
+// write follows it and removes the tree it points at, so the link is replaced by hand first (R4-15). Telling the
+// maintainer to run the write against a report that names a linked parent is how the check came to recommend
+// destroying another checkout's copy of the parser.
+function remedy() {
+  const { at } = linkedAbove();
+  if (at) {
+    return `Replace ${at} with a real directory first -- running this script would follow the link and remove the tree it points at -- `
+      + 'and then run npm ci, then node scripts/vendor-yaml.mjs, and commit what changes.';
+  }
+  return 'Run npm ci, then node scripts/vendor-yaml.mjs, and commit what changes.';
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--check')) {
     const problems = drift();
     if (problems.length) {
       console.error(`plugins/aidrian/lib/vendor/yaml cannot be shown to be the yaml ${PINNED} this repository pins:`);
       for (const problem of problems) console.error(`  ${problem}`);
-      console.error('Run npm ci, then node scripts/vendor-yaml.mjs, and commit what changes.');
+      console.error(remedy());
       process.exit(1);
     }
     console.log(`ok: the vendored yaml is the pinned ${PINNED}, in ${vendored().files.size} files`);

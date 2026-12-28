@@ -283,10 +283,10 @@ Name an aggregate gate that way. A repository's always-run gate usually carries 
 `🎭 E2E` does beside `🎭 E2E Shard 1/6` … `6/6` and `🎭 E2E Report`. As a part, the entry names all eight rows, which
 makes the gate unrequirable two ways at once: each shard becomes a required check, so a shard `conditionalChecks` allows
 to skip fails the head and no entry can exempt it, since a required check may never skip; and any one of the eight
-passing counts as the gate having passed, the report job included, so a draft reads `ready` on a shard alone. `=🎭 E2E`
-requires the gate, lets the shards skip by `conditionalChecks`, and is proven only by the gate's own `SUCCESS`. Either
-way every row on the head is still judged: a shard that is still running keeps the verdict `pending`, and a shard that
-fails fails it, required or not.
+passing counts as the gate having passed, the report job included, so the gate's own `SUCCESS` is never required.
+`=🎭 E2E` requires the gate, lets the shards skip by `conditionalChecks`, and is proven only by the gate's own
+`SUCCESS`. Either way every row on the head is still judged: a shard that is still running keeps the verdict `pending`,
+and a shard that fails fails it, required or not.
 
 A check whose own name starts with `=` is named by any part of it that does not. The runner check of a project run reads
 these entries the same way, so an aggregate gate keeps its offline-runner guard.

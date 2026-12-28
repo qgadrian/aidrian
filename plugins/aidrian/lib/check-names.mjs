@@ -8,9 +8,11 @@
 // the eight passing would count as the gate having passed. `=🎭 E2E` names the gate and nothing else.
 // A check whose own name starts with `=` is named by any part of it that does not.
 //
-// Both readers of these lists use this: the verdict over a head's check rows (pr-checks.mjs), and the runner check's
-// reading of which workflow job a required check may come from (forges/github-runners.mjs), so a project's entry means
-// the same thing to both.
+// Every reader of a check name in config.json uses this, so a project's entry means the same thing to each: the verdict
+// over a head's check rows (pr-checks.mjs), the runner check's reading of which workflow job a required check may come
+// from (forges/github-runners.mjs), and the review's evidence step, which filters a head's rows by the `checks` of the
+// flows a change touches before judging them (review/stages.mjs). A new reader joins them rather than matching by hand:
+// a raw `includes` reads a `=` entry as a part, which matches no row at all and so reads as a check that never reported.
 
 const WHOLE = '=';
 

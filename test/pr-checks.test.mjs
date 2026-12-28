@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
-import { checkoutRepos, computeVerdict, currentRows, namesRemote, parseCliArgs, proves, remoteRepo, runChecks } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { checkoutRepos, computeVerdict, currentRows, namesRemote, parseCliArgs, proves, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
 
 const row = (name, state) => ({ name, state });
 const verdict = (rows, policy, options) => computeVerdict(rows, policy, options).verdict;
@@ -70,8 +70,11 @@ test('on a draft, a skip the rules would fail has not run yet: named under draft
       + 'no check that must pass has passed here (E2E); mark it ready for the checks a draft holds back to run, then judge them again',
     ['Test DB'], [], ['Lint', 'E2E']],
   );
-  // The same draft with its required check passed on it is proven, so it is ready, draft or not.
-  assert.equal(verdict([...rows, row('E2E', 'SUCCESS')], policy, { draft: true }), 'ready', 'the required check passed here');
+  // The same draft with its required check run and passed on it is proven, so it is ready. The row is replaced, not
+  // added: a head where E2E both skipped and passed is one where a check that must pass did not run, and off the draft
+  // that skipped row fails, so the draft may not read better than it.
+  assert.equal(verdict([...rows.filter(({ name }) => name !== 'E2E'), row('E2E', 'SUCCESS')], policy, { draft: true }), 'ready', 'the required check ran and passed here');
+  assert.equal(verdict([...rows, row('E2E', 'SUCCESS')], policy, { draft: true }), 'unproven', 'another row of the same required check was held back');
   const ready = computeVerdict(rows, policy);
   assert.deepEqual([ready.verdict, ready.reason, ready.draft_skips], ['failing', 'E2E=SKIPPED (required); unexpected skip: Lint', []]);
   // A draft relaxes only the skip: a failure, a pending check, a neutral result, and an unregistered required check still hold.
@@ -113,6 +116,47 @@ test('a draft whose substantive jobs never register is unproven, never ready: no
   // A check of a name the policy does name, which passed here, is proof by that policy's own word: naming a change
   // detector is a project saying that detector proves its heads, and the docs say what to name instead.
   assert.equal(verdict(rows, { requiredChecks: ['Detect Changes'] }, { draft: true }), 'ready', 'the policy names what proves a head');
+});
+
+test('a draft is unproven when a row a required entry names was held back, even though another row of it passed', () => {
+  // One entry covers every row of a matrix, so asking only whether some row the entry names passed let a single green
+  // shard prove the entry while its siblings never ran: five of the six checks that must pass were missing and the
+  // draft still read ready. Off the draft those same five rows fail as required checks that skipped, and a verdict on a
+  // draft is never weaker than the one the same rows get once it is marked ready.
+  const shards = ['2/6', '3/6', '4/6', '5/6', '6/6'].map((n) => row(`Tests ${n}`, 'SKIPPED'));
+  const rows = [row('Tests 1/6', 'SUCCESS'), ...shards];
+  const policy = { requiredChecks: ['Tests'] };
+  const draft = computeVerdict(rows, policy, { draft: true });
+  assert.equal(draft.verdict, 'unproven', 'one shard of six is not the matrix');
+  assert.deepEqual(draft.reason, '1 pass, and they do not prove this draft; not run on the draft, judged once it is marked ready: '
+    + 'Tests 2/6, Tests 3/6, Tests 4/6, Tests 5/6, Tests 6/6; a check that must pass did not run here (Tests 2/6, Tests 3/6, '
+    + 'Tests 4/6, Tests 5/6, Tests 6/6); mark it ready for the checks a draft holds back to run, then judge them again');
+  assert.deepEqual([draft.failing, draft.pending, draft.unexpected_skips], [[], [], []], 'nothing failed: the gap is what never ran');
+  assert.deepEqual(draft.draft_skips, shards.map((each) => each.name));
+  assert.equal(verdict(rows, policy), 'failing', 'off the draft each held-back row fails as a required check that skipped');
+  // Every row the entry names having run and passed is ready, draft or not: the rule asks for the matrix, not for more.
+  const all = ['1/6', '2/6', '3/6', '4/6', '5/6', '6/6'].map((n) => row(`Tests ${n}`, 'SUCCESS'));
+  for (const draftState of [true, false]) assert.equal(verdict(all, policy, { draft: draftState }), 'ready', `draft: ${draftState}`);
+  // An aggregate gate named with `=` is untouched by this: its shards are no required check of their own, so
+  // conditionalChecks may let them skip and the gate's own SUCCESS proves the draft, which is what the form is for.
+  const gate = [row('🎭 E2E', 'SUCCESS'), row('🎭 E2E Shard 1/6', 'SKIPPED'), row('🎭 E2E Report', 'SKIPPED')];
+  const gatePolicy = { requiredChecks: ['=🎭 E2E'], conditionalChecks: ['🎭 E2E Shard', '🎭 E2E Report'] };
+  assert.equal(verdict(gate, gatePolicy, { draft: true }), 'ready', 'the gate passed and binds no shard');
+  // The gate itself held back on the draft is the case this rule catches: nothing failed, and nothing ran.
+  assert.equal(verdict([row('🎭 E2E', 'SKIPPED')], gatePolicy, { draft: true }), 'unproven', 'the gate did not run');
+});
+
+test('verdictNow gives no verdict without the draft state, rather than the answer a missing one would read as', () => {
+  // `draft: false` judges a draft by the rules of a pull request that is no longer one, which can read `ready` where the
+  // truth is `unproven`, so it is the permissive answer and may not be what a caller that forgot to pass it receives.
+  // Every caller takes it from the head read, which errors on a `gh pr view` with no `isDraft`, so no caller loses one.
+  const forge = { checks: () => [row('🔎 Detect Changes', 'SUCCESS')] };
+  const unread = { error: 'the draft state was not read, so no verdict is given' };
+  for (const options of [undefined, {}, { draft: null }, { draft: 'true' }]) {
+    assert.deepEqual(verdictNow(forge, 7, null, {}, options), unread, JSON.stringify(options ?? null));
+  }
+  assert.equal(verdictNow(forge, 7, null, {}, { draft: false }).result.verdict, 'ready');
+  assert.equal(verdictNow(forge, 7, null, {}, { draft: true }).result.verdict, 'unproven', 'the state the caller read decides');
 });
 
 test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {

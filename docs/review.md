@@ -141,7 +141,7 @@ of its invariants, with evidence, and the flow must be signed before the review 
 | `invariants` | a doc, whose `##` and `###` headings are the invariants, a repeated one numbered `-1`, `-2` as GitHub numbers its anchor; or a list of `{ id, text, cite?, focus?, approvers? }` with unique ids, where `approvers` lists the GitHub logins whose review may close the invariant ([Sign-off by the Human](#sign-off-by-the-human)) |
 | `require` | the flow's reviewers; the code-reviewer agent by default |
 | `tests` | the flow's tests: deleting one stops the review until it is restored or the Human accepts it |
-| `checks` | check names that must be `SUCCESS` on the head; a skipped or missing one does not pass |
+| `checks` | check names that must be `SUCCESS` on the head; a skipped or missing one does not pass. Each entry names a check the way the `github` lists do, a part of a name or a whole one with a leading `=` ([Naming a check](config.md#naming-a-check)) |
 | `signoff` | `reviewer` (default), or `human`: the Human also signs it off with `aidrian pr signoff` |
 | `content` | whole-file probes and caller tracing for files the globs miss: [Content and tracing](#content-and-tracing) |
 

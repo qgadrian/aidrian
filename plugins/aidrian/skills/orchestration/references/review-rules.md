@@ -16,15 +16,21 @@ Before triage or any fix on a pull request's branch:
 
 ## A head's checks as evidence
 
-`aidrian pr checks <n>` gives one verdict for the head it names, and only exit 0 says that head was proven:
+`aidrian pr checks <n>` gives one verdict for the head it names, and no verdict but exit 0 lets a step go on:
 
 | Exit | Verdict | What it says |
 | --- | --- | --- |
-| 0 | `ready` | Every check config.json `github.requiredChecks` names passed on this head. |
+| 0 | `ready` | No row is unfinished, failed, or skipped where no rule allows it, and on a draft every row an entry of config.json `github.requiredChecks` names ran and passed. |
 | 1 | `failing` | A check failed, or skipped where no rule allows it. |
 | 2 | `pending` | A check has not finished, or a required one has not reported yet. |
-| 4 | `unproven` | A draft no check that must pass has passed on. Nothing failed, and nothing was proven either. |
+| 4 | `unproven` | A draft no check that must pass has passed on, or one where a row such a check's entry names was held back while another row of it passed. Nothing failed, and nothing was proven either. |
 | 3 | error | No verdict at all: the head, the pull request, or the check rows could not be read. |
+
+Proof is the draft's rule. On a draft, exit 0 says every check that must pass ran and passed, so that head was proven.
+Off the draft it says every row the forge reported passed, which is not the same claim: a repository whose config.json
+names no `github.requiredChecks` can reach exit 0 on a label sweep alone, since there is no check it must weigh against.
+Naming those checks is what makes exit 0 off the draft mean proven too; until then, report the head as checked without
+calling it proven.
 
 The absence of a failure is never evidence. A workflow gated on the draft state reports no row for the jobs it holds
 back, so a draft's checks can be a label sweep and a change detector while no test, lint, type check, build, or E2E has

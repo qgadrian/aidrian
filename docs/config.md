@@ -296,6 +296,8 @@ On a draft, a `SKIPPED` check that this rule or `github.requiredChecks` would fa
 named after "not run on the draft" and under `draft_skips` in `--json`, and does not fail the verdict, since a workflow
 may skip its jobs until the pull request is marked ready. Once it is ready, the same skip fails.
 
+### An unproven draft
+
 A draft that no check `github.requiredChecks` names passed on is `unproven`, exit 4, never `ready`: nothing failed, and
 nothing was proven either. A required check with no row on the draft counts with the draft's skips there, not as a
 pending check: a workflow gated on the draft state never reports it, so waiting for it on the draft would wait for good,
@@ -311,6 +313,16 @@ proving checks are all gated on the draft state, whatever that list names: none 
 draft. A permanent `unproven` there is the correct reading of that setup, not a misconfiguration, and it is why the
 ready step acts on exit 4 instead of waiting. Whether it is a draft comes from the same read as the head and the number, so the draft rules
 cost no call of their own, and a read that gives no draft state is an unreadable head, never a verdict.
+
+A draft is `unproven` too when a row one of those entries names was held back there, even though another row the same
+entry names passed: one entry covers every row of a matrix, so with `requiredChecks: ["Tests"]` a draft where
+`Tests 1/6` passed and `2/6` … `6/6` were held back has five of the six checks that must pass unrun, and off the draft
+each of those five fails as a required check that skipped. The verdict names them after "a check that must pass did not
+run here". An aggregate gate named with `=` is unaffected: the shards are then no required check of their own, so a
+draft the gate itself passed on is proven, which is what naming it that way is for.
+
+### Rows the verdict leaves out
+
 Before any of these, `aidrian pr checks` leaves out two kinds of row gh still lists for the head: a row from an older
 run of the same workflow file and event than the newest one listed, such as the run started while the pull request was a
 draft, and a `SKIPPED` or `NEUTRAL` row whose name still holds an unexpanded `${{ ... }}` expression, a matrix job that a
@@ -703,9 +715,10 @@ The run's ledger keeps such an issue as parked, so issues that wait on it stay s
 ### Limits
 
 - Two residual cases sit in the verdict, and both are about a check no entry names.
-  A check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it: a named entry
-  with no row pends, which also keeps the caller's ready step from passing, while a check nothing names and nothing
-  reports is absent from the verdict altogether.
+  Off the draft, a check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it:
+  a named entry with no row pends, while a check nothing names and nothing reports is absent from the verdict
+  altogether. On a draft the same named entry with no row is held back with the draft's skips instead and the verdict is
+  `unproven`, which is what the caller's ready step acts on rather than waits for ([An unproven draft](#an-unproven-draft)).
   And while `conditionalChecks` is empty, any check no entry names may report `SKIPPED` or `NEUTRAL` and still read as
   ready; name in `conditionalChecks` every check that may skip, and every other skip is unexpected and fails instead.
   Every other row the forge reported is judged, named or not: a non-terminal row pends, and a row that is not `SUCCESS` fails.
@@ -715,7 +728,7 @@ The run's ledger keeps such an issue as parked, so issues that wait on it stay s
   default branch names `requiredChecks` at all, and that the working copy's three lists match the default branch's.
   <!-- aidrian:decision id=automerge-check-residuals status=unconfirmed class=product-behaviour domain=product date=2026-12-26 pr=1274 -->
   <!-- aidrian:decision-old id=automerge-check-residuals text="- Name every check that matters in `requiredChecks`. An unnamed check that starts only once a pull request is ready is not waited for.\n- A required check that runs only on ready pull requests keeps the caller's ready step from passing, so auto-merge will not fire for it." -->
-  <!-- aidrian:decision-new id=automerge-check-residuals text="- Two residual cases sit in the verdict, and both are about a check no entry names.\n  A check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it: a named entry\n  with no row pends, which also keeps the caller's ready step from passing, while a check nothing names and nothing\n  reports is absent from the verdict altogether.\n  And while `conditionalChecks` is empty, any check no entry names may report `SKIPPED` or `NEUTRAL` and still read as\n  ready; name in `conditionalChecks` every check that may skip, and every other skip is unexpected and fails instead.\n  Every other row the forge reported is judged, named or not: a non-terminal row pends, and a row that is not `SUCCESS` fails.\n- Nothing reads the workflow files to judge whether the names cover what runs, and no reading of the contexts a forge\n  reported on past heads can establish that a list is complete, only that a context went unnamed.\n  What `aidrian pr auto-merge --check` states about the lists is their shape, from the configuration alone: that the\n  default branch names `requiredChecks` at all, and that the working copy's three lists match the default branch's." -->
+  <!-- aidrian:decision-new id=automerge-check-residuals text="- Two residual cases sit in the verdict, and both are about a check no entry names.\n  Off the draft, a check that reports no row at all on the head is waited for only if a `requiredChecks` entry names it:\n  a named entry with no row pends, while a check nothing names and nothing reports is absent from the verdict\n  altogether. On a draft the same named entry with no row is held back with the draft's skips instead and the verdict is\n  `unproven`, which is what the caller's ready step acts on rather than waits for ([An unproven draft](#an-unproven-draft)).\n  And while `conditionalChecks` is empty, any check no entry names may report `SKIPPED` or `NEUTRAL` and still read as\n  ready; name in `conditionalChecks` every check that may skip, and every other skip is unexpected and fails instead.\n  Every other row the forge reported is judged, named or not: a non-terminal row pends, and a row that is not `SUCCESS` fails.\n- Nothing reads the workflow files to judge whether the names cover what runs, and no reading of the contexts a forge\n  reported on past heads can establish that a list is complete, only that a context went unnamed.\n  What `aidrian pr auto-merge --check` states about the lists is their shape, from the configuration alone: that the\n  default branch names `requiredChecks` at all, and that the working copy's three lists match the default branch's." -->
 - `deleteBranch` conflicts with a merge queue.
 - The `paths` list is fixed: in a project folder that `.aidrian.json` moves elsewhere, it refuses only the `config.json` the gate reads,
   not the knowledge beside it.

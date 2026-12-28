@@ -22,7 +22,10 @@
 //   - On a draft no `requiredChecks` entry passed on, the verdict is `unproven`, never `ready`: a workflow gated on the
 //     draft state runs no job there, so nothing that failed is no evidence that anything ran. `unproven` is the ready
 //     step's cue to mark the draft ready, so those checks run, and judge them again after; it is never a pass, and no
-//     flow reports a head it covers as checked. A draft every required check passed on is `ready` as before.
+//     flow reports a head it covers as checked. A draft is `unproven` too when a row a required entry names was held
+//     back there: one entry covers a matrix, so a shard that passed proves the entry while its siblings never ran, and
+//     off the draft those siblings fail as required checks that skipped. A draft every required row ran and passed on
+//     is `ready` as before.
 // A row from a superseded run of the same workflow file on the same head, and a skipped matrix template row (`${{ ... }}`
 // in its name), are left out before any of these (currentRows).
 // The policy is this checkout's, so `-R` may name only a repository that is a remote of this checkout, by its host and
@@ -38,7 +41,9 @@ import { runGit } from './git.mjs';
 
 const NON_TERMINAL = new Set(['IN_PROGRESS', 'QUEUED', 'PENDING', 'WAITING', 'REQUESTED', 'EXPECTED']);
 const HARD_FAIL = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
-const EXIT_BY_VERDICT = { ready: 0, failing: 1, pending: 2, unproven: 4 };
+// Exported so a skill's table of these exits is held against them rather than against a list written by hand: a skill
+// that reads the verdict and has no row for an exit leaves that case to the model (`3` is the error exit, no verdict).
+export const EXIT_BY_VERDICT = { ready: 0, failing: 1, pending: 2, unproven: 4 };
 const SHA = /^[0-9a-f]{40}$/u;
 // A foreground Claude Code Bash call stops at 900 s, as `aidrian pr ready-wait` reads it; the poll matches the 30 s the
 // merge steps polled by hand.
@@ -85,6 +90,10 @@ export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChec
   const skipped = [];
   const unexpected = [];
   const notRun = [];
+  // The rows of `notRun` a `requiredChecks` entry names: held back on the draft, and off the draft each would fail as a
+  // required check that skipped. One entry covers a whole matrix, so without these a sibling that passed would prove
+  // the entry while the rest never ran.
+  const heldRequired = [];
   const required = (name) => requiredChecks.some((part) => namesCheck(name, part));
   const maySkip = (name) => !conditionalChecks.length || conditionalChecks.some((part) => namesCheck(name, part));
   for (const row of rows) {
@@ -93,7 +102,7 @@ export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChec
     else if (HARD_FAIL.has(state)) failing.push(`${row.name}=${state}`);
     else if (state === 'CANCELLED' && !required(row.name) && ignoreCancelledChecks.some((part) => namesCheck(row.name, part))) skipped.push(`${row.name} (cancelled)`);
     else if ((state === 'SKIPPED' || state === 'NEUTRAL') && !required(row.name) && maySkip(row.name)) skipped.push(row.name);
-    else if (state === 'SKIPPED' && draft) notRun.push(row.name);
+    else if (state === 'SKIPPED' && draft) { notRun.push(row.name); if (required(row.name)) heldRequired.push(row.name); }
     else if ((state === 'SKIPPED' || state === 'NEUTRAL') && !required(row.name)) unexpected.push(row.name);
     else if (state !== 'SUCCESS') failing.push(`${row.name}=${state || '?'}${required(row.name) ? ' (required)' : ''}`);
   }
@@ -118,13 +127,25 @@ export function computeVerdict(given, { requiredChecks = [], ignoreCancelledChec
   ];
   // Nothing failed, and on a draft that is no evidence: a workflow gated on the draft state reports no row at all for
   // the jobs it holds back, so the checks here can be a label sweep and a change detector while no test, lint, type
-  // check, or build has run. Only a check `requiredChecks` names and that passed proves this head (proves).
-  if (draft && !proves(rows, requiredChecks)) {
+  // check, or build has run. Only a check `requiredChecks` names and that passed proves this head (proves), and every
+  // row such an entry names must have run: one entry covers a whole matrix, so a draft where one shard passed and the
+  // rest were held back is proven by nothing the other shards would have shown, and off the draft those same rows fail.
+  const unproven = !proves(rows, requiredChecks);
+  if (draft && (unproven || heldRequired.length)) {
     const unmet = unprovenRequired(rows, requiredChecks);
-    const why = requiredChecks.length
-      ? `no check that must pass has passed here (${unmet.join(', ')})`
-      : 'config.json github.requiredChecks names no check that must pass, so no check here proves anything ran';
-    return { verdict: 'unproven', reason: [`${passed} pass, and none proves this draft`, ...notes, why, MARK_READY].join('; '), ...lists };
+    // A row held back by an entry that nothing passed on is already named as unmet, so only the rows of an entry some
+    // other row did pass on are named here: the two clauses never say the same check twice.
+    const held = heldRequired.filter((name) => !unmet.some((part) => namesCheck(name, part)));
+    const why = [
+      ...(unproven
+        ? [requiredChecks.length
+          ? `no check that must pass has passed here (${unmet.join(', ')})`
+          : 'config.json github.requiredChecks names no check that must pass, so no check here proves anything ran']
+        : []),
+      ...(held.length ? [`a check that must pass did not run here (${held.join(', ')})`] : []),
+    ];
+    const lead = unproven ? `${passed} pass, and none proves this draft` : `${passed} pass, and they do not prove this draft`;
+    return { verdict: 'unproven', reason: [lead, ...notes, ...why, MARK_READY].join('; '), ...lists };
   }
   return { verdict: 'ready', reason: [`${passed} pass`, ...notes].join('; '), ...lists };
 }
@@ -185,8 +206,13 @@ export function headReader(forge, prNumber, repo) {
 }
 
 // The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,
-// which every call makes before the rows, so the draft rules cost no gh call of their own.
-export function verdictNow(forge, prNumber, repo, github, { draft = false } = {}) {
+// which every call makes before the rows, so the draft rules cost no gh call of their own. It has no default: the
+// permissive answer is `false`, which judges a draft by the rules of a pull request that is no longer one and so can
+// read `ready` where the truth is `unproven`, and a caller that never read the draft state has no head either
+// (headNow errors on a missing `isDraft`), so there is no case where falling back to a value beats saying which read
+// failed (docs/working-agreement.md).
+export function verdictNow(forge, prNumber, repo, github, { draft } = {}) {
+  if (typeof draft !== 'boolean') return { error: 'the draft state was not read, so no verdict is given' };
   let rows;
   try {
     rows = forge.checks(prNumber, { repo });

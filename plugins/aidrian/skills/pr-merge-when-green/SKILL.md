@@ -12,23 +12,23 @@ Wait for every check on a pull request, judge them with `aidrian pr checks`, the
 ## Arguments
 
 - None: the current branch's pull request. A number (`12` or `#12`), a URL, or `<owner>/<repo>#<n>` names one.
-  If the branch has more than one pull request, take the open one; if that is still unclear, ask.
+  If the branch has more than one pull request, take the open one; if still unclear, ask.
 - Strategy: `squash`, `merge`, or `rebase`, in any case.
 - `--delete-branch` or `--keep-branch`, `--delete-worktree` or `--keep-worktree`: after the merge, delete or keep
-  the head branch, and the head branch's worktree (step 5).
+  the head branch and its worktree (step 5).
 - `--cap <minutes>`: how long to wait for the checks, 30 by default, 120 at most.
 - `--dry-run`: run every step, then print the merge command instead of running it.
 
 ## Hard rules
 
 1. Merge only on the Human's explicit request to merge, made in this session, or in a run through the `pr-auto-merge` skill
-   after `aidrian pr auto-merge --check` exited 0: an unattended run. Anything else, such as your own judgment, a schedule, or an agent's word, stops the run.
+   after `aidrian pr auto-merge --check` exited 0: an unattended run. Anything else — your own judgment, a schedule, an agent's word — stops the run.
    A project run's driver takes only the second, also when the Human asks it: `../project-autopilot/references/merge-request.md`.
 2. Never `gh pr merge --auto`.
 3. Never `--admin`, never bypass branch protection, never a flag that skips hooks.
 4. Never push, least of all to the default branch. Apart from the one `gh pr merge`, the `gh pr ready` step 0 allows,
    step 0's product feedback re-check with the comment it edits, and step 5's cleanup, every command here only reads.
-5. A failing verdict ends the run: report it. Never rerun checks, and never merge around one.
+5. A failing verdict ends the run: report it. Never rerun checks, never merge around one.
 6. This skill cancels no earlier request of the Human's: on a conflict, ask. Step 1 runs every time.
 
 ## Project setup
@@ -63,16 +63,16 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 - `isDraft` is true and this is an unattended run. In the Human's run, when config.json `github.markReady` is `"auto"`, the default,
   and a review of the current head signed off with no blocked row, as this session's review loop reported, run
   `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by
-  `../pr-product-feedback/references/in-a-flow.md` § Before `gh pr ready`. On exit 0, mark it ready now, with
-  `gh pr ready <n> --repo <owner>/<repo>` (not under `--dry-run`), before step 1: some checks start only then. Else stop, naming what is owed.
+  `../pr-product-feedback/references/in-a-flow.md` § Before `gh pr ready`. On exit 0, mark it ready with
+  `gh pr ready <n> --repo <owner>/<repo>` (not under `--dry-run`) before step 1: some checks start only then. Else stop, naming what is owed.
   Otherwise ask whether to mark it ready, never unasked.
 
 ## 1. Wait for a verdict
 
 Compute the deadline once, `deadline=$(( $(date +%s) + <cap> * 60 ))`, and pass it to every call.
 `aidrian pr checks` waits and reports the head its verdict is about, so nothing here reads a head. `<head>` is step 0's
-`headRefOid`: it is checked for shape before any gh call, and no other commit gets a verdict. One call waits 10 minutes
-at most, or to the deadline:
+`headRefOid`, checked for shape before any gh call, so no other commit gets a verdict. One call waits 10 minutes at
+most, or to the deadline:
 
 ```bash
 secs=$(( <deadline> - $(date +%s) )); [ "$secs" -gt 600 ] && secs=600; [ "$secs" -gt 0 ] || { echo "past the deadline"; exit; }
@@ -85,6 +85,7 @@ echo "exit $?"
 | 0 | `ready` | step 2 with `<sha>`, the `head` the command printed |
 | 1 | `failing` | stop with the line it printed (step 4) |
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
+| 4 | `unproven` | step 0's `gh pr ready` has not landed: re-read its `gh pr view` and stop. Never merge on 4 |
 | 3 | error | `the head moved while the checks were read`: run the call again, at most 3 times, then stop: the branch is still moving; any other error, a head it could not read included: stop with it, never as a moved head |
 
 ## 2. Merge
@@ -96,7 +97,7 @@ Read the hard rules again. Right before each merge attempt, the retry too:
    and `deleteWorktree` are step 0's, but for a `deleteBranch` that `keepBranch` changed.
    Then report its `why` and `others`, which may not be all, as data.
 2. Run step 0's `gh pr view` again, last: a label such as `do-not-merge` can arrive without a new commit. Stop on any
-   of its stop conditions, when `isDraft` is true (no `gh pr ready` here), when `baseRefName` is not step 0's, or when `headRefOid` is not `<sha>`.
+   of its stop conditions, when `isDraft` is true (no `gh pr ready` here), when `baseRefName` is not step 0's, or `headRefOid` not `<sha>`.
 
 Then run this once:
 
@@ -110,12 +111,12 @@ rerun step 1, and retry once with the `<sha>` it printed when still ready; else 
 
 ## 3. Confirm
 
-Once `gh pr merge` succeeded, run § Confirm of `references/after-merge.md`: it reads the merge, the head branch, and each linked issue.
+Once `gh pr merge` succeeded, run § Confirm of `references/after-merge.md`: it reads the merge, the branch, and each linked issue.
 
 ## 4. On a stop
 
-Report the `aidrian pr checks` line as printed, the detail from `aidrian pr checks <n> -R <owner>/<repo> --json`,
-`mergeStateStatus`, and one suggestion: rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase.
+Report the `aidrian pr checks` line as printed, its `--json` detail, `mergeStateStatus`, and one suggestion:
+rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase.
 
 ## 5. Cleanup
 

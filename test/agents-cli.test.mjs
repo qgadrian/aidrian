@@ -1547,7 +1547,14 @@ test('a definition the reader cannot read claims its stem, and holds back only a
   assert.match(get(target('local-reviewer')), /"action":"shell"/);
   source('fresh-reviewer', { extra: ['tools: Read'] });
 
-  for (const frontmatter of ['model: [', 'model: [\nname: something', 'model: [\n"na\\x6de": something', 'model: [\n? name']) {
+  // The last two shapes are from the stop this replaced, kept so the coverage of a document no parser reads does not go
+  // with the stop: a tab in the indentation, and a `": "` on another key. **A doubled key is not on this list, and
+  // measured it should not be**: `uniqueKeys` is off for the identity read, so a doubled `extra` leaves the `name`
+  // question answered -- there is none -- and the role really is the stem. The host agrees by loading nothing at all
+  // from such a file: on the installed 2.6.7, `.opencode/agent/dupkey.md` and a `dupnamed.md` carrying both a `name`
+  // and a doubled key appear in no agent list, so neither claims a role there and neither can collide with one here.
+  for (const frontmatter of ['model: [', 'model: [\nname: something', 'model: [\n"na\\x6de": something', 'model: [\n? name',
+    'skills:\n\t- knowledge', 'extra: Reviews: carefully']) {
     put('.opencode/mode/theirs.md', `---\ndescription: "Theirs."\n${frontmatter}\n---\n\nTheirs.\n`);
     // The source narrows while that file stands: the revocation must still reach the host.
     source('local-reviewer', { extra: ['tools: Read'] });

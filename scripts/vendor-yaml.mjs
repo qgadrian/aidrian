@@ -10,9 +10,8 @@
 //
 // The copy is byte for byte, and `--check` compares it against the installed package, so the vendored tree cannot
 // drift from the version `package.json` pins: raise the pin, run `npm ci`, run this script, and commit what changes.
-// Only the compiled CommonJS of the read path is taken -- no `.d.ts`, no CLI, no browser build, and no file of the
-// package's own test harness, since nothing in the carried tree requires one. The plugin folder declares no `type`,
-// so `.js` there is CommonJS and `createRequire` loads this tree as the package's own files do.
+// Only the compiled CommonJS of the read path is taken -- no `.d.ts`, no CLI, no browser build. The plugin folder
+// declares no `type`, so `.js` there is CommonJS and `createRequire` loads this tree as the package's own files do.
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,9 +25,10 @@ export const VENDOR = path.join(ROOT, VENDOR_RELATIVE);
 const PINNED = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).devDependencies.yaml;
 
 // Every file of the package this plugin carries: the compiled CommonJS of the read path, and the licence it ships
-// under, which the copy must carry with it (ISC, attribution only). The extension filter already leaves out the CLI,
-// which the package ships as `dist/cli.mjs`; `dist/test-events.js` is named because it is `.js` and nothing in the
-// carried tree requires it, so carrying it would put a file in the plugin that no code of the plugin can reach.
+// under, which the copy must carry with it (ISC, attribution only).
+// The extension filter already leaves out the CLI, which the package ships as `dist/cli.mjs`; `dist/test-events.js` is
+// named because it is `.js` and **nothing in the carried tree requires it** -- checked across the tree and across every
+// reader of the plugin -- so carrying it would put third-party code in the plugin that no code of the plugin can reach.
 const UNWANTED = new Set([path.join('dist', 'test-events.js')]);
 const wanted = (relative) => relative === 'LICENSE'
   || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !UNWANTED.has(relative));
@@ -52,7 +52,7 @@ function installed() {
   try {
     manifest = createRequire(import.meta.url).resolve('yaml/package.json');
   } catch {
-    return { problem: 'the yaml package is not installed, so there is nothing to compare the copy with: run npm ci' };
+    return { problem: `the yaml package is not installed, so there is nothing to compare the copy with: run npm ci` };
   }
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version;
   if (version !== PINNED) return { problem: `package.json pins yaml ${PINNED} and ${version} is installed: run npm ci` };
@@ -75,18 +75,17 @@ function source() {
 // `{ at, problem }` naming it, or `{}` -- and `{ absent: true }` where a component simply is not there yet.
 //
 // **Every component, asked with `lstatSync` and never `statSync`.** `walk` reports a link where a carried *file*
-// belongs, but `readdirSync` and `statSync` follow one at **any** directory above them, measured: with
-// `plugins/aidrian/lib/vendor` a link to another tree, `statSync` reports a directory, `readdirSync` lists through it
-// and `readFileSync` returns that tree's bytes. So a link anywhere on this path reads through to another checkout's
-// matching copy -- which is the case that **passes**, since those bytes compare byte for byte with the pin while this
-// repository carries none of them and a clean checkout on a host with no `node_modules` holds a link to nothing. That
-// is the very thing the copy exists to prevent.
+// belongs, but `readdirSync` and `statSync` follow one at **any** directory above them, and a link anywhere on this
+// path reads through to another checkout's matching copy -- which is the case that passes, since its bytes compare
+// byte for byte with the pin while this repository carries none of them and a clean checkout on a host with no
+// `node_modules` holds a link to nothing. That is the very thing the copy exists to prevent, and the staged-index
+// assertion catches it only once something is staged.
 //
-// The path is walked rather than one component named, because that defect has been found at three different
-// components: a carried file, the tree's own root, and `plugins/aidrian/lib/vendor`, the directory above it, which
-// `lstatSync(VENDOR)` does not look at. There is no next component left to miss. Below the tree there is none either,
-// because `readdirSync(dir, { withFileTypes: true })` reports a link where a directory belongs as no directory, so
-// `walk` returns it as an irregular path instead of descending through it.
+// Three rounds of review found this one defect at three different components: a carried file (R1-5), the tree's own
+// root (R2-10), and then `plugins/aidrian/lib/vendor`, the directory above it, which `lstatSync(VENDOR)` does not look
+// at (R3-14). So the path is walked rather than a component named: there is no next component left to miss. Below the
+// tree there is none to miss either, because `readdirSync(dir, { withFileTypes: true })` reports a link where a
+// directory belongs as no directory, so `walk` returns it as an irregular path instead of descending through it.
 function linkedAbove() {
   let at = ROOT;
   for (const part of VENDOR_RELATIVE.split('/')) {
@@ -128,7 +127,7 @@ export function drift() {
   const from = read.files;
   const { files: here, irregular, problem } = vendored();
   // A directory on the way to the tree that is no directory is the whole answer: every carried file is then "missing"
-  // by the same one fault, and a report of 74 such lines says less than the line that names it.
+  // by the same one fault, and a report of 75 such lines says less than the line that names it.
   if (problem) return [problem];
   const problems = irregular.map((relative) => `not a regular file: ${relative}`);
   for (const [relative, bytes] of from) {
@@ -142,13 +141,12 @@ export function drift() {
 
 // Writes the copy: { count } or the one line saying why nothing was written.
 //
-// **The path is walked here too, and not in `--check` alone.** `rmSync`, `mkdirSync` and `writeFileSync` all follow a
-// linked directory above the tree, so a write through one removes the tree the link points at -- another checkout's
-// carried copy, local edits and all -- and puts this copy there with the link still in place. Measured: `rmSync` with
-// `recursive` through a linked parent deleted the target tree and left the link. That is not a hypothetical ordering:
-// `--check` reports the link, and its report used to end by telling the maintainer to run this very script, so the
-// write fired exactly when the check had just done its job. The refusal therefore belongs to the write itself, and the
-// report names replacing the link instead (`remedy`).
+// **The path is walked here too, and not in `--check` alone** (R4-15). `rmSync`, `mkdirSync` and `writeFileSync` all
+// follow a linked directory above the tree, so a write through one removes the tree the link points at -- another
+// checkout's carried copy, local edits and all -- and puts this copy there with the link still in place. That is not a
+// hypothetical ordering: `--check` reports the link and the report used to end by telling the maintainer to run this
+// very script, so the write fired exactly when the check had just done its job. The refusal therefore belongs to the
+// write itself, and the report names replacing the link instead (`remedy`).
 function write() {
   const { problem: linked } = linkedAbove();
   if (linked) {
@@ -171,9 +169,9 @@ function write() {
 }
 
 // What clears the report, which is not always a re-vendor: where a directory above the carried tree is a link, the
-// write follows it and removes the tree it points at, so the link is replaced by hand first. Telling the maintainer to
-// run the write against a report that names a linked parent is how the check came to recommend destroying another
-// checkout's copy of the parser.
+// write follows it and removes the tree it points at, so the link is replaced by hand first (R4-15). Telling the
+// maintainer to run the write against a report that names a linked parent is how the check came to recommend
+// destroying another checkout's copy of the parser.
 function remedy() {
   const { at } = linkedAbove();
   if (at) {

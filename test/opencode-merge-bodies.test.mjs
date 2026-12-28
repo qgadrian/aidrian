@@ -301,7 +301,7 @@ const INVARIANTS = {
   'the wait and the verdict are the command`s, not this body`s': { why: 'the body itself runs nothing and judges nothing, and says where the wait and the head tie do live', in: 'body',
     phrases: { 'pr-merge-when-green': ['This body waits for nothing', 'runs no loop and no command',
       'It judges nothing itself', 'names the pull request and the head its verdict is about',
-      'skipped on a draft and never ran'] } },
+      '`unproven` rather than `ready`'] } },
   // R9-27: the body asserted this project's configuration without reading any, and had the empty-list meaning backwards.
   // It now says what the verdict means in terms of the consuming project's own configuration. R8-22 holds in both
   // bodies: the sibling told a person the command reads the head they are about to merge, which it does not.
@@ -310,14 +310,14 @@ const INVARIANTS = {
   // lives in one place is the guarantee. CHECKS_CAVEAT below is required of every body that names `aidrian pr checks`,
   // so a third body cannot be written without it rather than needing it added a third time.
   'the caveat travels with the command': { why: 'a command the body disqualifies is not handed to a person as though its limits had gone', in: 'body',
-    phrases: { 'pr-merge-when-green': ['skipped on a draft and never ran**, which it lists',
+    phrases: { 'pr-merge-when-green': ['nothing failed there and nothing was proven either',
       "the project's own `github` configuration, which", 'this body does not read and must not assert',
       'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
       'run bare it resolves through `gh`\'s default',
       'names the pull request and the head its verdict is about',
       'check both against the pull request in hand',
       'never report the command as the way to find out whether a pull request is green',
-      'does not hand it over as though those limits had gone away'],
+      'hands no verdict over as its own'],
       // The clauses both bodies must carry live in CHECKS_CAVEAT, asserted by the case above for every body that names
       // the command; what stays here is each body's own framing of the handover.
       'pr-auto-merge': ['Say what the first does not establish', 'performs its own selection through `gh`\'s default'] } },
@@ -329,7 +329,19 @@ const INVARIANTS = {
 // The caveat `aidrian pr checks` must carry wherever a delivered body names it, in one place rather than per body.
 // The two last clauses changed with #1202: the command names the pull request and the head its verdict is about, so the
 // caveat is no longer "it tells you neither" but "it tells you both, and they are what you check it against".
-const CHECKS_CAVEAT = ['skipped on a draft and never ran', "the project's own `github` configuration",
+// The first clause took two commits to become false, and naming only the first would misattribute it. 2022b3f3e closed
+// the case where no check that must pass had passed at all; a draft with `Tests 1/6=SUCCESS` and `2/6` … `6/6=SKIPPED`
+// still answered `ready` there, because one entry covers a matrix and one green row satisfied it, so the old wording
+// stayed true for a matrix entry. 274234fbe closed that case too, and only then did the clause become false: the
+// command no longer answers `ready` while the checks that must pass were held back on a draft, so a body warning of
+// that warns of a case the command has closed and says nothing of the one it leaves. These phrases are retargeted at
+// the current rule, not relaxed: every body that names the command still carries the caveat, and the list is one clause
+// longer than it was. What a body must now carry is the verdict for that draft, `unproven`, and the limit that remains:
+// off the draft `ready` means the reported rows passed, which with `requiredChecks` naming nothing proves no job ran.
+// Neither commit touched the shared skill or a body, so no digest here moved and the pinned text went on stating a rule
+// the code had left; it surfaced only when an unrelated finding forced an edit to the shared file. A pin on text cannot
+// see behaviour drifting away from it.
+const CHECKS_CAVEAT = ['`unproven`, exit 4', 'is not evidence that any test', "the project's own `github` configuration",
   'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
   'must not assert', 'names the pull request and the head its verdict is about',
   'check both against the pull request in hand'];

@@ -770,6 +770,12 @@ const FIXTURES = [
   { title: 'skills indented deeper on the second item', lines: ['skills:', '  - knowledge', '    - lesson'] },
   { title: 'tools as an anchor', accepted: true, lines: ['tools: &shared [Read]'] },
   { title: 'a scoped tool rule', lines: ['tools: [Bash(git diff:*)]'] },
+  // R2-11: two forms that **decode** cleanly in both readers and are refused by both commands all the same, at the
+  // mapping and at the shared validator rather than at the read. `tools: {read: true}` is OpenCode's own native
+  // spelling for a permission, so it is the form an operator is most likely to carry across by hand, and the guide
+  // describes reader acceptance and command acceptance apart because of these two (docs/providers/opencode.md).
+  { title: 'tools in OpenCode`s own native map spelling', lines: ['tools: {read: true}'] },
+  { title: 'a description that decodes as a boolean', omit: ['description'], lines: ['description: true'] },
   { title: 'a nondefault permission mode', lines: ['permissionMode: acceptEdits'] },
   { title: 'a frontmatter key no reader can name plainly', lines: ['"a key": value'] },
   { title: 'no name at all', omit: ['name'], lines: [] },

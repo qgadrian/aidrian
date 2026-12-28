@@ -14,6 +14,27 @@ export function codexEnabled(options) {
   return options.codexLimits === true || (options.codexLimits !== false && Boolean(options.codexBinary));
 }
 
+// Whether this cockpit takes a Claude reading of its own, rather than only mirroring one another client left. Off unless
+// asked for: taking one costs a reply, which is a thing to opt into once rather than to discover.
+export function claudeEnabled(options) {
+  return options.claudeLimits === true && typeof options.binary === 'string';
+}
+
+// Whether to take one now. The reading on display is mirrored from the exchange, and no session of this host can write
+// it — the provider starts Claude Code with its hooks off — so without this the row only ever ages. One is taken when
+// there is no reading or the one there has gone stale, which is the line the row itself is dated by, and the command
+// asked refuses to spend when the reading is fresher than it was told, so a poll that races one wastes nothing.
+// The attempt this process has in flight, and the moment another may be made. One cockpit, or several in one terminal,
+// ask once between them; and a reading that cost a reply and published nothing is not asked for again on the next poll,
+// which is what a Claude mod without its own `shareLimits` produces: a reply spent and nothing written. Tests reset it.
+export const claudeAttempt = { taking: null, nextAt: 0 };
+export const QUIET_AFTER_NOTHING_MS = 1800000;
+
+export function refreshDue(limits, now) {
+  const taken = (limits ?? []).map(item => item.at).filter(Number.isFinite);
+  return taken.length === 0 || now - Math.max(...taken) >= 600000;
+}
+
 export function sessionUsage(sessions, id, options, family) {
   if (options.enabled === false) return [];
   const root = sessions.root(id);
@@ -70,6 +91,8 @@ function providerRows(totals, options) {
   const always = options.alwaysShowProviders;
   const pins = new Set(Array.isArray(always) ? always : []);
   if (options.codexLimits === true) pins.add('openai');
+  // A cockpit that takes its own Claude reading shows it, however the provider list reads.
+  if (claudeEnabled(options)) pins.add('anthropic');
   if (always === true) {
     if (codexEnabled(options)) pins.add('openai');
     if (options.shareLimits === true) pins.add('anthropic');
@@ -150,7 +173,7 @@ export function providerGroups({ usage, groups, providers, options, showEmpty, l
     const provider = providers?.find(item => item.id === row.id);
     const name = group ? group.name : provider?.name;
     const configured = row.id === 'openai' && codexEnabled(options)
-      || row.id === 'anthropic' && options.shareLimits
+      || row.id === 'anthropic' && (options.shareLimits || claudeEnabled(options))
       || row.id === 'opencode-go' && options.goLimits !== false;
     return {
       name: name ?? row.id,
@@ -253,7 +276,45 @@ export async function findCodex(path = process.env.PATH ?? '', directory = proce
   }
 }
 
-const localSources = { findCodex, readCodex, last, publish };
+// One reading taken, through the installed command, which finds a checked `claude` and refuses to spend on a reading
+// that is already fresh. The reading itself lands in the exchange, where the next poll finds it; what comes back here is
+// only whether a reply was spent, which is what decides the wait. A command that spent nothing — no checked `claude`, a
+// key that would be billed, a reading it could not read — is a state that can clear on its own, so it buys no wait.
+export function refreshClaude(binary, run = spawn) {
+  return new Promise((resolve, reject) => {
+    if (typeof binary !== 'string' || !isAbsolute(binary)) return reject(new Error('No aidrian command'));
+    let child;
+    try {
+      child = run(binary, ['limits', 'refresh'], { stdio: ['ignore', 'pipe', 'ignore'], timeout: 150000 });
+    } catch (error) {
+      // Thrown where the start is refused outright, which spends nothing either.
+      return reject(Object.assign(error, { spent: false }));
+    }
+    let answer = '';
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', chunk => {
+      answer += chunk;
+      if (answer.length > 65536) child.kill();
+    });
+    // A command that never started spent nothing, and the state that stopped it — a path that is gone, a mode that
+    // refuses — is one an operator repairs and then asks again, so it buys no wait.
+    child.once('error', error => reject(Object.assign(error, { spent: false })));
+    child.once('close', (code) => {
+      if (code === 0) return resolve({ spent: false });
+      // Spent unless the command says otherwise. A run killed after the reply and before the answer leaves nothing to
+      // read, and reading that as nothing spent would ask for another reply on the next poll, every few minutes.
+      let spent = true;
+      try {
+        spent = JSON.parse(answer.split('\n').filter(Boolean).at(-1) ?? '').spent !== false;
+      } catch {
+        spent = true;
+      }
+      reject(Object.assign(new Error(`limits refresh: ${code}`), { spent }));
+    });
+  });
+}
+
+const localSources = { findCodex, readCodex, last, publish, refresh: refreshClaude };
 
 // The sources a refresh would read for these ids and settings. A reading from a source that is no
 // longer among them answers for a provider this sidebar no longer follows, so it is dropped rather
@@ -262,7 +323,9 @@ export function eligibleSources(options, ids) {
   const eligible = new Set();
   if (options.enabled === false) return eligible;
   if (ids.includes('openai') && codexEnabled(options)) eligible.add('openai');
-  if (ids.includes('anthropic') && options.shareLimits === true) eligible.add('anthropic');
+  // `claudeLimits` is enough on its own: a session here records its usage under the provider it ran through, never under
+  // `anthropic`, so waiting for that id to appear in the list would wait for ever.
+  if (claudeEnabled(options) || (ids.includes('anthropic') && options.shareLimits === true)) eligible.add('anthropic');
   if (options.goLimits !== false) eligible.add('opencode-go');
   return eligible;
 }
@@ -280,10 +343,21 @@ export async function subscriptions(options, go, signal, ids, sources = localSou
     if (options.shareLimits === true) void sources.publish('openai', limits, at).catch(() => {});
     return { id: 'openai', name: 'OpenAI · Codex', limits: limits.map(item => ({ ...item, at })) };
   });
-  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing.
+  // The last reading on disk, however old: the sidebar shows it with its age rather than nothing. With `claudeLimits`
+  // this also takes one when that reading has aged out, since no session of this host can write it; the taking is left
+  // running rather than awaited, so the row shows what is there now and the next poll shows what arrives.
   if (eligible.has('anthropic')) jobs.push(async () => {
     const limits = await sources.last('anthropic', Date.now());
     signal.throwIfAborted();
+    const at = Date.now();
+    if (claudeEnabled(options) && claudeAttempt.taking === null && at >= claudeAttempt.nextAt && refreshDue(limits, at)) {
+      claudeAttempt.taking = sources.refresh(options.binary)
+        .then(() => { claudeAttempt.nextAt = 0; })
+        // Only a reply that was spent and published nothing buys the wait: a command that spent nothing can succeed on
+        // the next poll, as soon as whatever stopped it is gone.
+        .catch(error => { if (error?.spent !== false) claudeAttempt.nextAt = Date.now() + QUIET_AFTER_NOTHING_MS; })
+        .finally(() => { claudeAttempt.taking = null; });
+    }
     return { id: 'anthropic', name: 'Anthropic · Claude', limits };
   });
   if (eligible.has('opencode-go')) jobs.push(async () => {
@@ -319,7 +393,8 @@ export function limitRefresh(show, go, sources) {
     // they all go. The explicit refresh and the provider list restart a refresh without that: a
     // manual refresh whose read then fails must not empty the sidebar, and a reordered list answers
     // for the same accounts. Only a provider that left the list loses its own reading, below.
-    const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true];
+    const identity = [local, { ...location }, options.goLimits !== false, codex, binary, options.shareLimits === true,
+      claudeEnabled(options), options.binary];
     const inputs = [identity, revision, [...ids]];
     if (isDeepStrictEqual(previous, inputs)) return;
     const invalidated = !isDeepStrictEqual(previous?.[0], identity);

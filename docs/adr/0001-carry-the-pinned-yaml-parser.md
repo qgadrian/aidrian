@@ -8,8 +8,6 @@ The first decision record in this repository. A rule every change keeps belongs 
 - Date: 2026-12-28
 - Deciders: Adrian, on `architect`'s ruling for slice S1 of the `#1322` split
 - Status: Accepted
-- Shipped on `#1322`. S1 (`#1344`) carried the same decision and grew past the split; its substance was carried onto
-  `#1322` and that pull request closed, so one branch holds the parser, its controls and this record.
 
 ## Context
 
@@ -46,11 +44,8 @@ of edge cases of one scanner is exactly the condition that rule names.
 
 The plugin **carries** the `yaml` package at `plugins/aidrian/lib/vendor/yaml/`, byte for byte, and reads a
 definition's frontmatter with it. `lib/yaml.mjs` is the only module that names that path; it reaches the copy through
-one `createRequire` and re-exports the surfaces this plugin reads with — `LineCounter`, `isMap` and `isScalar` — wraps
-`parseDocument` so that no read of a definition can be made with the parser's own debug switches left on or its
-warnings printing, and exports `sameKey`, the parser's own doubled-key comparator, for a reader that wants that
-judgement by name rather than by inheriting a default. Nothing is re-exported that no reader here calls: a surface of a
-carried package that this repository exposes is a surface a review has to cover.
+one `createRequire` and re-exports `LineCounter`, `isAlias`, `isMap`, `isScalar`, `isSeq` and `visit`, and wraps
+`parseDocument` so that no read of a definition can be made with the parser's own debug switches left on.
 
 - **The pin is `package.json`'s `devDependencies.yaml`.** The same pin serves the repository's own tooling, which
   imports `yaml` from `node_modules`, so the carried copy and the checkout's tooling agree by construction rather than
@@ -61,18 +56,14 @@ carried package that this repository exposes is a surface a review has to cover.
   same check CI runs.
 - **The copy is never hand-edited.** A diff inside `lib/vendor/` in a pull request that does not also raise the pin is
   a defect, not a change.
-- **The subset is the compiled CommonJS tree**, `dist/**/*.js`, plus the package's `LICENSE`; not the CLI
-  (`bin.mjs`, `dist/cli.mjs`), not the 78 `.d.ts` declarations, not the `browser/` ESM build, not `dist/test-events.js`,
-  the package's own test harness, which nothing in the carried tree requires, and not the package's own `package.json`,
-  whose presence would change how Node resolves the module type of the tree. 74 files, 8,103 lines. The subset is
-  stated twice, in `scripts/vendor-yaml.mjs` and in `test/vendored-yaml.test.mjs`, each from its own reading, so
-  changing it is a decision made in two places rather than an edit made in one.
+- **The subset is the whole compiled CommonJS tree**, `dist/**/*.js`, plus the package's `LICENSE`; not the CLI
+  (`bin.mjs`, `dist/cli.mjs`), not the 78 `.d.ts` declarations, not the `browser/` ESM build, and not the package's own
+  `package.json`, whose presence would change how Node resolves the module type of the tree. 75 files, 8,224 lines.
 - **`lib/vendor/` is not a guarded path.** The bytes are held by an exact machine check, which is a stronger control
   than a review gate; `GUARDED_PATHS` holds the files whose content no machine can check, such as the text that
-  instructs a session. The modules that read through the parser — `yaml.mjs`, `definition-fields.mjs` and
-  `agent-registration.mjs`, with `frontmatter.mjs` framing the block they read and importing no parser at all, since
-  `lib/hosts/` loads it and may import nothing but Node's built-ins — are unguarded too, so guarding the copy alone
-  would protect the least load-bearing file of the chain.
+  instructs a session. The modules that read through the parser — `definition-fields.mjs`, `frontmatter.mjs`,
+  `agent-registration.mjs` — are unguarded too, so guarding the copy alone would protect the least load-bearing file of
+  the chain.
 - **The copy is committed.** `.gitignore`'s `dist/` line matches this tree at any depth, so a negation keeps it in the
   commit; without it the plugin every host clones carries no parser at all, and a hook that reads a frontmatter fails.
   A test asks git, not the filesystem, whether the index holds **exactly** the package's own file set, each as a regular
@@ -83,7 +74,7 @@ permissively licensed with no dependencies of its own, and that a byte check hol
 
 ## The controls on the copy
 
-The branch carries the copy, the script, the `.gitignore` negation and the `NOTICE` attribution.
+The branch that carries the parser holds the copy, the script, the `.gitignore` negation and the `NOTICE` attribution.
 Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, and each has a case of its own:
 
 1. `node scripts/vendor-yaml.mjs --check` runs from `check:static`, which CI's `Static checks (Node N)` job runs, **and**
@@ -96,13 +87,10 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
 4. `--check` **reports** a pin the installed package does not match, and a missing package, rather than raising a stack
    trace, per the working agreement's rule that a reader that cannot read says which read failed.
 5. Every carried path is in git's index, compared path for path against the package's own file set rather than counted,
-   and each is held to being a **regular file**, the tree's own root and every directory above it included: both
-   readers of the copy follow a symbolic link, so a carried file linked to the installed package matches the pin byte
-   for byte while the repository carries none of those bytes, and a *root*, or any parent of it, linked to another
-   checkout's matching copy was read straight through by both until each walked the whole path with `lstat`. Measured:
-   with `plugins/aidrian/lib/vendor` a link, `statSync` reports a directory, `readdirSync` lists through it, and
-   `rmSync` with `recursive` deletes the tree it points at and leaves the link — so the **write** refuses the link too,
-   and the report names replacing it rather than naming the re-vendor that would perform that deletion.
+   and each is held to being a **regular file**, the tree's own root included: both readers of the copy follow a
+   symbolic link, so a carried file linked to the installed package matches the pin byte for byte while the repository
+   carries none of those bytes, and a *root* linked to another checkout's matching copy was read straight through by
+   both until each asked `lstat` there as well as at the children.
 6. Nothing the parser may print about what it was handed is left on. `LOG_TOKENS` and `LOG_STREAM`, its own debug
    switches, print every lexical token and the whole token tree to **stdout**, both treating `0` as on, since
    `process.env` holds strings; a warning it raises goes to **stderr** through `process.emitWarning` carrying the
@@ -122,7 +110,7 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
 - **Evidence in the pull request body.** The `yaml` changelog entry for every version between the old pin and the new,
   why the raise was needed, and `node scripts/vendor-yaml.mjs --check` exiting 0.
 - **How a reviewer confirms the copy's provenance.** Reading the vendored diff cannot establish provenance: a diff of
-  8,103 lines read by hand shows what the bytes are, never that they are the published release's. What establishes it
+  8,224 lines read by hand shows what the bytes are, never that they are the published release's. What establishes it
   is the pin in `package.json`, `YAML_VERSION` in `lib/yaml.mjs`, and a green `check:static`, reproducible with
   `npm ci && node scripts/vendor-yaml.mjs && git diff --exit-code`, which leaves no change when the committed copy is
   the pinned package.
@@ -157,15 +145,14 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
 
 ## Consequences
 
-- 8,103 lines of third-party code enter the repository. The byte comparison establishes **exactly one** thing about
+- 8,224 lines of third-party code enter the repository. The byte comparison establishes **exactly one** thing about
   them: that these bytes are the published release's, which it establishes exactly. It is not a substitute for reading
   them, it does not make content unreviewable or provenance the thing reviewed **instead of** content, and it narrows
   no part of a review — not the vendored source, not how the copy behaves when this repository runs it, and not how the
   modules that read through it treat what it returns. A green check and a real defect are compatible, and both of this
-  carry's review rounds found one in a copy whose every byte matched the pin, and both were reproduced here before
-  they were fixed: the whole of an `opencode.json` on a command's stdout under an inherited debug switch — measured, an
-  MCP server's token among it, with the JSON report no longer parsing — and a definition's own decoded key on stderr
-  out of a conversion that raised nothing. What the check does rule out is an *edited* copy, which is why
+  pull request's second review round found one in a copy whose every byte matched the pin: the whole of an
+  `opencode.json` on a command's stdout under an inherited debug switch (R2-7), and a definition's own decoded key on
+  stderr out of a conversion that raised nothing (R2-8). What the check does rule out is an *edited* copy, which is why
   the copy may not be edited — see *How a reviewer confirms the copy's provenance* above for what a reviewer looks at.
 - `lib/vendor/` depends on `plugins/aidrian/package.json` declaring no `"type"`, which is what makes `.js` there
   CommonJS. Adding `"type": "module"` to that manifest breaks every carried file with
@@ -200,9 +187,8 @@ Each control below is in `test/vendored-yaml.test.mjs` unless named otherwise, a
   registered. The parser resolves those nine to a boolean or to null, so the same bytes are now refused, and a sync
   after the upgrade **retires the role an earlier sync generated from them**, with no edit by anyone. An operator whose
   source carries such a root key quotes it — `"true": note` — and the role registers again;
-  `aidrian agents sync --opencode --check` names such a retirement, writes nothing and exits 1, so it is the run to
-  make before the first sync after upgrading. `5: note`, `1.5`, `~`, `.inf` and `0x1f` are **not** in that set:
+  `aidrian agents sync --opencode --check` names such a retirement, writes nothing and exits 1, so it is the run to make
+  before the first sync after upgrading. `5: note`, `1.5`, `~`, `.inf` and `0x1f` are **not** in that set:
   the earlier reader refused those too, so for them this is export divergence alone and no role was ever generated.
-  Measured end to end over one source carrying `true: note`, by running the two readers in turn against the same
-  checkout: the reader on `origin/main` wrote `.opencode/agents/local-reviewer.md`, this branch's removed it naming
-  `this reader could not establish its source`, and the quoted key registered it again.
+  Measured by running both readers over each spelling, this branch's and the merge base's
+  (`plugins/aidrian/lib/frontmatter.mjs` at 43e37f69c).

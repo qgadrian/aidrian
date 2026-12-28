@@ -13,13 +13,13 @@ import { createRequire } from 'node:module';
 
 const vendored = createRequire(import.meta.url)('./vendor/yaml/dist/index.js');
 
-export const { LineCounter, isMap, isScalar } = vendored;
+export const { LineCounter, isAlias, isMap, isScalar, isSeq, visit } = vendored;
 
 // **The parser's own debug switches, held off while it runs.** `LOG_TOKENS` makes it `console.log` every lexical token
 // of the source and `LOG_STREAM` makes the composer `console.dir` the whole token tree (vendor/yaml/dist/parse/parser.js
-// and dist/compose/composer.js), both straight to **stdout** and neither through this project's own escaping. What they
-// are handed here is a project agent's frontmatter, or a project's whole root `opencode.json` with an MCP server's
-// environment in it, so either switch puts that text into whatever captured the command's output, and into the stdout a
+// and dist/compose/composer.js), both straight to **stdout** and neither through this project's own escaping. What it
+// is handed is a project agent's frontmatter, so either switch puts the text of a definition -- an ignored key's value
+// among it, which nothing else here ever prints -- into whatever captured the command's output, and into the stdout a
 // caller is parsing as this command's machine-readable answer.
 //
 // Neither switch is anything a session sets on purpose: both are inherited, from an exported shell variable or from a
@@ -42,27 +42,31 @@ export function withoutParserLogging(read) {
   }
 }
 
-// **And the parser's own warning channel, held off for every read.** `logLevel` is `'warn'` by default
-// (dist/doc/Document.js), and a warning raised while a document is **converted** goes out through
-// `process.emitWarning`, which Node prints to stderr -- with the construct it warns about in the text. A key whose
-// resolved value is no string is stringified for a JS object key and the warning quotes the **decoded** key
-// (dist/nodes/addPairToJSMap.js), so a definition's own bytes reach stderr out of a read this reader then refuses by
-// its own mapping policy, having raised nothing itself. `logLevel` is therefore set here, where the environment
-// switches are held: the two are one boundary -- what the parser may print about what it was handed -- and a caller
-// that remembered one would have had to remember the other. It is `'error'`, the level the checkout exporter already
-// read at, and a caller may still pass its own.
+// **And the parser's own warning channel, held off for every read.** `logLevel` is `'warn'` by default, and a warning
+// the parser raises is written with `process.emitWarning`, which Node prints to **stderr** -- with the construct it
+// warns about in the text. Converting a document is one of the places that happens: a key whose resolved value is no
+// string, such as a scalar tagged `!!binary` or `!!timestamp`, is stringified for a JS object key and the warning
+// quotes the **decoded** key, so a definition's own bytes reach stderr out of a read that returned success and raised
+// nothing (dist/nodes/addPairToJSMap.js stringifyKey). `logLevel` is therefore set here, where the environment
+// switches are held, rather than at each call: the two are one boundary -- what the parser may print about what it was
+// handed -- and a caller that forgot one would have had to remember the other. It is `'error'`, the level the checkout
+// exporter already read at, and a caller may still pass its own.
 //
 // What a warning *means* is unaffected: `logLevel` governs printing alone. A document's warnings stay on
-// `document.warnings`, which is where this plugin's reader reads them from (lib/definition-fields.mjs), so a warned
-// value is refused exactly as before and only the printing stops.
+// `document.warnings`, which is where this plugin's own reader reads them from (lib/definition-fields.mjs soundness),
+// so a warned document is refused exactly as before and only the printing stops.
+//
+// Every read of a definition in this plugin goes through here, so none of them can print one.
 export const parseDocument = (source, options) => withoutParserLogging(() => vendored.parseDocument(source, { logLevel: 'error', ...options }));
 
-// **One key written twice, as the parser itself decides it.** This is the comparator the parser's `uniqueKeys` option
-// uses when it is left at its default (dist/compose/util-map-includes.js), and it is exported so that a reader which
-// wants that judgement asks for it by name instead of inheriting whatever the pinned package happens to default to.
-// The checkout exporter passes it (scripts/opencode-specialist-source.mjs), where a doubled key at any depth is a
-// refusal that retires the role an earlier sync generated, so which pair of keys is one key twice may not be left to a
-// default that a raised pin could change under it. A test holds this function against the parser's own answer.
+// **One key written twice, as one definition.** This is the comparator the parser's own `uniqueKeys` option uses when
+// it is left at its default (dist/compose/util-map-includes.js), and it is exported so that every reader of a
+// definition in this repository compares keys by it rather than by a second rule of its own: the plugin's reader
+// applies this repository's own words to a doubled key at every depth, and the checkout exporter leaves the judgement
+// to the parser, so the two agreed only for as long as nobody wrote a key the two rules compare differently. `Set`
+// membership was such a rule: it equates `NaN` with itself where `===` does not, so `{.nan: a, .nan: b}` was one key
+// twice to the plugin -- which retires the role an earlier sync generated -- and two keys to the parser the exporter
+// and every host load with. A test holds this function against the parser's own answer over a table (R2-9).
 export const sameKey = (a, b) => a === b || (vendored.isScalar(a) && vendored.isScalar(b) && a.value === b.value);
 
 // The version the copy is of. `scripts/vendor-yaml.mjs --check` holds the tree to the version package.json pins, and a

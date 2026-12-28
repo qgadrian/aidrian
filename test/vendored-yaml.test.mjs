@@ -68,11 +68,9 @@ const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relat
     }
   });
 
-// What the installed `yaml` package holds, by Node's own resolution: the compiled CommonJS read path and the licence,
-// less `dist/test-events.js`, which is `.js` and which nothing in the carried tree requires. This rule is written out
-// here rather than imported, which is the point of it: the script's own `wanted` could be edited to want nothing, and
-// this comparison would still fail. The two therefore have to be changed together, which is what makes a change to the
-// carried subset a decision rather than an edit.
+// What the installed `yaml` package holds, by Node's own resolution: the compiled CommonJS read path and the licence.
+// This rule is written out here rather than imported, which is the point of it: the script's own `wanted` could be
+// edited to want nothing, and this comparison would still fail.
 function packageFiles() {
   const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
   const from = path.dirname(manifest);
@@ -250,28 +248,20 @@ test('an inherited LOG_TOKENS or LOG_STREAM, including one set to 0, puts no def
 // the parser raises goes out through `process.emitWarning`, and the construct it warns about is in the text: a key
 // whose resolved value is no string -- a scalar tagged `!!binary`, a timestamp -- is stringified for a JS object key
 // and the warning quotes the **decoded** key. That happens while a document is *converted*, not while it is parsed, so
-// it needs neither debug switch and no parse error in the document: the parser raised nothing of its own, and a
+// it needs neither debug switch and no fault in the document: the reader returned success, raised nothing, and a
 // definition's own bytes were on stderr. `lib/yaml.mjs` holds `logLevel` at `'error'` for every read, which is the
 // level the checkout exporter already read at.
 //
-// The key sits under **`tools`**, a key the mapping reads, because that is the only way this reader converts a value
-// at all: it resolves a needed key's value and records an ignored key by name alone, so a collection key under
-// `notes:` never reaches `toJS` here and a row written that way would pass by converting nothing. What the guarded
-// read then returns is this reader's own mapping refusal, which is the point: it refuses the value **after** the
-// conversion that would have printed, so holding `logLevel` is the only thing standing between a definition's decoded
-// bytes and stderr.
-//
 // Read in a child process, and both halves in the **same** one: `process.emitWarning` reaches stderr through Node's
 // own warning handler, on a later tick and never through a call this process can wrap, so only a real process shows
-// what it wrote. The control is the unguarded copy converting the same shape under its own default `logLevel`,
-// carrying its own marker, so a run that captured nothing fails on the control's marker before it can pass on the
-// guard's.
+// what it wrote. The control is the unguarded copy reading the same shape under its own default `logLevel`, carrying
+// its own marker, so a run that captured nothing fails on the control's marker before it can pass on the guard's.
 test('converting a definition writes none of it to stderr, where the parser`s own warning would carry a decoded key', () => {
   const keyOf = (marker) => Buffer.from(marker).toString('base64');
   const source = `
     import { definitionFields } from ${JSON.stringify(new URL('../plugins/aidrian/lib/definition-fields.mjs', import.meta.url).href)};
     import { createRequire } from 'node:module';
-    const block = (marker) => \`name: local-reviewer\\ndescription: Reviews.\\ntools:\\n  ? !!binary \${marker}\\n  : x\\n\`;
+    const block = (marker) => \`name: local-reviewer\\ndescription: Reviews.\\ntools: [Read]\\nnotes:\\n  !!binary \${marker}: x\\n\`;
     const raw = createRequire(${JSON.stringify(path.join(VENDOR_PATH, 'dist', 'index.js'))})('./index.js');
     raw.parseDocument(block(${JSON.stringify(keyOf('CONTROL-KEY'))})).toJS();
     const read = definitionFields(\`---\\n\${block(${JSON.stringify(keyOf('GUARDED-KEY'))})}---\\n\\nBody.\\n\`, { needed: ['name', 'tools'] });
@@ -281,24 +271,12 @@ test('converting a definition writes none of it to stderr, where the parser`s ow
   // process-proof: a warning reaches stderr through Node's own handler on a later tick, so only a real process shows whether the decoded key was written.
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
-  assert.deepEqual(JSON.parse(run.stdout),
-    { problem: '`tools` (line 5): a needed key cannot carry a nested map; it takes a scalar or a list of scalars', ignored: ['description'] },
-    'the guarded read must have converted the value and then refused it by this reader`s own policy, or this holds nothing about what the conversion printed');
+  assert.deepEqual(JSON.parse(run.stdout), { problem: null, ignored: ['description', 'notes'] },
+    'the guarded read must have returned success, or this holds nothing about a read that raised no fault');
   assert.match(run.stderr, /Keys with collection values will be stringified[^\n]*CONTROL-KEY/u,
     'the unguarded copy wrote no decoded key to stderr, so this test captures nothing and proves nothing');
   assert.doesNotMatch(run.stderr, /GUARDED-KEY/u, 'the guarded read wrote a definition`s own decoded key to stderr');
 });
-
-// The `node_modules` the installed `yaml` actually lives in, found by **Node's own resolution** and not assumed to be
-// `ROOT/node_modules`: a task worktree of this repository has none of its own and resolves the package by walking up
-// to the main checkout's, so a fixture linking `ROOT/node_modules` links a path that is not there, the script reports
-// `the yaml package is not installed`, and every row below fails on its own fixture rather than on what it tests.
-function installedModules() {
-  const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
-  const folder = path.dirname(path.dirname(manifest));
-  assert.equal(path.basename(folder), 'node_modules', `the installed yaml is not in a node_modules folder but in ${folder}`);
-  return folder;
-}
 
 // A repository root the script can run in: its own `package.json` pin, its own copy of the script, the real
 // `node_modules` so `yaml` resolves, and a copy of the carried tree for the fixture to spoil.
@@ -311,7 +289,7 @@ function fixtureRoot(t, pin = PINNED) {
   writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'fixture', devDependencies: { yaml: pin } }, null, 2)}\n`);
   mkdirSync(path.join(root, 'scripts'), { recursive: true });
   cpSync(SCRIPT, path.join(root, 'scripts/vendor-yaml.mjs'));
-  symlinkSync(installedModules(), path.join(root, 'node_modules'), 'dir');
+  symlinkSync(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'dir');
   const vendor = path.join(root, 'plugins/aidrian/lib/vendor/yaml');
   mkdirSync(path.dirname(vendor), { recursive: true });
   cpSync(VENDOR_PATH, vendor, { recursive: true });
@@ -374,7 +352,7 @@ test('--check refuses a carried tree that was edited, dropped from or added to',
 test('--check refuses a carried file that is a link to the installed package, however well its bytes match', (t) => {
   const { root, vendor } = fixtureRoot(t);
   const linked = path.join(vendor, 'dist/public-api.js');
-  const target = path.join(installedModules(), 'yaml/dist/public-api.js');
+  const target = path.join(ROOT, 'node_modules/yaml/dist/public-api.js');
   assert.ok(readFileSync(linked).equals(readFileSync(target)), 'the link must point at the very bytes the check compares');
   rmSync(linked);
   symlinkSync(target, linked, 'file');

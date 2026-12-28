@@ -1405,7 +1405,7 @@ function renamedPolicy(t) {
   config({ version: 1, pr: { requiredChecks: ['e2e'] } });
   mkdirSync(path.join(dir, 'bin'));
   // `pr view` answers the head read `aidrian pr checks` makes before the rows, `pr checks` the rows themselves.
-  const view = JSON.stringify({ number: 1, headRefOid: 'a'.repeat(40) });
+  const view = JSON.stringify({ number: 1, headRefOid: 'a'.repeat(40), isDraft: false });
   writeFileSync(path.join(dir, 'bin/gh'), `#!/bin/sh\ncase "$2" in\nview) echo '${view}' ;;\n*) echo '${JSON.stringify([{ name: 'e2e', state: 'SKIPPED' }])}' ;;\nesac\n`);
   chmodSync(path.join(dir, 'bin/gh'), 0o755);
   writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n.worktrees/\nbin/\n');

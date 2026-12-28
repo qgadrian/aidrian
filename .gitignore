@@ -3,7 +3,9 @@ node_modules/
 .scratch/
 dist/
 # The carried YAML parser is the package's own compiled tree, so it is committed: `dist/` above would otherwise drop
-# the files the plugin loads and ship a plugin that cannot read a frontmatter (scripts/vendor-yaml.mjs).
+# the files the plugin loads and ship a plugin that cannot read a frontmatter (scripts/vendor-yaml.mjs, docs/adr/0001).
+# This is not build output: no step of this repository produces it, and `node scripts/vendor-yaml.mjs --check` holds
+# every byte of it to the `yaml` version package.json pins.
 !plugins/aidrian/lib/vendor/yaml/dist/
 .claude/runs/
 .claude/session-artifacts/

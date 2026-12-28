@@ -24,7 +24,7 @@
       "tags": ["harness_engineering", "docs"]
     },
     "adr/0001-carry-the-pinned-yaml-parser.md": {
-      "summary": "Decision record: why lib/vendor/yaml carries the yaml package byte for byte, what the copy holds, the controls on it, and how the pin is raised and confirmed.",
+      "summary": "Decision record: why lib/vendor/yaml carries the yaml package byte for byte, what the copy holds, and how the pin is raised and confirmed.",
       "tags": []
     },
     "agent-sources.md": {

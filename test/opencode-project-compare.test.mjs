@@ -131,16 +131,15 @@ test('both commands reject unsafe YAML without echoing parser or conversion diag
   }
 });
 
-// **The whole of the project's root `opencode.json` goes through a parser, so an inherited debug switch puts that file
-// on this command's stdout.** `LOG_TOKENS` makes the parser `console.log` every lexical token of what it is handed and
-// `LOG_STREAM` makes the composer `console.dir` the token tree, both to stdout; neither is anything a session sets,
-// both are inherited from an exported shell variable or a parent process, and **both count `0` as on**, because
-// `process.env` holds strings and `'0'` is truthy. `logLevel: 'error'` holds the parser's *warnings* and says nothing
-// about either switch. What this parse is handed is not a definition but the config file whole -- an MCP server's
-// environment among it, which can hold a credential -- and the stdout it lands in is the JSON report a caller parses,
-// on a run that refuses the selected role as much as on one that passes it. Measured before the fix: with
-// `LOG_TOKENS=0`, a fixture's `sk-SECRET` MCP token was on this command's stdout and the report no longer parsed. The
-// guard the readers of a definition use is applied there too (lib/yaml.mjs withoutParserLogging).
+// **R2-7: the whole of the project's root `opencode.json` goes through a parser, so an inherited debug switch puts
+// that file on this command's stdout.** `LOG_TOKENS` makes the parser `console.log` every lexical token of what it is
+// handed and `LOG_STREAM` makes the composer `console.dir` the token tree, both to stdout; neither is anything a
+// session sets, both are inherited from an exported shell variable or a parent process, and **both count `0` as on**,
+// because `process.env` holds strings and `'0'` is truthy. `logLevel: 'error'` holds the parser's *warnings* and says
+// nothing about either switch. What this parse is handed is not a definition but the config file whole -- an MCP
+// server's environment among it, which can hold a credential -- and the stdout it would land in is the JSON report a
+// caller parses, on a run that refuses the selected role as much as on one that passes it. The guard the readers of a
+// definition use is applied there too (lib/yaml.mjs withoutParserLogging).
 //
 // The command's **own** stdout is read, from a real run with the switches in its environment, and the control below is
 // the same parse of the same text without the guard: a row that captured nothing fails on the control first.

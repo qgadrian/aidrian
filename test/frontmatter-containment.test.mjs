@@ -18,15 +18,41 @@
 // of the failure class five review rounds found, and it is why the refusal boundary below is measured separately --
 // and now asserted empty, which is the strongest form that measurement can take.
 //
-// Nothing here says the two accept the same documents, and they do not. The plugin accepts frontmatter this YAML
-// reader rejects, by design: a source lives in `.claude/agents`, every folder a host loads a role from is under
-// `.opencode/` (DISCOVERY_FOLDERS), and the definition the sync generates carries a JSON description, a literal
-// `mode: subagent`, a JSON permission table and the **names** of the keys the mapping dropped -- never the text of an
-// ignored value. So no value of a key the mapping does not read is ever parsed by anything but these two readers, and
-// holding the plugin to this one's acceptance bought nothing while refusing sources that work: a refused source
-// retires the definition an earlier sync generated from it, so each false refusal took a role a project had running.
-// Three rounds of review found such refusals -- `model: sonnet # fallback: haiku` among them -- before the acceptance
-// contract was dropped for this one.
+// **And, since R1-1, the two accept the same documents over this corpus and over the rows the last test names.** That
+// is the whole of the claim: the corpus is generated from construct tables crossed with each other, so it is a
+// measurement over a bounded set of documents and never a proof over the grammar, and every round of review has found
+// a shape the tables do not reach. R2-9 was one: the two readers compared a doubled key by two different rules, which
+// no row here spells -- `{.nan: a, .nan: b}` was one key twice to the plugin and two keys to the parser the exporter
+// loads with -- and the claim as it stood, that the two simply accept the same documents, read as having covered it.
+// A shape found that way belongs in the last test's named rows, where it is checked rather than claimed.
+//
+// **R3-13 is one such shape, and it is still open**, so no row here holds it and this header says so instead: a root
+// key YAML resolves to something other than text -- `5: note`, `true: note` -- is an ignored key named `5` or `true`
+// to the exporter, which stringifies it as every loader does, and a refusal at the plugin's read. For the nine
+// spellings of `true`, `false` and `null` that refusal is **new with this parser** -- the reader it replaces read them
+// as ordinary ignored keys -- so a sync retires the role an earlier one generated from the same bytes; for `5`, a
+// timestamp or `~` the earlier reader refused the source too, so nothing is retired and the divergence is the
+// exporter's alone. The tables below generate no such root key, so nothing measured here is wrong; what
+// would be wrong is reading "the two accept the same documents" off this file. Which of the two readings the mapping
+// should take is the mapping-policy question docs/adr/0001-carry-the-pinned-yaml-parser.md routes to the slice that
+// owns what the sync does with a read value, and a row asserting today's divergence would pin a defect rather than
+// hold a contract.
+//
+// The plugin used to accept frontmatter this YAML reader
+// rejects whenever the fault sat under a key the mapping does not read -- a dangling alias, a doubled key at depth, a
+// collection key -- on the argument that such a value reaches no host: the generated definition carries a JSON
+// description, a literal `mode: subagent`, a JSON permission table and the **names** of the keys the mapping dropped,
+// never the text of an ignored value. The argument was about the wrong thing. A fault anywhere in the document is a
+// fact about the *document*, and a document no loader resolves defines no role, so reading `tools` out of one and
+// writing it into a role's permissions grants what no loader granted -- fail-open, from a source the exporter and
+// every host refuse. Soundness is therefore asked of the whole document and mapping policy decides output alone
+// (lib/definition-fields.mjs), and the acceptance sets met: over this corpus neither reader accepts a document the
+// other refuses, in either direction, which the last test below holds.
+//
+// What that cost is nothing, and the proof is the other direction's own number: the refusal boundary below still
+// reads zero. Three rounds of review once found false refusals here -- `model: sonnet # fallback: haiku` among them --
+// and each took a role a project had running, since a refused source retires the definition an earlier sync generated
+// from it. None of them comes back: they were a hand-rolled scanner mis-framing values, and the parser frames them.
 //
 // What is left is the risk that matters: that `tools`, `skills`, `description`, `name`, `disallowedTools` or
 // `permissionMode` means one thing to the sync and another to the exporter, which is how a block list whose second item
@@ -232,32 +258,80 @@ test('the refusal boundary is measured: what a real loader reads and this reader
 // are gone, and what replaced them is the boundary measurement above reading zero, which is the same fact stated as a
 // number: of 3,803 documents a real loader reads, this reader now refuses none.
 //
-// The direction the contract deliberately leaves open, held so that it is a fact of this suite rather than a claim in
-// a comment: the plugin reads sources this YAML reader refuses. What it reads them in spite of is now exactly one
-// thing -- the values of keys the mapping does not read, which it never resolves -- where it used to be that and
-// every shape a scanner mis-framed.
-test('the plugin reads documents the exporter`s YAML reader refuses, and they differ only in ignored values', () => {
+// **This test used to hold the opposite of what it holds now, and that is R1-1's fix.** It asserted that more than
+// twenty documents are read here and refused there, and its last row asserted by name that a dangling alias under an
+// ignored key is one of them. A fixture that asserts a discrepancy makes the discrepancy a contract: with that row
+// green, `name`, `description`, `tools: [Read]` and `notes: *absent` produced an OpenCode `read: ask` rule out of a
+// document the exporter -- and the host's own loader -- refuses, which is a permission granted from a source nothing
+// loads. The two sets are equal now, in both directions, **over this corpus and over the rows this test names** --
+// which is what is asserted, and all that is: a set these two enumerate, never the grammar. A shape in neither is
+// unmeasured until a row for it is here, which is how R2-9's doubled `.nan` key went unseen.
+test('neither reader accepts a document the other refuses', () => {
   const onlyHere = [];
+  const onlyThere = [];
+  let both = 0;
   for (const [block, shown] of corpus()) {
-    if (builtInReads(block) !== null && yamlReads(block) === null) onlyHere.push(shown);
+    const here = builtInReads(block) !== null;
+    const there = yamlReads(block) !== null;
+    if (here && there) both += 1;
+    else if (here) onlyHere.push(shown);
+    else if (there) onlyThere.push(shown);
   }
-  assert.ok(onlyHere.length > 20, `only ${onlyHere.length} documents were read here and refused there`);
-  // Any line of the document, not only its first: a mapped key further down is the same drift.
-  const mapped = onlyHere.filter((shown) => shown.split('\n').some((line) => MAPPED_KEYS.some((key) => line.trimStart().startsWith(`${key}:`))));
-  assert.deepEqual(mapped, [], 'a key the mapping reads is accepted here and refused there: that is the drift this suite holds');
+  assert.ok(both > 500, `only ${both} documents were accepted by both readers, so the sets went uncompared`);
+  assert.deepEqual(onlyHere.slice(0, 20), [], `${onlyHere.length} documents are read here and refused there, which grants a role out of a source no loader reads`);
+  assert.deepEqual(onlyThere.slice(0, 20), [], `${onlyThere.length} documents are read there and refused here, which retires an installed role`);
 
-  // **The corpus builds no tags and no dangling aliases, so the one shape that produced this drift is put here by
-  // name.** A tag the parser cannot resolve makes it warn and fall back to a plainer value: on an ignored key that is
-  // the accepted difference above, and on a mapped key it was a grant this command wrote out of a document the
-  // exporter refuses -- `tools: !typo [Read]` became an OpenCode `read` rule. Both readers must refuse it on a mapped
-  // key, and only the exporter on an ignored one.
-  for (const key of MAPPED_KEYS) {
+  // **The corpus builds no unresolved tags, so the shapes that produced this drift are put here by name**, each under
+  // the key the mapping reads and each under one it ignores. A tag the parser cannot resolve makes it warn and fall
+  // back to a plainer value, and an alias to an anchor that is not there resolves to nothing at all; either one on a
+  // mapped key was a grant this command wrote out of a document the exporter refuses -- `tools: !typo [Read]` became
+  // an OpenCode `read` rule -- and either one under an ignored key left that grant standing just the same.
+  //
+  // **Each row carries the key under test once.** Prepending `name:` and `description:` unconditionally made the
+  // `name` and `description` rows documents with that key twice, which both readers refuse as a doubled key, so those
+  // two rows asserted a duplicate-key refusal and said nothing whatever about a warning: a regression in the warning
+  // rule passed them. The head is built the way `one()` builds it, from the keys the row does not define itself.
+  for (const key of [...MAPPED_KEYS, 'notes']) {
     for (const value of ['!typo [Read]', '*nowhere']) {
-      const block = `name: local-reviewer\ndescription: Reviews.\n${key}: ${value}\n`;
+      const block = `${rowFor(key, value)}\n`;
       assert.ok(builtInReads(block) === null, `${key}: ${value} is read here and refused there`);
       assert.ok(yamlReads(block) === null, `${key}: ${value} is read there, so this row no longer measures the drift`);
+      // And the refusal is the one this row is about, never a doubled key standing in for it.
+      assert.doesNotMatch(builtInRefusal(block) ?? '', /appears twice/u, `${key}: ${value} is refused as a doubled key, so this row proves nothing about a warning`);
     }
   }
-  const ignoredTag = 'name: local-reviewer\ndescription: Reviews.\nnotes: !typo [Read]\n';
-  assert.ok(builtInReads(ignoredTag) !== null && yamlReads(ignoredTag) === null, 'the accepted difference is an ignored value alone');
+  // A key doubled **below the root mapping**, which the parser's own `uniqueKeys` option was switched off for and
+  // which no loop over the root's pairs can see, and a key that is a collection: both refuse the source on both sides.
+  for (const [what, block] of [
+    ['a doubled key at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  a: 1\n  a: 2\n'],
+    ['a collection key at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  ? [a, b]\n  : c\n'],
+  ]) {
+    assert.equal(builtInReads(block), null, `${what} is read here and refused there`);
+    assert.equal(yamlReads(block), null, `${what} is read there, so this row no longer measures the drift`);
+  }
+
+  // **R2-9: a key the parser does not equate with itself, which both readers therefore read** -- the direction that
+  // costs a role. `Set` membership equates `NaN` with itself and the parser's own comparator uses `===`, so these two
+  // documents were refused here, which retires the definition an earlier sync generated, and read there and by every
+  // host's loader. `.inf` is the pair of it: the parser does equate that one, so both readers refuse it, and a
+  // comparator that equated nothing at all would fail on that row rather than pass on the two above it.
+  for (const [what, block, accepted] of [
+    ['a key doubled as NaN at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  .nan: a\n  .nan: b\n', true],
+    ['NaN as a key and as a value', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes: {.nan: .nan, .nan: b}\n', true],
+    ['a key doubled as Infinity at depth', 'name: local-reviewer\ndescription: Reviews.\ntools: [Read]\nnotes:\n  .inf: a\n  .inf: b\n', false],
+  ]) {
+    assert.equal(builtInReads(block) !== null, accepted, `${what}: this reader disagrees with the parser's own comparator`);
+    assert.equal(yamlReads(block) !== null, accepted, `${what}: the exporter disagrees with this reader`);
+    if (accepted) assert.deepEqual(builtInReads(block), yamlReads(block), `${what}: the two map it differently`);
+  }
 });
+
+// One row of the test above: the key under test, with the other keys every definition carries put above it, and never
+// the key the row defines itself.
+function rowFor(key, value) {
+  const head = [
+    ...(key === 'name' ? [] : ['name: local-reviewer']),
+    ...(key === 'description' ? [] : ['description: Reviews.']),
+  ];
+  return [...head, `${key}: ${value}`].join('\n');
+}

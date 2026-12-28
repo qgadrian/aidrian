@@ -1672,6 +1672,7 @@ test('OpenCode reserves human answers and outside posts for an independent shell
 test('status and items say where a Human decision can be recorded from, and the refusal names what is missing', t => {
   // The skill documented a verified-question path the CLI refuses on this host, and the blanket refusal named nothing a
   // session could act on, so one session asked the same question four times. `human_answer` is that fact, read up front.
+  // process-proof: the refusal must name the command the Human runs from this checkout, and leave its record on disk unchanged.
   const r = repo(t);
   const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel', kind: 'choice' }]);
   assert.equal(run(t, r, ['record', '7', '--items', items], {}, { env: {} }).code, 0);

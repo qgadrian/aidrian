@@ -682,16 +682,18 @@ test('an installed definition`s grants are read back from its frontmatter, never
 // written by the other.
 //
 // What this table holds. Two rules, and neither is "the same message":
-//   - where both readers accept a definition, the permissions and the warnings are equal;
-//   - **neither accepts a document the other refuses, in either direction.** Both read with the same carried parser
-//     and both judge a document sound by the same four faults, asked of the whole document and never of one key
-//     (definition-fields.mjs `soundness`), so the escape this table used to carry for the one direction that was
-//     allowed -- the plugin accepting what the exporter's reader rejects, in the value of a key the mapping does not
-//     read -- no longer has a case to cover. The four rows that used it are refused by both now, and are classed here
-//     as refused.
+//   - where a row is accepted, **both** readers accept it and the permissions and the warnings are equal;
+//   - where a row is refused, **the plugin's reader refuses it**. That is this table's half of the agreement and all
+//     of it: the other direction -- that the exporter refuses nothing the plugin reads -- is held by the containment
+//     corpus, whose own case is named for it (test/frontmatter-containment.test.mjs, `neither reader accepts a
+//     document the other refuses`), and by no assertion here. The escape this table used to carry, for the one
+//     direction that was allowed, no
+//     longer has a case to cover: both readers judge a document sound by the same four faults, asked of the whole
+//     document and never of one key (definition-fields.mjs `soundness`), so the four rows that used it are refused by
+//     both and are classed here as refused.
 // A newly accepted form belongs in this table. That is this table's convention and no gate: which inputs the readers
 // accept is a grammar, not a set a test can enumerate, so nothing here fails merely because a row is missing. What
-// does fail is the rule above, on every row that is here.
+// does fail is the rules above, on every row that is here.
 const FIXTURES = [
   { title: 'tools as one comma-separated string, with ignored keys and skills', accepted: true, lines: [
     'tools: Read, Grep, Glob, ToolSearch, mcp__supabase__execute_sql', 'model: sonnet',
@@ -816,8 +818,8 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
     const exported = exportedVerdict(project, id);
     const built = builtInVerdict(id, text);
     if (!fixture.accepted) {
-      // What the exporter makes of it is no longer part of the contract: it resolves an anchor in a needed key's value
-      // that this reader refuses to guess at, and the mapping is what the two have to agree on.
+      // The plugin's half alone, as the header says: what the exporter makes of a refused row is not asserted here,
+      // because the direction it would hold is the corpus's to measure and not this table's.
       assert.ok(built.problem, `${fixture.title}: the built-in reader accepted a form the table refuses`);
       continue;
     }
@@ -827,14 +829,16 @@ test('the YAML exporter and the built-in reader map every fixture they both acce
     assert.deepEqual(built.warnings, exported.warnings, fixture.title);
     accepted += 1;
   }
-  // Floors against degeneracy, not measures of coverage: the first catches a table that stopped holding forms both
-  // readers accept, the second one that stopped holding the forms only the plugin reads.
+  // A floor against degeneracy, not a measure of coverage: it catches a table that stopped holding forms both readers
+  // accept, which is the half of the agreement this file asserts on both sides.
   assert.ok(accepted >= 6, 'the table holds forms both readers accept');
   // **The second floor is gone, and its going is the point.** It counted the forms only the plugin read -- an ignored
   // key's value it never resolved -- and that bucket emptied when soundness was asked of the whole document: a tag it
   // would apply, an alias it would follow and a flow key it would compare are faults wherever they sit, so the four
-  // rows that used to fill the bucket are refused by both readers and are classed as refused above. The two readers
-  // agree completely now, and a row that reopened the gap would fail the refused branch rather than be counted here.
+  // rows that used to fill the bucket are refused by both readers and are classed as refused above. A row that
+  // reopened the gap fails here rather than being counted: classed refused, it fails the plugin's own assertion, and
+  // classed accepted, it fails the exporter's. That the bucket is empty over a whole grammar is the corpus's measure
+  // and not this table's.
 
   // Which MCP servers the project declares is read by both readers from the project's own OpenCode config, so the one
   // verdict covers the warning too: with the server declared neither warns, and with it gone both do.

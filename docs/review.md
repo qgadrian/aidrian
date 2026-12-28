@@ -89,9 +89,11 @@ diff. `depth: "split"` cuts the change into slices that run in parallel, then on
   splits after its second failure. A one-file slice or the cross pass that keeps failing is `stuck` on its third attempt,
   and so is a plan command's own slice pass, which is never cut: its failure reason never says it runs as two halves.
   A review with a slice or the cross pass missing is never `received`.
-- **Steps**: at most `review.split.parallel` (4) slices run per step, so a step fits one shell call; `running` asks
-  for the next. After a fix, only the slices the fix touches run again, and the cross pass.
-- The `self` engine splits into one agent dispatch per slice. The review bot cannot split.
+- **Steps**: at most `review.split.parallel` (4) of this machine's own reviewer passes run per step, so a step fits
+  one shell call; `running` asks for the next. After a fix, only the slices the fix touches run again, and the cross pass.
+- The `self` engine splits into one agent dispatch per slice, and returns every pending slice at once: `parallel`
+  bounds the passes the step runs itself, so it bounds no agent dispatch, and the step ends where the session's
+  dispatch begins. The review bot cannot split.
 
 Turn it on with a rule, such as `{ "when": { "lines": { "over": 1500 } }, "depth": "split" }`. Before making it a
 default above a threshold, measure it on your own history:

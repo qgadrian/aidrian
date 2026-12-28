@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -313,6 +313,39 @@ test('the self engine splits too: one agent dispatch per slice, then the cross p
   const first = await r.step(async () => ({}));
   assert.equal(first.status, 'dispatch');
   assert.deepEqual(first.dispatch.map((each) => [each.agent, each.role]), [['code-reviewer', 'slice'], ['code-reviewer', 'slice'], ['code-reviewer', 'slice'], ['code-reviewer', 'slice']]);
+});
+
+test('review.split.parallel bounds the local reviewer passes of a step, and no agent dispatch of the self engine', async (t) => {
+  // The cap is on what this step runs itself: each local reviewer runs up to its own time limit, and the step must end
+  // inside one shell call, so at 1 the step runs one slice and `running` asks for the rest.
+  // process-proof: the step runs an exec reviewer only from a checkout at the head with a clean tree, so only a real commit shows the cap holding a slice back.
+  const local = repo(t, { split: { sliceLines: 100, parallel: 1, maxSlices: 8 } });
+  const ran = [];
+  const first = await local.step(async (_reviewer, input) => (ran.push(input.files?.[0] ?? input.role), answered));
+  assert.deepEqual([first.status, first.done, first.total], ['running', 1, 5]);
+  assert.deepEqual(ran, ['src/a/x.js'], 'the one the cap allows, and no more');
+
+  // The self engine runs no reviewer in the step: it returns every pending agent pass for the session to dispatch and
+  // ends there, so the same cap of 1 holds back none of them.
+  // process-proof: a second repository, since the first already holds exec results for these slices; its diff of four folders is what makes the step return four dispatches.
+  const agents = repo(t, { split: { sliceLines: 100, parallel: 1, maxSlices: 8 } });
+  agents.write('.aidrian.local.json', JSON.stringify({ review: { engine: 'self' } }));
+  const dispatched = await agents.step(async () => ({}));
+  assert.equal(dispatched.status, 'dispatch');
+  assert.deepEqual(dispatched.dispatch.map((each) => [each.agent, each.role]),
+    [['code-reviewer', 'slice'], ['code-reviewer', 'slice'], ['code-reviewer', 'slice'], ['code-reviewer', 'slice']],
+    'every slice of the step, not `parallel` of them');
+});
+
+// The claim the test above holds the code to, as the doc states it: a reader of either cannot restate the cap as a
+// bound on slices, which it is not on the `self` engine.
+test('docs/review.md says what review.split.parallel bounds: this machine`s reviewer passes, and no agent dispatch', () => {
+  const review = readFileSync(path.join(path.resolve(import.meta.dirname, '..'), 'docs/review.md'), 'utf8').replace(/\s+/gu, ' ');
+  for (const claim of [
+    "at most `review.split.parallel` (4) of this machine's own reviewer passes run per step",
+    '`parallel` bounds the passes the step runs itself, so it bounds no agent dispatch',
+  ]) assert.ok(review.includes(claim), claim);
+  assert.ok(!review.includes('`review.split.parallel` (4) slices run per step'), 'never restated as a bound on slices');
 });
 
 test('bench: recall per source, and split passes when it finds as much as single less the tolerance', async () => {

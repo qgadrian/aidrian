@@ -837,12 +837,15 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
   assert.match(row, /fg=\{shade\(\)\}/u);
-  // The glyph and the title on one line, then the state word and the duration together on the next, in that order and
-  // side by side: the duration says how long this state has held, so a row that loses it, stacks it under the word, or
-  // puts the state above the title says something else. The memo is pinned too, so a duration that is always absent is
-  // a change to this case rather than a silent one. What this cannot read is the rendering, which this repository does
-  // not check live for any row.
+  // The row's own column, then the glyph and the title, then the state word and the duration together in a wrapping row.
+  // Pinned as one shape, so each way the lines could come apart is a change to this case: the duration dropped, stacked
+  // under the word, or always absent; the state moved above the title; and the two lines nested side by side, which the
+  // column anchor refuses, since a row box there would sit where the title's own text must be. What this cannot read is
+  // the rendering, which this repository checks live for no row.
+  assert.match(row, /fg=\{shade\(\)\}/u);
+  assert.match(row, /feedback\[state\(\)\.tone\]\.base/u);
   assert.match(row, new RegExp([
+    '<box flexDirection="column">',
     '<text fg=\\{shade\\(\\)\\}>\\{`\\$\\{state\\(\\)\\.glyph\\} \\$\\{state\\(\\)\\.reason \\? `\\$\\{state\\(\\)\\.reason\\} · ` : ""\\}\\$\\{session\\(\\)\\?\\.title \\|\\| "Agent"\\}`\\}</text>',
     '<box flexDirection="row" flexWrap="wrap">',
     '<text fg=\\{shade\\(\\)\\}>\\{state\\(\\)\\.word\\}</text>',

@@ -1545,7 +1545,9 @@ snapshot and only when a row needs it, and no filesystem call is made on a row's
 in `errors` whenever the snapshot cannot read the session's links: with an id that fails `SESSION_ID`, with no session
 folder, as for a state folder inside a checkout, with a file the session folder's rules refuse, such as a named pipe
 or a symlink, and when the worktree list cannot be read. It is null with `errors` not naming it without `--session`,
-as `prs` is, when the session has no `links.jsonl`, and when none of its rows names a worktree git still lists. The
+as `prs` is, when the session has no `links.jsonl`, and when none of its rows names a worktree git still lists. A call
+whose output was piped or redirected elsewhere wrote no row at all, so a session that piped its `aidrian worktree new`
+shows no worktree here while git lists one, and only a new call records one. The
 snapshot reads no host variable, so a host that gives its shell calls no session id shows the same as a call without
 `--session`.
 

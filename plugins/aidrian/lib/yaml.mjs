@@ -29,17 +29,71 @@ export const { LineCounter, isAlias, isMap, isScalar, isSeq, visit } = vendored;
 // defence (docs/adr/0001-carry-the-pinned-yaml-parser.md) -- so the environment the parser runs in is controlled here
 // instead, which is also the only place the vendored path is named. An unset variable is left unset, and one that was
 // set is restored, so nothing downstream of a caller that does want it loses it.
+//
+// **The read it wraps has to be synchronous**, and one that is not is refused by name rather than run unguarded: see
+// `synchronous` below for why that is the limit and not a missing feature.
 const DEBUG_SWITCHES = ['LOG_TOKENS', 'LOG_STREAM'];
 
 export function withoutParserLogging(read) {
   const held = DEBUG_SWITCHES.filter((name) => name in process.env).map((name) => [name, process.env[name]]);
-  if (held.length === 0) return read();
+  if (held.length === 0) return synchronous(read());
   for (const [name] of held) delete process.env[name];
   try {
-    return read();
+    return synchronous(read());
   } finally {
     for (const [name, value] of held) process.env[name] = value;
   }
+}
+
+// **A read this cannot guard, refused by name.** The switches go back in a `finally` that runs when `read` *returns*,
+// so a `read` that returns a thenable has them back on while the parse they were held off for is still running: the
+// guard would report success and the parser would print the definition anyway -- the one thing it exists to stop.
+// Every read here is synchronous (`parseDocument` below, `lib/definition-fields.mjs`, and the checkout exporter's two
+// parses), so no caller is in that state and none is meant to be. An asynchronous one is refused in the way the rest
+// of this code refuses what it does not model, rather than being given support that would widen a boundary whose
+// point is to be narrow. The refusal does not wait for a switch to be set: one that did would let such a caller pass
+// on every machine where neither is and throw only on the one where one is, which is the shape of a latent hole and
+// not of a guard. A caller that really needs an asynchronous read holds the switches around the whole of it itself.
+//
+// **And the refusal is what the caller sees.** The one moment this fires is the moment someone wrote the asynchronous
+// read it exists to catch, which is exactly when they need the message that says what to do instead. A read like that
+// is often a rejected promise -- `async () => parse(...)` on a parse that throws -- and a rejection nobody handles
+// reaches Node's own handler, which ends the process with that rejection as an uncaught exception, on top of and after
+// this refusal. So a handler that ignores both answers is attached to the thenable before the throw: the read is
+// refused whatever it settles to, and none of the caller's own logic runs here, so there is nothing to ignore but the
+// one rejection of the one thenable being refused. `then` is taken from the result once and called **on the result**,
+// so a bare thenable is settled as well as a promise, and a `then` that throws when it is called is caught: neither
+// may become the error the caller sees in place of this one.
+//
+// **Two residuals, both of a hostile `then`, stated rather than gated.** A `then` **getter** that throws is left to its
+// own error, which is loud and names the read, rather than to this message: that read happens inside the guard's own
+// `try`, so every switch it held goes back before the error propagates, and gating it would have to either return a
+// result this could not inspect -- the silence the refusal exists to remove -- or claim in the message more than the
+// guard established. And a `then` that throws when it is *called* attaches nothing, so a result that is itself a
+// tracked rejected promise -- a `Promise` subclass whose `then` throws -- still ends the process with its own rejection
+// after the refusal, which is the masking the handler above exists to prevent; gating that would mean a second way of
+// attaching, such as `Promise.prototype.then` on a result whose own `then` threw. Neither shape is reachable from a
+// native promise or from an `async` function, whose `then` is `Promise.prototype.then` and cannot throw, and no value
+// any caller here returns is either. A small mechanism states its residual rather than gating every case
+// (docs/working-agreement.md).
+const ASYNCHRONOUS_READ = [
+  'withoutParserLogging cannot guard an asynchronous read: it restores LOG_TOKENS and LOG_STREAM when the read returns,',
+  'which for a thenable is before the parse has finished, so the parser would print what it was handed after all.',
+  'Pass a synchronous read, or hold the switches around the whole asynchronous read in the caller.',
+].join(' ');
+
+const IGNORE = () => {};
+
+function synchronous(result) {
+  const then = result?.then;
+  if (typeof then !== 'function') return result;
+  try {
+    then.call(result, IGNORE, IGNORE);
+  } catch {
+    // Only so that a `then` throwing here is not the error raised in place of the refusal. What such a `then` leaves
+    // unattached is the second residual above.
+  }
+  throw new Error(ASYNCHRONOUS_READ);
 }
 
 // **And the parser's own warning channel, held off for every read.** `logLevel` is `'warn'` by default, and a warning

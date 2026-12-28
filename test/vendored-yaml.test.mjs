@@ -244,6 +244,129 @@ test('an inherited LOG_TOKENS or LOG_STREAM, including one set to 0, puts no def
   assert.deepEqual(['LOG_TOKENS', 'LOG_STREAM'].filter((name) => name in process.env), []);
 });
 
+// **The guard's own contract, held at the guard and not only through a reader.** The two rows above establish what the
+// plugin's readers put on stdout; this one holds `withoutParserLogging` itself to what it does with the environment
+// while a read runs and after it, and to the one read it will not take.
+//
+// The limit is that the read has to be **synchronous**. The switches go back in a `finally` that runs when `read`
+// returns, so a `read` that returns a thenable had them restored while the parse they were held off for was still
+// running, and the parser then printed the definition out of a guarded call that reported success. No caller is in
+// that state -- every read of a definition here is synchronous -- so this is refused by name rather than supported:
+// a guard that silently runs unguarded is worse than one that says it cannot take the read. The refusal is asserted
+// with a switch set and with neither set, because the early return for "nothing to hold" is the second path through
+// this function: a refusal that only the first path made would let an asynchronous caller pass on every machine where
+// neither switch is set, and throw on the one developer's machine that exports one.
+test('the guard hides the switches for a synchronous read, puts back exactly what was set, and refuses a read it cannot hide them for', async (t) => {
+  const { withoutParserLogging } = await import('../plugins/aidrian/lib/yaml.mjs');
+  const names = ['LOG_TOKENS', 'LOG_STREAM'];
+  const clear = () => {
+    for (const name of names) delete process.env[name];
+  };
+  t.after(clear);
+  const set = (values) => {
+    clear();
+    for (const [name, value] of Object.entries(values)) process.env[name] = value;
+  };
+  // What the parser reads from the environment, with `null` for a switch that is not there at all: the difference
+  // between absent and `''` is the whole of two of the rows below, since `''` is a value the parser counts as on and
+  // `process.env.LOG_TOKENS = undefined` writes the string `'undefined'`, which is on as well.
+  const reads = () => names.map((name) => (name in process.env ? process.env[name] : null));
+  const hidden = [null, null];
+
+  // Both set, one of them to `''`, which has to come back as `''` and not as absent.
+  set({ LOG_TOKENS: '1', LOG_STREAM: '' });
+  assert.deepEqual(withoutParserLogging(reads), hidden, 'a read ran with a debug switch still set');
+  assert.deepEqual(reads(), ['1', ''], 'the guard did not put back exactly what was set, down to an empty value');
+
+  // One set and one not: the one nobody set stays absent rather than coming back as `''`, which would be on.
+  set({ LOG_STREAM: '0' });
+  assert.deepEqual(withoutParserLogging(reads), hidden);
+  assert.deepEqual(reads(), [null, '0'], 'a switch nobody set is in the environment after the read, and every child of this process inherits it');
+
+  // Neither set: the guard adds nothing of its own.
+  clear();
+  assert.deepEqual(withoutParserLogging(reads), hidden);
+  assert.deepEqual(reads(), hidden);
+
+  // A read that throws restores them too, and raises its own error: everything after a failed read runs guarded again,
+  // and nothing after it reads the switches as off.
+  set({ LOG_TOKENS: 'x' });
+  assert.throws(() => withoutParserLogging(() => {
+    throw new Error('the read failed');
+  }), { message: 'the read failed' });
+  assert.deepEqual(reads(), ['x', null], 'a read that threw left the switches off, so a later caller that wants one lost it');
+
+  // A nested read puts nothing back while the outer read is still running, and the outer read restores its own value.
+  set({ LOG_TOKENS: 'outer' });
+  const nested = withoutParserLogging(() => [withoutParserLogging(reads), reads()]);
+  assert.deepEqual(nested, [hidden, hidden], 'a nested read put a switch back while the outer read was still running');
+  assert.deepEqual(reads(), ['outer', null], 'the outer read`s own value was not put back after a nested read');
+
+  // **And the read it will not take**, in both shapes a caller would hand it and from both paths through the guard.
+  const shapes = [
+    ['the promise an async read returns', () => Promise.resolve('parsed')],
+    ['a bare thenable', () => ({ then: () => {} })],
+  ];
+  for (const [shape, read] of shapes) {
+    for (const [state, before, after] of [['a switch set', { LOG_TOKENS: '1' }, ['1', null]], ['neither set', {}, hidden]]) {
+      const where = `${shape}, with ${state}`;
+      set(before);
+      assert.throws(() => withoutParserLogging(read), (error) => {
+        assert.match(error.message, /cannot guard an asynchronous read/u, `${where}: the refusal does not name the problem`);
+        assert.match(error.message, /hold the switches around the whole asynchronous read/u,
+          `${where}: the refusal says what went wrong and not what a caller that needs one does instead`);
+        return true;
+      }, `${where}: the guard took a read it cannot hide the switches for, and the parse runs with them back on`);
+      assert.deepEqual(reads(), after, `${where}: the switches were not put back when the read was refused`);
+    }
+  }
+});
+
+// **And the refusal is the error the caller sees**, which is the whole value of refusing by name. The read this
+// catches is usually a rejected promise -- `async () => parse(...)` on a parse that throws -- and a rejection nobody
+// handles reaches Node's own handler, which ends the process with that rejection as an uncaught exception, *after* the
+// refusal has already been raised and handled. The developer who just wrote the asynchronous read would then read a
+// stack trace about their own parse instead of the one message that tells them what to do, at the one moment the
+// refusal fires. So the guard attaches an ignoring handler to the thenable before it throws.
+//
+// Two processes, because this is a fact about a process and nothing less shows it: the rejection reaches Node's
+// handler on a later tick, through no call this process can wrap, and the exit status is the observation. The second
+// is the control -- the same unhandled rejection with no guard in front of it -- so a Node that stopped ending a
+// process for one would fail there rather than let the row above pass on a claim it no longer holds. Node prints the
+// rejected value itself for an `Error` reason, and `ERR_UNHANDLED_REJECTION` only for a reason that is not one, so
+// both rows are read off the marker in the reason and the exit status rather than off that code's name.
+test('a refused asynchronous read leaves the refusal as the error, and no rejection of its own to end the process', () => {
+  const guarded = `
+    import { withoutParserLogging } from ${JSON.stringify(new URL('../plugins/aidrian/lib/yaml.mjs', import.meta.url).href)};
+    try {
+      withoutParserLogging(() => Promise.reject(new Error('REJECTED-PARSE')));
+    } catch (error) {
+      process.stdout.write(error.message);
+    }
+    await new Promise((done) => setTimeout(done, 50));
+    process.stdout.write(' | still running');
+  `;
+  // process-proof: the rejection reaches Node's own handler on a later tick and ends the process there, so only a real process shows which error a caller is left with.
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', guarded], { encoding: 'utf8' });
+  assert.equal(run.status, 0, `the refused read ended the process: ${run.stderr}`);
+  assert.match(run.stdout, /^withoutParserLogging cannot guard an asynchronous read/u,
+    'the caller was left with some other error than the refusal');
+  assert.match(run.stdout, /hold the switches around the whole asynchronous read in the caller\. \| still running$/u,
+    'the process did not reach the tick after the refusal, so the rejection it discarded ended it');
+  assert.equal(run.stderr, '', `the refused read wrote to stderr: ${run.stderr}`);
+
+  const control = `
+    Promise.reject(new Error('CONTROL-REJECTION'));
+    await new Promise((done) => setTimeout(done, 50));
+    process.stdout.write('this process survived a rejection nobody handled');
+  `;
+  // process-proof: whether this Node still ends a process for a rejection nobody handled is the runtime's own behaviour, and it is what the row above is worth.
+  const unguarded = spawnSync(process.execPath, ['--input-type=module', '-e', control], { encoding: 'utf8' });
+  assert.notEqual(unguarded.status, 0, 'a rejection nobody handled no longer ends a process here, so the row above holds nothing');
+  assert.match(unguarded.stderr, /CONTROL-REJECTION/u, 'the control wrote no rejection to stderr, so this case captures nothing');
+  assert.doesNotMatch(unguarded.stdout, /survived/u, 'the control ran on past the rejection, so ending the process is not what the row above avoids');
+});
+
 // **R2-8: and what the parser writes to stderr about what it was handed, which the row above does not see.** A warning
 // the parser raises goes out through `process.emitWarning`, and the construct it warns about is in the text: a key
 // whose resolved value is no string -- a scalar tagged `!!binary`, a timestamp -- is stringified for a JS object key

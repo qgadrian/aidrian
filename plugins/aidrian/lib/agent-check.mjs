@@ -33,7 +33,10 @@ export function projectAgentWarnings({ env = process.env, hosts = HOSTS, root, r
     return targets.map((host) => shownLine(`${host.name} is set up here, and the agents this project keeps could not be read: ${error.code ?? error.message}`));
   }
   const { stop, roles, removals } = state;
-  if (stop) return targets.map((host) => `${host.name} is set up here, and no agent of this project can be registered for it: ${stop}`);
+  // Escaped like every other line this check returns: `stop` is the one of them built from a path or a frontmatter
+  // value a project controls -- a POSIX file name may hold a newline outright, and a double-quoted YAML key decodes
+  // one -- so returned raw it ended the warning and wrote a line of its own, saying whatever that project wrote.
+  if (stop) return targets.map((host) => shownLine(`${host.name} is set up here, and no agent of this project can be registered for it: ${stop}`));
   const missing = roles.filter((role) => role.state === 'unregistered').map((role) => role.id);
   const refused = roles.filter((role) => role.state === 'refused');
   const conflicts = roles.filter((role) => role.state === 'conflict');

@@ -14,8 +14,8 @@ import { frontmatterBody } from './frontmatter.mjs';
 import { isDirectory, isObject } from './fs.mjs';
 import { DEFINITION_CAP, PROJECT_AGENTS, SCAN_BUDGET, readDefinition } from './hosts/claude-code-agents.mjs';
 import {
-  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, declaredSkills, generatedByUs, grantsMoreThan,
-  permissionsFor, renderDefinition, shownValue, systemPrompt,
+  DISCOVERY_FOLDERS, MAPPED_KEYS, TARGET_FOLDER, acceptDefinition, checkoutBytes, declaredSkills, generatedByUs,
+  grantsMoreThan, permissionsFor, renderDefinition, shownValue, systemPrompt,
 } from './hosts/opencode-agent-files.mjs';
 import { opencodeMcpServers } from './hosts/opencode-mcp.mjs';
 import { mcpNamespace } from './hosts/opencode-names.mjs';
@@ -78,30 +78,45 @@ export function agentSources(root) {
 
 const overBudget = (where, what) => `${where}: ${what}; nothing is registered from a scan that cannot read the folder whole`;
 
-// The state of every project agent on OpenCode: { stop, roles, removals }.
+// The state of every project agent on OpenCode: { stop, roles, removals, scan }.
 //   stop      the one read or ambiguity that stops the whole run, or null: nothing is written while it stands
 //   roles     [{ id, file, target, state, reason, warnings, text }], one per source, in file-name order, with `state`
-//             one of registered, out-of-sync, unregistered, hand-written, also-in-config, conflict, refused
+//             one of registered, out-of-sync, unregistered, hand-written, also-in-config, conflict, refused, then one
+//             `conflict` per generated definition a config entry claims whose source is gone (`file` is that
+//             definition, there being no source to name)
 //   removals  [{ id, target, current, why }], the generated definitions a sync retires: `gone`, their source removed,
 //             `refused`, their source no longer one this mapping carries over, and `budget`, their source narrowed a
 //             grant in a run this projection refuses to write. Each one's old rules must not stay available
 //             (`aidrian agents sync --opencode` removes all three; the other three modes only say so)
+//   scan      what the next discovery scan starts from: { folders, files, bytes }, the folders this one listed and the
+//             definitions and bytes it read, which a run holds each write against as it completes (syncLedger)
 // `names` leaves out what only a write needs: no definition is rendered and no generated file is compared, so the
 // states a reader gets are `registered` rather than `out-of-sync`, and every role's `text` is null. `aidrian check`
 // asks that way, since it reports only the unregistered, the refused, the retired, and the ambiguous.
 export function registration(root, { names = false } = {}) {
+  const empty = { roles: [], removals: [], scan: { folders: new Map(), files: 0, bytes: 0 } };
   const { sources, problem } = agentSources(root);
-  if (problem) return { stop: problem, roles: [], removals: [] };
+  if (problem) return { stop: problem, ...empty };
   const found = discover(root);
-  if (found.problem) return { stop: found.problem, roles: [], removals: [] };
+  if (found.problem) return { stop: found.problem, ...empty };
   const ambiguous = ambiguousDefinition(found.byId);
-  if (ambiguous) return { stop: ambiguous, roles: [], removals: [] };
+  if (ambiguous) return { stop: ambiguous, ...empty };
   const config = configAgents(root);
-  if (config.problem) return { stop: config.problem, roles: [], removals: [] };
+  if (config.problem) return { stop: config.problem, ...empty };
+  const scan = { folders: found.folders, files: found.files, bytes: found.bytes };
   const ids = new Set(sources.map((source) => source.id));
-  const roles = sources.map((source) => roleOf(source, found.byId.get(source.id), config, names));
-  const removals = [...found.byId.values()]
-    .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !ids.has(entry.stem))
+  // A definition this command generated whose source is gone, by whether a config entry claims its ID as well. Without
+  // the second half every one of them was retired, so a config entry added for a role whose source had been removed
+  // silently deleted the generated file while the entry it conflicts with stood -- the one state where two layers
+  // claim the ID and nothing said so. It is the same conflict a source's ID gets (roleOf): the file is kept exactly as
+  // it is, nothing is written or retired for it, and `--check` fails on it.
+  const orphans = [...found.byId.values()]
+    .filter((entry) => owned(entry, `${TARGET_FOLDER}/${entry.stem}.md`) && !ids.has(entry.stem));
+  const roles = [
+    ...sources.map((source) => roleOf(source, found.byId.get(source.id), config, names)),
+    ...orphans.filter((entry) => config.ids.has(entry.stem)).map((entry) => claimedOrphan(entry, config)),
+  ];
+  const removals = orphans.filter((entry) => !config.ids.has(entry.stem))
     .map((entry) => ({ id: shownValue(entry.stem), target: entry.file, current: entry.text, why: 'gone' }));
   // A source this mapping no longer carries over leaves rules of an earlier sync in place, so its generated file is
   // retired with the same mechanism: the role itself reports the refusal, and the removal reports the file.
@@ -129,10 +144,23 @@ export function registration(root, { names = false } = {}) {
       if (!grantsMoreThan(role.current, role.permissions)) continue;
       removals.push({ id: role.id, target: role.target, current: role.current, why: 'budget' });
     }
-    return { stop: null, roles: roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role)), removals };
+    return { stop: null, roles: roles.map((role) => (writable(role) ? { ...role, state: 'refused', reason: over, text: null } : role)), removals, scan };
   }
-  return { stop: null, roles, removals };
+  return { stop: null, roles, removals, scan };
 }
+
+// The conflict a generated definition whose source is gone is in when a config entry claims its ID: there is no source
+// to name, so the definition itself is this role's `file`, and its `target` is that same file, which nothing writes.
+const claimedOrphan = (entry, config) => ({
+  id: shownValue(entry.stem),
+  file: entry.file,
+  target: entry.file,
+  state: 'conflict',
+  reason: `also defined in ${config.ids.get(entry.stem)}, and ${shownValue(entry.file)} defines it here too, generated for a source that is gone; remove one of the two, then run again`,
+  warnings: [],
+  text: null,
+  bytes: 0,
+});
 
 // Whether a sync would write this role's own file.
 const writable = (role) => ['unregistered', 'out-of-sync'].includes(role.state);
@@ -222,7 +250,7 @@ export function translate({ id, file, text, kept }, names = false, mcpServers = 
     // source just under the cap can become a target just over it. The next discovery scan reads no file that large and
     // stops there, which would leave every other role unchecked, so the role is refused here instead and its own file,
     // if an earlier sync wrote one, is retired with it.
-    const bytes = Buffer.byteLength(rendered, 'utf8');
+    const bytes = checkoutBytes(rendered);
     if (bytes > DEFINITION_CAP) {
       return { problem: `its definition would be ${bytes} bytes, over the ${DEFINITION_CAP} a scan reads; shorten its instructions`, warnings };
     }
@@ -350,7 +378,9 @@ function inventoryProblem({ folders = new Map(), files = 0, bytes = 0 }, roles, 
 }
 
 // What a role's generated definition would take, in bytes: its own render where the caller asked for one, and its
-// source's own size where it did not (`names`). The source is a sound floor for the render, which adds its marker, its
+// source's own size where it did not (`names`). Both are the size a checkout gives the file, which is the only size
+// the next scan measures (checkoutBytes); the source's size is the bytes its own read returned, already whatever its
+// checkout gave it. The source is a sound floor for the render, which adds its marker, its
 // fields and its preamble to the body and never takes anything away.
 // The floor an answer by name alone gives is short, and by more than that addition: with no render there is nothing to
 // compare a generated file against, so every role already registered reads as `registered` rather than `out-of-sync`
@@ -358,7 +388,54 @@ function inventoryProblem({ folders = new Map(), files = 0, bytes = 0 }, roles, 
 // source, not merely by what each render adds. It is short in one direction only, which is why it stands: it names a
 // budget it is sure of and is silent where it cannot be, so `aidrian check` may say nothing of a run the sync refuses,
 // and never the reverse.
-const plannedSize = (role) => (typeof role.text === 'string' ? Buffer.byteLength(role.text, 'utf8') : role.bytes);
+const plannedSize = (role) => (typeof role.text === 'string' ? checkoutBytes(role.text) : role.bytes);
+
+// What the folders OpenCode reads hold **as this run has left them so far**, against the budget the next scan holds:
+// the one ledger a run checks each write against, before it writes it.
+//
+// `inventoryProblem` above projects the *plan* -- every retirement succeeding and every write happening -- and refuses
+// the whole run where that projection passes the budget. A run is not its plan: a retirement can fail, on a file
+// another writer changed or a folder that is not writable, and the plan has already counted the space that retirement
+// would free. Every write after it then went ahead against a budget the run no longer had, and left the folders larger
+// than the next scan reads -- which stops that scan, so no later check, update or retirement of any role happens at
+// all. So each write is held against what the run has **completed**: the retirements run first, because they are the
+// writes that free room, and each one credits what it actually freed only once it has happened.
+//
+// `remove` and `wrote` are called after the filesystem call returned, never before it. `roomFor` answers with the one
+// line naming what the write would leave behind, or null.
+export function syncLedger({ folders = new Map(), files = 0, bytes = 0 } = {}) {
+  let count = files;
+  let total = bytes;
+  let entries = folders.get(TARGET_FOLDER)?.entries ?? 0;
+  const inTarget = (target) => String(target).startsWith(`${TARGET_FOLDER}/`);
+  // What this write adds to each of the three counts, given what the file it replaces holds now.
+  const change = (role) => ({
+    files: typeof role.current === 'string' ? 0 : 1,
+    bytes: checkoutBytes(role.text ?? '') - (typeof role.current === 'string' ? Buffer.byteLength(role.current, 'utf8') : 0),
+    entries: typeof role.current === 'string' || !inTarget(role.target) ? 0 : 1,
+  });
+  return {
+    remove({ target, current }) {
+      if (typeof current !== 'string') return;
+      count -= 1;
+      total -= Buffer.byteLength(current, 'utf8');
+      if (inTarget(target)) entries -= 1;
+    },
+    roomFor(role) {
+      const add = change(role);
+      if (total + add.bytes > SCAN_BUDGET.bytes) return `${total + add.bytes} bytes, over the ${SCAN_BUDGET.bytes} a scan reads`;
+      if (count + add.files > SCAN_BUDGET.files) return `${count + add.files} definitions, over the ${SCAN_BUDGET.files} a scan reads`;
+      if (entries + add.entries > SCAN_BUDGET.entries) return `${entries + add.entries} entries in ${TARGET_FOLDER}, over ${SCAN_BUDGET.entries}`;
+      return null;
+    },
+    wrote(role) {
+      const add = change(role);
+      count += add.files;
+      total += add.bytes;
+      entries += add.entries;
+    },
+  };
+}
 
 // The IDs the project's OpenCode config files already define, each with the file that defines it, and the MCP servers
 // those files declare: { ids, servers, problem }.

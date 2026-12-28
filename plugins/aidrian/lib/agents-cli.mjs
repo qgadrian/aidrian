@@ -12,14 +12,16 @@
 // Two orders matter, and both are about a run that fails part way:
 //   - the caveats about the rules a generated role carries are printed before the first write, never after the last,
 //     so a run that throws between them cannot install a role and say nothing about what its rules mean;
-//   - the retirements run before the writes, and one write that fails stops neither the rest nor them, so a grant the
-//     project has narrowed is gone even where an unrelated role could not be written.
+//   - the retirements run before the writes, because they are the writes that free room, and one write that fails
+//     stops neither the rest nor them, so a grant the project has narrowed is gone even where an unrelated role could
+//     not be written; each write is then held against what the run has **completed** rather than against the plan, so
+//     a retirement that failed cannot let a later write pass (lib/agent-registration.mjs syncLedger).
 
 import { unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { SOURCE_FOLDER, registration } from './agent-registration.mjs';
+import { SOURCE_FOLDER, registration, syncLedger } from './agent-registration.mjs';
 import { checkDirectory, checkout, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, shownLine } from './hosts/opencode-agent-files.mjs';
@@ -111,7 +113,7 @@ function wording(values) {
 }
 
 function sync(root, values) {
-  const { stop, roles, removals } = registration(root);
+  const { stop, roles, removals, scan } = registration(root);
   if (stop) throw new Error(stop);
   const refused = roles.filter((role) => role.state === 'refused');
   const conflicts = roles.filter((role) => role.state === 'conflict');
@@ -119,6 +121,9 @@ function sync(root, values) {
   const writing = !values.check && !values['dry-run'];
   const said = wording(values);
   const failures = [];
+  // What the folders hold as this run leaves them, credited only by the retirements that actually happened: every
+  // write below is held against that and not against the plan (lib/agent-registration.mjs syncLedger).
+  const ledger = syncLedger(scan);
   // Before the first file is touched, not after the last: a role installed by a run that then threw would otherwise
   // carry rules nothing had said anything about.
   if (writing && (updates.length || removals.length)) print(...caveats(roles));
@@ -129,6 +134,7 @@ function sync(root, values) {
     }
     try {
       remove(root, removal);
+      ledger.remove(removal);
       print(`${removal.id}: removed ${removal.target}`);
     } catch (error) {
       failures.push(error.message);
@@ -138,11 +144,20 @@ function sync(root, values) {
   for (const role of roles) {
     let wrote = updates.includes(role);
     if (wrote && writing) {
-      try {
-        write(root, role);
-      } catch (error) {
-        failures.push(error.message);
+      // The room the run has, not the room the plan had: a retirement that failed freed nothing, and a write that
+      // would leave the folders past what the next scan reads is refused rather than written.
+      const over = ledger.roomFor(role);
+      if (over) {
+        failures.push(`${role.target}: not written (writing it would leave the folders OpenCode reads at ${over}, which the next run could not read whole); rerun sync after resolving it`);
         wrote = false;
+      } else {
+        try {
+          write(root, role);
+          ledger.wrote(role);
+        } catch (error) {
+          failures.push(error.message);
+          wrote = false;
+        }
       }
     }
     print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));

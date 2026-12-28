@@ -13,7 +13,7 @@ import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
   ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
-  acceptDefinition, capabilitiesOf, declaredSkills, mcpAction, RuleRefusal, shownRule,
+  acceptDefinition, askedPairs, capabilitiesOf, carriedPermissions, checkoutBytes, declaredSkills, grantsMoreThan, mcpAction, RuleRefusal, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { mcpToolName, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -809,4 +809,65 @@ test('the config reader refuses a linked folder where a folder belongs', (t) => 
   mkdirSync(path.join(project, '.opencode'));
   writeFileSync(path.join(project, '.opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { team: { type: 'local', command: ['true'] } } } })}\n`);
   assert.deepEqual(configAgents(project).servers, new Map([['team', ['team']]]));
+});
+
+// What an installed definition already grants is read off its **frontmatter block** and nowhere else: a role's
+// instructions are a project's own prose, and a `permissions:` line in them is no field the host registers. Read over
+// the whole file, a hand edit that spread the real table over several lines -- a table this reader cannot read, and so
+// one whose grants are unknown -- fell through to an example in the body, and a deny-only example read back as a table
+// asking for nothing. Nothing is narrower than that, so the run kept the file and left the real, wider rules installed.
+const installed = ({ permissions = '[{"action":"*","resource":"*","effect":"deny"},{"action":"read","resource":"*","effect":"ask"}]', body = 'Review the change.' } = {}) =>
+  `---\n${GENERATED_MARKER}\ndescription: "Reviews a change."\nmode: subagent\npermissions: ${permissions}\n---\n\n${body}\n`;
+const table = (...actions) => [{ action: '*', resource: '*', effect: 'deny' },
+  ...actions.map((action) => ({ action, resource: '*', effect: 'ask' }))];
+
+test('an installed definition`s grants are read from its frontmatter, and a permissions line in its body answers for nothing', () => {
+  // Read narrower: the installed table asks for less than the source yields now, so nothing of it is stale.
+  const narrower = installed();
+  assert.deepEqual(carriedPermissions(narrower), table('read'));
+  assert.deepEqual(askedPairs(carriedPermissions(narrower)), new Set(['read:*']));
+  assert.equal(grantsMoreThan(narrower, table('read', 'shell')), false);
+
+  // Read wider: it asks for a rule the source no longer yields, which is the whole reason the file is retired.
+  const wider = installed({ permissions: '[{"action":"*","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"ask"}]' });
+  assert.deepEqual(askedPairs(carriedPermissions(wider)), new Set(['shell:*']));
+  assert.equal(grantsMoreThan(wider, table('read')), true);
+
+  // Unreadable: the line is not the one JSON array renderDefinition writes, so what it grants is unknown, and unknown
+  // counts as wider in either half. The body of this one carries a deny-only example, which must answer for nothing:
+  // read from the whole file it is a table asking for nothing, and the stale shell grant above it stays installed.
+  const spread = installed({
+    permissions: '[\n  {"action":"*","resource":"*","effect":"deny"},\n  {"action":"shell","resource":"*","effect":"ask"}\n]',
+    body: 'Your rules deny everything first, as in:\n\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n',
+  });
+  assert.equal(carriedPermissions(spread), null, 'a table spread over lines is a table this reader cannot read');
+  assert.equal(grantsMoreThan(spread, table('read')), true, 'a table whose grants are unknown counts as wider');
+  // And with no `permissions:` key in the frontmatter at all, the body's line is still no answer.
+  const keyless = `---\n${GENERATED_MARKER}\ndescription: "Reviews a change."\nmode: subagent\n---\n\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n`;
+  assert.equal(carriedPermissions(keyless), null);
+  assert.equal(grantsMoreThan(keyless, table('read')), true);
+  // A file with no frontmatter block at all reads the same way, and a CRLF checkout changes no answer.
+  assert.equal(carriedPermissions('permissions: [{"action":"read","resource":"*","effect":"ask"}]\n'), null);
+  assert.deepEqual(carriedPermissions(narrower.replaceAll('\n', '\r\n')), table('read'));
+});
+
+// Every size this feature compares against the per-file cap or the folder budget is the size a checkout gives the
+// file, never the render's own: the render is written with `\n`, the docs tell a project to commit these files, and a
+// checkout that gives them CRLF stores one byte more per line. A definition sized by its own line endings passed both
+// and was then over both for the very scan it was sized for.
+test('a generated definition is measured at the size a CRLF checkout gives it', () => {
+  const text = renderDefinition({
+    id: 'local-reviewer',
+    description: 'Reviews a change.',
+    permissions: table('read'),
+    prompt: 'Review the change.',
+  });
+  const newlines = text.split('\n').length - 1;
+  assert.ok(newlines > 0);
+  assert.equal(checkoutBytes(text), Buffer.byteLength(text, 'utf8') + newlines);
+  assert.equal(checkoutBytes(text), Buffer.byteLength(text.replaceAll('\n', '\r\n'), 'utf8'), 'the bytes a CRLF checkout stores');
+  assert.equal(checkoutBytes(''), 0);
+  assert.equal(checkoutBytes('a'), 1);
+  // A multi-byte character counts its own bytes, and its line one byte more: `é\r\n` is four bytes.
+  assert.equal(checkoutBytes('é\n'), 4);
 });

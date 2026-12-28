@@ -1835,9 +1835,9 @@ What it answers, and what each answer is worth:
 | `read`, `none` | `show` only: the reading on disk and its age, or that there is none |
 | `fresh` | younger than `--max-age`; nothing was run and nothing was spent |
 | `refreshed` | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
-| `unwritten` | the run was made and no newer reading is there. A run without the mod is the usual cause, but the shared file cannot establish that: something can also have replaced the reading with an older measurement |
+| `unwritten` | the run was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
 | `unavailable` | nothing was run: no checked `claude` outside this checkout, or the run would bill a key rather than the subscription — `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, or an `apiKeyHelper` in the user settings the run loads, each of which outranks a saved login and reports no subscription window |
-| `unreadable` | the reading on disk cannot be read or parsed, which is not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
+| `unreadable` | the file is there and holds no reading this can use — unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
 | `failed` | the run itself failed, or gave no reply inside its timeout |
 
 The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of
@@ -1846,7 +1846,9 @@ run that does not answer. The run inherits the caller's credentials, so the exec
 the cockpit chooses Codex — an absolute PATH entry, outside the checkout this is called from, owned by
 this user and writable by nobody else — and it is given that same boundary as its own PATH, since the mod
 inside it looks up node against it and judges that lookup against a temporary folder, which vouches for
-nothing.
+nothing. The fence is by folder, as the cockpit's Codex lookup fences by folder: a PATH folder outside
+the checkout that holds a link into it is still taken, and such a PATH is already what every other tool
+on this machine resolves against.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and

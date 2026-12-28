@@ -19,7 +19,7 @@ import path from 'node:path';
 import { parseArgs, promisify } from 'node:util';
 
 import { configDir } from './hosts/claude-code-config.mjs';
-import { file, last } from './subscription-cache.mjs';
+import { file, windows } from './subscription-cache.mjs';
 import { usageLines } from './usage.mjs';
 
 const DEFAULT_MAX_AGE = '10m';
@@ -121,9 +121,11 @@ export async function safePath(pathValue = process.env.PATH ?? '', directory = p
   return kept.join(path.delimiter);
 }
 
-// One read of the file, classified once: a reading, nothing there, or a file that is there and cannot be used. The last
-// is not the same as nothing there, and a schedule that cannot tell them apart keeps buying runs that can never land.
-// Whatever the file holds, the windows themselves come from `last`, which is the exchange's own validation.
+// One read of the file, and everything said about it comes from that read: a reading, nothing there, or a file that is
+// there and cannot be used. The last is not the same as nothing there, and a schedule that cannot tell them apart keeps
+// buying runs that can never land. The windows are judged by the exchange's own validation, so a window that has reset
+// since the reading was taken is gone and an expired reading reads as none, while a record that is not a reading at all,
+// or holds something that is not a window, is unreadable.
 async function readingOf(now, home = homedir()) {
   let text;
   try {
@@ -141,12 +143,23 @@ async function readingOf(now, home = homedir()) {
   if (record === null || typeof record !== 'object' || !Number.isSafeInteger(record.at) || !Array.isArray(record.limits)) {
     return { reading: null, readable: false, reason: 'the reading cannot be read: not a reading' };
   }
-  const windows = await last('anthropic', now, home);
-  return { reading: windows.length ? { at: windows[0].at, windows } : null, readable: true };
+  if (record.limits.some((item) => item === null || typeof item !== 'object')) {
+    return { reading: null, readable: false, reason: 'the reading cannot be read: not a window' };
+  }
+  if (record.at > now) return { reading: null, readable: false, reason: 'the reading cannot be read: taken in the future' };
+  const live = windows(record.limits, now);
+  return { reading: live.length ? { at: record.at, windows: live } : null, readable: true };
 }
 
+// A reading is shown with the windows that still stand at the moment of showing: one that reset while a run was in
+// flight is no longer a percentage of anything, and the fallback to the reading from before a failed run would otherwise
+// print it as though it were.
 const shown = (found, now) => (found
-  ? { at: found.at, age_sec: Math.max(0, Math.round((now - found.at) / 1000)), windows: found.windows.map(({ kind, percent }) => ({ kind, percent })) }
+  ? {
+    at: found.at,
+    age_sec: Math.max(0, Math.round((now - found.at) / 1000)),
+    windows: windows(found.windows, now).map(({ kind, percent }) => ({ kind, percent })),
+  }
   : { at: null, age_sec: null, windows: [] });
 
 const OK = new Set(['refreshed', 'fresh', 'read', 'none']);
@@ -166,7 +179,9 @@ const BILLED_BY_KEY = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'];
 async function billedBySettings(env = process.env) {
   try {
     const settings = JSON.parse(await readFile(path.join(configDir(env), 'settings.json'), 'utf8'));
-    return typeof settings?.apiKeyHelper === 'string' && settings.apiKeyHelper !== '' ? 'apiKeyHelper in the user settings' : null;
+    if (typeof settings?.apiKeyHelper === 'string' && settings.apiKeyHelper !== '') return 'apiKeyHelper in the user settings';
+    const named = BILLED_BY_KEY.find((name) => typeof settings?.env?.[name] === 'string' && settings.env[name] !== '');
+    return named ? `${named} in the user settings` : null;
   } catch {
     return null;
   }
@@ -234,9 +249,9 @@ async function run(args, { exec = promisify(execFile) } = {}) {
     status,
     spent: true,
     ...shown(after ?? before, done),
-    // What the shared file can establish, and no more: another session can write it while this runs, so a reading no
-    // newer than the one before says only that. The mod not being enabled for the run is the usual cause, not the only.
-    ...(status === 'unwritten' ? { reason: 'no newer reading is there: the run published nothing, as a run without the mod does, or something replaced it with an older measurement' } : {}),
+    // What the shared file can establish, and no more. The file is shared, and a reading can be replaced or expire while
+    // a run is in flight, so this says what was found and leaves the cause to the reader.
+    ...(status === 'unwritten' ? { reason: 'no newer usable reading was found after the run' } : {}),
   });
 }
 

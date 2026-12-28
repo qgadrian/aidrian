@@ -17,6 +17,10 @@ import { cliCall } from './cli-call.mjs';
 
 // The call runs in this process, so the variables it reads are set around it and put back after. A test file's tests run
 // one at a time, so nothing else reads them meanwhile.
+// What a fixture's run reads: its own home and config folder, and no credential of the machine's, so a key exported
+// around the test cannot block a stubbed run or make a settings case pass without reading the settings.
+const only = (home, vars = {}) => ({ HOME: home, CLAUDE_CONFIG_DIR: join(home, '.claude'), ANTHROPIC_API_KEY: '', ANTHROPIC_AUTH_TOKEN: '', ...vars });
+
 const withEnv = async (vars, body) => {
   const before = Object.fromEntries(Object.keys(vars).map(name => [name, process.env[name]]));
   Object.assign(process.env, vars);
@@ -76,13 +80,13 @@ test('limits show reads the exchange, dates it, and says when there is nothing t
   const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
   t.after(() => rm(home, { recursive: true, force: true }));
 
-  const empty = await cliCall(['limits', 'show'], { env: { ...process.env, HOME: home } });
+  const empty = await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } });
   assert.equal(empty.status, 0);
   assert.deepEqual(JSON.parse(empty.stdout), { status: 'none', spent: false, at: null, age_sec: null, windows: [] });
 
   const at = Date.now() - 120000;
   await publish('anthropic', [{ kind: 'seven_day', percent: 40, resetsAt: Date.now() + 86400000 }], at, home);
-  const found = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, HOME: home } })).stdout);
+  const found = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
   assert.equal(found.status, 'read');
   assert.equal(found.spent, false);
   assert.equal(found.at, at);
@@ -99,7 +103,7 @@ test('limits refresh spends nothing on a reading inside the age asked for', asyn
   const file = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
   const before = await readFile(file, 'utf8');
 
-  const result = await cliCall(['limits', 'refresh', '--max-age', '10m'], { env: { ...process.env, HOME: home } });
+  const result = await cliCall(['limits', 'refresh', '--max-age', '10m'], { env: { ...process.env, ...only(home) } });
   assert.equal(result.status, 0);
   assert.equal(JSON.parse(result.stdout).status, 'fresh');
   assert.equal(JSON.parse(result.stdout).spent, false);
@@ -126,7 +130,7 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
     return { stdout: '', stderr: '' };
   };
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
-  const answer = await withEnv({ HOME: home, PATH: bin }, () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+  const answer = await withEnv(only(home, { PATH: bin }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
 
   assert.equal(answer, 0);
   assert.equal(calls.length, 1);
@@ -188,7 +192,7 @@ test('limits refresh spends nothing while a key that bills the API is in the env
   const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
   for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
-    const answer = await withEnv({ HOME: home, [name]: 'sk-test' }, () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+    const answer = await withEnv(only(home, { [name]: 'sk-test' }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
     assert.equal(answer, 1, `${name}: reported, not spent`);
   }
   assert.deepEqual(calls, [], 'no run was made');
@@ -209,8 +213,7 @@ test('limits refresh spends nothing while the user settings name a key helper', 
   const calls = [];
   const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
-  const answer = await withEnv({ HOME: home, PATH: bin, CLAUDE_CONFIG_DIR: join(home, '.claude') },
-    () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+  const answer = await withEnv(only(home, { PATH: bin }), () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
 
   assert.equal(answer, 1);
   assert.deepEqual(calls, [], 'no run was made');
@@ -227,12 +230,45 @@ test('a reading that cannot be read is reported, and buys no run', async (t) => 
   const calls = [];
   const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
   const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
-  const answer = await withEnv({ HOME: home }, () => commands.limits.run(['refresh'], { exec }));
+  const answer = await withEnv(only(home), () => commands.limits.run(['refresh'], { exec }));
 
   assert.equal(answer, 1);
   assert.deepEqual(calls, []);
-  const shown = await withEnv({ HOME: home }, () => cliCall(['limits', 'show'], { env: { ...process.env, HOME: home } }));
+  const shown = await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } });
   assert.equal(JSON.parse(shown.stdout).status, 'unreadable');
+});
+
+// Valid JSON that is not a reading, and a reading whose windows are not windows, are as unusable as a file that cannot
+// be opened: each would otherwise read as "nothing there" and buy a run that can never land.
+test('a record that is not a reading is unreadable, whatever parses', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
+
+  for (const record of ['{}', JSON.stringify({ at: 1, limits: 'none' }), JSON.stringify({ at: 1, limits: [null] }), JSON.stringify({ at: Date.now() + 60000, limits: [] })]) {
+    await writeFile(path, record);
+    const answer = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
+    assert.equal(answer.status, 'unreadable', record);
+  }
+});
+
+// A window that reset while a run was in flight is no longer a percentage of anything, and the reading from before the
+// run is what a failed run falls back to showing.
+test('a window that has reset is not shown, whichever reading is shown', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const path = join(home, '.cache', 'aidrian', 'anthropic-limits.json');
+  await publish('anthropic', [{ kind: 'five_hour', percent: 70, resetsAt: Date.now() + 2000 }], Date.now(), home);
+  const held = JSON.parse(await readFile(path, 'utf8'));
+
+  const live = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
+  assert.deepEqual(live.windows, [{ kind: 'five_hour', percent: 70 }]);
+
+  await writeFile(path, JSON.stringify({ ...held, limits: [{ ...held.limits[0], resetsAt: Date.now() - 1000 }] }));
+  const expired = JSON.parse((await cliCall(['limits', 'show'], { env: { ...process.env, ...only(home) } })).stdout);
+  assert.equal(expired.status, 'none', 'a reading whose every window has reset is no reading');
+  assert.deepEqual(expired.windows, []);
 });
 
 // With no `claude` to run, the command says so rather than reporting the old reading as current.
@@ -242,7 +278,7 @@ test('limits refresh without claude on PATH reports it, and spends nothing', asy
   const bin = await mkdtemp(join(tmpdir(), 'limits-bin-'));
   t.after(() => rm(bin, { recursive: true, force: true }));
 
-  const result = await cliCall(['limits', 'refresh'], { env: { ...process.env, HOME: home, PATH: bin } });
+  const result = await cliCall(['limits', 'refresh'], { env: { ...process.env, ...only(home, { PATH: bin }) } });
   assert.equal(result.status, 1);
   const answer = JSON.parse(result.stdout);
   assert.equal(answer.status, 'unavailable');

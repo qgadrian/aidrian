@@ -12,7 +12,7 @@ import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
-import { auditsSection, lessonsSection, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
+import { auditsSection, lessonsSection, PLANS_SCAN, progressSection, sessionCheckout, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { cliCall } from './cli-call.mjs';
@@ -32,7 +32,7 @@ const FIXTURES = path.join(ROOT, 'test/fixtures/transcripts');
 const POSIX = process.platform !== 'win32';
 const WITHOUT_POSIX = !POSIX && `${SKIP_REQUIRES}POSIX file modes`;
 const ID = 'snap-1';
-const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links'];
+const SECTIONS = ['handoff', 'prs', 'lessons', 'worktrees', 'decisions', 'audits', 'tickets', 'links', 'progress'];
 // What a terminal must never receive: C0 but the line feed, DEL, and C1.
 const CLEAN = /^[^\u0000-\u0009\u000b-\u001f\u007f-\u009f]*\n?$/u;
 
@@ -369,7 +369,7 @@ test('a session id that fails SESSION_ID writes nothing, and names handoff and p
   assert.deepEqual(readdirSync(env.temp), []);
 });
 
-test('a state folder inside the checkout gives no session folder, and no handoff, lessons, or audits section', { skip: WITHOUT_POSIX }, (t) => {
+test('a state folder inside the checkout gives no session folder, and no handoff, lessons, audits, or progress section', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t, { config: { state: { dir: '.state' } } });
   const transcript = path.join(env.base, 'session.jsonl');
   writeFileSync(transcript, turnsOf('handoff-cost')[4]);
@@ -379,8 +379,8 @@ test('a state folder inside the checkout gives no session folder, and no handoff
   const { json, status, ms } = env.run(['--session', ID, '--transcript', transcript]);
   assert.equal(status, 0);
   assert.ok(ms < 10_000, `${ms} ms`);
-  assert.deepEqual([json.handoff, json.lessons, json.audits], [null, null, null]);
-  assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links']);
+  assert.deepEqual([json.handoff, json.lessons, json.audits, json.progress], [null, null, null, null]);
+  assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links', 'progress']);
   assert.equal(existsSync(path.join(env.dir, '.state', 'sessions')), false, 'no cache is written inside the checkout');
 });
 
@@ -462,7 +462,7 @@ test('lessons, decisions, and audits count what their readers give; a marker out
   }
 });
 
-test('a state folder below a folder every user may write gives no lessons or audits section', { skip: WITHOUT_POSIX }, async (t) => {
+test('a state folder below a folder every user may write gives no lessons, audits, or progress section', { skip: WITHOUT_POSIX }, async (t) => {
   const env = setup(t);
   const add = await cliCall(['lesson', 'add', '--tier', 'P1'], { cwd: env.dir, env: env.env, input: 'title: first\nA note.\n' });
   assert.equal(add.status, 0, add.stderr);
@@ -474,8 +474,8 @@ test('a state folder below a folder every user may write gives no lessons or aud
   chmodSync(env.state, 0o777);
   t.after(() => chmodSync(env.state, 0o700));
   const { json } = env.run();
-  assert.deepEqual([json.lessons, json.audits], [null, null]);
-  assert.deepEqual(json.errors, ['lessons', 'audits']);
+  assert.deepEqual([json.lessons, json.audits, json.progress], [null, null, null]);
+  assert.deepEqual(json.errors, ['lessons', 'audits', 'progress']);
 });
 
 // A project with one linked worktree on `feat/x`, whose origin is `origin`, and a fake gh that answers with `heads`.
@@ -748,6 +748,25 @@ test('a folder name holding control, bidi, zero-width, and tag characters reache
   assert.equal(env.run([], { cwd: deep }).json.session.cwd, deep, 'a path is cut at 1024, not at a name`s 100');
 });
 
+const FENCE = '```';
+// A local plan as `planning-agent` writes one: its frontmatter `status`, the `workspace_decision` keys it names its
+// workspace with, each left out when null, and one `### Slice S<n>` section per status in `slices`.
+function planText({ status = 'ready', branch = null, worktree = null, slices = [], rationale = 'short' } = {}) {
+  const keys = [...(branch === null ? [] : [`  branch_name: ${JSON.stringify(branch)}`]),
+    ...(worktree === null ? [] : [`  worktree_path: ${JSON.stringify(worktree)}`])];
+  const decision = keys.length === 0 ? [] : ['workspace_decision:', '  mode: "worktree"', ...keys, `  rationale: ${JSON.stringify(rationale)}`];
+  const body = slices.map((each, index) => `### Slice S${index + 1}\n\n${FENCE}yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(each)}\n${FENCE}\n`);
+  return `---\n${[`status: ${JSON.stringify(status)}`, ...decision].join('\n')}\n---\n\n# A plan\n\n${body.join('\n')}`;
+}
+const counts = (fields) => ({ total: 0, complete: 0, inProgress: 0, blocked: 0, pending: 0, other: 0, ...fields });
+// The plans folder of the project's own state folder, emptied.
+function plansFolder(state) {
+  const dir = path.join(state, 'plans');
+  mkdirSync(dir, { recursive: true });
+  for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+  return dir;
+}
+
 test('a warm cache answers a 60 MB transcript fast, and a cold one stops gh at the deadline', (t) => {
   const env = withWorktree(t, { gh: { delay: 10_000 } });
   const transcript = path.join(env.base, 'big.jsonl');
@@ -773,13 +792,19 @@ test('a warm cache answers a 60 MB transcript fast, and a cold one stops gh at t
   const cache = path.join(env.projectState(), 'sessions', ID, MERGED_HEADS.name);
   writeFileSync(cache, JSON.stringify({ value: { repo: 'github.com/acme/notes', pairs: [['feat/x', env.head]] }, valueAt: Date.now(), attemptAt: Date.now() }));
   const calls = ghCalls(env.log).length;
+  // A plans folder larger than the largest real one, which the progress section scans head-first on every run, and one
+  // plan of this checkout with 40 slices, which it reads whole: the same bound covers that scan.
+  const plans = plansFolder(env.projectState());
+  for (let n = 0; n < 149; n += 1) writeFileSync(path.join(plans, `other-${n}.md`), planText({ branch: `fix/other-${n}`, slices: Array.from({ length: 40 }, () => 'complete'), rationale: 'y'.repeat(500) }));
+  writeFileSync(path.join(plans, 'mine.md'), planText({ branch: 'main', slices: Array.from({ length: 40 }, (_, n) => (n < 10 ? 'complete' : 'pending')) }));
   // process-proof: the processor time of a whole snapshot process is what this bounds
   const warm = env.runProcess(['--session', ID, '--transcript', transcript]);
-  t.diagnostic(`warm snapshot of a 60 MB transcript: ${warm.cpuMs} ms of processor time in ${warm.ms} ms; cold: ${cold.ms} ms`);
+  t.diagnostic(`warm snapshot of a 60 MB transcript and 150 plans: ${warm.cpuMs} ms of processor time in ${warm.ms} ms; cold: ${cold.ms} ms`);
   // Processor time, not wall time: the work the warm read does, which a loaded machine barely stretches.
   assert.ok(warm.cpuMs !== null && warm.cpuMs < 2000, `${warm.cpuMs} ms of processor time`);
   assert.equal(warm.json.handoff.context, 30_000 + 1999 * 50 + 101);
   assert.equal(warm.json.worktrees.mergedNotCleaned, 1);
+  assert.deepEqual(warm.json.progress, { plan: 'mine.md', phase: 'implementing', slices: counts({ total: 40, complete: 10, pending: 30 }) }, 'the scan ran inside the bound');
   assert.equal(ghCalls(env.log).length, calls, 'the warm snapshot started no gh call');
 });
 
@@ -919,8 +944,8 @@ test('a state folder in any checkout of the repository gets no session folder: a
   const refused = (cwd) => {
     const { json, status } = env.run(['--session', ID, '--transcript', transcript], { cwd });
     assert.equal(status, 0);
-    assert.deepEqual([json.handoff, json.lessons, json.audits], [null, null, null]);
-    assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links']);
+    assert.deepEqual([json.handoff, json.lessons, json.audits, json.progress], [null, null, null, null]);
+    assert.deepEqual(json.errors, ['handoff', 'prs', 'lessons', 'worktrees', 'audits', 'links', 'progress']);
   };
   // A project in a subfolder: a relative state.dir resolves against the repository root, inside the checkout.
   const sub = path.join(env.dir, 'sub');
@@ -1002,7 +1027,7 @@ test('project discovery is killed at git`s limit, even by a git that ignores SIG
   assert.ok(json.errors.every((name) => SECTIONS.includes(name)));
 });
 
-test('a state folder every user may write gives no lessons or audits section, as it gives no session folder', { skip: WITHOUT_POSIX }, (t) => {
+test('a state folder every user may write gives no lessons, audits, or progress section, as it gives no session folder', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const state = env.projectState();
   mkdirSync(path.join(state, 'lessons'), { recursive: true });
@@ -1012,11 +1037,11 @@ test('a state folder every user may write gives no lessons or audits section, as
   t.after(() => chmodSync(state, 0o700));
   const { json, status } = env.run();
   assert.equal(status, 0);
-  assert.deepEqual([json.lessons, json.audits], [null, null]);
-  assert.deepEqual(json.errors, ['lessons', 'audits']);
+  assert.deepEqual([json.lessons, json.audits, json.progress], [null, null, null]);
+  assert.deepEqual(json.errors, ['lessons', 'audits', 'progress']);
   const session = env.run(['--session', ID]).json;
   assert.equal(session.prs, null, 'nor a pull request ledger read');
-  assert.deepEqual(session.errors, ['prs', 'lessons', 'worktrees', 'audits', 'links']);
+  assert.deepEqual(session.errors, ['prs', 'lessons', 'worktrees', 'audits', 'links', 'progress']);
   assert.equal(existsSync(path.join(state, 'sessions', ID)), false);
 });
 
@@ -1471,4 +1496,185 @@ test('lessons and audits read the state folder the context resolved, though its 
   assert.equal(lessonsSection(ctx).open, 1, 'the lessons come from the folder the context checked');
   assert.deepEqual(auditsSection(ctx), { untriaged: 1 });
   assert.equal(ctx.state, first, 'the context keeps the resolved path');
+});
+
+test('the session`s checkout is the innermost worktree holding the folder, never the first the list names', () => {
+  const base = scratch();
+  const main = path.join(base, 'notes');
+  const tree = path.join(main, '.worktrees', 'task');
+  const gone = path.join(base, 'pruned');
+  for (const dir of [main, tree, gone, path.join(main, 'src')]) mkdirSync(dir, { recursive: true });
+  const list = [
+    { path: main, main: true, head: 'a', branch: 'main', locked: false, prunable: false },
+    { path: tree, main: false, head: 'b', branch: 'feat/task', locked: false, prunable: false },
+  ];
+  assert.deepEqual(sessionCheckout(tree, list), { path: tree, branch: 'feat/task' }, 'the task worktree lies inside the main checkout, which the list names first');
+  assert.deepEqual(sessionCheckout(path.join(tree, 'lib'), list), { path: tree, branch: 'feat/task' }, 'a folder below it is still its own');
+  assert.deepEqual(sessionCheckout(path.join(main, 'src'), list), { path: main, branch: 'main' });
+  assert.equal(sessionCheckout(base, list), null, 'a folder no entry holds');
+  const pruned = [...list, { path: gone, main: false, head: null, branch: 'feat/gone', locked: false, prunable: true }];
+  assert.equal(sessionCheckout(gone, pruned), null, 'a prunable entry is skipped');
+  assert.deepEqual(sessionCheckout(tree, [...pruned].reverse()), { path: tree, branch: 'feat/task' }, 'the list`s order decides nothing');
+});
+
+test('progress resolves the one plan of this checkout, counts the slices it marks complete, and names its phase', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  // The section over the plans `files`, each written fresh: { progress, errors }.
+  const read = (files) => {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    const errors = new Set();
+    return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
+  };
+  const byPath = read({ 'task-plan.md': planText({ worktree: checkout.path, slices: ['complete', 'complete', 'in_progress', 'pending'] }) });
+  assert.deepEqual(byPath, { progress: { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 4, complete: 2, inProgress: 1, pending: 1 }) }, errors: [] });
+  const byBranch = read({ 'by-branch.md': planText({ branch: checkout.branch, slices: ['pending', 'pending'] }) });
+  assert.deepEqual(byBranch, { progress: { plan: 'by-branch.md', phase: 'not started', slices: counts({ total: 2, pending: 2 }) }, errors: [] });
+  // What every session`s plans folder is full of: plans of other branches and other worktrees, which are answered, not failed.
+  const others = { 'other-branch.md': planText({ branch: 'fix/other', slices: ['complete'] }), 'other-tree.md': planText({ worktree: '/w/notes/.worktrees/other', slices: ['pending'] }), 'no-decision.md': planText({ slices: ['pending'] }) };
+  assert.deepEqual(read(others), { progress: null, errors: [] }, 'no plan of this checkout: unsupported, not failed');
+  assert.deepEqual(read({}), { progress: null, errors: [] }, 'an empty plans folder');
+  rmSync(dir, { recursive: true, force: true });
+  const absent = new Set();
+  assert.equal(progressSection(ctx, checkout, absent), null, 'no plans folder at all');
+  assert.deepEqual([...absent], []);
+  assert.equal(progressSection(ctx, null, absent), null, 'no checkout holds the folder');
+  assert.deepEqual([...absent], []);
+  mkdirSync(dir, { recursive: true });
+  // A `worktree_path` holding prose, which real plans hold, is no path and matches nothing; its branch still can.
+  const prose = read({ 'prose.md': planText({ branch: checkout.branch, worktree: 'one per slice, from `aidrian worktree new <branch>` when the slice starts', slices: ['blocked', 'complete'] }) });
+  assert.deepEqual(prose, { progress: { plan: 'prose.md', phase: 'blocked', slices: counts({ total: 2, complete: 1, blocked: 1 }) }, errors: [] });
+  // A status outside the four `aidrian plan` writes counts in the denominator and in `other`, never in `complete`.
+  const words = read({ 'words.md': planText({ branch: checkout.branch, slices: ['done', 'skipped', 'complete'] }) });
+  assert.deepEqual(words.progress.slices, counts({ total: 3, complete: 1, other: 2 }));
+  assert.deepEqual([words.progress.phase, words.errors], ['implementing', []]);
+  // The ladder, from the plan`s own fields alone: the first row that holds.
+  const phase = (fields) => read({ 'ladder.md': planText({ branch: checkout.branch, ...fields }) }).progress.phase;
+  assert.equal(phase({ status: 'complete', slices: ['complete', 'pending'] }), 'done', 'the frontmatter status wins over the slices');
+  assert.equal(phase({ status: 'blocked', slices: ['pending'] }), 'blocked');
+  assert.equal(phase({ slices: ['complete', 'blocked'] }), 'blocked', 'one blocked slice is enough');
+  assert.equal(phase({ status: 'open-questions', slices: ['in_progress'] }), 'planning');
+  assert.equal(phase({ slices: ['complete', 'complete'] }), 'in review', 'every slice marked complete, the plan not yet complete');
+  assert.equal(phase({ slices: ['in_progress', 'pending'] }), 'implementing');
+  assert.equal(phase({ slices: ['pending', 'pending'] }), 'not started');
+  assert.equal(phase({ slices: [] }), null, 'a plan with no slice');
+  assert.equal(phase({ slices: ['done'] }), null, 'no row holds: every slice carries a word no command writes');
+  assert.deepEqual(read({ 'empty.md': planText({ branch: checkout.branch }) }).progress.slices, counts({}));
+});
+
+test('two plans of one branch resolve to the live one, and two live ones leave the section silent', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const read = (files) => {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), text);
+    const errors = new Set();
+    return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
+  };
+  const done = planText({ status: 'complete', branch: checkout.branch, slices: ['complete'] });
+  const live = planText({ status: 'in-progress', branch: checkout.branch, slices: ['complete', 'pending'] });
+  const resolved = read({ 'a-finished.md': done, 'b-live.md': live });
+  assert.deepEqual(resolved, { progress: { plan: 'b-live.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) }, errors: [] },
+    'a finished plan of the same branch is dropped, never a tie-break by modification time');
+  const both = read({ 'a-ready.md': live, 'b-ready.md': planText({ status: 'ready', branch: checkout.branch, slices: ['pending'] }) });
+  assert.deepEqual(both, { progress: null, errors: ['progress'] }, 'either plan could be the one in force, which the reader says rather than counting the wrong one');
+  const single = read({ 'only-finished.md': done });
+  assert.deepEqual(single.progress, { plan: 'only-finished.md', phase: 'done', slices: counts({ total: 1, complete: 1 }) }, 'one plan is not dropped for being finished');
+  assert.deepEqual(single.errors, []);
+});
+
+test('a plan that cannot be read names progress in errors; a file that is no plan of this shape does not', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  const mine = planText({ branch: checkout.branch, slices: ['complete', 'pending'] });
+  const resolved = { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) };
+  const read = (files) => {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    writeFileSync(path.join(dir, 'task-plan.md'), mine);
+    for (const [name, write] of Object.entries(files)) write(path.join(dir, name));
+    const errors = new Set();
+    return { progress: progressSection(ctx, checkout, errors), errors: [...errors] };
+  };
+  const text = (body) => (file) => writeFileSync(file, body);
+  assert.deepEqual(read({ 'notes.md': text('# Notes\n\nNo frontmatter block at all.\n'), 'README.txt': text('---\nstatus: "ready"\n---\n') }),
+    { progress: resolved, errors: [] }, 'a file with no frontmatter block carries no workspace_decision and is no failed read');
+  assert.deepEqual(read({ 'cut.md': text(`---\nstatus: "ready"\nnotes: "${'x'.repeat(5000)}"\n---\n`) }), { progress: resolved, errors: ['progress'] },
+    'a frontmatter block the 4 KiB head read cut the close off could still be this session`s plan');
+  assert.deepEqual(read({ 'twice.md': text('---\nstatus: "ready"\nstatus: "blocked"\n---\n') }), { progress: resolved, errors: ['progress'] },
+    'a frontmatter the readers refuse is a read that failed, not an answer');
+  assert.deepEqual(read({ 'folder.md': (file) => mkdirSync(file) }), { progress: resolved, errors: ['progress'] }, 'an entry that is no regular file');
+  if (POSIX) {
+    assert.deepEqual(read({ 'link.md': (file) => symlinkSync(path.join(dir, 'task-plan.md'), file) }), { progress: resolved, errors: ['progress'] }, 'no read follows a symlink');
+    // process-proof: only a real FIFO in the plans folder shows that the head read of a candidate never waits on one
+    assert.deepEqual(read({ 'pipe.md': (file) => spawnSync('mkfifo', [file]) }), { progress: resolved, errors: ['progress'] }, 'and none waits on a FIFO');
+  }
+  // The resolved plan itself: what cannot be read of it leaves its name and no count, with the section named in `errors`.
+  const broken = read({ 'task-plan.md': text(planText({ branch: checkout.branch, slices: ['pending'] }).replace('status: "pending"', 'status: "pending"\nstatus: "complete"')) });
+  assert.deepEqual(broken, { progress: { plan: 'task-plan.md', phase: null, slices: null }, errors: ['progress'] }, 'a slice the parser refuses refuses the count, as `aidrian plan` refuses to mark it');
+  const huge = read({ 'task-plan.md': text(`${planText({ branch: checkout.branch, slices: ['pending'] })}\n${'x'.repeat(1024 * 1024)}`) });
+  assert.deepEqual(huge, { progress: { plan: 'task-plan.md', phase: null, slices: null }, errors: ['progress'] }, 'a plan past the 1 MiB cap is refused, not truncated');
+  // Above the scan`s cap the answer would come from a listing it had to stop reading, so it reads nothing: the section
+  // throws, which the snapshot`s own runner turns into a null section with `progress` in `errors`, as it does for a
+  // state folder inside a checkout.
+  for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+  for (let n = 0; n <= PLANS_SCAN.entries; n += 1) writeFileSync(path.join(dir, `plan-${n}.md`), n === 0 ? mine : '# not a plan\n');
+  assert.throws(() => progressSection(ctx, checkout, new Set()), /513 plans/u);
+  rmSync(path.join(dir, `plan-${PLANS_SCAN.entries}.md`), { force: true });
+  const under = new Set();
+  assert.deepEqual(progressSection(ctx, checkout, under), { plan: 'plan-0.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) });
+  assert.deepEqual([...under], [], `${PLANS_SCAN.entries} entries are read whole`);
+});
+
+test('the progress section and the line, end to end, for the worktree the plan names and for a plan already complete', (t) => {
+  const env = setup(t);
+  const tree = path.join(env.dir, '.worktrees', 'task');
+  // process-proof: only a worktree git itself made inside the checkout puts both in `git worktree list`, which is what the innermost rule has to pick from
+  git(env.dir, 'worktree', 'add', '-q', '-b', 'feat/task', tree);
+  const dir = plansFolder(env.projectState());
+  writeFileSync(path.join(dir, 'task-plan.md'), planText({ worktree: tree, slices: ['complete', 'complete', 'in_progress', 'pending'] }));
+  const inTree = env.run([], { cwd: tree });
+  assert.deepEqual(inTree.json.progress, { plan: 'task-plan.md', phase: 'implementing', slices: counts({ total: 4, complete: 2, inProgress: 1, pending: 1 }) });
+  assert.deepEqual(inTree.json.errors, []);
+  const line = env.run(['--line'], { cwd: tree });
+  assert.equal(line.stdout, '📋 implementing · 50% (2/4 marked complete)\n');
+  assert.match(line.stdout, CLEAN);
+  // The main checkout holds that worktree, so a rule that took the list`s first entry would call its plan the session`s.
+  const inMain = env.run([]);
+  assert.deepEqual([inMain.json.progress, inMain.json.errors], [null, []]);
+  assert.equal(env.run(['--line']).stdout, '\n');
+  // A finished plan is kept as the durable record, so it reads as done, with no percentage on either surface.
+  writeFileSync(path.join(dir, 'task-plan.md'), planText({ status: 'complete', worktree: tree, slices: ['complete', 'complete'] }));
+  const finished = env.run([], { cwd: tree });
+  assert.deepEqual(finished.json.progress, { plan: 'task-plan.md', phase: 'done', slices: counts({ total: 2, complete: 2 }) });
+  const doneLine = env.run(['--line'], { cwd: tree }).stdout;
+  assert.equal(doneLine, '📋 done · 2/2 marked complete\n');
+  assert.doesNotMatch(doneLine, /%/u);
+  assert.doesNotMatch(JSON.stringify(finished.json.progress), /%|100/u);
+});
+
+test('the line pairs the fraction with the phase word, and shows neither without it', () => {
+  const line = (progress) => snapshotLine({ progress });
+  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 4, complete: 2 }) }), '📋 implementing · 50% (2/4 marked complete)');
+  assert.equal(line({ plan: 'p.md', phase: 'in review', slices: counts({ total: 3, complete: 3 }) }), '📋 in review · 100% (3/3 marked complete)');
+  assert.equal(line({ plan: 'p.md', phase: 'implementing', slices: counts({ total: 3, complete: 2 }) }), '📋 implementing · 66% (2/3 marked complete)', 'the whole-number floor: one slice short never reads 100%');
+  assert.equal(line({ plan: 'p.md', phase: 'done', slices: counts({ total: 4, complete: 4 }) }), '📋 done · 4/4 marked complete', 'a finished plan shows no percentage');
+  assert.equal(line({ plan: 'p.md', phase: 'not started', slices: counts({ total: 2, pending: 2 }) }), '📋 not started · 0% (0/2 marked complete)');
+  assert.equal(line({ plan: 'p.md', phase: 'planning', slices: counts({}) }), '📋 planning', 'with no slice the phase word stands alone');
+  assert.equal(line({ plan: 'p.md', phase: null, slices: counts({ total: 2, other: 2 }) }), '', 'no phase word, so no fraction either');
+  assert.equal(line({ plan: 'p.md', phase: null, slices: null }), '');
+  assert.equal(line(null), '');
+  // Last of the line`s segments, after the harness counts, so the band`s check counts still come first.
+  const whole = snapshotLine({
+    handoff: { ratio: 2.3, breakEven: 37.5, level: 'due' }, prs: [], lessons: { byTier: { P1: 1 } }, audits: { untriaged: 3 },
+    progress: { plan: 'p.md', phase: 'implementing', slices: counts({ total: 4, complete: 2 }) }, errors: [],
+  });
+  assert.equal(whole, '2.3x · handoff worth it if 38+ calls left · 📥 1 P1 · 🔎 3 findings · 📋 implementing · 50% (2/4 marked complete)');
+  assert.match(`${whole}\n`, CLEAN);
 });

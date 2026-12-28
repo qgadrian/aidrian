@@ -1305,6 +1305,7 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | `tickets` | A list of `{ key, source }`, 10 at most, `[]` when none: each key of `--ticket-prefixes`, such as `ABC-123`, or `#42`, that the current branch, a branch the session's ledger or an earlier session's recorded, or a pull request `prs` shows names; `source` is `branch`, `ledger`, or `pr` ([The tickets](#the-tickets)). Null, and in `errors`, for a bad prefix list; when the session's own ledger or `links.jsonl` cannot be read, the keys of the other rules, with `tickets` in `errors`. |
 | `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |
 | `links` | `{ branch, worktree, source }` or null: the worktree the session created with `aidrian worktree new`, while git still lists it, `source` `own`, else the one an earlier session created, `inherited` ([The worktree](#the-worktree)). |
+| `progress` | `{ plan, phase, slices }` or null: the one local plan that resolves to the session's own checkout ([Plan progress](#plan-progress)), `plan` its file name, `phase` how far it stands, and `slices` `{ total, complete, inProgress, blocked, pending, other }`, counting the slices it *marks* complete. Null, with `errors` not naming it, when no plan resolves, as for most sessions; null, or what it could read, with `progress` in `errors`, when a read failed. |
 | `errors` | The names of the sections that failed, never their error text. |
 <!-- aidrian:decision id=snapshot-legacy-ticket status=confirmed class=product-behaviour domain=product date=2026-11-20 pr=439 -->
 <!-- aidrian:decision-new id=snapshot-legacy-ticket text="| `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |" -->
@@ -1327,6 +1328,8 @@ A location change refreshes what the folder answers for, or shows it as unavaila
 as the folder's own.
 Without `--session`, `handoff`, `prs`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does not name
 them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
+`progress` needs no session: a plan belongs to a checkout and its branch, not to whoever reads it, so a call without
+`--session` reads it as a call with one does.
 A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `worktrees`, and `links` in `errors`.
 More than 32 ticket prefixes, or one that is not a letter and up to 15 letters or digits, make `tickets` null.
 
@@ -1546,13 +1549,74 @@ as `prs` is, when the session has no `links.jsonl`, and when none of its rows na
 snapshot reads no host variable, so a host that gives its shell calls no session id shows the same as a call without
 `--session`.
 
+<a id="plan-progress"></a>**Plan progress.** `progress` counts how far the session's own [local plan](project-folder.md#marking-a-plan) is
+marked. It reads two things the snapshot already holds, so it starts no process: the current folder, and the worktree
+list the `worktrees` section reads once a run.
+
+The session's checkout is the **innermost** entry of that list whose resolved path holds the resolved current folder,
+entries git marks prunable skipped: a task worktree under `.worktrees/` lies inside the main checkout, so both hold the
+folder, and the entry is the one with the longest resolved path. Two distinct paths cannot both hold it and both be the
+longest, so there is no tie. That entry gives one path and one branch.
+
+A plan **matches** the session when its frontmatter `workspace_decision` holds either `worktree_path` equal, string for
+string, to that entry's path, or `branch_name` equal, string for string, to that entry's branch. String for string, as
+`links` compares a row's `cwd`: no filesystem call is made on a plan's own text, so a `worktree_path` holding prose
+rather than a path simply fails the first test, while its `branch_name` can still match, and matching either key covers
+the `new_branch` and `current_branch` modes, which carry no `worktree_path` at all. Either key may be absent; a value
+the frontmatter reader refuses, and an empty one, name no branch and no path, so neither can match.
+The scan lists the state folder's own `plans/`, the folder `aidrian plan` edits in, and reads the first 4 KiB of each
+`.md` entry, no-follow, non-blocking, and only as a regular file this user owns: a plan's frontmatter block ends within
+its first lines, so no whole plan is read to resolve one. It reads at most 512 entries, far above the largest real
+folder, and reads the plan that resolved whole, under a 1 MiB cap.
+When two or more plans match, the ones whose own `status:` is `complete` are dropped: a finished plan is no longer the
+session's work, so a live plan of the same branch is. Never by modification time, neither as the rule nor as a
+tie-break: a plan's mtime records when any session on the machine last marked a slice or added a note, which says
+nothing about whose work it is.
+
+What a failure does. The two shapes the sections share decide it, and which one each case gets:
+
+| Case | What `progress` is |
+| --- | --- |
+| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout or its branch, or no entry of the worktree list holds the current folder | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another branch has answered the question: it is not this session's. |
+| A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, or whose slices or `status:` lines the parser refuses | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
+| Two or more plans still match once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. |
+| `plans/` cannot be listed, it holds more than 512 `.md` entries, or the state folder is inside a checkout or not the user's own | Null, and **`progress` in `errors`**: above the cap the scan would have to stop early, and answering "no plan" from a listing it never finished would stand in for a read that never happened. |
+| The worktree list could not be read | Null, and **`progress` in `errors`**: the section has no checkout to resolve against. It asks the same one read the `worktrees` section asks, so a failed list fails each section that asks, and no git call is added. |
+
+A file whose head does not open a frontmatter block at all is no plan of this shape: it carries no `workspace_decision`,
+so it is no candidate, and that is no failed read. That is the one line between a plan that cannot be read and a file
+that is not a plan.
+
+`phase` is derived from the resolved plan's own fields alone, its frontmatter `status:` and its slice `status:` values,
+and never from `prs`, so a `prs` that is null or stale cannot make it wrong. The first row that holds wins:
+
+| `phase` | When |
+| --- | --- |
+| `done` | The frontmatter `status:` is `complete`. |
+| `blocked` | The frontmatter `status:` is `blocked`, or any slice's is. |
+| `planning` | The frontmatter `status:` is `open-questions`. |
+| `in review` | There is at least one slice and every slice is `complete`: the plan's implementation is marked finished and the plan itself is not, so review and merge are what is left. |
+| `implementing` | Any slice is `in_progress` or `complete`. |
+| `not started` | There is at least one slice and every one is `pending`. |
+| `null` | None holds: a plan with no slice whose own status names none of the first three rows, and one whose slices carry only words no command writes. |
+
+What `slices` counts is what the caller declared, since `aidrian plan` asks nothing about who marks a slice
+([Marking a plan](project-folder.md#marking-a-plan)), so every surface says it counts the slices **marked** complete,
+never work left or an estimate of it. `total` counts every `### Slice <id>` section the parser finds, the
+`INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is marked like one. A slice whose `status:` is
+none of the four `aidrian plan` writes counts in `total` and in `other`, never in `complete`: reading `done` as complete
+would be a guess about a word no command writes.
+
 **Run time.** Every git call the snapshot starts, those of finding the project and its state folder included, is
 killed outright at git's 2 s limit, even one that ignores SIGTERM, and once one is, the later ones of the
 same run give up at once, but for the worktree list, which has its own 2 s. With the 4 s forge budget, a run takes at
 most about 8 s past its own reading. A caller, such as a status line command, sets its timeout above that, or kills
 the snapshot's whole process group, since a forge command it started may outlive it. No read of the state folder
 waits: a named pipe, or any other entry that is no regular file, at the lesson inbox or the audits triage file fails
-that section at once, as at a cache file or the ledger of the session's folder.
+that section at once, as at a cache file or the ledger of the session's folder, and so does one in `plans/`.
+The progress section starts no process of any kind, so it moves neither arithmetic: it reads one directory listing, at
+most 512 heads of 4 KiB, and the one plan that resolved, and takes the session's checkout from the worktree list the
+`worktrees` section already read.
 
 **The line.** `--line` prints one line of plain text, its segments that hold something joined by ` · `, or an empty
 line: first the sections `errors` names, `⚠️ unavailable: decisions`, or `⚠️ unavailable: every section` when it names
@@ -1569,7 +1633,14 @@ numbers, then `+N` for the rest and any with no number; `3 PRs · ✓2 ✗0 ⏳1
 come from more than one repository, each carries its repository's letter, `PRs ✓1 ✗1 ⏳0 · a#42, b#42`, `a` the first
 when their hosts and paths are sorted, and a pull request with no number takes none; the segment is at most 58
 characters, and lists fewer numbers and a larger `+N` rather than cut one), then
-`📥 1 P1 · ⚖️ 2 decisions · 🧹 1 worktree · 🔎 3 findings`, each part only above 0. The pull request summary counts pull
+`📥 1 P1 · ⚖️ 2 decisions · 🧹 1 worktree · 🔎 3 findings`, each part only above 0, and last the resolved plan's
+progress, `📋 implementing · 50% (2/4 marked complete)`: the phase word, then the whole-number floor of the slices
+marked complete with the fraction behind it, so a plan one slice short of finished never reads `100%`. It goes last, so
+the check counts still come first and a narrow terminal still cuts numbers and never a failure. A plan whose
+frontmatter is already `complete` reads `📋 done · 4/4 marked complete`, with no percentage anywhere: finished plans are
+kept as the durable record, so `100%` of one would read as a live task that has just finished. The fraction never shows
+without the phase word; with no slice the word stands alone, `📋 planning`, and with no phase word the segment is gone,
+so no surface shows a fraction by itself. The pull request summary counts pull
 requests, not checks: `✗` one with a failed check, `⏳` one with a pending check and none failed, `✓` one whose checks
 all passed or were skipped; one with no check counts in none. A merged or closed pull request is in no count, number,
 or `+N`, and the segment is gone once none is left; `--json` still lists it, and the letters still count its repository.

@@ -951,6 +951,11 @@ A decision that changes what any slice must do is content, so it never goes in a
   and the file out in full, with no variable, glob, or `~`. The hold has that guard's limits: what a script or another program runs is not read,
   nor what a program or script built at run time runs, and a host with no guard holds nothing.
 - `--by` is the caller's word: no record and no note is a gate's approval, whatever handoff file it names.
+- These marks are what `aidrian session snapshot` counts in its `progress` section, and so what a status line and the
+  [Claude mod's band](claude-mod.md#what-it-shows) show for the plan whose own `workspace_decision` names this checkout
+  ([Plan progress](handoff.md#plan-progress)). Since the command asks nothing about who runs it, the count is of the
+  slices a caller **declared** complete, which is how every surface words it; nothing there checks a slice's own marker,
+  and nothing in the snapshot writes one.
 - Exit 2 says why it refused, and wrote nothing. Besides the rules above: a slice the plan lacks or holds twice, one with no fenced block of its own
   or no `status:` line it can read, a notes field whose end it cannot tell, `--plan complete` with a slice not complete or with no slice, an empty record,
   two `## Revision history` sections, or a code fence left open before the entry. Exit 1 is an unknown option, an

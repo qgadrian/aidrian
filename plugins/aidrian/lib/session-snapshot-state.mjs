@@ -1,19 +1,21 @@
-// The state folder as `aidrian session snapshot` (lib/session-snapshot.mjs) reads it: the two sections that read the
-// state folder outside the session's own folder, lessons and audits. The module also holds origin's repository as the
+// The state folder as `aidrian session snapshot` (lib/session-snapshot.mjs) reads it: the three sections that read the
+// state folder outside the session's own folder, lessons, audits, and progress. The module also holds origin's repository as the
 // worktrees section reads it (originOf). The state folder's real path is resolved once, checked, and kept, and every
 // read goes through that path, so a symlink at `state.dir` repointed after the check moves no read. A folder or file
 // read below it is resolved again and must lie inside no checkout of the repository either: with a committed
-// `state.dir` of ".." in a repository folder named `lessons` or `audits`, the state folder lies outside the checkout,
+// `state.dir` of ".." in a repository folder named `lessons`, `audits`, or `plans`, the state folder lies outside the checkout,
 // but that folder below it is the checkout itself.
 
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { listAudits } from './audits.mjs';
 import { loadConfig } from './config.mjs';
 import { remoteIdentity } from './forges/index.mjs';
-import { checkoutHolding, resolvedPath } from './fs.mjs';
+import { checkoutHolding, foldCase, headText, isWithin, processUid, readOwnFile, resolvedPath } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { lessons, lessonStats, stateInbox } from './lesson-inbox.mjs';
+import { outline, planStatus, sliceCounts, workspaceDecision } from './plan-file.mjs';
 import { projectCheckouts, stateDir } from './project.mjs';
 import { sessionFolder, stateHeld } from './session-folder.mjs';
 
@@ -84,4 +86,133 @@ export function lessonsSection(ctx) {
 export function auditsSection(ctx) {
   const reports = listAudits(ownPath(ctx, path.join(ownState(ctx), 'audits')));
   return { untriaged: reports.reduce((sum, each) => sum + Math.max(each.untriaged, 0), 0) };
+}
+
+// The plans folder's scan, as the progress section reads it: how much of a candidate's head is read, how many entries
+// are read at all, and the most of the resolved plan itself. 4 KiB because a plan's frontmatter block ends within its
+// first lines, so no whole plan is read to resolve one; 512 entries because a scan that had to stop early would answer
+// "no plan" from a read that never finished, and the largest real plans folder holds about 130.
+export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 1024 * 1024 });
+
+// The worktree-list entry whose resolved path holds the resolved folder `cwd` innermost, prunable entries skipped, as
+// { path, branch }, or null when no entry holds it. Innermost, not first: a task worktree under `.worktrees/` lies
+// inside the main checkout, so both hold `cwd`, and checkoutHolding (lib/fs.mjs) answers with the first of the list,
+// which listWorktrees makes the main checkout. The entry is the longest resolved path among the holders, and two
+// distinct paths cannot both hold `cwd` and both be the longest, so there is no tie. Its `path` is given as git lists
+// it, since a plan's `worktree_path` is compared with it string for string.
+export function sessionCheckout(cwd, list) {
+  const real = resolvedPath(cwd);
+  if (real === null) return null;
+  const holders = list.filter((each) => each.prunable !== true).map((each) => ({ each, root: resolvedPath(each.path) }))
+    .filter(({ root }) => root !== null && isWithin(foldCase(root), foldCase(real)));
+  if (holders.length === 0) return null;
+  const innermost = holders.reduce((deepest, each) => (each.root.length > deepest.root.length ? each : deepest));
+  return { path: innermost.each.path, branch: innermost.each.branch };
+}
+
+// { plan, phase, slices }: the one local plan that resolves to this session's checkout `checkout`, by its file name,
+// the phase word its own fields give (phaseOf), and how its slices are marked (sliceCounts), which counts the slices
+// *marked* complete, since what a slice holds is what its caller declared and no gate checks it.
+// Null when no plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout or its
+// branch, or no checkout holds the folder at all. That is unsupported, not failed, so nothing is named in `errors`:
+// most sessions have no plan, and a readable plan that names another branch has answered the question.
+// `errors` gets the section's name where a read failed instead, and the section keeps what it could read: an entry that
+// is no regular file this user owns or whose frontmatter block the readers refuse, two or more plans still matching
+// once the `complete` ones are dropped, a `plans/` that cannot be listed or that holds more entries than one scan
+// reads, and a state folder inside a checkout or not the user's own (ownState and ownPath, which throw).
+// It starts no process: `checkout` comes from the worktree list the worktrees section already read.
+export function progressSection(ctx, checkout, errors) {
+  if (checkout === null) return null;
+  const dir = ownPath(ctx, path.join(ownState(ctx), 'plans'));
+  const { matched, unread } = matchingPlans(dir, checkout);
+  if (unread) errors.add('progress');
+  // Of two or more matching plans the `complete` ones are finished, so a live plan on the same branch is the session's.
+  // Two still left is the reader not knowing which plan is in force, which it says rather than counting the wrong one's
+  // slices; never a tie-break by modification time, which records when any session last marked a slice.
+  const live = matched.length > 1 ? matched.filter(({ status }) => status !== 'complete') : matched;
+  if (live.length > 1) errors.add('progress');
+  if (live.length !== 1) return null;
+  const [{ name, status }] = live;
+  const read = readOwnFile(path.join(dir, name), { cap: PLANS_SCAN.cap });
+  const counts = read === null ? null : countsOf(read.text);
+  if (counts === null) {
+    errors.add('progress');
+    return { plan: name, phase: null, slices: null };
+  }
+  return { plan: name, phase: phaseOf(status, counts), slices: counts };
+}
+
+// How the plan `text` marks its slices, or null when the parser refuses it: a plan `aidrian plan` would refuse to mark
+// is a plan the section refuses to count, from the same code.
+function countsOf(text) {
+  try {
+    return sliceCounts(text);
+  } catch {
+    return null;
+  }
+}
+
+// The plans of `dir` whose `workspace_decision` names `checkout`, as [{ name, status }] in name order, with `unread`,
+// whether an entry that could be one could not be read. A folder that is not there holds no plan and is no failure; one
+// that cannot be listed, or that holds more `.md` entries than one scan reads, throws, so the section is null with its
+// name in `errors`. Each candidate is read head-first, no-follow, non-blocking, and own-uid (headText), never whole:
+// that is what keeps a folder of 131 plans and 6.4 MB from becoming a per-minute read.
+function matchingPlans(dir, checkout) {
+  if (!existsSync(dir)) return { matched: [], unread: false };
+  const names = readdirSync(dir).filter((name) => name.endsWith('.md')).sort();
+  if (names.length > PLANS_SCAN.entries) throw new Error(`${names.length} plans is more than one scan reads`);
+  const uid = processUid() ?? undefined;
+  const matched = [];
+  let unread = false;
+  for (const name of names) {
+    const head = planHead(path.join(dir, name), uid);
+    if (head === UNREAD) unread = true;
+    else if (head !== null && namesCheckout(head.decision, checkout)) matched.push({ name, status: head.status });
+  }
+  return { matched, unread };
+}
+
+// What a candidate's head says: UNREAD when the read or the frontmatter block failed, which the caller reports rather
+// than reading as "not this session's", since such a file could be this session's plan.
+const UNREAD = Symbol('unread');
+
+// { decision, status } of the frontmatter in the head of `file`; null when the file is no plan of this shape.
+function planHead(file, uid) {
+  const head = headText(file, PLANS_SCAN.head, uid);
+  // No regular file this user owns: a folder, a symlink, a FIFO, or another user's file.
+  if (head === null) return UNREAD;
+  const plan = outline(head);
+  // A head with no frontmatter block either opens none, so the file carries no `workspace_decision` and is no plan of
+  // this shape, which real folders hold and is no failed read, or opens one the 4 KiB read cut the close off, which is
+  // a read that could not finish. `outline`'s own test for a block draws the line.
+  if (plan.front === null) return plan.texts[0].trimEnd() === '---' ? UNREAD : null;
+  try {
+    return { decision: workspaceDecision(head), status: planStatus(head) };
+  } catch {
+    return UNREAD;
+  }
+}
+
+// Whether a plan's `workspace_decision` names the checkout: its `worktree_path` is that entry's path, string for string,
+// or its `branch_name` is that entry's branch, as `links` compares a row's `cwd` with the worktree list. No filesystem
+// call is made on a plan's own text, so a `worktree_path` holding prose rather than a path simply fails the first test,
+// and its `branch_name` can still match. Matching either key covers the `new_branch` and `current_branch` modes, which
+// carry no `worktree_path` at all; a key that is absent, empty, or one the readers refuse is null and names neither.
+const namesCheckout = ({ branchName, worktreePath }, checkout) => (worktreePath !== null && worktreePath === checkout.path)
+  || (branchName !== null && branchName === checkout.branch);
+
+// How far the plan stands, from its own fields alone and never from `prs`, so a null or stale `prs` cannot make it
+// wrong: the first row of the ladder that holds (docs/handoff.md#plan-progress). `in review` is the window where every
+// slice is marked complete and the plan itself is not, so review and merge are what is left; `done` comes only from the
+// frontmatter status, which `aidrian plan set --plan complete` writes once every slice is complete. Null where none
+// holds: a plan with no slice whose own status names none of the first three rows, and one whose slices carry words no
+// command writes, which count in `other`.
+function phaseOf(status, { total, complete, inProgress, blocked, pending }) {
+  if (status === 'complete') return 'done';
+  if (status === 'blocked' || blocked > 0) return 'blocked';
+  if (status === 'open-questions') return 'planning';
+  if (total > 0 && complete === total) return 'in review';
+  if (inProgress > 0 || complete > 0) return 'implementing';
+  if (total > 0 && pending === total) return 'not started';
+  return null;
 }

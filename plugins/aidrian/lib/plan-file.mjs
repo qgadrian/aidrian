@@ -10,6 +10,7 @@
 //   workspaceDecision(text)    the frontmatter's `workspace_decision` branch_name and worktree_path
 //   planStatus(text)           the frontmatter's own `status:` value
 //   sliceCounts(text)          how a plan's slices are marked
+//   planFacts(text)            all three of one text, from one parse
 //
 // The parser is tolerant of the shapes real plans hold — a title after a slice's id, quoted and unquoted values, a
 // comment after a value, a fenced example that holds a slice heading — and refuses rather than guesses wherever a plan
@@ -135,8 +136,9 @@ export function oneLineValue(value) {
 // where a plan holds prose. The existing frontmatter readers cannot answer this: frontmatter() matches column-0 lines
 // only, and definitionFields() refuses a needed key carrying a nested map (frontmatter.mjs:184), which is exactly this
 // block's shape.
-export function workspaceDecision(text) {
-  const plan = outline(text);
+export const workspaceDecision = (text) => decisionIn(outline(text));
+
+function decisionIn(plan) {
   const block = decisionBlock(plan);
   if (!block) return { branchName: null, worktreePath: null };
   return { branchName: leaf(plan, block, 'branch_name'), worktreePath: leaf(plan, block, 'worktree_path') };
@@ -181,8 +183,9 @@ function leaf(plan, { from, to }, key) {
 // The frontmatter's own `status:` value, or null when the text has no frontmatter block or none there: a plan with no
 // status line has not said where it stands, which is an answer, not a failed read. A frontmatter holding two status:
 // lines, or one whose value is not one word on its line, is refused as statusOf refuses it.
-export function planStatus(text) {
-  const plan = outline(text);
+export const planStatus = (text) => statusIn(outline(text));
+
+function statusIn(plan) {
   if (!plan.front || fieldAt(plan, plan.front, 'status', 'the frontmatter') === null) return null;
   return statusOf(plan, plan.front, 'the frontmatter').value;
 }
@@ -200,8 +203,9 @@ const countOf = (value) => (Object.hasOwn(COUNTED, value) ? COUNTED[value] : 'ot
 // marked like one. What a slice holds is what its caller declared — no gate checks a slice's own marker — so a caller
 // reporting these counts says it counts slices marked complete. A slice whose own fenced block or status line the parser
 // refuses refuses the whole count, exactly as `aidrian plan` refuses to mark that slice.
-export function sliceCounts(text) {
-  const plan = outline(text);
+export const sliceCounts = (text) => countsIn(outline(text));
+
+function countsIn(plan) {
   const counts = { total: 0, complete: 0, inProgress: 0, blocked: 0, pending: 0, other: 0 };
   for (const slice of slices(plan)) {
     const { value } = statusOf(plan, ownBlock(plan, slice), sliceName(slice));
@@ -209,4 +213,13 @@ export function sliceCounts(text) {
     counts[countOf(value)] += 1;
   }
   return counts;
+}
+
+// All three readings of one text, from one parse: { decision, status, counts }, each as the reader of its own name above
+// gives it, and each refusing what that reader refuses. A caller that needs more than one of them asks here, so what it
+// reports can never mix two revisions of a file that was replaced between two reads, as the snapshot's progress section
+// would otherwise do with a phase from the head read and counts from the whole one.
+export function planFacts(text) {
+  const plan = outline(text);
+  return { decision: decisionIn(plan), status: statusIn(plan), counts: countsIn(plan) };
 }

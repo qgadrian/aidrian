@@ -15,7 +15,7 @@ import { remoteIdentity } from './forges/index.mjs';
 import { checkoutHolding, foldCase, headText, isWithin, processUid, readOwnFile, resolvedPath } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { lessons, lessonStats, stateInbox } from './lesson-inbox.mjs';
-import { outline, planStatus, sliceCounts, workspaceDecision } from './plan-file.mjs';
+import { outline, planFacts, planStatus, workspaceDecision } from './plan-file.mjs';
 import { projectCheckouts, stateDir } from './project.mjs';
 import { sessionFolder, stateHeld } from './session-folder.mjs';
 
@@ -118,7 +118,8 @@ export function sessionCheckout(cwd, list) {
 // most sessions have no plan, and a readable plan that names another branch has answered the question.
 // `errors` gets the section's name where a read failed instead, and the section keeps what it could read: an entry that
 // is no regular file this user owns or whose frontmatter block the readers refuse, two or more plans still matching
-// once the `complete` ones are dropped, a `plans/` that cannot be listed or that holds more entries than one scan
+// once the `complete` ones are dropped, a selected plan whose own whole text no longer names this checkout, which is
+// the file replaced between the two reads, a `plans/` that cannot be listed or that holds more entries than one scan
 // reads, and a state folder inside a checkout or not the user's own (ownState and ownPath, which throw).
 // It starts no process: `checkout` comes from the worktree list the worktrees section already read.
 export function progressSection(ctx, checkout, errors) {
@@ -132,21 +133,25 @@ export function progressSection(ctx, checkout, errors) {
   const live = matched.length > 1 ? matched.filter(({ status }) => status !== 'complete') : matched;
   if (live.length > 1) errors.add('progress');
   if (live.length !== 1) return null;
-  const [{ name, status }] = live;
+  const [{ name }] = live;
   const read = readOwnFile(path.join(dir, name), { cap: PLANS_SCAN.cap });
-  const counts = read === null ? null : countsOf(read.text);
-  if (counts === null) {
+  const facts = read === null ? null : factsOf(read.text);
+  // The phase and the counts both come from these bytes, and the match is checked against them again: a plan the scan
+  // selected from its head and a session replaced in the moment between the two reads — `aidrian plan` writes a plan by
+  // replacing the file — would otherwise give a phase from the revision that matched beside counts from the one that
+  // followed. A revalidation that fails is a read that could not finish, so the section keeps the name alone and says so.
+  if (facts === null || !namesCheckout(facts.decision, checkout)) {
     errors.add('progress');
     return { plan: name, phase: null, slices: null };
   }
-  return { plan: name, phase: phaseOf(status, counts), slices: counts };
+  return { plan: name, phase: phaseOf(facts.status, facts.counts), slices: facts.counts };
 }
 
-// How the plan `text` marks its slices, or null when the parser refuses it: a plan `aidrian plan` would refuse to mark
-// is a plan the section refuses to count, from the same code.
-function countsOf(text) {
+// What the plan `text` holds, or null when the parser refuses it: a plan `aidrian plan` would refuse to mark is a plan
+// the section refuses to count, from the same code. One parse gives the decision, the status, and the counts together.
+function factsOf(text) {
   try {
-    return sliceCounts(text);
+    return planFacts(text);
   } catch {
     return null;
   }

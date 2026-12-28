@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
@@ -1563,6 +1564,30 @@ test('progress resolves the one plan of this checkout, counts the slices it mark
   assert.equal(phase({ slices: [] }), null, 'a plan with no slice');
   assert.equal(phase({ slices: ['done'] }), null, 'no row holds: every slice carries a word no command writes');
   assert.deepEqual(read({ 'empty.md': planText({ branch: checkout.branch }) }).progress.slices, counts({}));
+});
+
+test('the phase and the counts come from one revision: a plan the two reads disagree about is a partial read', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  // A plan the 4 KiB head read and the whole read cannot agree about: the head's last line is cut at a `---`, which
+  // closes a frontmatter block the whole file does not hold, so the head names this checkout and the bytes the counts
+  // come from carry no `workspace_decision` at all. That is what an `aidrian plan` write — a replacement of the file —
+  // leaves behind between the two reads, and the question is which revision the section reports from.
+  const open = `---\nstatus: "in-progress"\nworkspace_decision:\n  branch_name: ${JSON.stringify(checkout.branch)}\n`;
+  const pad = `notes: ${JSON.stringify('x'.repeat(PLANS_SCAN.head - open.length - 'notes: ""\n'.length - 3))}\n`;
+  const slices = ['complete', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n${FENCE}yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(status)}\n${FENCE}\n`);
+  const text = `${open}${pad}--- and the line goes on, so the whole file closes no block\n\n# A plan\n\n${slices.join('\n')}`;
+  assert.equal(Buffer.byteLength(`${open}${pad}---`), PLANS_SCAN.head, 'the head read ends exactly after a ---');
+  assert.deepEqual(workspaceDecision(text.slice(0, PLANS_SCAN.head)), { branchName: checkout.branch, worktreePath: null }, 'the head names this checkout');
+  assert.deepEqual(workspaceDecision(text), { branchName: null, worktreePath: null }, 'the whole text does not');
+  assert.deepEqual(sliceCounts(text), counts({ total: 2, complete: 1, pending: 1 }), 'and its slices are countable, which is the phase a count alone would report');
+  writeFileSync(path.join(dir, 'replaced.md'), text);
+  const errors = new Set();
+  assert.deepEqual(progressSection(ctx, checkout, errors), { plan: 'replaced.md', phase: null, slices: null },
+    'the name alone: a phase from the revision that matched beside counts from another is a guess dressed as a measurement');
+  assert.deepEqual([...errors], ['progress'], 'the read could not finish, so the section says which read failed');
 });
 
 test('a plan whose two workspace identifiers disagree names no checkout, and one naming both of this one still matches', (t) => {

@@ -1738,17 +1738,18 @@ Subscription meters are independent of the Context meter:
   times are saved. Avoid sharing across multiple accounts. To clear saved readings, disable sharing
   in both clients and delete those two files.
 
-Meters show the percentage used and time to reset, one blank line between providers. Fresh filled bars
+Meters show the percentage used and time to reset, one blank line between providers. Filled bars
 use a four-step green-to-red ramp: success below 40%, warning from 40%, orange from 60%, and error from
-85%. A current 69% reading is orange, not gray. Colours come from the theme, with orange mixed halfway
+85%. A 70% reading stays orange even when stale. Colours come from the theme, with orange mixed halfway
 between warning and error; this is a threshold ramp, not a per-cell rainbow. The empty bar stays muted.
 Context gauges keep their separate 20/40/70 thresholds. Refresh runs every two minutes while mounted. Only reported
 five-hour and weekly windows appear, and a window that has already reset disappears, since a
 percentage for it describes nothing.
 
 A reading at least ten minutes old stays on display and explicitly says `Stale · last read 26m ago`
-under its meters, with the meters in muted text so a stale percentage is never read as the account's
-current one. The age is given in the coarsest unit that states it: minutes, then hours, then days.
+under its meters. The bars and percentages keep their utilization colours; the explicit stale label
+states that the reading is not current, without renewing its measurement time or asking the account again.
+The age is given in the coarsest unit that states it: minutes, then hours, then days.
 A reading whose last window has reset is dated at once, whatever its age: with no meter left, the age
 is the only thing that says the source ever answered. A reading crosses either line on screen rather
 than at the next read: the sidebar's own five-second clock re-dates every row without asking the
@@ -1839,7 +1840,7 @@ The criterion's remaining clauses, beside those terminal widths and the concurre
 | Refresh | `test/opencode-cockpit.test.mjs`. **Aidrian: Refresh cockpit** raises one signal, and every read in the cockpit takes it. The places that take it are compared as a set rather than a count, so one added or dropped is named rather than silently absorbed; a read that never asks for the signal at all is invisible to that comparison, since no check can decide what counts as a read. The reads themselves are held against the 15-second deadline, late and superseded readings, a disposed mount, a retained reading and the two-minute poll. |
 | Saved preferences and removal | `test/opencode-settings.test.mjs`. Only **Save changes** writes: **Cancel**, an abandoned field prompt and leaving the list with no choice write nothing. **Restore inherited settings** empties the saved object, and the next edit then starts from what `cli.json` inherits rather than from the built-in default, so one toggle turns a section the CLI disabled back on. |
 | Disabled reads | `test/opencode-settings.test.mjs` and `test/subscription-meters.test.mjs`. `enabled: false` yields no totals, no pins and no rows and starts no request, not even a provider lookup for a previously active Codex or Claude source; `goLimits: false`, and `codexLimits: false` beside a `codexBinary`, each stop their own read; and a mounted refresh whose provider usage is turned off clears its rows and stops polling. |
-| Expired account information | `test/subscription-meters.test.mjs`. `readingState` decides when a reading is stale or has nothing left to meter; `providerGroups` holds what the row then shows. A stale reading keeps its row, dated and muted; a reading whose last window has reset keeps it on the age alone; only a source that has answered nothing at all, and only once its first read has finished, says `No account limit reading`, falling back to the catalogue's provider name. A provider with neither spending, a window nor an age leaves the sidebar instead of showing an empty group. |
+| Expired account information | `test/subscription-meters.test.mjs`. `readingState` decides when a reading is stale or has nothing left to meter; `providerGroups` holds what the row then shows. A stale reading keeps its row and utilization colours, explicitly dated as stale; a reading whose last window has reset keeps it on the age alone; only a source that has answered nothing at all, and only once its first read has finished, says `No account limit reading`, falling back to the catalogue's provider name. A provider with neither spending, a window nor an age leaves the sidebar instead of showing an empty group. |
 
 ### Built-in context caps
 

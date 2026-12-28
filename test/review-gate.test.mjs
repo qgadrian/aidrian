@@ -3,18 +3,22 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { awaitReview, runAwaitReview } from '../plugins/aidrian/lib/pr-await-review.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
-import { asksForReview, gateReview, lastSignoff, markerFor, OVERRIDE, readRecord, runSignoff, writeRecord } from '../plugins/aidrian/lib/review-gate.mjs';
+import { asksForReview, gateReview, judgeRequests, lastSignoff, markerFor, OVERRIDE, readRecord, runAttest, runSignoff, writeRecord } from '../plugins/aidrian/lib/review-gate.mjs';
+import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { findingsTable, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { readHumanSignoffs } from '../plugins/aidrian/lib/review/signoff-store.mjs';
-import { emptyState, heldMessage, readLocalState, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, heldMessage, readLocalState, readRecord as readDetailed, recordFile, summaryBody, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/review-request.mjs';
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
+import { handle as bash } from '../plugins/aidrian/scripts/hook-bash.mjs';
+import { handle as mcp } from '../plugins/aidrian/scripts/hook-mcp-github.mjs';
 
 const STATE = process.env.XDG_STATE_HOME;
 after(() => (STATE === undefined ? delete process.env.XDG_STATE_HOME : (process.env.XDG_STATE_HOME = STATE)));
@@ -43,6 +47,79 @@ function repo(t, config = GATE, origin = 'git@github.com:Acme/Notes.git') {
 
 const reviewed = (project, pr) => writeRecord(project, { pr, repo: 'acme/notes', head: 'abcdef1', reviewer: 'code-reviewer', findings: 1, fixed: 1, note: null });
 
+test('plain attest, gate writes and override requests share the review and gate lock set', async (t) => {
+  // process-proof: the plain gate resolves the real origin and checks the configured review policy.
+  const { project, head, dir: cwd } = repo(t, { ...GATE, github: { ...GATE.github, reviewer: 'none' } });
+  const { config } = loadConfig(project);
+  writeLocalState(project, { ...emptyState(127, 'acme/notes'), pending: [{ id: 'owed', kind: 'review', head, by: 'tester' }] });
+  const dir = path.join(stateDir(project), 'reviews');
+  const gate = path.join(dir, 'pr-127-acme--notes.json');
+  const review = path.join(dir, 'pr-127-review-acme--notes.json');
+  const before = readFileSync(review, 'utf8');
+  writeFileSync(`${gate}.lock.1`, JSON.stringify({ pid: process.pid, host: hostname(), nonce: 'busy' }));
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => (now += 6000));
+  t.mock.method(console, 'log', () => {});
+  const attest = () => runAttest(['127', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
+  assert.throws(() => reviewed(project, 127), (error) => error.code === LOCKED);
+  assert.match(judgeRequests([{ pr: 127, repo: 'acme/notes' }], { project, config, env: { [OVERRIDE]: '1' }, origin: 'acme/notes' }), /retry/iu);
+  const calls = [
+    [bash, { tool_name: 'Bash', tool_input: { command: "gh pr comment 127 --body '@codex review'" } }],
+    [mcp, { tool_name: 'mcp__github__add_issue_comment', tool_input: { owner: 'acme', repo: 'notes', issue_number: 127, body: '@codex review' } }],
+  ];
+  for (const override of ['0', '1']) {
+    for (const [handle, payload] of calls) {
+      const result = await callHook(handle, { ...payload, cwd }, { cwd, env: { ...process.env, [OVERRIDE]: override } });
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, /retry/iu);
+    }
+  }
+  for (const [handle, payload] of calls) {
+    const tool_input = { ...payload.tool_input, body: 'LGTM', command: "gh pr comment 127 --body 'LGTM'" };
+    const result = await callHook(handle, { ...payload, tool_input, cwd }, { cwd });
+    assert.equal(result.status, 0, 'lock contention changes no unrelated comment decision');
+  }
+  await assert.rejects(attest(), (error) => error.code === LOCKED);
+  assert.equal(readFileSync(review, 'utf8'), before);
+  assert.equal(existsSync(gate), false);
+  writeFileSync(`${gate}.lock.1.released`, '');
+  assert.equal(await attest(), 0);
+  assert.equal(readRecord(project, 127, 'acme/notes').head, head);
+  assert.ok(readLocalState(project, 127, 'acme/notes').pending[0].answered);
+  const saved = readFileSync(gate, 'utf8');
+  assert.equal(judgeRequests([{ pr: 127, repo: 'acme/notes' }], { project, config, env: { [OVERRIDE]: '1' }, origin: 'acme/notes' }), null);
+  assert.equal(readFileSync(gate, 'utf8'), saved, 'override does not replace the attestation just read');
+  reviewed(project, 128);
+  assert.equal(readRecord(project, 128, 'acme/notes').reviewer, 'code-reviewer');
+});
+
+test('plain attest preserves newer posted evidence on a no-op and still answers adopted obligations', async (t) => {
+  // process-proof: attestation validates the real commit and origin before changing either record.
+  const { project, head } = repo(t);
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(project);
+  writeLocalState(project, { ...emptyState(129, 'acme/notes'), rounds: [{ head, at: 'same' }], passes: { p: { head, open: 0, findings: 0 } } });
+  const local = readLocalState(project, 129, 'acme/notes');
+  const target = recordFile(project, 129, 'acme/notes');
+  const before = readFileSync(target, 'utf8');
+  const remote = { ...structuredClone(local), revision: local.revision + 1 };
+  remote.passes.p = { head, open: 1, findings: 1 };
+  const comments = [{ id: 1, author_association: 'MEMBER', body: summaryBody(remote, null, 'x', {
+    reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true },
+  }) }];
+  const attest = () => runAttest(['129', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
+  assert.equal(readDetailed(project, 129, comments, 'acme/notes').state.passes.p.open, 1);
+  await attest();
+  assert.equal(readFileSync(target, 'utf8'), before, 'a plain no-op must not rewrite detailed evidence');
+  assert.equal(readDetailed(project, 129, comments, 'acme/notes').state.passes.p.open, 1);
+  assert.equal(readRecord(project, 129, 'acme/notes').head, head, 'the gate companion is still written');
+  const source = recordFile(project, 129, 'other/repo');
+  writeFileSync(source, JSON.stringify({ ...emptyState(129, 'other/repo'), pending: [{ id: 'adopted', kind: 'review', repo: 'acme/notes', head }] }));
+  await attest();
+  assert.ok(readLocalState(project, 129, 'acme/notes').pending[0].answered);
+  assert.equal(readLocalState(project, 129, 'other/repo').pending[0].moved, 'acme/notes');
+});
+
 test('a request is a body asking @codex review outside code and quotes', () => {
   assert.equal(asksForReview('@codex review'), true);
   assert.equal(asksForReview('please, @Codex security review this'), true);
@@ -52,6 +129,248 @@ test('a request is a body asking @codex review outside code and quotes', () => {
   assert.equal(asksForReview('```@codex review``` is the trigger.\n\n@codex review'), true, 'a line that opens with a code span is no fence');
   assert.equal(asksForReview('````\n```\n@codex review\n```\n````'), false, 'a nested fence');
   assert.equal(asksForReview('@codex reviewer'), false);
+});
+
+test('plain attest scopes an unnamed origin legacy record before previewing foreign obligations', async (t) => {
+  // process-proof: the legacy record belongs to the real origin and attestation validates its commit.
+  const { project, head } = repo(t);
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(project);
+  writeLocalState(project, emptyState(130, null));
+  const source = recordFile(project, 130, 'other/repo');
+  writeFileSync(source, JSON.stringify({ ...emptyState(130, 'other/repo'),
+    pending: [{ id: 'foreign', kind: 'review', repo: 'acme/notes', head }] }));
+  assert.equal(readLocalState(project, 130, 'acme/notes').repo, null);
+  await runAttest(['130', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
+  const saved = readLocalState(project, 130, 'acme/notes');
+  assert.equal(saved.repo, 'acme/notes');
+  assert.ok(saved.pending.find(entry => entry.id === 'foreign')?.answered);
+  assert.equal(readLocalState(project, 130, 'other/repo').pending[0].moved, 'acme/notes');
+  assert.equal(readRecord(project, 130, 'acme/notes').head, head);
+});
+
+test('known requests distinguish failed gate or detailed reads from absent records without overwriting or fallback', async (t) => {
+  // process-proof: actual hooks resolve the real origin and independent-review policy before judging the request.
+  const { project, head, dir: cwd } = repo(t, { ...GATE, github: { ...GATE.github, reviewer: 'none' } });
+  const pr = 131;
+  const detailed = { ...emptyState(pr, 'acme/notes'), passes: {
+    'agent:critic': { head, reviewer: 'critic', files: null, findings: 0, open: 0 },
+  } };
+  writeLocalState(project, detailed);
+  const detailFile = recordFile(project, pr, 'acme/notes');
+  const gate = path.join(path.dirname(detailFile), `pr-${pr}-acme--notes.json`);
+  const legacy = path.join(path.dirname(detailFile), `pr-${pr}-review.json`);
+  const original = { file: fs.readFileSync, open: fs.openSync, read: fs.readSync, close: fs.closeSync };
+  let failedFile = null;
+  let descriptor;
+  let failures = 0;
+  t.mock.method(fs, 'readFileSync', (file, ...args) => {
+    if (file === failedFile && file === gate) {
+      failures += 1;
+      throw Object.assign(new Error('gate EIO'), { code: 'EIO' });
+    }
+    return original.file(file, ...args);
+  });
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    const fd = original.open(file, ...args);
+    if (file === failedFile && file === detailFile) descriptor = fd;
+    return fd;
+  });
+  t.mock.method(fs, 'readSync', (fd, ...args) => {
+    if (fd === descriptor) {
+      failures += 1;
+      throw Object.assign(new Error('detail EIO'), { code: 'EIO' });
+    }
+    return original.read(fd, ...args);
+  });
+  t.mock.method(fs, 'closeSync', fd => {
+    if (fd === descriptor) descriptor = undefined;
+    return original.close(fd);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const calls = [
+    [bash, { tool_name: 'Bash', tool_input: { command: `gh pr comment ${pr} --body '@codex review'` } }],
+    [mcp, { tool_name: 'mcp__github__add_issue_comment', tool_input: { owner: 'acme', repo: 'notes', issue_number: pr, body: '@codex review' } }],
+  ];
+  for (const target of [gate, detailFile]) {
+    failedFile = null;
+    if (target === gate) reviewed(project, pr);
+    else {
+      rmSync(gate, { force: true });
+      writeFileSync(legacy, JSON.stringify(detailed));
+    }
+    const files = [gate, detailFile, legacy];
+    const snapshot = () => {
+      const active = failedFile;
+      failedFile = null;
+      try {
+        return files.map(file => existsSync(file) ? original.file(file, 'utf8') : null);
+      } finally {
+        failedFile = active;
+      }
+    };
+    const before = snapshot();
+    failedFile = target;
+    for (const override of ['0', '1']) {
+      for (const [handle, payload] of calls) {
+        failures = 0;
+        const result = await callHook(handle, { ...payload, cwd }, { cwd, env: { ...process.env, [OVERRIDE]: override } });
+        assert.ok(failures > 0, 'the read error was injected');
+        assert.equal(result.status, 2, result.stderr);
+        assert.match(result.stderr, /retry/iu);
+        assert.deepEqual(snapshot(), before);
+      }
+    }
+    assert.ok(gateReview(project, pr, 'acme/notes'), 'strict request scope does not leak into ordinary fallback readers');
+    for (const [handle, payload] of calls) {
+      const tool_input = { ...payload.tool_input, body: 'LGTM', command: `gh pr comment ${pr} --body 'LGTM'` };
+      const result = await callHook(handle, { ...payload, tool_input, cwd }, { cwd });
+      assert.equal(result.status, 0, 'unrelated comments retain their ordinary hook decision');
+    }
+  }
+  failedFile = null;
+  const { config } = loadConfig(project);
+  const request = [{ pr: 132, repo: 'acme/notes' }];
+  assert.match(judgeRequests(request, { project, config, env: {} }), /no review of its diff/u, 'absence retains the normal prerequisite denial');
+  assert.equal(judgeRequests(request, { project, config, env: { [OVERRIDE]: '1' } }), null, 'a real absence can be overridden');
+  assert.equal(readRecord(project, 132, 'acme/notes').reviewer, 'override');
+});
+
+test('known request evidence ignores unrelated unreadable siblings but refuses unreadable target evidence', async (t) => {
+  // process-proof: the command and actual hooks resolve the real origin and review policy for each request.
+  const { project, head, dir: cwd } = repo(t, { ...GATE, github: { ...GATE.github, reviewer: 'none' } });
+  const pr = 5;
+  const config = loadConfig(project).config;
+  const pending = [
+    { id: 'review-owed', kind: 'review', repo: 'acme/notes', head },
+    { id: 'request-sent', kind: 'request', repo: 'acme/notes', head, sent: { at: '2026-01-01T00:00:00Z', head } },
+  ];
+  writeLocalState(project, { ...emptyState(pr, 'acme/notes'), pending, passes: {
+    'agent:critic': { head, reviewer: 'critic', files: null, findings: 0, open: 0 },
+  } });
+  const target = recordFile(project, pr, 'acme/notes');
+  const sibling = recordFile(project, pr, 'other/repo');
+  writeFileSync(sibling, JSON.stringify(emptyState(pr, 'other/repo')));
+  const before = [target, sibling].map(file => readFileSync(file, 'utf8'));
+  const original = { open: fs.openSync, read: fs.readFileSync };
+  let failedFile = sibling;
+  let legacy = null;
+  let failures = 0;
+  const observe = file => {
+    if (file === (failedFile ?? sibling) || file === legacy) failures += 1;
+    if (file === failedFile) {
+      throw Object.assign(new Error('injected EIO'), { code: 'EIO' });
+    }
+  };
+  t.mock.method(fs, 'openSync', (file, ...args) => { observe(file); return original.open(file, ...args); });
+  t.mock.method(fs, 'readFileSync', (file, ...args) => { observe(file); return original.read(file, ...args); });
+  syncBuiltinESMExports();
+  const priorOverride = process.env[OVERRIDE];
+  t.after(() => {
+    if (priorOverride === undefined) delete process.env[OVERRIDE];
+    else process.env[OVERRIDE] = priorOverride;
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', () => {});
+  // Prove both read APIs are observed, including Node's direct readFileSync fast path.
+  for (const read of [() => fs.openSync(sibling, 'r'), () => fs.readFileSync(sibling, 'utf8')]) {
+    failures = 0;
+    assert.throws(read, /injected EIO/u);
+    assert.ok(failures > 0, 'the attempted sibling read is observable');
+  }
+  const results = [];
+  for (const unreadable of ['sibling', 'target']) {
+    failedFile = unreadable === 'sibling' ? sibling : target;
+    for (const override of ['0', '1']) {
+      process.env[OVERRIDE] = override;
+      failures = 0;
+      const forge = quietForge();
+      const post = forge.postComment;
+      let failuresAtEmission = null;
+      forge.postComment = (...args) => {
+        failuresAtEmission = failures;
+        return post(...args);
+      };
+      const code = await runAwaitReview(['5', '--request', '--reviewer', 'chatgpt-codex-connector', '--timeout-sec', '0'], config, project, { forge });
+      results.push({ unreadable, override, surface: 'CLI', allowed: code === 2 && forge.posts.length === 1,
+        denied: code === 5 && forge.posts.length === 0, failures: failuresAtEmission ?? failures });
+      if (unreadable === 'sibling') {
+        assert.equal(failuresAtEmission, 0, 'authorization reads no unrelated sibling before emitting the request');
+      } else {
+        assert.equal(failuresAtEmission, null, 'failed target evidence never reaches request emission');
+      }
+      for (const [surface, handle, payload] of [
+        ['Bash', bash, { tool_name: 'Bash', tool_input: { command: "gh pr comment 5 --body '@codex review'" } }],
+        ['MCP', mcp, { tool_name: 'mcp__github__add_issue_comment', tool_input: { owner: 'acme', repo: 'notes', issue_number: 5, body: '@codex review' } }],
+      ]) {
+        failures = 0;
+        const result = await callHook(handle, { ...payload, cwd }, { cwd, env: { ...process.env } });
+        results.push({ unreadable, override, surface, allowed: result.status === 0,
+          denied: result.status === 2 && /retry/iu.test(result.stderr), failures });
+      }
+    }
+  }
+  failedFile = sibling;
+  assert.throws(() => readLocalState(project, pr, 'acme/notes', { strict: true }), /EIO/u,
+    'normal write-capable reads still capture all adoption sources');
+  failedFile = null;
+  assert.deepEqual([target, sibling].map(file => readFileSync(file, 'utf8')), before);
+  assert.deepEqual(readLocalState(project, pr, 'acme/notes').pending, pending,
+    'post-request marking preserves the owed review and already-sent request without answering or rewriting either');
+  assert.equal(readRecord(project, pr, 'acme/notes'), null, 'a qualifying pass needs no override audit write');
+  // The CLI's gate must read no sibling before postComment. After emission, markRequestsSent legitimately
+  // reads a full write snapshot even though the explicit reviewer skips round bookkeeping.
+  // Hooks have no post-request writer, so their counts cover the entire call.
+  assert.deepEqual(results.map(({ unreadable, override, surface, allowed, denied, failures }) =>
+    ({ unreadable, override, surface, correct: unreadable === 'sibling' ? allowed && failures === 0 : denied && failures > 0 })),
+  results.map(({ unreadable, override, surface }) => ({ unreadable, override, surface, correct: true })));
+
+  // Unlike the already-sent no-op above, each request here owes a durable marking write.
+  // The unrelated sibling is unreadable during authorization, then becomes readable at emission so the
+  // writer can capture all sources. The readable legacy source must be adopted by actual post-request marking.
+  for (const override of ['0', '1']) {
+    process.env[OVERRIDE] = override;
+    const unsent = { id: `request-unsent-${override}`, kind: 'request', repo: 'acme/notes', head };
+    const seed = readLocalState(project, pr, 'acme/notes');
+    seed.pending = [...pending, unsent];
+    writeLocalState(project, seed);
+    legacy = recordFile(project, pr, 'legacy/repo');
+    const adopted = { id: `legacy-review-${override}`, kind: 'review', repo: 'acme/notes', head };
+    const foreign = { id: 'foreign-review', kind: 'review', repo: 'legacy/repo', head };
+    writeFileSync(legacy, JSON.stringify({ ...emptyState(pr, 'legacy/repo'), pending: [adopted, foreign] }));
+    const legacyBefore = readFileSync(legacy, 'utf8');
+    const beforeMarking = readFileSync(target, 'utf8');
+    const forge = quietForge();
+    const post = forge.postComment;
+    failedFile = sibling;
+    failures = 0;
+    forge.postComment = (...args) => {
+      assert.equal(failures, 0, 'even with an unsent obligation, the gate reads no sibling before emission');
+      assert.equal(readFileSync(target, 'utf8'), beforeMarking, 'marking cannot precede request emission');
+      assert.equal(readFileSync(legacy, 'utf8'), legacyBefore, 'the gate cannot move a legacy obligation');
+      failedFile = null;
+      return post(...args);
+    };
+    assert.equal(await runAwaitReview(['5', '--request', '--reviewer', 'chatgpt-codex-connector', '--timeout-sec', '0'], config, project, { forge }), 2);
+    assert.equal(forge.posts.length, 1);
+    assert.ok(forge.posts[0].includes(markerFor({ pr, repo: 'acme/notes', head, reviewer: 'critic', findings: 0, fixed: 0 })),
+      'the emitted request carries the seeded target-pass attestation, including with override enabled');
+    const saved = readLocalState(project, pr, 'acme/notes');
+    const marked = saved.pending.find(entry => entry.id === unsent.id);
+    assert.deepEqual(saved.pending.filter(entry => entry.id !== unsent.id), [...pending, adopted],
+      'marking retains existing obligations and adopts the legacy target obligation exactly once');
+    assert.deepEqual(saved.passes, seed.passes, 'the qualifying target pass remains the selected evidence');
+    assert.deepEqual({ ...marked, sent: undefined }, { ...unsent, sent: undefined });
+    assert.equal(marked.sent.head, 'abcdef1234');
+    assert.ok(Number.isFinite(Date.parse(marked.sent.at)), 'the unsent request is durably marked with a timestamp');
+    assert.notEqual(readFileSync(target, 'utf8'), beforeMarking);
+    assert.equal(readFileSync(sibling, 'utf8'), before[1], 'unrelated repository remains byte-identical');
+    assert.deepEqual(JSON.parse(readFileSync(legacy, 'utf8')).pending, [{ ...adopted, moved: 'acme/notes' }, foreign],
+      'the durable source marks only the adopted target obligation moved and retains its own obligation');
+  }
 });
 
 test('gh comment requests are refused until a review is on record, in every way gh takes a body', (t) => {
@@ -389,7 +708,7 @@ test('aidrian pr signoff --last stores nothing when another write lands between 
   landing(0);
   assert.equal(await last('--check'), 0);
   const each = reads;
-  assert.ok(each > 1, `the command reads the record again after the read it judges: ${reads}`);
+  assert.equal(each, 1, 'the selected evidence comes from one opening read; the write rereads under lock');
   for (const moved of [
     { revision: read.revision + 1, signoffable: { head, flows: ['other'] } },
     // Some writes keep the revision and the write time, as the step's note of a stop on a finding it holds no text for.

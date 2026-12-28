@@ -54,8 +54,14 @@ Each is a row of Claude Code's config menu:
   and closing references of the session's pull requests. Each key they match is looked up in Linear for its title and
   state. A GitHub `#N`, from a `<type>/<N>-slug` branch or an issue a pull request closes, shows as it is.
 - `cacheTtlSeconds`: used until the transcript shows the real cache length.
-- `shareLimits` (off by default): on terminal refresh, share measured five-hour and weekly Claude
+- `shareLimits` (off by default): share measured five-hour and weekly Claude
   limits with the [OpenCode cockpit](../../docs/providers/opencode.md#optional-terminal-cockpit).
+  Every session that runs this mod shares what it measures, whatever its surface: a terminal session
+  on its pane refresh, and one with no pane, such as a `-p` run or the desktop app, on its own
+  measurement, at most once every two minutes. A session that does not run it shares nothing, which is
+  the case for a host that starts Claude Code with its hooks off or without the user settings that
+  enable this mod: OpenCode's `claude-agent` provider does both, so `aidrian limits refresh` takes the
+  reading those sessions cannot ([The shared Claude reading](../../docs/providers/opencode.md#the-shared-claude-reading)).
   The pane also shows recent Codex measurements from OpenCode. Only window names, percentages,
   reset times and measurement times go into private `~/.cache/aidrian/{anthropic,openai}-limits.json`
   files. These are per OS user; avoid sharing across multiple accounts. Readings expire on reset

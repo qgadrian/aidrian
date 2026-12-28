@@ -308,6 +308,71 @@ describe('aidrian-mod band', () => {
   })
 })
 
+// Only a terminal session draws a pane, and only its poller published what the session measured. Every other surface
+// measures the same account and dropped all of it, so a cockpit sidebar mirroring the exchange sat on the last
+// terminal session's reading while the SDK spent that account.
+describe('the limit exchange off the terminal', () => {
+  const SCRIPT = '/fake/aidrian/lib/subscription-cache.mjs'
+  const SHARING = { options: { shareLimits: true } }
+  const RESETS = new Date(50 * 3_600_000).toISOString()
+
+  const measure = ($: Engine) =>
+    $.session.measure({ context: { percent: 40, window: 200_000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 15, resetsAt: RESETS }] } as never)
+
+  const published = (state: World) => state.runs.filter(run => run.argv[1] === SCRIPT).map(run => JSON.parse(String(run.argv[2])))
+
+  test('a session with no pane publishes the limits it measured, once per window', SHARING, async ($, on) => {
+    on('session.measure', () => ({ changed: [] }))
+    const state = world({ files: new Set([...BASE_FILES, SCRIPT]) })
+    const clock = await startIn($, on, state, 'desktop')
+
+    await measure($)
+    await clock.settle()
+
+    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }] }])
+
+    await measure($)
+    await clock.settle()
+
+    expect(published(state).length).toBe(1)
+  })
+
+  // An empty reading published over a good one leaves the sidebar mirroring it with nothing, and would spend this
+  // session's publication for two minutes on it, so the valid measurement right behind it would wait.
+  test('a measurement with no usable window publishes nothing and leaves the next one its turn', SHARING, async ($, on) => {
+    on('session.measure', () => ({ changed: [] }))
+    const state = world({ files: new Set([...BASE_FILES, SCRIPT]) })
+    const clock = await startIn($, on, state, 'desktop')
+
+    // No window at all, as for an account without a subscription, then one the exchange's validator would reject.
+    await $.session.measure({ context: { percent: 40, window: 200_000 }, rateLimits: [] } as never)
+    await clock.settle()
+
+    expect(published(state)).toEqual([])
+
+    await $.session.measure({ context: { percent: 40, window: 200_000 }, rateLimits: [{ kind: 'seven_day', percentUsed: 150, resetsAt: RESETS }] } as never)
+    await clock.settle()
+
+    expect(published(state)).toEqual([])
+
+    await measure($)
+    await clock.settle()
+
+    expect(published(state)).toEqual([{ at: 0, limits: [{ kind: 'seven_day', percent: 15, resetsAt: 50 * 3_600_000 }] }])
+  })
+
+  test('a session that shares nothing publishes nothing', async ($, on) => {
+    on('session.measure', () => ({ changed: [] }))
+    const state = world({ files: new Set([...BASE_FILES, SCRIPT]) })
+    const clock = await startIn($, on, state, 'desktop')
+
+    await measure($)
+    await clock.settle()
+
+    expect(published(state)).toEqual([])
+  })
+})
+
 describe('aidrian-mod surfaces', () => {
   test('draws the band on the terminal and nothing of its own in the desktop app', async ($, on) => {
     on('session.model', () => ({ value: 'claude-opus-5-5' }))

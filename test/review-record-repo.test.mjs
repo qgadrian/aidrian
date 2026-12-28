@@ -15,7 +15,7 @@ import { sweepDrafts } from '../plugins/aidrian/lib/review/drafts.mjs';
 import { brotliCompressSync } from 'node:zlib';
 
 import { answerOwed } from '../plugins/aidrian/lib/review/pending.mjs';
-import { emptyState, noteLocalOutcome, noteOutcome, otherRecordMessage, readLocalState, readRecord as readStepRecord, recordFile, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, noteLocalOutcome, noteOutcome, otherRecordMessage, owed, owedElsewhere, readLocalState, readRecord as readStepRecord, recordFile, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as mergeRule } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { check as fallbackRule } from '../plugins/aidrian/lib/rules/review-fallback.mjs';
 import { question } from '../plugins/aidrian/lib/review/quota.mjs';
@@ -268,23 +268,39 @@ test('p9: a record naming no repository in a folder another remote keys is nobod
   assert.equal(merge({ ...me, project: me.project() }, `gh pr merge 12 --match-head-commit ${HEAD}`), null, 'nor does the merge guard count it');
 });
 
-test('p9: an entry the owed repository`s own record holds is counted there alone, when the other record cannot be marked', (t) => {
-  // adoptOwed marks a moved entry where it can write; where it cannot, owedElsewhere skips the entry by id.
+test('p9: a failed source mark reports partial persistence while the adopted entry and its answer count only at the destination', (t) => {
+  // The destination is written before the source mark. An I/O error reports failure, not rollback or success.
+  // The read-only source stays unmarked; owedElsewhere still skips the destination's entry by id.
   const two = `${unique('two')}/b`;
   const c = checkout(t, [['origin', `https://github.com/${two}.git`], ['up', 'https://github.com/c10/d.git']]);
   const e1 = { id: 'e1', kind: 'review', head: HEAD, at: '2026-10-01T00:00:00Z', by: 'H', repo: 'c10/d' };
   writeLocalState(c.project, { ...emptyState(12, two), pending: [e1] }, { repo: two });
   const held = recordFile(c.project, 12, two);
+  const sourceBytes = readFileSync(held, 'utf8');
+  const destination = recordFile(c.project, 12, 'c10/d');
+  assert.equal(existsSync(destination), false);
   chmodSync(held, 0o444);
   t.after(() => {
     try {
       chmodSync(held, 0o644);
     } catch {}
   });
-  writeLocalState(c.project, noteOutcome({ ...emptyState(12, 'c10/d'), rounds: [{ head: HEAD }] }, { status: 'received', head: HEAD }, () => false, 'c10/d'), { repo: 'c10/d' });
+  assert.throws(() => writeLocalState(c.project, noteOutcome({ ...emptyState(12, 'c10/d'), rounds: [{ head: HEAD }] }, { status: 'received', head: HEAD }, () => false, 'c10/d'), { repo: 'c10/d' }), { code: 'EACCES', path: held, reviewPersistence: true });
+  assert.equal(readFileSync(held, 'utf8'), sourceBytes, 'the failed mark changes no source bytes');
   assert.equal(JSON.parse(readFileSync(held, 'utf8')).pending[0].moved, undefined, 'the other record could not be marked');
   assert.equal(readLocalState(c.project, 12, 'c10/d').pending[0].id, 'e1', 'c10/d`s own record took the entry first');
-  assert.equal(answerOwed(c.project, 12, 'review', { head: HEAD, by: 'attest', repo: 'c10/d', isAncestor: () => false }), 1);
+  const adopted = JSON.parse(readFileSync(destination, 'utf8'));
+  assert.deepEqual(adopted.pending, [e1], 'exactly one complete entry persists despite the reported failure');
+  assert.deepEqual([adopted.outcome.status, adopted.outcome.head], ['received', HEAD]);
+  assert.deepEqual(owed(adopted).map((entry) => entry.id), ['e1'], 'adoption alone does not answer the owed review');
+  assert.deepEqual(owedElsewhere(c.project, 12, 'c10/d'), [], 'the unmarked source adds no duplicate obligation');
+  assert.notEqual(merge(c, `gh pr merge 12 -R c10/d --match-head-commit ${HEAD}`), null, 'the destination still owes its review');
+  assert.throws(() => answerOwed(c.project, 12, 'review', { head: HEAD, by: 'attest', repo: 'c10/d', isAncestor: () => false }), { code: 'EACCES', path: held, reviewPersistence: true });
+  assert.equal(readFileSync(held, 'utf8'), sourceBytes, 'answering also reports the failed mark without changing the source');
+  const answered = JSON.parse(readFileSync(destination, 'utf8'));
+  assert.deepEqual(answered.pending.map((entry) => [entry.id, entry.repo, entry.answered?.head, entry.answered?.by]), [['e1', 'c10/d', HEAD, 'attest']], 'the answer persists once at the destination');
+  assert.deepEqual(owed(answered), []);
+  assert.deepEqual(owedElsewhere(c.project, 12, 'c10/d'), []);
   assert.equal(merge(c, `gh pr merge 12 -R c10/d --match-head-commit ${HEAD}`), null, 'answered in c10/d`s own record, it is not counted again from the other');
 });
 

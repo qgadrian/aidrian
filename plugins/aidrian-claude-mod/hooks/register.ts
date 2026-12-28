@@ -3,7 +3,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { alertText } from '../lib/format.mjs'
 import { formatDuration, untilText } from '../lib/pane-data.mjs'
 import { runnerFor } from '../lib/snapshot-client.mjs'
-import { alertsOn, engineIo, recordCacheBucket, recordTurnEnd, recordUsage, registerPane } from './pane'
+import { alertsOn, engineIo, recordCacheBucket, recordTurnEnd, recordUsage, registerPane, shareMeasurement } from './pane'
 
 // The notifications: a long turn done, an approval or a question waiting, an engine notification, a failed Bash
 // command, a compaction, and a rate limit at 85% and 90%. Every text and title shown goes through format.mjs's
@@ -112,6 +112,13 @@ export const register: Register = (on, options) => {
 
   on('session.measure', async ($, e, next) => {
     await recordUsage($, e)
+
+    // Every surface measures the account's limits; only a terminal session has a pane poller to publish them. Sharing
+    // here is what keeps another client's sidebar current while this account is spent through the SDK or a `-p` run.
+    if (options.shareLimits === true) {
+      await shareMeasurement($).catch(() => undefined)
+    }
+
     const now = await $.clock.now()
 
     for (const window of e.rateLimits) {

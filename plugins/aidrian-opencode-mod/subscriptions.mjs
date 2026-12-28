@@ -103,9 +103,12 @@ export function ageLabel(ms) {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 }
 
+// The age dates the measurement the account answered with, not this sidebar's read of it. For a source read live the
+// two are the same moment, but the shared Claude reading is taken by another client and only mirrored here, so its
+// label would otherwise claim a read that is minutes old for a measurement that is hours old.
 export function readingLabel(age, stale) {
   const prefix = stale ? 'Stale · last' : 'Last';
-  return `${prefix} read ${age} ago`;
+  return `${prefix} measured ${age} ago`;
 }
 
 // A refresh replaces the readings it got and keeps the ones it did not: a source that failed, timed

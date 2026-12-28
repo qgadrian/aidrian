@@ -6,19 +6,22 @@
 // service restarts. Both are instruction defects, so the contract is on the instructions.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
+import { quorumRoles } from '../plugins/aidrian/lib/quorum.mjs';
+import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
 
 const DOC = path.join(import.meta.dirname, '..', 'docs', 'providers', 'opencode.md');
 const text = readFileSync(DOC, 'utf8');
 
 // The body of one heading, up to the next heading of the same or a higher level.
-function section(title) {
+function section(title, from = text) {
   const level = title.replace(/[^#]/gu, '').length;
-  const start = text.indexOf(`\n${title}\n`);
+  const start = from.indexOf(`\n${title}\n`);
   assert.notEqual(start, -1, `missing section: ${title}`);
-  const body = text.slice(start + title.length + 2);
+  const body = from.slice(start + title.length + 2);
   const next = body.search(new RegExp(String.raw`^#{1,${level}} `, 'mu'));
   return (next === -1 ? body : body.slice(0, next)).replace(/^\n+/u, '');
 }
@@ -128,5 +131,132 @@ test('an install can be verified without a checkout of this repository', () => {
   // never a `node scripts/...` path that only a checkout has.
   for (const line of lines) {
     assert.doesNotMatch(line, /^node scripts\//u, `${line} needs a checkout of this repository`);
+  }
+});
+
+// The README is the only install page a fresh machine reads, so its OpenCode section has to carry
+// every step, not a pointer alone: a reader who stops there got the plugin and no agents.
+const ROOT = path.join(import.meta.dirname, '..');
+const readme = readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+const openCode = () => section('### OpenCode', readme);
+// A fenced block of any language, for a snippet a reader pastes rather than runs.
+const fenced = (body) => [...body.matchAll(/```[a-z]*\n([\s\S]*?)```/gu)].map(([, block]) => block);
+
+// Required setup, by the section's own boundary: everything before its first optional subsection. A step below that
+// heading reads as present in the section while a reader who skips the optional part never reaches it, so the install
+// is read from above the line and not from the section as a whole.
+function requiredSetup() {
+  const body = openCode();
+  const optional = body.search(/^#### .*\(optional\)$/mu);
+  assert.notEqual(optional, -1,
+    'the OpenCode section marks no optional subsection, so required setup has no boundary to read it from');
+  return body.slice(0, optional);
+}
+
+// The block of required setup that installs the roles: the one that previews and applies the selection this section
+// tells a reader to install. A further block showing a custom selection is left alone, and cannot stand in for this
+// one, since a reader who follows the section runs this selection and no other.
+// The whole argument list, anchored: the installer takes `--review-team` as the only selection, so
+// `--review-team-only` or `--review-team aidrian-explorer` is a command that installs nothing. These two patterns
+// are the only ones any check of the install uses, so no looser match of a neighbouring example can satisfy one.
+const PREVIEW = /^node \S*opencode-agent-setup\.mjs install --review-team$/u;
+const APPLY = /^node \S*opencode-agent-setup\.mjs --apply install --review-team$/u;
+
+function installBlock() {
+  const blocks = fenced(requiredSetup())
+    .map((text) => text.split('\n').map((line) => line.trim()).filter(Boolean))
+    .filter((lines) => lines.some((line) => PREVIEW.test(line)) && lines.some((line) => APPLY.test(line)));
+  assert.equal(blocks.length, 1, 'required setup must hold exactly one block that previews and applies the install '
+    + `of --review-team, the selection the section gives; it holds ${blocks.length}`);
+  return blocks[0];
+}
+
+test('the README OpenCode section installs the agents, not the plugin alone', () => {
+  const lines = installBlock();
+  assert.ok(lines.findIndex((line) => PREVIEW.test(line)) < lines.findIndex((line) => APPLY.test(line)),
+    'the README applies the agent install before previewing it');
+});
+
+test('the README agent install says where the checkout it runs from comes from', () => {
+  // `opencode plugin add` makes no checkout, and the installed plugin puts `aidrian` on the PATH only inside an
+  // OpenCode shell, so a bare relative path here leaves a reader in their own terminal with nothing to run.
+  const lines = commands(requiredSetup());
+  const setup = lines.findIndex((line) => /opencode-agent-setup\.mjs/u.test(line));
+  const clone = lines.findIndex((line) => /^git clone /u.test(line));
+  assert.ok(clone !== -1 && clone < setup,
+    'the agent install runs a path out of a checkout the README never tells the reader to make');
+  // The restart the roles need, read from the install block itself: a reader who installs roles and stops there must
+  // still have been told to restart, so neither the later restart for the orchestration option nor one under its
+  // heading can stand in for this one, wherever the option's own literal happens to sit.
+  const inBlock = installBlock();
+  const apply = inBlock.findIndex((line) => APPLY.test(line));
+  assert.ok(inBlock.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
+    'the block that installs the roles never restarts the service, so a reader who stops there never does');
+  assert.match(openCode(), /started after/u,
+    'the README does not say that a session already open keeps the roles it started with');
+});
+
+test('the README says which roles the selection it gives installs, and that it is one selection', () => {
+  // The selection itself, so a role added to or dropped from the product quorum fails this rather than the README
+  // naming six roles the command no longer installs.
+  const { roles, judge } = quorumRoles('product', DEFAULTS.quorum);
+  const team = new Set([coordinator, ...[...Object.values(roles), judge].map(({ agent }) => `aidrian-${agent}`)]);
+  assert.ok(team.size > 1, 'the product quorum resolved to no roles, so this check proves nothing');
+  for (const id of team) {
+    assert.ok(openCode().includes(id), `--review-team installs ${id}, and the README does not name it`);
+  }
+  assert.match(openCode(), /install aidrian-coordinator aidrian-explorer/u,
+    'the README gives no custom selection, so a reader needing another role has no form to copy');
+});
+
+test('the README OpenCode section names the option a coordinated launch needs', () => {
+  // The option as a reader pastes it, not the word: prose about orchestration with no literal leaves nothing to copy.
+  const body = openCode();
+  assert.ok(fenced(body).some((block) => block.includes('"orchestration": true')),
+    'no snippet in the section carries the option literal a coordinated launch needs');
+  assert.match(body, /sessionGuards/u,
+    'the section edits the plugin entry without saying to keep the session guards option it may already hold');
+  // The plugin reads the option as it loads, so the restart a reader needs is the one after the edit, not the
+  // earlier one that picked the roles up.
+  const after = body.slice(body.lastIndexOf('"orchestration": true'));
+  assert.ok(commands(after).some((line) => /^opencode service restart$/u.test(line)),
+    'nothing restarts the service after the option is saved, so the reader runs a plugin that never read it');
+});
+
+test('the README OpenCode section says the roles other than the coordinator are not primary agents', () => {
+  const body = openCode();
+  assert.ok(!/pending/u.test(body),
+    'the README calls something pending, so a reader looks for nothing to install');
+  assert.match(body, /subagent/u,
+    'the README does not say that the installed roles other than the coordinator are subagents, '
+    + 'so a reader looks for them in the agent switcher');
+  assert.match(body, /primary/u, 'the README does not say which installed role is a primary agent');
+});
+
+test("every provider-doc anchor the README's OpenCode section links resolves to a heading there", () => {
+  const anchors = [...openCode().matchAll(/\(docs\/providers\/opencode\.md#([a-z0-9-]+)\)/gu)].map(([, id]) => id);
+  assert.ok(anchors.length, 'the section links the provider doc nowhere, so a reader has no detail to go to');
+  const headings = new Set([...text.matchAll(/^#{2,4} (.+)$/gmu)]
+    .map(([, title]) => title.toLowerCase().replaceAll(/[^a-z0-9 -]/gu, '').replaceAll(' ', '-')));
+  for (const id of new Set(anchors)) {
+    assert.ok(headings.has(id), `the README links docs/providers/opencode.md#${id}, which is no heading there`);
+  }
+});
+
+test('every script the README tells a reader to run is in this repository', () => {
+  // The whole argument, not a path found inside it: a command naming `bad/plugins/.../setup.mjs` must fail this,
+  // and a basename match or a leading directory skipped by the pattern would pass it.
+  const args = [...readme.matchAll(/^node (?:"[^"]*"|\S+)/gmu)]
+    .map(([line]) => line.slice('node '.length).replaceAll('"', ''));
+  // A path inside the installed package, written against a shell variable holding its root, resolves to the same
+  // file in this repository: `${aidrian_dir}codex/install-agents.mjs` is `plugins/aidrian/codex/install-agents.mjs`.
+  const local = args.map((arg) => arg.replace(/^\$\{aidrian_dir\}/u, 'plugins/aidrian/'))
+    .filter((arg) => !arg.startsWith('$') && !arg.startsWith('/'));
+  assert.equal(local.length, args.length, `a script path this check cannot resolve: ${args.join(', ')}`);
+  assert.ok(local.length >= 3, 'the README runs fewer scripts than its install sections have, so this reads too few');
+  for (const arg of new Set(local)) {
+    // A file, not merely a path: node reports MODULE_NOT_FOUND for a directory, which `existsSync` accepts.
+    const target = statSync(path.join(ROOT, arg), { throwIfNoEntry: false });
+    assert.ok(target?.isFile(), `the README tells a reader to run ${arg}, which is no file in this repository`);
   }
 });

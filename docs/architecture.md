@@ -80,6 +80,11 @@ test/                               node --test suites
   A test holds the rule for the plugin's callers, and the `skill-writer` checklist for new skills.
 - **Hooks**: `hooks/hooks.json` names the events. Each event runs one `scripts/hook-*.mjs`.
   The Bash and write rules live in `lib/rules/`. [hooks.md](hooks.md) describes each one.
+  Stop opens one captured regular-file extent through `transcript-lines.mjs`, scans backwards to the actual prompt,
+  then folds complete lines forwards through `transcript-actions.mjs`. `pr-auto-merge-verdicts.mjs` reads gate output;
+  its candidate predicate grants no authority without a settled call. `transcript-prompts.mjs` keeps Stop, reply and
+  strict typed-grant policies distinct from host attendance. `transcript.mjs` retains usage, files, tasks and its
+  text-returning readers. Reminder and resume accounting stream the whole session without the display usage cache.
 - **Hosts and trackers**: hook payloads pass through `lib/hosts/` on their way in, so the hooks read one standard, and config.json's short `tracker` key
   expands through `lib/trackers/`. [Adding a host, a tracker, or a forge](providers/adding-a-host.md) has the files.
 - **Forges**: every command, hook, and step that reads or writes a pull request, its checks, or its repository on the

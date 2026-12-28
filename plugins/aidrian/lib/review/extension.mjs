@@ -34,7 +34,7 @@ import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 import { givenRepo, hostOf, repoFlag, repoName } from '../remotes.mjs';
 import { readGate, asLanded } from './waiver-stand.mjs';
-import { appendVerdict, JUDGE_ID, sameRevision, unreadRepo, urlRef, USAGE, VERDICT_UNREAD, verdictNext, waiverGate } from './waiver.mjs';
+import { appendVerdict, JUDGE_ID, unreadRepo, urlRef, USAGE, VERDICT_UNREAD, verdictNext, waiverGate } from './waiver.mjs';
 import { changedFiles, diffLines, mergeBase, resolve } from './diff.mjs';
 import { holdToBase } from './in-force.mjs';
 import { classify } from './plan.mjs';
@@ -42,7 +42,7 @@ import { postContext, readReading, shellQuote } from './dispatch.mjs';
 // One reading of a red flag, a full reason or the bare name a posted copy keeps (publish.mjs flagName).
 import { flagName } from './publish.mjs';
 import { isFindingId, twinMatch } from './findings.mjs';
-import { checkId, heldMessage, mergePending, publishState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
+import { checkId, heldMessage, mergePending, publishState, readRecord, sameCommit, SHA_REF, unchangedReview, writeLocalState } from './state.mjs';
 
 export { checkId };
 
@@ -760,6 +760,8 @@ export async function runExtend(args, project, config, deps = {}) {
   const { state } = record;
   const env = deps.env ?? process.env;
   if (opts.judge !== null) return runLanding({ opts, project, config, forge, repo, view, held, onPr, comments, state, local: record.local, env, gate: deps.gate ?? {}, close });
+  // Ordinary Human answers and verdicts keep the same opening obligations as the landing route and its baseline.
+  state.pending = mergePending(record.local?.pending, state.pending);
   let entry;
   if (opts.verdict) {
     entry = recordVerdict(state, { verdict: opts.verdict, reason: opts.reason, head: opts.head, current, check: opts.check, unattended: () => unattendedRule(project, forge, view) });
@@ -768,7 +770,7 @@ export async function runExtend(args, project, config, deps = {}) {
     const by = runGit(['config', 'user.name'], project.root).stdout.trim() || 'unknown';
     entry = recordHuman(state, { answer: opts.human, by, session: sessionIdentity(env).session, current, check: opts.check });
   }
-  writeLocalState(project, state, { repo });
+  writeLocalState(project, state, { repo, decide: unchangedReview(opts.pr) });
   const unposted = held === null ? 'the forge named no base branch, so nothing was posted' : null;
   const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, opts.pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() }, `extension ${entry.status}`, postContext({ forge, repo, n: opts.pr, project, configs: [held.committed, config], env })) : unposted;
   try {
@@ -807,7 +809,7 @@ async function runLanding({ opts, project, config, forge, repo, view, held, onPr
   if (typeof current !== 'string' || !SHA_REF.test(current)) throw new Error('cannot read the pull request\'s head: a verdict binds to one head');
   if (opts.head !== null && !sameCommit(opts.head, current)) throw new Error(`the pull request's head is ${current.slice(0, 7)}, not ${opts.head.slice(0, 7)}: the verdict binds to the current head`);
   // `local` is this machine's record file of the read `state` was built from: the write below is refused when the file
-  // changed since (sameRevision), and its owed entries are kept.
+  // changed eligibility evidence since, and its owed entries are kept.
   state.pending = mergePending(local?.pending, state.pending);
   const check = waiting(state, 'judging', opts.check);
   let entry = null;
@@ -828,8 +830,8 @@ async function runLanding({ opts, project, config, forge, repo, view, held, onPr
     if (!sameCommit(said.head, current)) throw new Error(`the pull request moved to ${said.head.slice(0, 7)} while the verdict was recorded: run the review step again`);
   }
   const waiver = appendVerdict(state, { project, config, pr: opts.pr, head: current, verdict: opts.verdict === 'land' ? 'waive' : 'refuse', reason: opts.reason, judge: opts.judge, env });
-  sameRevision(project, opts.pr, repo, local);
-  writeLocalState(project, state, { repo });
+  writeLocalState(project, state, { repo, decide: unchangedReview(opts.pr, undefined,
+    `the review record of #${opts.pr} changed while the verdict was recorded: run again`) });
   const unposted = held === null ? 'the forge named no base branch, so nothing was posted' : null;
   const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, opts.pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() }, `extension ${opts.verdict}`, postContext({ forge, repo, n: opts.pr, project, configs: [held.committed, config], env })) : unposted;
   if (entry) {

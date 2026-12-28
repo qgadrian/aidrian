@@ -264,13 +264,63 @@ export async function findTranscript(io, { configDir, session }) {
   return newest?.realPath ?? null;
 }
 
+// How often a session publishes the limits it measured itself, when no pane poller publishes them for it.
+export const SHARE_EVERY_MS = 120000;
+
+const SHARED_KINDS = new Set(['five_hour', 'seven_day']);
+const WINDOW_AHEAD_MAX_MS = 8 * 86400000;
+
+// The windows of a measurement worth publishing, by the same test the exchange's own validator applies to each window
+// (the aidrian plugin's subscription-cache.mjs `windows`), which this cannot import: it belongs to another plugin,
+// resolved at run time through the checked runner. test/claude-mod-servers.test.mjs holds the two to one table of
+// cases, so neither drifts from the other.
+//
+// An engine reports no window at all for an account without a subscription, only the weekly one on a plan with no
+// five-hour window, and a reset time that does not parse, has passed, or is implausibly far ahead. Publishing a
+// reading the validator empties writes an empty one, and an empty reading on disk does not read as "no limits" but as
+// "no reading": it replaces a good reading another session took, and the sidebar mirroring it has nothing to show.
+export function usableLimits(limits, at) {
+  return (limits ?? []).filter((item) => SHARED_KINDS.has(item?.kind)
+    && Number.isFinite(item.percent) && item.percent >= 0 && item.percent <= 100
+    && Number.isSafeInteger(item.resetsAt) && item.resetsAt > at && item.resetsAt <= at + WINDOW_AHEAD_MAX_MS);
+}
+
+// How old a queued measurement may be when it is published. The exchange refuses an older one, so publishing it would
+// spend a process, and a session's turn, on a reading that cannot land.
+export const PENDING_MAX_AGE_MS = 600000;
+
+// Whether a queued measurement is worth publishing at this instant: one exists, it is young enough for the exchange to
+// accept, and a window of it survives the validator. One rule in one place, asked by the poller's publication and by a
+// session's own alike, so neither admits a record the other would drop.
+export function publishable(record, at) {
+  return record !== null && record !== undefined && at - record.at < PENDING_MAX_AGE_MS && usableLimits(record.limits, at).length > 0;
+}
+
+// Whether this session publishes the measurement it holds. A terminal session's pane poller already publishes on its
+// own schedule, so the measure hook stays out of its way; on every other surface, such as the SDK, a `-p` run, or the
+// desktop app, no poller runs and an unpublished measurement dies with the process. That is the case this exists for:
+// a client driving Claude Code through the SDK measures the account's limits on every reply and would otherwise leave
+// another client's sidebar showing a reading from the last terminal session, hours old, while it spends that account.
+// A clock that moved backwards counts as due, so one bad reading cannot block every later measurement.
+export function sharesNow({ at, lastAt, hasMeasurement, hasPoller }) {
+  if (!hasMeasurement || hasPoller) return false;
+  if (!Number.isFinite(lastAt)) return true;
+  return at - lastAt >= SHARE_EVERY_MS || at < lastAt;
+}
+
+// `{ limits, sent }`: the Codex reading the exchange answered with, or null when it could not run or its answer could
+// not be read, and whether a measurement of ours was handed over at all. A caller paces its publications by the second,
+// never by the first: the exchange is asked for Codex even with nothing of ours to send, and a record dropped here was
+// never sent, so the next measurement should not wait out an interval spent on it. A run that reached the exchange
+// counts as sent whatever came back, since the write happens before the answer is read.
 export async function refreshLimits(io, target, pending) {
   const at = await io.now();
-  if (pending.current && at - pending.current.at >= 600000) pending.current = null;
+  // Age and content together: a five-hour window measured eight minutes ago may be over, which its age does not catch.
+  if (!publishable(pending.current, at)) pending.current = null;
   const measured = pending.current;
   const limits = await exchangeLimits(io, target, measured).catch(() => null);
   if (limits !== null && pending.current === measured) pending.current = null;
-  return limits;
+  return { limits, sent: measured !== null };
 }
 
 export async function exchangeLimits(io, target, measured) {

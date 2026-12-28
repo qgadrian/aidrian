@@ -17,6 +17,25 @@ import { CONTINUATION_LEAD, resumeRead } from '../plugins/aidrian/lib/transcript
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
+import { newResumeFold } from '../plugins/aidrian/lib/transcript.mjs';
+import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
+
+test('incremental resume transitions agree with full text for failed, unresumed and successful work', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'resume-fold-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'session.jsonl');
+  for (const opening of [user('go'), user('Handoff continuation: resume'), user('<command-name>/aidrian:session-continue</command-name>')]) {
+    const text = lines(opening, turn(10_000), '{broken', turn(30_000, [{ name: 'Edit', error: true }]),
+      turn(40_000, ['Read']), turn(50_000, ['Edit']), turn(100_000, ['Agent']));
+    writeFileSync(file, text.replaceAll('\n', '\r\n'));
+    const reader = openTranscript(file);
+    const fold = newResumeFold(WORK);
+    try {
+      for (const { line } of reader.forward()) fold.add(line);
+    } finally { reader.close(); }
+    assert.deepEqual(fold.result, resumeRead(text, WORK));
+  }
+});
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const PLAN_HOOK = path.join(path.dirname(HOOK), 'hook-plan-exit.mjs');

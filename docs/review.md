@@ -89,9 +89,11 @@ diff. `depth: "split"` cuts the change into slices that run in parallel, then on
   splits after its second failure. A one-file slice or the cross pass that keeps failing is `stuck` on its third attempt,
   and so is a plan command's own slice pass, which is never cut: its failure reason never says it runs as two halves.
   A review with a slice or the cross pass missing is never `received`.
-- **Steps**: at most `review.split.parallel` (4) slices run per step, so a step fits one shell call; `running` asks
-  for the next. After a fix, only the slices the fix touches run again, and the cross pass.
-- The `self` engine splits into one agent dispatch per slice. The review bot cannot split.
+- **Steps**: at most `review.split.parallel` (4) of this machine's own reviewer passes run per step, so a step fits
+  one shell call; `running` asks for the next. After a fix, only the slices the fix touches run again, and the cross pass.
+- The `self` engine splits into one agent dispatch per slice, and returns every pending slice at once: `parallel`
+  bounds the passes the step runs itself, so it bounds no agent dispatch, and the step ends where the session's
+  dispatch begins. The review bot cannot split.
 
 Turn it on with a rule, such as `{ "when": { "lines": { "over": 1500 } }, "depth": "split" }`. Before making it a
 default above a threshold, measure it on your own history:
@@ -412,6 +414,10 @@ marked moved in the other once the owed repository's own record is written. Only
 state folder is marked: one in a folder another remote's URL keys belongs to another checkout, which may have no record
 of that repository to count the entry in, so it is never written. Where the other is not marked, the entry counts here
 in the owed repository's own record alone, matched by id, so its answer lands where the merge guard reads it.
+If marking a source in this project's own state folder fails, the command reports the I/O error even though the
+destination record was already written. That adoption, or an answer already saved there, is not rolled back; the
+unmarked source still adds no duplicate obligation by id. A later write that again tries to mark the unwritable
+source reports the error too, rather than claiming the whole write succeeded.
 The default state folder follows `origin`'s URL ([project-folder.md](project-folder.md#local-state)): after a change of
 remotes, a record is also looked for in the folder each other remote's URL keys, and found there while that remote
 exists. A record there must name the repository read: one that names none was another repository's origin's, and is
@@ -622,9 +628,10 @@ its `answers`. One more, one less, or one a reviewer records again at any time, 
 on what is there: the invariant is disputed again at the next step, which prints its `--overrule` command. A `violated`
 result that waits to run again counts as well, so its new answer can ask once more. Until that step, `--overrule`, its
 `--check`, and `--last` make the same comparison and refuse. `--overrule` and `--last` also refuse when another command
-wrote the record after they read it: they record nothing, in the sign-off store either, and ask to be run again, except
-in the milliseconds between that check and their own write, since records take no lock, and except for a write to the
-old-name record file by a plugin from before records were kept per repository. An overrule or a dispute an older release
+wrote selected evidence after they read it: they record nothing, in the sign-off store either, and ask to be run again.
+An independent pass or a sign-off of another flow is retained without invalidating the selected evidence.
+The final check and both writes hold the complete local record and companion lock set, including old-name sources.
+An older plugin that does not take these locks is not a cooperating writer. An overrule or a dispute an older release
 wrote has no `answers`: it counts on its own head alone, whatever is recorded there. An empty list, or anything but a
 list, answers nothing.
 
@@ -2449,7 +2456,7 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   closed it, and `from` the head that last recorded it open or accepted when that is an ancestor of `to`, else the
   merge base. A fix in a quiet push gets that push alone, and a rebased head gets a range git can show. An entry closed
   as `fixed` or `not_reported` posts no title on any repository.
-- *Two writers.* A step writes the record whole, with no lock, so each write keeps what a write it did not read made in
+- *Two writers.* A step writes the record whole under local cooperative locks, and each write keeps what a write it did not read made in
   the index, as it merges `pending`: before every write, from this machine's record on disk, and, with
   `review.publish.inline` on, from the pull request's posted record, read again just before the step posts. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
@@ -2467,18 +2474,20 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
 - *A command while a step runs.* Every write of the record, the step's and each command's, first reads this machine's
   record file again (`plugins/aidrian/lib/review/state.mjs` writeState).
   Another write landed there since its own read when that file, the repository's own record file, is not as the writer
-  read it, or last wrote it, by revision and write time, whatever revision the pull request's posted copy or an
+  read it, or last wrote it, by the observed values, whatever revision the pull request's posted copy or an
   old-name record merged into its state gave the record it builds on.
   It must continue the review read, by its first round, as the writer does; a record read with no round yet is
   continued by any, so a write during the first round counts, and a writer that started another review takes nothing.
   The writer then takes that write in by the merge two record files get above, with its own record as the base, so its
-  own changes stand: the Human entries, the owed entries, each pass recorded after its read, each finding index entry
+  independent changes stand: the Human entries, the owed entries, each independently changed pass, each finding index entry
   it lacks, what the index merge above keeps, and the higher id counter and revision, the floor of its own write.
-  Each pass result carries `at`, when it was recorded; of a pass both
-  hold, the one recorded last counts, on any head, as two writes one after the other would leave it, and a pass taken
-  is taken as written. A release of a held finding stays on its index entry (`released`, on this machine alone, with the
+  Each pass is indivisible evidence. Its opening value, candidate value and latest disk value are compared:
+  independent changes survive, identical changes coalesce, and divergent changes to the same pass, including a deletion
+  against a replacement, refuse before writing, regardless of timestamp. Without an opening snapshot, a conflicting
+  replacement refuses too. A release of a held finding stays on its index entry (`released`, on this machine alone, with the
   `at` of each result that held it), so a step that read the record before the release takes it in: every copy of the
-  hold goes, one the step carried into a newer result included, and that result stands. A result the release did not read
+  hold goes. A stale writer that also replaced or deleted that pass retries from a fresh read rather than overwriting
+  the release. A result the release did not read
   that reports the finding voids the release, so the hold stays until the next one.
   A pass in the record it read that it dropped, such as a slice of a replaced packing, is not
   taken back. The extension checks are the one exception to that merge, when the file's are not the ones the writer
@@ -2495,19 +2504,35 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   returns `incomplete` with `retry_recommended` and `recorded_meanwhile` (the passes, and `extensions`), so no merge
   counts it as finished and no owed review is answered by it, and the next step decides from the record with them,
   reading the checks again from it.
-  Three limits stay, each failing closed. The round evidence the step derived before its save (a round's open findings
+  Limits stay, each failing closed. The round evidence the step derived before its save (a round's open findings
   and the cap's cause) is saved beside that retry until the next step on that head derives it again. A finding the
   step closed as not reported while a concurrent `aidrian pr attest` reported it again keeps its closed index entry
-  beside the open finding in the pass. A finding the step moved to a fresh id while another command recorded it under
-  the old id holds both ids, one more open finding.
+  beside the open finding in the pass when the changes affect different passes.
   A write with no other write since its read writes what it holds.
-  No lock spans the read and the write, so a write landing between them is still lost; that window is one write, not a
-  step. Two writes that mint one id for different findings keep the first entry the writer holds. Of two results of one
-  pass recorded in the same millisecond, the writer keeps its own and the other is lost.
-  A write that lands between a command's two opening reads of the file is lost the same way, except for `--overrule` and
-  `--last`, which refuse.
+  The lock covers the latest local read, legacy and owed-source merge, final decision and persistence. All required
+  paths are discovered before acquisition and relisted inside; a new path asks for a retry, never a nested out-of-order
+  lock. Locks wait up to five seconds per file. Forge and reviewer work stay outside. Snapshots come from the exact
+  opening reads, including absent files and memoized reads, and add no fields to the saved schema.
+  Authority decisions such as signoffs and waivers also refuse when the local evidence they judged changed.
+  A signoff checks its flow's pass evidence and the review's eligibility; waivers, extensions and filings check
+  their review's eligibility without treating persistence stamps or unrelated signoff audit entries as changed evidence.
+  Their opening owed-entry snapshot merges the exact opening local pending list, even when a newer posted copy wins,
+  then includes preexisting entries held in other repository records, just as the caller and locked write do.
+  Adoption of those same entries asks for no retry; a changed local or foreign owed source still does.
+  Ordinary extension Human answers and non-judge verdicts retain that opening local pending list too, not only
+  judge landing, delegation and waiver commands.
+  Reusing observed source text never replaces the filesystem-version memo: an unchanged version is read and parsed
+  once during a memoized check, and a new version is read again.
+  The protected companion is written first, then the review record, adopted-source marks and legacy cleanup.
+  Semantic refusal writes neither record nor companion. An I/O failure after a write is not rolled back: these
+  multi-file writes are not crash-atomic. Locks coordinate local cooperating writers, not another machine or an older
+  plugin. Two independent passes that mint one id for different findings still keep the first index entry the writer holds.
 
 ### The posted copy
+
+A plain `aidrian pr attest` that neither answers nor adopts an obligation writes its gate attestation alone. It does
+not advance the detailed record's revision or time, so it cannot make stale local findings outrank a newer posted copy.
+Its adoption preview is scoped to the requested repository as the writer is, including an unnamed origin legacy record.
 
 The summary comment never carries the record itself: it carries a copy for the pull request, and the state folder
 keeps everything. The visible lines are rendered from that copy, so a line shows nothing the copy lacks, and every

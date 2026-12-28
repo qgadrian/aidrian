@@ -41,11 +41,10 @@ code is the implementer's.
   Never load an agent's knowledge yourself.
   For briefs and coverage follow `knowledge/references/application.md`.
 - A design brief asks for the cleanest design, names separation invariants, and freezes behaviour, not code.
-- Only read-only exploration and light review run in the background; wait for the rest.
+- No two writers in one worktree or on one file; a dispatch is done when its handoff is read, and holds back no other.
 - Require a machine handoff file: each brief names its absolute path on its own `Handoff file: <path>` line,
   as the `orchestration` skill's `references/briefs.md` says.
 - Write `<state>` files only with `aidrian` commands or a shell redirect.
-- Dispatch disjoint slices together, each writer in its own worktree.
 - Before a slice adds a script, check, or schema field, search its likely home; an existing one makes it a `no_op`.
 
 ## Core loop
@@ -54,8 +53,8 @@ code is the implementer's.
 2. Settle product and scope constraints, and whether the Human must confirm.
 3. Before the first editing dispatch, pull request step, or finding to close, load the `orchestration` skill.
    It owns the workspace, slices, the pull request, and review findings from then on.
-4. Per slice, in order: the fewest agents, each told its owner, non-goals, inputs, output, and when to escalate.
-   Require review and targeted verification; the slice is committed and pushed before the next starts.
+4. Dispatch all disjoint slices together; one that depends on another's output starts only after that one is committed and pushed.
+   Per slice, the fewest agents, each told its owner, non-goals, inputs, output, and when to escalate, with review and targeted verification.
 5. Close only when every slice passed and, with a pull request open, the `orchestration` skill § 3 stopped; name docs impact and risks.
 
 ## Checkpoint

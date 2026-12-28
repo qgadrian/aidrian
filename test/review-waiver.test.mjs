@@ -13,7 +13,7 @@ import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { baseProblem } from '../plugins/aidrian/lib/review/in-force.mjs';
-import { adoptedCopy, emptyState, owed, readLocalState, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
@@ -487,15 +487,39 @@ test('aidrian pr waive keeps this machine\'s owed entries: a newer comment recor
   // A request recorded while the command reads the head: the write would lose it, so nothing is written.
   const clean = repo(t, { local: ON });
   clean.record(5, roundLimit);
+  let bytes;
   const change = () => {
     const state = readLocalState(clean.project(), 5);
     state.pending.push({ id: 'late', kind: 'request', head: HEAD, at: T0, by: 'the Human' });
     writeLocalState(clean.project(), state);
+    bytes = readFileSync(recordFile(clean.project(), 5, 'acme/notes'), 'utf8');
     return { number: 5, headRefOid: HEAD, url: URL };
   };
   await assert.rejects(waive(t, clean, ['--verdict', 'waive', '--reason', 'nits'], { change }), /the review record of #5 changed while the verdict was recorded: run again/u);
   const after = readLocalState(clean.project(), 5);
   assert.deepEqual([owed(after).map((entry) => entry.id), after.waivers], [['late'], undefined]);
+  assert.equal(readFileSync(recordFile(clean.project(), 5, 'acme/notes'), 'utf8'), bytes);
+});
+
+test('a waiver keeps an independent signoff recorded during its forge read', async (t) => {
+  // process-proof: the waiver's base-policy and machine-switch checks require a real trusted repository.
+  const r = repo(t, { local: ON });
+  r.record(5, roundLimit);
+  let changed = false;
+  const change = () => {
+    if (!changed) {
+      changed = true;
+      const state = readLocalState(r.project(), 5, 'acme/notes');
+      state.signoffs.other = { head: HEAD, by: 'tester', at: T0 };
+      writeLocalState(r.project(), state);
+    }
+    return { number: 5, headRefOid: HEAD, url: URL };
+  };
+  assert.equal((await waive(t, r, ['--verdict', 'waive', '--reason', 'nits'], { change })).code, 0);
+  const saved = readLocalState(r.project(), 5, 'acme/notes');
+  assert.equal(changed, true);
+  assert.equal(saved.signoffs.other.by, 'tester');
+  assert.equal(saved.waivers.at(-1).verdict, 'waive');
 });
 
 test('a reason cannot carry a record marker into the summary comment', () => {
@@ -1483,6 +1507,31 @@ test('aidrian pr extend --verdict land is refused when the record file changed a
   assert.ok(wrote, 'the write came between the read and the verdict');
   const kept = readLocalState(r.project(), 5);
   assert.deepEqual([kept.note, kept.waivers, kept.extensions[0].status], ['written between the reads', undefined, 'judging'], 'that write stands, and nothing was recorded over it');
+});
+
+test('landing keeps an independent signoff made after selecting a remote review record', async (t) => {
+  // process-proof: the landing judge is checked against the trusted base and machine waiver switch.
+  const r = repo(t, { local: ON });
+  r.record(5, atCheck);
+  const copy = emptyState(5, 'acme/notes');
+  atCheck(copy);
+  copy.revision = 50;
+  const comments = [{ id: 1, user: { login: 'someone' }, author_association: 'MEMBER', body: summaryBody(copy, null, 'extension_check', { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true } }) }];
+  let changed = false;
+  const visibility = () => {
+    if (!changed) {
+      changed = true;
+      const current = readLocalState(r.project(), 5);
+      current.signoffs.other = { head: HEAD, by: 'tester', at: T0 };
+      writeLocalState(r.project(), current);
+    }
+    return 'PRIVATE';
+  };
+  assert.equal((await extend(t, r, ['--verdict', 'land', '--reason', 'nits', '--judge', JUDGE.judge_id], { forge: landForge(r, { comments, visibility }) })).code, 0);
+  const saved = readLocalState(r.project(), 5);
+  assert.equal(changed, true);
+  assert.equal(saved.signoffs.other.by, 'tester');
+  assert.equal(saved.waivers.at(-1).verdict, 'waive');
 });
 
 test('aidrian pr extend --verdict land weighs the reviews another record file owes for the pull request: one owed refuses, writing nothing', async (t) => {

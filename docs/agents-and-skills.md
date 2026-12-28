@@ -72,7 +72,12 @@ the working tree before commit; [declared reads](knowledge.md#compare-declared-r
 These are shared instructions for Claude Code, Codex and OpenCode, not host-enforced reads.
 
 Claude Code names each agent `aidrian:<agent>`, and Codex `aidrian-<agent>`.
-OpenCode uses `aidrian-<agent>` for [manually exported roles](providers/opencode.md#optional-agent-definitions).
+OpenCode uses `aidrian-<agent>` for the roles a user installs, by
+[managed global setup](providers/opencode.md#managed-global-setup) as the ordinary route, or by
+[manual export](providers/opencode.md#optional-agent-definitions) for the custom configurations that setup declines.
+`aidrian-coordinator` is the one ID no export takes: it is `aidrian-orchestrator` renamed and made primary, which
+that section says how to write.
+A role no install put there is absent, so a skill that reaches for it on this host says so instead of running.
 A project's own agent wins over the plugin's for the work it covers: [Project agents](knowledge.md#project-agents).
 Each table is one [group folder](agent-sources.md#groups) of the plugin's agent sources.
 The agent that builds or fixes a change commits and pushes it; the orchestrator never writes git.

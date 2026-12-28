@@ -58,7 +58,7 @@ import { boundedReads, holdToBase } from './in-force.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
 import { heldWaiver } from './settled.mjs';
-import { heldMessage, mergePending, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, writeLocalState } from './state.mjs';
+import { heldMessage, mergePending, owed, publishState, readLocalState, readRecord, sameCommit, SHA_REF, unchangedReview, writeLocalState } from './state.mjs';
 
 export const VERDICTS = Object.freeze(['waive', 'refuse']);
 // A judge's agent id as `--judge` takes it.
@@ -659,9 +659,8 @@ export async function runWaive(args, project, config, deps = {}) {
   // An unset switch follows the team's `solo`, read at the base on the forge as the guard reads it.
   if (opts.verdict === 'waive' && machineSwitch(machine, () => viewSolo(project, { baseRefName: base, url: viewed?.url }, { forge }), project) !== 'on') throw switchOff();
   const entry = appendVerdict(state, { project, config, pr: opts.pr, head: current, verdict: opts.verdict, reason: opts.reason, judge: opts.judge, env: deps.env ?? process.env });
-  // A request or a review step written since the read would be lost under this write: refused, and nothing written.
-  sameRevision(project, opts.pr, repo, local);
-  writeLocalState(project, state, { repo });
+  writeLocalState(project, state, { repo, decide: unchangedReview(opts.pr, undefined,
+    `the review record of #${opts.pr} changed while the verdict was recorded: run again`) });
   const summaryError = onPr ? publishState(state, { comments: () => comments, post: (body) => forge.postComment(repo, opts.pr, body), edit: (id, body) => forge.editComment(repo, id, body), viewer: () => forge.viewer() }, `waiver ${opts.verdict}`, postContext({ forge, repo, n: opts.pr, project, configs: [committed, config], env: deps.env ?? process.env })) : null;
   console.log(JSON.stringify({ status: 'recorded', pr: opts.pr, waiver: entry, next: verdictNext(entry, opts.pr, project.switchFile ?? project.paths.local, repo, typeof viewed?.url === 'string' ? hostOf(viewed.url) : null), ...(summaryError ? { summary_error: summaryError } : {}) }, null, 2));
   return 0;
@@ -677,12 +676,6 @@ export const urlRef = (ref) => (typeof ref === 'string' && !/^#?\d+$/u.test(ref)
 // why: the verdict would otherwise go to origin's pull request of that number.
 export const VERDICT_UNREAD = 3;
 export const unreadRepo = (pr) => `cannot read pull request #${pr} on the forge, so its repository cannot be told: nothing is recorded, since origin's pull request of that number may be another one. Run it again once gh can read it`;
-
-// Throws when this machine's record of `pr` changed since `local`, its copy read before: a write would lose it.
-export function sameRevision(project, pr, repo, local) {
-  const again = readLocalState(project, pr, repo);
-  if ((again?.revision ?? null) !== (local?.revision ?? null)) throw new Error(`the review record of #${pr} changed while the verdict was recorded: run again`);
-}
 
 // Appends a judge's verdict for `head` to `state.waivers` and returns the entry: the one writer of a waiver, for
 // `aidrian pr waive --verdict` and `aidrian pr extend --verdict land|stop --judge`. Throws, writing nothing, when no

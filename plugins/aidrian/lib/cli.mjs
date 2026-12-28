@@ -30,6 +30,7 @@ const COMMANDS = {
   report: './report.mjs',
   project: './project-run-cli.mjs',
   'shell-init': './shell-init.mjs',
+  limits: './limits-refresh.mjs',
   test: './test-changed.mjs',
   wait: './wait-cli.mjs',
 };

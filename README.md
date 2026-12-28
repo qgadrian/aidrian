@@ -126,9 +126,10 @@ opencode service restart
 A session started after that restart lists the roles; a host already running is not known to pick one up.
 A `preserve` action is a role the setup leaves alone, with the reason beside it, and
 [managed global setup](docs/providers/opencode.md#managed-global-setup) says what each reason asks of the reader;
-`unchanged` is a role already in place and current, which a repeat of these commands reports for every role. That
-section also resolves the installed package's root, for the reader who runs the same commands from an OpenCode shell
-with no clone and no ref to match.
+`unchanged` is a role whose file already matches the packaged definition, which is what a repeat of these commands
+reports for every role it wrote. That section also resolves the installed package's root, for the reader who runs
+these commands from an OpenCode shell with no clone and no ref to match, as `scripts/opencode-agent-setup.mjs`:
+the `plugins/aidrian/` prefix above is the path inside a checkout.
 
 `--review-team` installs six roles: the primary `aidrian-coordinator`, and the subagents `aidrian-code-reviewer`,
 `aidrian-product-manager`, `aidrian-ux-researcher`, `aidrian-ux-specialist` and `aidrian-architect`. It sets no model.

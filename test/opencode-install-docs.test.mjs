@@ -159,8 +159,13 @@ test('the README agent install says where the checkout it runs from comes from',
   const clone = lines.findIndex((line) => /^git clone /u.test(line));
   assert.ok(clone !== -1 && clone < setup,
     'the agent install runs a path out of a checkout the README never tells the reader to make');
-  assert.ok(lines.slice(setup).some((line) => /^opencode service restart$/u.test(line)),
-    'nothing restarts the service, so the roles reach no session the reader then opens');
+  // The restart the roles need, before any optional step: a reader who installs roles and stops there must still
+  // have been told to restart, so the later restart for the orchestration option cannot stand in for this one.
+  const body = openCode();
+  const beforeOption = commands(body.slice(0, body.indexOf('"orchestration": true')));
+  const apply = beforeOption.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
+  assert.ok(beforeOption.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
+    'nothing restarts the service for the install itself, so a reader who installs only roles never restarts');
   assert.match(openCode(), /started after/u,
     'the README does not say that a session already open keeps the roles it started with');
 });
@@ -217,8 +222,12 @@ test('every script the README tells a reader to run is in this repository', () =
   // and a basename match or a leading directory skipped by the pattern would pass it.
   const args = [...readme.matchAll(/^node (?:"[^"]*"|\S+)/gmu)]
     .map(([line]) => line.slice('node '.length).replaceAll('"', ''));
-  const local = args.filter((arg) => !arg.startsWith('$') && !arg.startsWith('/'));
-  assert.ok(local.length >= 2, 'the README runs no repository script, so this check reads nothing');
+  // A path inside the installed package, written against a shell variable holding its root, resolves to the same
+  // file in this repository: `${aidrian_dir}codex/install-agents.mjs` is `plugins/aidrian/codex/install-agents.mjs`.
+  const local = args.map((arg) => arg.replace(/^\$\{[a-z_]+\}/u, 'plugins/aidrian/'))
+    .filter((arg) => !arg.startsWith('$') && !arg.startsWith('/'));
+  assert.equal(local.length, args.length, `a script path this check cannot resolve: ${args.join(', ')}`);
+  assert.ok(local.length >= 3, 'the README runs fewer scripts than its install sections have, so this reads too few');
   for (const arg of new Set(local)) {
     assert.ok(existsSync(path.join(ROOT, arg)), `the README tells a reader to run ${arg}, which is not there`);
   }

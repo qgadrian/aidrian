@@ -691,9 +691,10 @@ project rules. Keep existing denials when selecting approved inputs.
 
 This is the ordinary route for installing any selection of the packaged roles; the
 [manual export](#optional-agent-definitions) above stays the fallback for the configurations this setup declines,
-for every role but the coordinator. `aidrian-coordinator` is not in the catalog that export reads: this setup makes
-it from `aidrian-orchestrator` as a primary role, so the fallback for it is the
-[profile export](#coordinated-sessions-and-personal-settings), which writes it the same way.
+for every role but the coordinator. `aidrian-coordinator` is in no catalog an export reads: this setup is what makes
+it, from `aidrian-orchestrator`, as a primary role. A configuration this setup declines reaches it only through the
+[profile export](#coordinated-sessions-and-personal-settings), which needs a project path and at least one specialist
+ID and prints JSON to merge under `agents`, rather than writing the Markdown this setup writes.
 A checkout runs every verb, and so does the installed package, whose root the managed sync below resolves.
 `--review-team`, the selection the
 [README](../../README.md#opencode) gives and the one to prefer for product reviews, is the primary

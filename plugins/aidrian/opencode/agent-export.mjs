@@ -20,6 +20,11 @@ export function agentSnippet(ids) {
   const catalog = readCatalog();
   const agents = {};
   for (const id of ids) {
+    if (typeof id === 'string' && id.startsWith('-')) {
+      throw new Error(`${id} is a flag, not an agent ID. This command only prints JSON for full agent IDs, `
+        + 'such as aidrian-explorer. Role selections such as --review-team belong to opencode-agent-setup.mjs, '
+        + 'which installs them.');
+    }
     if (typeof id !== 'string' || !Object.hasOwn(catalog, id)) {
       throw new Error(`Unknown agent ID: ${id}`);
     }

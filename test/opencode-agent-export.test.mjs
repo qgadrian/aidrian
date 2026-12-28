@@ -44,3 +44,20 @@ test('missing, repeated and unknown IDs produce no partial snippet', () => {
     assert.throws(() => agentSnippet([id]), /Unknown agent ID/);
   }
 });
+
+// A role selection belongs to the setup command, and the two commands sit side by side in the docs,
+// so this one is given `--review-team` by a reader who took the wrong line.
+test('a role selection names the command that installs it instead of reading as an ID', () => {
+  for (const flag of ['--review-team', '--apply', '--managed']) {
+    const result = run(flag);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /is a flag, not an agent ID/,
+      `${flag} is reported as an unknown ID, which sends the reader looking for a role of that name`);
+    assert.match(result.stderr, /opencode-agent-setup\.mjs/,
+      `${flag} does not name the command that takes it`);
+  }
+  const result = run('--review-team', 'aidrian-explorer');
+  assert.equal(result.status, 1);
+  assert.equal(result.stdout, '', 'a flag beside a valid ID still prints a partial snippet');
+});

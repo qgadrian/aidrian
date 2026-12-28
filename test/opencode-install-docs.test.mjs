@@ -130,3 +130,39 @@ test('an install can be verified without a checkout of this repository', () => {
     assert.doesNotMatch(line, /^node scripts\//u, `${line} needs a checkout of this repository`);
   }
 });
+
+// The README is the only install page a fresh machine reads, so its OpenCode section has to carry
+// every step, not a pointer alone: a reader who stops there got the plugin and no agents.
+const README = path.join(import.meta.dirname, '..', 'README.md');
+const readme = readFileSync(README, 'utf8');
+const readmeOpenCode = (() => {
+  const start = readme.indexOf('\n### OpenCode\n');
+  assert.notEqual(start, -1, 'the README has no OpenCode install section');
+  const body = readme.slice(start + '\n### OpenCode\n'.length);
+  const next = body.search(/^#{1,3} /mu);
+  return next === -1 ? body : body.slice(0, next);
+})();
+
+test('the README OpenCode section installs the agents, not the plugin alone', () => {
+  const lines = commands(readmeOpenCode);
+  const preview = lines.findIndex((line) => /opencode-agent-setup\.mjs install /u.test(line));
+  const apply = lines.findIndex((line) => /opencode-agent-setup\.mjs --apply install /u.test(line));
+  assert.ok(preview !== -1, 'the README never installs the agents, so a reader gets the plugin and no agents');
+  assert.ok(apply !== -1, 'the README previews the agent install and never applies it');
+  assert.ok(preview < apply, 'the README applies the agent install before previewing it');
+});
+
+test('the README OpenCode section names the option a coordinated launch needs', () => {
+  assert.match(readmeOpenCode, /orchestration/u,
+    'the README installs the coordinator and never names the option that launches it');
+  assert.match(readmeOpenCode, /#coordinated-sessions-and-personal-settings/u,
+    'the README does not link the coordinated-session reference for the rest of that setup');
+});
+
+test('the README OpenCode section claims no pending skill or agent', () => {
+  assert.doesNotMatch(readmeOpenCode, /are pending/u,
+    'the README calls the skills or agents pending, so a reader looks for nothing to install');
+  assert.match(readmeOpenCode, /subagent/u,
+    'the README does not say that the installed roles other than the coordinator are subagents, '
+    + 'so a reader looks for them in the agent switcher');
+});

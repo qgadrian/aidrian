@@ -95,7 +95,10 @@ node plugins/aidrian/opencode/agent-export.mjs aidrian-explorer aidrian-architec
 
 Copy only missing entries under `agents` into the global `opencode.json` or `opencode.jsonc`.
 Keep existing entries, including disabled ones. The command reads the packaged catalog and writes
-only to standard output. Repeat after upgrades to compare updated prompts and restrictions.
+only to standard output: it installs nothing, and it takes agent IDs alone. A role selection such as
+`--review-team` belongs to [Managed global setup](#managed-global-setup), which installs the roles;
+given one here, this command says so and exits 1.
+Repeat after upgrades to compare updated prompts and restrictions.
 Project settings can override the global definitions. Check effective permissions before dispatch.
 
 On OpenCode 2.6.6 and 2.6.7, `node scripts/opencode-agent-opt-in-proof.mjs` loaded all 31 packaged subagents

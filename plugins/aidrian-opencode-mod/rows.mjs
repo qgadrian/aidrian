@@ -108,32 +108,42 @@ export function runStart(messages, queued = new Set()) {
   return asked.length ? asked.at(-1).time.created : null;
 }
 
-// What an agent has spent with everything it dispatched: its own cost, and that of every session below it. The host sums
-// a family's cost for a root session alone, and every row here is a descendant, so a row asking the host gets its own
-// cost and nothing of the agents it dispatched — an agent that spent a little and delegated a lot would read as the
-// little. `entries` are the family's sessions as `{ id, parentID, cost }`, each cost the session's own, and a session
-// whose cost is not a number counts as nothing rather than stopping the sum. A parent link that leads back into the
-// family is followed once.
-export function familySpend(entries, id) {
+// What every session of a family has spent with everything below it, in one walk: a view showing many rows pays for the
+// family once rather than once a row, and nothing rebuilds the same index for each sibling. The host sums a family's
+// cost for a root session alone, and every row here is a descendant, so a row asking the host would get its own cost and
+// nothing of the agents it dispatched — an agent that spent a little and delegated a lot would read as the little.
+//
+// `entries` are the family's sessions as `{ id, parentID, cost }`, each cost the session's own. A session the host
+// prices nothing for counts as nothing rather than stopping the sum, and a parent link that leads back into the family
+// is followed once rather than for ever.
+export function familySpends(entries) {
+  const list = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry?.id === 'string');
   const below = new Map();
-  for (const entry of Array.isArray(entries) ? entries : []) {
-    if (typeof entry?.id !== 'string') continue;
-    below.set(entry.parentID, [...(below.get(entry.parentID) ?? []), entry]);
+  for (const entry of list) {
+    const siblings = below.get(entry.parentID);
+    if (siblings === undefined) below.set(entry.parentID, [entry]);
+    else siblings.push(entry);
   }
-  const own = (Array.isArray(entries) ? entries : []).find(entry => entry?.id === id);
-  if (own === undefined) return null;
-  let total = Number.isFinite(own.cost) ? own.cost : 0;
-  const seen = new Set([id]);
-  const queue = [id];
-  while (queue.length > 0) {
-    for (const child of below.get(queue.pop()) ?? []) {
-      if (seen.has(child.id)) continue;
-      seen.add(child.id);
-      if (Number.isFinite(child.cost)) total += child.cost;
-      queue.push(child.id);
-    }
-  }
-  return total;
+  const totals = new Map();
+  const walk = (entry, path) => {
+    const done = totals.get(entry.id);
+    if (done !== undefined) return done;
+    if (path.has(entry.id)) return 0;
+    path.add(entry.id);
+    let total = Number.isFinite(entry.cost) ? entry.cost : 0;
+    for (const child of below.get(entry.id) ?? []) total += walk(child, path);
+    path.delete(entry.id);
+    totals.set(entry.id, total);
+    return total;
+  };
+  for (const entry of list) walk(entry, new Set());
+  return totals;
+}
+
+// One session's share of that, for a caller holding a single row.
+export function familySpend(entries, id) {
+  const total = familySpends(entries).get(id);
+  return total === undefined ? null : total;
 }
 
 // The family's sessions as `familySpend` reads them, each carrying its own cost, from the host's session data.

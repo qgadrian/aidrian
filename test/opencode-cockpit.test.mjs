@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, elapsedLabel, familySpend, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -673,6 +673,17 @@ test('familySpend adds what an agent dispatched to what it spent itself', () => 
   assert.equal(familySpend(entries, 'gone'), null, 'a session the family does not hold is no sum');
   assert.equal(familySpend([], 'a'), null);
   assert.equal(familySpend(undefined, 'a'), null);
+});
+
+// Every row of a view reads its total out of one walk: a family of a hundred children is walked once a render, not once
+// a row, and no sibling's cost rebuilds the index for the rest.
+test('familySpends answers for the whole family in one walk', () => {
+  const entries = [{ id: 'root', cost: 1 }, { id: 'a', parentID: 'root', cost: 2 }, { id: 'a1', parentID: 'a', cost: 3 }];
+  assert.deepEqual([...familySpends(entries).entries()].sort(), [['a', 5], ['a1', 3], ['root', 6]]);
+  assert.deepEqual([...familySpends([]).entries()], []);
+  assert.deepEqual([...familySpends(undefined).entries()], []);
+  const wide = [{ id: 'root', cost: 0 }, ...Array.from({ length: 500 }, (_, index) => ({ id: `c${index}`, parentID: 'root', cost: 1 }))];
+  assert.equal(familySpends(wide).get('root'), 500, 'a wide family is one walk, not one a row');
 });
 
 // A session the host prices nothing for counts as nothing rather than stopping the sum, and a parent link that leads

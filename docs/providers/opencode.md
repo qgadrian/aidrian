@@ -1479,6 +1479,10 @@ The figure is each session's own cost, that row's and every session below it add
 dispatched its own agents carries their spending too. The host sums a family's cost for a root session
 alone, and every row here is a descendant, so asking it for a row would give that row's own cost and
 nothing of the agents it dispatched.
+It covers the sessions the host has loaded: a fresh terminal holds the session it opened and its direct
+children, so a finished grandchild can be missing from a reopened family until the host loads it, and the
+figure grows as it does. The whole family is walked once a render rather than once a row, so a view of many
+agents costs one walk.
 It is gone when the agent is: this is what a row has spent while it is there to show, not a record kept
 afterwards.
 

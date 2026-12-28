@@ -964,8 +964,9 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
-Update the cockpit and server plugin together. Named profiles require protocol 4 on both
-ends so reapplying a profile replaces native and later-installation consent. **Native inheritance**
+Update the cockpit and server plugin together. Named profiles require protocol 5 on both
+ends so reapplying a profile replaces native and later-installation consent and the server routes
+a non-coordinator root's specialists from its recorded routing record. **Native inheritance**
 remains available across versions.
 
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
@@ -1065,6 +1066,19 @@ session lookup fails or finds nothing, the bridge refuses the call: it cannot es
 the session requires consent. This check does not block unreadable events, Build, known nested
 sessions, resumes, built-ins, packaged roles or confirmed unprofiled native inheritance.
 
+A root whose agent is not `aidrian-coordinator` confirms no restriction, so nothing there authorizes or refuses
+a dispatch. Such a root can carry a routing record, `aidrianRouting`, instead: for a fresh direct call whose
+calling agent is not the coordinator either, the bridge sets the model that record names for the target.
+The record only ever replaces one model reference with another. It is read for a packaged catalog specialist
+alone, so `aidrian-coordinator`, an ID outside the `aidrian-` shape and an `aidrian-`-shaped ID the packaged
+catalog does not hold are each left as the call made them, and a hand-edited record cannot route one. A call
+that already names a model, a correction, a call from inside a child session and a target the record does not
+list are left alone as well. Nothing here refuses: no missing role, model difference or malformed record stops
+the call. The two halves never cross. A coordinator caller on such a root does not read its routing record, and
+a coordinator root reads the confirmed choices above and never a routing record beside them, so routing follows
+the pair of agents and not one half of it. The cockpit writes no routing record yet; the bridge reads one a
+session already carries.
+
 `node scripts/opencode-profile-proof.mjs --native` uses a disposable standalone project and
 loopback provider. On OpenCode 2.6.6 it inspects a synthetic custom specialist through the live
 agent list, scripts consent with the production helper, and checks the dispatch hook, child
@@ -1078,7 +1092,12 @@ This does not test the interactive picker.
 session with a loopback provider. The fixture supplies scripted session metadata with the explorer
 only in the future assignments. The explorer is already visible to OpenCode. The hook checks the
 live agent list against the packaged catalog, and the same child uses `localprobe/alternate`
-on its first turn and on resume. This does not test the confirmation UI or installing a role mid-session.
+on its first turn and on resume. A separate scenario in the same run opens an ordinary root instead:
+`default_agent` is `build`, the fixture supplies only a routing record, and nothing switches the session's
+agent, so the hook reads the host's own caller, `build`, and a stored agent OpenCode leaves unset. On
+OpenCode 2.6.7 the child request carried the record's `localprobe/alternate` while the root kept
+`localprobe/probe`; without the routing branch the same scenario sent the root's model to the child.
+This does not test the confirmation UI or installing a role mid-session.
 When OpenCode exits early or reaches the 45-second limit, the script names the scenario and where the run stood:
 startup before any model request, a request with no answer, or work or shutdown after the last answer, with the times.
 

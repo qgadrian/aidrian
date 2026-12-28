@@ -7,8 +7,9 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-// Both ends must replace consent for native and later-installed packaged specialists, and refuse an empty prompt.
-export const profileVersion = 4;
+// Both ends must replace consent for native and later-installed packaged specialists, refuse an empty prompt, and
+// route a non-coordinator root's packaged specialists from its recorded routing record.
+export const profileVersion = 5;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -399,9 +400,32 @@ async function checkResume(context, catalog, session, { sessionID, input }, insp
 
 export class OutsideProfile extends Error {}
 
-// Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
-export async function applyChoices(context, event, catalog, inspectLinked) {
-  if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
+// The one read of a per-role choice map: a listed role's model name, and nothing for an absent or malformed entry.
+// Missing or malformed optional session data leaves native dispatch intact.
+function choiceModel(choices, id) {
+  try {
+    if (!choices || !Object.hasOwn(choices, id)) return undefined;
+    return nativeName(reference(choices[id], id));
+  } catch {
+    return undefined;
+  }
+}
+
+// Routing only, on a root that confirmed no restriction: set a listed packaged specialist's model and refuse nothing.
+// The catalog-bound gate makes a key from any other writer, such as a hand-edited metadata, inert rather than routable.
+function routeFromRecord(event, catalog, record) {
+  const input = event.input;
+  if (input.sessionID !== undefined || input.model !== undefined) return;
+  if (!specialist(input.agent) || !Object.hasOwn(catalog, input.agent)) return;
+  const model = choiceModel(record?.models, input.agent);
+  if (model) event.input = { ...input, model };
+}
+
+// A fresh direct dispatch from an explicitly configured coordinator receives its frozen choices. A dispatch whose
+// caller and root are both another primary is routed from the root's recorded routing record instead.
+export async function applyChoices(context, event, catalog = {}, inspectLinked) {
+  if (event?.tool !== 'subagent') return;
+  const fromCoordinator = event.agent === coordinator;
   const input = event.input;
   const resume = input?.sessionID !== undefined;
   if (resume && !event.sessionID) return;
@@ -414,12 +438,19 @@ export async function applyChoices(context, event, catalog, inspectLinked) {
   }
   if (!session) {
     if (resume) return;
-    if (typeof event.sessionID === 'string' && event.sessionID && customId(input.agent, catalog)) {
+    if (fromCoordinator && typeof event.sessionID === 'string' && event.sessionID && customId(input.agent, catalog)) {
       throw new Error('Cannot verify session authorization for this native specialist.');
     }
     return;
   }
-  if (session.parentID || session.agent !== coordinator) return;
+  // A nested call inside a specialist's own child session is excluded whatever the two agent tests say, and the
+  // calling agent and the root's agent then choose the branch together: only a matched pair reaches one.
+  if (session.parentID || (session.agent === coordinator) !== fromCoordinator) return;
+  if (!fromCoordinator) {
+    const { aidrianRouting: record } = session.metadata ?? {};
+    routeFromRecord(event, catalog, record);
+    return;
+  }
   if (resume) {
     if (session.metadata?.coordinatorProfile) await checkResume(context, catalog, session, event, inspectLinked);
     return;
@@ -453,12 +484,7 @@ export async function applyChoices(context, event, catalog, inspectLinked) {
     return;
   }
   if (input.model !== undefined || !/^aidrian-[a-z][a-z-]+$/u.test(input.agent)) return;
-  try {
-    const { aidrianModels: choices } = session.metadata ?? {};
-    if (!choices || !Object.hasOwn(choices, input.agent)) return;
-    const model = nativeName(reference(choices[input.agent], input.agent));
-    event.input = { ...input, model };
-  } catch {
-    // Missing or malformed optional session data leaves native dispatch intact.
-  }
+  const { aidrianModels: choices } = session.metadata ?? {};
+  const model = choiceModel(choices, input.agent);
+  if (model) event.input = { ...input, model };
 }

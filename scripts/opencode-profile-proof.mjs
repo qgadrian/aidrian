@@ -13,6 +13,7 @@ const custom = 'fixture-specialist';
 const frozen = 'localprobe/alternate';
 const scenarios = {
   default: {},
+  routed: { routed: true },
   deferred: { deferred: true },
   native: { native: true },
   changed: { native: true, changed: true },
@@ -28,6 +29,8 @@ const scenarios = {
 };
 
 function metadataFor(scenario) {
+  // An ordinary root carries routing alone: no profile name, no consent key, nothing that could refuse a dispatch.
+  if (scenario.routed) return { aidrianRouting: { profile: 'fixture', models: { [explorer]: { model: frozen } } } };
   const metadata = { coordinatorProfile: 'fixture', aidrianModels: { [explorer]: { model: frozen } } };
   if (scenario.deferred) {
     metadata.aidrianFutureModels = metadata.aidrianModels;
@@ -43,7 +46,7 @@ function metadataFor(scenario) {
 
 // Serialized into the disposable plugin. Only the launch snapshot is supplied
 // by the fixture. The real hook reads it back through the native session API.
-async function observe(ctx, metadata, applyChoices, record, confirm, change) {
+async function observe(ctx, metadata, applyChoices, record, confirm, change, prime) {
   let root;
   let rejected = false;
   // Catch even an unexpected child using the root model without the explorer prompt.
@@ -59,8 +62,9 @@ async function observe(ctx, metadata, applyChoices, record, confirm, change) {
     }
     if (tool !== 'subagent') return;
     if (!root) {
-      // default_agent selects the tool caller but leaves session.agent unset.
-      await ctx.session.switchAgent({ sessionID, agent });
+      // default_agent selects the tool caller but leaves session.agent unset. An unprimed root keeps both as the
+      // host reports them, so the hook reads the host's own caller and stored agent rather than a scripted pair.
+      if (prime) await ctx.session.switchAgent({ sessionID, agent });
       if (confirm) await confirm(metadata);
       await ctx.session.update({ sessionID, metadata });
       root = sessionID;
@@ -96,8 +100,9 @@ export function verify(name, events, requests) {
   }
   const root = events[0]?.sessionID;
   assert.match(root, /^ses_[a-zA-Z0-9]+$/u);
-  const base = { tool: 'subagent', agent: coordinator, storedAgent: coordinator, sessionID: root,
-    metadata, target };
+  // An ordinary root is read as the host left it: its own caller, and no stored agent at all.
+  const base = { tool: 'subagent', agent: scenario.routed ? 'build' : coordinator,
+    storedAgent: scenario.routed ? null : coordinator, sessionID: root, metadata, target };
   const first = { ...base };
   if (scenario.explicit) first.before = scenario.explicit;
   if (scenario.reject) {
@@ -140,7 +145,7 @@ function probe(name) {
     models,
     configure(dir, write) {
       const config = JSON.parse(readFileSync(join(dir, 'opencode.json'), 'utf8'));
-      config.default_agent = coordinator;
+      config.default_agent = scenario.routed ? 'build' : coordinator;
       config.agents = {
         [coordinator]: { ...catalog['aidrian-orchestrator'], mode: 'primary' },
         [explorer]: catalog[explorer],
@@ -178,7 +183,7 @@ function probe(name) {
             }
             throw new Error('No live reload observed');
           };
-          await (${observe})(ctx, ${JSON.stringify(metadataFor(scenario))}, (context, event) => applyChoices(context, event, catalog), record, ${scenario.native ? 'confirm' : 'undefined'}, ${scenario.changed ? 'change' : 'undefined'});
+          await (${observe})(ctx, ${JSON.stringify(metadataFor(scenario))}, (context, event) => applyChoices(context, event, catalog), record, ${scenario.native ? 'confirm' : 'undefined'}, ${scenario.changed ? 'change' : 'undefined'}, ${!scenario.routed});
         } };
       `);
     },

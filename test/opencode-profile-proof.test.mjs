@@ -42,6 +42,18 @@ test('frozen profile reaches the same child and leaves the resume untouched', ()
   assert.throws(() => verify('default', [first, read, resume, { ...read, sessionID: 'ses_other' }], requests), assert.AssertionError);
 });
 
+test('an ordinary root routes from its record without a coordinator pair or authorization', () => {
+  const routing = { aidrianRouting: { profile: 'fixture', models: { 'aidrian-explorer': { model: frozen } } } };
+  const root = { ...base, agent: 'build', storedAgent: null, metadata: routing };
+  const follow = { ...root, resume: read.sessionID, resumeAfter: read.sessionID };
+  verify('routed', [{ ...root, after: frozen }, read, follow, read], requests);
+  // The child left on the root's own model is the regression a reverted routing branch produces.
+  const probe = { ...read, model: { ...read.model, id: 'probe' } };
+  assert.throws(() => verify('routed', [root, probe, follow, probe], requests), assert.AssertionError);
+  assert.throws(() => verify('routed', [{ ...base, after: frozen, metadata: routing }, read, resume, read], requests), assert.AssertionError);
+  assert.throws(() => verify('routed', [{ ...root, after: frozen, metadata }, read, follow, read], requests), assert.AssertionError);
+});
+
 test('deferred dispatch requires the future assignment and preserves the child model on resume', () => {
   const snapshot = { coordinatorProfile: 'fixture', aidrianModels: { 'aidrian-code-reviewer': { model: 'localprobe/probe' } },
     aidrianFutureModels: metadata.aidrianModels };

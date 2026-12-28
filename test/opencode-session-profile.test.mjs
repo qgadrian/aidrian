@@ -185,7 +185,7 @@ test('named profiles reject mismatched servers and replace earlier consent on a 
   const saved = { projects: {}, cockpit: {} };
   const previous = { coordinatorProfile: 'openai-low', aidrianFutureModels: { 'aidrian-explorer': { model: 'local/old' } },
     aidrianNativeModels: { translator: { model: 'local/old' } } };
-  for (const version of [1, 2, 3, 5]) {
+  for (const version of [1, 2, 3, 4, 6]) {
     const state = fixture({ metadata: structuredClone(previous) });
     await menu(state, saved, ['profiles', 'openai', 'session'], [], [], version).run();
     assert.match(state.alerts[0].message, /Update the Aidrian server plugin/u);
@@ -221,6 +221,84 @@ test('unavailable session authorization stops only readable fresh coordinator ca
     await applyChoices({ session: { get: async () => session } }, event, catalog);
     assert.deepEqual(event.input, { agent: 'translator' });
   }
+});
+
+const runner = 'aidrian-e2e-runner';
+const confirmed = { coordinatorProfile: 'openai', aidrianModels: plan.metadata.aidrianModels };
+const routing = {
+  profile: 'openai',
+  models: {
+    [worker]: { model: 'openai/gpt-6.3-astra', effort: 'high' },
+    [runner]: { model: 'openai/gpt-6.3-astra' },
+    [coordinator]: { model: 'openai/gpt-6.3-astra' },
+    'aidrian-absent-role': { model: 'openai/gpt-6.3-astra' },
+    translator: { model: 'openai/gpt-6.3-astra' },
+  },
+};
+const build = (metadata, extra = {}) => ({ id: 'ses_open', agent: 'build', location: { directory }, metadata, ...extra });
+// One catalog read for every routing row: each call reads the 31 generated definitions.
+const packaged = readCatalog();
+const dispatched = async (context, caller, input) => {
+  const event = { tool: 'subagent', agent: caller, sessionID: 'ses_open', input };
+  await applyChoices(context, event, packaged);
+  return event.input;
+};
+
+test('a non-coordinator root routes the packaged specialists its routing record lists', async () => {
+  const context = { location: { directory }, session: { get: async () => build({ aidrianRouting: routing }) },
+    agent: { list: async () => assert.fail('routing reads no agent list') } };
+  const route = input => dispatched(context, 'build', input);
+  assert.deepEqual(await route({ agent: worker }), { agent: worker, model: 'openai/gpt-6.3-astra#high' });
+  // The digit-bearing packaged id the native-inheritance pattern rejects routes from the record.
+  assert.deepEqual(await route({ agent: runner }), { agent: runner, model: 'openai/gpt-6.3-astra' });
+  for (const input of [{ agent: coordinator }, { agent: 'aidrian-absent-role' }, { agent: 'translator' },
+    { agent: 'main' }, { agent: 'aidrian-architect' }, { agent: worker, model: 'other/model' },
+    { agent: worker, sessionID: 'ses_child' }, { sessionID: 'ses_child', prompt: 'correct' }]) {
+    assert.deepEqual(await route({ ...input }), input, JSON.stringify(input));
+  }
+});
+
+test('a non-coordinator root without a usable routing record leaves the dispatch intact', async () => {
+  for (const metadata of [undefined, {}, confirmed, { ...confirmed, aidrianRouting: null }, { aidrianRouting: 42 },
+    { aidrianRouting: { profile: 'openai' } }, { aidrianRouting: { models: null } }, { aidrianRouting: { models: 42 } },
+    { aidrianRouting: { models: [{ model: 'openai/gpt-6.3-astra' }] } },
+    { aidrianRouting: { models: { [worker]: 'openai/gpt-6.3-astra' } } },
+    { aidrianRouting: { models: { [worker]: null } } },
+    { aidrianRouting: { models: { [worker]: { model: 'no-slash' } } } },
+    { aidrianRouting: { models: { [worker]: { model: 'openai/gpt-6.3-astra', effort: 'two words' } } } }]) {
+    const context = { location: { directory }, session: { get: async () => build(metadata) } };
+    assert.deepEqual(await dispatched(context, 'build', { agent: worker }), { agent: worker },
+      JSON.stringify(metadata ?? null));
+  }
+});
+
+test('the calling agent and the root agent decide routing together, and a parent excludes every pair', async () => {
+  const records = { routing: { aidrianRouting: routing }, confirmed,
+    both: { ...confirmed, aidrianRouting: routing }, none: undefined };
+  const call = async (caller, agent, metadata, extra) => {
+    const session = { ...build(metadata, extra), agent };
+    return dispatched({ location: { directory }, session: { get: async () => session } }, caller, { agent: worker });
+  };
+  for (const [name, metadata] of Object.entries(records)) {
+    // Neither half decides alone: a mismatched pair comes back untouched and refuses nothing.
+    for (const [caller, agent] of [[coordinator, 'build'], ['build', coordinator]]) {
+      assert.deepEqual(await call(caller, agent, metadata), { agent: worker }, `${caller} on ${agent}: ${name}`);
+    }
+    for (const caller of [coordinator, 'build']) {
+      for (const agent of [coordinator, 'build']) {
+        assert.deepEqual(await call(caller, agent, metadata, { parentID: 'ses_parent' }), { agent: worker },
+          `${caller} inside a child ${agent}: ${name}`);
+      }
+    }
+  }
+  // A coordinator root reads its own confirmed choices, never the routing record beside them.
+  assert.deepEqual(await call(coordinator, coordinator, records.both), { agent: worker, model: 'openai/gpt-6.3-astra#medium' });
+  assert.deepEqual(await call('build', 'build', records.both), { agent: worker, model: 'openai/gpt-6.3-astra#high' });
+  // A hook never breaks a session: with no catalog to bind it to, the gate refuses nothing and routes nothing.
+  const context = { location: { directory }, session: { get: async () => build({ aidrianRouting: routing }) } };
+  const bare = { tool: 'subagent', agent: 'build', sessionID: 'ses_open', input: { agent: worker } };
+  await applyChoices(context, bare);
+  assert.deepEqual(bare.input, { agent: worker });
 });
 
 test('the picker preserves digit-leading and long native choices only in session consent', async () => {

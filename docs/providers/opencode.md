@@ -1886,7 +1886,7 @@ The criterion's remaining clauses, beside those terminal widths and the concurre
 
 | Clause | Where the plugin holds it |
 |---|---|
-| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel is **not read**: OpenCode owns the `scrollbox`, and accumulated output cannot tell a scrolled view from a redrawn one. Reading the cells closes that gap only where the paint arrives as sequences the reader models, and whether the panel's scrolling does has never been recorded — the resize reading above settles nothing about it, since a resize and a scrollbox are different paint paths. That reading needs a recording of its own, or a person at the terminal. |
+| Keyboard navigation | `test/opencode-cockpit.test.mjs`. Every cockpit action is one palette command in one global keymap layer, with `/cockpit` as the panel's slash name and the sidebar section standing down while the panel is open, and this page names each command title, so a renamed command fails against the page that tells a person to press it. Navigating the dialogs by key is read live by `scripts/opencode-coordinator-start-proof.mjs`, which confirms with scripted keys and navigates back, and by `scripts/opencode-attended-proof.mjs --manual`. Scrolling the panel **is read**, by `node scripts/opencode-cockpit-scroll-proof.mjs`, and what it reads is that no key scrolls it. On OpenCode 2.6.7, in a disposable 42-row 140-column standalone terminal with one empty root, 24 empty children and the panel open, the panel painted its first thirteen rows beneath its own `Agents · 24` heading, and then `pane.focus.right` (`ctrl+x` then `right`), `pagedown`, `j` and `end` each painted nothing at all — no frame and no byte — while `ScrollRow24` never reached a cell. `ctrl+p` painted the palette's `Search commands` before those keys and again after them, so the keys were reaching a live program and the panel had more rows to show than it was showing. Why nothing moved is no part of the reading: what is read is that the keys reached a program whose own palette answered them, and that none of them put a cell on screen. The mouse wheel is what is left, and it is **not read**. The reader needed no extension for this reading: every byte of the recorded paint is a sequence it already models. |
 | Refresh | `test/opencode-cockpit.test.mjs`. **Aidrian: Refresh cockpit** raises one signal, and every read in the cockpit takes it. The places that take it are compared as a set rather than a count, so one added or dropped is named rather than silently absorbed; a read that never asks for the signal at all is invisible to that comparison, since no check can decide what counts as a read. The reads themselves are held against the 15-second deadline, late and superseded readings, a disposed mount, a retained reading and the two-minute poll. |
 | Saved preferences and removal | `test/opencode-settings.test.mjs`. Only **Save changes** writes: **Cancel**, an abandoned field prompt and leaving the list with no choice write nothing. **Restore inherited settings** empties the saved object, and the next edit then starts from what `cli.json` inherits rather than from the built-in default, so one toggle turns a section the CLI disabled back on. |
 | Disabled reads | `test/opencode-settings.test.mjs` and `test/subscription-meters.test.mjs`. `enabled: false` yields no totals, no pins and no rows and starts no request, not even a provider lookup for a previously active Codex or Claude source; `goLimits: false`, and `codexLimits: false` beside a `codexBinary`, each stop their own read; and a mounted refresh whose provider usage is turned off clears its rows and stops polling. |
@@ -4501,9 +4501,9 @@ double-width glyph shifts the rest of its own run as far as the next cursor move
 because a box narrower than the window wraps its own prose.
 
 This is the reader the hand readings elsewhere on this page ask for, where accumulated output could not tell a
-section that did not return from one redrawn in part. One of them is now read with it: the cockpit's sidebar
-section leaving a narrow terminal and coming back, by `node scripts/opencode-sidebar-resize-proof.mjs`. Scrolling
-the panel still needs a recording of its own.
+section that did not return from one redrawn in part. Two of them are now read with it: the cockpit's sidebar
+section leaving a narrow terminal and coming back, by `node scripts/opencode-sidebar-resize-proof.mjs`, and the
+cockpit panel's `scrollbox` under the keys, by `node scripts/opencode-cockpit-scroll-proof.mjs`.
 
 **A resize is not a scroll**, so reading one needs no extension of this reader. The repaint a `SIGWINCH` brings is
 cursor moves, erases and text, every one of them already modelled: on OpenCode 2.6.7 a 140 → 100 → 140 recording
@@ -4518,7 +4518,20 @@ reason the run is cut at each resize and read once per width. Per-width reads ar
 correctness, since the grid wraps text at its own `columns`: a 100-column segment read on a 140-wide grid puts its
 own text in other cells, and a column the narrow window does not have is clamped into the last one it does.
 
-On OpenCode 2.6.7 the run printed `4 replaced descriptions and 4 project overrides read back as rendered.`
+**The scrollbox recording needed no extension either, because nothing scrolled.** The risk it was taken for was that
+the panel's scroll paints with sequences this reader refuses by name; on OpenCode 2.6.7 the recording holds none,
+since every key pressed on the open panel painted nothing at all
+([the reading](#context-meter-and-provider-usage)). A key
+that no view takes is still a reading of what a person can do, which is why that run reads the palette opening before
+the scroll keys and again after them: a step that paints nothing says nothing by itself. It is cut and read one grid
+per step for the reason the resize run is read one per width, and `test/opencode-cockpit-scroll-proof.test.mjs`
+reproduces against the reader the false pass one grid would give for a release whose `pagedown` does move the view —
+the cells such a partial repaint leaves alone still hold the row that left the screen, so one grid reports it on
+screen after the scroll. That test also fails a release whose keys do paint, rather than letting a changed host pass
+as this one.
+
+On OpenCode 2.6.7 the skill description run printed
+`4 replaced descriptions and 4 project overrides read back as rendered.`
 
 #### Workflow probes
 

@@ -1833,6 +1833,7 @@ that, in a checkout with a fork and an upstream, an old origin record for #7 wou
 | `owed` | How many requested reviews are neither answered nor moved to another repository's record. |
 | `outcome` | The recorded `outcome.status`, such as `fix_required` or `received`, or null when no step recorded one. |
 | `headMoved` | Whether the recorded outcome is for a commit that is no longer the pull request's head: true, false, or **null** when either head is missing. |
+| `fresh` | Whether the pull request's own `prs` entry is this snapshot's own answer, so the head below was read in this window: false where that entry carries `stale`, which a forge refresh the budget or the forge itself refused leaves behind. |
 
 `stage` is derived in the plugin, so every surface agrees on the word, exactly as `progress.phase` is. The first row
 that holds wins:
@@ -1840,20 +1841,30 @@ that holds wins:
 | `stage` | When |
 | --- | --- |
 | `head_moved` | `headMoved` is true: the recorded outcome is for a commit the pull request no longer carries. It leads because it is a guard on the rows below it, not an extra: there the open count and the outcome word both describe a commit a reviewer would no longer see. |
-| `open` | `open` is above 0: findings are open on the current head. |
+| `open` | `fresh`, and `open` is above 0: findings are open on the current head. |
 | `owed` | `owed` is above 0: a requested review is unanswered. |
-| `stopped` | `outcome` is `round_limit`, `blocked_quota`, or `incomplete`: the loop stopped on that head without a verdict. |
-| `reviewed` | `outcome` is `received` or `none_needed`: nothing is left to review on that head. |
+| `stopped` | `fresh`, `headMoved` is false, and `outcome` is `round_limit`, `blocked_quota`, or `incomplete`: the loop stopped on that head without a verdict. |
+| `reviewed` | `fresh`, `headMoved` is false, and `outcome` is `received` or `none_needed`: nothing is left to review on that head. |
 | `null` | None holds. |
 
+**Every word but `owed` asserts something about the pull request's current head, so each needs the head it rests on to
+have been read.** `owed` rests on no head at all: a requested review is unanswered whatever the branch carries.
+
+`open` needs `fresh` alone, since the count is already matched against the entry's own head. `stopped` and `reviewed`
+need `headMoved` false besides, because the outcome word describes the commit the outcome names.
 **`headMoved` is null, never false, when either head is missing**, and no `head_moved` is ever derived from a null: a
 head that was not read is an unknown, not a match. Either side can be missing — a record with no outcome yet, an entry
 a cache an older plugin wrote with no `head`, and an `unsupported` entry, which nulls every key the forge would answer.
+An unknown never reads as a match in either direction, so such a record reports neither `head_moved` nor `reviewed`.
 The two commits are compared allowing a short prefix of 7 or more, the review engine's own rule.
 The pull request's `head` is as fresh as the `prs` cache's own minute, like every other number this section and the
 `prs` section read, so within that window `headMoved` can be one push behind: a `head_moved` can arrive a minute after
 the push that moved the head, and until it does the open count and the outcome word are shown for the older commit.
-The cache's own window is the only thing that closes it, and the section adds no read to shorten it.
+A refresh that **failed**, though, keeps the previous head across window after window, and that is what `fresh` closes:
+there the entry is `stale`, the words that call the record current are withheld, and the row falls to `round N` alone,
+the ladder's own null. The compact surfaces have no room to say why, which is what going quiet says; the cockpit's
+detail panel adds `head not re-read` before the numbers.
+Where `fresh` holds, the cache's own window is the only thing left open, and the section adds no read to shorten it.
 
 What a failure does. The two shapes the sections share decide it, and which one each case gets:
 

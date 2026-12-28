@@ -121,6 +121,10 @@ function markedSentence(progress) {
 function recordSentence(review) {
   if (!isCount(review?.pr) || review.pr === 0) return '';
   const parts = [`#${review.pr}`];
+  // The uncertainty the compact row answers by going quiet, said in words where there is room for them: the forge
+  // refused to answer for this pull request again, so the head every number below was read against is the last answer's
+  // and a push since then does not show. Only `fresh: false` says so; a snapshot with no such key says nothing.
+  if (review.fresh === false) parts.push('head not re-read');
   if (isCount(review.round)) parts.push(`round ${review.round}`);
   if (isCount(review.maxRounds)) parts.push(`this working copy's cap ${review.maxRounds}`);
   if (typeof review.outcome === 'string' && review.outcome !== '') parts.push(review.outcome);

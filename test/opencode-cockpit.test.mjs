@@ -180,6 +180,13 @@ test('the detail panel draws the full sentence, this machine`s record, and the p
   // The cap is never written as a denominator of the round: `maxRounds` is this working copy's config, while the
   // engine takes the cap from the base branch and can lift it, so a valid review can hold round 4 under a configured 3,
   // and `round 4 of 3` would read as a broken count rather than as the two independent numbers it is.
+  // A `prs` row the forge refused to refresh: the compact row goes quiet (the plugin withholds the stage), and the
+  // panel says why, before every number it was read against the last answer's head.
+  assert.equal(line({ fresh: false }), "#1348 · head not re-read · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
+  assert.equal(line({ fresh: true }), "#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
+  for (const fresh of [undefined, null, 'no', 0]) {
+    assert.ok(!line({ fresh }).includes('head not re-read'), `only false says so: ${JSON.stringify(fresh)}`);
+  }
   const granted = panel({}, { review: { ...review, round: 4, maxRounds: 3 } })[2];
   assert.equal(granted, "#1348 · round 4 · this working copy's cap 3 · fix_required · 1 owed · this machine's record");
   for (const fields of [{}, { round: 4, maxRounds: 3 }, { round: 2, maxRounds: 10 }]) {

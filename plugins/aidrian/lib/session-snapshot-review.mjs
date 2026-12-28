@@ -45,17 +45,29 @@ const headMovedOf = (recorded, head) => (typeof recorded === 'string' && typeof 
 // because it is a guard on the rest, not an extra: where the head has moved, the open count and the outcome word both
 // describe a commit the branch no longer carries. Null where none holds, which is a record with a round and nothing
 // else to say about it.
-export function reviewStage({ headMoved, open, owed: owedCount, outcome }) {
+//
+// **Every word but `owed` asserts something about the pull request's current head, so each needs the head it rests on
+// to have been read.** `fresh` says the `prs` row itself is this snapshot's own answer and not a cache the forge
+// refused to refresh (`row.stale`): a failed refresh keeps the previous head across refresh window after refresh
+// window, so without it `3 open` and `reviewed` would go on being reported for a commit a push replaced long ago.
+// `open` needs `fresh` alone, since openCount already matched the round against the row's head; `stopped` and
+// `reviewed` need `headMoved === false` with it, because the outcome word describes the commit the outcome names, and a
+// null there — a record with no outcome head, or a row from a cache an older plugin wrote with no `head` — is an
+// unknown that may never read as a match. `owed` rests on no head at all: a requested review is unanswered whatever
+// the branch carries. Where a word is withheld the row falls to `round N` alone, the ladder's own null, so a surface
+// reports a count it could not verify nowhere and a number it did not read nowhere.
+export function reviewStage({ headMoved, open, owed: owedCount, outcome, fresh }) {
+  const current = fresh === true && headMoved === false;
   if (headMoved === true) return 'head_moved';
-  if (open > 0) return 'open';
+  if (fresh === true && open > 0) return 'open';
   if (owedCount > 0) return 'owed';
-  if (STOPPED.has(outcome)) return 'stopped';
-  if (FINISHED.has(outcome)) return 'reviewed';
+  if (current && STOPPED.has(outcome)) return 'stopped';
+  if (current && FINISHED.has(outcome)) return 'reviewed';
   return null;
 }
 
-// { pr, stage, round, maxRounds, open, owed, outcome, headMoved }: this machine's review record for the newest own open
-// supported pull request of `rows`, the whole rows the `prs` section read, or null.
+// { pr, stage, round, maxRounds, open, owed, outcome, headMoved, fresh }: this machine's review record for the newest
+// own open supported pull request of `rows`, the whole rows the `prs` section read, or null.
 // Null, with nothing named in `errors`, when no such row is there and when this machine keeps no record for it: most
 // sessions have no pull request, and a pull request with no record here is an answer, not a failed read.
 // It throws, so the section is null with `review` in `errors`, when the record file is there and cannot be read at all
@@ -84,7 +96,7 @@ export function reviewSection(ctx, rows) {
     pr: row.number, round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,
     open: openCount(state, row.head), owed: owed(state).length,
     outcome: typeof state.outcome?.status === 'string' ? state.outcome.status : null,
-    headMoved: headMovedOf(state.outcome?.head, row.head),
+    headMoved: headMovedOf(state.outcome?.head, row.head), fresh: row.stale !== true,
   };
   const { pr, ...rest } = facts;
   return { pr, stage: reviewStage(facts), ...rest };

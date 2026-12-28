@@ -1407,7 +1407,7 @@ test('review: the record of the session`s newest own open pull request reaches -
   assert.deepEqual(reviewOf(env), { review: null, errors: [] }, 'no record file: null, and errors does not name it');
   writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
   assert.deepEqual(reviewOf(env), {
-    review: { pr: 7, stage: 'open', round: 1, maxRounds: 7, open: 3, owed: 0, outcome: 'fix_required', headMoved: false },
+    review: { pr: 7, stage: 'open', round: 1, maxRounds: 7, open: 3, owed: 0, outcome: 'fix_required', headMoved: false, fresh: true },
     errors: [],
   }, 'the record`s own numbers, its outcome word, and maxRounds from config');
   const stageOf = (fields) => {
@@ -1515,6 +1515,72 @@ test('review: a record file that cannot be read names review in errors; one that
   assert.equal(env.calls().length, 1, 'no read above started a forge call');
 });
 
+// Every stage word but `owed` asserts something about the pull request's **current** head, so each needs the head it
+// rests on to have been read. After a forge refresh fails, the `prs` row keeps the head of the last answer and carries
+// `stale`, and the next refresh windows can go on failing, so a push in that stretch leaves the record's numbers
+// describing a commit the branch no longer carries (docs/handoff.md#review-stage).
+test('review: a stale prs row withholds every stage word that asserts the current head', { skip: WITHOUT_POSIX }, (t) => {
+  // On the branch prNode answers as the pull request's head, so the plan below is tied to it and the row draws the
+  // review measure at all (docs/handoff.md#the-plan-row).
+  const env = withRecordSession(t, { branch: 'feat/x' });
+  const cache = path.join(env.folder, PRS_CACHE.name);
+  // A snapshot whose refresh of a cache past its window `answer` decides: a good answer leaves a fresh row, an answer
+  // that does not parse keeps the cached value and marks the row stale. Neither waits.
+  const refreshed = (answer) => {
+    writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, 'utf8')), attemptAt: Date.now() - 120_000 }), { mode: 0o600 });
+    env.answer(...answer);
+    return env.run(['--session', ID]).json;
+  };
+  const stale = () => {
+    const json = refreshed(['not json', { status: 1 }]);
+    assert.deepEqual([json.prs[0].stale, json.prs[0].head, json.errors], [true, HEAD, []], 'the stale row keeps the head of the last answer');
+    return json;
+  };
+  const both = (fields) => {
+    writeRecord(env, record(fields));
+    const json = refreshed([{ data: { r0: { pullRequest: prNode(7) } } }]);
+    assert.deepEqual([json.prs[0].stale, json.errors], [undefined, []], 'the fresh row is this snapshot`s own answer');
+    return [json.review, stale().review];
+  };
+  const rounds = [{ head: HEAD, at: AT, open: 3 }];
+  const [reviewed, held] = both({ rounds: [{ head: HEAD, at: AT }], outcome: { status: 'received', head: HEAD, at: AT } });
+  assert.deepEqual([reviewed.stage, reviewed.fresh], ['reviewed', true]);
+  assert.deepEqual([held.stage, held.fresh, held.round], [null, false, 1], 'nothing is left to review on a head that may no longer be the head');
+  const [stopped, stoppedHeld] = both({ rounds: [{ head: HEAD, at: AT }], outcome: { status: 'round_limit', head: HEAD, at: AT } });
+  assert.deepEqual([stopped.stage, stoppedHeld.stage], ['stopped', null]);
+  const [open, openHeld] = both({ rounds, outcome: { status: 'fix_required', head: HEAD, at: AT } });
+  assert.deepEqual([open.stage, open.open], ['open', 3]);
+  assert.deepEqual([openHeld.stage, openHeld.open], [null, 3], 'the count was read, so it stays in --json; the word that calls it current does not');
+  // `owed` rests on no head at all: a requested review is unanswered whatever the branch carries.
+  const owedEntry = { kind: 'review', head: HEAD, at: AT, by: 'code-reviewer', id: 'r1' };
+  const [owed, owedHeld] = both({ rounds: [{ head: HEAD, at: AT }], pending: [owedEntry] });
+  assert.deepEqual([owed.stage, owedHeld.stage, owedHeld.owed], ['owed', 'owed', 1]);
+  // `head_moved` leads the ladder as a guard on the rest, and a stale row does not take the guard away.
+  const [moved, movedHeld] = both({ rounds, outcome: { status: 'fix_required', head: MOVED, at: AT } });
+  assert.deepEqual([moved.stage, movedHeld.stage], ['head_moved', 'head_moved']);
+  // A withheld word leaves the ladder's own null, so the compact row falls to `round N` and names no count.
+  const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
+  writeFileSync(plan, planText({ worktree: env.dir, branch: 'feat/x', slices: ['complete', 'complete'] }));
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT }], outcome: { status: 'received', head: HEAD, at: AT } }));
+  refreshed([{ data: { r0: { pullRequest: prNode(7) } } }]);
+  writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, 'utf8')), attemptAt: Date.now() - 120_000 }), { mode: 0o600 });
+  env.answer('not json', { status: 1 });
+  const { stdout } = env.run(['--session', ID, '--line']);
+  assert.match(stdout, /📋 in review · round 1\n$/u, stdout);
+  assert.doesNotMatch(stdout, /reviewed|open/u, stdout);
+});
+
+// A head either side did not supply is an unknown, never a match, so the words that describe the commit an outcome
+// names are withheld for it too, exactly as `head_moved` is never derived from a null.
+test('review: an outcome with no head reports no reviewed and no stopped', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t);
+  for (const status of ['received', 'none_needed', 'round_limit', 'incomplete']) {
+    writeRecord(env, record({ rounds: [{ head: HEAD, at: AT }], outcome: { status, at: AT } }));
+    const { review, errors } = reviewOf(env);
+    assert.deepEqual([review.stage, review.headMoved, review.fresh, review.outcome, errors], [null, null, true, status, []], status);
+  }
+});
+
 // The old file name, `pr-<N>-review.json`, is read beside the keyed one, and is this machine's record of the row's
 // pull request only where it **names that repository itself**. One that names no repository belongs to whichever
 // repository that folder's origin was, and this section may start no git call to find out, so it is read for nobody
@@ -1596,7 +1662,7 @@ test('review: the record is read for the newest own open supported row alone, an
   assert.deepEqual([reviewSection(ctx, [row(9), row(7)]).open, reviewSection(ctx, [row(7)]).open], [5, 3],
     'the record read is the selected row`s own, never another row`s');
   assert.deepEqual(reviewSection(ctx, [row(9)]),
-    { pr: 9, stage: 'open', round: 1, maxRounds: 7, open: 5, owed: 0, outcome: null, headMoved: null },
+    { pr: 9, stage: 'open', round: 1, maxRounds: 7, open: 5, owed: 0, outcome: null, headMoved: null, fresh: true },
     'the documented keys in order, maxRounds from this project`s config.json');
 });
 
@@ -1672,17 +1738,31 @@ test('review: the record read adds no child process and lists no folder under re
 });
 
 test('reviewStage returns the first row of the ladder that holds, and null for none', () => {
-  const stage = (fields) => reviewStage({ headMoved: null, open: null, owed: 0, outcome: null, ...fields });
+  const stage = (fields) => reviewStage({ headMoved: null, open: null, owed: 0, outcome: null, fresh: true, ...fields });
   assert.equal(stage({ headMoved: true, open: 3, owed: 2, outcome: 'received' }), 'head_moved');
   assert.equal(stage({ open: 3, owed: 2, outcome: 'received' }), 'open');
   assert.equal(stage({ headMoved: false, owed: 2, outcome: 'received' }), 'owed');
-  for (const outcome of ['round_limit', 'blocked_quota', 'incomplete']) assert.equal(stage({ outcome }), 'stopped', outcome);
-  for (const outcome of ['received', 'none_needed']) assert.equal(stage({ outcome }), 'reviewed', outcome);
+  for (const outcome of ['round_limit', 'blocked_quota', 'incomplete']) assert.equal(stage({ headMoved: false, outcome }), 'stopped', outcome);
+  for (const outcome of ['received', 'none_needed']) assert.equal(stage({ headMoved: false, outcome }), 'reviewed', outcome);
   assert.equal(stage({}), null, 'nothing to say');
-  assert.equal(stage({ outcome: 'fix_required' }), null, 'a verdict with no finding open on this head and nothing owed');
+  assert.equal(stage({ headMoved: false, outcome: 'fix_required' }), null, 'a verdict with no finding open on this head and nothing owed');
   for (const headMoved of [false, null, 'yes', 1]) assert.notEqual(stage({ headMoved, outcome: 'received' }), 'head_moved', String(headMoved));
   // `open` is openCount's own value, an integer above 0 or null, and `owed` a list's length.
   for (const open of [null, 0, -1]) assert.notEqual(stage({ open }), 'open', String(open));
+  // Every word but `owed` asserts something about the current head. `fresh` false is a `prs` row the forge refused to
+  // refresh, so `open` goes with it; `stopped` and `reviewed` need `headMoved === false` besides, since the outcome
+  // word describes the commit the outcome names and a null there is an unknown.
+  for (const outcome of ['received', 'none_needed', 'round_limit', 'blocked_quota', 'incomplete']) {
+    assert.equal(stage({ headMoved: false, outcome, fresh: false }), null, `${outcome} on a stale row`);
+    assert.equal(stage({ outcome }), null, `${outcome} with no head either side`);
+    assert.equal(stage({ headMoved: false, outcome, owed: 2 }), 'owed', `${outcome}: owed rests on no head`);
+  }
+  assert.equal(stage({ headMoved: false, open: 3, fresh: false }), null, 'a count for a head the forge did not answer for again');
+  assert.equal(stage({ open: 3 }), 'open', 'openCount already matched the round against the row`s head');
+  assert.equal(stage({ headMoved: true, open: 3, fresh: false }), 'head_moved', 'the guard leads even where the row is stale');
+  assert.equal(stage({ owed: 2, fresh: false }), 'owed');
+  // Only `true` is fresh: a snapshot with no such key says the head was not verified, not that it was.
+  for (const fresh of [undefined, null, 'yes', 1]) assert.equal(stage({ headMoved: false, outcome: 'received', fresh }), null, String(fresh));
 });
 
 // The tickets section, from the change requests the prs section read. A body's keys count for an author of the

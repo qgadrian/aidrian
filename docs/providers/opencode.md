@@ -2025,7 +2025,10 @@ record, so a `100%` of one would read as a live task that has just finished. Und
 `#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull request the
 round belongs to, the round on its own, the cap named for where it was read, the exact outcome word the stage folds,
 the owed count, and whose record it is, since under `review.record: "comment"` the authoritative copy lives in a
-comment the snapshot does not read. The cap is **never** written as a denominator of the round: it is this working
+comment the snapshot does not read.
+Where the forge refused to answer for that pull request again, `head not re-read` comes before the numbers: every one
+of them was read against the last answer's head, and the compact row answers the same uncertainty by going quiet
+([Review stage](../handoff.md#review-stage)). The cap is **never** written as a denominator of the round: it is this working
 copy's `github.maxReviewRounds`, while the review engine takes the cap from the base branch and can lift it with
 `github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3, and
 `round 4 of 3` would read as a broken count rather than as the two independent numbers it is.

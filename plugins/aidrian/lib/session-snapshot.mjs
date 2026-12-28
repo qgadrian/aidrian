@@ -202,6 +202,7 @@ const shownProgress = (progress) => progress && { plan: displayText(progress.pla
 const shownReview = (review) => review && {
   pr: review.pr, stage: review.stage, round: review.round, maxRounds: review.maxRounds, open: review.open,
   owed: review.owed, outcome: review.outcome === null ? null : displayText(review.outcome), headMoved: review.headMoved,
+  fresh: review.fresh,
 };
 
 // `read`'s value, or what it threw, read once and given again.

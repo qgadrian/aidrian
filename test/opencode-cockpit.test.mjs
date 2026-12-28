@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { agentEntries, agentRows, elapsedLabel, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
+import { agentEntries, agentRows, elapsedLabel, familySpend, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
@@ -652,6 +652,36 @@ test('elapsedLabel reads in seconds, minutes, then hours, and refuses what it ca
   assert.equal(elapsedLabel(null, 1000), null);
   assert.equal(elapsedLabel(1000, null), null);
   assert.equal(elapsedLabel(2000, 1000), null, 'a start ahead of the clock dates nothing');
+});
+
+// The host sums a family's cost for a root session alone, and every agent row is a descendant, so asking it for a row's
+// cost gives that row's own and nothing of the agents it dispatched: an agent that spent a little and delegated a lot
+// would read as the little.
+test('familySpend adds what an agent dispatched to what it spent itself', () => {
+  const entries = [
+    { id: 'root', parentID: undefined, cost: 1 },
+    { id: 'a', parentID: 'root', cost: 2 },
+    { id: 'a1', parentID: 'a', cost: 3 },
+    { id: 'a1x', parentID: 'a1', cost: 4 },
+    { id: 'b', parentID: 'root', cost: 10 },
+  ];
+  assert.equal(familySpend(entries, 'a'), 9, 'its own, its child`s and its grandchild`s');
+  assert.equal(familySpend(entries, 'a1'), 7);
+  assert.equal(familySpend(entries, 'a1x'), 4, 'a leaf is its own cost');
+  assert.equal(familySpend(entries, 'b'), 10);
+  assert.equal(familySpend(entries, 'root'), 20, 'the whole family, when the root is asked for');
+  assert.equal(familySpend(entries, 'gone'), null, 'a session the family does not hold is no sum');
+  assert.equal(familySpend([], 'a'), null);
+  assert.equal(familySpend(undefined, 'a'), null);
+});
+
+// A session the host prices nothing for counts as nothing rather than stopping the sum, and a parent link that leads
+// back into the family is followed once rather than for ever.
+test('familySpend counts an unpriced session as nothing and survives a cycle', () => {
+  assert.equal(familySpend([{ id: 'a', parentID: 'root' }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: Number.NaN }, { id: 'a1', parentID: 'a', cost: 5 }], 'a'), 5);
+  assert.equal(familySpend([{ id: 'a', parentID: 'a1', cost: 1 }, { id: 'a1', parentID: 'a', cost: 2 }], 'a'), 3);
+  assert.equal(familySpend([{ id: 'a', parentID: 'root', cost: 1 }, null, 'text', { parentID: 'a', cost: 9 }], 'a'), 1);
 });
 
 // The host reports zero both for a model it has no price for and for a run that cost nothing, so a zero says nothing a

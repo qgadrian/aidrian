@@ -5,7 +5,7 @@ import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
-import { agentEntries, elapsedLabel, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
+import { agentEntries, elapsedLabel, familyEntries, familySpend, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
@@ -254,9 +254,12 @@ export default Plugin.define({
         }
       }
       const elapsed = createMemo(() => props.state === "idle" ? null : elapsedLabel(runStart(messages(), queued()), now()))
-      // What this agent has spent, its own descendants included, as the host accounts for it. Off unless asked for, and
-      // absent rather than zero when the host prices nothing it ran.
-      const spend = createMemo(() => prefs().agentSpend ? spendLabel(sessions.cost(props.id)) : null)
+      // What this agent has spent with everything it dispatched. The host sums a family's cost for a root session alone,
+      // and this row is a descendant, so the sessions' own costs are added up here instead. Off unless asked for, and
+      // absent rather than zero when the host prices nothing that ran.
+      const spend = createMemo(() => prefs().agentSpend
+        ? spendLabel(familySpend(familyEntries(sessions, sessions.root(props.id)), props.id))
+        : null)
       return <box flexDirection="column">
         <box flexDirection="row" flexWrap="wrap">
           <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>

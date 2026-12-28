@@ -108,6 +108,40 @@ export function runStart(messages, queued = new Set()) {
   return asked.length ? asked.at(-1).time.created : null;
 }
 
+// What an agent has spent with everything it dispatched: its own cost, and that of every session below it. The host sums
+// a family's cost for a root session alone, and every row here is a descendant, so a row asking the host gets its own
+// cost and nothing of the agents it dispatched — an agent that spent a little and delegated a lot would read as the
+// little. `entries` are the family's sessions as `{ id, parentID, cost }`, each cost the session's own, and a session
+// whose cost is not a number counts as nothing rather than stopping the sum. A parent link that leads back into the
+// family is followed once.
+export function familySpend(entries, id) {
+  const below = new Map();
+  for (const entry of Array.isArray(entries) ? entries : []) {
+    if (typeof entry?.id !== 'string') continue;
+    below.set(entry.parentID, [...(below.get(entry.parentID) ?? []), entry]);
+  }
+  const own = (Array.isArray(entries) ? entries : []).find(entry => entry?.id === id);
+  if (own === undefined) return null;
+  let total = Number.isFinite(own.cost) ? own.cost : 0;
+  const seen = new Set([id]);
+  const queue = [id];
+  while (queue.length > 0) {
+    for (const child of below.get(queue.pop()) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      if (Number.isFinite(child.cost)) total += child.cost;
+      queue.push(child.id);
+    }
+  }
+  return total;
+}
+
+// The family's sessions as `familySpend` reads them, each carrying its own cost, from the host's session data.
+export function familyEntries(sessions, root) {
+  const ids = new Set([root, ...sessions.family(root)]);
+  return [...ids].map(id => ({ id, parentID: sessions.get(id)?.parentID, cost: sessions.get(id)?.cost }));
+}
+
 // What an agent has spent, as money, or nothing to show. The host reports zero both for a model it has no price for and
 // for a run that cost nothing, so a zero buys no comparison and is left out rather than shown as `$0.0000` (the cockpit's
 // provider rows leave it out for the same reason). A figure too small to write at this precision says so rather than

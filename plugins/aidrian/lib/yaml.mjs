@@ -54,14 +54,32 @@ export function withoutParserLogging(read) {
 // point is to be narrow. The refusal does not wait for a switch to be set: one that did would let such a caller pass
 // on every machine where neither is and throw only on the one where one is, which is the shape of a latent hole and
 // not of a guard. A caller that really needs an asynchronous read holds the switches around the whole of it itself.
+//
+// **And the refusal is what the caller sees.** The one moment this fires is the moment someone wrote the asynchronous
+// read it exists to catch, which is exactly when they need the message that says what to do instead. A read like that
+// is often a rejected promise -- `async () => parse(...)` on a parse that throws -- and a rejection nobody handles
+// reaches Node's own handler, which ends the process with that rejection as an uncaught exception, on top of and after
+// this refusal. So a handler that ignores both answers is attached to the thenable before the throw: the read is
+// refused whatever it settles to, and none of the caller's own logic runs here, so there is nothing to ignore but the
+// one rejection of the one thenable being refused. `then` is taken from the result once and called **on the result**,
+// so a bare thenable is settled as well as a promise, and a `then` that throws when it is called is caught: neither
+// may become the error the caller sees in place of this one.
 const ASYNCHRONOUS_READ = [
   'withoutParserLogging cannot guard an asynchronous read: it restores LOG_TOKENS and LOG_STREAM when the read returns,',
   'which for a thenable is before the parse has finished, so the parser would print what it was handed after all.',
   'Pass a synchronous read, or hold the switches around the whole asynchronous read in the caller.',
 ].join(' ');
 
+const IGNORE = () => {};
+
 function synchronous(result) {
-  if (typeof result?.then !== 'function') return result;
+  const then = result?.then;
+  if (typeof then !== 'function') return result;
+  try {
+    then.call(result, IGNORE, IGNORE);
+  } catch {
+    // A `then` that throws when it is called settles nothing and attaches nothing, so there is nothing left to ignore.
+  }
   throw new Error(ASYNCHRONOUS_READ);
 }
 

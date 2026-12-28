@@ -322,6 +322,51 @@ test('the guard hides the switches for a synchronous read, puts back exactly wha
   }
 });
 
+// **And the refusal is the error the caller sees**, which is the whole value of refusing by name. The read this
+// catches is usually a rejected promise -- `async () => parse(...)` on a parse that throws -- and a rejection nobody
+// handles reaches Node's own handler, which ends the process with that rejection as an uncaught exception, *after* the
+// refusal has already been raised and handled. The developer who just wrote the asynchronous read would then read a
+// stack trace about their own parse instead of the one message that tells them what to do, at the one moment the
+// refusal fires. So the guard attaches an ignoring handler to the thenable before it throws.
+//
+// Two processes, because this is a fact about a process and nothing less shows it: the rejection reaches Node's
+// handler on a later tick, through no call this process can wrap, and the exit status is the observation. The second
+// is the control -- the same unhandled rejection with no guard in front of it -- so a Node that stopped ending a
+// process for one would fail there rather than let the row above pass on a claim it no longer holds. Node prints the
+// rejected value itself for an `Error` reason, and `ERR_UNHANDLED_REJECTION` only for a reason that is not one, so
+// both rows are read off the marker in the reason and the exit status rather than off that code's name.
+test('a refused asynchronous read leaves the refusal as the error, and no rejection of its own to end the process', () => {
+  const guarded = `
+    import { withoutParserLogging } from ${JSON.stringify(new URL('../plugins/aidrian/lib/yaml.mjs', import.meta.url).href)};
+    try {
+      withoutParserLogging(() => Promise.reject(new Error('REJECTED-PARSE')));
+    } catch (error) {
+      process.stdout.write(error.message);
+    }
+    await new Promise((done) => setTimeout(done, 50));
+    process.stdout.write(' | still running');
+  `;
+  // process-proof: the rejection reaches Node's own handler on a later tick and ends the process there, so only a real process shows which error a caller is left with.
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', guarded], { encoding: 'utf8' });
+  assert.equal(run.status, 0, `the refused read ended the process: ${run.stderr}`);
+  assert.match(run.stdout, /^withoutParserLogging cannot guard an asynchronous read/u,
+    'the caller was left with some other error than the refusal');
+  assert.match(run.stdout, /hold the switches around the whole asynchronous read in the caller\. \| still running$/u,
+    'the process did not reach the tick after the refusal, so the rejection it discarded ended it');
+  assert.equal(run.stderr, '', `the refused read wrote to stderr: ${run.stderr}`);
+
+  const control = `
+    Promise.reject(new Error('CONTROL-REJECTION'));
+    await new Promise((done) => setTimeout(done, 50));
+    process.stdout.write('this process survived a rejection nobody handled');
+  `;
+  // process-proof: whether this Node still ends a process for a rejection nobody handled is the runtime's own behaviour, and it is what the row above is worth.
+  const unguarded = spawnSync(process.execPath, ['--input-type=module', '-e', control], { encoding: 'utf8' });
+  assert.notEqual(unguarded.status, 0, 'a rejection nobody handled no longer ends a process here, so the row above holds nothing');
+  assert.match(unguarded.stderr, /CONTROL-REJECTION/u, 'the control wrote no rejection to stderr, so this case captures nothing');
+  assert.doesNotMatch(unguarded.stdout, /survived/u, 'the control ran on past the rejection, so ending the process is not what the row above avoids');
+});
+
 // **R2-8: and what the parser writes to stderr about what it was handed, which the row above does not see.** A warning
 // the parser raises goes out through `process.emitWarning`, and the construct it warns about is in the text: a key
 // whose resolved value is no string -- a scalar tagged `!!binary`, a timestamp -- is stringified for a JS object key

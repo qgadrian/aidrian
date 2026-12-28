@@ -157,9 +157,11 @@ function requiredSetup() {
 // tells a reader to install. A further block showing a custom selection is left alone, and cannot stand in for this
 // one, since a reader who follows the section runs this selection and no other.
 function installBlock() {
-  const block = fenced(requiredSetup()).find((text) =>
-    /opencode-agent-setup\.mjs install --review-team\b/u.test(text)
-    && /opencode-agent-setup\.mjs --apply install --review-team\b/u.test(text));
+  // The whole argument list, anchored: the installer takes `--review-team` as the only selection, so
+  // `--review-team-only` or `--review-team aidrian-explorer` is a command that installs nothing.
+  const previewLine = /^node \S*opencode-agent-setup\.mjs install --review-team$/mu;
+  const applyLine = /^node \S*opencode-agent-setup\.mjs --apply install --review-team$/mu;
+  const block = fenced(requiredSetup()).find((text) => previewLine.test(text) && applyLine.test(text));
   assert.ok(block, 'no block of required setup previews and applies the install of --review-team, the selection the '
     + 'section gives, so a reader who follows it installs no roles');
   return block.split('\n').map((line) => line.trim()).filter(Boolean);

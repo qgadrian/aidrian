@@ -162,9 +162,9 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
-  // Inside the worktree thunk's scope, so the progress section shares that one read and starts no git call of its own;
-  // it needs no session, since a plan belongs to a checkout and its branch, not to whoever reads it.
-  section('progress', () => shownProgress(progressSection(ctx, sessionCheckout(cwd, worktrees()), errors)));
+  // Inside the worktree thunk's scope: the section shares that one read, and `project.top`, git's own answer for this
+  // folder (sessionCheckout), so it starts no git call; a plan belongs to a checkout and its branch, not to a session.
+  section('progress', () => shownProgress(progressSection(ctx, sessionCheckout(cwd, worktrees(), project.top), errors)));
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));

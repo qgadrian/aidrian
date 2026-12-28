@@ -1518,6 +1518,34 @@ test('the session`s checkout is the innermost worktree holding the folder, never
   assert.deepEqual(sessionCheckout(tree, [...pruned].reverse()), { path: tree, branch: 'feat/task' }, 'the list`s order decides nothing');
 });
 
+test('the session`s checkout is the folder git named for it where the worktree list names no folder holding it', () => {
+  const base = scratch();
+  const main = path.join(base, 'notes');
+  const tree = path.join(main, '.worktrees', 'task');
+  for (const dir of [path.join(main, '.git'), path.join(main, 'src'), tree]) mkdirSync(dir, { recursive: true });
+  // `git init --separate-git-dir` puts the repository's metadata directory in the list where the main checkout goes,
+  // with the checkout's own branch on it, so no entry of the list names the checkout at all.
+  const meta = path.join(base, 'notes.git');
+  mkdirSync(meta);
+  const separate = [
+    { path: meta, main: true, head: 'a', branch: 'main', locked: false, prunable: false },
+    { path: tree, main: false, head: 'b', branch: 'feat/task', locked: false, prunable: false },
+  ];
+  assert.deepEqual(sessionCheckout(path.join(main, 'src'), separate, main), { path: main, branch: 'main' },
+    'the folder git reported as this checkout`s top, with the branch the metadata entry carries');
+  assert.deepEqual(sessionCheckout(tree, separate, tree), { path: tree, branch: 'feat/task' }, 'a linked worktree of such a repository is listed as itself');
+  assert.equal(sessionCheckout(base, separate, main), null, 'a folder that checkout does not hold either');
+  assert.equal(sessionCheckout(path.join(main, 'src'), separate, null), null, 'and with no folder from git there is nothing to fall back to');
+  // A project run's attempt clone: mainRoot sends the list to the run's source repository, which names no folder of
+  // the clone. Its main entry holds a checkout of its own, so it carries no branch for the clone.
+  const clone = path.join(base, 'runs', 'r1', 'work');
+  mkdirSync(path.join(clone, '.git'), { recursive: true });
+  const source = [{ path: main, main: true, head: 'a', branch: 'main', locked: false, prunable: false }];
+  assert.deepEqual(sessionCheckout(clone, source, clone), { path: clone, branch: null },
+    'the clone`s own path, and no branch: a plan`s worktree_path can name it, a branch of the source repository never could');
+  assert.deepEqual(sessionCheckout(path.join(main, 'src'), source, main), { path: main, branch: 'main' }, 'the entry that holds the folder still decides where there is one');
+});
+
 test('progress resolves the one plan of this checkout, counts the slices it marks complete, and names its phase', (t) => {
   const env = setup(t);
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
@@ -1711,6 +1739,26 @@ test('the progress section and the line, end to end, for the worktree the plan n
   assert.equal(doneLine, '📋 done · 2/2 marked complete\n');
   assert.doesNotMatch(doneLine, /%/u);
   assert.doesNotMatch(JSON.stringify(finished.json.progress), /%|100/u);
+});
+
+test('a checkout whose git folder is separate resolves its own plan, though git lists that folder as the main worktree', (t) => {
+  const env = setup(t);
+  const work = path.join(env.base, 'separate');
+  const meta = path.join(env.base, 'separate.git');
+  mkdirSync(path.join(work, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(work, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  // process-proof: only git itself puts a repository's metadata directory outside the checkout, the layout under test
+  git(env.base, 'init', '-q', '-b', 'main', `--separate-git-dir=${meta}`, work);
+  // process-proof: what git lists for such a repository is the premise of this case, and no fixture may stand in for it
+  assert.match(git(work, 'worktree', 'list', '--porcelain'), new RegExp(`^worktree ${meta}$`, 'mu'),
+    'the main entry is the metadata directory, which holds no checkout, so no entry of the list names the checkout');
+  const dir = plansFolder(commandCall(['state'], { cwd: work, env: env.env }).stdout.trim());
+  writeFileSync(path.join(dir, 'separate-plan.md'), planText({ branch: 'main', slices: ['complete', 'pending'] }));
+  const run = env.run([], { cwd: work });
+  assert.deepEqual(run.json.progress, { plan: 'separate-plan.md', phase: 'implementing', slices: counts({ total: 2, complete: 1, pending: 1 }) },
+    'the checkout git named with no work tree is still the session`s own');
+  assert.ok(!run.json.errors.includes('progress'), `nothing was refused: ${run.json.errors.join(', ')}`);
+  assert.equal(env.run(['--line'], { cwd: work }).stdout, '📋 implementing · 50% (1/2 marked complete)\n');
 });
 
 test('the line pairs the fraction with the phase word, and shows neither without it', () => {

@@ -12,8 +12,8 @@ import path from 'node:path';
 import { listAudits } from './audits.mjs';
 import { loadConfig } from './config.mjs';
 import { remoteIdentity } from './forges/index.mjs';
-import { checkoutHolding, foldCase, headText, isWithin, processUid, readOwnFile, resolvedPath } from './fs.mjs';
-import { runGit } from './git.mjs';
+import { checkoutHolding, foldCase, headText, isDirectory, isWithin, processUid, readOwnFile, resolvedPath } from './fs.mjs';
+import { holdsCheckout, runGit } from './git.mjs';
 import { lessons, lessonStats, stateInbox } from './lesson-inbox.mjs';
 import { outline, planFacts, planStatus, workspaceDecision } from './plan-file.mjs';
 import { projectCheckouts, stateDir } from './project.mjs';
@@ -95,19 +95,45 @@ export function auditsSection(ctx) {
 export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 1024 * 1024 });
 
 // The worktree-list entry whose resolved path holds the resolved folder `cwd` innermost, prunable entries skipped, as
-// { path, branch }, or null when no entry holds it. Innermost, not first: a task worktree under `.worktrees/` lies
-// inside the main checkout, so both hold `cwd`, and checkoutHolding (lib/fs.mjs) answers with the first of the list,
-// which listWorktrees makes the main checkout. The entry is the longest resolved path among the holders, and two
-// distinct paths cannot both hold `cwd` and both be the longest, so there is no tie. Its `path` is given as git lists
-// it, since a plan's `worktree_path` is compared with it string for string.
-export function sessionCheckout(cwd, list) {
+// { path, branch }; with none, the checkout `top` names (ownCheckout); null when neither holds `cwd`. Innermost, not
+// first: a task worktree under `.worktrees/` lies inside the main checkout, so both hold `cwd`, and checkoutHolding
+// (lib/fs.mjs) answers with the first of the list, which listWorktrees makes the main checkout. The entry is the
+// longest resolved path among the holders, and two distinct paths cannot both hold `cwd` and both be the longest, so
+// there is no tie. Its `path` is given as git lists it, since a plan's `worktree_path` is compared with it string for
+// string. `top` is the top folder git reported for `cwd` itself, which the project was opened with (project.top), so
+// asking it adds no git call.
+export function sessionCheckout(cwd, list, top = null) {
   const real = resolvedPath(cwd);
   if (real === null) return null;
   const holders = list.filter((each) => each.prunable !== true).map((each) => ({ each, root: resolvedPath(each.path) }))
     .filter(({ root }) => root !== null && isWithin(foldCase(root), foldCase(real)));
-  if (holders.length === 0) return null;
+  if (holders.length === 0) return ownCheckout(real, top, list);
   const innermost = holders.reduce((deepest, each) => (each.root.length > deepest.root.length ? each : deepest));
   return { path: innermost.each.path, branch: innermost.each.branch };
+}
+
+// The checkout of `real` when no entry of the list names it: the folder git itself reported as the top of this one,
+// with the branch only the list can give, or null when that folder does not hold `real` either. Two layouts get here,
+// and in both an entry of the list names a folder that is no checkout of `real`, so a plan of this session would
+// otherwise vanish with nothing said. With `git init --separate-git-dir`, `git worktree list` gives the repository's
+// metadata directory in place of the main checkout, so no entry names the checkout at all, and that entry carries its
+// branch (metadataBranch). For a project run's attempt clone, mainRoot sends the list to the run's source repository,
+// which names no folder of the clone and carries no branch of it either, so the branch stays null and a plan's
+// `worktree_path` alone can name the clone; the branch of such a clone would need a read of HEAD this section does not
+// make, since it starts no process of its own.
+function ownCheckout(real, top, list) {
+  const root = typeof top === 'string' ? resolvedPath(top) : null;
+  if (root === null || !isWithin(foldCase(root), foldCase(real))) return null;
+  return { path: top, branch: metadataBranch(list) };
+}
+
+// The branch of a main entry git named with no work tree: a folder that is there and holds no checkout is a
+// repository's metadata directory, and the only checkout it stands for is the one asking. An entry that holds a
+// checkout is a checkout of its own, as the entries of an attempt clone's source repository are, and names no branch
+// for this folder; so does one whose folder is gone, which proves nothing about where this folder's branch stands.
+function metadataBranch(list) {
+  const main = list.find((each) => each.main === true);
+  return typeof main?.path === 'string' && isDirectory(main.path) && !holdsCheckout(main.path) ? main.branch : null;
 }
 
 // { plan, phase, slices }: the one local plan that resolves to this session's checkout `checkout`, by its file name,

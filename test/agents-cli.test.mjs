@@ -1575,9 +1575,10 @@ test('a definition the reader cannot read claims its stem, and holds back only a
 // byte-order mark as `delta`, a `---x` closing fence as `gamma`, and a block with no closing fence whose lines are all
 // YAML as `alpha`. Read as files with no block, each was reported as holding its own stem, no role was held back, and
 // the sync wrote a second definition for the role the host already loads -- measured end to end, the host then merged
-// both tables last-match-wins and the role carried the hand-written `{'*','*',allow}` as its last matching rule, which
-// is exactly what the generated deny-first table exists to prevent. So the framing that failed is a failed read like
-// any other: the file is named, every role not installed yet waits, and nothing says the role is the file's own stem.
+// both tables last-match-wins and the role carried the hand-written `{'*','*',allow}` as its last matching rule. The
+// deny-first table is a floor on what a role's **own definition** grants, which is the one thing a second definition
+// for that role takes away. So the framing that failed is a failed read like any other: the file is named, every role
+// not installed yet waits, and nothing says the role is the file's own stem.
 test('a fence only the host frames holds a role back, and is never reported as holding its own stem', async (t) => {
   const { cwd, get, put, run, source } = fixture(t);
   source('local-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });

@@ -252,7 +252,8 @@ class is in [A project's own agents](../project-folder.md#a-projects-own-agents)
   `permissionMode`, a scoped or wildcard tool rule, an MCP rule whose action is one of OpenCode's own, a render past
   the per-file cap — loses the definition an earlier sync generated for it. That file holds rules this mapping would
   not write now.
-- A source whose frontmatter **no parser reads** loses it too, unless the installed table
+- A source whose frontmatter **this reader cannot establish** — one no parser reads, or one whose fence it will not
+  frame — loses it too, unless the installed table
   demonstrably grants nothing past the `*`/`*` deny. The bytes were read and this reader is what failed, so the
   installed grant would otherwise stand on an untrusted reader's say-so: a source narrowing a shell to a read-only
   role must not keep the shell because the reader could not parse the file around it. The run says so in its own

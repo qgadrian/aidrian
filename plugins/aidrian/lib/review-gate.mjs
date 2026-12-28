@@ -13,6 +13,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { forgeFor, isTrustedCommenter } from './forges/index.mjs';
 import { knownPrefix, runGit } from './git.mjs';
@@ -24,7 +25,7 @@ import { recordsFolder, stateDir } from './project.mjs';
 import { givenRepo, originRepo, remoteRepos, repoName } from './remotes.mjs';
 import { answersFor } from './review/flows.mjs';
 import { HUMAN } from './review/quota.mjs';
-import { answerPending, legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed, withReviewLocks, writeLocalState } from './review/state.mjs';
+import { adoptedCopy, answerPending, legacyFor, readLocalState, recordFolders, repoKey, sameCommit, SUMMARY_MARKER, visualReviewed, withReviewLocks, writeLocalState } from './review/state.mjs';
 import { isAncestor } from './review/diff.mjs';
 import { FINDING_MARKER } from './review/inline.mjs';
 
@@ -163,20 +164,26 @@ export function judgeRequests(requests, { project, config, env = process.env, or
   if (!gate.enabled || requests.length === 0) return null;
   const targetOf = (request) => repoName(request.repo) ?? origin;
   const ours = requests.filter((request) => request.repo === null || origin === null || remotes.includes(repoName(request.repo)) || repoName(request.repo) === origin);
-  if (env[OVERRIDE] === '1') {
-    for (const request of ours) {
-      if (request.pr !== null) withGateLocks(project, request.pr, targetOf(request), () => {
-        if (!gateReview(project, request.pr, targetOf(request))) writeGateRecord(project, { pr: request.pr, repo: targetOf(request), head: null, reviewer: 'override', findings: 0, fixed: 0, note: OVERRIDE });
-      });
-    }
-    return null;
-  }
   const attested = (request) => {
     const target = targetOf(request);
     return (request.markers ?? []).some((marker) => marker.pr === request.pr && target !== null && marker.repo === target);
   };
-  const missing = ours.find((request) => request.pr === null || (!attested(request) && !withGateLocks(project, request.pr, targetOf(request), () => gateReview(project, request.pr, targetOf(request)))));
-  return missing ? denyReason(missing.pr, gate.checklist) : null;
+  for (const request of ours) {
+    try {
+      if (env[OVERRIDE] === '1') {
+        if (request.pr !== null) withGateLocks(project, request.pr, targetOf(request), () => {
+          if (!gateReview(project, request.pr, targetOf(request))) writeGateRecord(project, { pr: request.pr, repo: targetOf(request), head: null, reviewer: 'override', findings: 0, fixed: 0, note: OVERRIDE });
+        });
+      } else if (request.pr === null || (!attested(request) && !withGateLocks(project, request.pr, targetOf(request), () => gateReview(project, request.pr, targetOf(request))))) {
+        return denyReason(request.pr, gate.checklist);
+      }
+    } catch {
+      // This is a known gated request, including an override whose audit could not be saved.
+      // Letting a persistence error escape would make both hook callers authorize it.
+      return 'Blocked: the review request record could not be locked, read, or saved. Retry the request after the other review command finishes.';
+    }
+  }
+  return null;
 }
 
 export function denyReason(pr, checklist) {
@@ -302,9 +309,15 @@ export async function runAttest(args, project, config = null, { forge } = {}) {
   withGateLocks(project, pr, repo, () => {
     const state = readLocalState(project, pr, repo);
     if (!state) return writeGateRecord(project, record);
+    const answer = (value) => answerPending(value, 'review', { head: flags.head, by: 'attest', repo, isAncestor: (a, b) => isAncestor(project.root, a, b) });
+    const preview = adoptedCopy(project, structuredClone(state));
+    const answered = answer(preview);
+    // The outer transaction holds every source: a gate-only attestation must not promote stale detailed evidence.
+    // Adoption alone still needs the detailed write and its source marks, even when no obligation is answered.
+    if (!answered && isDeepStrictEqual(preview.pending, state.pending)) return writeGateRecord(project, record);
     writeLocalState(project, state, {
       repo, companions: gateCompanions(project, pr, repo),
-      decide: () => answerPending(state, 'review', { head: flags.head, by: 'attest', repo, isAncestor: (a, b) => isAncestor(project.root, a, b) }),
+      decide: () => answer(state),
       beforeWrite: () => writeGateRecord(project, record),
     });
   });

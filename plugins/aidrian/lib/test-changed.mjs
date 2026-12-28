@@ -176,7 +176,9 @@ export function patternsOf(file) {
   return needlesOf(file).map((needle) => {
     const text = literal(needle);
     if (!CODE_FILE.test(file) && /^plugins\/[^/]+\//u.test(file)) {
-      const prefix = needle.includes('/') ? '' : '(?<![\\w.-])';
+      // A package-relative spelling is bare, not the suffix of another qualified package.
+      // Full repository paths may follow ../, but neither spelling starts inside a component.
+      const prefix = needle === file ? '(?<![\\w.-])' : '(?<![\\w./-])';
       return `${prefix}${text}(?![\\w.-])`;
     }
     if (needle === file && file.includes('/')) return text;

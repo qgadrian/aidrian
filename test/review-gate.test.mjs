@@ -14,8 +14,11 @@ import { asksForReview, gateReview, judgeRequests, lastSignoff, markerFor, OVERR
 import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { findingsTable, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { readHumanSignoffs } from '../plugins/aidrian/lib/review/signoff-store.mjs';
-import { emptyState, heldMessage, readLocalState, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, heldMessage, readLocalState, readRecord as readDetailed, recordFile, summaryBody, SUMMARY_MARKER, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check } from '../plugins/aidrian/lib/rules/github/review-request.mjs';
+import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
+import { handle as bash } from '../plugins/aidrian/scripts/hook-bash.mjs';
+import { handle as mcp } from '../plugins/aidrian/scripts/hook-mcp-github.mjs';
 
 const STATE = process.env.XDG_STATE_HOME;
 after(() => (STATE === undefined ? delete process.env.XDG_STATE_HOME : (process.env.XDG_STATE_HOME = STATE)));
@@ -46,7 +49,7 @@ const reviewed = (project, pr) => writeRecord(project, { pr, repo: 'acme/notes',
 
 test('plain attest, gate writes and override requests share the review and gate lock set', async (t) => {
   // process-proof: the plain gate resolves the real origin and checks the configured review policy.
-  const { project, head } = repo(t);
+  const { project, head, dir: cwd } = repo(t, { ...GATE, github: { ...GATE.github, reviewer: 'none' } });
   const { config } = loadConfig(project);
   writeLocalState(project, { ...emptyState(127, 'acme/notes'), pending: [{ id: 'owed', kind: 'review', head, by: 'tester' }] });
   const dir = path.join(stateDir(project), 'reviews');
@@ -59,7 +62,23 @@ test('plain attest, gate writes and override requests share the review and gate 
   t.mock.method(console, 'log', () => {});
   const attest = () => runAttest(['127', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
   assert.throws(() => reviewed(project, 127), (error) => error.code === LOCKED);
-  assert.throws(() => judgeRequests([{ pr: 127, repo: 'acme/notes' }], { project, config, env: { [OVERRIDE]: '1' }, origin: 'acme/notes' }), (error) => error.code === LOCKED);
+  assert.match(judgeRequests([{ pr: 127, repo: 'acme/notes' }], { project, config, env: { [OVERRIDE]: '1' }, origin: 'acme/notes' }), /retry/iu);
+  const calls = [
+    [bash, { tool_name: 'Bash', tool_input: { command: "gh pr comment 127 --body '@codex review'" } }],
+    [mcp, { tool_name: 'mcp__github__add_issue_comment', tool_input: { owner: 'acme', repo: 'notes', issue_number: 127, body: '@codex review' } }],
+  ];
+  for (const override of ['0', '1']) {
+    for (const [handle, payload] of calls) {
+      const result = await callHook(handle, { ...payload, cwd }, { cwd, env: { ...process.env, [OVERRIDE]: override } });
+      assert.equal(result.status, 2, result.stderr);
+      assert.match(result.stderr, /retry/iu);
+    }
+  }
+  for (const [handle, payload] of calls) {
+    const tool_input = { ...payload.tool_input, body: 'LGTM', command: "gh pr comment 127 --body 'LGTM'" };
+    const result = await callHook(handle, { ...payload, tool_input, cwd }, { cwd });
+    assert.equal(result.status, 0, 'lock contention changes no unrelated comment decision');
+  }
   await assert.rejects(attest(), (error) => error.code === LOCKED);
   assert.equal(readFileSync(review, 'utf8'), before);
   assert.equal(existsSync(gate), false);
@@ -72,6 +91,33 @@ test('plain attest, gate writes and override requests share the review and gate 
   assert.equal(readFileSync(gate, 'utf8'), saved, 'override does not replace the attestation just read');
   reviewed(project, 128);
   assert.equal(readRecord(project, 128, 'acme/notes').reviewer, 'code-reviewer');
+});
+
+test('plain attest preserves newer posted evidence on a no-op and still answers adopted obligations', async (t) => {
+  // process-proof: attestation validates the real commit and origin before changing either record.
+  const { project, head } = repo(t);
+  t.mock.method(console, 'log', () => {});
+  const { config } = loadConfig(project);
+  writeLocalState(project, { ...emptyState(129, 'acme/notes'), rounds: [{ head, at: 'same' }], passes: { p: { head, open: 0, findings: 0 } } });
+  const local = readLocalState(project, 129, 'acme/notes');
+  const target = recordFile(project, 129, 'acme/notes');
+  const before = readFileSync(target, 'utf8');
+  const remote = { ...structuredClone(local), revision: local.revision + 1 };
+  remote.passes.p = { head, open: 1, findings: 1 };
+  const comments = [{ id: 1, author_association: 'MEMBER', body: summaryBody(remote, null, 'x', {
+    reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: () => true },
+  }) }];
+  const attest = () => runAttest(['129', '--repo', 'acme/notes', '--head', head, '--reviewer', 'critic', '--findings', '0', '--fixed', '0'], project, config, { forge: { change: () => ({}) } });
+  assert.equal(readDetailed(project, 129, comments, 'acme/notes').state.passes.p.open, 1);
+  await attest();
+  assert.equal(readFileSync(target, 'utf8'), before, 'a plain no-op must not rewrite detailed evidence');
+  assert.equal(readDetailed(project, 129, comments, 'acme/notes').state.passes.p.open, 1);
+  assert.equal(readRecord(project, 129, 'acme/notes').head, head, 'the gate companion is still written');
+  const source = recordFile(project, 129, 'other/repo');
+  writeFileSync(source, JSON.stringify({ ...emptyState(129, 'other/repo'), pending: [{ id: 'adopted', kind: 'review', repo: 'acme/notes', head }] }));
+  await attest();
+  assert.ok(readLocalState(project, 129, 'acme/notes').pending[0].answered);
+  assert.equal(readLocalState(project, 129, 'other/repo').pending[0].moved, 'acme/notes');
 });
 
 test('a request is a body asking @codex review outside code and quotes', () => {

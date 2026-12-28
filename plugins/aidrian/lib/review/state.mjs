@@ -352,8 +352,8 @@ function withTexts(fn) {
   }
 }
 
-function readFile(target, pr) {
-  const read = recordText(target);
+function readFile(target, pr, observed = undefined) {
+  const read = observed === undefined ? recordText(target) : { text: observed };
   if (texts && !texts.has(target)) texts.set(target, read.text ?? (read.parsed === undefined ? null : JSON.stringify(read.parsed)));
   let parsed = read.parsed;
   if (parsed === undefined) {
@@ -457,8 +457,11 @@ export function recordNames(dir, pr, { pastDeadline = () => false, opendir = ope
 
 // Every record file of number `pr` in `dir`: { file, state }. Past RECORD_LIST_CAP entries, only those among the
 // entries read: the merge guard refuses an unattended merge on such a folder before it reads any (recordProblem).
-function filesIn(dir, pr) {
-  return recordNames(dir, pr).names.map((name) => ({ file: path.join(dir, name), state: readFile(path.join(dir, name), pr) })).filter((each) => each.state);
+function filesIn(dir, pr, sources = undefined) {
+  return recordNames(dir, pr).names.map((name) => {
+    const file = path.join(dir, name);
+    return { file, state: readFile(file, pr, sources?.get(file)) };
+  }).filter((each) => each.state);
 }
 
 // Every record this machine holds of number `pr`, whatever its repository, in every folder of this project's records
@@ -518,14 +521,18 @@ const selectedFrom = new WeakMap();
 const sourcesFrom = new WeakMap();
 function localSnapshot(project, pr, repo) {
   const [state, , sources] = withTexts(() => localState(project, pr, repo));
-  noteRead(state, state, sources);
+  noteRead(project, state, state, sources);
   return { state, sources };
 }
 
-function noteRead(state, record, sources = new Map()) {
+function noteRead(project, state, record, sources = new Map()) {
   if (!isObject(state)) return state;
   readFrom.set(state, record ? structuredClone(record) : null);
-  selectedFrom.set(state, structuredClone(state));
+  // The opening eligibility view includes the same owed-source adoption as the locked writer.
+  // Keep the exact local baseline separate: it still detects a concurrent change to that record.
+  const [selected, , adoptedSources] = withTexts(() => adoptedCopy(project, state, sources));
+  for (const [file, text] of adoptedSources) if (!sources.has(file)) sources.set(file, text);
+  selectedFrom.set(state, structuredClone(selected));
   sourcesFrom.set(state, sources);
   return state;
 }
@@ -671,7 +678,7 @@ function writeState(project, state, { repo = null, removed = new Set(), decide =
   writeFileSync(target, serialized);
   for (const { other, text } of movedRecords) writeFileSync(other, text);
   if (legacy) rmSync(plain, { force: true });
-  noteRead(state, JSON.parse(serialized), new Map([[target, serialized]]));
+  noteRead(project, state, JSON.parse(serialized), new Map([[target, serialized]]));
 }
 
 // A lower-revision legacy file can change a pass hidden by mergeRecords' chosen copy.
@@ -792,12 +799,12 @@ export function ownedBy(state, repo) {
 // A folder another remote's URL keys belongs to another checkout, where that repository may have no record to count the
 // entry in, so its records are never written: their entries stay unmarked, and owedElsewhere skips them here by id. The
 // order keeps a failed write from losing an entry: until its own record holds it, the other still owes it unmarked.
-function adoptOwed(project, state) {
+function adoptOwed(project, state, sources = undefined) {
   const target = repoName(state.repo ?? null);
   if (target === null) return [];
   const marks = [];
   for (const [at, dir] of recordFolders(project).entries()) {
-    for (const { file: other, state: record } of filesIn(dir, state.pr)) {
+    for (const { file: other, state: record } of filesIn(dir, state.pr, sources)) {
       if (repoName(record.repo ?? null) === target) continue;
       const ours = pendingOf(record).filter((entry) => !entry.moved && repoName(entry.repo ?? null) === target);
       if (!ours.length) continue;
@@ -814,10 +821,10 @@ function adoptOwed(project, state) {
 // repository is unknown, and none at all, are returned as they are. What a gate weighs before a write, such as the
 // unattended waiver's before `aidrian pr extend --verdict land` records (waiver-stand.mjs readGate), so the gate and
 // the write never count an owed entry differently: by id, and an entry with no id always counts.
-export function adoptedCopy(project, state) {
+export function adoptedCopy(project, state, sources = undefined) {
   if (!isObject(state) || repoName(state.repo ?? null) === null) return state;
   const copy = { ...state, pending: pendingOf(state) };
-  adoptOwed(project, copy);
+  adoptOwed(project, copy, sources);
   return copy;
 }
 
@@ -946,14 +953,14 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
     // This machine's record is the newer one, and still takes the heads the copy says a residual judge's brief was
     // issued for, so a head takes one whatever machine asks (residual-filed.mjs).
     if (remote && chosen) keepStandIns(chosen, { residualBriefs: remote.residualBriefs });
-    return { state: noteRead(chosen ?? emptyState(pr, repo), written, sources), local: read };
+    return { state: noteRead(project, chosen ?? emptyState(pr, repo), written, sources), local: read };
   }
   if (reading !== undefined && !isPrivate(typeof reading === 'function' ? reading() : reading)) {
     const own = widenMarks(local ?? emptyState(pr, repo), remote);
     const current = Array.isArray(remote.planNote?.current) ? remote.planNote.current : null;
     const finding = untextedBlocking(remote, local, current);
     if (finding) return { held: remote.revision ?? 0, why: 'findings', finding, own };
-    return { state: noteRead(restartFrom(own, remote), written, sources), local: read };
+    return { state: noteRead(project, restartFrom(own, remote), written, sources), local: read };
   }
   // The private copy holds less than the record where a check withheld a string: that is filled from this machine's own
   // record. A machine with none fills from an empty one, so every finding of the copy is marked adopted.
@@ -966,7 +973,7 @@ export function readRecord(project, pr, comments, repo, reading = undefined, { i
     // The copy never holds the evidence of full autonomy's stand-ins, so this machine's is kept, whatever review it is of.
     keepStandIns(remote, local);
   }
-  return { state: noteRead(remote, written, sources), local: read };
+  return { state: noteRead(project, remote, written, sources), local: read };
 }
 
 // The pull request's comment copy `copy` as `repo`'s record, or null. The comment is that pull request's own, so a copy

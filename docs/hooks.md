@@ -2788,7 +2788,11 @@ prompt, then folds that complete turn forwards without an arbitrary tail limit. 
 early evidence in a long final turn remains eligible. UTF-8, CRLF and valid final rows without a newline are preserved.
 The reply fallback keeps its own boundary and can include the previous turn. Payload-only hosts keep their supplied reply
 and review evidence. Whole-session reminder and resume calculations stream independently of the turn boundary and never
-use a display usage cache as authority. An unreadable transcript follows the existing fail-open and payload fallback.
+use a display usage cache as authority. A read failure after opening, including a shortened captured extent, discards
+that stage's partial evidence and keeps the supplied reply or `usage_lines` fallback; check denials still stand, and
+the descriptor closes on either path. With handoff reminders off, Stop builds no usage-request map: it reads only for
+an eligible resume sample, stopping that forward pass at the first settled work result, or skips it with no consumer.
+Final-turn checks still run.
 
 `npm test -- test/stop-transcript-cost.test.mjs` measures the actual settled hook, including reminder and resume work,
 on an incrementally built 300 MB fixture: user plus system CPU at most 5 seconds and isolated peak RSS growth below

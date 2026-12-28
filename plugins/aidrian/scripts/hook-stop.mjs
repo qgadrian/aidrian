@@ -123,7 +123,7 @@ async function stopWithTranscript(input, project, config, host, reader) {
     const transcript = host.capabilities.transcripts === false ? null : reader;
     const hasReply = typeof review.input.last_assistant_message === 'string' && review.input.last_assistant_message.trim();
     const payload = transcript && !hasReply
-      ? { ...review.input, last_assistant_message: lastReplyFile(transcript) } : review.input;
+      ? { ...review.input, last_assistant_message: transcriptRead(() => lastReplyFile(transcript)) } : review.input;
     const reason = checkReason(payload, transcript, config, host, review);
     if (reason) deny(reason);
   }
@@ -131,17 +131,27 @@ async function stopWithTranscript(input, project, config, host, reader) {
   if (marker === null) return;
   if (await endsTerminal(host, project, config, input)) return;
   if (!settled) return;
-  const usage = reader ? null : input.usage_lines;
-  const history = reader ? reader.size > 0 : typeof usage === 'string' && usage.length > 0;
+  const usage = input.usage_lines;
+  let history = reader ? reader.size > 0 : typeof usage === 'string' && usage.length > 0;
   if (!history && (host.capabilities.contextSample !== true || !input.context_sample)) return;
   const state = history ? resumeState(project, config) : null;
   const workTools = host.capabilities.transcripts === false ? null : host.capabilities.workTools;
-  const fold = reader && history ? newUsageFold() : null;
-  const resume = fold && state && workTools ? newResumeFold(workTools) : null;
-  if (fold) {
-    for (const { line } of reader.forward()) {
-      foldUsage(fold, line);
-      resume?.add(line);
+  let fold = reader && history && session.handoff.mode !== 'off' ? newUsageFold() : null;
+  let resume = reader && history && state && workTools?.length ? newResumeFold(workTools) : null;
+  if (fold || resume) {
+    const complete = transcriptRead(() => {
+      for (const { line } of reader.forward()) {
+        if (fold) foldUsage(fold, line);
+        resume?.add(line);
+        if (!fold && resume.done) break;
+      }
+      return true;
+    });
+    if (!complete) {
+      // No partial request map or resume sample is evidence. The host's independent fallback still is.
+      fold = null;
+      resume = null;
+      history = typeof usage === 'string' && usage.length > 0;
     }
   }
   if (resume) recordResumeSample(state, input.session_id, resume.result);
@@ -157,6 +167,15 @@ async function stopWithTranscript(input, project, config, host, reader) {
   writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
   if (reminder.reason) deny(reminder.reason);
+}
+
+// Only descriptor-reading stages run here, never a check, its effects, or deny/HookExit.
+function transcriptRead(read) {
+  try {
+    return read();
+  } catch {
+    return null;
+  }
 }
 
 if (isMain(import.meta.url)) await runHook(handle);
@@ -211,8 +230,10 @@ function checkReason(input, transcript, config, host, review = { announced: null
       }
       return false;
     };
-    const parse = transcript && ((settled && reviewLoop === 'auto') || candidate());
-    actions = parse ? turnActionsFile(transcript) : null;
+    actions = transcriptRead(() => {
+      const parse = transcript && ((settled && reviewLoop === 'auto') || candidate());
+      return parse ? turnActionsFile(transcript) : null;
+    });
     return actions;
   };
   const spent = settled ? new Set() : sentBack(turn());

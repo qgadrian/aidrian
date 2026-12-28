@@ -596,6 +596,8 @@ test('non-code plugin paths select full and package-relative consumers, not long
     files[`test/relative-${i}.test.mjs`] = `read('${relative}');`;
     files[`test/long-${i}.test.mjs`] = `read('${relative}.bak'); read('${full}-old'); read('${relative}_copy'); read('${full}2');`;
     files[`test/other-${i}.test.mjs`] = `read('elsewhere/${path.posix.basename(relative)}');`;
+    files[`test/prefix-${i}.test.mjs`] = `read('not${relative}'); read('not${full}');`;
+    files[`test/package-${i}.test.mjs`] = `read('plugins/other/${relative}'); read('../plugins/other/${relative}');`;
     files[`plugins/sample/test/nested-${i}.test.mjs`] = `read('${relative}');`;
   }
   const { touched } = checkout(t, files);

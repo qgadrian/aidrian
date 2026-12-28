@@ -17,7 +17,7 @@ import { readHumanSignoffs, recordHumanSignoff, signoffCompanion, signoffFile } 
 import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
 import { answerOwed, markRequestsSent, recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import {
-  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, noteLocalOutcome, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, withRecordMemo, withReviewLocks, writeLocalState,
+  BODY_LIMIT, clip, emptyState, HELD_LINE, heldMessage, heldRevision, noteLocalOutcome, prunePasses, publishState, readLocalState, readRecord, recordFile, refreshSummary, stateFromComment, summaryBody, unchangedReview, withRecordMemo, withReviewLocks, writeLocalState,
 } from '../plugins/aidrian/lib/review/state.mjs';
 
 import { FACT_READS, factReads, READING_MARK, tally } from './git-call-log.mjs';
@@ -376,6 +376,38 @@ test('a newly discovered source refuses before persistence, and owed sources are
   writeLocalState(project, readLocalState(project, 31, 'o/r'));
   assert.equal(readLocalState(project, 31, 'o/r').pending[0].id, 'owed');
   assert.equal(readLocalState(project, 31, 'other/r').pending[0].moved, 'o/r');
+});
+
+test('authority eligibility compares equally adopted owed sources and still refuses concurrent changes', (t) => {
+  const project = lockingProject(t);
+  const head = 'a'.repeat(40);
+  for (const remote of [false, true]) {
+    const pr = remote ? 133 : 132;
+    writeLocalState(project, emptyState(pr, 'o/r'));
+    const sourceFile = recordFile(project, pr, 'other/r');
+    const source = { ...emptyState(pr, 'other/r'), pending: [{ id: 'owed', kind: 'review', repo: 'o/r', head }] };
+    writeFileSync(sourceFile, JSON.stringify(source));
+    const read = () => {
+      if (!remote) return readLocalState(project, pr, 'o/r');
+      const posted = { ...readLocalState(project, pr, 'o/r'), revision: 50 };
+      return readRecord(project, pr, [{ id: 1, author_association: 'MEMBER', body: summaryBody(posted, null, 'x', OPEN) }], 'o/r').state;
+    };
+    const stale = read();
+    const changed = { ...source, pending: [...source.pending, { id: 'new', kind: 'review', repo: 'o/r', head }] };
+    writeFileSync(sourceFile, JSON.stringify(changed));
+    const target = recordFile(project, pr, 'o/r');
+    const before = [target, sourceFile].map(file => fs.readFileSync(file, 'utf8'));
+    let companion = false;
+    assert.throws(() => writeLocalState(project, stale, {
+      decide: unchangedReview(pr), beforeWrite: () => { companion = true; },
+    }), /changed while/u);
+    assert.equal(companion, false);
+    assert.deepEqual([target, sourceFile].map(file => fs.readFileSync(file, 'utf8')), before);
+    const fresh = read();
+    writeLocalState(project, fresh, { decide: unchangedReview(pr) });
+    assert.deepEqual(readLocalState(project, pr, 'o/r').pending.map(entry => entry.id), ['owed', 'new']);
+    assert.ok(readLocalState(project, pr, 'other/r').pending.every(entry => entry.moved === 'o/r'));
+  }
 });
 
 test('flow signoff holds its companion and review locks, and contention changes neither store', (t) => {

@@ -1812,6 +1812,10 @@ and repository also passes, so a new session or machine need not review again.
 - `AIDRIAN_ALLOW_UNREVIEWED_REQUEST=1`, set by a person in their own shell, lets the request run and records an override
   for the pull request.
 
+A known gated request is refused with a retry message when its record cannot be locked, read, or saved, including
+an override whose audit could not be recorded. This applies in the command, Bash rule and MCP hook; unrelated hook
+errors keep their ordinary fail-open behavior.
+
 `checklist` names a file the reviewer reads the diff against; the gate's message names it.
 
 Whether the gate is on or off, a review the Human asked for is recorded with `aidrian pr request <PR>` the moment they
@@ -3875,8 +3879,9 @@ An older plugin rejects the `testing` keys as unknown, so set [`requires.aidrian
 ```
 
 `aidrian test changed` finds a test by the changed file's name in it. For non-code files under `plugins/<package>/`,
-it recognizes both the full repository path and the package-relative path, not just the basename, and neither
-matches a longer filename. It matches literal text, without evaluating JavaScript path construction,
+it recognizes both the full repository path and a bare package-relative path, not just the basename. Neither starts
+inside a longer path component or matches a longer filename, and another package's qualified path is not a bare
+relative reference. It matches literal text, without evaluating JavaScript path construction,
 so it misses a test that names no file it reads,
 such as one that walks a whole folder or an import graph. `testing.changedAlso` names those tests by path:
 

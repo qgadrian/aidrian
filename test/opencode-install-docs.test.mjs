@@ -159,8 +159,14 @@ test('the README agent install says where the checkout it runs from comes from',
   const clone = lines.findIndex((line) => /^git clone /u.test(line));
   assert.ok(clone !== -1 && clone < setup,
     'the agent install runs a path out of a checkout the README never tells the reader to make');
-  assert.ok(lines.slice(setup).some((line) => /^opencode service restart$/u.test(line)),
-    'nothing restarts the service, so the roles reach no session the reader then opens');
+  // The restart the roles need, before any optional step: a reader who installs roles and stops there must still
+  // have been told to restart, so the later restart for the orchestration option cannot stand in for this one.
+  const body = openCode();
+  const beforeOption = commands(body.slice(0, body.indexOf('"orchestration": true')));
+  const apply = beforeOption.findIndex((line) => /opencode-agent-setup\.mjs --apply /u.test(line));
+  assert.notEqual(apply, -1, 'the install section applies nothing, so no restart in it can follow an apply');
+  assert.ok(beforeOption.slice(apply).some((line) => /^opencode service restart$/u.test(line)),
+    'nothing restarts the service for the install itself, so a reader who installs only roles never restarts');
   assert.match(openCode(), /started after/u,
     'the README does not say that a session already open keeps the roles it started with');
 });
@@ -180,10 +186,16 @@ test('the README says which roles the selection it gives installs, and that it i
 
 test('the README OpenCode section names the option a coordinated launch needs', () => {
   // The option as a reader pastes it, not the word: prose about orchestration with no literal leaves nothing to copy.
-  assert.ok(fenced(openCode()).some((block) => block.includes('"orchestration": true')),
+  const body = openCode();
+  assert.ok(fenced(body).some((block) => block.includes('"orchestration": true')),
     'no snippet in the section carries the option literal a coordinated launch needs');
-  assert.match(openCode(), /sessionGuards/u,
+  assert.match(body, /sessionGuards/u,
     'the section edits the plugin entry without saying to keep the session guards option it may already hold');
+  // The plugin reads the option as it loads, so the restart a reader needs is the one after the edit, not the
+  // earlier one that picked the roles up.
+  const after = body.slice(body.lastIndexOf('"orchestration": true'));
+  assert.ok(commands(after).some((line) => /^opencode service restart$/u.test(line)),
+    'nothing restarts the service after the option is saved, so the reader runs a plugin that never read it');
 });
 
 test('the README OpenCode section says the roles other than the coordinator are not primary agents', () => {
@@ -207,10 +219,17 @@ test("every provider-doc anchor the README's OpenCode section links resolves to 
 });
 
 test('every script the README tells a reader to run is in this repository', () => {
-  const paths = [...readme.matchAll(/node "?\$?\{?[a-z_]*\}?\/?((?:plugins|scripts)\/[\w./-]+\.mjs)/gu)]
-    .map(([, file]) => file);
-  assert.ok(paths.length >= 2, 'the README runs no repository script, so this check reads nothing');
-  for (const file of new Set(paths)) {
-    assert.ok(existsSync(path.join(ROOT, file)), `the README tells a reader to run ${file}, which is not there`);
+  // The whole argument, not a path found inside it: a command naming `bad/plugins/.../setup.mjs` must fail this,
+  // and a basename match or a leading directory skipped by the pattern would pass it.
+  const args = [...readme.matchAll(/^node (?:"[^"]*"|\S+)/gmu)]
+    .map(([line]) => line.slice('node '.length).replaceAll('"', ''));
+  // A path inside the installed package, written against a shell variable holding its root, resolves to the same
+  // file in this repository: `${aidrian_dir}codex/install-agents.mjs` is `plugins/aidrian/codex/install-agents.mjs`.
+  const local = args.map((arg) => arg.replace(/^\$\{aidrian_dir\}/u, 'plugins/aidrian/'))
+    .filter((arg) => !arg.startsWith('$') && !arg.startsWith('/'));
+  assert.equal(local.length, args.length, `a script path this check cannot resolve: ${args.join(', ')}`);
+  assert.ok(local.length >= 3, 'the README runs fewer scripts than its install sections have, so this reads too few');
+  for (const arg of new Set(local)) {
+    assert.ok(existsSync(path.join(ROOT, arg)), `the README tells a reader to run ${arg}, which is not there`);
   }
 });

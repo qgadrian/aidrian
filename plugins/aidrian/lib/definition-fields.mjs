@@ -9,8 +9,11 @@
 // the thing that defines the answer, and it is the same parser the checkout exporter reads with, so the two agree by
 // construction rather than by a corpus comparison.
 //
-// **Two questions, kept apart.** Whether the document is *sound* -- whether a loader resolves the whole of it, and
-// nothing in it -- is asked of the whole document, before and independently of what any caller asked for; which keys
+// **Three questions, kept apart.** Whether this reader can *frame* the document at all -- whether the block it would
+// hand a parser is the block a host would hand its own (`lenientFence`) -- is asked first, and a fence only a wider
+// reader frames is a failed read and never an answer about what the file holds. Whether the document is *sound* --
+// whether a loader resolves the whole of it, and nothing in it -- is asked of the whole document, before and
+// independently of what any caller asked for; which keys
 // reach a caller as fields and which are recorded by name alone is *mapping policy*, and decides output only. Tying
 // the first to the second is the defect this module has now been fixed for twice: the first attempt tied soundness to
 // a byte range inside one mapped pair, and the second to *which keys the mapping reads*, so a dangling alias, a
@@ -18,7 +21,7 @@
 // `read` rule out of a document the checkout exporter -- and every host's own loader -- refuses. Soundness therefore
 // never asks where a fault sits or whose key it is, and a caller that needs nothing of a document still gets no field
 // from an unsound one.
-import { frontmatterBlock, unclosedFence } from './frontmatter.mjs';
+import { frontmatterBlock, lenientFence } from './frontmatter.mjs';
 import { LineCounter, isAlias, isMap, isScalar, parseDocument, sameKey, visit } from './yaml.mjs';
 
 // The fields of an agent definition's frontmatter: { fields, ignored, problem }. `needed` names the keys the caller
@@ -28,12 +31,13 @@ import { LineCounter, isAlias, isMap, isScalar, parseDocument, sameKey, visit } 
 // A needed key's value is a string scalar, however it is written, or a list of them; `tools: Read, Write` is the one
 // string it reads as, and the caller splits it. `problem`, one line naming the key and the line where that is known,
 // is the whole file's refusal: no caller receives a field from a file that has one.
-// A text with no frontmatter block has no fields and no problem; one that opens a block and never closes it is a file
-// this reader could not frame, which is a different answer and says so.
+// A text with no frontmatter block has no fields and no problem; one holding a fence this reader could not frame while
+// a wider reader still would (`lenientFence`) is a file this reader could not frame, which is a different answer and
+// says so, because what that file grants is then unknown rather than nothing.
 export function definitionFields(text, { needed = [] } = {}) {
   const whole = String(text);
   const block = frontmatterBlock(whole);
-  if (block === null) return { fields: {}, ignored: [], problem: unclosedFence(whole) };
+  if (block === null) return { fields: {}, ignored: [], problem: lenientFence(whole) };
   const counter = new LineCounter();
   // `uniqueKeys` is off because this reader has its own words for a doubled key and applies them **at every depth**
   // (`soundness` below), where the parser's own option reports only the message; what it compares by is still the
@@ -190,6 +194,62 @@ const named = (value) => {
   if (value && typeof value === 'object') return 'a collection';
   return 'null, a boolean, a number, or a date';
 };
+
+// **The role ID a host would give this definition, or null for its file name**, with a `problem` only where the
+// document could not be parsed at all: { claimed, framed, problem }. `framed` says the document reached a parser --
+// this reader's, or a wider one that frames what this one will not -- and so is the field that decides whether an
+// unreadable definition holds back every role that is not installed yet (agent-registration.mjs, claimedId).
+//
+// This is a different question from the fields above and is asked separately, **because the host asks it separately**.
+// Read on 2026-12-28 from the installed OpenCode 2.6.7 with `opencode debug agents`, over a `theirs.md` holding each
+// shape, never from a source listing:
+//
+//   - the ID is the frontmatter `name` where it holds a **string**, and the file's stem otherwise, so `name: 42` and a
+//     document with no mapping at all both load under the stem;
+//   - **`id` is not an identity field for an agent definition**: `id: reviewer` in `theirs.md` loads as `theirs`.
+//     Reading it as one made this command stop a whole project for a collision the host does not have;
+//   - a value problem on another key costs the name nothing: `name: reviewer` beside `id: 42` loads as `reviewer`,
+//     while a reader that discarded every field on the first value error threw the name away and wrote `reviewer.md`
+//     as a second file for the role the host already loads.
+//
+// So identity is read here and not from `definitionFields`: that reader refuses a whole document for a fault anywhere
+// in it (`soundness`), which is right for a *field* that would become a permission, and wrong for the one question of
+// which role the host loads the file under -- a document it refuses is one the host may still recover and load.
+export function claimedRole(text) {
+  const whole = String(text);
+  const block = frontmatterBlock(whole);
+  // **A fence this reader will not frame fails closed.** The reader a host reads these folders with frames shapes this
+  // one refuses -- a trailing space after the opening `---`, a leading byte-order mark, a `---x` closing fence, a
+  // block with no closing fence whose lines are all YAML -- and loads the file under a `name` found inside them
+  // (lenientFence, measured). Reporting those as "no block here" let the sync write a second definition for a role the
+  // host already loads, whose merged table ends in the hand-written rule. So such a text is `framed` with the framing
+  // that failed as its `problem`, which holds the role back. Only a text no reader frames -- no fence at all, or four
+  // dashes on line 1 -- claims nothing and holds nothing back.
+  if (block === null) {
+    const unframed = lenientFence(whole);
+    return { claimed: null, framed: Boolean(unframed), problem: unframed };
+  }
+  const counter = new LineCounter();
+  const document = parseDocument(block, { lineCounter: counter, merge: false, prettyErrors: false, uniqueKeys: false, version: '1.2' });
+  if (document.errors.length) {
+    const [error] = document.errors;
+    return { claimed: null, framed: true, problem: `line ${counter.linePos(error.pos[0]).line + 1}: ${sentence(error.message)}` };
+  }
+  if (!isMap(document.contents)) return { claimed: null, framed: true, problem: null };
+  for (const pair of document.contents.items) {
+    if (!isScalar(pair.key) || pair.key.value !== 'name') continue;
+    // Resolved the way the host resolves it, so an alias to an anchor above it claims the role it resolves to rather
+    // than reading as no claim at all; a value that cannot be resolved claims nothing, as a non-string name does.
+    let value = null;
+    try {
+      value = pair.value === null || pair.value === undefined ? null : pair.value.toJS(document, { maxAliasCount: 100 });
+    } catch {
+      value = null;
+    }
+    return { claimed: typeof value === 'string' && value !== '' ? value : null, framed: true, problem: null };
+  }
+  return { claimed: null, framed: true, problem: null };
+}
 
 // The parser's own message, as a line of this reader's report: its first letter lowered, since it follows a colon here,
 // and its trailing full stop dropped. The text is the parser's, because it names the construct it refused better than

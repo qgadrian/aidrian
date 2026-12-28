@@ -579,18 +579,18 @@ export function askedPairs(permissions) {
 // The permission table a generated definition carries, read back off its own `permissions:` frontmatter line, or null
 // when this reader cannot read it back: the line is written as one JSON array by renderDefinition, and anything else
 // there, a hand edit included, is a table whose grants are unknown.
-//
-// **The frontmatter block alone**, never the whole file (frontmatterBlock): a role's instructions are a project's own
-// prose, and a `permissions: [...]` line in them is no field the host registers. Read over the whole text, the regex
-// took the first such line anywhere, so a hand edit that spread the real table over several lines -- which this reader
-// cannot read, and which therefore has to count as a table whose grants are unknown -- fell through to an example in
-// the body instead. A deny-only example there read back as a table asking for nothing, which is narrower than any
-// source, so the run kept the file and left its real, wider rules installed. Reading the block gives that file the
-// `null` it is owed, and `null` counts as wider (grantsMoreThan), so the stale grant is retired.
+// **Only the frontmatter block is read.** A search of the whole file matches a `permissions:` line in the role's own
+// instructions as readily as the field, so a definition whose real table this reader cannot read -- a hand edit to a
+// YAML block list, say -- could have a deny-only example in its body answer for what it grants, and a run that then
+// asked `grantsMoreThan` would leave the wider installed policy in place. A table whose shape is anything but the one
+// JSON array on one `permissions:` line of the frontmatter is unknown, which counts as wider and so retires.
 export function carriedPermissions(text) {
   const block = frontmatterBlock(String(text).replaceAll('\r\n', '\n'));
   if (block === null) return null;
-  const line = /^permissions: (\[.*\])$/mu.exec(block);
+  const written = block.split('\n').filter((line) => /^permissions:/u.test(line));
+  // Two of them, and which one the host reads is YAML's answer, not this reader's: that is no table it can vouch for.
+  if (written.length !== 1) return null;
+  const line = /^permissions: (\[.*\])$/u.exec(written[0]);
   if (!line) return null;
   try {
     const parsed = JSON.parse(line[1]);
@@ -699,21 +699,12 @@ export function renderDefinition({ id, description, permissions, prompt, lostToo
   return `---\n${GENERATED_MARKER}\n${fields.join('\n')}\n---\n\n${body}\n`;
 }
 
+// What a generated definition takes in the largest checkout it can be read in: its own bytes with every line ending
+// counted as CRLF. The docs tell a project to commit these files, and a checkout that gives them CRLF hands the next
+// scan one byte more a line than the write left. Measuring the write at its LF size alone let a definition pass the
+// per-file cap and the folder budget and then be rejected by the very scan it was sized for, which stops every role
+// before ownership is read. One size policy, the largest, holds across the render and the scan that reads it back.
+export const definitionBytes = (text) => Buffer.byteLength(text, 'utf8') + (String(text).match(/\n/gu)?.length ?? 0);
+
 // Whether `text` is a file this command generated: its first frontmatter line is the marker.
 export const generatedByUs = (text) => typeof text === 'string' && text.startsWith(`---\n${GENERATED_MARKER}\n`);
-
-// The bytes a generated definition takes **in a checkout**, which is the only size any later scan of it measures: the
-// render is written with `\n`, and the docs tell a project to commit these files, so a checkout that gives them CRLF
-// stores one byte more per line. Every size this feature compares against a cap or a budget is therefore this one,
-// never `Buffer.byteLength` of the render: a definition sized by its own line endings passed the per-file cap and the
-// folder budget and was then over both for the very scan it was sized for -- and a scan that cannot read a folder
-// whole stops, leaving every other role unchecked. It is the CRLF size in an LF checkout too, which is short by
-// nothing and over by at most one byte a line: a budget may refuse a run a checkout would have held, and never the
-// reverse. The file's own bytes, as a read returns them, are already whatever its checkout gave it and go in as they
-// are; this converts a render that is not on disk yet.
-export function checkoutBytes(text) {
-  const body = String(text);
-  let newlines = 0;
-  for (let at = body.indexOf('\n'); at !== -1; at = body.indexOf('\n', at + 1)) newlines += 1;
-  return Buffer.byteLength(body, 'utf8') + newlines;
-}

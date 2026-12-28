@@ -2,6 +2,7 @@
 //   frontmatterBlock(text)   the text between the fences, or null without a block
 //   frontmatterBody(text)    what stands below the block: an agent definition's instructions
 //   unclosedFence(text)      the one refusal framing has: a block opened and never closed
+//   lenientFence(text)       why a block this module will not frame may still be framed by a reader that is wider
 //   frontmatter(text)        the top-level `key: value` lines, as the skill and agent lint reads them
 //   decodeScalar(raw)        one scalar as a strict loader reads it: { value } or { problem }
 //
@@ -62,6 +63,14 @@ const BLOCK = /^---\r?\n(?:---(?:\r?\n|$)|([\s\S]*?)\r?\n---(?:\r?\n|$))/;
 const blockOf = (text) => (BLOCK.test(text) ? BLOCK.exec(text)[1] ?? '' : null);
 // A file that opens a frontmatter block, whether or not it closes one.
 const OPENING_FENCE = /^---\r?\n/u;
+// A fence a reader **wider than this one** opens a block on, which this one does not. The wide reader is
+// `gray-matter`, which a host that reads Markdown frontmatter reaches for; its framing was read out of the installed
+// OpenCode 2.6.7 binary on 2026-12-28. It strips a leading byte-order mark, opens where the first three characters are
+// `---` with a fourth `-` ruling the block out, takes the rest of that line as a language tag, and closes the block at
+// the first `\n---`, wherever that line ends -- or, finding none, at the end of the file. Every one of those is wider
+// than BLOCK above, so a text this module will not frame can still be handed to a parser there, under a `name` of its
+// own. Four or more dashes on line 1 is the one shape that reader skips as well, which is why the fourth is excluded.
+const LENIENT_FENCE = /^\uFEFF?---(?!-)/u;
 
 // The frontmatter block of `text`, or null without one: what a reader that asks about one field alone reads, so it
 // reads the fields the host registers and never a line of the instructions below them.
@@ -77,4 +86,16 @@ export const frontmatterBody = (text) => String(text).replace(BLOCK, '').trim();
 // from it, and on a file the host loads a fall back to its own stem.
 export const unclosedFence = (text) => (OPENING_FENCE.test(String(text)) && blockOf(String(text)) === null
   ? 'line 1: its frontmatter block is opened by "---" and never closed'
+  : null);
+
+// Why a block this module will not frame may still be framed by a reader wider than this one, as the one line that
+// says which framing failed, or null where no reader frames a block here at all. **A fence this module cannot frame is
+// never an answer about what the file holds**: a wider reader loads it under a `name` of its own, so a caller holds the
+// role back instead of reporting the file's stem as the role it claims. Measured on the installed OpenCode 2.6.7 with
+// `opencode debug agents`, one definition per shape in `.opencode/agent`: a trailing space after the opening `---`
+// loads under its `name`, so does a leading byte-order mark, so does a block closed by `---x`, and so does one with no
+// closing fence at all whose every line below the fence is YAML. Only a text with no fence, or with four dashes on
+// line 1, is read as nothing by that reader too, and it is the one this answers null for.
+export const lenientFence = (text) => (LENIENT_FENCE.test(String(text)) && blockOf(String(text)) === null
+  ? unclosedFence(text) ?? 'line 1: its frontmatter block is opened by a "---" line this reader does not accept as a fence'
   : null);

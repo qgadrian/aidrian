@@ -1,6 +1,6 @@
 // The controls on the parser the plugin carries (plugins/aidrian/lib/vendor/yaml, scripts/vendor-yaml.mjs).
 //
-// 8,224 lines of third-party code enter this repository, and what the checks here establish about them is **one**
+// 8,103 lines of third-party code enter this repository, and what the checks here establish about them is **one**
 // thing: that these bytes are the published release's (docs/adr/0001-carry-the-pinned-yaml-parser.md). That is not a
 // substitute for reading them and it narrows no part of a review — the two exposures this file holds, on stdout and on
 // stderr, were both found in a copy whose every byte matched the pin. This file holds the four things that identity rests
@@ -76,7 +76,7 @@ function packageFiles() {
   const from = path.dirname(manifest);
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version;
   const kept = walk(from).map(({ relative }) => relative).filter((relative) => relative === 'LICENSE'
-    || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && !relative.endsWith('cli.mjs')));
+    || (relative.startsWith(`dist${path.sep}`) && relative.endsWith('.js') && relative !== path.join('dist', 'test-events.js')));
   return { version, from, files: new Map(kept.map((relative) => [relative, readFileSync(path.join(from, relative))])) };
 }
 
@@ -145,7 +145,7 @@ test('this file loads the carried parser only after it has established whose byt
 // than of the filesystem, since that is the difference the mistake turns on.
 //
 // **The index is compared with the package's own path set**, not counted (R1-5). A count of "more than 50" passed with
-// any one of the 75 required files dropped from the index while the local copy kept it: the byte comparison above
+// any one of the 74 required files dropped from the index while the local copy kept it: the byte comparison above
 // reads the working tree, so both witnesses stayed green and a clean checkout could not load the parser at all -- the
 // same failure the `.gitignore` line caused, by the same silence. The mode of each entry is read with it, so a file
 // committed as a symbolic link is named too: git stores `120000` for one, and the bytes it points at are not carried.
@@ -278,6 +278,17 @@ test('converting a definition writes none of it to stderr, where the parser`s ow
   assert.doesNotMatch(run.stderr, /GUARDED-KEY/u, 'the guarded read wrote a definition`s own decoded key to stderr');
 });
 
+// The `node_modules` the installed `yaml` actually lives in, found by **Node's own resolution** and not assumed to be
+// `ROOT/node_modules`: a task worktree of this repository has none of its own and resolves the package by walking up
+// to the main checkout's, so a fixture linking `ROOT/node_modules` links a path that is not there, the script reports
+// `the yaml package is not installed`, and six rows below fail on their own fixture rather than on what they test.
+function installedModules() {
+  const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
+  const folder = path.dirname(path.dirname(manifest));
+  assert.equal(path.basename(folder), 'node_modules', `the installed yaml is not in a node_modules folder but in ${folder}`);
+  return folder;
+}
+
 // A repository root the script can run in: its own `package.json` pin, its own copy of the script, the real
 // `node_modules` so `yaml` resolves, and a copy of the carried tree for the fixture to spoil.
 // The path is realpathed: on macOS the temporary folder is reached through a symlink, and the script decides whether
@@ -289,7 +300,7 @@ function fixtureRoot(t, pin = PINNED) {
   writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'fixture', devDependencies: { yaml: pin } }, null, 2)}\n`);
   mkdirSync(path.join(root, 'scripts'), { recursive: true });
   cpSync(SCRIPT, path.join(root, 'scripts/vendor-yaml.mjs'));
-  symlinkSync(path.join(ROOT, 'node_modules'), path.join(root, 'node_modules'), 'dir');
+  symlinkSync(installedModules(), path.join(root, 'node_modules'), 'dir');
   const vendor = path.join(root, 'plugins/aidrian/lib/vendor/yaml');
   mkdirSync(path.dirname(vendor), { recursive: true });
   cpSync(VENDOR_PATH, vendor, { recursive: true });
@@ -352,7 +363,7 @@ test('--check refuses a carried tree that was edited, dropped from or added to',
 test('--check refuses a carried file that is a link to the installed package, however well its bytes match', (t) => {
   const { root, vendor } = fixtureRoot(t);
   const linked = path.join(vendor, 'dist/public-api.js');
-  const target = path.join(ROOT, 'node_modules/yaml/dist/public-api.js');
+  const target = path.join(installedModules(), 'yaml/dist/public-api.js');
   assert.ok(readFileSync(linked).equals(readFileSync(target)), 'the link must point at the very bytes the check compares');
   rmSync(linked);
   symlinkSync(target, linked, 'file');
@@ -379,7 +390,7 @@ test('--check refuses a carried tree whose own root is a link, however well its 
   const result = check(root);
   assert.equal(result.status, 1, 'a linked vendor root must fail the check, whatever its files read as');
   assert.match(result.stderr, /not a directory: plugins\/aidrian\/lib\/vendor\/yaml/u, 'the root must be named as the one fault');
-  assert.doesNotMatch(result.stderr, /missing: /u, 'one fault at the root is the whole report, not 75 missing files');
+  assert.doesNotMatch(result.stderr, /missing: /u, 'one fault at the root is the whole report, not 74 missing files');
   // And the same walk this file`s own byte comparison asks of the real tree catches this fixture.
   assert.deepEqual(linkedAbove(root, VENDOR_RELATIVE), [VENDOR_RELATIVE]);
 });
@@ -408,7 +419,7 @@ test('--check refuses a link at any directory above the carried tree, however we
     assert.equal(result.status, 1, `${linked}: a linked directory above the carried tree must fail the check`);
     assert.match(result.stderr, new RegExp(`not a directory: ${linked.replaceAll('/', '\\/')}$`, 'mu'),
       `${linked}: the linked component itself must be named, not the tree below it`);
-    assert.doesNotMatch(result.stderr, /missing: /u, `${linked}: one fault on the path is the whole report, not 75 missing files`);
+    assert.doesNotMatch(result.stderr, /missing: /u, `${linked}: one fault on the path is the whole report, not 74 missing files`);
     assert.deepEqual(linkedAbove(root, VENDOR_RELATIVE), [linked], `${linked}: this file's own walk must name the same component`);
 
     // **And the report must not answer a linked parent by telling the maintainer to run the write** (R4-15): that

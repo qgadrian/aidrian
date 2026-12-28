@@ -12,8 +12,9 @@ import { configAgents, translate } from '../plugins/aidrian/lib/agent-registrati
 import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER, HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER,
-  acceptDefinition, askedPairs, capabilitiesOf, carriedPermissions, checkoutBytes, declaredSkills, grantsMoreThan, mcpAction, RuleRefusal, shownRule,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER,
+  HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER, acceptDefinition, capabilitiesOf,
+  carriedPermissions, declaredSkills, definitionBytes, grantsMoreThan, mcpAction, RuleRefusal, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
 } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { mcpToolName, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
@@ -651,17 +652,48 @@ test('a malformed, reserved or empty role is refused rather than rendered', () =
   assert.throws(() => renderDefinition({ ...base, id: 'reviewer', prompt: '' }), /expected instructions/);
 });
 
+// What an installed definition already grants is read back off its frontmatter alone. A search of the whole file
+// matched a `permissions:` line in the role's own instructions as readily as the field, so a deny-only example in the
+// body answered for a frontmatter table this reader cannot read -- a hand edit to a YAML block list -- and an
+// over-budget run then read a shell grant as no wider than a read-only source and left it installed.
+test('an installed definition`s grants are read back from its frontmatter, never from its instructions', () => {
+  const asks = (action) => [{ action: '*', resource: '*', effect: 'deny' }, { action, resource: '*', effect: 'ask' }];
+  const file = (fields, body) => `---\n${GENERATED_MARKER}\ndescription: "A role."\nmode: subagent\n${fields}\n---\n\n${body}\n`;
+  const written = (action) => `permissions: ${JSON.stringify(asks(action))}`;
+  // The field as renderDefinition writes it is read back and compared.
+  assert.deepEqual(carriedPermissions(file(written('shell'), 'Review it.')), asks('shell'));
+  assert.equal(grantsMoreThan(file(written('shell'), 'Review it.'), asks('read')), true);
+  assert.equal(grantsMoreThan(file(written('read'), 'Review it.'), asks('read')), false);
+  // A table this reader cannot read back, with a deny-only example standing at the start of a line of the body.
+  const example = `permissions: ${JSON.stringify([{ action: '*', resource: '*', effect: 'deny' }])}`;
+  const edited = file('permissions:\n  - action: shell\n    resource: "*"\n    effect: ask', `Write it as\n${example}\nand nothing else.`);
+  assert.equal(carriedPermissions(edited), null, 'a block list is a table whose grants are unknown');
+  assert.equal(grantsMoreThan(edited, asks('read')), true, 'unknown counts as wider, so the installed rules are retired');
+  // Two of them in the frontmatter: which one the host reads is YAML's answer and not this reader's.
+  assert.equal(carriedPermissions(file(`${written('read')}\n${written('shell')}`, 'Review it.')), null);
+  // No frontmatter block at all, and a `permissions:` line in the text: nothing is read back from it.
+  assert.equal(carriedPermissions(`${written('read')}\n`), null);
+});
+
 // The one risk the two readers carry: the checkout exporter reads YAML and the plugin reads frontmatter with Node
-// built-ins alone. Each fixture below is run through both, accepted forms and refused ones alike, because the refusals
-// are where they drifted: a block list whose second item is indented deeper reads as one folded scalar in YAML and as
-// two tools in a reader that trims each line, which granted a shell the source never carried (R1-1), and a definition
-// with no `name` was refused by one and written by the other. Two rules hold, and neither is "the same message":
-//   - where both accept, the permissions and the warnings are equal;
-//   - where the exporter refuses, the plugin refuses too. The other direction is allowed, and is the whole design: the
-//     built-in reader is the stricter of the two, and refuses an anchor or a folded value YAML resolves.
+// built-ins alone. Each fixture below is run through both, because the **mapping** has to be the same one: a block list
+// whose second item is indented deeper reads as one folded scalar in YAML and as two tools in a reader that trims each
+// line, which granted a shell the source never carried (R1-1), and a definition with no `name` was refused by one and
+// written by the other.
+//
+// What this table holds. Two rules, and neither is "the same message":
+//   - where a row is accepted, **both** readers accept it and the permissions and the warnings are equal;
+//   - where a row is refused, **the plugin's reader refuses it**. That is this table's half of the agreement and all
+//     of it: the other direction -- that the exporter refuses nothing the plugin reads -- is held by the containment
+//     corpus, whose own case is named for it (test/frontmatter-containment.test.mjs, `neither reader accepts a
+//     document the other refuses`), and by no assertion here. The escape this table used to carry, for the one
+//     direction that was allowed, no
+//     longer has a case to cover: both readers judge a document sound by the same four faults, asked of the whole
+//     document and never of one key (definition-fields.mjs `soundness`), so the four rows that used it are refused by
+//     both and are classed here as refused.
 // A newly accepted form belongs in this table. That is this table's convention and no gate: which inputs the readers
 // accept is a grammar, not a set a test can enumerate, so nothing here fails merely because a row is missing. What
-// does fail is the pair of rules above, on every row that is here.
+// does fail is the rules above, on every row that is here.
 const FIXTURES = [
   { title: 'tools as one comma-separated string, with ignored keys and skills', accepted: true, lines: [
     'tools: Read, Grep, Glob, ToolSearch, mcp__supabase__execute_sql', 'model: sonnet',
@@ -674,6 +706,46 @@ const FIXTURES = [
   { title: 'an empty tools list written as []', accepted: true, lines: ['tools: []'] },
   { title: 'an ignored key carrying a balanced flow collection', accepted: true, lines: ['extra: [a, b]'] },
   { title: 'an ignored key carrying a block scalar', accepted: true, lines: ['notes: |', '  hello'] },
+  { title: 'an ignored key carrying a balanced nested flow collection', accepted: true, lines: ['model: {a: [1, 2], b: {c: 3}}'] },
+  { title: 'an ignored key carrying a block scalar with both indicators', accepted: true, lines: ['notes: |2-', '  hi'] },
+  { title: 'an ignored plain value holding a colon no space follows', accepted: true, lines: ['model: a:b'] },
+
+  // A key the mapping does not read is recorded by name and its value is neither read nor judged, so each of these is
+  // registered, and the exporter's YAML reader refuses several of them. That direction is the design: no host loads a
+  // source, and no text of such a value reaches the definition this command generates. Every one of these was refused
+  // here at some point, and each refusal retired a role that worked.
+  { title: 'an ignored plain value whose comment holds a colon', accepted: true, lines: ['model: sonnet # fallback: haiku'] },
+  { title: 'an ignored quoted value with a comment after it', accepted: true, lines: ['model: "sonnet" # a note'] },
+  { title: 'an ignored flow map keyed by a boolean and by its quoted spelling', accepted: true, lines: ['model: {true: 1, "true": 2}'] },
+  { title: 'an ignored flow map keyed by plain numbers', accepted: true, lines: ['model: {1: a, 2: b}'] },
+  { title: 'an ignored flow sequence holding a quote inside a plain scalar', accepted: true, lines: ['model: [a, a"b]'] },
+  { title: 'an ignored key whose value is a comment, with its block below', accepted: true, lines: ['servers: # the list', '  one: two'] },
+  { title: 'an ignored plain value folded over the line below it', accepted: true, lines: ['model: sonnet', '  and more'] },
+  { title: 'an ignored key carrying an anchor inside a flow collection', accepted: true, lines: ['model: [a, &x b]'] },
+  // The four rows that still read here and not there are the whole of the remaining difference: an **ignored** key's
+  // value is never resolved, so a tag, an alias and a duplicate flow key are text under a name rather than something
+  // this reader judges. The rows marked `accepted: false` below used to be this direction too and are not any more:
+  // the document is parsed as a whole now, so a source that is not YAML is refused here as it is there.
+  { title: 'an ignored key carrying a tag', lines: ['extra: !private value'] },
+  { title: 'an ignored flow sequence of adjacent quoted scalars', accepted: false, lines: ['model: ["a" "b"]'] },
+  { title: 'an ignored flow collection holding an unresolved alias', lines: ['model: [*a]'] },
+  { title: 'an ignored flow map with an implicitly keyed duplicate', lines: ['model: {a, a: 2}'] },
+  { title: 'an ignored flow map keyed by two numbers of one value', lines: ['model: {1: a, 1.0: b}'] },
+  { title: 'an ignored plain value whose colon is followed by a tab', accepted: false, lines: ['model: a:\tb'] },
+  { title: 'an ignored flow collection with a line below it', accepted: false, lines: ['model: []', '  a: 1'] },
+  { title: 'an ignored quoted value with a line below it', accepted: false, lines: ['model: "a"', '  b'] },
+  { title: 'an ignored block scalar whose body is under its header`s indentation', accepted: false, lines: ['notes: |2', ' hi'] },
+  { title: 'an ignored plain value that opens a nested mapping', accepted: false, lines: ['model: a: b'] },
+  { title: 'an ignored flow collection closed by the other kind of bracket', accepted: false, lines: ['model: [{]}'] },
+  { title: 'an ignored key whose block scalar header holds an extra character', accepted: false, lines: ['model: |2x', '  hi'] },
+  { title: 'an ignored key carrying a quoted value with an escape no loader reads', accepted: false, lines: ['model: ["\\q"]'] },
+  { title: 'an ignored key carrying an indented block list', accepted: true, lines: ['servers:', '  - one', '  - two'] },
+  { title: 'an ignored key whose block list items sit at different indentations', accepted: true, lines: ['servers:', '  - one', '    - two'] },
+
+  // The needed keys, whose values this reader does read, because the mapping writes them into the generated role: a
+  // value it cannot read plainly is refused by both readers, and the refusal is a verdict on the source.
+
+  // The MCP rules #1326 carries, whose shapes this table holds beside the frontmatter ones.
   { title: 'an MCP tool named in full', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]'] },
   { title: 'an MCP tool the same source excludes', accepted: true, lines: ['tools: [Read, mcp__supabase__execute_sql]', 'disallowedTools: [mcp__supabase__execute_sql]'] },
   { title: 'an MCP rule with a glob in the tool position', lines: ['tools: [Read, mcp__supabase__*]'] },
@@ -692,13 +764,14 @@ const FIXTURES = [
   { title: 'an explicit empty disallowedTools', lines: ['tools: [Read]', 'disallowedTools:'] },
   { title: 'an explicit empty skills', lines: ['skills:'] },
   { title: 'an explicit empty permissionMode', lines: ['permissionMode:'] },
-  { title: 'an ignored key whose flow collection never closes', lines: ['model: ['] },
-  { title: 'an ignored key whose quoted value never closes', lines: ['extra: "unterminated'] },
-  { title: 'an ignored key carrying a tag', lines: ['extra: !private value'] },
+  // YAML folds a `- b` indented deeper than the `- a` above it into that item's own plain scalar, so these four are
+  // one item named "Edit - Bash". Both readers fold it the same way now and the mapping refuses the folded name, so
+  // the verdict is still a refusal -- of the tool name, where it used to be of the document.
   { title: 'tools indented deeper on the second item', lines: ['tools:', '- Edit', '  - Bash'] },
   { title: 'tools indented deeper on the second item, both indented', lines: ['tools:', '  - Edit', '    - Bash'] },
   { title: 'disallowedTools indented deeper on the second item', lines: ['tools: [Read, Write, Edit, Bash]', 'disallowedTools:', '  - Edit', '    - Bash'] },
   { title: 'skills indented deeper on the second item', lines: ['skills:', '  - knowledge', '    - lesson'] },
+  { title: 'tools as an anchor', accepted: true, lines: ['tools: &shared [Read]'] },
   { title: 'a scoped tool rule', lines: ['tools: [Bash(git diff:*)]'] },
   // R2-11: two forms that **decode** cleanly in both readers and are refused by both commands all the same, at the
   // mapping and at the shared validator rather than at the read. `tools: {read: true}` is OpenCode's own native
@@ -713,7 +786,6 @@ const FIXTURES = [
   { title: 'no instructions below the frontmatter', body: '', lines: [] },
   { title: 'a name that is not the file name', lines: [], nameValue: 'elsewhere' },
 ];
-
 // What each reader makes of one definition: { permissions, warnings } or { problem }.
 const exportedVerdict = (project, id) => {
   try {
@@ -725,11 +797,11 @@ const exportedVerdict = (project, id) => {
 };
 
 const builtInVerdict = (id, text, servers = new Set()) => {
-  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text }, false, servers);
+  const read = translate({ id, file: `${PROJECT_AGENTS}/${id}.md`, text }, servers);
   return read.problem ? { problem: read.problem } : { permissions: read.permissions, warnings: read.warnings };
 };
 
-test('the YAML exporter and the built-in reader reach one verdict on every fixture', (t) => {
+test('the YAML exporter and the built-in reader map every fixture they both accept the same way', (t) => {
   const project = mkdtempSync(path.join(tmpdir(), 'aidrian-agent-files-'));
   t.after(() => rmSync(project, { force: true, recursive: true }));
   mkdirSync(path.join(project, PROJECT_AGENTS), { recursive: true });
@@ -745,19 +817,28 @@ test('the YAML exporter and the built-in reader reach one verdict on every fixtu
     writeFileSync(path.join(project, PROJECT_AGENTS, `${id}.md`), text);
     const exported = exportedVerdict(project, id);
     const built = builtInVerdict(id, text);
-    if (fixture.accepted) {
-      assert.equal(built.problem, undefined, `${fixture.title}: the built-in reader refused: ${built.problem}`);
-      assert.equal(exported.problem, undefined, `${fixture.title}: the exporter refused: ${exported.problem}`);
-      assert.deepEqual(built.permissions, exported.permissions, fixture.title);
-      assert.deepEqual(built.warnings, exported.warnings, fixture.title);
-      accepted += 1;
-    } else {
+    if (!fixture.accepted) {
+      // The plugin's half alone, as the header says: what the exporter makes of a refused row is not asserted here,
+      // because the direction it would hold is the corpus's to measure and not this table's.
       assert.ok(built.problem, `${fixture.title}: the built-in reader accepted a form the table refuses`);
-      if (!exported.problem) assert.fail(`${fixture.title}: the exporter accepted it while the built-in reader refused`);
+      continue;
     }
+    assert.equal(built.problem, undefined, `${fixture.title}: the built-in reader refused: ${built.problem}`);
+    assert.equal(exported.problem, undefined, `${fixture.title}: the exporter refused: ${exported.problem}`);
+    assert.deepEqual(built.permissions, exported.permissions, fixture.title);
+    assert.deepEqual(built.warnings, exported.warnings, fixture.title);
+    accepted += 1;
   }
-  // A floor against degeneracy, not a measure of coverage: it catches a table that stopped holding accepted forms at all.
-  assert.ok(accepted >= 6, 'the table holds accepted forms as well as refused ones');
+  // A floor against degeneracy, not a measure of coverage: it catches a table that stopped holding forms both readers
+  // accept, which is the half of the agreement this file asserts on both sides.
+  assert.ok(accepted >= 6, 'the table holds forms both readers accept');
+  // **The second floor is gone, and its going is the point.** It counted the forms only the plugin read -- an ignored
+  // key's value it never resolved -- and that bucket emptied when soundness was asked of the whole document: a tag it
+  // would apply, an alias it would follow and a flow key it would compare are faults wherever they sit, so the four
+  // rows that used to fill the bucket are refused by both readers and are classed as refused above. A row that
+  // reopened the gap fails here rather than being counted: classed refused, it fails the plugin's own assertion, and
+  // classed accepted, it fails the exporter's. That the bucket is empty over a whole grammar is the corpus's measure
+  // and not this table's.
 
   // Which MCP servers the project declares is read by both readers from the project's own OpenCode config, so the one
   // verdict covers the warning too: with the server declared neither warns, and with it gone both do.
@@ -809,65 +890,4 @@ test('the config reader refuses a linked folder where a folder belongs', (t) => 
   mkdirSync(path.join(project, '.opencode'));
   writeFileSync(path.join(project, '.opencode/opencode.json'), `${JSON.stringify({ mcp: { servers: { team: { type: 'local', command: ['true'] } } } })}\n`);
   assert.deepEqual(configAgents(project).servers, new Map([['team', ['team']]]));
-});
-
-// What an installed definition already grants is read off its **frontmatter block** and nowhere else: a role's
-// instructions are a project's own prose, and a `permissions:` line in them is no field the host registers. Read over
-// the whole file, a hand edit that spread the real table over several lines -- a table this reader cannot read, and so
-// one whose grants are unknown -- fell through to an example in the body, and a deny-only example read back as a table
-// asking for nothing. Nothing is narrower than that, so the run kept the file and left the real, wider rules installed.
-const installed = ({ permissions = '[{"action":"*","resource":"*","effect":"deny"},{"action":"read","resource":"*","effect":"ask"}]', body = 'Review the change.' } = {}) =>
-  `---\n${GENERATED_MARKER}\ndescription: "Reviews a change."\nmode: subagent\npermissions: ${permissions}\n---\n\n${body}\n`;
-const table = (...actions) => [{ action: '*', resource: '*', effect: 'deny' },
-  ...actions.map((action) => ({ action, resource: '*', effect: 'ask' }))];
-
-test('an installed definition`s grants are read from its frontmatter, and a permissions line in its body answers for nothing', () => {
-  // Read narrower: the installed table asks for less than the source yields now, so nothing of it is stale.
-  const narrower = installed();
-  assert.deepEqual(carriedPermissions(narrower), table('read'));
-  assert.deepEqual(askedPairs(carriedPermissions(narrower)), new Set(['read:*']));
-  assert.equal(grantsMoreThan(narrower, table('read', 'shell')), false);
-
-  // Read wider: it asks for a rule the source no longer yields, which is the whole reason the file is retired.
-  const wider = installed({ permissions: '[{"action":"*","resource":"*","effect":"deny"},{"action":"shell","resource":"*","effect":"ask"}]' });
-  assert.deepEqual(askedPairs(carriedPermissions(wider)), new Set(['shell:*']));
-  assert.equal(grantsMoreThan(wider, table('read')), true);
-
-  // Unreadable: the line is not the one JSON array renderDefinition writes, so what it grants is unknown, and unknown
-  // counts as wider in either half. The body of this one carries a deny-only example, which must answer for nothing:
-  // read from the whole file it is a table asking for nothing, and the stale shell grant above it stays installed.
-  const spread = installed({
-    permissions: '[\n  {"action":"*","resource":"*","effect":"deny"},\n  {"action":"shell","resource":"*","effect":"ask"}\n]',
-    body: 'Your rules deny everything first, as in:\n\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n',
-  });
-  assert.equal(carriedPermissions(spread), null, 'a table spread over lines is a table this reader cannot read');
-  assert.equal(grantsMoreThan(spread, table('read')), true, 'a table whose grants are unknown counts as wider');
-  // And with no `permissions:` key in the frontmatter at all, the body's line is still no answer.
-  const keyless = `---\n${GENERATED_MARKER}\ndescription: "Reviews a change."\nmode: subagent\n---\n\npermissions: [{"action":"*","resource":"*","effect":"deny"}]\n`;
-  assert.equal(carriedPermissions(keyless), null);
-  assert.equal(grantsMoreThan(keyless, table('read')), true);
-  // A file with no frontmatter block at all reads the same way, and a CRLF checkout changes no answer.
-  assert.equal(carriedPermissions('permissions: [{"action":"read","resource":"*","effect":"ask"}]\n'), null);
-  assert.deepEqual(carriedPermissions(narrower.replaceAll('\n', '\r\n')), table('read'));
-});
-
-// Every size this feature compares against the per-file cap or the folder budget is the size a checkout gives the
-// file, never the render's own: the render is written with `\n`, the docs tell a project to commit these files, and a
-// checkout that gives them CRLF stores one byte more per line. A definition sized by its own line endings passed both
-// and was then over both for the very scan it was sized for.
-test('a generated definition is measured at the size a CRLF checkout gives it', () => {
-  const text = renderDefinition({
-    id: 'local-reviewer',
-    description: 'Reviews a change.',
-    permissions: table('read'),
-    prompt: 'Review the change.',
-  });
-  const newlines = text.split('\n').length - 1;
-  assert.ok(newlines > 0);
-  assert.equal(checkoutBytes(text), Buffer.byteLength(text, 'utf8') + newlines);
-  assert.equal(checkoutBytes(text), Buffer.byteLength(text.replaceAll('\n', '\r\n'), 'utf8'), 'the bytes a CRLF checkout stores');
-  assert.equal(checkoutBytes(''), 0);
-  assert.equal(checkoutBytes('a'), 1);
-  // A multi-byte character counts its own bytes, and its line one byte more: `é\r\n` is four bytes.
-  assert.equal(checkoutBytes('é\n'), 4);
 });

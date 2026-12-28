@@ -65,11 +65,17 @@ export function withoutParserLogging(read) {
 // so a bare thenable is settled as well as a promise, and a `then` that throws when it is called is caught: neither
 // may become the error the caller sees in place of this one.
 //
-// A `then` **getter** that throws is the one case left to its own error, which is loud and names the read, rather than
-// to this message; that read happens inside the guard's own `try`, so every switch it held goes back before the error
-// propagates either way. Gating it would have to either return a result this could not inspect, which is the silence
-// the refusal exists to remove, or claim in the message more than the guard established. So it stays a stated residual
-// of a small mechanism (docs/working-agreement.md), and no value any caller here returns has such a getter at all.
+// **Two residuals, both of a hostile `then`, stated rather than gated.** A `then` **getter** that throws is left to its
+// own error, which is loud and names the read, rather than to this message: that read happens inside the guard's own
+// `try`, so every switch it held goes back before the error propagates, and gating it would have to either return a
+// result this could not inspect -- the silence the refusal exists to remove -- or claim in the message more than the
+// guard established. And a `then` that throws when it is *called* attaches nothing, so a result that is itself a
+// tracked rejected promise -- a `Promise` subclass whose `then` throws -- still ends the process with its own rejection
+// after the refusal, which is the masking the handler above exists to prevent; gating that would mean a second way of
+// attaching, such as `Promise.prototype.then` on a result whose own `then` threw. Neither shape is reachable from a
+// native promise or from an `async` function, whose `then` is `Promise.prototype.then` and cannot throw, and no value
+// any caller here returns is either. A small mechanism states its residual rather than gating every case
+// (docs/working-agreement.md).
 const ASYNCHRONOUS_READ = [
   'withoutParserLogging cannot guard an asynchronous read: it restores LOG_TOKENS and LOG_STREAM when the read returns,',
   'which for a thenable is before the parse has finished, so the parser would print what it was handed after all.',
@@ -84,7 +90,8 @@ function synchronous(result) {
   try {
     then.call(result, IGNORE, IGNORE);
   } catch {
-    // A `then` that throws when it is called settles nothing and attaches nothing, so there is nothing left to ignore.
+    // Only so that a `then` throwing here is not the error raised in place of the refusal. What such a `then` leaves
+    // unattached is the second residual above.
   }
   throw new Error(ASYNCHRONOUS_READ);
 }

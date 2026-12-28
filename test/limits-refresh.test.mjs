@@ -6,12 +6,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { decide, outcome, parseAge, refreshArgs } from '../plugins/aidrian/lib/limits-refresh.mjs';
+import { decide, findClaude, outcome, parseAge, refreshArgs } from '../plugins/aidrian/lib/limits-refresh.mjs';
 import { publish } from '../plugins/aidrian/lib/subscription-cache.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -69,6 +69,7 @@ test('outcome calls a reading the turn did not replace unwritten, not refreshed'
   assert.equal(outcome({ before: { at: 1 }, after: { at: 1 } }), 'unwritten');
   assert.equal(outcome({ before: { at: 1 }, after: null }), 'unwritten');
   assert.equal(outcome({ before: null, after: null }), 'unwritten');
+  assert.equal(outcome({ before: { at: 2 }, after: { at: 1 } }), 'unwritten', 'an older reading replacing a newer one is nothing gained');
 });
 
 test('limits show reads the exchange, dates it, and says when there is nothing to show', async (t) => {
@@ -129,11 +130,70 @@ test('the turn runs in a folder of its own, not the home folder, and the publica
 
   assert.equal(answer, 0);
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].file, join(bin, 'claude'));
+  assert.equal(calls[0].file, join(await realpath(bin), 'claude'), 'the checked executable, by its real path');
   assert.notEqual(calls[0].options.cwd, home, 'the home folder can hold the node the publication needs');
   assert.ok(calls[0].options.cwd.startsWith(await realpath(tmpdir())) || calls[0].options.cwd.startsWith(tmpdir()), 'a folder of its own');
   assert.ok(calls[0].options.timeout > 0, 'a turn that never answers does not hang the schedule');
   assert.equal(existsSync(calls[0].options.cwd), false, 'and it is removed again');
+});
+
+// This hands the caller's credentials to whatever it runs, and a checkout can put its own `claude` on PATH.
+test('findClaude leaves out a relative entry, one inside the checkout, and a file anyone else can write', async (t) => {
+  const base = await mkdtemp(join(tmpdir(), 'limits-path-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const good = join(base, 'good');
+  const caller = join(base, 'caller');
+  const checkout = join(base, 'checkout');
+  await mkdir(join(checkout, '.git'), { recursive: true });
+  await mkdir(join(checkout, 'bin'), { recursive: true });
+  await mkdir(good, { recursive: true });
+  await mkdir(caller, { recursive: true });
+  await writeFile(join(good, 'claude'), '', { mode: 0o755 });
+  await writeFile(join(checkout, 'bin/claude'), '', { mode: 0o755 });
+
+  assert.equal(await findClaude(good, caller), join(await realpath(good), 'claude'), 'a checked entry is taken');
+  assert.equal(await findClaude('relative/bin', caller), null, 'a relative entry is no entry');
+  assert.equal(await findClaude(join(checkout, 'bin'), checkout), null, 'the checkout this runs in supplies no executable');
+  assert.equal(await findClaude(join(checkout, 'bin'), caller), join(await realpath(join(checkout, 'bin')), 'claude'), 'and outside it, it does');
+
+  await chmod(join(good, 'claude'), 0o777);
+  assert.equal(await findClaude(good, caller), null, 'a file anyone else can write is not run');
+});
+
+// A key that bills the API reports no subscription window, and print mode prefers it to a saved login, so a run under
+// one spends on every invocation and leaves the reading as stale as it was.
+test('limits refresh spends nothing while a key that bills the API is in the environment', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now() - 3600000, home);
+
+  const calls = [];
+  const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  for (const name of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) {
+    const answer = await withEnv({ HOME: home, [name]: 'sk-test' }, () => commands.limits.run(['refresh', '--max-age', '1s'], { exec }));
+    assert.equal(answer, 1, `${name}: reported, not spent`);
+  }
+  assert.deepEqual(calls, [], 'no run was made');
+});
+
+// A file that is there and cannot be read is not "no reading": a schedule that cannot tell them apart keeps buying runs
+// that can never land, and then blames the mod for it.
+test('a reading that cannot be read is reported, and buys no run', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'limits-cli-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await publish('anthropic', [{ kind: 'seven_day', percent: 20, resetsAt: Date.now() + 86400000 }], Date.now(), home);
+  await writeFile(join(home, '.cache', 'aidrian', 'anthropic-limits.json'), '{ not json');
+
+  const calls = [];
+  const exec = async (...args) => (calls.push(args), { stdout: '', stderr: '' });
+  const { commands } = await import('../plugins/aidrian/lib/limits-refresh.mjs');
+  const answer = await withEnv({ HOME: home }, () => commands.limits.run(['refresh'], { exec }));
+
+  assert.equal(answer, 1);
+  assert.deepEqual(calls, []);
+  const shown = await withEnv({ HOME: home }, () => cliCall(['limits', 'show'], { env: { ...process.env, HOME: home } }));
+  assert.equal(JSON.parse(shown.stdout).status, 'unreadable');
 });
 
 // With no `claude` to run, the command says so rather than reporting the old reading as current.

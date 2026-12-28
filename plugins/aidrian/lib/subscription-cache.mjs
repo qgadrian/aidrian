@@ -18,7 +18,9 @@ export function windows(values, now) {
   return result;
 }
 
-function file(source, home) {
+// Where a source's reading is kept. Exported so a reader that must tell a file it could not read from a file that is
+// not there can look at the file itself: `last` answers nothing for either.
+export function file(source, home = homedir()) {
   if (!['openai', 'anthropic'].includes(source)) throw new Error('Unknown limit source');
   return join(home, '.cache', 'aidrian', `${source}-limits.json`);
 }

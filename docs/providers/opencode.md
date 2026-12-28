@@ -1820,14 +1820,30 @@ aidrian limits show                      # the reading on disk, and its age
 aidrian limits refresh --max-age 10m     # one short turn, and only when the reading is older than that
 ```
 
-`refresh` runs one `claude -p` turn with the user settings loaded, whose reply carries the account's
-windows for the mod to publish. That turn costs tokens, so a reading younger than `--max-age` is left
-alone, with `fresh` and `spent: false`: a schedule of a few minutes therefore spends only when the
-reading has actually aged out. `--model` picks the model the turn uses, the cheapest that answers by
-default, since the windows are the account's and not the model's. A turn that runs and publishes
-nothing answers `unwritten`, which says the mod was not enabled for it rather than that the account is
-quiet. Schedule it with whatever this machine already uses for timers; the command keeps no schedule of
-its own.
+`refresh` makes a short `claude -p` run with the user settings loaded, whose reply carries the account's
+windows for the mod to publish. It costs tokens, so a reading younger than `--max-age` is left alone,
+with `fresh` and `spent: false`: a schedule of a few minutes therefore spends only when the reading has
+actually aged out, and one refresh of a reading happens at a time, so a schedule and a person asking at
+once buy one run between them. `--model` picks the model, the cheapest that answers by default, since
+the windows are the account's and not the model's. Schedule it with whatever this machine already uses
+for timers; the command keeps no schedule of its own.
+
+What it answers, and what each answer is worth:
+
+| Answer | What it says |
+| --- | --- |
+| `read`, `none` | `show` only: the reading on disk and its age, or that there is none |
+| `fresh` | younger than `--max-age`; nothing was run and nothing was spent |
+| `refreshed` | the exchange now holds a newer reading. The file is shared, so a session of this account can write it while a run is in flight: this says a newer reading is there, not who took it |
+| `unwritten` | the run was made and nothing newer was published: the mod is not enabled for that run, or `shareLimits` is off |
+| `unavailable` | nothing was run: no checked `claude` outside this checkout, or `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` is set, which a print-mode run prefers to a saved login and which reports no subscription window |
+| `unreadable` | the reading on disk cannot be read or parsed, which is not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
+| `failed` | the run itself failed, or gave no reply inside its timeout |
+
+The CLI offers no turn limit, so the timeout is what bounds the run: a `Stop` hook of this machine's own
+can ask for another turn, and the wall clock ends it. The executable is chosen the way the cockpit
+chooses Codex — an absolute PATH entry, outside the checkout this is called from, owned by this user and
+writable by nobody else — because the run inherits the caller's credentials.
 
 In a session, open the command palette with Ctrl+P and search for `Aidrian`: **Aidrian: Toggle sidebar
 section** hides and restores it, **Aidrian: Refresh cockpit** reads everything again, and

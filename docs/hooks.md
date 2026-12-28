@@ -1882,6 +1882,9 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
 - **Attempt checkpoint advisory.** The existing root handlers for PreToolUse, PostToolUse, UserPromptSubmit,
   SessionStart and PreCompact, and an already-refusing Stop, can append the attempt-time warning.
   No subagent, SessionEnd or SubagentStop registration is added.
+  The wrapper loads `lib/project-checkpoint.mjs`, not the run gate or result/feedback ingestion. Checkpoint
+  preparation and driver enforcement share the read-only policy and timing rules in `lib/project-run-policy.mjs`
+  and pause accounting in `lib/project-pause.mjs`; hook import closures remain isolated from result ingestion.
   The original handler runs first, with its own start and guard budgets unchanged. Its stderr remains immediate;
   up to 256 KiB of stdout is held for composition. Explicit exits are deferred only in this wrapper, then replayed
   with their original code after capture is restored. Exceptions, overflow, malformed/conflicting output and

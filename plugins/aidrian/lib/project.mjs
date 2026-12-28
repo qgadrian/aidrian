@@ -65,6 +65,7 @@ const defaultRead = () => undefined;
 // At the repository root: the marketplace manifests that install the plugin, and the optional `aidrian-mod`
 // plugin's folder, `plugins/aidrian-claude-mod/`, whole, since it picks and runs the aidrian binary.
 const GUARDED_LIB = [
+  'project-checkpoint', 'project-run-policy', 'project-pause',
   'hook-attempt-warning', 'project-kept-budget', 'project-kept-classifier', 'project-kept-files',
   'agent-gates', 'agent-models', 'attempt-clone', 'attribution', 'audit-import', 'audits', 'banned-terms', 'bin-command', 'bounded-regexp', 'brief-markers', 'check-runs',
   'child-send-backs', 'clean-text', 'cli', 'closing-words', 'code-words', 'command-args', 'config', 'config-committed', 'config-defaults', 'config-guard',

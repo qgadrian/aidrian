@@ -76,7 +76,7 @@ export function withAttemptWarning(event, body) {
       if (text !== null && warningOutput(event, text, code) && inTime()
         && !input.agent_id && typeof input.cwd === 'string' && attemptOf(input.cwd)) {
         try {
-          const { checkpointAttempt } = await import('./project-run-gate.mjs');
+          const { checkpointAttempt } = await import('./project-checkpoint.mjs');
           if (inTime()) attempt = checkpointAttempt(input, { cutoff });
         } catch {
           // Preparation is advisory. The original handler's output and exit remain authoritative.

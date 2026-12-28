@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
+import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
@@ -1704,6 +1704,38 @@ test('two plans of one branch resolve to the live one, and two live ones leave t
   const finished = read({ 'a-finished.md': done, 'b-finished.md': planText({ status: 'complete', branch: checkout.branch, slices: ['complete', 'complete'] }) });
   assert.deepEqual(finished, { progress: null, errors: [] },
     'every matching plan already complete leaves no live plan to count, which is unsupported, not failed: nothing was refused');
+});
+
+test('a plan that crosses the complete boundary between the two reads, where that status selected it, is a partial read', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const checkout = { path: '/w/notes/.worktrees/task', branch: 'feat/task' };
+  // A plan the 4 KiB head read and the whole read cannot agree about, as the moment between them holds when `aidrian
+  // plan set --plan complete` replaces the file: the head's last line is cut at a `---`, which closes a frontmatter block
+  // the whole file closes later, so the head carries no `status:` at all and the whole text carries `complete`. Both
+  // name this checkout, so the match holds and the status alone crossed.
+  const open = `---\nworkspace_decision:\n  branch_name: ${JSON.stringify(checkout.branch)}\n`;
+  const pad = `notes: ${JSON.stringify('x'.repeat(PLANS_SCAN.head - open.length - 'notes: ""\n'.length - 3))}\n`;
+  const head = `${open}${pad}---`;
+  const marks = ['complete', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n${FENCE}yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(status)}\n${FENCE}\n`);
+  const text = `${head} and the line goes on, so the head's close closes nothing here\nstatus: "complete"\n---\n\n# A plan\n\n${marks.join('\n')}`;
+  assert.equal(Buffer.byteLength(head), PLANS_SCAN.head, 'the head read ends exactly after a ---');
+  assert.equal(planStatus(head), null, 'the head says nothing about where the plan stands, which is a plan that is live');
+  assert.deepEqual([planFacts(text).status, planFacts(text).decision], ['complete', { branchName: checkout.branch, worktreePath: null }],
+    'and the whole text says it is finished, naming this checkout as the head did');
+  // Two plans match, so the `complete` one is dropped to select this one: its status is what selected it.
+  writeFileSync(path.join(dir, 'a-finished.md'), planText({ status: 'complete', branch: checkout.branch, slices: ['complete'] }));
+  writeFileSync(path.join(dir, 'b-crosses.md'), text);
+  const errors = new Set();
+  assert.deepEqual(progressSection(ctx, checkout, errors), { plan: 'b-crosses.md', phase: null, slices: null },
+    'both plans are finished once it is read whole, so the all-complete rule leaves none live: `done` would count a plan the rule excludes');
+  assert.deepEqual([...errors], ['progress'], 'the read could not finish, so the section says which read failed');
+  // Alone, that status selected nothing: the plan is not dropped for being finished, and the whole read is the answer.
+  rmSync(path.join(dir, 'a-finished.md'));
+  const alone = new Set();
+  assert.deepEqual(progressSection(ctx, checkout, alone), { plan: 'b-crosses.md', phase: 'done', slices: counts({ total: 2, complete: 1, pending: 1 }) });
+  assert.deepEqual([...alone], []);
 });
 
 test('a plan that cannot be read names progress in errors; a file that is no plan of this shape does not', (t) => {

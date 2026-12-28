@@ -135,6 +135,17 @@ export function isWithin(dir, file) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
 }
 
+// Whether two absolute paths name the same folder: the same spelling, by the disk's own case rule (foldCase), or two
+// spellings of one folder, each resolved once (resolvedPath). The filesystem is asked only where the spellings differ,
+// so the common case stays a string comparison, and a path that resolves elsewhere, or that cannot be resolved at all,
+// names another folder. Either value that is no string is no path and names nothing.
+export function samePlace(one, other) {
+  if (typeof one !== 'string' || typeof other !== 'string') return false;
+  if (foldCase(one) === foldCase(other)) return true;
+  const [first, second] = [resolvedPath(one), resolvedPath(other)];
+  return first !== null && second !== null && foldCase(first) === foldCase(second);
+}
+
 // `file` with every symlink resolved: the real path of its nearest existing part, then the parts that do not exist yet.
 // Null when that part is a broken symlink, whose target a write would create.
 export function resolvedPath(file) {

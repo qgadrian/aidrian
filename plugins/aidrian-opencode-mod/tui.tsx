@@ -257,9 +257,12 @@ export default Plugin.define({
       // What this agent has spent with everything it dispatched, as the list worked it out. Absent rather than zero when
       // the host prices nothing that ran, and absent entirely while the setting is off.
       const spend = createMemo(() => spendLabel(props.spend))
+      // The glyph and what the agent is on the first line, what it is doing on the second, with the duration it has been
+      // doing it for. The title is what a reader looks for, so it takes the width the state word used to.
       return <box flexDirection="column">
+        <text fg={shade()}>{`${state().glyph} ${state().reason ? `${state().reason} · ` : ""}${session()?.title || "Agent"}`}</text>
         <box flexDirection="row" flexWrap="wrap">
-          <text fg={shade()}>{`${state().text} ${session()?.title || "Agent"}`}</text>
+          <text fg={shade()}>{state().word}</text>
           <Show when={elapsed()}>{label => <text fg={context.theme.text.muted}>{` · ${label()}`}</text>}</Show>
         </box>
         <Show when={model()}>{ref => (

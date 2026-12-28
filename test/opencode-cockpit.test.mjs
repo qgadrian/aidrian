@@ -781,7 +781,7 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
   const start = t.mock.method(globalThis, 'setInterval');
   const clear = t.mock.method(globalThis, 'clearInterval');
   const frames = [];
-  const animation = agentAnimation(frame => frames.push(agentStatus('running', frame).text));
+  const animation = agentAnimation(frame => frames.push(agentStatus('running', frame).glyph));
   animation.update(false);
   assert.equal(start.mock.callCount(), 0);
   animation.update(true);
@@ -791,7 +791,7 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
   t.mock.timers.tick(160);
   t.mock.timers.tick(160);
   t.mock.timers.tick(160);
-  assert.deepEqual(frames, ['◐ Running ·', '◓ Running ·', '◑ Running ·', '◒ Running ·', '◐ Running ·']);
+  assert.deepEqual(frames, ['◐', '◓', '◑', '◒', '◐']);
   animation.update(false);
   assert.equal(clear.mock.callCount(), 1);
   const stopped = [...frames];
@@ -800,7 +800,7 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
   animation.update(true);
   assert.equal(start.mock.callCount(), 2);
   t.mock.timers.tick(160);
-  assert.equal(frames.at(-1), '◓ Running ·', 'resuming starts from the first frame');
+  assert.equal(frames.at(-1), '◓', 'resuming starts from the first frame');
   animation.dispose();
   animation.dispose();
   animation.update(true);
@@ -814,9 +814,9 @@ test('agent animation runs only when needed, shares ticks, resets and cannot out
 
 test('waiting and idle are distinct nonanimated states, never success', () => {
   for (const frame of [0, 1, 2, 3]) {
-    assert.deepEqual(agentStatus('waiting', frame), { text: '◷ Waiting · shell ·', tone: 'warning' });
-    assert.deepEqual(agentStatus('idle', frame), { text: '○ Idle ·', tone: 'muted' });
-    assert.deepEqual(agentStatus(undefined, frame), { text: '? Status unknown ·', tone: 'muted' });
+    assert.deepEqual(agentStatus('waiting', frame), { glyph: '◷', word: 'waiting', reason: 'shell', tone: 'warning' });
+    assert.deepEqual(agentStatus('idle', frame), { glyph: '○', word: 'idle', tone: 'muted' });
+    assert.deepEqual(agentStatus(undefined, frame), { glyph: '?', word: 'status unknown', tone: 'muted' });
     assert.equal(agentStatus('running', frame).tone, 'info');
   }
 });
@@ -837,6 +837,9 @@ test('both agent views wire one visible-list clock to reactive rows and mount cl
   const row = source.slice(source.indexOf('function AgentRow('), source.indexOf('function RunningAgents('));
   assert.match(row, /agentStatus\(props\.state, props\.frame\)/u);
   assert.match(row, /fg=\{shade\(\)\}/u);
+  // The glyph and the title on one line, the state word and the duration on the next.
+  assert.match(row, /\$\{state\(\)\.glyph\} \$\{state\(\)\.reason \? `\$\{state\(\)\.reason\} · ` : ""\}\$\{session\(\)\?\.title \|\| "Agent"\}/u);
+  assert.match(row, /<text fg=\{shade\(\)\}>\{state\(\)\.word\}<\/text>/u);
   assert.match(row, /feedback\[state\(\)\.tone\]\.base/u);
   assert.match(source, /<RunningAgents id=\{props\.sessionID\} \/>/u);
   assert.match(source, /<RunningAgents id=\{panel\.sessionID\} detail \/>/u);

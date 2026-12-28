@@ -1445,9 +1445,13 @@ changes reached disk.
 
 The [cockpit](../../plugins/aidrian-opencode-mod/) adds a section above the native sidebar content.
 It reads the [session snapshot](../handoff.md#the-snapshot) from the root session. **Agents** lists
-running descendants first, then idle descendants with a running background shell as **◷ Waiting · shell**
-in the warning colour. Running rows cycle `◐ ◓ ◑ ◒` every 160 ms beside **Running**, in the info colour.
-The scrollable panel also lists other idle descendants last, as muted **○ Idle**; the sidebar omits them
+running descendants first, then idle descendants with a running background shell. A row carries its glyph
+and its title on the first line, and what it is doing on the second: `◷ shell · Integration review` over
+`waiting · 6m07s`, in the warning colour. A running row cycles `◐ ◓ ◑ ◒` every 160 ms and reads `running`
+below, in the info colour; a reason sits with the title only where there is one to give, which is the
+shell a waiting row waits on. The title therefore takes the width the state word used to, which is what a
+reader looks for first and what a narrow sidebar wraps.
+The scrollable panel also lists other idle descendants last, as muted `idle`; the sidebar omits them
 so old sessions cannot fill it. Each descendant counts once, with host family order preserved within
 each state. The sidebar shows up to four rows and an overflow count; the panel shows all known descendants,
 with a context gauge, model and effort variant when available. A large family can therefore make the
@@ -1455,7 +1459,7 @@ panel long; this is not a bounded completion history. Idle rows use only cached 
 details, so opening the panel does not fetch historical transcripts. A mounted row that becomes
 running or shell-waiting synchronizes its messages if its cache is empty.
 
-A row that is working also says how long it has been at it, beside its state, as `3m12s`: seconds under a
+A row that is working also says how long it has been at it, beside the state word on that second line, as `3m12s`: seconds under a
 minute, minutes and seconds under an hour, then hours and minutes. It is counted from the ask that row is
 working on, the last message of its own the session was given, since a session asked again is working on
 the newer ask. An ask is the only thing a duration is counted from: the cache a row reads is whatever
@@ -1493,7 +1497,7 @@ exposes only `running` and `idle`. Idle never means successful, failed or cancel
 inferred from a shell ending or from the last message. Unrecognised session statuses are omitted.
 The experimental job cache supplies the shell-wait distinction without polling or displaying shell
 commands or output. When that cache is unavailable, the sidebar shows only running agents and the panel
-labels other known idle agents **Idle**, without claiming whether a shell remains.
+labels other known idle agents `idle`, without claiming whether a shell remains.
 
 Each mounted agent list owns one animation timer, only while a displayed row is running. It stops when
 no displayed row is running, when agents are disabled, or when that view is disposed (including hiding
@@ -1928,7 +1932,7 @@ Live checks on OpenCode 2.6.6 covered the local sidebar, project counts, partial
 On macOS, `node scripts/opencode-running-agents-proof.mjs` runs a disposable standalone terminal against
 a loopback model. With the root selected and the child response held, the plugin's own event records hold the
 root with one running background child, `Run WORKER`. After release, the root received the completed result and
-both sessions went idle. The current probe paces that release on `Running agents · 1` and a spinner beside `Running · Run WORKER` reaching
+both sessions went idle. The current probe paces that release on `Running agents · 1` and a spinner beside `Run WORKER` reaching
 accumulated terminal output; whether one frame held both rows is **not read**, and that output cannot show
 whether the row disappeared either.
 Populated change lists have fixture coverage.
@@ -1937,7 +1941,7 @@ Populated change lists have fixture coverage.
 at once in the same disposable 140-column terminal. On 2.6.7 the list the rows render from, read in the
 terminal through the cockpit's own `agentRows` and `agentModel`, rose to both children and then fell to one
 and to none as each reply was released; every row it held was a running descendant of that root. The probe
-now waits on `Running agents · 2` and spinners beside `Running · Run ALPHA` and `Running · Run BETA` reaching accumulated output before it releases
+now waits on `Running agents · 2` and spinners beside `Run ALPHA` and `Run BETA` reaching accumulated output before it releases
 the first reply; that one frame carried the heading and both rows is **not read**. Neither held
 child had a model or effort line, since neither had replied and OpenCode leaves a background child's own
 selection unset until it does. A terminal redraws a count that falls from 2 to 1 as the changed cell alone,

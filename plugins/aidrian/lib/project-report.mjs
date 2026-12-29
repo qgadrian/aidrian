@@ -23,7 +23,7 @@ import { SESSION_ID } from './handoff-markers.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { CAPS, cleanText, RESULT_CAP, RESULT_STATUSES, validateResult } from './project-result.mjs';
 import { findProject } from './project.mjs';
-import { appendToRun, readCapped, readRun, runFolder, runPlace } from './project-run.mjs';
+import { appendToRun, readCapped, readRun, runFolder, runPlace, STATUS_TYPES } from './project-run.mjs';
 import { currentDriver, custody, runStore, startsOf } from './project-run-guard.mjs';
 import { missingRunFolder, missingWhy, runDriver, trackerReleased } from './run-driver.mjs';
 import { bodyHash } from './tracker-guard.mjs';
@@ -142,11 +142,24 @@ function buildReport({ state, run, key, cause, after, policy }) {
 // is not seen: each write can set the issue back to started once. Accepted residual of #489's review (R1-3): a status
 // read before the write would put tracker text in the driver's context, and Linear's write takes no expected state.
 export function startedWrites({ found, policy }) {
+  return runningStarts({ found, policy })
+    .filter((issue) => BEFORE_STARTED.has(issue.snapshotStatus))
+    .map(({ key, status }) => ({ key, status }));
+}
+
+// Diagnostic facts only, never permission: these running issues need no started write because init already
+// read a known started-or-later status. No live tracker read, and no explanation from an invalid snapshot status.
+export function startedUnneeded({ found, policy }) {
+  return runningStarts({ found, policy })
+    .filter((issue) => STATUS_TYPES.includes(issue.snapshotStatus) && !BEFORE_STARTED.has(issue.snapshotStatus));
+}
+
+function runningStarts({ found, policy }) {
   const status = policy.adapter?.run?.issue?.started;
   if (typeof status !== 'string' || status === '') return [];
   return found.snapshot.issues
-    .filter((issue) => BEFORE_STARTED.has(issue.status) && found.states.get(issue.key)?.state === 'running' && startsOf(found, issue.key).at(-1)?.outcome === 'started')
-    .map((issue) => ({ key: issue.key, status }));
+    .filter((issue) => found.states.get(issue.key)?.state === 'running' && startsOf(found, issue.key).at(-1)?.outcome === 'started')
+    .map((issue) => ({ key: issue.key, status, snapshotStatus: issue.status }));
 }
 
 // The comment a report posts: what happened, then what the issue's session wrote, each text quoted as data.
@@ -300,7 +313,8 @@ export function runWriter({ session, env = process.env, home, base }) {
     const policy = reportPolicy((base ?? baseReader(current.project))());
     const owed = policy.problem ? [] : owedReports({ state: current.state, run: current.run, found: current.found, policy });
     const started = policy.problem ? [] : startedWrites({ found: current.found, policy });
-    return { role: 'driver', run: current.run, owed: owed.map(({ key, status, label, unlabel, sha256 }) => ({ key, status, label, unlabel, sha256 })), started, project: current.project };
+    const unneeded = policy.problem ? [] : startedUnneeded({ found: current.found, policy });
+    return { role: 'driver', run: current.run, owed: owed.map(({ key, status, label, unlabel, sha256 }) => ({ key, status, label, unlabel, sha256 })), started, startedUnneeded: unneeded, project: current.project };
   }
   if (mark) return { role: 'unattended', project: projectOf(mark.root) };
   return driving ? { role: 'unattended', project: driving.project } : null;

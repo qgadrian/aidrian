@@ -211,6 +211,13 @@ A hook on Codex runs only after that person's trust, so while `tracker.enabled` 
 `aidrian check` warns when Codex has the plugin and no trust on record for both tracker hooks, or has either of them turned off.
 A session that reaches a known server the key leaves out hears it at the start.
 
+For a project run's driver, a status-only `started` write on a running issue that owes no report is refused with
+its snapshot status when that status was `started`, `completed`, or `canceled` and its latest start held its session.
+The refusal says to drop the write, not retry it. These snapshot facts explain a refusal only: they grant no write,
+read no live tracker status, and never replace an owed report. Unknown keys, comments, and writes with extra fields
+keep their existing restrictions. `test/project-run-report.test.mjs` verifies the real role reader and hook together
+with fixture marks and ledger rows, not a live host session.
+
 ## Turning hooks off
 
 | Hook | Off with |

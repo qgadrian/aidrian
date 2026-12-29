@@ -53,6 +53,27 @@ function patternNames(tokens, open, close) {
   return names;
 }
 
+// The properties an object pattern reads off the value, which is not the same list as the names it binds: `{ size: ino }`
+// reads `size` and binds `ino`, and a read is what this scan is about. A property is the first word of each element of
+// the pattern, at its own depth: what follows a `:`, a `=` default, or a nested pattern names something else. `...rest`
+// reads no property of its own.
+function patternKeys(tokens, open, close) {
+  const keys = [];
+  let depth = 0;
+  let first = true;
+  for (let i = open + 1; i < close; i += 1) {
+    const { type, value } = tokens[i];
+    if (OPENERS.has(value)) depth += 1;
+    else if (CLOSERS.has(value)) depth -= 1;
+    else if (depth === 0 && value === ',') first = true;
+    else if (depth === 0 && type === 'word' && first) {
+      keys.push(value);
+      first = false;
+    } else if (depth === 0 && type !== 'word') first = false;
+  }
+  return keys;
+}
+
 // Whether the answer of the stat call at `index` is thrown away, as an existence probe's is: a statement of its own,
 // which no name and no argument can carry on to an identity read.
 function discarded(tokens, match, index) {
@@ -94,9 +115,11 @@ function boundNames(tokens, match, index) {
   if (before?.type === 'word') return { names: [before.value], fields: [], group };
   if (before?.value === '}' || before?.value === ']') {
     const names = patternNames(tokens, match.get(at - 1), at - 1);
-    // `const { dev, ino } = statSync(file)` reads the identity here, by the field the pattern names, which an array
-    // pattern never does: its names are positions, not fields.
-    const fields = before.value === '}' ? names.filter((name) => IDENTITY.has(name)) : [];
+    // `const { dev, ino } = statSync(file)` reads the identity here, by the property the pattern reads -- not by the
+    // name it binds it under, and never from an array pattern, whose names are positions.
+    const fields = before.value === '}'
+      ? patternKeys(tokens, match.get(at - 1), at - 1).filter((key) => IDENTITY.has(key))
+      : [];
     return { names, fields, group };
   }
   return { names: [], fields: [] };
@@ -134,13 +157,15 @@ export function scanSource(source) {
     for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from: big ? 'bigint' : 'plain' });
   });
   // `const { dev, ino } = stat(file, { bigint: true })`, where `stat` is a stat this file was handed, as a test's: the
-  // call is no stat call the scan knows, so the file-wide rule below decides it.
+  // call is no stat call the scan knows, so it has to ask for `{ bigint: true }` **itself** to count as exact, and then
+  // only where no plain stat of this file could be the one handed in.
   tokens.forEach((token, index) => {
     if (token.type !== 'word' || stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
     const { fields } = boundNames(tokens, match, index);
-    for (const field of fields) {
-      sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from: plainCalls === 0 ? 'bigint' : 'unresolved' });
-    }
+    if (fields.length === 0) return;
+    const big = asksBigint(tokens, index + 1, match.get(index + 1) ?? tokens.length);
+    const from = big ? (plainCalls === 0 ? 'bigint' : 'unresolved') : 'plain';
+    for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from });
   });
   // The weaker of a pair bound in one array literal answers for both its names.
   const paired = (known) => (known.group === undefined ? known.big : bindings.every((each) => each.group !== known.group || each.big));

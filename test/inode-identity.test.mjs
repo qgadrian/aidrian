@@ -73,6 +73,12 @@ test('the scan tells a bigint stat from a plain one through each way the plugin 
   assert.deepEqual(scanSource(destructured).map((site) => [site.receiver, site.field, site.from]),
     [['{ } = statSync()', 'dev', 'plain'], ['{ } = statSync()', 'ino', 'plain']]);
   assert.deepEqual(scanSource(destructured.replace('(f)', '(f, { bigint: true })')).map((site) => site.from), ['bigint', 'bigint']);
+  // What a pattern reads is its properties, not the names it binds them under: a name that happens to spell one is no
+  // read of it, and a renamed identity is still read by its own name.
+  assert.deepEqual(scanSource('const { size: ino } = statSync(f);\nreturn ino;\n'), [], 'only `size` is read');
+  assert.deepEqual(scanSource('const { ...ino } = statSync(f);\nreturn ino;\n'), [], 'a rest element reads no property');
+  assert.deepEqual(scanSource('const { ino: n, dev } = statSync(f);\nreturn n + dev;\n').map((site) => [site.field, site.from]),
+    [['ino', 'plain'], ['dev', 'plain']]);
   // Which call of a pair fills which name is more than the scan reads, so the weaker of the two answers for both.
   const mixedPair = 'const [x, y] = [statSync(a, { bigint: true }), statSync(b)];\nreturn x.dev === y.dev && x.ino === y.ino;\n';
   assert.deepEqual(scanSource(mixedPair).map((site) => [site.receiver, site.from]),
@@ -94,10 +100,13 @@ test('a read the scan cannot bind is exact only where the file stats nothing pla
   assert.deepEqual(scanSource(handed).map((site) => site.from), ['bigint', 'bigint'], 'every stat of the file is bigint');
   const plain = `${handed}const probe = (f) => lstatSync(f);\n`;
   assert.deepEqual(scanSource(plain).map((site) => site.from), ['unresolved', 'unresolved'], 'a plain stat here could be the one handed in');
-  // A stat the file was handed and calls, as lib/confine-guard.mjs takes a test's: the call is no stat call it knows.
+  // A stat the file was handed and calls, as lib/confine-guard.mjs takes a test's: the call is no stat call it knows,
+  // so it has to ask for the exact values itself, and the file-wide rule decides only after it has.
   const injected = 'export function identity(file, stat = statSync) {\n  const { dev, ino } = stat(file, { bigint: true });\n  return `${dev}:${ino}`;\n}\n';
   assert.deepEqual(scanSource(injected).map((site) => [site.receiver, site.from]),
-    [['{ } = stat()', 'bigint'], ['{ } = stat()', 'bigint']], 'the file itself stats nothing plainly');
+    [['{ } = stat()', 'bigint'], ['{ } = stat()', 'bigint']], 'the call asks for them, and the file itself stats nothing plainly');
+  assert.deepEqual(scanSource(injected.replace(', { bigint: true }', '')).map((site) => site.from), ['plain', 'plain'],
+    'the same call without them, whatever else the file stats');
   assert.deepEqual(scanSource(`${injected}const probe = (f) => lstatSync(f);\n`).map((site) => site.from), ['unresolved', 'unresolved']);
   // An existence probe throws its answer away, so it can reach no identity read and counts as no plain stat.
   const probed = `${handed}function seen(f) {\n  try {\n    lstatSync(f);\n  } catch {\n    return false;\n  }\n  return true;\n}\n`;

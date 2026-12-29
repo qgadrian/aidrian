@@ -575,11 +575,15 @@ test('every claim a delivered body makes about the checks command is the answer 
     // it. Counting only sentences matching the template let a differently phrased second instruction stand beside the
     // clause - "When `aidrian pr checks --wait` returns `pending`, it exits with status 5." - and say something else
     // entirely. One mention, and that mention is the clause: a restatement of any wording cannot then exist here.
+    // R9-13: the flag on its own counts too, since "If `--wait` returns `pending`…" is a second instruction by any
+    // reading. Both spellings together are the count; the residual beyond them is stated in the pull request rather
+    // than chased, under docs/working-agreement.md's rule on edge cases of one mechanism.
     const flat = flatten(text);
-    const mentions = flat.split('`aidrian pr checks --wait`').length - 1;
+    const mentions = [...flat.matchAll(/`(?:aidrian pr checks )?--wait`/gu)].length;
     assert.equal(mentions, 1,
-      `${where} names \`aidrian pr checks --wait\` ${mentions} times. Its one mention must be the clause below, so a ` +
-      'second instruction cannot say something the command does not do, whatever words it uses.');
+      `${where} names the wait ${mentions} times, counting \`aidrian pr checks --wait\` and \`--wait\` alike. Its one ` +
+      'mention must be the clause below, so a second instruction cannot say something the command does not do, ' +
+      'whatever words it uses.');
     const matches = [...flat.matchAll(WAIT_CLAUSE)];
     assert.ok(matches.length <= 1,
       `${where} states the wait clause ${matches.length} times, so a reader meets whichever they reach first and only one of them is held to the command`);

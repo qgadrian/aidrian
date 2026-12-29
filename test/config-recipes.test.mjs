@@ -13,6 +13,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { decide } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
 import { check as publicText } from '../plugins/aidrian/lib/rules/github/public-text.mjs';
 import { judgeTrackerWrite } from '../plugins/aidrian/lib/tracker-guard.mjs';
+import { nameMatches } from '../plugins/aidrian/lib/agent-gates.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const RECIPES = path.join(ROOT, 'plugins/aidrian/recipes');
@@ -282,13 +283,20 @@ test('each prerequisite the offer names is the one the guard itself waits on, fr
     'with patterns it refuses the word they name');
 
   const tracker = { provider: 'linear', workspace: { expect: 'https://linear.app/example' }, team: { key: 'ABC', values: ['Example team'] } };
-  const judged = (enabled) => {
+  const judged = (enabled, tool) => {
     const dir = projectWith(t, { tracker: { ...tracker, enabled } });
     const { config } = loadConfig({ root: dir, paths: { config: '.aidrian/config.json' } });
-    return judgeTrackerWrite(config, 'mcp__linear__save_issue', { team: 'Example team' }, null)?.reason ?? null;
+    return judgeTrackerWrite(config, tool, { team: 'Example team' }, null)?.reason ?? null;
   };
-  assert.equal(judged(false), null, 'with `tracker.enabled` false the judgement does not run, key and list and all');
-  assert.match(judged(true) ?? '', /workspace/u, 'with it true the call is judged against the session`s workspace record');
+  const listed = 'mcp__linear__save_issue';
+  // An unlisted call of the same server, with the same missing record: without it, dropping the list membership check
+  // would leave both of the rows above green, since every call tried would be one the provider's list already covers.
+  const unlisted = 'mcp__linear__get_issue';
+  assert.equal(judged(false, listed), null, 'with `tracker.enabled` false the judgement does not run, key and list and all');
+  assert.match(judged(true, listed) ?? '', /workspace/u, 'with it true a listed call is judged against the session`s workspace record');
+  assert.equal(judged(true, unlisted), null, 'a call outside tracker.writeTools is judged by nothing, enabled or not');
+  assert.ok(loadConfig({ root: projectWith(t, { tracker: { ...tracker, enabled: true } }), paths: { config: '.aidrian/config.json' } })
+    .config.tracker.writeTools.some((pattern) => nameMatches(pattern, listed)), 'the listed call is no longer in the provider`s write list');
 });
 
 test('the offer promises no check a default project never gets, and the keys it names are the ones that arm them', () => {

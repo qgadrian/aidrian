@@ -25,7 +25,7 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { planCheckouts } from './session-plan-checkouts.mjs';
-import { changesSummary, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
+import { changesSummary, headBranchOf, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
 import { handoffStatus, stopMarkerPath } from './session-length.mjs';
@@ -310,9 +310,21 @@ function sessionChanges(ctx, links, cwd, forge, io) {
 const same = (value) => value;
 const flag = (value) => value === true;
 const capped = (cap) => (value) => (typeof value === 'string' ? displayText(value, cap) : value);
+// The row's `headBranch` as shown: the branch where a reader may compare it (lib/session-prs.mjs headBranchOf) and
+// displayText leaves it whole, and **null** for every other value. It is the one shown key a reader can look a ref up
+// by, and displayText spells a hidden character out rather than refusing the text, which is right for a title or a path
+// and wrong for a ref: `feat/👩‍💻` would go out as `feat/👩💻`, which git takes as a **distinct** ref, so a consumer of
+// `--json` would look up a branch this pull request is not on; a name past the display cap would go out cut, which is
+// another distinct ref again. The tie already reads such a name as unknown (docs/handoff.md#the-tie), and the JSON says
+// the same rather than a name that reads as another branch. The rest of the row stays: a numbered pull request resolves
+// by its number, never by its branch.
+const shownBranch = (value) => {
+  const branch = headBranchOf({ headBranch: value });
+  return branch !== null && displayText(branch) === branch ? branch : null;
+};
 const SHOWN = Object.entries({ forge: capped(DISPLAY_CAPS.name), host: capped(DISPLAY_CAPS.name), repo: capped(DISPLAY_CAPS.path), number: same, title: capped(DISPLAY_CAPS.title), url: capped(DISPLAY_CAPS.path), isDraft: same, state: same,
   mergeable: same, reviewDecision: same, unresolvedThreads: same, checks: (checks) => checks && { passed: checks.passed, failed: checks.failed, pending: checks.pending, skipped: checks.skipped },
-  head: capped(DISPLAY_CAPS.name), headBranch: capped(DISPLAY_CAPS.name), stale: flag, unsupported: flag, inherited: flag });
+  head: capped(DISPLAY_CAPS.name), headBranch: shownBranch, stale: flag, unsupported: flag, inherited: flag });
 const shownChange = (row) => Object.fromEntries(SHOWN.filter(([key]) => Object.hasOwn(row, key)).map(([key, shape]) => [key, shape(row[key])]));
 
 // Origin's repository as one snapshot's two readers share it: `of()` reads it once (originOf), in the project folder

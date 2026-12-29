@@ -349,7 +349,10 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   dropped row**: it carries text within the row's own bound, and `headBranchOf` answers the branch only where git would
   take it with no hidden character, so a name no reader may compare — git takes `feat/👩‍💻`, whose zero-width joiner is
   hidden — establishes no tie and keeps everything else the row holds, since a numbered change request resolves by its
-  number and dropping it would take its state, its checks, and its ticket references with the name.
+  number and dropping it would take its state, its checks, and its ticket references with the name. The snapshot's
+  `prs` entry shows such a name as **null** rather than spelled out or cut: it is the one shown field a consumer can look
+  a ref up by, and `feat/👩💻`, or a name cut at the display cap, is a ref git resolves to another branch or to nothing
+  ([the `prs` key](../handoff.md#the-snapshot)).
   `headRepo` is the repository that branch lives in, as `owner/name` lower-cased exactly as `repo` is — the change
   request's own repository unless its head comes from a fork — or null when the forge names no repository for it, as
   GitHub does for a fork since deleted (GitHub's `headRepository`, on the same fragment and already what a branch ref's

@@ -1763,13 +1763,18 @@ test('review: a checkout with no origin ties its plan to nothing, and the record
 // A numbered pull request resolves by its number and not by its branch, so a branch name no reader may compare leaves
 // the **tie** unestablished and nothing else: the row keeps its state, its checks, and the ticket references the same
 // call read, and the record is still read for it. Git takes `feat/👩‍💻`, whose zero-width joiner is a hidden character.
-test('review: a head branch no reader may compare ties nothing, and keeps the pull request, its checks, and its tickets', { skip: WITHOUT_POSIX }, (t) => {
+// `--json` shows that branch as **null**, for the same reason the tie reads it as unknown: `feat/👩💻`, the name with the
+// joiner spelled out, is a *distinct* ref git would resolve to another branch or to nothing, so a consumer that looked
+// a ref up by it would look up a branch this pull request is not on (docs/handoff.md#the-snapshot).
+test('review: a head branch no reader may compare ties nothing, shows as null, and keeps the pull request, its checks, and its tickets', { skip: WITHOUT_POSIX }, (t) => {
   const joined = 'feat/\u{1F469}\u200D\u{1F4BB}';
   const env = withLedger(t, { config: { github: { maxReviewRounds: 7 } }, branch: joined, origin: ORIGIN });
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { headRefName: joined, authorAssociation: 'MEMBER', bodyText: 'Fixes ABC-12' }) } } });
   const { json } = env.run(['--session', ID, '--ticket-prefixes', 'ABC']);
-  assert.deepEqual(json.prs, [{ ...PR_ROW, headBranch: 'feat/\u{1F469}\u{1F4BB}' }], 'the whole row, its branch as displayText spells a hidden character out');
+  // This expectation read `headBranch: 'feat/👩💻'` while the shown row took the branch through displayText: it asserted
+  // a name the hidden-character stripper had made another ref, which is the defect, not the contract.
+  assert.deepEqual(json.prs, [{ ...PR_ROW, headBranch: null }], 'the whole row, and no branch at all in place of a name that reads as another ref');
   assert.deepEqual([json.tickets, json.errors], [[{ key: 'ABC-12', source: 'pr' }], []], 'the references of the same call are still there');
   // The checkout is on that very branch and the plan resolves to it, so the two sides are one string and the tie still
   // does not hold: a branch no reader may compare is no branch to tie by.
@@ -1779,6 +1784,15 @@ test('review: a head branch no reader may compare ties nothing, and keeps the pu
   const read = env.run(['--session', ID]).json;
   assert.deepEqual([read.review.pr, read.review.stage, read.review.open, read.review.tied, read.errors], [7, 'open', 3, false, []]);
   assert.equal(env.run(['--session', ID, '--line']).stdout, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · 2/2 complete\n', 'the row keeps the fraction, and names no round');
+  // A name the display cap would cut is another distinct ref in the same way, so the row carries none of it rather than
+  // the first 100 code points of it.
+  const long = `feat/${'x'.repeat(DISPLAY_CAPS.name)}`;
+  assert.ok([...long].length > DISPLAY_CAPS.name && Buffer.byteLength(long) <= 255, 'a branch git takes that the display cap would cut');
+  const cache = path.join(env.folder, PRS_CACHE.name);
+  const stored = JSON.parse(readFileSync(cache, 'utf8'));
+  writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [{ ...stored.value.rows[0], headBranch: long }] } }), { mode: 0o600 });
+  const cut = env.run(['--session', ID]).json;
+  assert.deepEqual([cut.prs[0].number, cut.prs[0].headBranch, cut.errors], [7, null, []], 'the row stays, and its branch is no cut spelling of a ref');
 });
 
 // Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The

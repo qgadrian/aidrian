@@ -215,6 +215,9 @@ function resolver(profile, overrides, models) {
 // uses, so a profile whose inspected roles hold no coordinator still resolves here. `parent` is the open session's
 // own model: under a named profile every role carries its own reference, so it is a fallback no role reaches, and a
 // role with no override, no `ref` and no `effort` is skipped and inherits natively at dispatch.
+// A named profile from `active()` therefore always yields at least one entry: `withProfile` (profiles.mjs) gives every
+// inspected role a `ref`, from the profile's own `default` where no responsibility group matches, so the empty result
+// this returns for no role at all is not a state the cockpit's apply can reach with a named profile.
 export function routingChoices(profile, overrides, models, parent) {
   const children = profile.roles.filter(role => role.id !== coordinator);
   if (!children.length) throw new Error('Install at least one matching specialist role.');

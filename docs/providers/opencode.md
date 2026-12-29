@@ -1080,8 +1080,8 @@ that already names a model, a correction, a call from inside a child session and
 list are left alone as well. Nothing here refuses: no missing role, model difference or malformed record stops
 the call. The two halves never cross. A coordinator caller on such a root does not read its routing record, and
 a coordinator root reads the confirmed choices above and never a routing record beside them, so routing follows
-the pair of agents and not one half of it. The cockpit writes no routing record yet; the bridge reads one a
-session already carries.
+the pair of agents and not one half of it. The assignments-only apply under **Apply to this session** below is what
+writes that record; the bridge reads one a session already carries.
 
 `node scripts/opencode-profile-proof.mjs --native` uses a disposable standalone project and
 loopback provider. On OpenCode 2.6.6 it inspects a synthetic custom specialist through the live
@@ -1190,10 +1190,16 @@ it reaches. The label names the profile last applied, so it stays after a manual
 or a later profile edit. `no named profile` means no profile governs that root: it carries neither
 half, or it carries only the half its own agent does not read, which routes and refuses nothing there
 — a restriction left behind on a root switched away from `aidrian-coordinator`, or a routing record on
-a root switched to it. A dormant half is kept, never discarded: each applies again as soon as the
-root's agent reads it again, the restriction with the assignments and the session consent it was
+a root switched to it. A dormant half is kept, never discarded by an agent switch: each applies again
+as soon as the root's agent reads it again, the restriction with the assignments and the session consent it was
 confirmed with once the agent is `aidrian-coordinator` again, and the record as soon as the root is
-another primary again. `profile (unavailable)` means the cockpit cannot read the root, or cannot read
+another primary again. An apply discards one, though: a coordinator apply rewrites the whole profile key
+set and removes a stale routing record with it, so switching to `aidrian-coordinator`, applying there and
+switching back does not restore the routing that was dormant.
+A record outlives a protocol rollback too. One written against a protocol 5 server stays in the metadata
+after that server returns to 4, where the bridge routes nothing while this row still reads the routed
+state. Clearing it needs no matching protocol; applying a named profile again does.
+`profile (unavailable)` means the cockpit cannot read the root, or cannot read
 the name of the profile that governs it. The profile menu's own `· This session:` line reads the same
 two halves and adds the same note, so the menu that offers the apply never names a profile the row
 above it denies. The row sheds its tail first, and the tail is ` · subagents`, so a narrow terminal
@@ -1249,7 +1255,10 @@ but resets the parent and usage counters. An inherited profile does not count as
 profile outcomes exclude roots with a non-null `session.fork`. The handoff estimate also excludes
 the whole fork, including genuine post-fork usage, rather than counting copied replies again.
 Sessions with a profile applied after launch (`coordinatorProfileApplied`) are excluded too: their
-counters include usage from before the switch.
+counters include usage from before the switch. A root routing its specialists from a routing record
+(`aidrianRouting`) is counted under no profile at all: these outcomes group by the `coordinatorProfile`
+of a root on `aidrian-coordinator`, which such a root carries on neither count, so the charges its
+specialists incur at that profile's providers are attributed to none.
 
 Each named coordinator profile lists root outcome counts and individual runs with
 their direct children. `requested` is the root's current session selection or the

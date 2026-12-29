@@ -12,8 +12,9 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// The programs that run this repository's tests. A row's first token is the program; every later token is an argument,
-// which only says what the words of the command line are, never what it runs.
+// The programs that run Node tests, in any checkout on this machine: the wait is machine-wide, since the load is.
+// A row's first token is the program; every later token is an argument, which only says what the words of the command
+// line are, never what it runs.
 const RUNNERS = new Set(['node', 'npm']);
 const INTERVAL = 30;
 const TIMEOUT = 1800;
@@ -30,14 +31,22 @@ export function parseRow(line) {
   return row ? { pid: Number(row[1]), command: row[2] } : null;
 }
 
-// Whether this row is a Node test run: `npm test …` or `node --test …`, by the program it runs.
-export function isTestRun(row) {
+// Which test runner this row runs, by the program it runs, or null when it runs none. The answer is fixed text, and a
+// row's own arguments go no further than this process: a test file path names someone's private checkout, and what one
+// lane reports is read in another lane's transcript and its saved logs.
+export function runnerOf(row) {
   const tokens = row.command.split(/\s+/u).filter(Boolean);
   const program = path.basename(tokens[0] ?? '');
-  if (!RUNNERS.has(program)) return false;
+  if (!RUNNERS.has(program)) return null;
   const args = tokens.slice(1);
-  if (program === 'npm') return args.includes('test');
-  return args.some((token) => token === '--test' || token.startsWith('--test='));
+  if (program === 'npm') return args.includes('test') ? 'npm test' : null;
+  const flagged = args.some((token) => token === '--test' || token.startsWith('--test='));
+  return flagged ? 'node --test' : null;
+}
+
+// Whether this row is a Node test run: `npm test …` or `node --test …`.
+export function isTestRun(row) {
+  return runnerOf(row) !== null;
 }
 
 // The test runs in `ps` output, this process apart. The caller's own pid is left out so that a waiter cannot wait on
@@ -58,17 +67,12 @@ export function readProcesses() {
   return ran.stdout;
 }
 
-// What a run is waited on as. A full argument list can be long and can carry a private path, so the row is cut to the
-// program and its first two arguments.
-function describe(row) {
-  const tokens = row.command.split(/\s+/u).filter(Boolean);
-  const shown = tokens.slice(0, 3).join(' ');
-  return `${row.pid} ${shown}${tokens.length > 3 ? ' …' : ''}`;
+function sleep(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function sleep(seconds) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
-}
+// Milliseconds as the reader reads them, which is the one place a whole second is enough.
+const seconds = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
 function parseArgs(argv) {
   const number = (name, fallback) => {
@@ -81,31 +85,37 @@ function parseArgs(argv) {
   return { once: argv.includes('--once'), interval: number('--interval', INTERVAL), timeout: number('--timeout', TIMEOUT) };
 }
 
-export function handle(argv = process.argv.slice(2)) {
+// The deadline and the sleep are milliseconds of the monotonic clock, which no clock change moves, and seconds are
+// rounded for the reader alone: a whole-second deadline gave `--timeout 0.4` no wait at all and could cut a longer one
+// short by most of a second.
+export function handle(argv = process.argv.slice(2), { read = readProcesses } = {}) {
   const { once, interval, timeout } = parseArgs(argv);
-  const until = Date.now() + timeout * 1000;
+  const until = performance.now() + timeout * 1000;
   for (;;) {
-    const runs = testRuns(readProcesses());
+    const runs = testRuns(read());
     if (runs.length === 0) {
-      process.stderr.write('Machine quiet: no node test run of its own. Start the run.\n');
+      process.stderr.write('Machine quiet: no node test run left. Start the run.\n');
       return 0;
     }
-    process.stdout.write(`${runs.map((row) => describe(row)).join('\n')}\n`);
-    const left = Math.round((until - Date.now()) / 1000);
+    process.stdout.write(`${runs.map((row) => `${row.pid} ${runnerOf(row)}`).join('\n')}\n`);
+    const left = until - performance.now();
     if (once || left <= 0) {
       process.stderr.write(`${runs.length} node test run(s) under way${once ? '' : `, still there after ${timeout}s`}: wait, or run on a loaded machine knowingly.\n`);
       return 1;
     }
-    process.stderr.write(`${runs.length} node test run(s) under way; looking again in ${interval}s, giving up in ${left}s.\n`);
-    sleep(Math.min(interval, left));
+    const nap = Math.min(interval * 1000, left);
+    process.stderr.write(`${runs.length} node test run(s) under way; looking again in ${seconds(nap)}, giving up in ${seconds(left)}.\n`);
+    sleep(nap);
   }
 }
 
+// The status is set, never exited on: `process.exit` drops whatever stdout has queued, and a long list of runs through
+// a pipe is exactly that. The streams drain and node ends of its own accord.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    process.exit(handle());
+    process.exitCode = handle();
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
-    process.exit(2);
+    process.exitCode = 2;
   }
 }

@@ -109,9 +109,12 @@ wait typed onto a command line: such a wait, as `pgrep -fl "npm test|node --test
 its own arguments, so two of them count each other and neither ever reaches zero, which once stood two lanes off for
 about an hour. The script is a file run by path for that reason, gives `ps` no pattern at all and matches in its own
 process, and counts a row only when the program it runs is `node` or `npm`, so a shell or a `grep` that merely holds the
-words is no test run (`test/wait-for-quiet.test.mjs`). It sees this repository's own test commands and nothing wider:
-not `npm run build`, another package manager, or a run under another name, for which the load average above is the
-signal. A quiet machine is a courtesy to the other lanes, never a precondition of a run: nothing waits on it.
+words is no test run (`test/wait-for-quiet.test.mjs`). It reads no checkout and no working directory: every `npm test`
+and `node --test` on the machine counts, another repository's as much as this one's, which is the point of waiting on a
+machine rather than on a branch, and which also means another project's suite can hold the wait to its timeout. What it
+does not see is load under any other name: `npm run build`, another package manager, `npm run test:<name>`, or a
+compiler, for which the load average above is the signal. A quiet machine is a courtesy to the other lanes, never a
+precondition of a run: nothing waits on it.
 
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention

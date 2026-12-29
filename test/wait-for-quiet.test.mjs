@@ -1,12 +1,12 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { isTestRun, parseRow, PS_ARGS, testRuns } from '../scripts/wait-for-quiet.mjs';
+import { handle, isTestRun, parseRow, PS_ARGS, runnerOf, testRuns } from '../scripts/wait-for-quiet.mjs';
 
 const WAITER = path.join(process.cwd(), 'scripts', 'wait-for-quiet.mjs');
 // What a waiter typed onto a command line looked for, and so carried in its own arguments: the deadlock of lesson f3d5bcd3.
@@ -43,15 +43,23 @@ test('a waiter that carries the words it looks for is no test run, however a nai
   assert.deepEqual(testRuns(carriers.join('\n')), []);
 });
 
-test('a run of the tests is counted by the program it runs', () => {
+test('a run of the tests is counted by the program it runs, in this checkout or any other', () => {
   const running = [
     '  5001 npm test',
     '  5002 npm test test/a.test.mjs test/b.test.mjs',
     '  5003 /opt/homebrew/bin/npm run test',
     '  5004 node --test test/a.test.mjs',
     '  5005 /usr/bin/node --test-concurrency=1 --test test/a.test.mjs',
+    // The wait is machine-wide, which is its point: another checkout's run loads the same machine.
+    '  5006 /usr/bin/node --test /elsewhere/another-project/test/a.test.mjs',
   ];
-  assert.deepEqual(testRuns(running.join('\n')).map((row) => row.pid), [5001, 5002, 5003, 5004, 5005]);
+  assert.deepEqual(testRuns(running.join('\n')).map((row) => row.pid), [5001, 5002, 5003, 5004, 5005, 5006]);
+});
+
+test('a run is named by its runner and its pid, never by its arguments', () => {
+  assert.equal(runnerOf(parseRow('  5001 npm test test/private.test.mjs')), 'npm test');
+  assert.equal(runnerOf(parseRow('  5002 /usr/bin/node --test /elsewhere/private-checkout/test/a.test.mjs')), 'node --test');
+  assert.equal(runnerOf(parseRow('  5003 npm run build')), null);
 });
 
 test('other work of the same runners is no test run', () => {
@@ -87,7 +95,8 @@ test('ps is given no pattern, so nothing the waiter starts carries the words eit
 test('a real decoy is not counted, a real test run is, and the waiter counts neither itself nor a sibling waiter', t => {
   // process-proof: the deadlock was two live processes reading each other, and only a live one has a `ps` row to read.
   const decoy = spawn('/bin/sh', ['-c', DECOY], { stdio: 'ignore' });
-  const folder = mkdtempSync(path.join(tmpdir(), 'quiet-'));
+  // The run's own file path stands for a private checkout: no lane's report may carry another lane's paths.
+  const folder = mkdtempSync(path.join(tmpdir(), 'private-checkout-'));
   const file = path.join(folder, 'holder.test.mjs');
   writeFileSync(file, 'import test from "node:test";\ntest("holds", async () => { await new Promise(done => setTimeout(done, 20_000)); });\n');
   // Node's own test runner set this for the process this case runs in; a nested run that inherits it runs no file at all.
@@ -107,8 +116,50 @@ test('a real decoy is not counted, a real test run is, and the waiter counts nei
   // process-proof: what the session acts on is the program's own answer about this machine.
   const waited = spawnSync(process.execPath, [WAITER, '--once'], { encoding: 'utf8' });
   assert.notEqual(waited.status, 2, `the waiter could not read the machine: ${waited.stderr}`);
-  const listed = waited.stdout.split('\n').filter(Boolean).map((line) => Number(line.split(' ')[0]));
+  const lines = waited.stdout.split('\n').filter(Boolean);
+  const listed = lines.map((line) => Number(line.split(' ')[0]));
   assert.ok(listed.includes(running.pid), `the waiter missed the running test ${running.pid}: ${waited.stdout}`);
   assert.ok(!listed.includes(decoy.pid), `the waiter counted the decoy ${decoy.pid} as a test run: ${waited.stdout}`);
   assert.ok(!listed.includes(sibling.pid), `the waiter counted a sibling waiter ${sibling.pid}: ${waited.stdout}`);
+  // The report of one lane is read in another's transcript, so a run's own file path must not be in it.
+  assert.ok(!waited.stdout.includes(path.basename(folder)), `the waiter printed a private checkout path: ${waited.stdout}`);
+  assert.ok(!waited.stdout.includes(file), `the waiter printed the run's arguments: ${waited.stdout}`);
+  assert.ok(lines.includes(`${running.pid} node --test`), `the run is named by its runner: ${waited.stdout}`);
+});
+
+test('a timeout under a second is waited out, not rounded away', () => {
+  const said = [];
+  const quiet = (stream) => {
+    const wrote = stream.write;
+    stream.write = (text) => said.push(text);
+    return () => {
+      stream.write = wrote;
+    };
+  };
+  const loud = [quiet(process.stdout), quiet(process.stderr)];
+  const started = performance.now();
+  const status = handle(['--timeout', '0.4', '--interval', '5'], { read: () => '  5001 npm test\n' });
+  const waited = performance.now() - started;
+  for (const back of loud) back();
+  assert.equal(status, 1);
+  // A whole-second deadline rounds 0.4 to zero and gives up at once; a wait is no wait if it never happened.
+  assert.ok(waited >= 400, `gave up after ${Math.round(waited)} ms of a 400 ms timeout: the wait was rounded away`);
+  assert.ok(said.some((text) => text.includes('0.4s')), `the time it names is the time it waited: ${said.join('')}`);
+});
+
+test('every run it found reaches a pipe, however long the list', t => {
+  const folder = mkdtempSync(path.join(tmpdir(), 'fake-ps-'));
+  const rows = 20_000;
+  // Above every pid this machine issues, so the waiter's own row is none of these: it drops its own pid, and with a
+  // fixture in the real range it drops one of the fixture's rows, which looks like output lost on the way out.
+  const base = 9_000_000;
+  writeFileSync(path.join(folder, 'ps'), `#!/bin/sh\nawk 'BEGIN { for (i = 1; i <= ${rows}; i++) print "  " (${base} + i) " npm test" }'\n`, { mode: 0o755 });
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  // process-proof: output lost on exit is lost only in a real process writing to a real pipe, which is how a session reads it.
+  const waited = spawnSync(process.execPath, [WAITER, '--once'], { encoding: 'utf8', env: { ...process.env, PATH: `${folder}:${process.env.PATH}` }, maxBuffer: 8 * 1024 * 1024 });
+  assert.ok(waited.pid < base, `the waiter's own pid ${waited.pid} is inside the fixture's range, which it drops as its own`);
+  // `process.exit` right after the write drops what stdout has queued, so the list arrives cut off at the pipe's buffer.
+  const got = waited.stdout.split('\n').filter(Boolean);
+  assert.equal(got.length, rows, `${got.length} of ${rows} runs reached the pipe; status ${waited.status}, stderr ${JSON.stringify(waited.stderr.slice(0, 200))}`);
+  assert.equal(got.at(-1), `${base + rows} npm test`);
 });

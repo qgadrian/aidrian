@@ -95,6 +95,14 @@
       },
       {
         "paths": [
+          ".aidrian/knowledge/**"
+        ],
+        "tests": [
+          "test/knowledge-search.test.mjs"
+        ]
+      },
+      {
+        "paths": [
           "test/**"
         ],
         "tests": [

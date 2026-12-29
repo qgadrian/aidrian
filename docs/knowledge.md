@@ -83,6 +83,13 @@ Shape the buckets so agents read little by default and find the rest when they n
   Split a longer doc into a tagged rule card and an untagged reference.
 - Leave plans and long references without tags, so only `search` finds them.
 
+Splitting a long doc rewrites summaries, and a summary is the only surface `search` has: it matches a doc's tags, its
+path, and its summary, never the page's own text. A term dropped while rewording therefore retires the page for anyone
+who looks for it by that name, while the doc stays indexed, within budget, and valid. So when a split moves content,
+check that the queries a session asks still reach the page that now owns the answer, and hold the ones that matter in a
+test: `test/knowledge-search.test.mjs` does that for this repository, and `aidrian test changed` runs it for every edit
+under `.aidrian/knowledge/`.
+
 `aidrian check` warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets).
 To find a leak, run `aidrian report docs --since 30d`, described in [the dispatch log](dispatch-log.md#doc-reads).
 The docs at the top of its list cost the most context, and a doc that every reader opens costs as much as an `always` doc.
@@ -200,7 +207,11 @@ A note counts the docs with no tags that are not `always`: no agent routes to th
 It also fails when a `.md` file in a bucket has no entry in `docs`, because no agent would ever find it,
 when a summary is empty, longer than 160 characters, or more than one line, and when an `always` doc has no entry in `docs`.
 It warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets),
-and fails when the `always` docs pass twice theirs.
+and fails when the `always` docs pass twice theirs. Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each
+of those warnings is an error instead, and a doc pinned in `knowledge.budgets.baseline` fails once it grows past its pin
+([enforcing the budgets](config.md#enforcing-the-budgets)).
+The 160-character summary limit is no budget and `enforce` does not reach it: it is an index error either way, so
+`aidrian check` fails on a 161-character summary even with no `knowledge` block at all.
 
 ## Indexing a repository that has docs but no buckets
 

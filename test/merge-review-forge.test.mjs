@@ -1265,10 +1265,13 @@ test('a review record file of another user refuses an unattended merge, and the 
   r.record(forged());
   const file = recordFile(r.project, 7, 'acme/notes');
   assert.equal(recordProblem(r.project, 7), null, 'the record this test wrote is this user`s own, and no caller changed');
-  // The reason names the file and ends in the clause, in the vocabulary recordText's other refusals use.
-  assert.match(recordProblem(r.project, 7, { uid: processUid() + 1 }) ?? '',
-    new RegExp(`^the review record file ${file.replaceAll('.', String.raw`\.`)} it is owned by another user \\(uid \\d+\\)$`, 'u'),
-    'and the very same file, for a user it is not owned by, is a record the merge may not read');
+  // The reason names the file and ends in the clause, in the vocabulary recordText's other refusals use. The path is
+  // compared as text and the uid matched on its own: built into a pattern, a fixture folder holding `(` or `[` would
+  // reject the right refusal or leave the expression uncompilable.
+  const refusal = recordProblem(r.project, 7, { uid: processUid() + 1 }) ?? '';
+  assert.ok(refusal.startsWith(`the review record file ${file} it is owned by another user (uid `),
+    `and the very same file, for a user it is not owned by, is a record the merge may not read: ${refusal}`);
+  assert.match(refusal, /\(uid \d+\)$/u);
 });
 
 test('a records folder a confined session filled with planted entries refuses an unattended merge inside the hook`s time', (t) => {

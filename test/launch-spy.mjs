@@ -19,6 +19,28 @@ import { promisify } from 'node:util';
 export const launches = [];
 export const resetLaunches = () => launches.splice(0, launches.length);
 
+// Preloaded into a fresh process with `--import`, this reports on exit instead of being read in memory, which is how a
+// child run holds the import-time half without depending on where an import sits in the caller's source. The line is
+// written whenever the module was preloaded, zero launches included, so a caller asserts two things from it: that the
+// flag took effect at all, and that the count is zero. Dropping the flag therefore fails the assertion rather than
+// quietly proving nothing. Imported normally, as a test module does, it writes nothing and is read directly.
+// The `--import` flag naming this module, in either form. Matching the module's name anywhere in execArgv would also
+// match an inline `-e` program that mentions it, which is how the first version of this reported from a process that
+// had merely imported the module normally.
+const SELF = 'launch-spy.mjs';
+const PRELOADED = process.execArgv.some((argument, index) =>
+  (argument === '--import' && String(process.execArgv[index + 1] ?? '').includes(SELF))
+  || /^--import=/u.test(argument) && argument.includes(SELF));
+if (PRELOADED) {
+  process.on('exit', () => {
+    try {
+      process.stderr.write(`launch-spy: ${launches.length} launch(es)\n`);
+    } catch {
+      // A report that cannot be written leaves the caller's assertion to fail on its absence, which is the safe way round.
+    }
+  });
+}
+
 const NAMES = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'];
 
 const watched = (name, real) => function (...args) {

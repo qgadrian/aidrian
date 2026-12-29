@@ -4120,6 +4120,14 @@ launcher stays in — all three were run, and each started a real process with a
 being called cannot reveal is a launch that never passes through that module, so one source assertion stands beside the
 spy for `process.binding` and `require`, and one for the name `opencode api`.
 
+The import-time half does not rest on where that import sits. The entry-point run preloads the spy into its own process
+with `--import`, and the spy reports its count on exit whenever it was preloaded, zero included, so the test asserts
+both that the flag took effect and that the count is zero: dropping the flag fails, and so does moving the in-process
+import below the probe's while a sibling launches. Two residuals are stated rather than guarded, because both are
+evasion and not anything written by accident, and chasing the next spelling is how the name blocklist this replaced got
+where it was: a `node:worker_threads` worker that launches inside itself has its own module registry and so is outside
+the wrapper, and `process['bin' + 'ding']` is matched by neither source assertion.
+
 **One entry type can be asked for alone**, and this is what makes a reader of prompts cheap and narrow rather
 than a reader of everything. `@opencode/client@2.6.6` declares the filter in `MessageListInput` as
 `agent-switched | model-switched | location-switched | user | synthetic | system | skill | shell | assistant |

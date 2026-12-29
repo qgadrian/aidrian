@@ -15,6 +15,9 @@ import { describe as shapeOf, main, messageRoute, projectRows, readPage, READ_MS
 
 const atImport = launches.slice();
 const PROBE = new URL('../scripts/opencode-service-route-proof.mjs', import.meta.url);
+// Passed to the entry-point child as `--import`, so that run holds the import-time half whatever this file's import
+// order is. `atImport` above is the in-process reading of the same thing, and depends on that order.
+const SPY = new URL('./launch-spy.mjs', import.meta.url).href;
 const execFile = promisify(execFileCallback);
 
 const PASSWORD = 'service-password-not-a-real-one';
@@ -276,18 +279,23 @@ test('the entry point writes no credential either, on the read it prints and on 
   // this event loop and the request would reach nobody until the read gave up at its bound.
   const run = async (id) => {
     // The entry-point block never runs while a test imports the module, and it is exactly where a debug line gets
-    // added, so only the script as its own process reads what that path writes to standard output and error.
+    // added, so only the script as its own process reads what that path writes to standard output and error. The spy
+    // is preloaded into that process, which is what holds the import-time half here rather than in this file's import
+    // order: a sibling launching while the probe loads is recorded in a process that loaded the spy first by flag.
     // process-proof: only the script as its own process writes the entry point's standard output and error.
-    const { stdout, stderr } = await execFile(process.execPath, [PROBE.pathname, id],
+    const { stdout, stderr } = await execFile(process.execPath, ['--import', SPY, PROBE.pathname, id],
       { env: { ...process.env, ...env }, encoding: 'utf8' });
-    return { stdout, both: `${stdout}\n${stderr}` };
+    return { stdout, stderr, both: `${stdout}\n${stderr}` };
   };
   const read = await run('ses_one');
   assert.equal(JSON.parse(read.stdout).status, 200);
   carriesNothing(read.both, 'the entry point');
+  // Both halves of the report: that the flag took effect, so dropping it fails here, and that the count is zero.
+  assert.match(read.stderr, /^launch-spy: 0 launch\(es\)$/mu);
   const missing = await run('ses_unknown');
   assert.deepEqual(JSON.parse(missing.stdout), { status: 404, rows: null });
   carriesNothing(missing.both, 'the entry point on a 404');
+  assert.match(missing.stderr, /^launch-spy: 0 launch\(es\)$/mu);
 });
 
 // The case's own timeout, well clear of the 60 ms bound it asserts: without it, a read whose bound was removed waits

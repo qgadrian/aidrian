@@ -382,10 +382,13 @@ export default Plugin.define({
     // amount and unit as the host's own scrollbar handler.
     type Scroller = { scrollBy(amount: number, unit: "viewport" | "content"): void, scrollX: boolean }
     let panelView: Scroller | undefined
-    const onPanel = () => context.ui.panel.current()?.name === panelName
-    // `across` is the host's own guard on the horizontal keys: its handler answers them only while the bar is
-    // horizontal and otherwise leaves the key to whatever is focused. This box scrolls vertically alone, so the pair is
-    // bound and inert, and a `scrollX` panel would answer them with no further change here.
+    const onPanel = () => panelView !== undefined && context.ui.panel.current()?.name === panelName
+    // `across` is the host's own guard on the horizontal keys: its scrollbar handler answers them only while the bar is
+    // horizontal and otherwise leaves the key to whatever is focused, and this box scrolls vertically alone. So the
+    // pair is bound and inert. It is not enough on its own to make them work: a numeric `scrollBy` goes to the vertical
+    // bar whatever the box does (`scrollBy(e,t){if(typeof e==="number")this.verticalScrollBar.scrollBy(e,t)` at
+    // 2.6.7's :154049181), so a `scrollX` panel would also need the object form, `scrollBy({ x: amount, y: 0 }, unit)`,
+    // for these two alone. Without the guard they would scroll it up and down instead.
     const scrollCommand = (name: string, bind: string, title: string, amount: number,
       unit: "viewport" | "content", across = false) => ({
       id: `aidrian.cockpit.scroll.${name}`, bind, title, group: "Aidrian",
@@ -409,7 +412,12 @@ export default Plugin.define({
       append: "session.panel",
       render: panel => (
         <Show when={panel.name === panelName}>
-          <scrollbox ref={(element: Scroller) => { panelView = element }}>
+          {/* The host calls a ref once, with the element, and never again on unmount, so a closed panel would leave
+              this pointing at a destroyed box. The cleanup runs with the branch this element belongs to. */}
+          <scrollbox ref={(element: Scroller) => {
+            panelView = element
+            onCleanup(() => { panelView = undefined })
+          }}>
             <Show when={prefs().contextDetail}>
               <box marginBottom={1}><ContextMeter id={panel.sessionID} detail /></box>
             </Show>

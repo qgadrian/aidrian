@@ -3,12 +3,14 @@
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { SKIP_UNAVAILABLE } from '../scripts/run-failures.mjs';
 
 const MCP = 'linear_save_issue';
 // What infoRead gives for a Linear server's save_issue, which OpenCode registers as { name, options: { namespace } }.
@@ -40,6 +42,8 @@ const CASES = [
   ['opencode_worktree_create', { name: 'worktree_create', namespace: 'opencode' }, null],
   ['automation_create', { name: 'create', namespace: 'automation' }, null],
   ['machine_list', { name: 'list', namespace: 'machine' }, null],
+  ['machine_copy', { name: 'copy', namespace: 'machine' }, null],
+  ['console_watch_watch', { name: 'watch', namespace: 'console_watch' }, null],
   ['browser_click', { name: 'click', namespace: 'browser' }, null],
   ['browser_tabs_list', { name: 'list', namespace: 'browser.tabs' }, null],
   ['a__b_c', { name: 'c', namespace: 'a__b' }, null],
@@ -124,22 +128,38 @@ test('the adapter reads names through the leaf: a marked call is its standard na
   assert.deepEqual(['Edit', 'mcp__linear__save_issue'].map(opencode.rawToolName), ['edit', 'mcp__linear__save_issue'], 'a name alone cannot be read back, so an MCP tool keeps its standard name');
 });
 
-// The tools OpenCode 2.4.1 registers, as the spike read them from its source (core/src/tool/plugin/ and
-// plugin-browser/src/tools.ts), by the name a hook receives: the direct tools, the Code Mode tools, Code Mode's own
-// `execute`, and the tools a flag, the config, or an available model adds.
-const DIRECT = ['shell', 'read', 'edit', 'write', 'patch', 'glob', 'grep', 'question', 'skill', 'subagent', 'webfetch', 'websearch'];
-const CODE_MODE = [
-  'opencode_session_rename', 'opencode_session_move', 'opencode_worktree_create', 'opencode_worktree_list', 'opencode_worktree_remove', 'opencode_models',
-  'opencode_list_mcp_events', 'opencode_list_mcp_resources', 'opencode_read_mcp_resource', 'automation_create', 'automation_list', 'automation_pause',
-  'automation_resume', 'automation_delete',
-  ...['tabs_list', 'tabs_open', 'tabs_focus', 'tabs_close', 'navigate', 'back', 'forward', 'reload', 'stop', 'frames', 'snapshot', 'find', 'evaluate',
-    'click', 'hover', 'drag', 'fill', 'fill_form', 'select', 'check', 'press', 'scroll', 'wait', 'screenshot', 'dialog', 'files_upload', 'files_drop',
-    'files_list', 'files_get', 'console', 'network_list', 'network_get', 'trace_start', 'trace_stop', 'trace_analyze', 'cpu_start', 'cpu_stop',
-    'cpu_analyze', 'heap_snapshot', 'heap_summary', 'heap_query', 'heap_object', 'heap_compare', 'lighthouse'].map((name) => `browser_${name}`),
-];
-const CONFIGURED = ['todowrite', 'opencode_artifact_create', 'opencode_artifact_read', 'opencode_artifact_update', 'opencode_artifact_delete',
-  'opencode_session_search', 'opencode_session_read', 'opencode_session_interrupt', 'machine_list', 'generate_image', 'generate_video'];
-const RECORDED = [...DIRECT, ...CODE_MODE, 'execute', ...CONFIGURED];
+// The name the registry gives a tool, and so the name a hook receives (lib/hosts/opencode-names.mjs).
+const effectiveName = (name, namespace) => (namespace ? `${namespace.replaceAll('.', '_')}_${name}` : name).replace(/[^a-zA-Z0-9_-]/gu, '_');
+
+// The tools the installed OpenCode registers, by the namespace each registers under, where `''` is no namespace: the
+// reading `registeredTools` below takes of the host's own executable, recorded here with the version it was read on.
+// A tool a flag, the config, or an available model adds is in it too, since the reading does not run the host.
+const REGISTERED = {
+  '': ['shell', 'read', 'edit', 'write', 'patch', 'glob', 'grep', 'question', 'skill', 'subagent', 'websearch', 'todowrite',
+    'execute', 'cd', 'classify', 'handoff', 'cancel', 'structured_output', 'generate_image', 'generate_video'],
+  opencode: ['models', 'list_mcp_events', 'list_mcp_resources', 'read_mcp_resource', 'worktree_create', 'worktree_list', 'worktree_remove',
+    'artifact_create', 'artifact_read', 'artifact_update', 'artifact_delete'],
+  'opencode.session': ['create', 'rename', 'move', 'prompt', 'read', 'search', 'interrupt'],
+  automation: ['create', 'update', 'list', 'pause', 'resume', 'delete'],
+  machine: ['list', 'copy', 'move', 'forward', 'unforward'],
+  console_watch: ['watch', 'unwatch', 'watches', 'events'],
+  browser: ['navigate', 'back', 'forward', 'reload', 'stop', 'frames', 'snapshot', 'find', 'evaluate', 'click', 'hover', 'drag', 'fill',
+    'fill_form', 'select', 'check', 'press', 'scroll', 'wait', 'screenshot', 'dialog', 'console', 'lighthouse'],
+  'browser.tabs': ['list', 'open', 'focus', 'close'],
+  'browser.files': ['upload', 'drop', 'list', 'get'],
+  'browser.network': ['list', 'get'],
+  'browser.trace': ['start', 'stop', 'analyze'],
+  'browser.cpu': ['start', 'stop', 'analyze'],
+  'browser.heap': ['snapshot', 'summary', 'query', 'object', 'compare'],
+};
+const READING = {
+  version: '2.7.0',
+  tools: Object.entries(REGISTERED).flatMap(([namespace, names]) => names.map((name) => effectiveName(name, namespace))).sort(),
+};
+const RECORDED = READING.tools;
+// A name the leaf maps that this reading no longer found: 2.7.0 replaced the standalone `webfetch` tool with `fetch()`
+// inside Code Mode, and the mapping stays for the releases that still register it.
+const RETIRED = ['webfetch'];
 
 // The page's list of OpenCode's built-in tools no gate names by a standard name: each entry a tool's name, or a family
 // as `<prefix>*`, with its reason.
@@ -161,14 +181,12 @@ function unaccounted(recorded, entries) {
     neither: recorded.filter((tool) => !mapped(tool) && !listed(tool)),
     both: recorded.filter((tool) => mapped(tool) && listed(tool)),
     emptyEntries: entries.filter((entry) => !recorded.some((tool) => covers(entry, tool))),
-    unrecordedTools: Object.values(RAW_NAMES).filter((tool) => !recorded.includes(tool)),
+    unrecordedTools: Object.values(RAW_NAMES).filter((tool) => !recorded.includes(tool) && !RETIRED.includes(tool)),
   };
 }
 
-test('every tool OpenCode 2.4.1 registers is mapped by the leaf or on the page`s list, never both, and each holds only recorded tools', () => {
+test('every tool the reading found is mapped by the leaf or on the page`s list, never both, and each holds only recorded tools', () => {
   assert.equal(new Set(RECORDED).size, RECORDED.length);
-  assert.equal(CODE_MODE.filter((tool) => tool.startsWith('browser_')).length, 44, 'the spike counted 44 browser tools');
-  assert.ok(DIRECT.every((tool) => standardToolName(tool) !== null), 'every direct tool has a standard name');
   const entries = unnamedEntries(PAGE);
   assert.ok(entries.length > 0, `the page has a "### ${UNNAMED}" list`);
   assert.deepEqual(unaccounted(RECORDED, entries), { neither: [], both: [], emptyEntries: [], unrecordedTools: [] });
@@ -181,3 +199,89 @@ test('the check fails on a recorded tool neither holds, one both hold, an entry 
   assert.deepEqual(unaccounted(RECORDED, [...entries, 'frob*']).emptyEntries, ['frob*']);
   assert.deepEqual(unaccounted(RECORDED.filter((tool) => tool !== 'todowrite'), entries).unrecordedTools, ['todowrite']);
 });
+
+// Reading the installed host, so that a release that adds or retires a tool fails this file rather than leaving the
+// record short. OpenCode ships as one executable with its JavaScript bundled in, which is the only place the whole
+// registry is: a session's tool list is filtered by its agent and its flags, and no route gives the registry itself.
+//
+// In the bundle a tool is registered as `<registry>.add({ name: <name>, ..., options: { namespace: <namespace> } })`
+// inside a `tool.transform(...)` callback, where the same shape inside `command.transform(...)` registers a slash
+// command instead, and a built-in tool passes constants rather than literals. Two registrations take their name from a
+// value, not a constant, and so are read apart: the browser plugin's, one a row of a list of `on("<dotted name>", ...)`
+// definitions it maps onto `browser` and `browser.<prefix>`, and the ones an MCP server or an installed plugin brings,
+// which are no part of this record. Code Mode's own `execute` is a plain definition, not a registration.
+const NAME = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/u;
+// The one value of each identifier the bundle assigns a tool name or a namespace to, or none where two disagree.
+function assigned(text, pattern, keep) {
+  const found = new Map();
+  let hit;
+  while ((hit = pattern.exec(text)) !== null) {
+    if (!keep(hit[2])) continue;
+    found.set(hit[1], found.has(hit[1]) && found.get(hit[1]) !== hit[2] ? null : hit[2]);
+  }
+  return found;
+}
+
+function registeredTools(executable) {
+  const text = readFileSync(executable, 'latin1');
+  const strings = assigned(text, /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*=\s*"([^"]*)"/gu, (value) => NAME.test(value));
+  // A name the bundle passes on through one more constant, such as the tool a Code Mode script's agent returns through.
+  const aliases = assigned(text, /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)(?=[,;)}])/gu, () => true);
+  const value = (token) => (token.startsWith('"') ? token.slice(1, -1) : strings.get(token) ?? strings.get(aliases.get(token) ?? '') ?? null);
+  const names = new Set();
+  const unresolved = [];
+  const add = /\.add\(\{\s*name:\s*("[^"]+"|[A-Za-z_$][\w$]*(?:\.[\w$]+)*)/gu;
+  let match;
+  while ((match = add.exec(text)) !== null) {
+    const back = text.slice(Math.max(0, match.index - 20_000), match.index);
+    if (back.lastIndexOf('tool.transform(') <= back.lastIndexOf('command.transform(')) continue;
+    if (!match[1].startsWith('"') && match[1].includes('.')) continue;
+    const tail = text.slice(match.index, match.index + 8000);
+    const next = tail.slice(1).search(/\.add\(\{\s*name:\s*/u);
+    const namespace = /namespace:\s*("[^"]+"|[A-Za-z_$][\w$]*)/u.exec(next === -1 ? tail : tail.slice(0, next + 1));
+    const read = [value(match[1]), namespace === null ? null : value(namespace[1])];
+    if (read[0] === null || (namespace !== null && read[1] === null)) unresolved.push([match[1], namespace?.[1] ?? null]);
+    else names.add(effectiveName(read[0], read[1]));
+  }
+  const list = text.indexOf('on("tabs.list"');
+  if (list !== -1) {
+    const rows = /\bon\("([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)?)"/gu;
+    rows.lastIndex = list;
+    let row;
+    while ((row = rows.exec(text)) !== null) {
+      const dot = row[1].lastIndexOf('.');
+      names.add(effectiveName(dot === -1 ? row[1] : row[1].slice(dot + 1), dot === -1 ? 'browser' : `browser.${row[1].slice(0, dot)}`));
+      if (row[1] === 'lighthouse') break;
+    }
+  }
+  if (/\{\s*name:\s*"execute",\s*description:/u.test(text)) names.add('execute');
+  return { tools: [...names].sort(), unresolved };
+}
+
+// The installed OpenCode, through any symlink to it, or null when PATH holds no such file.
+function installedOpencode(env = process.env) {
+  for (const dir of (env.PATH ?? '').split(path.delimiter)) {
+    if (dir === '') continue;
+    try {
+      const file = realpathSync(path.join(dir, 'opencode'));
+      if (statSync(file).isFile()) return file;
+    } catch { /* the next entry of PATH */ }
+  }
+  return null;
+}
+
+const INSTALLED = installedOpencode();
+const READ = `read ${path.relative(path.resolve(import.meta.dirname, '..'), import.meta.filename)}'s REGISTERED again`;
+
+test('the record of what OpenCode registers is what the installed OpenCode registers, on the version it says it was read on',
+  { skip: INSTALLED === null ? `${SKIP_UNAVAILABLE}opencode is not on PATH` : false }, (t) => {
+    // process-proof: only the installed command says which release this machine would run the plugin on.
+    const printed = execFileSync(INSTALLED, ['--version'], { encoding: 'utf8', timeout: 60_000 });
+    const version = /(\d+\.\d+\.\d+)/u.exec(printed)?.[1];
+    if (version === undefined) return t.skip(`${SKIP_UNAVAILABLE}opencode --version printed no version`);
+    if (Number(version.split('.')[0]) < 2) return t.skip(`${SKIP_UNAVAILABLE}opencode ${version} is older than 2.0`);
+    const { tools, unresolved } = registeredTools(INSTALLED);
+    if (tools.length === 0) return t.skip(`${SKIP_UNAVAILABLE}opencode ${version} carries no bundle this reads`);
+    assert.deepEqual(unresolved, [], `a registration whose name this could not read, so ${READ} by hand`);
+    assert.deepEqual({ version, tools }, READING, `the installed OpenCode is not the release this record was read on, or registers other tools, so ${READ}`);
+  });

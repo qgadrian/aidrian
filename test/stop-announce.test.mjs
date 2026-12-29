@@ -116,7 +116,11 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     'Reviewing the diff is up to the release team next.',
     // An assignment on what the action works with is the object's, not the action's.
     'I will run the checks assigned to this PR.',
-    'Next: running the checks assigned to this PR.']) {
+    'Next: running the checks assigned to this PR.',
+    'I will run the checks assigned to this PR. Existing jobs continue in the background.',
+    // A time word that belongs to what the action works with defers nothing either.
+    'I will write the agenda for the next session.',
+    'I will open later.md.']) {
     assert.ok(fires(message), message);
   }
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.

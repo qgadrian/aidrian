@@ -2808,7 +2808,8 @@ assignment. All announcement reminders ask for the same scope check, including �
 or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
 requests no extra turn. Explicit deferrals such as “tomorrow” or “in the next session”, and assignments marked
 “responsibility” skip it for a start phrase such as “I'll continue working”, and a named action is deferred by time
-alone: “tomorrow”, “later”, “in the next session”.
+alone, and only where the time is the work's: “tomorrow”, “later”, “in the next session”, never “the agenda for the
+next session” or a file named `later.md`.
 A handoff to an owner is not read as one for a named action — “reviewing the diff is up to Adrian”, “run the checks
 assigned to this PR” — because that wording reads the same when the owner holds what the action works with
 (“I will review whether approval is up to Adrian”) and when no owner follows it at all (“up to date”).

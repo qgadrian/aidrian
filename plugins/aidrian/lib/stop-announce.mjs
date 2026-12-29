@@ -98,7 +98,10 @@ const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|i
 // For the same reason, a named action is deferred by time alone (DEFERS_TIME): "assigned to", "responsibility" and
 // "on hold" name an owner as much as "is up to" does, and in "run the checks assigned to this PR" the assignment is the
 // object's, not the action's. The start phrases keep the whole list, as they had it before this check read one action.
-const DEFERS_TIME = /\b(?:next session)\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
+// A time word that belongs to what the action works with puts the action off no more than an owner does: "the agenda
+// for the next session" and "later.md" name a thing, so a later session has to be where the work goes, and a date word
+// inside a file name stays in it.
+const DEFERS_TIME = /\b(?:in|until|during|by)\s+the\s+next\s+session\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)(?![./][\p{L}\p{N}])/iu;
 const DEFERS = new RegExp(`\\b(?:deferred|responsibility|assigned to|on hold)\\b|${DEFERS_TIME.source}`, 'iu');
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
@@ -115,7 +118,8 @@ const candidatesOf = (patterns, paragraph, named) => patterns
 // then file the issue tomorrow", cannot cut the clause short of the deferral that follows. A match that already ends
 // its sentence takes nothing from the next one, whose date defers that sentence alone.
 function actionClause(paragraph, candidate) {
-  const tail = (text) => text.split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0];
+  // A period inside a file name or a version ends no clause, as it ends no sentence for the patterns above.
+  const tail = (text) => text.split(/[.!?;](?!\S)|\b(?:and|but|then)\b/iu, 1)[0];
   if (candidate === null) return tail(paragraph);
   if (/[.!?;][\s*_`)\]"'”’]*$/u.test(candidate.text)) return candidate.text;
   return candidate.text + tail(paragraph.slice(candidate.at + candidate.text.length));
@@ -147,7 +151,9 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   // action always does. Where both match at one place, the start phrase is the one read, so no sentence this check
   // answered before goes quiet because an action verb was added to it.
   const continues = /\bcontinue\b/iu.test(paragraph);
-  const defers = (each) => (each.named && !continues ? DEFERS_TIME : DEFERS).test(actionClause(paragraph, each));
+  // Which list a candidate answers to is the candidate's own, never the paragraph's: the word "continue" somewhere else
+  // in it, as in "existing jobs continue in the background", changes nothing about a named action.
+  const defers = (each) => (each.named ? DEFERS_TIME : DEFERS).test(actionClause(paragraph, each));
   const match = priority ? null : candidates.find((each) => !((continues || each.named) && defers(each))) ?? null;
   if (!match && !priority) return null;
   if (priority || continues || match.named) {

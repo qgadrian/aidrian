@@ -274,14 +274,20 @@ A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is
 
 A read that gives no check row at all is exit 3 as well, and the reason names the condition rather than the command:
 GitHub computes a merge ref for every open pull request and runs each `pull_request` workflow on it, so a pull request
-that conflicts with its base has no ref to run on, no workflow of that event ever starts, and the head has no check to
-read. The command reads the pull request's own `mergeable` and `mergeStateStatus` once, on a checks read with no answer
-alone, and on `CONFLICTING` or `DIRTY` it exits 3 with the conflict instead:
-`the pull request conflicts with <base>, so GitHub has no merge ref for it and no workflow ran on this head: rebase onto <base> and push`.
-Anything else keeps the read that failed, `could not read the checks with gh (<gh's first line>)` or
-`gh returned no checks for this pull request`, and so does a mergeability GitHub has not computed yet (`UNKNOWN`, as for
-the first seconds after a push) or a mergeability read that fails itself. The two stay apart on purpose: one names a
-branch to rebase, the other a tooling or network fault that is nobody's branch.
+that conflicts with its base has no ref for them to run on and none of them starts. The command reads the pull request's
+own `mergeable`, `mergeStateStatus`, and `headRefOid` once, on a checks read with no answer alone, and on `CONFLICTING`
+or `DIRTY` it exits 3 with the conflict instead:
+`the pull request conflicts with <base>, so GitHub starts no pull_request workflow for this head: rebase onto <base> and push`.
+That is what the conflict stops now, not a claim that nothing ever ran: a `push` or `pull_request_target` workflow runs
+on the head itself and is unaffected, and rows a `pull_request` workflow produced before the base advanced into the
+conflict stay. Where the checks read failed rather than answering empty, gh's own line rides with the conflict, as
+`... and push (the checks read failed too: <gh's first line>)`, so a network fault on a pull request that also conflicts
+is not reported as a rebase and nothing else. Anything else keeps the read that failed on its own,
+`could not read the checks with gh (<gh's first line>)` or `gh returned no checks for this pull request`: a mergeability
+GitHub has not computed yet (`UNKNOWN`, as for the first seconds after a push), a mergeability read that fails itself,
+and a view of another head, since a push between the two reads would otherwise attribute that commit's conflict to the
+head the verdict is about. The two stay apart on purpose: one names a branch to rebase, the other a tooling or network
+fault that is nobody's branch.
 
 ### Naming a check
 

@@ -166,55 +166,77 @@ test('a checks read with no row names the conflict that left the head without on
   // said mergeable CONFLICTING and mergeStateStatus DIRTY: GitHub computes no merge ref for a pull request it cannot
   // merge, so the `pull_request` workflows never start. The lane rebased, and CI queued within seconds of the push that
   // made the branch mergeable, with no other change. The session had waited ten minutes on checks that could not exist.
-  const unreadable = () => { throw new Error('Command failed: gh pr checks 7 --json name,state,workflow,event,link'); };
+  const failed = 'Command failed: gh pr checks 7 --json name,state,workflow,event,link';
+  const unreadable = () => { throw new Error(failed); };
+  const head = 'a'.repeat(40);
   const asked = [];
-  // A forge whose head read always answers, and whose mergeability read answers `view` (an Error: it throws too).
+  // A forge whose head read always answers (that read is the one asking for `isDraft`), and whose mergeability read
+  // answers `view`; an Error for `view` is a mergeability read that throws, as a network fault makes it.
   const forge = (checks, view) => ({
     checks: () => (typeof checks === 'function' ? checks() : checks),
     change: (ref, fields) => {
       asked.push(fields);
-      if (fields.includes('headRefOid')) return { number: 7, headRefOid: 'a'.repeat(40), isDraft: false };
+      if (fields.includes('isDraft')) return { number: 7, headRefOid: head, isDraft: false };
       if (view instanceof Error) throw view;
       return view;
     },
   });
-  const conflicted = { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', baseRefName: 'main' };
-  const named = 'the pull request conflicts with main, so GitHub has no merge ref for it and no workflow ran on this head: '
+  const about = { draft: false, sha: head };
+  const conflicted = { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', baseRefName: 'main', headRefOid: head };
+  const named = 'the pull request conflicts with main, so GitHub starts no pull_request workflow for this head: '
     + 'rebase onto main and push';
-  // Both ways a read gives no row: gh failed, and gh answered with an empty list.
-  for (const checks of [unreadable, []]) {
-    assert.deepEqual(verdictNow(forge(checks, conflicted), 7, null, {}, { draft: false }), { error: named }, String(typeof checks));
-  }
+  // gh answered with an empty list: the conflict is the whole answer, there being no failed read to keep.
+  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, about), { error: named });
+  // gh failed instead: the conflict leads, and gh's own line rides with it. Neither is dropped for the other, so a
+  // network fault on a pull request that also conflicts is not reported as a rebase and nothing else.
+  assert.deepEqual(verdictNow(forge(unreadable, conflicted), 7, null, {}, about), { error: `${named} (the checks read failed too: ${failed})` });
+  assert.deepEqual(verdictNow(forge(() => { throw new Error('gh: HTTP 502'); }, conflicted), 7, null, {}, about),
+    { error: `${named} (the checks read failed too: gh: HTTP 502)` });
   // Either field alone is the answer: GitHub fills them from one merge attempt, and a view may be read between the two.
-  assert.equal(verdictNow(forge([], { mergeable: 'CONFLICTING', baseRefName: 'release/8' }), 7, null, {}, { draft: false }).error,
-    'the pull request conflicts with release/8, so GitHub has no merge ref for it and no workflow ran on this head: rebase onto release/8 and push');
-  assert.match(verdictNow(forge([], { mergeStateStatus: 'DIRTY' }), 7, null, {}, { draft: false }).error ?? '', /^the pull request conflicts with its base,/u,
+  assert.equal(verdictNow(forge([], { mergeable: 'CONFLICTING', baseRefName: 'release/8', headRefOid: head }), 7, null, {}, about).error,
+    'the pull request conflicts with release/8, so GitHub starts no pull_request workflow for this head: rebase onto release/8 and push');
+  assert.match(verdictNow(forge([], { mergeStateStatus: 'DIRTY', headRefOid: head }), 7, null, {}, about).error ?? '', /^the pull request conflicts with its base,/u,
     'a view with no base branch still names the condition');
   // The gh failure path stays, and stays distinguishable: one names a branch to rebase, the other the command that
-  // would not run. A mergeability GitHub has not computed yet, and a mergeability read that itself fails, keep it.
-  const gh = 'could not read the checks with gh (Command failed: gh pr checks 7 --json name,state,workflow,event,link)';
-  for (const view of [{ mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', baseRefName: 'main' }, { mergeable: 'UNKNOWN' }, new Error('gh: HTTP 502'), null]) {
-    assert.deepEqual(verdictNow(forge(unreadable, view), 7, null, {}, { draft: false }), { error: gh }, JSON.stringify(view ?? null));
-    assert.deepEqual(verdictNow(forge([], view), 7, null, {}, { draft: false }), { error: 'gh returned no checks for this pull request' }, JSON.stringify(view ?? null));
+  // would not run. A mergeability GitHub has not computed yet, a view of another head, and a mergeability read that
+  // fails itself, each keep it: a conflict is claimed for the head this verdict is about or not at all.
+  const gh = `could not read the checks with gh (${failed})`;
+  const views = [
+    { mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', baseRefName: 'main', headRefOid: head },
+    { mergeable: 'UNKNOWN', headRefOid: head },
+    { ...conflicted, headRefOid: 'b'.repeat(40) },
+    new Error('gh: HTTP 502'),
+    null,
+  ];
+  for (const view of views) {
+    assert.deepEqual(verdictNow(forge(unreadable, view), 7, null, {}, about), { error: gh }, JSON.stringify(view ?? null));
+    assert.deepEqual(verdictNow(forge([], view), 7, null, {}, about), { error: 'gh returned no checks for this pull request' }, JSON.stringify(view ?? null));
   }
-  // The mergeability is read on a read with no answer alone: a head that reported checks costs no gh call for it.
+  // With no head established, nothing is asked of gh and nothing is claimed about a head.
   asked.length = 0;
-  assert.equal(verdictNow(forge([row('lint', 'SUCCESS')], conflicted), 7, null, {}, { draft: false }).result.verdict, 'ready');
+  for (const sha of [null, '', 'HEAD', head.slice(1)]) {
+    assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, { draft: false, sha }), { error: 'gh returned no checks for this pull request' }, String(sha));
+  }
+  assert.deepEqual(asked, [], 'and no mergeability read is made for a head no read established');
+  // The mergeability is read on a read with no answer alone: a head that reported checks costs no gh call for it.
+  assert.equal(verdictNow(forge([row('lint', 'SUCCESS')], conflicted), 7, null, {}, about).result.verdict, 'ready');
   assert.deepEqual(asked, [], 'no mergeability read while the rows answer');
-  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, { draft: false }), { error: named });
-  assert.deepEqual(asked, ['mergeable,mergeStateStatus,baseRefName'], 'and one read, of those fields, when they do not');
-  // The fields alone, with no forge: what each combination means.
+  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, about), { error: named });
+  assert.deepEqual(asked, ['mergeable,mergeStateStatus,baseRefName,headRefOid'], 'and one read, of those fields, when they do not');
+  // The fields alone, with no forge: what each combination means. The sentence is about the event whose workflows run
+  // on the merge ref, since a push or pull_request_target workflow runs on the head itself and is unaffected.
   assert.equal(conflictsWithBase({ mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND', baseRefName: 'main' }), null);
   assert.equal(conflictsWithBase({ mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' }), null, 'GitHub is still computing the merge: no answer either way');
   assert.equal(conflictsWithBase(null), null);
   assert.match(conflictsWithBase({ mergeable: 'conflicting', baseRefName: ' ' }) ?? '', /conflicts with its base/u, 'the state is read in any case, and a blank base names none');
+  assert.match(named, /starts no pull_request workflow/u, 'what the conflict stops, not every workflow of the head');
   // What the operator reads: the same exit 3 as any unreadable check read, on a line that names the branch to rebase.
   const lines = [];
   t.mock.method(console, 'error', (line) => lines.push(line));
   const config = { github: { ...DEFAULTS.github, requiredChecks: ['Check (Node 22)'] } };
-  assert.equal(await runChecks(['7'], config, forge(unreadable, conflicted)), 3);
+  assert.equal(await runChecks(['7'], config, forge([], conflicted)), 3);
   assert.equal(lines.at(-1), `error: ${named}`);
-  assert.equal(await runChecks(['7'], config, forge(unreadable, { mergeable: 'MERGEABLE', baseRefName: 'main' })), 3);
+  assert.equal(await runChecks(['7'], config, forge(unreadable, { mergeable: 'MERGEABLE', baseRefName: 'main', headRefOid: head })), 3);
   assert.equal(lines.at(-1), `error: ${gh}`);
 });
 

@@ -798,10 +798,20 @@ test('a native role with an empty prompt is never offered, and a confirmed one t
 // about 5 s on a loaded machine is that deadline and not the behaviour asserted, which bends
 // docs/contributing.md#load-independent-deadlines. A test-visible timeout seam for those two reads, as
 // test/fixtures/frozen-clock.mjs gives the hook deadlines, is the fix when someone takes it.
-function defaultCommand(state, saved, { candidates = [], agents = [], version = profileVersion } = {}) {
+function defaultCommand(state, saved, { candidates = [], agents = [], version = profileVersion, data } = {}) {
   const { menus } = menu(state, saved, [], candidates, agents, version);
+  Object.assign(state.context.data.location, data);
   return { menus, run: () => settings(state.context).commands[2].run() };
 }
+
+// The terminal's own data stores the command reads to resolve `default_agent` where the open root records no agent:
+// the project's configuration documents and the agent list that must offer the name they resolve to. `list` yields the
+// documents themselves, as the TUI's own `findLast` over the same store does, and nothing syncs the config store but
+// this read. Each store is built separately so a case can give one of them a shape or a failure of its own.
+const configStore = (list, sync = async () => {}) => ({ sync, list });
+const agentStore = (ids = ['build', coordinator, 'release-captain']) => ({ list: () => ids.map(id => ({ id })) });
+const configured = agent => ({ type: 'document', info: { default_agent: agent } });
+const stores = (documents, ids) => ({ config: configStore(() => documents), agent: agentStore(ids) });
 
 // The authorization keys a coordinator apply confirmed, which an assignments-only apply may touch none of.
 const authorized = () => ({
@@ -831,26 +841,110 @@ test('the command records the saved default for the specialists any non-coordina
 
 // A root started from the configured default agent records no agent at all, and the dispatch hook pairs the calling
 // agent with that unset value (`applyChoices` in orchestration.mjs): under `"default_agent": "aidrian-coordinator"`
-// the caller is the coordinator, the pair never matches, and a record written here would route no dispatch whatever,
-// while under any other default the same root routes from it. The cockpit cannot read the prompt's agent to tell the
-// two apart, so the command refuses rather than promise a routing or switch an agent nobody asked it to.
-test('the command refuses a root that records no agent, and claims no routing for it', async () => {
+// the caller is the coordinator and the pair matches neither half, while under any other default the same root routes
+// from a record. No cockpit API reads the prompt's agent, but a session that records none is running the configured
+// default, which the terminal's config store exposes, so that default decides the branch. Resolving it the way the
+// host does means the last document that defines it wins, which both rows here check from opposite orders.
+// Where it is the coordinator, the switch the apply makes is what brings the saved default to such a root at all:
+// before it the pair matches nothing, so no profile governs the root, and after it the restriction is live. That is
+// the largest change this surface makes, and the confirmation names it before anything is written.
+test('the command applies the saved default where the configured default agent is the coordinator', async () => {
   for (const agent of [null, undefined]) {
-    const state = fixture({ agent, metadata: { other: 1, ...structuredClone(confirmed) } });
-    const { menus, run } = defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' });
+    const state = fixture({ agent, metadata: { other: 1, aidrianRouting: recorded } });
+    const { run } = defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' },
+      { data: stores([configured('build'), configured(coordinator)]) });
     await run();
-    assert.deepEqual(state.calls, [], `${agent}: neither the record nor an agent is written`);
-    assert.deepEqual(state.confirms, [], String(agent));
-    assert.deepEqual(state.toasts, [], `${agent}: no success is reported for a record no dispatch would read`);
-    assert.deepEqual(state.stored.metadata, { other: 1, ...confirmed }, String(agent));
-    assert.equal(state.stored.agent, agent, String(agent));
-    assert.deepEqual(menus, [], String(agent));
-    const { title, message } = state.alerts[0];
-    assert.match(title, /agent first/u);
-    assert.match(message, /Select the agent in the session, then run the command again\./u);
-    assert.match(message, /Nothing changed\./u);
-    assert.doesNotMatch(message, /applied|spawns take/u, `${agent}: nothing is claimed to be applied`);
+    assert.deepEqual(state.alerts, [], String(agent));
+    assert.deepEqual(state.calls, ['agent', 'model', 'metadata'], String(agent));
+    assert.deepEqual(state.stored.metadata, { other: 1, ...plan.metadata, coordinatorProfileApplied: true }, String(agent));
+    assert.equal(state.stored.agent, coordinator, String(agent));
+    assert.deepEqual(state.stored.model, plan.model, String(agent));
+    const { message } = state.confirms.at(-1);
+    assert.match(message, /Agent: default → aidrian-coordinator/u, String(agent));
+    assert.match(message, /^Only listed specialists can receive new direct calls\.$/mu, String(agent));
+    assert.deepEqual(state.toasts,
+      ['Profile openai applied to this session. Check that the prompt shows aidrian-coordinator.'], String(agent));
   }
+});
+
+test('the command routes the saved default where the configured default agent is another primary', async () => {
+  const before = authorized();
+  const state = fixture({ agent: null, metadata: structuredClone(before) });
+  const { menus, run } = defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' },
+    { data: stores([configured(coordinator), configured('build')]) });
+  await run();
+  assert.deepEqual(state.alerts, []);
+  assert.deepEqual(state.calls, ['metadata'], 'neither switchAgent nor switchModel runs');
+  assert.deepEqual(state.stored.metadata, { ...before, aidrianRouting: recorded });
+  assert.equal(state.stored.agent, null, 'the root keeps the agent it had, which is none');
+  assert.deepEqual(state.stored.model, { providerID: 'local', id: 'old' });
+  assert.equal(menus.some(({ title }) => title?.includes('Optional native')), false, 'no native picker');
+  assert.deepEqual(state.toasts,
+    ['Profile openai applied to the specialists this session spawns. It stays on default with its own model.']);
+});
+
+// Every default this cannot settle by a test rather than an inference, each refusal naming the read that failed. A
+// blank recorded agent belongs here too: it names no primary to route from and is not the absence that names the
+// configured default, so it never reaches the assignments-only apply.
+const unsettled = [
+  { what: 'a blank agent', agent: '', data: stores([configured('build')]),
+    read: /^This session records a blank agent rather than the name of one, so aidrian cannot tell/u },
+  { what: 'no configuration store', data: { agent: agentStore() },
+    read: /and the terminal exposes no project configuration, so aidrian cannot tell/u },
+  ...[undefined, null, 42, 'documents', { data: 42 }].map(value => ({
+    what: `a configuration read of ${JSON.stringify(value) ?? 'undefined'}`,
+    data: { ...stores([]), config: configStore(() => value) },
+    read: /the project configuration came back in a shape aidrian cannot read/u,
+  })),
+  { what: 'a configuration refresh that fails',
+    data: { ...stores([]), config: configStore(() => [configured('build')], async () => { throw new Error('offline'); }) },
+    read: /this project's configuration could not be read/u },
+  { what: 'a configuration that defines no default agent',
+    data: stores([{ type: 'file', info: { default_agent: 'build' } }, { type: 'document', info: { model: 'local/old' } }]),
+    read: /no configuration document sets default_agent, so the host selects a primary of its own/u },
+  { what: 'an unreadable agent list', data: { ...stores([configured('build')]), agent: { list: () => undefined } },
+    read: /the agent list that would place build, the configured default agent, cannot be read/u },
+  { what: 'a default the agent list does not offer', data: stores([configured('release-captain')], ['build', coordinator]),
+    read: /this project offers no release-captain, the configured default agent/u },
+];
+
+test('the command refuses every default it cannot settle, and names the read that failed', async () => {
+  for (const { what, agent = null, data, read } of unsettled) {
+    const state = fixture({ agent, metadata: { other: 1, ...structuredClone(confirmed) } });
+    const { menus, run } = defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' }, { data });
+    await run();
+    assert.deepEqual(state.calls, [], `${what}: neither the record nor an agent is written`);
+    assert.deepEqual(state.confirms, [], what);
+    assert.deepEqual(state.toasts, [], `${what}: no success is reported for a record no dispatch would read`);
+    assert.deepEqual(state.stored.metadata, { other: 1, ...confirmed }, what);
+    assert.equal(state.stored.agent, agent, what);
+    assert.deepEqual(menus, [], what);
+    const { title, message } = state.alerts[0];
+    assert.match(title, /agent first/u, what);
+    assert.match(message, read, `${what}: got ${message}`);
+    assert.match(message, /Select the agent in the session, then run the command again\. Nothing changed\.$/u, what);
+    assert.doesNotMatch(message, /applied|spawns take/u, `${what}: nothing is claimed to be applied`);
+  }
+});
+
+// The branch comes from a read neither the pre-write nor the post-write assertion covers, and the routed branch does
+// not heal itself: it leaves the agent unset, so a default that moved to the coordinator after the read would leave an
+// inert record behind a success toast claiming the specialists are routed. The same `check()` that holds the saved
+// default and the project pins holds this read, and it runs again after the confirmation and before the write.
+test('a configured default that moves to the coordinator during the apply stops the write', async () => {
+  const documents = [configured('build')];
+  const state = fixture({ agent: null, metadata: { other: 1 },
+    during: () => { documents[0] = configured(coordinator); } });
+  const { run } = defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' },
+    { data: { ...stores([]), config: configStore(() => documents) } });
+  await run();
+  assert.ok(state.alerts[0]?.message.startsWith('The configured default agent changed. Run the command again.'),
+    state.alerts[0]?.message);
+  assert.equal(state.confirms.length, 1, 'the confirmation ran, and the write after it did not');
+  assert.deepEqual(state.calls, []);
+  assert.deepEqual(state.stored.metadata, { other: 1 });
+  assert.equal(state.stored.agent, null);
+  assert.deepEqual(state.toasts, []);
 });
 
 test('on a coordinator root the command stores the same apply and removes a stale routing record', async () => {

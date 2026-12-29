@@ -982,8 +982,9 @@ when a personal project setting masks it. With **Native inheritance**
 or no selection, project choices still apply before parent inheritance.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
 **Aidrian: Apply default profile** applies the saved default to the open root session in one action, without a
-preview: the apply below on a root whose agent is `aidrian-coordinator`, and the assignments-only apply after it on
-any other primary. It refuses when that session is working, when the route is not the open root of the terminal's
+preview: the apply below on a root whose agent is `aidrian-coordinator`, the assignments-only apply after it on
+any other primary, and on a root that records no agent whichever of the two its configured `default_agent` names.
+It refuses when that session is working, when the route is not the open root of the terminal's
 project, or when the project cannot be verified, and it writes nothing where it refuses.
 
 Before starting or applying a profile, the confirmation lists any product quorum roles
@@ -1141,15 +1142,27 @@ back and applying the profile on `aidrian-coordinator` as the two ways on. A pro
 session cannot record is refused before the confirmation: the name and the models are written together or not at all.
 
 A root that records **no** agent, which is what a session started from the configured `default_agent` does, as the
-routed proof above records, gets neither apply: the command says that the session records no agent, that aidrian therefore
-cannot tell whether the default would restrict its own dispatches or only route the specialists it spawns, and that
-selecting the agent in the session settles it. Nothing is written and nothing is switched. The reason is the pair the
-dispatch hook tests: under `"default_agent": "aidrian-coordinator"` the calling agent is the coordinator while the
-recorded one is unset, the pair never matches, and a routing record written there would route no dispatch at all;
-under any other default the same root routes from that record. Nothing the cockpit can read tells the two apart — the
-host exposes the prompt's model and no agent beside it — and the coordinator apply is no answer either, since it would
-switch the agent and write a restriction the root never confirmed. The picker's **Apply to this session** still works
-on such a root: it is the coordinator path, which switches the agent itself and so records the half it writes.
+routed proof above records, takes whichever apply that default names. The pair the dispatch hook tests is the reason it
+matters: under `"default_agent": "aidrian-coordinator"` the calling agent is the coordinator while the recorded one is
+unset, the pair matches neither half, and a routing record written there would route no dispatch at all; under any
+other default the same root routes from that record. No cockpit API reads the prompt's agent, but a session that
+records none is by definition running the configured default, and the terminal's own data store exposes that: the
+command refreshes the project's configuration documents there and resolves the value the way the host does, as the last
+document that defines it (`findLast(d => d.type === 'document' && d.info.default_agent !== undefined)`), so a later
+document wins over an earlier one. Where that default is `aidrian-coordinator`, which the settings below recommend,
+the command runs the coordinator apply. The switch it makes is what brings the saved default to such a root at all:
+before it the pair matches neither half, so no profile governs the root and nothing restricts it, and after it the
+restriction is live. That is the largest change this surface makes, and the confirmation names it before anything is
+written, as `Agent: default → aidrian-coordinator` with the restriction and provider lines under it. Where the default
+is any other primary, the command runs the assignments-only apply above, which switches nothing and routes from the
+record. Where the resolved default settles neither, the command writes nothing, switches nothing, and names the read
+that left it unsettled: the terminal exposes no project configuration, the configuration came back in a shape aidrian
+cannot read or could not be refreshed, no configuration document sets `default_agent` at all, so the host selects a
+primary of its own that nothing read there names, or the configured default names an agent the project's agent list
+does not offer. A root that records a blank agent rather than the name of one is unsettled the same way, since it
+names no primary to route from and is not the absence that names the configured default either. Every one of those
+refusals names selecting the agent in the session as the way on. The picker's **Apply to this session** also works on
+such a root: it is the coordinator path, which switches the agent itself and so records the half it writes.
 On a root that records a non-coordinator agent, the same command with **Native inheritance** as the saved default
 removes the routing record and
 nothing else, again switching neither the agent nor the model. Its confirmation says that no specialist model stays

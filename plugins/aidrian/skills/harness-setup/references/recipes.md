@@ -46,8 +46,10 @@ ask it last, before the report.
 Ask it whenever that check printed the OpenCode warning and its clause is not "This install asks for them", which is
 the opt-in already made and the only state that skips the question. Every other state asks, the unknown ones among
 them: a clause saying a config file could not be read leaves the install state unread, not off, so the question is
-still asked and the report says the state was never read. Where the run writes nothing at all, as in a guarded main
-checkout, no check of this session names an install either, and the report names the choice unasked instead.
+still asked and the report says the state was never read. A run that stops at step 1, as in a guarded main checkout,
+never reaches the step 4 check this question hangs off, whatever step 1's own check printed: that check does name the
+install there, since the guard key lives in a config file the project already has, but step 2 is where the question no
+longer is. Such a run asks nothing and the report names the choice unasked.
 With nobody there to answer, such as a run handed every other answer up front, keep the default, change nothing, and
 report the question as not asked. It never blocks a setup, and no answer to it is ever assumed.
 This question belongs to an onboarding run. A project that passes every readiness item goes straight to step 6, which
@@ -132,12 +134,13 @@ Never report the guards as live: no config file shows a registration took effect
   `tracker.provider`, `projectRun.unverifiedHosts`, which the team sets only after reading its risk, and, on Claude
   Code, `"autoContinueAtUsageLimit": true` in the user's own settings, since a usage limit stops the run's driver too.
   The proposal never adds `projectRun.registries`, `unverifiedHosts`, `outsideSandbox`, `mcpServers`, or `localBinding`.
-- On OpenCode, the report names the answer Q8 took, which no recipe sets, since it lives on the plugin entry and
-  not in `.aidrian/config.json`. Every recipe leaves the default install, which registers no blocking route: no Bash
+- On OpenCode, no recipe touches the session guards, since they live on the plugin entry and not in
+  `.aidrian/config.json`. Every recipe leaves the default install, which registers no blocking route: no Bash
   rule, write rule, GitHub or tracker check, agent gate, config guard, or child-Stop check runs there, so the recipe's
   own switches are all that hold a session. `"sessionGuards": true` on the entry is for attended work in a task
   worktree, refuses unknown tools including the outer Code Mode `execute` wrapper, and authorizes no merge and no
-  unattended work. Declining Q8, or leaving it unasked, leaves that default install exactly as it is.
+  unattended work. This brief names no answer to the session-guard question: it is asked at the end of step 4, after
+  this dispatch has returned, and the session's own step 5 report names it.
 - Never write `.aidrian.local.json`: the config guard refuses a subagent's write of its switches. Return the recipe's
   machine switches below, for the Human to add in the main checkout. The report prints them.
 

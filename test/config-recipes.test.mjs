@@ -295,6 +295,18 @@ test('the session-guard question still fires for a project with no project folde
   assert.match(offer, /skip every greenfield run, and[^.]*every\s+greenfield run that is not on OpenCode/u,
     'the offer does not say which runs a step 1 gate and a host gate would each miss');
   assert.match(offer, /could not be read leaves the install state unread, not off/u, 'the offer does not read an unreadable state as the unknown it is');
+  // A guarded main checkout stops at step 1, which is the reason it asks nothing. Its check does name the install,
+  // since the guard key lives in a config file the project already has: this repository has the guard on and prints
+  // the asks-for-none clause, so a reason resting on an absent warning would be false here.
+  assert.match(offer, /stops at step 1[^.]*never reaches the step 4 check this question hangs off/u, 'the offer gives no reason a run stopping at step 1 asks nothing');
+  assert.match(offer, /that check does name the\s+install there/u, 'the offer still says a guarded main checkout sees no install named');
+
+  // The step 3 brief is composed before the question is answered, so it may name no answer to it.
+  const brief = section(SETUP, 'Applying it, in the step 3 brief');
+  assert.ok(brief, 'the setup reference has no step 3 brief section');
+  assert.doesNotMatch(brief, /\bQ8\b/u, 'the step 3 brief names a question answered after the dispatch it starts');
+  assert.doesNotMatch(brief, /report names the answer/u, 'the step 3 brief has the librarian surface an answer it cannot know');
+  assert.match(brief, /asked at the end of step 4, after\s+this dispatch has returned/u, 'the step 3 brief does not say when that answer arrives');
   assert.match(offer, /goes straight to step 6, which\s+asks nothing/u, 'the offer does not say where a set-up project meets the choice instead');
   assert.doesNotMatch(offer, /the session itself is on OpenCode/u, 'the offer still rests on the host, which a greenfield run off OpenCode cannot satisfy');
 });

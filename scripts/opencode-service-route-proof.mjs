@@ -32,7 +32,7 @@ import path from 'node:path';
 // never pages. On 2.7.0 a read asking for 100 entries answered 196 KB for the 26 one session had, and five pages that
 // really held 100 answered 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB — about 4 to 24 KB a row — so one page can be
 // nearly a third of the shared reader's whole budget and a long session runs past its bounds
-// (lib/hosts/opencode-transcript.mjs: 20 pages, 8 MB) inside one conversation, while this tail answered 5 to 20 KB.
+// (lib/hosts/opencode-transcript.mjs: 20 pages, 8 MiB) inside one conversation, while this tail answered 5 to 20 KB.
 // Reachability is the question here, and a tail answers it: the newest entries are also what a reader of attendance
 // would want, since `typedSince` asks what happened last.
 export const ROWS = 3;

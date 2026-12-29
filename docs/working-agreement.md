@@ -90,6 +90,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   so a summary names the rules and commands a search would use.
 - No file under `docs/` is named `agents.md` or `claude.md` in any case: on a case-insensitive disk,
   Claude Code loads it into every session that reads a file in that folder.
+- Every relative link under `docs/` names a tracked path, and its anchor a heading of that page or an explicit
+  `<a id="...">` tag there, which is how a pointer names a bold lead-in that is no heading.
+  `test/repository-contracts.test.mjs` holds all of them; an absolute URL it never reads.
 
 ## The plugin's tools for this work
 

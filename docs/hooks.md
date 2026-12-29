@@ -1951,7 +1951,7 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
     folder holds or lies in. A confined host is granted `plans`, `reviews`, `tmp`, and `dispatch` for the programs it runs, such as the
     review commands, which write the records there. A project run's issue session, one whose mark names an issue, or
     whose mark cannot be read, is held tighter there: it writes no `handoffs`, since it asks for no handoff and a brief
-    there could become a driver's prior ([handoff.md](handoff.md#the-check)), and no `quorum`, whose hard calls it
+    there could become a driver's prior ([handoff.md](handoff.md#the-skills)), and no `quorum`, whose hard calls it
     parks for the Human (`aidrian quorum route` routes them to `human`); in `plans` and `tmp`, only an entry named for
     its own issue, the key itself or the key followed by `-` or `.` in any case, such as `plans/eng-1-implementation.md`
     or `tmp/eng-1/`, and in `tmp` also the body files the pr-write skill and the pull request body hook name for its own

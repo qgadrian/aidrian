@@ -221,7 +221,19 @@ test('the setup flow offers the session guards on OpenCode, names each check the
     /The hook will not write it\./u, 'the report-only reason no longer tells the child the hook writes nothing');
   assert.match(turnOn, /the hook writes no file, because this host gives its stop no transcript path/u,
     'the offer still promises the hook writes a handoff the agent omitted');
-  assert.match(turnOn, /the file stays the agent's to write/u, 'the offer does not say who owns the handoff file here');
+  assert.match(turnOn, /that file stays the agent's to write/u, 'the offer does not say who owns the handoff file here');
+  // The hook pushes a reason for each trigger separately, and they ask for different things: the claimed file is the
+  // subagent's to write, correct or explain, while the final-message handoff answers only an unwritten brief handoff.
+  // Giving one correction for both would send a child to write a handoff the hook never asked it to write.
+  const stop = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), 'utf8');
+  assert.match(stop, /if \(missing\.length\) \{[\s\S]{0,400}?if the path is wrong, correct your report; if you removed it on purpose, say so/u,
+    'the correction for a file the report names changed');
+  assert.match(stop, /if \(unwritten\.length\) \{/u, 'the unwritten-handoff trigger is no longer separate from the missing-file one');
+  assert.match(turnOn, /two triggers and a correction for each/u, 'the offer gives the delivery check one correction for both triggers');
+  assert.match(turnOn, /report names as\s+written that is not there, it is told to write it now, correct the path, or say it removed it/u,
+    'the offer does not give the claimed file its own correction');
+  assert.match(turnOn, /did not write, it is told to return the handoff in its final message/u,
+    'the offer does not keep the final-message correction to the handoff it answers');
   assert.doesNotMatch(turnOn, /which writes the `Handoff file:`/u, 'the offer still claims the hook writes the brief`s handoff file');
   for (const rule of NAMED_RULES) {
     assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);

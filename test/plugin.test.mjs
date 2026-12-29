@@ -785,6 +785,32 @@ test('a direct run of an implementing skill goes on into the review loop, and a 
   assert.match(readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8'), /\| `github\.reviewLoop` \|[^\n]*a top-level `issue-implement` or `plan-implement`/);
 });
 
+test('the ownership rule obliges the review loop and the ready step on every host, and scopes merging to the hosts that may merge', () => {
+  // The incident: the rule named Claude Code and Codex alone, so an OpenCode session read the one always-loaded doc of
+  // this repository, found no sentence covering its host, opened six drafts, and left every one unreviewed and in draft.
+  const agreement = readFileSync(path.join(ROOT, 'docs/working-agreement.md'), 'utf8').replace(/\s+/gu, ' ');
+  const rule = agreement.slice(agreement.indexOf('the session that opens a pull request owns it to the end'));
+  const merge = rule.indexOf('On Claude Code and Codex it then merges it through `pr-auto-merge`');
+  assert.ok(merge > 0, 'the merge half still names the hosts that may merge, and the gate it goes through');
+  const duty = rule.slice(0, merge);
+  assert.match(duty, /it runs the review loop and marks it ready, whatever opened the draft, `pr-write` or a bare `gh pr create --draft`, and leaves none in draft\./u);
+  // The half that obliges review and the ready step names no host, so a host the plugin takes on next inherits it.
+  for (const host of ['Claude Code', 'Codex', 'OpenCode']) assert.doesNotMatch(duty, new RegExp(host, 'u'), `the duty is not scoped to ${host}`);
+  assert.match(rule.slice(merge), /where merging is barred outright, as on OpenCode, it reports the reviewed head for Adrian to merge\./u,
+    'a session that cannot merge still owns the draft to ready, and hands the head over');
+});
+
+test('github.reviewLoop follows a draft however it was opened, not pr-write having ended', () => {
+  // The six drafts were opened with a bare `gh pr create --draft`, which ends no skill, so a trigger written as the end
+  // of a skill run covered none of them.
+  const row = readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8').split('\n').find((line) => line.startsWith('| `github.reviewLoop` |'));
+  assert.ok(row, 'the key still has its row');
+  assert.match(row, /What a draft pull request owes, however it was opened\./u);
+  assert.match(row, /A draft opened with a bare `gh pr create --draft`, which ends no skill, owes the loop from the moment it exists/u);
+  assert.match(row, /its line ends with that sentence and its `--json` carries it as `review_loop_owed`/u,
+    'the command every host runs the same way is what says so');
+});
+
 test('a pull request pr-auto-merge refuses on a path goes to the Human in the final report, rated, and each route says so', () => {
   // A direct run whose gate refused a protected path ended on "ready, not merged", and the merge only the Human could make
   // was never asked for.

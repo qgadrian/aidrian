@@ -31,6 +31,21 @@ function pluginText() {
   return found;
 }
 
+test('the hosts the draft check is silent on are exactly the hosts that read no transcript', async () => {
+  // A session that read "the Stop hook sends it back once" and took it for every host stopped at six unreviewed drafts
+  // on one where the check reads nothing at all. The doc now names those hosts; this holds its list to the adapters.
+  const { HOSTS } = await import('../plugins/aidrian/lib/hosts/index.mjs');
+  const silent = HOSTS.filter((host) => !host.capabilities.transcripts).map((host) => host.name);
+  assert.ok(silent.length > 0, 'a host that reads no transcript is what the claim is about');
+  const hooks = flat('docs/hooks.md');
+  const claim = hooks.slice(hooks.indexOf('The draft check reads Claude Code transcripts only'));
+  const scope = claim.slice(0, claim.indexOf('It runs after the announce check'));
+  for (const name of silent) assert.match(scope, new RegExp(`[Oo]n ${name}`, 'u'), `${name} reads no transcript, so the check is silent there`);
+  assert.match(scope, /it is silent: nothing there derives a draft from the turn, so no send-back follows one\./u);
+  // And it says what carries the obligation where the hook cannot: the project's rule, and the one command every host runs.
+  assert.match(scope, /What obliges the session on those hosts is the project's own rule and the line \[`aidrian pr checks`\]/u);
+});
+
 test('no shipped plugin text states flatly that a hook holds something', () => {
   // The flat form is the trap: it reads as a fact about the machine, so a session relies on it instead of keeping the
   // rule itself. A claim about a hook names where it runs, or the sentence tells the session what to do and owns it.

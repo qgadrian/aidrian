@@ -238,18 +238,26 @@ export const commands = {
     usage: '[--project DIR] [--id]',
     about: 'print the machine-local state folder: plans, handoffs, lessons, and the dispatch log; --id prints the project id that names it instead',
     run(args) {
-      const { project: dir = '.', id } = parseArgs({ args, options: { ...OPTIONS, id: { type: 'boolean' } } }).values;
+      const { project: given, id } = parseArgs({ args, options: { ...OPTIONS, id: { type: 'boolean' } } }).values;
       // The folder the project is looked up at, resolved the one way projectAt resolves it: `..` collapses lexically,
       // before any link is followed, so `/tmp/../x` is `/x` here and the check, the message, and the lookup below all
       // name that same folder. Stat the given path instead and a link above a `..` moves the folder checked away from
       // the folder read.
-      const target = path.resolve(dir);
+      const target = path.resolve(given ?? '.');
       // The id is what the default folder is keyed by, so it is no part of the path when `state.dir` moves the folder:
       // a reader that needs the id asks for it, and never takes the folder's last segment for it.
       if (!id) {
         const project = projectAt(target);
         console.log(stateDir(project, { config: commandConfig(project) }));
         return 0;
+      }
+      // `--project ''` names no folder, and an empty path resolves to this session's own, so the id of whichever
+      // project the session sits in would answer for the one the caller meant to name: a checkout variable left unset
+      // and passed quoted reads exactly like that. Leaving `--project` out still means `.`, which names this folder on
+      // purpose. The folder form is unchanged, since it answers about a path rather than identifying a project.
+      if (given === '') {
+        console.error('cannot read the project id: --project was given no folder');
+        return 1;
       }
       // An absent folder has no project to identify, and an id computed from a path that is not there is a guess: the
       // lookup walks up to the nearest project folder, so it would answer with another folder's project. This says

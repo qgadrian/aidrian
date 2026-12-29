@@ -731,6 +731,13 @@ test('state --id prints no id for a folder that is not on this machine, where th
   assert.deepEqual([crossed.status, crossed.stdout], [1, ''], 'no id is read for the folder the path collapses to');
   assert.equal(crossed.stderr, `cannot read the project id: ${path.resolve(crossing)} is not a folder on this machine\n`, 'and the refusal names that folder');
 
+  // `--project ''` names no folder, and an empty path resolves to the session's own: a checkout variable left unset
+  // and passed quoted would otherwise be answered with the id of wherever the session happens to sit.
+  const blank = await run(['state', '--project', '', ...proofCommand()], dir);
+  assert.deepEqual([blank.status, blank.stdout], [1, ''], 'an empty --project is no folder, not this one');
+  assert.equal(blank.stderr, 'cannot read the project id: --project was given no folder\n', 'and it names what was missing');
+  assert.equal((await run(['state', ...proofCommand()], dir)).stdout.trim(), projectId(projectAt(dir)), 'while no --project at all still names this folder');
+
   // The step that reads this command leaves such a folder unmatched rather than falling back to the folder path.
   const text = readFileSync(RECHECK, 'utf8');
   assert.doesNotMatch(text, /last segment of\s+`aidrian state --project <folder>` is that project's id/u, 'the step no longer reads the id off the state folder path');

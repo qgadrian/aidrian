@@ -628,6 +628,10 @@ window as the one below, which this command has always stated rather than closed
 compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
 descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its
 replacement removed. No ordering of those calls prevents it, and the guarantee stops there.
+That path is also the parity the refusal above does not carry: `Nothing is read through a link, wherever one stands`
+is a promise about what the run **reads**, while the removal resolves by pathname for the reason just given, so the
+window stated above runs through the unlink and a component redirected after its own last check takes the removal to
+whatever that path names then.
 The writes that free room run before the ones that take it, so a run that stops part way never leaves the folders
 larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run

@@ -50,9 +50,14 @@ function endOf(src, marker, from) {
   return found + marker.length;
 }
 
+// A line comment ends at any line terminator JavaScript has, the lone carriage return and the two separators included:
+// code after one of those on the same text line is code, and reading it as comment would hide what it holds.
+const LINE_END = /[\n\r\u2028\u2029]/gu;
+
 function skipLineComment(state) {
-  const found = state.src.indexOf('\n', state.i);
-  state.i = found === -1 ? state.src.length : found;
+  LINE_END.lastIndex = state.i;
+  const found = LINE_END.exec(state.src);
+  state.i = found ? found.index : state.src.length;
 }
 
 function readString(state, quote) {

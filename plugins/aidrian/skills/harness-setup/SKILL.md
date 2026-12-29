@@ -8,15 +8,15 @@ disable-model-invocation: true
 
 Before you start, follow the `knowledge` skill.
 
-Take a project from no aidrian setup to a checked one in one session, or, on a set-up project, say what to fix.
+Take a project from no aidrian setup to a checked one, or, on a set-up project, say what to fix.
 It writes no project file itself: `harness-librarian` makes every setup write; in step 6, the owner the fix table names.
-It never commits, pushes, opens a pull request, or files an issue, in the project's tracker or the plugin's repository.
+It never commits, pushes, opens a pull request, or files an issue.
 It never sets `AIDRIAN_ALLOW_MAIN_WRITE` or adds a `git.mainCheckout.allowWrites` entry. No dispatch passes a model or effort.
 When a librarian dispatch returns `blocked`, such as a config guard denying a config write,
-print the exact config.json or `.aidrian.local.json` lines for the Human to add, and go on.
+print the exact config.json or `.aidrian.local.json` lines for the Human, and go on.
 
-The project root is `git rev-parse --show-toplevel`. The plugin root is this skill's folder plus `../..`, as an absolute path.
-Run `aidrian` and `aidrian-knowledge` from the PATH; when they are not on it, run them from `<plugin root>/bin/`.
+The project root is `git rev-parse --show-toplevel`. The plugin root is this skill's folder plus `../..`, absolute.
+Run `aidrian` and `aidrian-knowledge` from the PATH, else from `<plugin root>/bin/`.
 Read `references/dispatches.md` before the first dispatch: it holds every librarian brief.
 
 ## 1. Readiness
@@ -24,9 +24,9 @@ Read `references/dispatches.md` before the first dispatch: it holds every librar
 Check, read-only, and print each item as `R<n> ok` or `R<n> missing`:
 
 - R1: `.aidrian/config.json` exists.
-- R2: at least one `.aidrian/knowledge/*.json` index exists.
+- R2: a `.aidrian/knowledge/*.json` index exists.
 - R3: `AGENTS.md` holds `` indexed in `.aidrian/knowledge/` `` and `CLAUDE.md` holds `@AGENTS.md`.
-- R4: config.json has a `github.reviewer` key, or the Human confirms the default in this run (Q2).
+- R4: config.json has a `github.reviewer` key, or the Human confirms the default now (Q2).
 - R5: `aidrian check` exits 0.
 
 All five ok: step 6. R4 the only one missing: ask Q2 now. Yes: R4 ok, step 6.
@@ -43,7 +43,7 @@ with their fixes, and say to run this skill again from a task worktree (`aidrian
 ## 2. Ask
 
 Take each answer the request gives as given. Ask only the missing ones, one at a time:
-AskUserQuestion in Claude Code, one question in the reply in Codex. Skip a question whose answer already holds.
+AskUserQuestion in Claude Code, one question in the reply in Codex.
 
 | Question | Holds when | Choices, default | Where the answer goes |
 | --- | --- | --- | --- |
@@ -53,6 +53,7 @@ AskUserQuestion in Claude Code, one question in the reply in Codex. Skip a quest
 | Q4 Names | config.json or `.aidrian.local.json` sets `names` | Two names and a scope, asked as written below; default `the Human` and the host's name | Team: config.json `names`. One developer: the git-ignored `.aidrian.local.json`. Default: nothing written. |
 | Q7 Working style | config.json sets `decisions.maxMode` | As `references/recipes.md` asks it; default none | That file |
 | Q5 Main-checkout guard | config.json has `git.mainCheckout.guard: true`, or Q7 is hands-on (yes) | Turn it on? Default no | `git.mainCheckout.guard: true`, the last write of the run. |
+| Q8 Session guards, OpenCode only | R5 printed no OpenCode "asks for none of them" warning | As `references/recipes.md` asks it; default keep | Nothing written: the report prints its lines. |
 | Q6 Team install, Claude Code only | `.claude/settings.json` has both keys of the setup block | Commit `.claude/settings.json` so Claude Code offers the plugin to everyone? Default yes | The settings block of `references/setup-files.md`. In Codex, not asked: the report prints that file's Codex install link. |
 
 Never show a question's `Q` label. Ask Q4 as `references/names-question.md` writes it.
@@ -76,7 +77,7 @@ Continue the same librarian when the host keeps it, else dispatch it again, with
 it writes the docs, runs `aidrian check` and `aidrian lint` until both exit 0, writes `git.mainCheckout.guard: true`
 when Q5 is yes as the very last write, and runs `aidrian check` once more, read-only.
 When the checks cannot pass, it returns `blocked` naming what the Human must approve, and writes no guard.
-After the last dispatch, run `aidrian check` and `aidrian lint` here, read-only, for the report.
+After the last dispatch, run `aidrian check` and `aidrian lint` here, read-only.
 
 **Done when** this session ran both commands after the last dispatch.
 

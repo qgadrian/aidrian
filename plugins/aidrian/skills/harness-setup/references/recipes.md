@@ -30,6 +30,51 @@ also run whole tracker projects with no one watching? Two choices, in this order
   the team's `default` opts a machine in for attended sessions alone; and
   `projectRun.allow` lets a run start. Only for a project whose default branch is protected with no bypass.
 
+## The session-guard question: OpenCode only
+
+Q8 of the `harness-setup` skill. The choice sits on OpenCode's own plugin entry and not in `.aidrian/config.json`, so no
+recipe sets it and setup writes it nowhere: the report prints the lines the Human applies.
+
+Ask it only when the step 1 `aidrian check` printed the OpenCode warning whose clause is
+"This install asks for none of them." Any other clause skips the question: "This install asks for them" is the opt-in
+already made, and a clause that says a config file could not be read leaves the install state unknown, which the report
+says rather than asking about. No such warning, as on a machine with no OpenCode install, skips it too.
+With nobody there to answer, such as a run handed every other answer up front, keep the default, change nothing, and
+report the question as not asked. It never blocks a setup, and no answer to it is ever assumed.
+
+Two choices, in this order:
+
+1. **Keep the default** (recommended): the entry stays as it is, and that install registers no blocking route, so no
+   Bash rule, write rule, GitHub or tracker check, agent gate, config guard, or child-Stop check runs on that host and
+   the recipe's own switches are all that hold a session there.
+2. **Turn the session guards on** (`"sessionGuards": true` on the plugin entry): a session there also gets the
+   per-agent **agent gate**; the **Bash rules**, among them `public-text`, which keeps a private word out of public
+   GitHub text, and `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark; the **write
+   rules**, the refusal of an edit to a tracked file in the main checkout among them; the **GitHub** and **tracker**
+   checks of a direct call; the **config guard** that stops a subagent writing `.aidrian/config.json` or this machine's
+   switches; and the **child-Stop** checks of what a subagent reports, its evidence check among them.
+   What it costs: calls OpenCode makes through Code Mode, its own wrapper for MCP tools, are refused while the guards
+   are on, so wrapped MCP tooling that works today stops working, and a server set `codemode: false` is judged like any
+   other call. The checks are for attended work in a task worktree: they authorize no merge and no unattended work.
+
+What the report says of the answer:
+
+- Keep the default, or nobody answered: the line `session guards: default, off`, with `not asked` where nobody answered.
+- Turn them on: the line `session guards: the Human adds the entry option`, then the entry and the restart below,
+  for the Human to apply in OpenCode's own config, `$XDG_CONFIG_HOME/opencode/opencode.json`
+  (by default `~/.config/opencode/opencode.json`). Change the existing entry in place, keeping its package reference
+  and every other option it carries: a second entry of this plugin fails as `Duplicate plugin ID: aidrian`.
+
+```jsonc
+{ "package": "<the package reference the entry already names>", "options": { "sessionGuards": true } }
+```
+
+```sh
+opencode service restart
+```
+
+Never report the guards as live: no config file shows a registration took effect.
+
 ## Applying it, in the step 3 brief
 
 - Merge the recipe into `.aidrian/config.json`, key by key; a key the project already sets keeps its value,
@@ -64,12 +109,12 @@ also run whole tracker projects with no one watching? Two choices, in this order
   `tracker.provider`, `projectRun.unverifiedHosts`, which the team sets only after reading its risk, and, on Claude
   Code, `"autoContinueAtUsageLimit": true` in the user's own settings, since a usage limit stops the run's driver too.
   The proposal never adds `projectRun.registries`, `unverifiedHosts`, `outsideSandbox`, `mcpServers`, or `localBinding`.
-- On OpenCode, the report names the session-guard choice, which no recipe sets, since it lives on the plugin entry and
+- On OpenCode, the report names the answer Q8 took, which no recipe sets, since it lives on the plugin entry and
   not in `.aidrian/config.json`. Every recipe leaves the default install, which registers no blocking route: no Bash
   rule, write rule, GitHub or tracker check, agent gate, config guard, or child-Stop check runs there, so the recipe's
   own switches are all that hold a session. `"sessionGuards": true` on the entry is for attended work in a task
   worktree, refuses unknown tools including the outer Code Mode `execute` wrapper, and authorizes no merge and no
-  unattended work. Never report the guards as live: no config file shows a registration took effect.
+  unattended work. Declining Q8, or leaving it unasked, leaves that default install exactly as it is.
 - Never write `.aidrian.local.json`: the config guard refuses a subagent's write of its switches. Return the recipe's
   machine switches below, for the Human to add in the main checkout. The report prints them.
 

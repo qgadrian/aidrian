@@ -160,6 +160,47 @@ test('each recipe says which OpenCode session-guard install state it leaves, and
   assert.match(SETUP, /Never report the guards as live/u, 'the setup reference does not forbid reporting a live guard');
 });
 
+// The question the setup flow asks on OpenCode, which is where a consumer now meets the choice before installing
+// rather than in an `aidrian check` warning afterwards. The skill names the reference, the reference asks it, and both
+// hold the default: a setup that declines, or that has nobody to ask, writes nothing and leaves the default install.
+const GUARD_QUESTION = 'The session-guard question: OpenCode only';
+const SKILL = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/harness-setup/SKILL.md'), 'utf8');
+
+test('the setup flow offers the session guards on OpenCode, names each check they add, and defaults to off', () => {
+  const row = SKILL.split('\n').find((line) => line.startsWith('| Q8 Session guards'));
+  assert.ok(row, 'the setup skill has no session-guard question row');
+  assert.match(row, /OpenCode only/u, 'the row does not scope the question to the host whose entry carries the option');
+  assert.match(row, /`references\/recipes\.md`/u, 'the row does not name the reference that asks it');
+  assert.match(row, /default keep/u, 'the row does not default to keeping the install as it is');
+  assert.match(row, /Nothing written/u, 'the row does not say the answer writes no file');
+
+  const offer = section(SETUP, GUARD_QUESTION);
+  assert.ok(offer, `the setup reference has no "${GUARD_QUESTION}" section`);
+  // What the option buys, in the offer's own words: one phrase for every blocking route it admits, so a route added to
+  // the option with nothing said of it here fails instead of being offered as "extra safety".
+  for (const [script, phrase] of Object.entries(SCRIPT_PHRASES)) {
+    assert.ok(offer.includes(phrase), `the offer names nothing for ${script}`);
+  }
+  for (const rule of NAMED_RULES) {
+    assert.ok(offer.includes(`\`${rule}\``), `the offer does not name ${rule}`);
+    assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);
+  }
+  assert.ok(offer.includes('config guard'), 'the offer does not name the config guard');
+  // And what it costs, so the choice can be made from the prompt alone.
+  assert.match(offer, /Code Mode/u, 'the offer does not say what the checks refuse');
+  assert.match(offer, /no merge and no unattended work/u, 'the offer does not say the checks authorize neither');
+  // Two choices, the default first, as Claude Code's question tool takes them.
+  const choices = offer.match(/\d\. \*\*/gu) ?? [];
+  assert.equal(choices.length, 2, `the offer gives ${choices.length} choices`);
+  assert.match(offer, /1\. \*\*Keep the default\*\* \(recommended\)/u, 'the default is not the first, recommended choice');
+  assert.match(offer, /`"sessionGuards": true`/u, 'the offer does not name the option the plugin consumes');
+  // A setup nobody attends answers nothing, so the question may never be one that blocks it.
+  assert.match(offer, /nobody there to answer[^.]*keep the default/u, 'the offer blocks a setup with nobody there');
+  assert.match(offer, /never blocks a setup/u, 'the offer does not say it never blocks a setup');
+  assert.match(offer, /not asked/u, 'the offer does not have the report say the question went unasked');
+  assert.doesNotMatch(offer, /guards are (?:live|running|active|registered)/u, 'the offer claims a live guard');
+});
+
 for (const name of names) {
   test(`aidrian check passes with the ${name} recipe and its machine switches`, (t) => {
     const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-recipe-')));

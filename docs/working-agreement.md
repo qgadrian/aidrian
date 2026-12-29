@@ -15,8 +15,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   in place of the unconditional capability this host cannot declare, which asks for `sessionGuards: true`, a setup that
   registered, and a guard of that setup having judged a call of this session within ten minutes; every other row of the
   gate still decides, and no state but that one lets the row pass ([its limits](providers/opencode.md#limits)).
-  In practice no session here reaches it, and none is meant to: this repository's own install asks for no session
+  In practice no session here reaches it, and none is meant to: this repository's own plugin entry asks for no session
   guards, so its OpenCode sessions write no receipt at all, and the merge skills that host receives describe no merge.
+  Setup offers that option now, which is the ask and not the answer: an entry gains it only when a person edits it.
   A receipt is evidence of one judged call, never a clearance; a person reviews and merges.
 - A session runs the plugin version installed on its machine, never the branch it edits.
   To see a change to a hook, skill, or agent at work, [try the branch](contributing.md#trying-a-branch).

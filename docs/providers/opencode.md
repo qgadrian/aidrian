@@ -1631,6 +1631,7 @@ would lose wrapped MCP tooling that worked, while native tools keep working and 
 to attended work in a task worktree, which is neither merging nor unattended work. The `codemode: false` remedy below
 reaches a wrapped server, and a consumer who never opted in never reads this section, so
 [the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
+The `harness-setup` skill asks for it there as a question whose default is this one.
 
 For attended work in a task worktree, replace the existing plugin entry with the object form below.
 Keep the existing package reference if it differs. Only the boolean `true` enables the extra checks.

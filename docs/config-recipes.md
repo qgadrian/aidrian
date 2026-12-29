@@ -318,6 +318,10 @@ blocking route at all: root Stop and the hooks that only observe a call run, and
 (`eventsFor` in `plugins/aidrian/opencode/routes.mjs`).
 The choice is at the install line and not in `.aidrian/config.json`
 ([optional session guards](providers/opencode.md#optional-session-guards)).
+The `harness-setup` skill offers it as a question of its own, on a machine whose `aidrian check` reports the default
+install, so a project meets the choice while it is being set up rather than in a warning afterwards. The default is
+unchanged: declining writes nothing, and a setup with nobody there to answer keeps the default and reports the question
+as unasked.
 
 What a default install there does not run, on any recipe below:
 
@@ -344,8 +348,8 @@ The checks are scoped to attended work in a task worktree: they authorize neithe
 `aidrian check` tells three install states apart, reading OpenCode's config files alone, so each says what the install
 asks for and never that a callback is live:
 
-- **The default**, which every recipe here leaves: no entry asks for the option, and the warning adds
-  "This install asks for none of them."
+- **The default**, which every recipe here leaves, and where a declined or unasked setup question leaves it too:
+  no entry asks for the option, and the warning adds "This install asks for none of them."
 - **Opted in**: an entry carries `"sessionGuards": true`, and the warning adds "This install asks for them, which no
   config file can show took effect."
 - **Opted in, with nothing registered**: read as the opt-in it is written as, since no config file shows a registration

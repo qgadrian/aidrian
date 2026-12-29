@@ -3,12 +3,12 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { load } from './load.mjs';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference, routingChoices } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
-import { profileName } from './rows.mjs';
+import { rootProfile } from './rows.mjs';
 import { planTable, previewTable } from './assignment-table.mjs';
-import { applyToSession, openRoot, profileNotice, sameChoices, selectNative } from './session-profile.mjs';
+import { applyToSession, openRoot, profileNotice, routingKey, sameChoices, selectNative } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -122,6 +122,41 @@ async function inspect(context) {
 function currentModel(context) {
   const selected = context.ui.model.current();
   return selected && { providerID: selected.providerID, id: selected.modelID, variant: selected.variant };
+}
+
+// The primary the host runs where a session records no agent of its own: the project's configured `default_agent`.
+// The host resolves it as the last configuration document that defines it, and the terminal's own data store holds
+// those documents, so this read repeats that precedence rather than inferring one. On OpenCode 2.6.7 `list` yields the
+// documents themselves, because the store's config loader supplies the `{ location, data }` envelope the cache strips
+// again; the `.data` unwrap is there for a build that keeps it, and `Array.isArray` decides between them, so no shape
+// reaches `findLast` untested. Every value this cannot settle comes back as `failed`, naming the read that failed,
+// never as an agent a caller would read as "not the coordinator".
+function defaultAgent(context, location) {
+  const store = context.data?.location?.config;
+  if (typeof store?.list !== 'function') return { failed: 'the terminal exposes no project configuration' };
+  const read = store.list(location);
+  const documents = Array.isArray(read) ? read : read?.data;
+  if (!Array.isArray(documents)) return { failed: 'the project configuration came back in a shape aidrian cannot read' };
+  const document = documents.findLast(entry => entry?.type === 'document' && entry.info?.default_agent !== undefined);
+  if (!document) return { failed: 'no configuration document sets default_agent, so the host selects a primary of its own that nothing read here names' };
+  const agent = document.info.default_agent;
+  const offered = context.data?.location?.agent?.list?.(location);
+  if (!Array.isArray(offered)) return { failed: `the agent list that would place ${agent}, the configured default agent, cannot be read` };
+  if (!offered.some(entry => entry?.id === agent)) return { failed: `this project offers no ${agent}, the configured default agent` };
+  return { agent };
+}
+
+// The terminal syncs the model and agent stores on its own but not the config one, so the first read of it refreshes
+// it, as the model read in `inspect` does. A refresh that fails is a read that failed, not a reason to trust the cache.
+async function readDefaultAgent(context, location) {
+  const store = context.data?.location?.config;
+  if (typeof store?.sync !== 'function') return { failed: 'the terminal exposes no project configuration' };
+  try {
+    await store.sync(location);
+  } catch {
+    return { failed: "this project's configuration could not be read" };
+  }
+  return defaultAgent(context, location);
 }
 
 function assignmentRows(roles, draft, selected) {
@@ -255,6 +290,15 @@ function sourceSession(context) {
   if (route?.type === 'session' && sessionId(route.sessionID)) return route.sessionID;
 }
 
+// The picker title's half for the open session: the bare name the status row shows, with the same note
+// (`profileLabel` in rows.mjs), so the menu that offers the apply never names a profile that row denies.
+// Home has no session to read, so this runs only where `sourceSession` found one.
+function sessionProfileText(sessions, id) {
+  const { name, scope } = rootProfile(sessions, id);
+  if (name === undefined) return 'no named profile';
+  return `${name}${scope}`;
+}
+
 export async function confirmSession(context, plan, location, profile, checkPins) {
   const { directory } = location;
   const initial = context.location ?? context.data?.location.default();
@@ -366,7 +410,7 @@ export function settings(context) {
     const selectedName = identity === undefined ? undefined : selection(state, identity);
     const label = selectedName === 'inherit' ? 'Native inheritance' : selectedName;
     const session = sourceSession(context);
-    const current = session === null ? '' : ` · This session: ${profileName(context.data?.session, session) ?? 'no named profile'}`;
+    const current = session === null ? '' : ` · This session: ${sessionProfileText(context.data?.session, session)}`;
     const name = await dialog.select({
       title: `Model profiles · Default: ${label ?? 'unknown'}${current}`,
       options: [
@@ -400,6 +444,87 @@ export function settings(context) {
     const selected = active(profile, state, models, name);
     const plan = launchPlan(selected, JSON.parse(pins), models, model ?? currentModel(context));
     return applyToSession(context, plan, { id, directory: project, name, checkPins, profile: selected });
+  }
+  // Routing only, for a root whose agent is not the coordinator. The offer is that same agent test and no allowlist
+  // of Build and Plan, because the dispatch hook keys on it too: an allowlist here would refuse the apply on a
+  // custom primary where routing itself succeeds.
+  async function applySpecialists(name, id, checkProfile, root) {
+    if (name === 'inherit') {
+      if (!root.metadata?.[routingKey]) {
+        return dialog.alert({ title: 'Nothing to apply', message:
+          'Native inheritance is the saved default, and this session records no specialist models. Nothing changed.' });
+      }
+      // The same one-key write with an empty record: the filter removes the key and the verifier sees it gone.
+      return applyToSession(context, { metadata: { [routingKey]: {} } },
+        { id, directory: project, name, checkPins: checkProfile });
+    }
+    const { profile, models } = await inspect(context);
+    const pins = JSON.stringify(state.projects[project] ?? {});
+    const checkPins = () => {
+      checkProfile();
+      if (JSON.stringify(state.projects[project] ?? {}) !== pins) throw new Error('Assignments changed. Preview the profile again.');
+    };
+    // active() is what refuses a server reporting an older protocol, so this path adds no version check of its own.
+    const selected = active(profile, state, models, name);
+    const choices = routingChoices(selected, JSON.parse(pins), models, root.model ?? currentModel(context));
+    const plan = { metadata: { [routingKey]: { profile: name, models: choices } } };
+    return applyToSession(context, plan, { id, directory: project, name, checkPins, profile: selected });
+  }
+  // The saved default, applied to the open root in one action: today's apply on a coordinator root, an
+  // assignments-only apply on any other primary, and on a root that records no agent whichever of the two the
+  // project's configured default agent names.
+  async function applyDefault() {
+    checkProject();
+    const id = openRoot(context, project);
+    if (!id) throw new Error('Open the root session of this project before applying its default profile.');
+    const identity = await localIdentity();
+    const name = selection(state, identity);
+    const unchanged = () => {
+      checkProject();
+      if (selection(state, identity) !== name) throw new Error('The saved default changed. Run the command again.');
+    };
+    const root = await context.client.session.get({ sessionID: id });
+    if (root?.id !== id) throw new Error('Cannot read the open session. Reopen the project and run the command again.');
+    if (root.agent === coordinator) return apply(name, id, unchanged);
+    const unsettled = read => dialog.alert({ title: "Select this session's agent first", message: [
+      `${read}, so aidrian cannot tell whether the saved default would restrict this session's own dispatches or only`,
+      'route the specialists it spawns. Select the agent in the session, then run the command again. Nothing changed.',
+    ].join(' ') });
+    // An agent that is recorded but blank names no primary to route from, and it is not the absence that names the
+    // configured default either, so it settles neither half and never reaches the assignments-only apply.
+    if (root.agent != null && !root.agent) {
+      return unsettled('This session records a blank agent rather than the name of one');
+    }
+    // A root started through `default_agent` carries no stored agent at all, and the dispatch hook pairs the calling
+    // agent with that stored value: under `"default_agent": "aidrian-coordinator"` the caller is the coordinator and
+    // the pair never matches, so a routing record written here would route nothing, while under any other default the
+    // same root routes from it. No cockpit API reads the prompt's agent, but a session that records none is by
+    // definition running the configured default, which the terminal's own config store does expose, so that default
+    // decides which half governs: the coordinator takes today's coordinator apply, which switches the agent and
+    // therefore records the half it writes, and any other primary takes the assignments-only apply. A default this
+    // cannot settle refuses, naming the read that failed.
+    if (root.agent == null) {
+      const location = context.location ?? context.data.location.default();
+      const resolved = await readDefaultAgent(context, location);
+      if (resolved.failed) {
+        return unsettled('This session records no agent of its own, as a session started from the configured default '
+          + `agent does, and ${resolved.failed}`);
+      }
+      if (resolved.agent === coordinator) return apply(name, id, unchanged);
+      // The branch came from a read neither the pre-write nor the post-write assertion covers, and this one does not
+      // heal itself: it leaves the agent unset, so a default that moved to the coordinator after the read would leave
+      // an inert record behind a success toast. Hold that read where the saved default and the project pins are
+      // already held, since `check()` runs this again after the confirmation and before the write. The re-read is the
+      // store's own cached documents, which the terminal refreshes, so it stays synchronous as `check()` requires.
+      const held = () => {
+        unchanged();
+        if (defaultAgent(context, location).agent !== resolved.agent) {
+          throw new Error('The configured default agent changed. Run the command again.');
+        }
+      };
+      return applySpecialists(name, id, held, root);
+    }
+    return applySpecialists(name, id, unchanged, root);
   }
   async function use(name, saved, identity) {
     const { profile, models } = await inspect(context);
@@ -464,6 +589,7 @@ export function settings(context) {
   });
   return {
     current: () => preferences(context.options, state.cockpit),
-    commands: [command('aidrian.settings', 'Aidrian: Settings', menu), command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit)],
+    commands: [command('aidrian.settings', 'Aidrian: Settings', menu), command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit),
+      command('aidrian.profile.default', 'Aidrian: Apply default profile', applyDefault)],
   };
 }

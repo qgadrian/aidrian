@@ -982,8 +982,9 @@ To uninstall, remove only the added roles and orchestration option and restart.
 
 ### Named model profiles
 
-Update the cockpit and server plugin together. Named profiles require protocol 4 on both
-ends so reapplying a profile replaces native and later-installation consent. **Native inheritance**
+Update the cockpit and server plugin together. Named profiles require protocol 5 on both
+ends so reapplying a profile replaces native and later-installation consent and the server routes
+a non-coordinator root's specialists from its recorded routing record. **Native inheritance**
 remains available across versions.
 
 In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
@@ -998,6 +999,11 @@ A different installed native model or variant still requires a terminal override
 when a personal project setting masks it. With **Native inheritance**
 or no selection, project choices still apply before parent inheritance.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
+**Aidrian: Apply default profile** applies the saved default to the open root session in one action, without a
+preview: the apply below on a root whose agent is `aidrian-coordinator`, the assignments-only apply after it on
+any other primary, and on a root that records no agent whichever of the two its configured `default_agent` names.
+It refuses when that session is working, when the route is not the open root of the terminal's
+project, or when the project cannot be verified, and it writes nothing where it refuses.
 
 Before starting or applying a profile, the confirmation lists any product quorum roles
 missing from the inspected specialists, using the project's quorum settings or the defaults.
@@ -1111,6 +1117,19 @@ session lookup fails or finds nothing, the bridge refuses the call: it cannot es
 the session requires consent. This check does not block unreadable events, Build, known nested
 sessions, resumes, built-ins, packaged roles or confirmed unprofiled native inheritance.
 
+A root whose agent is not `aidrian-coordinator` confirms no restriction, so nothing there authorizes or refuses
+a dispatch. Such a root can carry a routing record, `aidrianRouting`, instead: for a fresh direct call whose
+calling agent is not the coordinator either, the bridge sets the model that record names for the target.
+The record only ever replaces one model reference with another. It is read for a packaged catalog specialist
+alone, so `aidrian-coordinator`, an ID outside the `aidrian-` shape and an `aidrian-`-shaped ID the packaged
+catalog does not hold are each left as the call made them, and a hand-edited record cannot route one. A call
+that already names a model, a correction, a call from inside a child session and a target the record does not
+list are left alone as well. Nothing here refuses: no missing role, model difference or malformed record stops
+the call. The two halves never cross. A coordinator caller on such a root does not read its routing record, and
+a coordinator root reads the confirmed choices above and never a routing record beside them, so routing follows
+the pair of agents and not one half of it. The assignments-only apply that **Aidrian: Apply default profile** runs
+below is what writes that record; the bridge reads one a session already carries.
+
 `node scripts/opencode-profile-proof.mjs --native` uses a disposable standalone project and
 loopback provider. On OpenCode 2.6.6 it inspects a synthetic custom specialist through the live
 agent list, scripts consent with the production helper, and checks the dispatch hook, child
@@ -1124,7 +1143,12 @@ This does not test the interactive picker.
 session with a loopback provider. The fixture supplies scripted session metadata with the explorer
 only in the future assignments. The explorer is already visible to OpenCode. The hook checks the
 live agent list against the packaged catalog, and the same child uses `localprobe/alternate`
-on its first turn and on resume. This does not test the confirmation UI or installing a role mid-session.
+on its first turn and on resume. A separate scenario in the same run opens an ordinary root instead:
+`default_agent` is `build`, the fixture supplies only a routing record, and nothing switches the session's
+agent, so the hook reads the host's own caller, `build`, and a stored agent OpenCode leaves unset. On
+OpenCode 2.6.7 the child request carried the record's `localprobe/alternate` while the root kept
+`localprobe/probe`; without the routing branch the same scenario sent the root's model to the child.
+This does not test the confirmation UI or installing a role mid-session.
 When OpenCode exits early or reaches the 45-second limit, the script names the scenario and where the run stood:
 startup before any model request, a request with no answer, or work or shutdown after the last answer, with the times.
 
@@ -1141,6 +1165,60 @@ clears the profile. Each role returns to the native, team, personal project or t
 the profile replaced, not to an empty profile. The
 session's model stays unless a native, team, personal project or terminal assignment sets one, and
 the agent becomes or stays `aidrian-coordinator`.
+
+On a root whose agent is **not** `aidrian-coordinator` and which records one at all, **Aidrian: Apply default profile**
+runs an assignments-only apply instead. Such a root confirmed no restriction, so the apply records the routing half alone: `aidrianRouting`,
+holding the profile's name and one model per specialist the profile lists. It calls neither `switchAgent` nor
+`switchModel`, so the session keeps its own agent and model, and it writes no authorization — `coordinatorProfile`,
+`aidrianModels`, `aidrianNativeModels`, `aidrianFutureModels`, `aidrianEfforts`, `modelAlternatives` and
+`coordinatorProfileApplied` stay exactly as it found them, and the optional native picker never opens. It is offered
+on every primary that is not the coordinator, a custom one included, because that is the test the dispatch itself
+makes. Switching such a root to `aidrian-coordinator` afterwards therefore carries no restriction it never
+confirmed: the record is inert there, and a correction to a child it already started still resumes.
+Its confirmation lists one line per routed specialist with no Orchestrator row, says that those specialists take
+these models and that no dispatch is restricted, and names the distinct providers their context is sent to and that
+charges may follow. It names no agent change and no prompt cache, because neither happens.
+Afterwards the apply proves it left every other key as it found it, and reports a failure rather than success
+when a key went missing, when the read just before the write came back without one the confirmation was computed
+from, or when the root became the coordinator while it ran. That failure names neither an agent nor a model, since
+this path switches neither, and says instead what became of the record: that nothing was sent and the session is
+exactly as it was, that the write went out and did not answer, that the models may be only partly recorded, or, where
+the root became the coordinator, that the record was written but routes nothing there, naming switching the primary
+back and applying the profile on `aidrian-coordinator` as the two ways on. A profile whose name the
+session cannot record is refused before the confirmation: the name and the models are written together or not at all.
+
+A root that records **no** agent, which is what a session started from the configured `default_agent` does, as the
+routed proof above records, takes whichever apply that default names. The pair the dispatch hook tests is the reason it
+matters: under `"default_agent": "aidrian-coordinator"` the calling agent is the coordinator while the recorded one is
+unset, the pair matches neither half, and a routing record written there would route no dispatch at all; under any
+other default the same root routes from that record. No cockpit API reads the prompt's agent, but a session that
+records none is by definition running the configured default, and the terminal's own data store exposes that: the
+command refreshes the project's configuration documents there and resolves the value the way the host does, as the last
+document that defines it (`findLast(d => d.type === 'document' && d.info.default_agent !== undefined)`), so a later
+document wins over an earlier one. Where that default is `aidrian-coordinator`, which the settings below recommend,
+the command runs the coordinator apply. The switch it makes is what brings the saved default to such a root at all:
+before it the pair matches neither half, so no profile governs the root and nothing restricts it, and after it the
+restriction is live. That is the largest change this surface makes, and the confirmation names it before anything is
+written, as `Agent: default → aidrian-coordinator` with the restriction and provider lines under it. Where the default
+is any other primary, the command runs the assignments-only apply above, which switches nothing and routes from the
+record. Where the resolved default settles neither, the command writes nothing, switches nothing, and names the read
+that left it unsettled: the terminal exposes no project configuration, the configuration came back in a shape aidrian
+cannot read or could not be refreshed, no configuration document sets `default_agent` at all, so the host selects a
+primary of its own that nothing read there names, or the configured default names an agent the project's agent list
+does not offer. A root that records a blank agent rather than the name of one is unsettled the same way, since it
+names no primary to route from and is not the absence that names the configured default either. Every one of those
+refusals names selecting the agent in the session as the way on. The picker's **Apply to this session** also works on
+such a root: it is the coordinator path, which switches the agent itself and so records the half it writes.
+On a root that records a non-coordinator agent, the same command with **Native inheritance** as the saved default
+removes the routing record and
+nothing else, again switching neither the agent nor the model. Its confirmation says that no specialist model stays
+recorded, that the specialists the session spawns go back to native inheritance, and that no dispatch was or becomes
+restricted; with nothing listed it names no models, no providers and no list. That is the way out of recorded routing that does not
+make the primary `aidrian-coordinator`, which the picker's own **Native inheritance** does: that scope applies
+through the orchestrator path above whatever the root's agent was.
+Where the saved default is **Native inheritance** and the session records no specialist models, the command says so
+and writes nothing. A coordinator apply rewrites the whole profile key set, so it removes a stale routing record
+with it.
 On success the terminal reports that the profile, or native inheritance, was applied to this session
 and names the agent to check in the prompt. Where the prompt still shows another model, it says so
 instead and names the agent and model to select before sending.
@@ -1181,11 +1259,39 @@ personal default, and to native inheritance only when there is none. Its confirm
 those projects land, and only an explicit confirmation deletes. Existing sessions keep their
 original assignments.
 
-With the cockpit loaded, the status row under the prompt shows `profile <name>` when the root
-session launched with a named profile or had one applied, in that session and its children. The
-label names the profile last applied, so it stays after a manual model switch or a later profile edit.
-`no named profile` means the root has no named profile. `profile (unavailable)` means the
-cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
+With the cockpit loaded, the status row under the prompt shows the profile that governs the root
+session, in that session and its children. `profile <name>` is a root on `aidrian-coordinator`
+carrying the restriction a profile applied. `profile <name> · subagents` is a root on another primary
+carrying a routing record: there the profile sets the model of the packaged catalog specialists that
+record lists, on a fresh direct call that names no model of its own, rather than the session's own
+model, and it refuses no dispatch at all. The routing record's own paragraph above says exactly what
+it reaches. The label names the profile last applied, so it stays after a manual model switch
+or a later profile edit. `no named profile` means no profile governs that root: it carries neither
+half, or it carries only the half its own agent does not read, which routes and refuses nothing there
+— a restriction left behind on a root switched away from `aidrian-coordinator`, or a routing record on
+a root switched to it. A dormant half is kept, never discarded by an agent switch: each applies again
+as soon as the root's agent reads it again, the restriction with the assignments and the session consent it was
+confirmed with once the agent is `aidrian-coordinator` again, and the record as soon as the root is
+another primary again. An apply discards one, though: a coordinator apply rewrites the whole profile key
+set and removes a stale routing record with it, so switching to `aidrian-coordinator`, applying there and
+switching back does not restore the routing that was dormant.
+A record outlives a protocol rollback too. One written against a protocol 5 server stays in the metadata
+after that server returns to 4, where the bridge routes nothing while this row still reads the routed
+state. Clearing it needs no matching protocol; applying a named profile again does.
+`profile (unavailable)` means the cockpit cannot read the root, cannot read
+the name of the profile that governs it, or does not resolve which half governs it. The last is a root that records
+no agent, as one started from the configured `default_agent` does: which half the dispatch hook reads there depends on
+the calling agent it pairs with that unset value, and no cockpit API reads the prompt's agent, so a name under either
+key says nothing by itself about what governs this root, and the row reports `(unavailable)` rather than one half of a
+profile. The configured default does settle it, and **Aidrian: Apply default profile** resolves it from the terminal's
+own data store, as its paragraph above describes; the row runs no such read, so `(unavailable)` there says the row did
+not resolve the root, not that the root cannot be resolved. Where such a root carries neither name, every reading of it
+agrees, and the row reads `no named profile`.
+The profile menu's own `· This session:` line reads the same
+two halves and adds the same note, so the menu that offers the apply never names a profile the row
+above it denies. The row sheds its tail first, and the tail is ` · subagents`, so a narrow terminal
+can cut the note and leave a routed root reading exactly like a restricted one; read that menu line
+instead wherever the row is cut. The picker also marks unavailable sessions.
 OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
 Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode has no
@@ -1236,12 +1342,19 @@ but resets the parent and usage counters. An inherited profile does not count as
 profile outcomes exclude roots with a non-null `session.fork`. The handoff estimate also excludes
 the whole fork, including genuine post-fork usage, rather than counting copied replies again.
 Sessions with a profile applied after launch (`coordinatorProfileApplied`) are excluded too: their
-counters include usage from before the switch.
+counters include usage from before the switch. A root routing its specialists from a routing record
+(`aidrianRouting`) is counted under no profile at all: these outcomes group by the `coordinatorProfile`
+of a root on `aidrian-coordinator`, which such a root carries on neither count, so the charges its
+specialists incur at that profile's providers are attributed to none. `routedRoots` counts the roots
+left out for carrying that record, their direct children with them, so the groups never read as the
+whole snapshot. The two exclusions above are decided first, so neither a fork nor a root with a
+profile applied after launch reaches that count.
 
-Each named coordinator profile lists root outcome counts and individual runs with
-their direct children. `requested` is the root's current session selection or the
-child's profile assignment. An installed assignment takes precedence over a future assignment
-for the same role. Neither establishes the original request after a switch.
+The report is `{ profiles, routedRoots }`. In `profiles`, each named coordinator profile
+lists root outcome counts and individual runs with their direct children. `requested` is
+the root's current session selection or the child's profile assignment. An installed
+assignment takes precedence over a future assignment for the same role. Neither
+establishes the original request after a switch.
 `observed` counts supplied assistant messages by provider, model and variant before
 the revert boundary. `unidentified` counts missing model identities. A missing
 message list or revert boundary gives `unidentified: null`; an empty observation

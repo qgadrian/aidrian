@@ -3,11 +3,10 @@ import { isAbsolute } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
-import { validProfileName } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
-import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile, validProfileName } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { deliveredBody, requiredRoles } from './opencode-required-roles.mjs';
 
 const usage = 'Usage: node scripts/opencode-readiness.mjs /absolute/directory [--agent ID]... [--skill ID]... [--session ses_ID] (select at least one agent or skill)';

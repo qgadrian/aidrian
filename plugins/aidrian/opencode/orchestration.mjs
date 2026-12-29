@@ -7,8 +7,9 @@ export const profileRpc = {
   events: {},
   methods: { inspect: { input: { type: 'object', additionalProperties: false }, output: { type: 'object' } } },
 };
-// Both ends must replace consent for native and later-installed packaged specialists, and refuse an empty prompt.
-export const profileVersion = 4;
+// Both ends must replace consent for native and later-installed packaged specialists, refuse an empty prompt, and
+// route a non-coordinator root's packaged specialists from its recorded routing record.
+export const profileVersion = 5;
 const segment = /^[^\s\p{C}#/\\]+$/u;
 const valid = value => typeof value === 'string' && segment.test(value) && value !== '.' && value !== '..';
 
@@ -53,6 +54,12 @@ export function reservedSpecialist(id) {
 // Project filename syntax only. Reserved names and catalog collisions are separate checks.
 export function projectSpecialistId(id) {
   return typeof id === 'string' && /^[a-z0-9][a-z0-9-]*$/u.test(id);
+}
+
+// A profile name a session can record. It sits here, beside the other shared validators, because the row that reads a
+// routing record's name and the apply that writes one have to agree on it, and they live in different modules.
+export function validProfileName(name) {
+  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name);
 }
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -187,11 +194,10 @@ function coordinatorError(issue) {
   ].join('\n'));
 }
 
-export function launchPlan(profile, overrides, models, selected) {
-  const primary = profile.roles.find(role => role.id === coordinator);
-  if (!primary) throw coordinatorError(profile.coordinatorIssue);
-  const children = profile.roles.filter(role => role !== primary);
-  if (!children.length) throw new Error('Install at least one matching specialist role.');
+// How one profile turns a role into the choice the metadata records. Every guard is per role and none of them is
+// coordinator-specific, so the coordinator launch and the assignments-only apply cannot resolve one profile two ways.
+// `choiceFor` takes the parent model separately because only the launch has a resolved coordinator model to pass.
+function resolver(profile, overrides, models) {
   const resolve = (role, parent) => {
     if (role.conflict && !overrides[role.id]) throw new Error(`${role.id}: ${role.conflict}. Select an explicit terminal override.`);
     const { ref } = assignment(role, overrides, parent);
@@ -201,13 +207,43 @@ export function launchPlan(profile, overrides, models, selected) {
     }
     return available(ref, models, role.id);
   };
-  const model = resolve(primary, selected);
-  const choiceFor = role => {
-    const ref = resolve(role, model);
+  const choiceFor = parent => role => {
+    const ref = resolve(role, parent);
     const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && ref.variant !== 'default' && { effort: ref.variant }) };
     reference(choice, role.id);
     return choice;
   };
+  return { resolve, choiceFor };
+}
+
+// Routing only: the per-role choices a profile assigns to the specialists a root spawns, for the record an
+// assignments-only apply writes. It skips the coordinator role and needs no coordinator model, which routing never
+// uses, so a profile whose inspected roles hold no coordinator still resolves here. `parent` is the open session's
+// own model: under a named profile every role carries its own reference, so it is a fallback no role reaches, and a
+// role with no override, no `ref` and no `effort` is skipped and inherits natively at dispatch.
+// A named profile from `active()` therefore always yields at least one entry: `withProfile` (profiles.mjs) gives every
+// inspected role a `ref`, from the profile's own `default` where no responsibility group matches, so the empty result
+// this returns for no role at all is not a state the cockpit's apply can reach with a named profile.
+export function routingChoices(profile, overrides, models, parent) {
+  const children = profile.roles.filter(role => role.id !== coordinator);
+  if (!children.length) throw new Error('Install at least one matching specialist role.');
+  const choiceFor = resolver(profile, overrides, models).choiceFor(parent);
+  const choices = {};
+  for (const role of children) {
+    if (!overrides[role.id] && !role.ref && !role.effort) continue;
+    choices[role.id] = choiceFor(role);
+  }
+  return choices;
+}
+
+export function launchPlan(profile, overrides, models, selected) {
+  const primary = profile.roles.find(role => role.id === coordinator);
+  if (!primary) throw coordinatorError(profile.coordinatorIssue);
+  const children = profile.roles.filter(role => role !== primary);
+  if (!children.length) throw new Error('Install at least one matching specialist role.');
+  const { resolve, choiceFor: forParent } = resolver(profile, overrides, models);
+  const model = resolve(primary, selected);
+  const choiceFor = forParent(model);
   const aidrianModels = {};
   for (const role of children) {
     if (!overrides[role.id] && !role.ref && !role.effort) continue;
@@ -399,9 +435,35 @@ async function checkResume(context, catalog, session, { sessionID, input }, insp
 
 export class OutsideProfile extends Error {}
 
-// Only a fresh direct dispatch from an explicitly configured coordinator receives its frozen choices.
-export async function applyChoices(context, event, catalog, inspectLinked) {
-  if (event?.tool !== 'subagent' || event.agent !== coordinator) return;
+// The one read of a per-role choice map: a listed role's model name, and nothing for an absent or malformed entry.
+// Missing or malformed optional session data leaves native dispatch intact.
+function choiceModel(choices, id) {
+  try {
+    if (!choices || !Object.hasOwn(choices, id)) return undefined;
+    return nativeName(reference(choices[id], id));
+  } catch {
+    return undefined;
+  }
+}
+
+// Routing only, on a root that confirmed no restriction: set a listed packaged specialist's model and refuse nothing.
+// The catalog-bound gate binds which agent IDs a record may route, never which model values it may carry or who wrote
+// it: a key naming anything but a packaged catalog specialist is inert whoever wrote it, while a key naming one is
+// routed on the shape check in `reference` alone, with no availability, provider-allowlist or consent check behind it.
+// What such a record can and cannot reach is stated in full in docs/providers/opencode.md#named-model-profiles.
+function routeFromRecord(event, catalog, record) {
+  const input = event.input;
+  if (input.sessionID !== undefined || input.model !== undefined) return;
+  if (!specialist(input.agent) || !Object.hasOwn(catalog, input.agent)) return;
+  const model = choiceModel(record?.models, input.agent);
+  if (model) event.input = { ...input, model };
+}
+
+// A fresh direct dispatch from an explicitly configured coordinator receives its frozen choices. A dispatch whose
+// caller and root are both another primary is routed from the root's recorded routing record instead.
+export async function applyChoices(context, event, catalog = {}, inspectLinked) {
+  if (event?.tool !== 'subagent') return;
+  const fromCoordinator = event.agent === coordinator;
   const input = event.input;
   const resume = input?.sessionID !== undefined;
   if (resume && !event.sessionID) return;
@@ -414,12 +476,19 @@ export async function applyChoices(context, event, catalog, inspectLinked) {
   }
   if (!session) {
     if (resume) return;
-    if (typeof event.sessionID === 'string' && event.sessionID && customId(input.agent, catalog)) {
+    if (fromCoordinator && typeof event.sessionID === 'string' && event.sessionID && customId(input.agent, catalog)) {
       throw new Error('Cannot verify session authorization for this native specialist.');
     }
     return;
   }
-  if (session.parentID || session.agent !== coordinator) return;
+  // A nested call inside a specialist's own child session is excluded whatever the two agent tests say, and the
+  // calling agent and the root's agent then choose the branch together: only a matched pair reaches one.
+  if (session.parentID || (session.agent === coordinator) !== fromCoordinator) return;
+  if (!fromCoordinator) {
+    const { aidrianRouting: record } = session.metadata ?? {};
+    routeFromRecord(event, catalog, record);
+    return;
+  }
   if (resume) {
     if (session.metadata?.coordinatorProfile) await checkResume(context, catalog, session, event, inspectLinked);
     return;
@@ -453,12 +522,7 @@ export async function applyChoices(context, event, catalog, inspectLinked) {
     return;
   }
   if (input.model !== undefined || !/^aidrian-[a-z][a-z-]+$/u.test(input.agent)) return;
-  try {
-    const { aidrianModels: choices } = session.metadata ?? {};
-    if (!choices || !Object.hasOwn(choices, input.agent)) return;
-    const model = nativeName(reference(choices[input.agent], input.agent));
-    event.input = { ...input, model };
-  } catch {
-    // Missing or malformed optional session data leaves native dispatch intact.
-  }
+  const { aidrianModels: choices } = session.metadata ?? {};
+  const model = choiceModel(choices, input.agent);
+  if (model) event.input = { ...input, model };
 }

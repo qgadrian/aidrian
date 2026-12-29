@@ -1450,9 +1450,12 @@ A name longer than the **100 code points a displayed name keeps** shows as null 
 part: the cap is on this displayed field alone, while [the tie](#the-tie) compares the ref the forge reported, whole. A
 cut name is another distinct ref again, so the field carries none of it; comparing a cut name would tie a plan to
 another branch, so the comparison takes the whole one. A branch git takes that is longer than the cap therefore gives
-`headBranch: null` and `review.tied: true` in one snapshot, and that pair is **no contradiction**: null in this field
-says the entry reports no name, not that the snapshot could not read one, and `tied` is itself what says the snapshot
-matched this entry's branch against the plan's own.
+`headBranch: null` and `review.tied: true` in one snapshot **where the tie itself holds**: the name has to fit the
+comparison's own 255-byte cap as well, which a longer one, such as two 140-byte parts, does not, and the entry's
+repository has to be the checkout's own. Where either of those fails the snapshot reports `headBranch: null` with
+`review.tied: false`. Where both hold, the pair is **no contradiction**: null in this field says the entry reports no
+name, not that the snapshot could not read one, and `tied` is itself what says the snapshot matched this entry's
+branch against the plan's own.
 The two caps are separate limits from separate places, and **neither is git's**. The comparison is held to the 255
 UTF-8 bytes `isRefName` takes, which is the plugin's own cap (`REF_NAME_MAX_BYTES`, `lib/git.mjs`: it keeps a ledger
 row a fixed size), and the displayed field to 100 code points. Git's own ref-format check names no length at all — it
@@ -1964,8 +1967,12 @@ ignoring letter case, as GitHub's paths ignore it, and its host as each side spe
 in the checkout git named for the folder it runs in: [the worktrees](#the-snapshot) section reads it there for the
 repository whose merged heads it asks for, and where the plan resolved through that same checkout this section takes
 the answer that read left rather than starting one, so the tie costs no call of its own.
-The repository is the **last** half read, after the branches have already matched, so a tie that was never going to
-hold asks nothing of git, on any refresh ([The snapshot](#the-snapshot) states what the section costs).
+The repository is the **last** half read, after the branches have already matched, so on any refresh a tie that fails
+on an earlier half — no record read, no plan resolved, a name no reader may compare, two names that differ — asks
+nothing of git. Two matching names are no proof of one repository, so where they do match the read runs, and the tie
+can still fail on what it answers: a plan whose checkout fetches from `acme/fork` and a pull request of `acme/notes`,
+both on `feat/x`, end at `tied: false` after that read (`test/session-snapshot-links.test.mjs`)
+([The snapshot](#the-snapshot) states what the section costs).
 
 **One origin read answers for one checkout.** Git resolves origin per checkout — a worktree's own config, an
 `url.<base>.insteadOf` rewrite in it, an `includeIf "onbranch:"` — so a main checkout that fetches from `acme/notes`

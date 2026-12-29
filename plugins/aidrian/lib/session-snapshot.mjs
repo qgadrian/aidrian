@@ -324,7 +324,9 @@ const capped = (cap) => (value) => (typeof value === 'string' ? displayText(valu
 // **The display cap is on this shown field alone.** A name past it would go out cut, which is another distinct ref
 // again, so the field carries none of it; but the tie compares the ref headBranchOf validated, **whole**, since
 // comparing a cut name would tie a plan to another branch. So a branch git takes that is longer than the cap gives
-// `headBranch: null` with `review.tied: true` in one snapshot, and that pair is no contradiction: null here says this
+// `headBranch: null` with `review.tied: true` in one snapshot where the tie itself holds — the name fits the
+// comparison's own 255-byte cap too, and the entry's repository is the checkout's own — and `tied: false` where either
+// of those fails. Where both hold that pair is no contradiction: null here says this
 // field reports no name, not that the snapshot could not read one (docs/handoff.md#the-snapshot).
 // The two caps are separate limits from separate places, and **neither of them is git's**: the compared ref is held to
 // the 255 UTF-8 bytes isRefName takes (REF_NAME_MAX_BYTES, this plugin's own, which keeps a ledger row a fixed size),

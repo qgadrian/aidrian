@@ -4770,8 +4770,8 @@ deliberate, and smaller than a command printed without the checks that would jus
   the loop staying out of it since a polling loop written as prose is a program nothing runs and no test checks,
   and review found a new defect in one every time it was written; and it judges nothing itself, because it runs
   and reads nothing. Since #1201, #1202 and #1336 the wait, the head tie and the draft reading are the command's:
-  `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a failure
-  elsewhere ends the wait at once, and reports `pending` once its budget has no more than
+  `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a
+  failure elsewhere ends the wait at once, and reports `pending` once its budget has no more than
   one further interval left, which is a budget of one interval taking no poll at all; its
   verdict names the pull request and the head it was read
   for, refusing rather than answering for a head it could not read, and on a draft it answers `unproven`, exit 4,

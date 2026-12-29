@@ -382,6 +382,10 @@ const HELD_BACK = HELD_BACK_DRAFT.filter((row) => row.state === 'SKIPPED').map((
 // nothing that could prove the head even ran. A `Tests` row in it, however it got there, makes that case something
 // else. The replaced run therefore lives beside it in `REPLACED`, for the claim about what the verdict omits.
 const SUPERSEDED = { name: 'Tests', state: 'FAILURE', run: 1, workflowId: 9, event: 'pull_request' };
+// R4-8: named, so the fixture is checked against this list rather than against a guess at what a name means. A guard
+// over substrings of a job's name let a successful `Jest` row into the bookkeeping with every case still green - a
+// check that infers purpose from a name is the thing `requiredChecks` exists because nobody can do.
+const BOOKKEEPING = ['Label sweep', '🔎 Detect Changes', 'Deploy preview'];
 const SWEEP = [{ name: 'Label sweep', state: 'SUCCESS' }, { name: '🔎 Detect Changes', state: 'SUCCESS' },
   { name: 'Deploy preview', state: 'SKIPPED' }];
 const REPLACED = [...SWEEP, SUPERSEDED, { name: 'Tests', state: 'SUCCESS', run: 2, workflowId: 9, event: 'pull_request' }];
@@ -438,7 +442,7 @@ const CLAIMS = [
     // of what a draft-gated workflow reports before any job of the project's own has run. `proves` being false is half
     // the reading; the other half is that these rows are all there is, which is what makes `ready` the alarming answer.
     holds: () => answer(SWEEP, { requiredChecks: [] }).verdict === 'ready' && !proves(SWEEP, [])
-      && !SWEEP.some((row) => row.state === 'SUCCESS' && /test|lint|build|type/iu.test(row.name)),
+      && SWEEP.length === BOOKKEEPING.length && SWEEP.every((row, at) => row.name === BOOKKEEPING[at]),
     // The condition removed: a policy naming a check these rows did pass. Then `ready` is evidence, so the claim is
     // about the empty policy rather than about `ready` never proving anything.
     contrast: () => !proves(SWEEP, ['Label sweep']) },
@@ -482,6 +486,14 @@ test('every delivered body that names the checks command carries its caveat, whi
     `${id}: the body does not say a ready verdict alone is no evidence that a pull request is green`);
   }
 });
+
+// The guide, read by the claim case below as well as by the draft-clause case further down: it carries the same
+// handover on the page a person reads before any body, and it is the surface the original drift survived on.
+// `titleSection` reads a heading of any level outside fenced code (./doc-sections.mjs), which
+// test/opencode-capability-guide.test.mjs reads this same page with. Null for a heading the guide no longer has, so a
+// renamed section fails the case instead of passing it on an empty section.
+const GUIDE = path.join(import.meta.dirname, '../docs/providers/opencode.md');
+const guideSection = (title) => titleSection(read(GUIDE), title)?.join('\n') ?? null;
 
 // A stub forge for the one claim that is about what the command prints rather than what the verdict function answers.
 // `runChecks` takes the forge and the remote list as seams, so nothing here reaches gh, git or a repository, and the
@@ -532,14 +544,23 @@ test('every claim a delivered body makes about the checks command is the answer 
   // remaining budget no longer holds another whole interval, with time still on the clock. The body says that now.
   // Only that body names the flag; `pr-auto-merge` names the command without it, so the claim is read against the one
   // that makes it rather than against both.
+  // R4-7: the guide describes the same wait on the page read before any body, and nothing read its cutoff - it was
+  // held only to the claims in CLAIMS, so wording that said `pending` comes only after the whole timeout elapsed left
+  // every case green. Both texts state the cutoff in the same words, so one list is required of both and the clock
+  // check below establishes it for both. Only the body names the exit, which is why that is read from the body alone.
   const waits = bodyOf('pr-merge-when-green');
+  const guide = guideSection('Attended skills');
+  assert.ok(guide?.includes('`aidrian pr checks --wait`'), 'the guide does describe the wait, so it carries the cutoff too');
   for (const phrase of ['polls while the verdict is pending and reports it as soon as it is not',
-    'a\n   failure elsewhere ends the wait at once', 'once its budget has no more than\n   one further interval left',
+    'failure elsewhere ends the wait at once',
     // R3-4: the cutoff is strict, so a budget of exactly one interval takes no poll. "No longer holds another
     // interval" read as though equality still polled, and the 70 s fixture below passes under either rule.
-    'which is a budget of one interval taking no poll at all']) {
-    assert.ok(waits.includes(phrase), `pr-merge-when-green sends a person to \`--wait\` without saying what it answers: ${JSON.stringify(phrase)}`);
+    'once its budget has no more than', 'one further interval left, which is a budget of one interval taking no poll at all']) {
+    for (const [where, text] of [['the pr-merge-when-green body', waits], ['docs/providers/opencode.md § Attended skills', guide]]) {
+      assert.ok(text.includes(phrase), `${where} sends a person to \`--wait\` without saying what it answers: ${JSON.stringify(phrase)}`);
+    }
   }
+  assert.ok(waits.includes('a\n   failure elsewhere ends the wait at once'), 'and the body says it where its own line breaks fall');
   assert.ok(!bodyOf('pr-auto-merge').includes('--wait'), 'pr-auto-merge names the command without the flag, so it makes no claim about the wait');
   // The exit comes from the body's own sentence, not from EXIT_BY_VERDICT: asserting the command's exit against the
   // table the command reads it from would pass on any number the two moved to together, which is the tautology R1-2
@@ -582,16 +603,10 @@ test('every claim a delivered body makes about the checks command is the answer 
   assert.match(printed.at(-1), /^failing: /u, printed.at(-1));
 });
 
-// The guide carries the same handover on the page a person reads before any body, and that is the surface the drift
-// actually survived on: #1336 changed what the function answers for this draft, no digest here moved, and
-// § Attended skills went on saying the command could answer `ready` for it. So the derived clause is required there
-// too, found by the heading rather than by a line number, and on the same trigger as a body's: the section names
-// `aidrian pr checks`, so it is governed.
-const GUIDE = path.join(import.meta.dirname, '../docs/providers/opencode.md');
-// `titleSection` reads a heading of any level outside fenced code (./doc-sections.mjs), which
-// test/opencode-capability-guide.test.mjs reads this same page with. Null for a heading the guide no longer has, so a
-// renamed section fails the case instead of passing it on an empty section.
-const guideSection = (title) => titleSection(read(GUIDE), title)?.join('\n') ?? null;
+// #1336 changed what the function answers for the held-back draft, no digest here moved, and § Attended skills went on
+// saying the command could answer `ready` for it. So the derived clause is required there too, found by the heading
+// rather than by a line number, and on the same trigger as a body's: the section names `aidrian pr checks`, so it is
+// governed. GUIDE and guideSection are declared above, where the claim case reads them for the same reason.
 
 test('the draft clause every text carrying the command must state is the verdict the function gives', () => {
   const verdict = verdictFor(HELD_BACK_DRAFT, true);

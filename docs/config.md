@@ -272,6 +272,17 @@ holds. With `--wait` the command polls while the verdict is pending, every `--in
 `--timeout-sec` (840 by default), and prints the pending verdict when that runs out: no skill writes that loop in shell.
 A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is refused with what to pass instead.
 
+A read that gives no check row at all is exit 3 as well, and the reason names the condition rather than the command:
+GitHub computes a merge ref for every open pull request and runs each `pull_request` workflow on it, so a pull request
+that conflicts with its base has no ref to run on, no workflow of that event ever starts, and the head has no check to
+read. The command reads the pull request's own `mergeable` and `mergeStateStatus` once, on a checks read with no answer
+alone, and on `CONFLICTING` or `DIRTY` it exits 3 with the conflict instead:
+`the pull request conflicts with <base>, so GitHub has no merge ref for it and no workflow ran on this head: rebase onto <base> and push`.
+Anything else keeps the read that failed, `could not read the checks with gh (<gh's first line>)` or
+`gh returned no checks for this pull request`, and so does a mergeability GitHub has not computed yet (`UNKNOWN`, as for
+the first seconds after a push) or a mergeability read that fails itself. The two stay apart on purpose: one names a
+branch to rebase, the other a tooling or network fault that is nobody's branch.
+
 ### Naming a check
 
 An entry of `github.requiredChecks`, `github.conditionalChecks`, or `github.ignoreCancelledChecks` is a part of a check's
@@ -333,7 +344,15 @@ run of the same workflow file and event than the newest one listed, such as the 
 draft, and a `SKIPPED` or `NEUTRAL` row whose name still holds an unexpanded `${{ ... }}` expression, a matrix job that a
 skipped run reported under its template name. The workflow file of each run comes from a list of the head's workflow
 runs, one for each repository the workflow rows' run links name, on that link's host, read only when some workflow name
-has more than one run, since two files may share a name; a run no list names is never taken for superseded. A check no workflow run reports, such as an app's status, always counts.
+has more than one run, since two files may share a name; a run no list names is never taken for superseded.
+A check no workflow run reports, such as an app's status, always counts.
+
+Only a run of the same workflow file supersedes: the workflows of one head are judged side by side, never one against
+the other, and nothing is grouped by the head alone. A head carries a matrix workflow and a one-job workflow at once,
+and when the infrastructure cancels a shard of the matrix its aggregate check reports `FAILURE` while the one-job
+workflow reports success for that same commit, so a verdict that took a head's newest run, or its passing run, for the
+head's answer would call that incomplete matrix green. Every row the matrix reported is judged on its own instead, and a
+cancelled shard a `requiredChecks` entry names fails the head whatever `ignoreCancelledChecks` matches.
 
 ### A hashed fromProjects entry
 

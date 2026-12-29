@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
-import { checkoutRepos, computeVerdict, currentRows, namesRemote, parseCliArgs, proves, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { checkoutRepos, computeVerdict, conflictsWithBase, currentRows, namesRemote, parseCliArgs, proves, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
 
 const row = (name, state) => ({ name, state });
 const verdict = (rows, policy, options) => computeVerdict(rows, policy, options).verdict;
@@ -159,6 +159,65 @@ test('verdictNow gives no verdict without the draft state, rather than the answe
   assert.equal(verdictNow(forge, 7, null, {}, { draft: true }).result.verdict, 'unproven', 'the state the caller read decides');
 });
 
+test('a checks read with no row names the conflict that left the head without one, and a real gh failure still says so', async (t) => {
+  // The incident: a pull request pushed a head, no workflow ever started for it, and the gate answered "could not read
+  // the checks with gh (Command failed: gh pr checks <n> --json ...)" with exit 3, which reads as a broken gh or a
+  // network fault. `gh pr checks` alone said no check was reported on the branch, and the pull request's own fields
+  // said mergeable CONFLICTING and mergeStateStatus DIRTY: GitHub computes no merge ref for a pull request it cannot
+  // merge, so the `pull_request` workflows never start. The lane rebased, and CI queued within seconds of the push that
+  // made the branch mergeable, with no other change. The session had waited ten minutes on checks that could not exist.
+  const unreadable = () => { throw new Error('Command failed: gh pr checks 7 --json name,state,workflow,event,link'); };
+  const asked = [];
+  // A forge whose head read always answers, and whose mergeability read answers `view` (an Error: it throws too).
+  const forge = (checks, view) => ({
+    checks: () => (typeof checks === 'function' ? checks() : checks),
+    change: (ref, fields) => {
+      asked.push(fields);
+      if (fields.includes('headRefOid')) return { number: 7, headRefOid: 'a'.repeat(40), isDraft: false };
+      if (view instanceof Error) throw view;
+      return view;
+    },
+  });
+  const conflicted = { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', baseRefName: 'main' };
+  const named = 'the pull request conflicts with main, so GitHub has no merge ref for it and no workflow ran on this head: '
+    + 'rebase onto main and push';
+  // Both ways a read gives no row: gh failed, and gh answered with an empty list.
+  for (const checks of [unreadable, []]) {
+    assert.deepEqual(verdictNow(forge(checks, conflicted), 7, null, {}, { draft: false }), { error: named }, String(typeof checks));
+  }
+  // Either field alone is the answer: GitHub fills them from one merge attempt, and a view may be read between the two.
+  assert.equal(verdictNow(forge([], { mergeable: 'CONFLICTING', baseRefName: 'release/8' }), 7, null, {}, { draft: false }).error,
+    'the pull request conflicts with release/8, so GitHub has no merge ref for it and no workflow ran on this head: rebase onto release/8 and push');
+  assert.match(verdictNow(forge([], { mergeStateStatus: 'DIRTY' }), 7, null, {}, { draft: false }).error ?? '', /^the pull request conflicts with its base,/u,
+    'a view with no base branch still names the condition');
+  // The gh failure path stays, and stays distinguishable: one names a branch to rebase, the other the command that
+  // would not run. A mergeability GitHub has not computed yet, and a mergeability read that itself fails, keep it.
+  const gh = 'could not read the checks with gh (Command failed: gh pr checks 7 --json name,state,workflow,event,link)';
+  for (const view of [{ mergeable: 'MERGEABLE', mergeStateStatus: 'BLOCKED', baseRefName: 'main' }, { mergeable: 'UNKNOWN' }, new Error('gh: HTTP 502'), null]) {
+    assert.deepEqual(verdictNow(forge(unreadable, view), 7, null, {}, { draft: false }), { error: gh }, JSON.stringify(view ?? null));
+    assert.deepEqual(verdictNow(forge([], view), 7, null, {}, { draft: false }), { error: 'gh returned no checks for this pull request' }, JSON.stringify(view ?? null));
+  }
+  // The mergeability is read on a read with no answer alone: a head that reported checks costs no gh call for it.
+  asked.length = 0;
+  assert.equal(verdictNow(forge([row('lint', 'SUCCESS')], conflicted), 7, null, {}, { draft: false }).result.verdict, 'ready');
+  assert.deepEqual(asked, [], 'no mergeability read while the rows answer');
+  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, { draft: false }), { error: named });
+  assert.deepEqual(asked, ['mergeable,mergeStateStatus,baseRefName'], 'and one read, of those fields, when they do not');
+  // The fields alone, with no forge: what each combination means.
+  assert.equal(conflictsWithBase({ mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND', baseRefName: 'main' }), null);
+  assert.equal(conflictsWithBase({ mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' }), null, 'GitHub is still computing the merge: no answer either way');
+  assert.equal(conflictsWithBase(null), null);
+  assert.match(conflictsWithBase({ mergeable: 'conflicting', baseRefName: ' ' }) ?? '', /conflicts with its base/u, 'the state is read in any case, and a blank base names none');
+  // What the operator reads: the same exit 3 as any unreadable check read, on a line that names the branch to rebase.
+  const lines = [];
+  t.mock.method(console, 'error', (line) => lines.push(line));
+  const config = { github: { ...DEFAULTS.github, requiredChecks: ['Check (Node 22)'] } };
+  assert.equal(await runChecks(['7'], config, forge(unreadable, conflicted)), 3);
+  assert.equal(lines.at(-1), `error: ${named}`);
+  assert.equal(await runChecks(['7'], config, forge(unreadable, { mergeable: 'MERGEABLE', baseRefName: 'main' })), 3);
+  assert.equal(lines.at(-1), `error: ${gh}`);
+});
+
 test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {
   // Found while this change was in review: a repository's always-run E2E gate is `🎭 E2E`, and its matrix reports
   // `🎭 E2E Shard 1/6` … `6/6` and `🎭 E2E Report` beside it, every one of which holds `🎭 E2E` in its name. As a part,
@@ -226,6 +285,43 @@ test('a superseded run and a skipped matrix template row are left out: a draft-t
   assert.deepEqual(currentRows([run(100, 'lint', 'SUCCESS', { event: 'push' }), run(200, 'lint', 'SUCCESS')]).length, 2);
   assert.equal(computeVerdict([run(300, 'Shard ${{ matrix.shard }}', 'FAILURE')]).verdict, 'failing');
   assert.equal(computeVerdict([{ name: 'plain', state: 'SUCCESS' }]).verdict, 'ready', 'a row without run fields reads as before');
+});
+
+test('two workflows of one head are judged side by side: a green one-job sibling clears no row of an incomplete matrix', () => {
+  // The incident, twice in one session: the infrastructure cancelled one shard of the matrix workflow, so every
+  // `Check (Node N)` aggregator reported FAILURE while the one-job title workflow reported success for the same commit.
+  // Read through `gh run list` by hand that looks like a duplicate run having cancelled the other and the green run
+  // being the real one; the green run is a different, smaller workflow. Both heads cleared on `gh run rerun --failed`
+  // with all 24 matrix jobs green, so the cause was infrastructure, not the code. A verdict that took a head's runs for
+  // one another - its newest run, or the run with a passing result - would call that incomplete matrix green. Nothing
+  // here groups by head: supersession is per workflow file and event (currentRows), so this pins the shape that would
+  // have been misread rather than adding a rule of its own.
+  const nodes = [22, 24, 26];
+  const shards = [1, 2, 3, 4, 5, 6];
+  const ci = (name, state) => ({ name, state, workflow: 'CI', event: 'pull_request', run: 500, workflowId: 11 });
+  const sibling = { name: 'Conventional Commit title', state: 'SUCCESS', workflow: 'PR title', event: 'pull_request', run: 501, workflowId: 12 };
+  const rows = [
+    ...nodes.flatMap((node) => shards.map((shard) => ci(`Tests (Node ${node}, ${shard}/6)`, node === 24 && shard === 3 ? 'CANCELLED' : 'SUCCESS'))),
+    ...nodes.map((node) => ci(`Static checks (Node ${node})`, 'SUCCESS')),
+    ...nodes.map((node) => ci(`Check (Node ${node})`, 'FAILURE')),
+    sibling,
+  ];
+  const policy = { requiredChecks: [...nodes.map((node) => `Check (Node ${node})`), ...nodes.flatMap((node) => shards.map((shard) => `Tests (Node ${node}, ${shard}/6)`)), 'Conventional Commit title'] };
+  const result = computeVerdict(rows, policy, { draft: false });
+  assert.equal(result.verdict, 'failing');
+  assert.deepEqual(result.failing, ['Tests (Node 24, 3/6)=CANCELLED (required)', 'Check (Node 22)=FAILURE', 'Check (Node 24)=FAILURE', 'Check (Node 26)=FAILURE']);
+  // The sibling's newer run supersedes no row of the other workflow: every row the matrix reported is still judged.
+  for (const name of [...nodes.map((node) => `Check (Node ${node})`), 'Tests (Node 24, 3/6)']) {
+    assert.ok(currentRows(rows).some((kept) => kept.name === name), `${name} still speaks for the head`);
+  }
+  assert.equal(currentRows(rows).length, rows.length);
+  // And what the green sibling proves on its own, which is why it may not stand in for the matrix: nothing of it.
+  assert.equal(computeVerdict([sibling], policy, { draft: false }).verdict, 'pending');
+  assert.equal(proves([sibling], policy.requiredChecks), false);
+  // The cancelled shard decides on its own too, without the aggregators, and no routine-cancel entry exempts it:
+  // `ignoreCancelledChecks` never covers a check that must pass, whatever its name matches.
+  const withoutAggregators = rows.filter((each) => !each.name.startsWith('Check (Node'));
+  assert.equal(computeVerdict(withoutAggregators, { ...policy, ignoreCancelledChecks: ['Tests (Node'] }, { draft: false }).reason, 'Tests (Node 24, 3/6)=CANCELLED (required)');
 });
 
 test('parseCliArgs reads a number, #number, -R, and --json, and reports anything else', () => {

@@ -37,10 +37,30 @@ const IDENTITY = new Set(['dev', 'ino', 'inode']);
 // A file that holds none of these words as a word holds no identity read, whatever its stats: the scan skips it unlexed.
 const MENTIONS = /\b(?:dev|ino|inode)\b/u;
 
-// Whether the call whose argument list runs from `open` to `close` asks for `{ bigint: true }`.
-function asksBigint(tokens, open, close) {
+// Whether the call whose argument list runs from `open` to `close` asks for `{ bigint: true }`: an argument of its own
+// that is an object literal, holding `bigint: true` as a property of that object and nothing more -- `{ bigint: true }`
+// and `{ bigint: true, throwIfNoEntry: false }` ask for it, while `{ bigint: true && on }`, whose value is read at run
+// time, and `{ options: { bigint: true } }`, which is another object's property, do not.
+function asksBigint(tokens, match, open, close) {
+  let depth = 0;
+  for (let i = open + 1; i < close; i += 1) {
+    const { value } = tokens[i];
+    if (depth === 0 && value === '{' && asksInside(tokens, i, match.get(i) ?? close)) return true;
+    if (OPENERS.has(value)) depth += 1;
+    else if (CLOSERS.has(value)) depth -= 1;
+  }
+  return false;
+}
+
+// Whether the object literal from `open` to `close` holds `bigint: true` as a property of its own, ended there.
+function asksInside(tokens, open, close) {
+  let depth = 0;
   for (let i = open + 1; i < close - 2; i += 1) {
-    if (tokens[i].value === 'bigint' && tokens[i + 1].value === ':' && tokens[i + 2].value === 'true') return true;
+    const { value } = tokens[i];
+    if (depth === 0 && value === 'bigint' && tokens[i + 1].value === ':' && tokens[i + 2].value === 'true'
+      && [',', '}'].includes(tokens[i + 3]?.value)) return true;
+    if (OPENERS.has(value)) depth += 1;
+    else if (CLOSERS.has(value)) depth -= 1;
   }
   return false;
 }
@@ -89,6 +109,16 @@ function discarded(tokens, match, index) {
 function boundNames(tokens, match, index) {
   let at = index - 1;
   let group;
+  // `const fileStat = (file) => statSync(file, { bigint: true })`: the name holds a wrapper that answers with this stat,
+  // not the stat itself, so a call of that name elsewhere is as exact as this call is.
+  if (tokens[at]?.value === '=>') {
+    at -= 1;
+    if (CLOSERS.has(tokens[at]?.value)) at = (match.get(at) ?? 1) - 1;
+    else if (tokens[at]?.type === 'word') at -= 1;
+    const named = tokens[at - 1];
+    if (tokens[at]?.value !== '=' || named?.type !== 'word') return { names: [], fields: [] };
+    return { names: [], fields: [], wrapper: named.value };
+  }
   // A call inside an array literal: `const [one, other] = [statSync(a), statSync(b)]`. The walk back to the `[` stops at
   // the statement it would leave, so a call that merely follows a comma, as an argument does, costs a step or two.
   if (tokens[at]?.value === ',' || tokens[at]?.value === '[') {
@@ -146,25 +176,33 @@ export function scanSource(source) {
   // binding of its name above it, which is that function's own.
   const bindings = [];
   const sites = [];
+  // The names this file binds to a stat of its own, `const read = (f) => statSync(f, { bigint: true })`, with whether
+  // every such binding asks for the exact values.
+  const wrappers = new Map();
   let plainCalls = 0;
   tokens.forEach((token, index) => {
     if (token.type !== 'word' || !stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
     const open = index + 1;
-    const big = asksBigint(tokens, open, match.get(open) ?? tokens.length);
+    const big = asksBigint(tokens, match, open, match.get(open) ?? tokens.length);
     if (!big && !discarded(tokens, match, index)) plainCalls += 1;
-    const { names, fields, group } = boundNames(tokens, match, index);
+    const { names, fields, group, wrapper } = boundNames(tokens, match, index);
     for (const name of names) bindings.push({ name, index, big, group });
     for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from: big ? 'bigint' : 'plain' });
+    if (wrapper !== undefined) wrappers.set(wrapper, big && (wrappers.get(wrapper) ?? true));
   });
   // `const { dev, ino } = stat(file, { bigint: true })`, where `stat` is a stat this file was handed, as a test's: the
   // call is no stat call the scan knows, so it has to ask for `{ bigint: true }` **itself** to count as exact, and then
-  // only where no plain stat of this file could be the one handed in.
+  // only where no plain stat of this file could be the one handed in. A call of a wrapper this file wrote keeps the
+  // wrapper's own answer instead: its options are inside it, where they belong.
   tokens.forEach((token, index) => {
     if (token.type !== 'word' || stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
     const { fields } = boundNames(tokens, match, index);
     if (fields.length === 0) return;
-    const big = asksBigint(tokens, index + 1, match.get(index + 1) ?? tokens.length);
-    const from = big ? (plainCalls === 0 ? 'bigint' : 'unresolved') : 'plain';
+    const big = asksBigint(tokens, match, index + 1, match.get(index + 1) ?? tokens.length);
+    const wrapped = wrappers.get(token.value);
+    const from = wrapped === undefined
+      ? (big ? (plainCalls === 0 ? 'bigint' : 'unresolved') : 'plain')
+      : (wrapped ? 'bigint' : 'plain');
     for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from });
   });
   // The weaker of a pair bound in one array literal answers for both its names.
@@ -179,7 +217,7 @@ export function scanSource(source) {
     if (receiver?.value === ')') {
       const name = tokens[(match.get(index - 2) ?? 1) - 1];
       if (name?.type !== 'word' || !stats.has(name.value)) return;
-      const big = asksBigint(tokens, match.get(index - 2), index - 2);
+      const big = asksBigint(tokens, match, match.get(index - 2), index - 2);
       sites.push({ line: token.line, receiver: `${name.value}()`, field: token.value, from: big ? 'bigint' : 'plain' });
       return;
     }

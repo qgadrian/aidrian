@@ -83,6 +83,15 @@ test('the scan tells a bigint stat from a plain one through each way the plugin 
   const mixedPair = 'const [x, y] = [statSync(a, { bigint: true }), statSync(b)];\nreturn x.dev === y.dev && x.ino === y.ino;\n';
   assert.deepEqual(scanSource(mixedPair).map((site) => [site.receiver, site.from]),
     [['x', 'plain'], ['y', 'plain'], ['x', 'plain'], ['y', 'plain']], 'one plain call in the pair');
+  // What asks for the exact values is `bigint: true` as a property of the call's own options, read where it is written:
+  // a value put together at run time, or one inside another object, asks for nothing the scan can see.
+  const asked = (options) => `const s = statSync(f, ${options});\nreturn s.ino;\n`;
+  for (const options of ['{ bigint: true }', '{ throwIfNoEntry: false, bigint: true }']) {
+    assert.deepEqual(scanSource(asked(options)).map((site) => site.from), ['bigint'], options);
+  }
+  for (const options of ['{ bigint: true && on }', '{ options: { bigint: true } }', 'options', '{ bigint: on }']) {
+    assert.deepEqual(scanSource(asked(options)).map((site) => site.from), ['plain'], options);
+  }
   // A stat called under an `import { statSync as … }` name is a stat.
   assert.deepEqual(scanSource('import { lstatSync as peek } from \'node:fs\';\nconst s = peek(f);\nreturn s.ino;\n')
     .map((site) => [site.receiver, site.from]), [['s', 'plain']]);
@@ -108,6 +117,11 @@ test('a read the scan cannot bind is exact only where the file stats nothing pla
   assert.deepEqual(scanSource(injected.replace(', { bigint: true }', '')).map((site) => site.from), ['plain', 'plain'],
     'the same call without them, whatever else the file stats');
   assert.deepEqual(scanSource(`${injected}const probe = (f) => lstatSync(f);\n`).map((site) => site.from), ['unresolved', 'unresolved']);
+  // A wrapper of this file's own keeps its options where they belong, inside it, so a call of it asks for nothing here.
+  const wrapper = (options) => `const fileStat = (file) => statSync(file${options});\nconst { dev, ino } = fileStat(f);\nreturn \`\${dev}:\${ino}\`;\n`;
+  assert.deepEqual(scanSource(wrapper(', { bigint: true }')).map((site) => [site.receiver, site.from]),
+    [['{ } = fileStat()', 'bigint'], ['{ } = fileStat()', 'bigint']], 'the wrapper asks for the exact values');
+  assert.deepEqual(scanSource(wrapper('')).map((site) => site.from), ['plain', 'plain'], 'and answers for them when it does not');
   // An existence probe throws its answer away, so it can reach no identity read and counts as no plain stat.
   const probed = `${handed}function seen(f) {\n  try {\n    lstatSync(f);\n  } catch {\n    return false;\n  }\n  return true;\n}\n`;
   assert.deepEqual(scanSource(probed).map((site) => site.from), ['bigint', 'bigint']);

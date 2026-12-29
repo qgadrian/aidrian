@@ -74,14 +74,19 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test('a rotated part that changed only inside a millisecond is a part that changed', (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-partid-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = logPath(dir, DEFAULTS);
+  // The project is this folder and its state folder lies inside it, so the log the case writes is the log it reads and
+  // nothing of it is written where another project keeps its own.
+  const project = { root: dir };
+  const config = { ...DEFAULTS, state: { ...DEFAULTS.state, dir: 'state' } };
+  const file = logPath(project, config);
+  assert.equal(file, path.join(dir, 'state', 'dispatch-log.jsonl'));
   const rotated = file.replace(/\.jsonl$/u, '.1.jsonl');
   mkdirSync(path.dirname(file), { recursive: true });
   const row = (event) => `${JSON.stringify({ event, ts: '2026-12-29T10:00:00Z', session_id: 's1' })}\n`;
   writeFileSync(rotated, row('rotate'));
   writeFileSync(file, row('stop'));
-  assert.deepEqual(readLog(dir, DEFAULTS).rows.map((each) => each.event), ['rotate', 'stop'], 'both parts are read');
-  assert.equal(readLog(dir, DEFAULTS).torn, false, 'a part nothing rewrites is one version');
+  assert.deepEqual(readLog(project, config).rows.map((each) => each.event), ['rotate', 'stop'], 'both parts are read');
+  assert.equal(readLog(project, config).torn, false, 'a part nothing rewrites is one version');
   const real = fs.statSync;
   let bump = 0n;
   fs.statSync = (at, options) => {
@@ -93,14 +98,14 @@ test('a rotated part that changed only inside a millisecond is a part that chang
   };
   syncBuiltinESMExports();
   try {
-    const read = readLog(dir, DEFAULTS);
+    const read = readLog(project, config);
     assert.equal(read.torn, true, 'the part changed between the two reads, inside one millisecond');
     assert.deepEqual(read.rows.map((each) => each.event), ['rotate', 'stop'], 'and the rows it did read come back for a report');
   } finally {
     fs.statSync = real;
     syncBuiltinESMExports();
   }
-  assert.equal(readLog(dir, DEFAULTS).torn, false, 'the disk answers for itself again');
+  assert.equal(readLog(project, config).torn, false, 'the disk answers for itself again');
 });
 
 test('a dispatch row keeps names, counts, and a short description, and never the prompt', () => {

@@ -138,6 +138,8 @@ test('the folder a session calls the command from is named as a cache folder tha
     assert.match(text, /loads the plugin again/u, `${where} does not say what loads the plugin after a restart`);
     assert.match(text, /fresh session/u, `${where} does not send the reader to a session that loaded the plugin again`);
     assert.match(text, /inside the intended package/u, `${where} takes any lookup of the command for the copy returning`);
+    assert.match(text, /the check the task needs/u, `${where} asks for no check of the one thing the task needs`);
+    assert.match(text, /own result/u, `${where} does not say to read that check by its own result`);
     assert.match(text, /names no session/u, `${where} lets a trace line stand as proof that a check came back`);
   }
 });

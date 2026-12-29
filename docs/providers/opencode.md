@@ -2613,9 +2613,9 @@ temporary home. The loopback model and its connections close even on failure.
   only this folder, rather than needing the entry installed again ([Install](#install)), has not been read here. Read
   that in a **fresh session** of the affected project and not from the restart itself: `command -v aidrian` has to name
   a folder inside the intended package, since another `PATH` entry answers it just as well, and whether the session's
-  own checks are back is settled by triggering the one the task needs there and reading its result, such as a ledger
-  row for a pull request call, because a trace's `run` line stands for a missing script, a timeout and a failed exit
-  as much as for a clean run, and names no session.
+  own checks are back is settled by triggering the check the task needs there and reading its own result, such as a
+  ledger row for a pull request call, because a trace's `run` line stands for a missing script, a timeout and a failed
+  exit as much as for a clean run, and names no session.
   Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
@@ -3727,9 +3727,9 @@ project folder it loaded the plugin for ([Install trial outside a checkout](#ins
   ([Running aidrian](#running-aidrian)). Only the files back at that exact path reach the session that is running, and
   a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
   copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project
-  that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there, by
-  its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed exit and
-  names no session. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
+  that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
+  read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed
+  exit and names no session. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
   of the task, unless session guards are on, where the missing guard scripts refuse the call before it runs; it brings
   back the command alone, not this session's hooks, so its records and checks stay missing. With no such checkout the
   session has no copy of its own to run and says so, and a bare `aidrian` that still answers is another copy on the

@@ -142,6 +142,10 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   if (waitsOn(alternatives([human, 'the Human', 'the user', 'you'])).test(paragraph)) return null;
   const actor = alternatives([ai, 'I', 'we']);
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
+  // Residual, left as it was: this branch and the wait above answer for the whole paragraph, so a second action named
+  // beside a deferred priority or a wait on the Human gets no reminder of its own. Letting the deferred priority fall
+  // through to the candidates would make "Next step: reviewing the release is Adrian's responsibility" ask for a turn,
+  // which the suite pins as silent, so the per-action read stops at this line.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
   // The earliest phrase that has not deferred itself is the one quoted back: each candidate is judged on its own clause,
   // so one action put off to tomorrow neither fires nor silences another the same paragraph names.

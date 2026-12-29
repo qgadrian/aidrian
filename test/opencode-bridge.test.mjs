@@ -1865,6 +1865,13 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
       assert.match(row.why, /`[^`]+`/u, `${row.script} names the missing input exactly`);
     }
   }
+  // A reason is read on a host version the page still reads on: every version an Outstanding cell names is one a
+  // Verified cell names, so a reason justified against a version the page has moved off fails instead of going unread.
+  // It reads the version alone, never whether the sentence around it is true.
+  const versions = (cell) => [...cell.matchAll(/(?:OpenCode )?(\d+\.\d+\.\d+)/gu)].map(([, found]) => found);
+  const readOn = new Set(rows.flatMap((row) => versions(row.verified)));
+  assert.deepEqual(rows.flatMap((row) => versions(row.why).filter((found) => !readOn.has(found))
+    .map((found) => `${row.script}: ${found}`)), [], 'each reason names a version the table was verified on');
   assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
     ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
   assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),

@@ -110,6 +110,8 @@ test('the folder a session calls the command from is named as a cache folder tha
   assert.match(running, /opencode service restart/u, 'the section names nothing that loads the plugin again');
   assert.match(running, /has not been read here/u,
     'the section states the refetch as read, where no trial here has read it');
+  assert.match(running, /fresh session/u,
+    'the section lets the restart stand as the proof, where only a session that loaded the plugin again is one');
   assert.match(running, /at that exact\s*path/u,
     'the section does not say that only the files back at the same path reach the session that is running');
   assert.match(running, /the switch is silent/u,

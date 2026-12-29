@@ -2608,17 +2608,20 @@ temporary home. The loopback model and its connections close even on failure.
   row under [Troubleshooting](#troubleshooting)), while a fresh fetch lands under a new timestamp and restores nothing
   for that session. A new session is no recovery either, since with the configuration unchanged a second session reuses
   the copy the service already loaded and writes no new `setup` line ([Remove the plugin](#remove-the-plugin)).
-  `opencode service restart` makes OpenCode load the plugin again, which is what can fetch the package back; whether
-  that load fetches it into a cache missing only this folder, rather than needing the entry installed again
-  ([Install](#install)), has not been read here, so read `opencode plugin list` and `command -v aidrian` in a session
-  after the restart before relying on either.
+  `opencode service restart` drops the copy that service loaded, and the next plugin-loading command or session start
+  loads the plugin again, which is what can fetch the package back; whether that load fetches it into a cache missing
+  only this folder, rather than needing the entry installed again ([Install](#install)), has not been read here. Read
+  that in a **fresh session** of the affected project and not from the restart itself: `command -v aidrian` has to name
+  a folder inside the intended package, since another `PATH` entry answers it just as well, and a hook run in the trace
+  is what says the session's checks are back.
   Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
   [session guards](#optional-session-guards) on, not even that runs from a guarded tool: the guard scripts were in the
   same folder, and a blocking route refuses a call whose script is missing (the `run` row under
-  [Troubleshooting](#troubleshooting)), so such a session can run no command at all until the plugin is loaded again.
+  [Troubleshooting](#troubleshooting)), so such a session runs no command at all **while those scripts are missing**:
+  the files back at that path are enough, and nothing has to be loaded again for the next call to reach the guard.
   This repository's own install asks for no session guards. The command is also all that such a copy brings back: the
   bridge still names the evicted scripts, so this session's own hooks go on reporting `missing` — no ledger row, no
   root Stop check — and a command that answers is no evidence that the session's records or checks recovered, which its
@@ -3720,9 +3723,10 @@ project folder it loaded the plugin for ([Install trial outside a checkout](#ins
 - `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
   the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
   ([Running aidrian](#running-aidrian)). Only the files back at that exact path reach the session that is running, and
-  a session started in the same service reuses the copy that service loaded, so `opencode service restart` is what
-  makes OpenCode load the plugin again; read `opencode plugin list` and `command -v aidrian` after it rather than
-  assuming the copy returned. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
+  a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops that
+  copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project
+  that `command -v aidrian` names a folder inside the intended package, and that a hook ran, rather than assuming the
+  copy returned. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
   of the task, unless session guards are on, where the missing guard scripts refuse the call before it runs; it brings
   back the command alone, not this session's hooks, so its records and checks stay missing. With no such checkout the
   session has no copy of its own to run and says so, and a bare `aidrian` that still answers is another copy on the

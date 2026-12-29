@@ -85,10 +85,23 @@ What the report says of the answer:
 
 - Keep the default, or nobody answered: the line `session guards: default, off`, with `not asked` where nobody
   answered, and `install state unread` where no check of this run could say what the entry asks for.
-- Turn them on: the line `session guards: the Human adds the entry option`, then the entry and the restart below,
-  for the Human to apply in OpenCode's own config, `$XDG_CONFIG_HOME/opencode/opencode.json`
-  (by default `~/.config/opencode/opencode.json`). Change the existing entry in place, keeping its package reference
-  and every other option it carries: a second entry of this plugin fails as `Duplicate plugin ID: aidrian`.
+- Turn them on: the line `session guards: the Human adds the entry option`, then the file that holds the entry, the
+  entry and the restart below. The entry may be in any config OpenCode reads, so the report never assumes one: name the
+  file this command prints, and say the option goes on the entry there, in place, keeping its package reference and
+  every other option it carries. A second entry of this plugin fails as `Duplicate plugin ID: aidrian`, and a
+  project's own config carries the entry for that project alone, so adding one elsewhere would widen it.
+
+```sh
+dir="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+for f in "$OPENCODE_CONFIG" "$dir/opencode.json" "$dir/opencode.jsonc" \
+  ./opencode.json ./opencode.jsonc ./.opencode/opencode.json ./.opencode/opencode.jsonc; do
+  if [ -n "$f" ] && [ -f "$f" ]; then grep -lF aidrian "$f"; fi
+done
+```
+
+  It prints nothing where the entry is in a folder above this project, which OpenCode also reads, each with an
+  `.opencode` folder beside it: then say so, and say the Human finds the file holding `aidrian` among those configs
+  before editing. Print no edit for a file this command did not name.
 
 ```jsonc
 { "package": "<the package reference the entry already names>", "options": { "sessionGuards": true } }

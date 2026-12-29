@@ -301,6 +301,13 @@ test('the session-guard question still fires for a project with no project folde
   assert.match(offer, /stops at step 1[^.]*never reaches the step 4 check this question hangs off/u, 'the offer gives no reason a run stopping at step 1 asks nothing');
   assert.match(offer, /that check does name the\s+install there/u, 'the offer still says a guarded main checkout sees no install named');
 
+  // The entry may be in any config OpenCode reads, so the opt-in instructions name the file that holds it rather than
+  // one assumed path, which is also what keeps them from producing the duplicate the same paragraph warns about.
+  assert.match(offer, /name the\s+file this command prints/u, 'the offer still directs the edit at a path it only assumes');
+  assert.doesNotMatch(offer, /OpenCode's own config, `\$XDG_CONFIG_HOME/u, 'the offer names one global path as the entry`s home');
+  assert.match(offer, /Print no edit for a file this command did not name/u, 'the offer lets an edit be printed for a file nothing located');
+  assert.match(offer, /folder above this project, which OpenCode also reads/u, 'the offer does not say which configs the command misses');
+
   // The step 3 brief is composed before the question is answered, so it may name no answer to it.
   const brief = section(SETUP, 'Applying it, in the step 3 brief');
   assert.ok(brief, 'the setup reference has no step 3 brief section');

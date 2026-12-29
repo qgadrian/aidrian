@@ -274,8 +274,11 @@ function registeredTools(text) {
 const MARKERS = ['/$bunfs/root/', 'OPENCODE_CONFIG_DIR'];
 
 // The text of the host's own executable: `file`'s when it carries both markers, else, when `file` is a launcher script,
-// that of the first path it names which does, or null when neither is. One hop: a launcher of a launcher is no install
-// this has met. `latin1` keeps one byte one character, so an offset is a byte; past 0x1fffffe8 bytes, about 536
+// that of the first absolute path it names which does, or null when neither is. One hop: a launcher of a launcher is no
+// install this has met. A target a shim builds from its own directory is left unfollowed, and said to be unfollowed
+// rather than absent, since which spelling such a shim uses is not known here and a scan covering one of them would
+// trade a message its reader can act on for a mechanism that is right by luck.
+// `latin1` keeps one byte one character, so an offset is a byte; past 0x1fffffe8 bytes, about 536
 // million, node refuses the read with ERR_STRING_TOO_LONG, which this reports as its own failure rather than paging.
 function bundleText(file) {
   const text = readFileSync(file, 'latin1');
@@ -314,8 +317,8 @@ test('the record of what OpenCode registers is what the installed OpenCode regis
     assert.ok(version, `${INSTALLED} printed no version, so which release this record is held against is unknown: ${JSON.stringify(printed)}`);
     if (Number(version.split('.')[0]) < 2) return t.skip(`${SKIP_REQUIRES}opencode ${version} is older than 2.0`);
     const bundle = bundleText(INSTALLED);
-    assert.ok(bundle, `${INSTALLED} answers as opencode ${version} and is neither the host's own executable nor a launcher of one`
-      + ` (${statSync(INSTALLED).size} bytes), so the record went unread`);
+    assert.ok(bundle, `${INSTALLED} answers as opencode ${version}, carries neither ${MARKERS.join(' nor ')}, and names no absolute path`
+      + ` this could follow, one hop, to an executable that carries both (${statSync(INSTALLED).size} bytes), so the record went unread`);
     const { tools, unresolved, shapes } = registeredTools(bundle.text);
     assert.deepEqual(Object.entries(shapes).filter(([, found]) => found === 0).map(([shape]) => shape), [],
       `these shapes of ${bundle.file} match nothing, so the reader above is what broke, not the record: ${READ} by hand`);
@@ -337,6 +340,10 @@ test('the reader decides from the file whether it is the host: a launcher reads 
   assert.equal(bundleText(host)?.file, host, 'the host`s own executable is read by its markers, not by what its tools look like');
   writeFileSync(onPath, `#!/bin/sh\nexec ${host} "$@"\n`, { mode: 0o700 });
   assert.equal(bundleText(onPath)?.file, host, 'and a launcher is read as the executable it runs');
+  // A shim that starts the host through a target built from its own directory, as an npm install's does: unfollowed,
+  // which is what the failure above says of it, rather than claimed to be no launcher.
+  writeFileSync(onPath, '#!/usr/bin/env node\nrequire("child_process").spawnSync(require("path").join(__dirname, "../bin/opencode"));\n', { mode: 0o700 });
+  assert.equal(bundleText(onPath), null, 'a target built from the shim`s own directory is not followed, so the reader claims only that it could not follow it');
   assert.deepEqual(registeredTools(readFileSync(host, 'latin1')).shapes, { registrations: 0, browserRows: 0, codemode: 0 },
     'a bundle whose shapes all stopped matching is the failure above, never a skip');
 });

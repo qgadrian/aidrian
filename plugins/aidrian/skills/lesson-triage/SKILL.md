@@ -114,7 +114,7 @@ Resolve only what landed; a lesson whose route failed stays open, with the failu
 
 ## 5. Re-check fixes
 
-When `aidrian lesson stats` shows a fix held 14 days or more with an `expect` line, follow [references/recheck.md](references/recheck.md).
+When `aidrian lesson stats` shows a fix held 14 days or more with a line to check, follow [references/recheck.md](references/recheck.md).
 
 ## 6. Summary
 

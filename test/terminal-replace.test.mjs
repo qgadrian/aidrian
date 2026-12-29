@@ -6,7 +6,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -24,6 +25,7 @@ import { TEST_HOME } from './fixtures/test-home.mjs';
 import { shellInit } from '../plugins/aidrian/lib/shell-init.mjs';
 import { END_DELAY, endAfterTurn, endHost, NAME_BYTES, NEXT_WINDOW, readFollows, terminalFolder, typedSince, writeNext } from '../plugins/aidrian/lib/terminal-replace.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
+import { roundingInodes } from './rounding-inodes.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
@@ -501,6 +503,45 @@ test('typedSince reads a later Human prompt from the tail of the session\'s own 
   const long = Array.from({ length: 400 }, () => filler('2026-11-24T12:00:10Z'));
   assert.equal(typedSince(reader([before, ...long]), at), null, 'the tail starts after the request');
   assert.equal(typedSince(reader([before, ...Array.from({ length: 400 }, () => filler('2026-11-24T11:59:30Z')), tool]), at), false, 'the tail reaches back to it');
+});
+
+// The tail is bound to the file the descriptor opened, by device and inode, so a path that names another file by the
+// time it is checked reads nothing and no session's rows pass for another's. An inode is a 64-bit identifier and a
+// `Number` holds 53 bits of one exactly, so on a filesystem that hands out large ones two files of a device round to the
+// same `Number` (test/rounding-inodes.mjs), and the tail would answer from the file it opened while the path names
+// another: here, that nobody typed since the request, which ends a session rather than holding it open for the Human,
+// while the transcript that lies at the path holds a prompt after it.
+test('a transcript another file took over reads nothing, where the two inodes round to one Number', (t) => {
+  const dir = folder(t, 'aidrian-typed-swap-');
+  const at = Date.parse('2026-11-24T12:00:00Z');
+  const file = path.join(dir, 'session.jsonl');
+  const other = path.join(dir, 'other-session.jsonl');
+  const row = (time) => JSON.stringify({ human: true, timestamp: time });
+  // The transcript as it is opened: its only prompt is the turn that noted the request, so nobody typed since.
+  writeFileSync(file, row('2026-11-24T11:59:00Z'));
+  // The file that takes the path, whose prompt is after the request: the Human did type.
+  writeFileSync(other, row('2026-11-24T12:01:00Z'));
+  const prompts = { file, isHuman: (entry) => entry.human === true, timeOf: claudeCode.entryTime, still: () => true };
+  assert.equal(typedSince(prompts, at), false, 'its own transcript, on the inodes this disk hands out');
+  // The other file takes the path as this one is opened, which is the only moment that can stage it: `still` says the
+  // transcript did not move, so the tail's own check is what decides.
+  const opened = fs.openSync;
+  fs.openSync = (name, ...rest) => {
+    const fd = opened(name, ...rest);
+    if (String(name) === file) renameSync(other, file);
+    return fd;
+  };
+  syncBuiltinESMExports();
+  let read;
+  try {
+    read = roundingInodes((fault) => ({ answer: typedSince(prompts, at), files: fault.files() }));
+  } finally {
+    fs.openSync = opened;
+    syncBuiltinESMExports();
+  }
+  assert.equal(read.files, 2, 'the window saw the file opened and the file that took its path, and reported them as one pair');
+  assert.equal(read.answer, null, 'a path that names another file cannot tell whether the Human typed');
+  assert.equal(readFileSync(file, 'utf8'), row('2026-11-24T12:01:00Z'), 'and the transcript at that path holds a prompt after the request');
 });
 
 test('the shell function\'s record says which shell shows a session, under its id or a short one, while fresh and its own', (t) => {

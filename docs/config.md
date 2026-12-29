@@ -272,6 +272,29 @@ holds. With `--wait` the command polls while the verdict is pending, every `--in
 `--timeout-sec` (840 by default), and prints the pending verdict when that runs out: no skill writes that loop in shell.
 A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is refused with what to pass instead.
 
+A read that gives no check row at all is exit 3 as well, and the reason names the condition rather than the command:
+GitHub computes a merge ref for every open pull request and runs each `pull_request` workflow on it, so a pull request
+that conflicts with its base has no ref for them to run on and none of them starts. The command reads that pull
+request's own `mergeable`, `mergeStateStatus`, and `headRefOid` once, by the number its head read established and on a
+checks read with no answer alone, and on `CONFLICTING` or `DIRTY` it exits 3 with the conflict instead:
+`the pull request conflicts with <base>, so GitHub starts no pull_request workflow for this head: rebase onto <base> and push`.
+That is what the conflict stops now, and it is about that event alone, not a claim that nothing ever ran: a `push`
+workflow runs on the pushed ref and a `pull_request_target` one in the base repository's context, so the conflict stops
+neither, whatever each of them tests, and rows a `pull_request` workflow produced before the base advanced into the
+conflict stay.
+Where the checks read failed rather than answering empty, gh's own line rides with the conflict, as
+`... and push (the checks read failed too: <gh's line>)`, so a network fault on a pull request that also conflicts
+is not reported as a rebase and nothing else. That line is the first line of text gh wrote to stderr, what gh itself
+said, rather than the `Command failed: gh ...` message Node raises for a non-zero exit, which names only the command;
+where stderr holds nothing, such as for a gh this plugin stopped at its own timeout, the error's message stands.
+Anything else keeps the read that failed on its own,
+`could not read the checks with gh (<gh's line>)` or `gh returned no checks for this pull request`: a mergeability
+GitHub has not computed yet (`UNKNOWN`, as for the first seconds after a push), a mergeability read that fails itself,
+and a head or a pull request no read of this command established. Where that read finds another head instead, the
+command exits 3 with `the head moved while the checks were read (<a> → <b>)`, the refusal a caller retries, since the
+conflict it would have shown is that commit's. The error paths stay apart on purpose: one names a branch to rebase, one
+a branch that moved, and one a tooling or network fault that is nobody's branch.
+
 ### Naming a check
 
 An entry of `github.requiredChecks`, `github.conditionalChecks`, or `github.ignoreCancelledChecks` is a part of a check's
@@ -333,7 +356,18 @@ run of the same workflow file and event than the newest one listed, such as the 
 draft, and a `SKIPPED` or `NEUTRAL` row whose name still holds an unexpanded `${{ ... }}` expression, a matrix job that a
 skipped run reported under its template name. The workflow file of each run comes from a list of the head's workflow
 runs, one for each repository the workflow rows' run links name, on that link's host, read only when some workflow name
-has more than one run, since two files may share a name; a run no list names is never taken for superseded. A check no workflow run reports, such as an app's status, always counts.
+has more than one run, since two files may share a name; a run no list names is never taken for superseded.
+A check no workflow run reports, such as an app's status, always counts.
+
+Only a run of the same workflow file supersedes: the workflows of one head are judged side by side, never one against
+the other, and nothing is grouped by the head alone. A head carries a matrix workflow and a one-job workflow at once,
+and when the infrastructure cancels a shard of the matrix its aggregate check reports `FAILURE` while the one-job
+workflow reports success for that same commit. A verdict that took a head's newest run, or its passing run, for the
+head's answer would then lose every row of the matrix, and what the head then read would be the policy's: where
+`requiredChecks` names the matrix rows, their failure is lost to `pending`, and where it names only checks the
+surviving workflow reports, the head reads `ready` with nothing having tested it. Every row the matrix reported is
+judged on its own, and a cancelled shard a `requiredChecks` entry names fails the head whatever
+`ignoreCancelledChecks` matches.
 
 ### A hashed fromProjects entry
 

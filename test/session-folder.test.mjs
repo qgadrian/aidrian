@@ -7,9 +7,10 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { stateRoot } from '../plugins/aidrian/lib/project.mjs';
-import { appendSessionFile, APPENDED_FILES, boundFolder, existingSessionFolder, heldFolder, readSessionFile, readSessionTail, reservationName, reserveSessionFile, SESSION_FILES, SESSION_RESERVATION, SESSION_TEMPORARY, sessionFolder, sessionFolderNames, sweepSessions, temporaryName, writeSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
+import { appendSessionFile, APPENDED_FILES, boundFolder, existingSessionFolder, heldFolder, readSessionFile, readSessionTail, reservationName, reserveFile, reserveSessionFile, SESSION_FILES, SESSION_RESERVATION, SESSION_TEMPORARY, sessionFolder, sessionFolderNames, sweepSessions, temporaryName, writeSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { cachedSessionUsage } from '../plugins/aidrian/lib/session-usage-cache.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
+import { roundingInodes } from './rounding-inodes.mjs';
 
 const DAY = 24 * 60 * 60 * 1000;
 const POSIX = process.platform !== 'win32';
@@ -388,6 +389,38 @@ test('a reservation from an earlier window, as a killed process leaves, blocks n
   assert.equal(typeof release, 'function', 'the next window has its own');
   release();
   assert.deepEqual(readdirSync(folder), [reservationName(name, Math.floor((now - WINDOW) / WINDOW))], 'nobody but its creator removes it');
+});
+
+// The release deletes the reservation while it is still the one the call made, by device and inode, and the file it
+// deletes is another process's hold when it is not. An inode is a 64-bit identifier and a `Number` holds 53 bits of one
+// exactly, so on a filesystem that hands out large ones two different files of a device round to the same `Number`
+// (test/rounding-inodes.mjs): the release would then unlink a file it never made. The replacement stands for what a
+// sweep and the next window's reservation leave at that name.
+// **The two files are made to overlap**: the replacement is written beside the reservation and renamed over it, rather
+// than written after a delete. A filesystem must give two files that exist at once two inodes, while one may hand the
+// inode just freed by a delete to the next file made -- ext4 does, APFS counts on -- and then the two files are one
+// file by any identity check, exact or rounded, and the case would decide by the disk it ran on rather than by the
+// comparison. `files()` holds that: two is the pair the fault reported, and one would fail here rather than pass.
+test('a release deletes no reservation but its own, where two inodes round to one Number', () => {
+  const folder = sessionFolder(path.join(scratch(), 'state'), 'abc', NONE);
+  const name = 'merged-heads-cache.json';
+  const now = Math.floor(Date.now() / WINDOW) * WINDOW;
+  const reservation = path.join(folder, reservationName(name, Math.floor(now / WINDOW)));
+  const held = roundingInodes((fault) => {
+    const release = reserveFile(folder, name, { windowMs: WINDOW, now });
+    const beside = `${reservation}.another`;
+    writeFileSync(beside, 'another process\n');
+    renameSync(beside, reservation);
+    release();
+    return { files: fault.files(), left: existsSync(reservation) };
+  });
+  assert.equal(held.files, 2, 'the window saw the reservation and the file that replaced it, and reported them as one pair');
+  assert.equal(held.left, true, 'the file that took the name is not the reservation this call made, and stays');
+  assert.equal(readFileSync(reservation, 'utf8'), 'another process\n');
+  // The same release with this disk's own inodes still deletes the reservation it made: the exact comparison holds.
+  rmSync(reservation);
+  reserveFile(folder, name, { windowMs: WINDOW, now })();
+  assert.equal(existsSync(reservation), false, 'its own reservation is still removed');
 });
 
 test('a symlink at the reservation is never followed or removed', { skip: WITHOUT_POSIX }, () => {

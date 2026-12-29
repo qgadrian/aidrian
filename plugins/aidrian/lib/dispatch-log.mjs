@@ -69,11 +69,14 @@ export function readLog(project, config, read) {
   }
 }
 
-// What tells one rotated part from the next: its inode, size, and times, since a filesystem may give an inode again. Null
-// when there is none.
+// What tells one rotated part from the next: its device and inode, size, and times, since a filesystem may give an inode
+// again. Null when there is none. The stat is asked for `{ bigint: true }`, so the inode is the whole 64-bit identifier:
+// a `Number` holds 53 bits of one exactly, and two parts whose identifiers round to the same `Number` would read as one
+// part. The times come with it to the nanosecond, where a `BigInt` stat's `mtimeMs` holds only whole milliseconds: two
+// parts of one size written inside a millisecond still differ here.
 function partId(file) {
-  const stat = statSync(file, { throwIfNoEntry: false });
-  return stat ? [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(' ') : null;
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return stat ? [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(' ') : null;
 }
 
 export const stamp = (now) => new Date(now).toISOString();

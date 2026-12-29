@@ -37,6 +37,7 @@ The file is only ever appended to. Each row is one event on one lesson, and the 
 | `add` | `aidrian lesson add` | Starts a lesson. A row whose `key` an earlier lesson holds is that lesson seen again instead. |
 | `seen` | `aidrian lesson add --same <id>` | Records the lesson once more, with an optional note and evidence. |
 | `update` | `aidrian lesson update` | Changes the tier, kind, or target, or records the lesson's triage. |
+| `amend` | `aidrian lesson update --expect`, `--note` | Appends a correction to what the note or the expect line says. It replaces neither, and no outcome, link, or resolution. |
 | `resolve` | `aidrian lesson resolve` | Closes the lesson with an outcome and a link. |
 | `move` | `aidrian lesson update --target`, `aidrian lesson migrate` | Takes the lesson out of this inbox, after its rows were copied to another. |
 
@@ -79,9 +80,10 @@ is that event observed again, and adds nothing.
 | `project` | In the plugin's inbox, the project id it came from, such as `notes-1a2b3c4d`. `list` shows it as `from <project>`. |
 | `seen`, `occurrences` | How many times it happened, and the later times with their notes. `--json` shows the last five. |
 | `status`, `outcome`, `link`, `expect` | `open` or `resolved`; how it ended, where to, and for a fix, what number should move. |
-| `reopened`, `resolutions` | How many times a fix did not hold, and every resolution with the occurrences that came after it. |
+| `reopened`, `resolutions` | How many times a fix did not hold, and every resolution with the occurrences that came after it, each with the `project` whose session recorded it. |
+| `amendments` | The corrections to the note or the expect line, oldest first, each with its own `at`, its `project`, the one whose session wrote it, and `after`, the index in `resolutions` of the lesson's latest fix when the rows were replayed, or `null` for a correction to the note of a lesson with no fix. The note and the expect line keep what they said, so a reader sees both. `list` marks such a lesson `amended`. |
 | `merged`, `mergedInto` | The lessons merged into this one, or the one this one was merged into. |
-| `triage` | What triage found, from `update --triage -`: `existing`, `proposed_end`, `owner`, `expect`, `verdict`, `reason`, and the `at`, `project`, and `target` the command stamps. `--json` shows it for 14 days, and only in the project that wrote it; `null` otherwise. A resolution, a new target, or an occurrence after its `at` clears it, including a lesson merged in, or its occurrences, from after that time. |
+| `triage` | What triage found, from `update --triage -`: `existing`, `proposed_end`, `owner`, `expect`, `verdict`, `reason`, and the `at`, `project`, and `target` the command stamps. `--json` shows it for 14 days, and only in the project that wrote it; `null` otherwise. A resolution, a new target, a corrected note, or an occurrence after its `at` clears it, including a lesson merged in, or its occurrences, from after that time. |
 
 ## Commands
 
@@ -113,6 +115,25 @@ the note is the rest.
   project it came from. Run that one from the project's checkout, or with `--project <dir>`: from anywhere else, the lesson
   goes to that project's folder in the state root, which a `state.dir` in its config.json moves away from.
   A new tier or kind alone moves nothing.
+- `update <id> --expect '<text>'` and `update <id> --note '<text>'` amend what the record says: the correction is
+  appended with its own date, and the note and the expect line keep every word they had.
+  `--note` corrects a note whatever the lesson's status. `--expect` corrects the expect line of the lesson's latest fix,
+  the `mechanism` or `rule` resolution a re-check reads, so it needs one: on a lesson with none, never resolved or ended
+  in an issue or a rejection, it fails, naming `--note` and `resolve --expect` instead. An issue or a rejection recorded
+  after a fix takes no correction and changes no fix's number.
+  `--expect -` or `--note -` reads the text from stdin, for a correction with newlines in it; only one of the two
+  may. They take no `--tier`, `--kind`, `--target`, or `--triage`, and they write no outcome, link, or resolution row,
+  so a resolved lesson's outcome can never be replaced by an amendment.
+  `list <id>` prints a correction to the expect line inside the fix it corrects, and one to the note alone under the
+  note, each as `amended <date>`; the answer an amending `update` prints names which fix of how many instead, since it
+  shows no fix to sit under. `stats` prints the corrections to a fix's expect line under that line, and the newest of
+  them is the line that governs a re-check.
+  Every line that holds an expect line, a fix's own and a correction alike, shows `from <project>` when the session that
+  wrote it belonged to another project than the lesson came from. A line with no such name was written for the project
+  whose inbox holds the lesson: the project of the checkout the command runs in, or, for a lesson in the plugin's inbox,
+  the project `list <id>` prints as `project:`, which is the plugin's own repository for a lesson that names none.
+  A corrected note names another cause, so it clears the lesson's `triage` record; a corrected expect line is about the
+  fix and keeps it. See [Correcting the record](#correcting-the-record) for which command to reach for.
 - `update <id> --triage -` keeps what triage found on the lesson, so a later triage reuses it instead of searching again.
   It reads one JSON object on stdin with these keys. Three are required: `existing` (the docs, issues, or pull requests
   that already cover it, or for a rule the doc it goes into), `proposed_end` (`Fix now`, `Issue`, `Merge`, or `Reject`), and `owner`. `expect`, `verdict`
@@ -130,8 +151,8 @@ the note is the rest.
   A run cut short and run again copies no row twice, and finishes each lesson it had started copying, whole.
   A moved lesson whose key a lesson in the plugin's inbox already holds joins that lesson, and the output says so:
   only its occurrences move, its `add` and `seen` rows and those of the lessons merged into it, and its ids find the holder.
-  Its own updates and resolutions are dropped from the record: nothing lists them after the move, and the holder keeps
-  its tier, kind, target, and status. An occurrence dated after the holder's fix reopens it, as any occurrence does.
+  Its own updates, amendments, and resolutions are dropped from the record: nothing lists them after the move, and the holder keeps
+  its tier, kind, target, amendments, and status. An occurrence dated after the holder's fix reopens it, as any occurrence does.
   Run `migrate --dry-run` first to read which lessons join which. A joining lesson's resolution never moves,
   even one written just before the move: when it matters, record it on the holder after the move with `aidrian lesson resolve`.
   Upgrade the plugin on every host of the machine before you run it: an older copy reads no `move` row, so it still lists the
@@ -155,7 +176,23 @@ An occurrence counts against a resolution only when it happened after it, so mer
 never reopens the fix. Every occurrence after the latest resolution counts against it, also those after the first one
 reopened the lesson, so a fix shows how often it failed, not only that it did.
 
-`stats` lists the fixes in its window: each held for how many days, or recurred, with its `expect`.
+## Correcting the record
+
+Three commands end up near each other, and each answers one case only:
+
+| The case | The command |
+| --- | --- |
+| What the lesson says is wrong, or a residual its expect line names is now closed | `update <id> --expect '<text>'`, `--note '<text>'` |
+| Another lesson is the same problem | `resolve <id> --outcome merged --link <that lesson's id>` |
+| The lesson is open and the work that ends it has landed | `resolve <id> --outcome <outcome> --link <ref>` |
+
+A correction is never a merge: merging moves a lesson's occurrences onto another and leaves two records where one
+sentence was wrong, and it cannot be undone. A correction is never a second resolution either, which is why `resolve`
+still refuses a lesson that is already resolved: that refusal is what keeps a second outcome from being written over the
+first, and an amendment leaves the outcome, the link, and every resolution row exactly as they are.
+A fix that did not hold is neither: an occurrence after it reopens the lesson by itself.
+
+`stats` lists the fixes in its window: each held for how many days, or recurred, with its `expect` and every correction to it.
 
 ```console
 $ aidrian lesson stats
@@ -165,7 +202,13 @@ Since 30d: 7 added, 5 seen again, 6 resolved (mechanism 3, rule 1, merged 2), me
 Fixes since 30d: 4; 3 held, 1 recurred.
   5ad59dae  mechanism  2026-10-02  held 27 days  git push exited 141 after the pre-push hook passed
             expect: aidrian report: no push retries in the session rows
+            amended 2026-10-04 from notes-1a2b3c4d: aidrian report: no push retries in the session rows, and none in the hook rows
 ```
+
+A fix with an `expect` line, an `amended` line under it, or both has a line to re-check, and the newest `amended` line
+is the one that governs. Every such line is text a session wrote into the inbox, for the project the line names or, with
+no name, for the project whose inbox holds it: the `lesson-triage` skill's re-check step reads it as data and runs only a
+read-only command of this repository's own tooling that it recognises.
 
 ## Session start
 

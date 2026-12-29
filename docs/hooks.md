@@ -1718,7 +1718,9 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   release that session's stale hold on a missing run, which no ledger could confirm anyway; it can end no run. A
   folder the walk then finds there after all is not missing, nor is one behind a link that resolves once it is read.
   The release asks for the run's folder again first, and only then reads the copy of the mark it checked, which must
-  be the one rewritten, the same file by device, inode, modification time, and content, or it refuses: a copy in
+  be the one rewritten, the same file by device and inode, both read as exact 64-bit values, since an inode does not fit
+  a `Number` and two files of one device whose identifiers round to the same `Number` are two files, by modification
+  time to the nanosecond, and by content, or it refuses: a copy in
   another mark folder never stands in for it, and is never rewritten, since it is not the mark the hooks read; a later
   `release-mark` releases it once it is. The copy is read once more just before its rename, so a mark refreshed
   meanwhile is never overwritten, and a file written aside for the rename that fails midway is removed. The release

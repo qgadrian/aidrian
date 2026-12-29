@@ -185,6 +185,27 @@ At the end of `npm run check:static`, `scripts/code-shape.mjs` lists on stderr t
 and the nested ternaries, by the [default code style](../plugins/aidrian/skills/knowledge/references/code-style.md).
 These are warnings, and never fail the check.
 
+## A file's identity
+
+Where the plugin asks whether two paths are one file, or keys what it read by the file it read, it compares the device
+and the inode of a stat asked for `{ bigint: true }`. An inode is a 64-bit identifier and a `Number` holds 53 bits of one
+exactly, so on a filesystem that hands out large identifiers two different files of one device round to the same
+`Number` — 2^53 and 2^53 + 1 are such a pair — and a comparison of the rounded values takes them for one file, which this
+plugin answers with a removal, a trust decision, and a guard's refusal. That filesystem is no hypothesis: on macOS the
+sealed system volume's identifiers are past 2^53, where `/bin/cat` and `/bin/ls` are 34 apart and one `Number` stands for
+both.
+
+`node scripts/inode-identity.mjs` lists every read of a `dev` or an `ino` in `plugins/aidrian/`, each with the stat it
+came from: `bigint`, `plain`, or `unresolved` — a value it could not trace to a stat of that file, which is not proven
+either way. `test/inode-identity.test.mjs`
+fails for any read that is not `bigint` and not listed in that file's `ALLOWED`, with the reason it stays — one site is,
+the usage cache's, whose identity crosses a JSON file that holds no `BigInt`. The command knows no exception of its own
+and exits 1 while any read it found is not proven exact, that site included, so the test is the check and the command is
+the report.
+Its exit 0 would say every read it found is exact, and nothing about one it cannot see, which its head names.
+A test drives such a pair of inodes with `test/rounding-inodes.mjs`, which reports them at the stat, since a
+volume a test can write to hands out small ones.
+
 ## Load-independent deadlines
 
 A full local run loads the machine, and a test that races a real deadline then fails at random.

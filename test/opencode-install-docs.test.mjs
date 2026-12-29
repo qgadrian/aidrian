@@ -103,14 +103,21 @@ test('the folder a session calls the command from is named as a cache folder tha
     'the section does not say that a session resolves the path once and keeps it');
   assert.match(running, /command not found/u,
     'the section does not name the failure a session meets when the folder is removed under it');
-  assert.match(running, /started after/u,
-    'the section does not say that the refetch reaches only the sessions started after the removal');
+  // A new session in the same service reuses the copy that service loaded (Remove the plugin), so prose that offers
+  // one as the recovery would send a reader to a session holding the same dead path.
+  assert.match(running, /reuses the copy the service already loaded/u,
+    'the section offers no account of what a session started after the removal gets');
+  assert.match(running, /opencode service restart/u, 'the section names nothing that loads the plugin again');
   assert.match(running, /\.\/plugins\/aidrian\/bin\/aidrian/u,
     'the section names no copy a checkout that vendors the plugin can run instead');
-  // A reader meets the symptom, not the mechanism, so the symptom has to reach the same account.
-  const trouble = section('## Troubleshooting').replaceAll(/\s+/gu, ' ');
-  assert.match(trouble, /command not found/u, 'the symptom a removed install shows is in no troubleshooting entry');
-  assert.match(trouble, /\(#running-aidrian\)/u,
+  assert.match(running, /session guards\]\(#optional-session-guards\) on, not even that runs/u,
+    'the section offers the vendored copy without saying that a guarded session cannot launch it');
+  // A reader meets the symptom, not the mechanism, so the symptom has to reach the same account: in its own bullet,
+  // since the section holds other bullets that link #running-aidrian for other reasons.
+  const entry = section('## Troubleshooting').split(/^- /mu).map((text) => text.replaceAll(/\s+/gu, ' '))
+    .find((text) => text.includes('command not found'));
+  assert.ok(entry, 'the symptom a removed install shows is in no troubleshooting entry');
+  assert.match(entry, /\(#running-aidrian\)/u,
     'the troubleshooting entry for that symptom does not reach the section that accounts for it');
 });
 

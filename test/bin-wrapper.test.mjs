@@ -30,10 +30,13 @@ function copyPackage(root, name) {
 // `command` in a shell whose PATH is the session's: the installed copy's `bin` first, then Node, which the wrapper runs
 // by its bare name, then the system folders. The entry stays on the PATH after the folder is removed, as a running
 // session's does.
-const run = (command, bin) => spawnSync('/bin/sh', ['-c', command], {
-  encoding: 'utf8',
-  env: { PATH: [bin, path.dirname(process.execPath), ...SYSTEM_PATH].join(path.delimiter) },
-});
+const run = (command, bin) =>
+  // process-proof: only a real shell looks a bare name up on PATH and runs a `#!/bin/sh` wrapper, which is the whole
+  // question here; nothing in process can say what the session's shell finds.
+  spawnSync('/bin/sh', ['-c', command], {
+    encoding: 'utf8',
+    env: { PATH: [bin, path.dirname(process.execPath), ...SYSTEM_PATH].join(path.delimiter) },
+  });
 
 test('each copy of the package runs the library beside it, so a copy outside the evicted folder still answers', (t) => {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-eviction-')));
@@ -44,6 +47,7 @@ test('each copy of the package runs the library beside it, so a copy outside the
   const vendored = path.join(home, 'project', 'plugins', 'aidrian');
   copyPackage(vendored, 'the vendored copy');
 
+  // process-proof: the installed copy answering from the PATH, which is the state a session starts in.
   const before = run('aidrian answers', installedBin);
   assert.equal(before.status, 0, before.stderr);
   assert.match(before.stdout, /^the installed copy answers$/mu,
@@ -51,10 +55,12 @@ test('each copy of the package runs the library beside it, so a copy outside the
 
   rmSync(fetched, { recursive: true, force: true });
 
+  // process-proof: the shell's own lookup failure after the removal, the `command not found` the lesson records.
   const stranded = run('aidrian answers', installedBin);
   assert.equal(stranded.status, 127,
     `a removed install must leave the bare name unrunnable: ${stranded.stdout}${stranded.stderr}`);
 
+  // process-proof: the vendored copy launched by its path with the installed folder gone, the recovery under test.
   const fallback = run(`${JSON.stringify(path.join(vendored, 'bin', 'aidrian'))} answers`, installedBin);
   assert.equal(fallback.status, 0, fallback.stderr);
   assert.match(fallback.stdout, /^the vendored copy answers$/mu,

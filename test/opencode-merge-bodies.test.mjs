@@ -551,21 +551,29 @@ test('every claim a delivered body makes about the checks command is the answer 
   const waits = bodyOf('pr-merge-when-green');
   const guide = guideSection('Attended skills');
   assert.ok(guide?.includes('`aidrian pr checks --wait`'), 'the guide does describe the wait, so it carries the cutoff too');
-  for (const phrase of ['polls while the verdict is pending and reports it as soon as it is not',
-    'failure elsewhere ends the wait at once',
-    // R3-4: the cutoff is strict, so a budget of exactly one interval takes no poll. "No longer holds another
-    // interval" read as though equality still polled, and the 70 s fixture below passes under either rule.
-    'once its budget has no more than', 'one further interval left, which is a budget of one interval taking no poll at all']) {
-    for (const [where, text] of [['the pr-merge-when-green body', waits], ['docs/providers/opencode.md § Attended skills', guide]]) {
-      assert.ok(text.includes(phrase), `${where} sends a person to \`--wait\` without saying what it answers: ${JSON.stringify(phrase)}`);
-    }
+  // R5: checked as one clause, not as fragments. Fragments are satisfied wherever they fall, so a text could describe
+  // `pending` as coming after the whole timeout and carry the one-interval cutoff in a separate sentence - the probe
+  // that found this did exactly that in the guide and left every case green. Matched whole, the verdict and its cutoff
+  // cannot be separated. Whitespace is collapsed first, so the line breaks of a wrapped text are no part of the pin:
+  // holding those was how an earlier round of this same pin failed on a rewrap rather than on a claim.
+  // R3-4 is the cutoff itself: it is strict, so a budget of exactly one interval takes no poll, and the 70 s fixture
+  // below passes under either boundary rule. Only the body names the exit, which the optional group allows for.
+  const flatten = (text) => text.replace(/\s+/gu, ' ');
+  const WAIT_CLAUSE = /polls while the verdict is pending and reports it as soon as it is not, so a failure elsewhere ends the wait at once, and reports `pending`(?:, exit \d+,)? once its budget has no more than one further interval left, which is a budget of one interval taking no poll at all/u;
+  for (const [where, text] of [['the pr-merge-when-green body', waits], ['docs/providers/opencode.md § Attended skills', guide]]) {
+    assert.match(flatten(text), WAIT_CLAUSE,
+      `${where} sends a person to \`--wait\` without tying what it answers to when it answers it. The clause must read, ` +
+      'whatever its line breaks: polls while the verdict is pending and reports it as soon as it is not, so a failure ' +
+      'elsewhere ends the wait at once, and reports `pending` once its budget has no more than one further interval ' +
+      'left, which is a budget of one interval taking no poll at all.');
   }
-  assert.ok(waits.includes('a\n   failure elsewhere ends the wait at once'), 'and the body says it where its own line breaks fall');
   assert.ok(!bodyOf('pr-auto-merge').includes('--wait'), 'pr-auto-merge names the command without the flag, so it makes no claim about the wait');
   // The exit comes from the body's own sentence, not from EXIT_BY_VERDICT: asserting the command's exit against the
   // table the command reads it from would pass on any number the two moved to together, which is the tautology R1-2
   // named. Read this way, a changed exit fails against the text that tells a person which one to expect.
-  const saysExit = waits.match(/reports `pending`, exit (\d+)/u);
+  // Read from the clause above, not from anywhere in the body: an exit named in a sentence of its own would be held to
+  // nothing, which is the same split the clause closes.
+  const saysExit = flatten(waits).match(/reports `pending`, exit (\d+), once its budget/u);
   assert.ok(saysExit, 'pr-merge-when-green names no exit for the pending answer, so there is nothing to hold the command to');
   const promised = Number(saysExit[1]);
   // An advancing clock, so the wait is observed polling rather than skipping the loop: 70 s of budget and the default

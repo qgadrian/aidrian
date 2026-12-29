@@ -14,8 +14,9 @@ Mutate a new assertion before reporting it: it counts once the thing it is about
 watched to fail. One written from the text its author has just written inherits whatever that text got wrong and
 passes for the wrong reason — a phrase check satisfied by a negative list elsewhere in the same section, a guard
 that could not fire because slicing at a missing heading returns a truthy character — and writing it more
-carefully is not the fix. Key a check to a value read from source rather than to prose the author controls, which
-is what deriving a text's claim from the function does below.
+carefully is not the fix. Where a function decides the thing, key the check to a value read from it rather than to
+prose the author controls, which is what deriving a text's claim from the function does below. Where only the prose
+states it, narrow the window to the clause that carries the rule, so a neighbouring sentence cannot satisfy it.
 
 Assert the observable result: which paths changed, which operation was refused, what the next session
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,

@@ -360,7 +360,10 @@ function idleSteps(runner, hook) {
       const usage = measure && runner.historyClient && await readClientUsage(runner.historyClient, sessionID);
       const message = lastAssistantText(messages);
       const sample = measure && !runner.historyClient && contextSample(messages);
-      const dispatch = measure && Array.isArray(background) && !background.length && reviewDispatch(messages);
+      // A background task of this root's own is no reason to withhold the step: the idle where several task results land
+      // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
+      // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.
+      const dispatch = measure && reviewDispatch(messages);
       // Repeated idle events can outlive the one-shot stop_hook_active flag.
       const review = {};
       if (dispatch && runner.reviewTurns.get(sessionID) !== dispatch.turn) {

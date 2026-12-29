@@ -4,6 +4,9 @@
 // with the question tool when it needs a decision first. docs/hooks.md#announced-work describes it.
 //
 // Only the last paragraph can announce work. A next priority also needs a merge report in the message.
+// A background task of its own still running does not hold the check: a wake-up that delivers one task's result starts
+// no work another sentence named, and the reason's last sentence asks for the turn to end again when that is all the
+// message waits on.
 
 import { ENDED_STATUSES } from './dispatch-rows.mjs';
 import { lastReply } from './names.mjs';
@@ -46,11 +49,15 @@ const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|i
 // The start of announceReason's reason, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const ANNOUNCE_LEAD = 'The last message announces work and ends the turn without doing it';
 
-// Why the agent is sent back, or null. `message` is the final assistant message; `ai` and `human` the names config.json `names` gives (docs/config.md#names); `running`
-// whether a background task still runs, whose end wakes the main session on its own; `questionTool` what the host's
-// model calls the question tool (lib/hosts/ nativeToolName), for the reason to name.
-export function announceReason({ message, ai = null, human = 'the Human', running = false, questionTool = QUESTION_TOOL }) {
-  if (typeof message !== 'string' || !message.trim() || running) return null;
+// Why the agent is sent back, or null. `message` is the final assistant message; `ai` and `human` the names config.json
+// `names` gives (docs/config.md#names); `questionTool` what the host's model calls the question tool
+// (lib/hosts/ nativeToolName), for the reason to name.
+// A background task of the session's own is no reason to stay silent. The turn where several of their results land at
+// once is the one where a dispatch named in the same message slides past, so it is the turn this check exists for, and
+// the reason's own last sentence tells a session whose announced work waits on something that wakes it to end the turn
+// again. A send-back costs that one sentence, once a turn (scripts/hook-stop.mjs sentBack).
+export function announceReason({ message, ai = null, human = 'the Human', questionTool = QUESTION_TOOL }) {
+  if (typeof message !== 'string' || !message.trim()) return null;
   const paragraph = lastParagraph(message);
   if (ENDS_ON_QUESTION.test(paragraph)) return null;
   if (waitsOn(alternatives([human, 'the Human', 'the user', 'you'])).test(paragraph)) return null;
@@ -86,10 +93,11 @@ export function announcedWork(input, transcript, { ai = null, human = 'the Human
   const message = typeof input.last_assistant_message === 'string' && input.last_assistant_message.trim()
     ? input.last_assistant_message
     : typeof transcript === 'string' ? lastReply(transcript) : '';
-  return announceReason({ message, ai, human, running: backgroundRunning(input), questionTool });
+  return announceReason({ message, ai, human, questionTool });
 }
 
 // Whether a Stop payload lists a background task that still runs: its end wakes the main session, and the notification
-// it sends is not the Human's prompt. The review-loop check holds on it too (stop-review-loop.mjs).
+// it sends is not the Human's prompt. The merge hand-back check holds on it (stop-handback.mjs); the announce and
+// review-loop checks do not, because that is the turn each of them exists to catch.
 export const backgroundRunning = (input) => Array.isArray(input.background_tasks)
   && input.background_tasks.some((task) => typeof task?.id === 'string' && !ENDED_STATUSES.has(task.status));

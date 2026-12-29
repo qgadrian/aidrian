@@ -2764,8 +2764,8 @@ test('only an uninterrupted root review ending on a pending step supplies eviden
     assert.deepEqual(payload.review_evidence, expected);
     assert.doesNotMatch(JSON.stringify(payload), /private brief|private\/repo/);
   };
-  await idle([{ kind: 'shell', shellID: 'active' }]);
-  await idle([], request);
+  // A busy idle is the one the review-loop check exists for, so the step rides it; reviewTurns supplies it once a turn.
+  await idle([{ kind: 'shell', shellID: 'active' }], request);
   await idle([]);
   await idle([]);
   const progress = { ...identity, status: 'running', stage: 'local', done: 1, total: 2 };

@@ -70,6 +70,18 @@ test('the real Stop folds early file evidence and preserves payload-only send-ba
   assert.deepEqual(await hookCall(HOOK, { cwd: dir, input: JSON.stringify(supplied) }), { status: 0, stdout: '', stderr: '' });
 });
 
+test('a busy idle reaches the supplied review step once: the told-once record is what bounds it', async t => {
+  const { dir } = setup(t, { github: { reviewLoop: 'auto' }, session: { handoff: { mode: 'off' } } });
+  const busy = { cwd: dir, session_id: 'busy-turn', opencode: { version: '2.6.6' }, stop_hook_active: false,
+    last_assistant_message: 'The reviewer is dispatched.', background_tasks: [{ id: 'b1', status: 'running' }],
+    review_evidence: { kind: 'dispatch', pr: 40, head: 'a'.repeat(40) } };
+  const first = await hookCall(HOOK, { cwd: dir, input: JSON.stringify(busy) });
+  assert.equal(first.status, 2, 'the idle where a task result lands is the one the step is owed on');
+  assert.match(first.stderr, /The review workflow requested a reviewer for #40\./u);
+  assert.deepEqual(await hookCall(HOOK, { cwd: dir, input: JSON.stringify(busy) }), { status: 0, stdout: '', stderr: '' },
+    'the same step on a later busy idle is already in the continuation record, so it earns no second send-back');
+});
+
 test('only complete and unmixed review steps leave evidence', () => {
   const identity = { pr: 42, repo: 'acme/notes', head: 'a'.repeat(40) };
   const running = { ...identity, status: 'running', stage: 'local', done: 0, total: 3 };
@@ -237,7 +249,8 @@ test('a review workflow stopping on an unconsumed dispatch gets one check, regar
   assert.equal(owed([...loop, earlier, command, output, DONE]), null);
   assert.equal(owed([...loop, command, output, command, output, DONE]), null);
   assert.equal(owed(turn, { stop_hook_active: true }), null);
-  assert.equal(owed(turn, { background_tasks: [{ id: 'a', status: 'running' }] }), null);
+  assert.match(owed(turn, { background_tasks: [{ id: 'a', status: 'running' }] }), /reviewer.*#40/i,
+    'a busy idle is the turn the check exists for, not one it stays silent on');
   assert.equal(owed([...turn, human('pause')]), null);
   assert.equal(owed([...turn, call('a', 'Agent', {})]), null);
   assert.equal(owed([human('inspect'), command, output, DONE]), null);
@@ -386,10 +399,14 @@ test('a new draft opened after the loop ran on another pull request is sent back
   assert.match(both.stderr, /run the `pr-review-loop` skill on each now/u);
 });
 
-test('the review-loop check holds while a background task runs, and is quiet on Codex, outside a project, and without a transcript', (t) => {
+test('the review-loop check runs while a background task runs, and is quiet on Codex, outside a project, and without a transcript', (t) => {
   const { stop, dir, base } = setup(t);
   const owed = [human('go'), DRAFT, DONE];
-  assert.deepEqual(stop(owed, { background_tasks: [{ id: 'b1', status: 'running' }] }), QUIET, 'a background task still running');
+  // process-proof: the whole hook decides this, and a draft is read from a real transcript file.
+  const busy = stop(owed, { background_tasks: [{ id: 'b1', status: 'running' }] });
+  assert.equal(busy.status, 2, 'a background task still running: its end discharges no review the turn owes');
+  assert.match(busy.stderr, /when a background task of this session is already running the review/u,
+    'the reminder names the running task among the reasons to end the turn again instead');
   assert.equal(stop(owed, { background_tasks: [{ id: 'b1', status: 'completed' }] }).status, 2, 'a background task that ended');
   assert.deepEqual(stop(owed, { stop_hook_active: undefined }), QUIET, 'a payload without stop_hook_active');
   assert.deepEqual(stop(owed, { cwd: base }), QUIET, 'outside a project');
@@ -410,7 +427,7 @@ test('reviewLoopOwed: a reason only under "auto", with a transcript, and for a d
   assert.equal(owed(null), null, 'no transcript');
   assert.equal(owed([draft], { reviewLoop: 'ask' }), null);
   assert.equal(owed([draft], { reviewLoop: undefined }), null);
-  assert.equal(owed([draft], {}, { background_tasks: [{ id: 'b1', status: 'running' }] }), null);
+  assert.ok(owed([draft], {}, { background_tasks: [{ id: 'b1', status: 'running' }] }), 'a running background task holds nothing');
   assert.match(reviewLoopOwed({}, [draft], { reviewLoop: 'auto' }), /when the Human asked the run to stop at the draft/u, 'the default name');
   const of = (kind, pr) => ({ kind, pr });
   assert.ok(owed([of('draft', 40), of('review', 41)]), 'a review of another pull request');

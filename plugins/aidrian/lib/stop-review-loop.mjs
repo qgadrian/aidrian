@@ -6,8 +6,11 @@
 //
 // The turn is what lib/transcript-actions.mjs turnActions reads: since the Human's last prompt, so a draft opened before the
 // Human wrote, such as before a request to stop, never counts. Pure: the hook passes in the payload and the actions.
-
-import { backgroundRunning } from './stop-announce.mjs';
+//
+// A background task of the session's own still running does not hold the check. A turn that relays several task results
+// at once is where a draft or a dispatch the same message names slides past, so it is the turn this check exists for,
+// and the end of a task discharges no review the turn still owes. The reminder names a running task among the reasons
+// to end the turn again instead, and each check sends a turn back at most once (scripts/hook-stop.mjs sentBack).
 
 // The reason's first sentence, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const REVIEW_LOOP_LEAD = 'This turn opened or updated a draft pull request and ran no review after it.';
@@ -17,8 +20,8 @@ export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || 
 
 // Why the agent is sent back, or null. `actions` is turnActions' result, or null with no transcript to read; `reviewLoop`
 // is config.json `github.reviewLoop`; `human` the name config.json `names` gives (docs/config.md#names). Null unless the
-// loop is "auto", no background task still runs, and a draft action of the turn has no review action of its pull request
-// after it, nor a merge of it: a merged pull request owes no review. A merge action's `pr` is 0 for a `gh pr merge` that
+// loop is "auto" and a draft action of the turn has no review action of its pull request after it, nor a merge of it:
+// a merged pull request owes no review. A merge action's `pr` is 0 for a `gh pr merge` that
 // names none (the current branch's), read as none here. A draft and a review are of the same pull request when both name it, or either names none (`pr` null or
 // missing): a false send-back costs more than a missed one. The loop's own update after its review, as when it copies
 // residuals into the body through pr-write before it marks the draft ready, is no draft action (transcript.mjs
@@ -29,7 +32,7 @@ const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
 export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null, siblings = [],
   dispatches = [], earlier = [], announcedDispatch = null } = {}) {
-  if (reviewLoop !== 'auto' || backgroundRunning(input)) return null;
+  if (reviewLoop !== 'auto') return null;
   const draft = draftReminder(actions, human);
   const fromTranscript = actions?.at(-1);
   const step = fromTranscript ?? input.review_evidence;
@@ -104,6 +107,7 @@ function draftReminder(actions, human) {
     'as a step of the skill that opened it: its last step marks the draft ready as `github.markReady` says and runs ' +
     '`pr-auto-merge`, which merges only when `aidrian pr auto-merge <n> --check` exits 0. ' +
     'End the turn again instead when a skill or agent that runs its own review loop owns the pull request, ' +
-    'when no pull request was opened or updated, when the run is stopped on a question only ' +
+    'when no pull request was opened or updated, when a background task of this session is already running the review ' +
+    'and its end wakes this session, when the run is stopped on a question only ' +
     `${human} can answer, or when ${human} asked the run to stop at the draft.`;
 }

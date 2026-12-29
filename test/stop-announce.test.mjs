@@ -14,7 +14,7 @@ const NAMES = { ai: 'HAL9K', human: 'Adrian' };
 const STALLED = 'The decisions are settled.\n\n⏭️ Next, HAL9K writes the plan file and reviews it with Adrian, one decision at a time, ' +
   'before anything is built. Starting now unless Adrian says otherwise.';
 
-const fires = (message, extra = {}) => announceReason({ message, ...NAMES, ...extra }) !== null;
+const fires = (message) => announceReason({ message, ...NAMES }) !== null;
 
 test('the stalled message is sent back, quoting the phrase, naming the Human and the question tool', () => {
   const reason = announceReason({ message: STALLED, ...NAMES });
@@ -74,9 +74,14 @@ test('a question, a wait on the Human, another actor, or an earlier paragraph do
   ]) assert.ok(!fires(message), message);
 });
 
-test('a background task still running holds the send-back', () => {
-  assert.ok(!fires(STALLED, { running: true }));
-  assert.ok(fires(STALLED, { running: false }));
+test('a background task still running does not hold the send-back: that is the turn the check exists for', () => {
+  const busy = (status) => ({ last_assistant_message: STALLED, background_tasks: [{ id: 'b1', status }] });
+  const reason = announcedWork(busy('running'), null, NAMES);
+  assert.ok(reason, 'the idle where a task result lands is where a dispatch named in the same message slides past');
+  assert.match(reason, /work that waits on something that wakes this session, such as a background task, end the turn again\.$/u,
+    'the reason itself carries the case the suppression used to pre-empt');
+  assert.ok(announcedWork(busy('completed'), null, NAMES), 'and a task that ended still fires');
+  assert.ok(fires(STALLED), 'the pure check takes no running flag at all');
 });
 
 test('the AI and the Human are named by config, and the defaults hold without them', () => {
@@ -121,8 +126,8 @@ test('announcedWork reads the payload message first, else the transcript', () =>
   assert.ok(announcedWork({ last_assistant_message: STALLED }, null, NAMES), 'no transcript');
   const asked = jsonl(prompt('go'), reply(tool(QUESTION_TOOL)), prompt([{ type: 'tool_result', tool_use_id: `t-${QUESTION_TOOL}`, content: 'Go' }]));
   assert.ok(announcedWork({ last_assistant_message: STALLED }, asked, NAMES), 'a question tool call earlier in the turn exempts nothing');
-  assert.ok(!announcedWork({ last_assistant_message: STALLED, background_tasks: [{ id: 'b1', status: 'running' }] }, plain, NAMES));
-  assert.ok(announcedWork({ last_assistant_message: STALLED, background_tasks: [{ id: 'b1', status: 'completed' }] }, plain, NAMES));
+  assert.ok(!announcedWork({ last_assistant_message: 'Done.', background_tasks: [{ id: 'b1', status: 'running' }] }, plain, NAMES),
+    'a running task changes neither which message is read nor what it says');
 });
 
 function setup(t, config = {}) {
@@ -132,7 +137,8 @@ function setup(t, config = {}) {
   mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, names: { human: 'Adrian', ai: 'HAL9K' }, ...config }));
   const transcript = path.join(base, 'session.jsonl');
-  writeFileSync(transcript, jsonl(prompt('plan it'), reply(text(STALLED))));
+  const write = (...entries) => writeFileSync(transcript, jsonl(...entries));
+  write(prompt('plan it'), reply(text(STALLED)));
   const temp = path.join(base, 'tmp');
   mkdirSync(temp);
   const stop = (fields = {}) => {
@@ -140,8 +146,12 @@ function setup(t, config = {}) {
     const { status, stderr } = spawnSync(process.execPath, [HOOK], { input, cwd: dir, encoding: 'utf8', env: { ...process.env, TMPDIR: temp } });
     return { status, stderr };
   };
-  return { stop, temp, dir, base };
+  return { stop, write, temp, dir, base };
 }
+
+// The send-back this hook wrote, as Claude Code puts it into the transcript: the mark by which a check knows it is spent.
+const sentBack = (stderr, command = 'node "/p/aidrian/scripts/hook-stop.mjs"') =>
+  ({ type: 'user', isMeta: true, message: { role: 'user', content: `Stop hook feedback:\n[${command}]: ${stderr.trim()}` } });
 
 const QUIET = { status: 0, stderr: '' };
 
@@ -154,7 +164,6 @@ test('a merge followed by an unfinished priority gets one scope check without a 
   assert.equal(first.status, 2);
   assert.match(first.stderr, /already authorized/u);
   assert.deepEqual(stop({ ...input, stop_hook_active: true }), QUIET);
-  assert.ok(!fires(message, { running: true }));
   assert.ok(!fires(`${message} Waiting for Adrian.`));
   assert.ok(!fires('Next priority: closing the remaining production tool-guard gaps.'));
   assert.ok(!fires('Merged.\n\nNext priority: Adrian reviews the release.'));
@@ -194,6 +203,18 @@ test('the Stop hook sends the stalled turn back once, whether session handoff is
     assert.deepEqual(stop({ stop_hook_active: true }), QUIET, 'the stop this hook caused');
     assert.deepEqual(readdirSync(temp), [], 'the session-length marker is untouched');
   }
+});
+
+test('a chain of busy idles in one turn gets one send-back, not one each', (t) => {
+  const { stop, write } = setup(t);
+  const busy = { last_assistant_message: STALLED, background_tasks: [{ id: 'b1', status: 'running' }] };
+  // process-proof: the bound is the hook's own read of the send-back in the transcript, which announceReason cannot see.
+  const first = stop(busy);
+  assert.equal(first.status, 2, 'the first busy idle of the turn is sent back');
+  write(prompt('plan it'), reply(text(STALLED)), sentBack(first.stderr));
+  // process-proof: a second busy idle of the same turn must stay quiet with that send-back on the transcript, which is
+  // what keeps an unsuppressed check from firing on every result that lands.
+  assert.deepEqual(stop({ ...busy, stop_hook_active: true }), QUIET, 'the next busy idle of the same turn');
 });
 
 test('the Stop hook does nothing on another host, outside a project, on a finished turn, or on bad input', (t) => {

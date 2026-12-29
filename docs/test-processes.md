@@ -27,6 +27,19 @@ request's `Tests (Node N, S/6)` jobs with the budget on. A file's count is in it
 `npm test -- test/<name>.test.mjs`. The margin covers polling loops, such as the `ps` calls of `project-start-codex`,
 and a machine with `claude` and `codex` on PATH, which runs more of `test/hosts.test.mjs`.
 
+<a id="a-count-the-machine-moves"></a>
+**A count the machine moves.** A file's count is partly a reading of the machine it ran on, so the largest count seen
+is taken from a loaded machine too, not from the quietest run. The plugin asks git the same few questions many times and
+keeps each answer for the process ([git-answers.mjs](../plugins/aidrian/lib/git-answers.mjs)), but it keeps one only when
+no file or folder the answer was read from was written while git ran. For a folder in no repository, as a fixture
+project is, the evidence covers every folder above it, the machine's shared temporary folder among them, so another
+process making a temporary folder of its own while git runs costs this file a kept answer, and every later ask of that
+question starts git again. `test/config-guard.test.mjs` run alone spent 307 git calls on a quiet machine and 432 on a
+loaded one, in 11 s and 44 s; the growth is in the kept questions alone, where its 78 `worktree list` calls, which are
+never kept, are the same in both. So a file whose count moves with the machine gets the margin of the rule above around
+its largest count, which covers load rather than growth; a count measured beside other suites is no baseline to compare
+a branch against.
+
 A file over its budget has two ways out. Run its commands and hooks in the test's process
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.

@@ -1,12 +1,13 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
+import { cliCall } from './cli-call.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const RECIPES = path.join(ROOT, 'plugins/aidrian/recipes');
@@ -170,7 +171,7 @@ const GUARD_QUESTION = 'The session-guard question: OpenCode only';
 const SKILL = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/harness-setup/SKILL.md'), 'utf8');
 
 test('the setup flow offers the session guards on OpenCode, names each check they add, and defaults to off', () => {
-  assert.match(SKILL, /Then ask Q8, the session-guard question of `references\/recipes\.md`/u, 'the setup skill never asks the question');
+  assert.match(SKILL, /Then ask Q8 of `references\/recipes\.md`/u, 'the setup skill never asks the question');
   assert.ok(SKILL.includes('`references/recipes.md`'), 'the skill does not name the reference that asks it');
 
   const offer = section(SETUP, GUARD_QUESTION);
@@ -264,6 +265,64 @@ test('the offer promises no check a default project never gets, and the keys it 
   }
 });
 
+// The four install states the step 4 check names, read from that check itself rather than from the offer's prose: one
+// project with its folder written, as step 4 has it, and one isolated OpenCode config varied in memory per row, so the
+// case fails if that diagnostic stops emitting the clause the question branches on. `shape` is what the offer's table
+// calls the output, and `clause` the words it tells the session to read.
+const INSTALL_STATES = {
+  off: { config: () => JSON.stringify({ plugins: [PLUGIN_SPEC] }), warning: true, clause: 'This install asks for none of them.' },
+  'opted in': { config: () => JSON.stringify({ plugins: [{ package: PLUGIN_SPEC, options: { sessionGuards: true } }] }), warning: true, clause: 'This install asks for them, which no config file can show took effect.' },
+  // The host config names the plugin and the project's own config, which OpenCode reads too, cannot be parsed: the
+  // install is named, and what its entries ask for is not known from every file.
+  'unread, install named': {
+    config: () => JSON.stringify({ plugins: [PLUGIN_SPEC] }), project: '{ not json', warning: true,
+    clause: 'could not be read, so whether this install asks for them is unknown',
+  },
+  'unread, install unnamed': { config: () => '{ not json', warning: false, clause: 'could not be read whole' },
+  'no install named': { config: () => JSON.stringify({ plugins: ['oh-my-opencode'] }), warning: false, clause: null },
+};
+const PLUGIN_SPEC = 'github:acme/aidrian#main::path:plugins/aidrian';
+const OPENCODE_WARNING = 'OpenCode is set up here, and ';
+
+// A project whose folder is written, with an isolated OpenCode config folder: `check(text)` writes that config and
+// returns what `aidrian check` printed there, through cliCall, in this process.
+function postSetup(t) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-states-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const entry of ['.aidrian', 'docs', '.gitignore']) cpSync(path.join(EXAMPLE, entry), path.join(dir, entry), { recursive: true });
+  const host = path.join(dir, 'host');
+  mkdirSync(host, { recursive: true });
+  const env = { ...process.env, OPENCODE_CONFIG_DIR: host, XDG_STATE_HOME: path.join(dir, 'state') };
+  delete env.OPENCODE_CONFIG;
+  const own = path.join(dir, 'opencode.json');
+  return { dir, check: async (text, project = null) => {
+    writeFileSync(path.join(host, 'opencode.json'), text);
+    if (project === null) rmSync(own, { force: true });
+    else writeFileSync(own, project);
+    const { stdout, stderr } = await cliCall(['check'], { cwd: dir, env });
+    return `${stdout}${stderr}`;
+  } };
+}
+
+test('the step 4 check names each install state the question branches on, and the offer reads the words it prints', async (t) => {
+  const { dir, check } = postSetup(t);
+  const offer = section(SETUP, GUARD_QUESTION);
+  for (const [state, { config, project = null, warning, clause }] of Object.entries(INSTALL_STATES)) {
+    const printed = await check(config(dir), project);
+    const line = printed.split('\n').find((each) => each.includes(OPENCODE_WARNING)) ?? null;
+    assert.equal(line !== null, warning, `${state}: the OpenCode warning ${warning ? 'is absent' : 'is printed'}:\n${printed}`);
+    if (clause) assert.ok(printed.includes(clause), `${state}: the check prints no ${JSON.stringify(clause)}:\n${printed}`);
+    // Each state the offer's table names is read from the check's own words, so a reworded clause fails here and not
+    // in a session that silently takes the wrong branch.
+    if (clause) assert.ok(offer.includes(clause.replace(/\.$/u, '')), `${state}: the offer's table does not quote ${JSON.stringify(clause)}`);
+    assert.ok(offer.includes(state), `the offer's table names no "${state}" state`);
+  }
+  // The two states that print no OpenCode warning are distinct, and the offer sends them down different branches: one
+  // has a config it could not read, the other has no entry of this plugin at all.
+  assert.ok((await check(INSTALL_STATES['unread, install unnamed'].config())).includes('host.config:'), 'an unreadable config no longer warns by name');
+  assert.ok(!(await check(INSTALL_STATES['no install named'].config())).includes('host.config:'), 'a config naming another plugin warns as unreadable');
+});
+
 // The gate may not rest on the clause a project with no project folder never sees. The check there stops at "no project
 // folder", before any warning, and step 1 runs before any write, so a gate waiting for "asks for none of them" skips
 // every project being onboarded from nothing, which is most of what the flow exists for.
@@ -284,7 +343,7 @@ test('the session-guard question still fires for a project with no project folde
   const ask = step('## 2. Ask', '## 3.');
   const check = step('## 4.', '## 5.');
   assert.doesNotMatch(ask, /[Ss]ession guard/u, 'the question is asked in step 2, which runs before the project folder exists');
-  assert.match(check, /Then ask Q8, the session-guard question of `references\/recipes\.md`, from that check's OpenCode warning/u,
+  assert.match(check, /Then ask Q8 of `references\/recipes\.md`, from that check's OpenCode warning/u,
     'step 4 does not ask the question from the check that names the install');
   assert.match(check, /After the last dispatch, run `aidrian check`[^.]*read-only\./u, 'step 4 no longer runs the check the question reads');
   assert.match(check, /\*\*Done when\*\*[^\n]*Q8 is answered or skipped/u, 'step 4 does not finish on the question');
@@ -294,7 +353,8 @@ test('the session-guard question still fires for a project with no project folde
   assert.match(offer, /whatever host this session is on/u, 'the offer does not say the gate holds on every host');
   assert.match(offer, /skip every greenfield run, and[^.]*every\s+greenfield run that is not on OpenCode/u,
     'the offer does not say which runs a step 1 gate and a host gate would each miss');
-  assert.match(offer, /could not be read leaves the install state unread, not off/u, 'the offer does not read an unreadable state as the unknown it is');
+  assert.match(offer, /ask it: unread is not off/u, 'the offer does not read an unreadable state as the unknown it is');
+  assert.match(offer, /a decision nobody made is not a setting that is off/u, 'the offer does not separate the decision from the state');
   // A guarded main checkout stops at step 1, which is the reason it asks nothing. Its check does name the install,
   // since the guard key lives in a config file the project already has: this repository has the guard on and prints
   // the asks-for-none clause, so a reason resting on an absent warning would be false here.

@@ -77,9 +77,9 @@ it writes the docs, runs `aidrian check` and `aidrian lint` until both exit 0, w
 when Q5 is yes as the very last write, and runs `aidrian check` once more, read-only.
 When the checks cannot pass, it returns `blocked` naming what the Human must approve, and writes no guard.
 After the last dispatch, run `aidrian check` and `aidrian lint` here, read-only.
-Then ask Q8, the session-guard question of `references/recipes.md`, from that check's OpenCode warning, as step 2 asks.
+Then ask Q8 of `references/recipes.md`, from that check's OpenCode warning, as step 2 asks.
 
-**Done when** both commands ran after the last dispatch, and Q8 is answered or skipped.
+**Done when** both commands ran, and Q8 is answered or skipped.
 
 ## 5. Report onboarding
 
@@ -88,6 +88,7 @@ In this order, printing each label in backticks as is, at the start of its own l
 1. The five items after the run, one line each: `R1 ok` ... `R5 ok`, or `missing` with the fix.
 2. Each answer applied, in write order, one line each: `<key>: <value>` (such as `github.reviewer: null`,
    `names: default`, `git.mainCheckout.guard: true` last), or `<file>: written`; in Codex, the install link.
+   Then Q8's `session guards:` line, and any file, entry and restart it owes.
 3. The line `Docs written:`, then each doc with its mode; the line `Docs skipped:`, then each with why. Either list empty: `none`.
 4. Every line the step 4 `aidrian check` and `aidrian lint` printed, unchanged.
 5. `git status --porcelain`, and the commit to make:

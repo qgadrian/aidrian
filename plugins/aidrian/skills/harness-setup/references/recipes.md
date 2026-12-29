@@ -43,10 +43,20 @@ reading step 1 would therefore skip every greenfield run, and, were it to ask th
 greenfield run that is not on OpenCode. The question writes nothing and nothing waits on it, so it costs nothing to
 ask it last, before the report.
 
-Ask it whenever that check printed the OpenCode warning and its clause is not "This install asks for them", which is
-the opt-in already made and the only state that skips the question. Every other state asks, the unknown ones among
-them: a clause saying a config file could not be read leaves the install state unread, not off, so the question is
-still asked and the report says the state was never read. A run that stops at step 1, as in a guarded main checkout,
+That check names one of four install states, in the five shapes its output takes, and the question branches on which.
+Report the decision apart from the state: a decision nobody made is not a setting that is off, so neither line stands
+for the other.
+
+| What the step 4 check printed | State | The question | The report |
+| --- | --- | --- | --- |
+| The OpenCode warning, ending "This install asks for none of them." | off | ask it | `session guards: <answer>; install off` |
+| The OpenCode warning, ending "This install asks for them, which no config file can show took effect." | opted in | skip it | `session guards: not asked; install opted in already` |
+| The OpenCode warning, saying its config "could not be read, so whether this install asks for them is unknown" | unread, install named | ask it: unread is not off | `session guards: <answer>; install state unread, <the files it named>` |
+| A `host.config:` warning that a config could not be read whole, and no OpenCode warning | unread, install unnamed | skip it: no entry can be located in a file the check could not read | `session guards: not asked; install state unread, <the file>`, then that warning's own fix, to read or remove the file and run the check again |
+| Neither warning | no install named | skip it | `session guards: not asked; no OpenCode install named` |
+
+`<answer>` is `kept the default, off` where the Human kept it, `the Human adds the entry option` where they turned it
+on, and `not asked` where nobody was there to answer. A run that stops at step 1, as in a guarded main checkout,
 never reaches the step 4 check this question hangs off, whatever step 1's own check printed: that check does name the
 install there, since the guard key lives in a config file the project already has, but step 2 is where the question no
 longer is. Such a run asks nothing and the report names the choice unasked.
@@ -81,11 +91,11 @@ Two choices, in this order:
    correction before the parent gets its result, which costs an extra model turn. The checks are for attended work in a
    task worktree: they authorize no merge and no unattended work.
 
-What the report says of the answer:
+What the report adds to the line the table above gives:
 
-- Keep the default, or nobody answered: the line `session guards: default, off`, with `not asked` where nobody
-  answered, and `install state unread` where no check of this run could say what the entry asks for.
-- Turn them on: the line `session guards: the Human adds the entry option`, then the file that holds the entry, the
+- Kept the default, not asked, or any state that skips the question: nothing beyond that line, and no edit and no
+  command, since nothing is to be applied.
+- Turn them on: after the line, the file that holds the entry, the
   entry and the restart below. The entry may be in any config OpenCode reads, so the report never assumes one: name the
   file this command prints, and say the option goes on the entry there, in place, keeping its package reference and
   every other option it carries. A second entry of this plugin fails as `Duplicate plugin ID: aidrian`, and a

@@ -12,12 +12,15 @@ const TAG = /^[a-z][a-z0-9_]*$/;
 // Every summary is read in search results and in the index, so it stays one short line.
 const SUMMARY_MAX = 160;
 
-// Returns { config, buckets, errors, indexErrors, warnings } for a project from lib/project.mjs, reading every knowledge
-// source in order. `errors` also holds the problems of the root files and of config.json, so one call checks everything
-// an agent reads, and `warnings` each key of the local file the plugin does not read.
+// Returns { config, buckets, errors, indexErrors, indexed, warnings } for a project from lib/project.mjs, reading every
+// knowledge source in order. `errors` also holds the problems of the root files and of config.json, so one call checks
+// everything an agent reads, and `warnings` each key of the local file the plugin does not read.
 // `indexErrors` are the errors of `errors` that left a bucket out: an index file that could not be read, and one whose
-// bucket id another file already defined. A caller that judges the docs tells those from a project that is not set up,
-// whose `errors` say so and whose index holds nothing to miss.
+// bucket id another file already defined. `indexed` is whether `buckets` is every bucket these sources define: false for
+// one of those errors, and for a folder of another version, whose indexes were not read at all.
+// A caller that judges the docs reports `indexErrors` and judges nothing unless `indexed`, so neither a project that is
+// not set up, whose `errors` say so and whose index holds nothing to miss, nor a setting of the local file that has
+// nothing to do with the indexes, passes as docs that are gone or as a verdict this call cannot give.
 // A project doc's path is relative to the project root; a local source's doc has its absolute path and its `source`.
 export function loadKnowledge(project) {
   const { config, errors: configErrors, warnings: configWarnings, current } = loadConfig(project);
@@ -26,7 +29,7 @@ export function loadKnowledge(project) {
   const indexErrors = [];
   const warnings = [...project.warnings, ...configWarnings];
   // A folder of another version may hold indexes of another shape; config.json already reports it.
-  if (!current) return { config, buckets, errors, indexErrors, warnings };
+  if (!current) return { config, buckets, errors, indexErrors, indexed: false, warnings };
   // The index file that defines each bucket id, as errors show it.
   const owners = new Map();
   for (const source of project.sources) {
@@ -50,7 +53,7 @@ export function loadKnowledge(project) {
     warnings.push(...ownWarnings.map((warning) => (source.local ? `${source.label}: ${warning}` : warning)));
   }
   errors.push(...indexErrors);
-  return { config, buckets, errors, indexErrors, warnings };
+  return { config, buckets, errors, indexErrors, indexed: !indexErrors.length, warnings };
 }
 
 // A local source's optional config.json holds only `version`. Returns whether the source is of this plugin's version.

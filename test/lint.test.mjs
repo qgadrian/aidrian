@@ -434,6 +434,16 @@ test('aidrian lint budget reports an index it could not read, and judges no pin 
   assert.equal(stricter.status, 1);
   assert.doesNotMatch(stricter.stderr, /over knowledge\.budgets\./u, 'no doc is judged over a budget while the bucket that tags it is unread');
 
+  // A setting of the local file that has nothing to do with the indexes leaves every bucket loaded, so it silences no
+  // doc over its budget: only a bucket that is missing does.
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 20, enforce: 'fail' } } }));
+  writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ handoff: { background: 'nope' } }));
+  const unrelated = await lint();
+  assert.equal(unrelated.status, 1, 'the unpinned doc is still over its budget');
+  assert.match(unrelated.stderr, /^budget: kb\/a\.md: 40 bytes, over knowledge\.budgets\.taggedDocBytes \(20\)/mu);
+  rmSync(path.join(dir, '.aidrian.local.json'));
+
   // A folder with no project folder lints the default budget, as it did before index errors became problems here.
   const bare = tempDir(t);
   const none = await cliCall(['lint', 'budget', '--project', bare], { cwd: bare });

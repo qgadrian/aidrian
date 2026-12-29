@@ -295,7 +295,11 @@ test('a staging file whose inode rounds to the published file`s is not its link,
     assert.deepEqual([pid, signal], [99999999, 0]);
     throw Object.assign(new Error(), { code: 'ESRCH' });
   });
-  const plan = roundingInodes(() => setup(root, 'sync', ['--managed'], true), { first: [file, staged] });
+  // The two files exist at once, so every filesystem gives them two inodes and only the fault makes them one `Number`:
+  // `files` is that pair, and a disk that answered with one file would fail here rather than pass.
+  const run = roundingInodes((fault) => ({ plan: setup(root, 'sync', ['--managed'], true), files: fault.files() }), { first: [file, staged] });
+  const plan = run.plan;
+  assert.ok(run.files >= 2, `the published file and the staging file are two files, and the window saw ${run.files}`);
   assert.equal(fs.existsSync(staged), true, 'a staging file that is another file is never unlinked');
   assert.equal(readFileSync(staged, 'utf8'), 'another program\n');
   assert.equal(fs.statSync(staged).nlink, 2, 'and its other name still holds it');

@@ -396,6 +396,11 @@ test('a reservation from an earlier window, as a killed process leaves, blocks n
 // exactly, so on a filesystem that hands out large ones two different files of a device round to the same `Number`
 // (test/rounding-inodes.mjs): the release would then unlink a file it never made. The replacement stands for what a
 // sweep and the next window's reservation leave at that name.
+// **The two files are made to overlap**: the replacement is written beside the reservation and renamed over it, rather
+// than written after a delete. A filesystem must give two files that exist at once two inodes, while one may hand the
+// inode just freed by a delete to the next file made -- ext4 does, APFS counts on -- and then the two files are one
+// file by any identity check, exact or rounded, and the case would decide by the disk it ran on rather than by the
+// comparison. `files()` holds that: two is the pair the fault reported, and one would fail here rather than pass.
 test('a release deletes no reservation but its own, where two inodes round to one Number', () => {
   const folder = sessionFolder(path.join(scratch(), 'state'), 'abc', NONE);
   const name = 'merged-heads-cache.json';
@@ -403,8 +408,9 @@ test('a release deletes no reservation but its own, where two inodes round to on
   const reservation = path.join(folder, reservationName(name, Math.floor(now / WINDOW)));
   const held = roundingInodes((fault) => {
     const release = reserveFile(folder, name, { windowMs: WINDOW, now });
-    rmSync(reservation);
-    writeFileSync(reservation, 'another process\n');
+    const beside = `${reservation}.another`;
+    writeFileSync(beside, 'another process\n');
+    renameSync(beside, reservation);
     release();
     return { files: fault.files(), left: existsSync(reservation) };
   });

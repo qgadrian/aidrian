@@ -464,14 +464,22 @@ test('a glob walks two folders whose inodes round to one Number as two folders',
   symlinkSync(config, path.join(second, 'alias'));
   // A fresh walk each time, so no answer rides on a cache another call filled.
   const reaches = (text) => globLinksTo({ text, dirs: [dir] }, config, linkWalk({}));
-  const rounded = (text) => roundingInodes(() => reaches(text), { first: [first, second] });
+  // The two folders exist at once, so every filesystem gives them two inodes and only the fault makes them one `Number`,
+  // which the window checks for itself: a disk that answered with one folder would fail here rather than pass.
+  const rounded = (text) => roundingInodes(() => ({
+    collide: statSync(first).ino === statSync(second).ino,
+    exact: statSync(first, { bigint: true }).ino !== statSync(second, { bigint: true }).ino,
+    answer: reaches(text),
+  }), { first: [first, second] });
   for (const text of [`${dir}/*/*`, `${dir}/**`]) {
     assert.equal(reaches(text), true, `${text}: the link in the second folder, on the inodes this disk hands out`);
-    assert.equal(rounded(text), true, `${text}: the second folder is not the first, so the link it holds is still found`);
+    const walked = rounded(text);
+    assert.deepEqual([walked.collide, walked.exact], [true, true], `${text}: one Number, two 64-bit identifiers`);
+    assert.equal(walked.answer, true, `${text}: the second folder is not the first, so the link it holds is still found`);
   }
   // And a folder that holds no such link still answers no, so the walk is reading entries rather than failing closed.
   rmSync(path.join(second, 'alias'));
-  for (const text of [`${dir}/*/*`, `${dir}/**`]) assert.equal(rounded(text), false, `${text}: no link to the config file`);
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) assert.equal(rounded(text).answer, false, `${text}: no link to the config file`);
 });
 
 test('ln, truncate, install, dd, git checkout --, git restore, and a glob that may name a guarded file change it', async (t) => {

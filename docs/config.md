@@ -2284,7 +2284,9 @@ that shrinks a doc lowers its pin in the same branch, where a reviewer sees the 
 Under `"fail"`, `aidrian lint budget --pin` only lowers and drops pins. It never adds a pin or raises one, and it exits 1
 naming each doc it left over budget. Pinning a new doc is then a hand edit to `config.json`, a decision a reviewer sees in the diff.
 `--pin` pins only the team's docs, never those of a `.aidrian.local.json` source, and it writes nothing while a knowledge
-index has an error, since a bucket it cannot read would lose its pins.
+index has an error, since a bucket it cannot read would lose its pins. An index that cannot be read is a problem of
+`aidrian lint budget` too, as it is of `aidrian check`, and no pin is judged by a doc that index would have named: a
+missing doc is reported as the index that could not be read, never as a pin to drop.
 
 A project already on `"fail"` whose baseline pins a doc above that doc's size, or pins a doc within budget or no longer
 indexed, starts failing `aidrian check` on the version that made a slack pin an error, where it was a warning before.

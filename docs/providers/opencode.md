@@ -920,7 +920,8 @@ tools. It does not test optional guards, project overrides, other tools or shell
 ## Coordinated sessions and personal settings
 
 With the optional cockpit installed, press **Ctrl+P → Aidrian: Settings → Cockpit**
-or **Aidrian: Configure cockpit**. Toggle individual sections, family usage, unused
+or **Aidrian: Configure cockpit**. The terminal's own settings surface holds the terminal's settings alone and
+takes no plugin entry, so every menu here is a command of the palette, searched for by the name `Aidrian`. Toggle individual sections, family usage, unused
 provider labels and the [detailed context breakdown](#context-meter-and-provider-usage),
 or enter a refresh interval (10–3600 seconds), sidebar PR count
 (1–10) and ticket prefixes such as `ENG|OPS`. Save applies terminal preferences
@@ -987,7 +988,12 @@ ends so reapplying a profile replaces native and later-installation consent and 
 a non-coordinator root's specialists from its recorded routing record. **Native inheritance**
 remains available across versions.
 
-In **Aidrian: Settings → Model profiles**, preview assignments before using a profile
+The picker is also a command of its own, **Aidrian: Model profiles** in the command palette and
+`/aidrian-profiles`, `/model-profiles` or `/profiles` from the prompt, so a session reaches it without the menu
+above it; the menu answers to `/aidrian` for the same reason. The terminal's own settings surface lists no plugin
+entry at all, so neither menu is reachable from it, and searching it for a profile finds nothing.
+
+In **Aidrian: Settings → Model profiles**, or that command, preview assignments before using a profile
 in the open session, in one new session, or as the project or personal
 default for new orchestrator sessions. The terminal stores
 these choices privately. Project selections take precedence across worktrees sharing

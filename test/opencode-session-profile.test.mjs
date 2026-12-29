@@ -8,6 +8,13 @@ import assert from 'node:assert/strict';
 import { applyToSession, openRoot, sameChoices } from '../plugins/aidrian-opencode-mod/session-profile.mjs';
 import { settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { applyChoices, coordinator, emptyRoles, inspectRoles, nativeRoles, profileVersion } from '../plugins/aidrian/opencode/orchestration.mjs';
+
+// Each case runs the command it means by its own identifier, so a command added beside it moves nothing here.
+function command(context, id) {
+  const found = settings(context).commands.find(entry => entry.id === id);
+  assert.ok(found, `${id} is not a registered command`);
+  return found;
+}
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectId } from '../plugins/aidrian/lib/project.mjs';
 
@@ -209,7 +216,7 @@ function menu(state, saved, keys, candidates, agents = [], version = profileVers
   } });
   state.context.ui.dialog.select = async value => { menus.push(value); return keys.shift(); };
   state.context.ui.dialog.prompt = async () => keys.shift();
-  return { menus, run: () => settings(state.context).commands[0].run() };
+  return { menus, run: () => command(state.context, 'aidrian.settings').run() };
 }
 
 test('named profiles reject mismatched servers and replace earlier consent on a compatible server', async () => {
@@ -801,7 +808,7 @@ test('a native role with an empty prompt is never offered, and a confirmed one t
 function defaultCommand(state, saved, { candidates = [], agents = [], version = profileVersion, data } = {}) {
   const { menus } = menu(state, saved, [], candidates, agents, version);
   Object.assign(state.context.data.location, data);
-  return { menus, run: () => settings(state.context).commands[2].run() };
+  return { menus, run: () => command(state.context, 'aidrian.profile.default').run() };
 }
 
 // The terminal's own data stores the command reads to resolve `default_agent` where the open root records no agent:

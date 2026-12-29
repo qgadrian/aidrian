@@ -2844,7 +2844,11 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
 The draft check reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`).
-On Codex, whose rollout is not read, it is silent.
+On Codex, whose rollout is not read, and on OpenCode, which reads no transcript at all
+([`transcripts: false`](providers/opencode.md#limits)) and supplies the review step alone as `review_evidence`,
+it is silent: nothing there derives a draft from the turn, so no send-back follows one.
+What obliges the session on those hosts is the project's own rule and the line
+[`aidrian pr checks`](config.md#keys) prints on a green draft, which every host runs the same way.
 It runs after the announce check and before the merge hand-back check.
 
 The file-backed Stop uses one regular descriptor and captures its end once. It scans backwards to the last qualifying

@@ -366,6 +366,41 @@ test('aidrian lint budget --pin pins the docs over budget under "warn", and unde
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
+test('knowledge.budgets.baseline ratchets down: under "fail" a shrunk doc must re-pin, and then cannot grow back', async (t) => {
+  const dir = tempDir(t);
+  mkdirSync(path.join(dir, '.aidrian/knowledge'), { recursive: true });
+  mkdirSync(path.join(dir, 'kb'));
+  const file = path.join(dir, '.aidrian/config.json');
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  // The doc stays over knowledge.budgets.taggedDocBytes in every run below, and is the only doc indexed, so its pin
+  // alone decides each verdict: no run can pass or fail for another doc, another budget, or the doc falling within one.
+  const write = (bytes) => writeFileSync(path.join(dir, 'kb/a.md'), 'a'.repeat(bytes));
+  const budgets = () => JSON.parse(readFileSync(file, 'utf8')).knowledge.budgets;
+  const lint = (args = []) => cliCall(['lint', 'budget', ...args, '--project', dir], { cwd: dir });
+  const over = (bytes) => `kb/a.md: ${bytes} bytes, over knowledge.budgets.taggedDocBytes (20)`;
+  const why = 'every route to testing reads it whole: split it into a short rule card and a reference, or drop its tags so only search finds it';
+  write(40);
+  writeFileSync(file, JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 20, enforce: 'fail', baseline: { 'kb/a.md': 40 } } } }));
+  const pinned = await lint();
+  assert.deepEqual([pinned.status, pinned.stderr], [0, `budget: warning: ${over(40)}, pinned in knowledge.budgets.baseline: ${why}\n`], 'a doc at its pin passes, over budget as it is');
+
+  write(30);
+  const shrunk = await lint();
+  assert.equal(shrunk.status, 1, 'a doc shrunk below its pin fails until the pin follows it down');
+  assert.equal(shrunk.stderr, `budget: ${over(30)}, pinned at 40 in knowledge.budgets.baseline: lower the pin to 30, since the bytes below a pin are room to grow back; run aidrian lint budget --pin\n`);
+
+  const repin = await lint(['--pin']);
+  assert.deepEqual([repin.status, repin.stdout], [0, 'budget: 1 doc pinned in .aidrian/config.json knowledge.budgets.baseline, rewritten\n']);
+  assert.deepEqual(budgets().baseline, { 'kb/a.md': 30 }, 'the pin follows the doc down');
+  const lowered = await lint();
+  assert.deepEqual([lowered.status, lowered.stderr], [0, `budget: warning: ${over(30)}, pinned in knowledge.budgets.baseline: ${why}\n`], 'the shrunk doc passes at its new pin');
+
+  write(40);
+  const regrown = await lint();
+  assert.equal(regrown.status, 1, 'the bytes the shrink gave up cannot come back, since the pin is the smaller size now');
+  assert.equal(regrown.stderr, `budget: ${over(40)}, and past its pin in knowledge.budgets.baseline (30); a pinned doc may only shrink: ${why}\n`);
+});
+
 test('aidrian lint review: dead flow globs, a missing invariants doc, and a bad cite are errors; no invariants is a warning', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-lint-review-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

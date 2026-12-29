@@ -202,7 +202,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `knowledge.budgets.taggedDocBytes` | The bytes one tagged knowledge doc may have: [Knowledge budgets](#knowledge-budgets). |
 | `knowledge.budgets.untaggedDocBytes` | The bytes one untagged knowledge doc may have; `null`, the default, sets no cap: [Knowledge budgets](#knowledge-budgets). |
 | `knowledge.budgets.enforce` | What a doc over budget does: `"warn"`, the default, prints a warning; `"fail"` fails `aidrian check` and `aidrian lint budget`: [Enforcing the budgets](#enforcing-the-budgets). |
-| `knowledge.budgets.baseline` | The docs over budget when `"fail"` came on, each pinned at a size it may not pass, as `{ "<doc path>": <bytes> }`: [Enforcing the budgets](#enforcing-the-budgets). |
+| `knowledge.budgets.baseline` | The docs over budget when `"fail"` came on, each pinned at the size it has now and may not pass, as `{ "<doc path>": <bytes> }`: [Enforcing the budgets](#enforcing-the-budgets). |
 | `knowledge.defaults.codeStyle` | `false` takes the plugin's [default code-style doc](knowledge.md#default-code-style) out of every `code_style` route. `true`, the default, lists it after the project's own `code_style` docs, which win where they conflict. |
 | `skills.descriptionChars` | The longest skill or agent description, in characters (`aidrian lint skills` and `agents`). |
 | `skills.listingBytes` | The most bytes all skill names and descriptions may add up to (`aidrian lint skills`). |
@@ -2274,12 +2274,22 @@ A project with docs over budget already pins them first, then turns `"fail"` on:
    budget at its size in bytes now, such as `{ "docs/guest-crm.md": 29812 }`.
 2. Set `"enforce": "fail"` in the same change, and commit both.
 
-A pinned doc stays a warning while it is at or under its pin, and fails once it grows past it, so a pinned doc may only shrink.
-A pin above its doc's size, or on a doc within budget or no longer indexed, is a warning to lower or drop it.
+A pinned doc stays a warning while it is at its pin, and fails once it grows past it, so a pinned doc may only shrink.
+Under `"fail"` a pin states the size its doc has now and nothing else, so a pin above its doc's size, or on a doc within
+budget or no longer indexed, is an error naming the pin to lower or drop; under `"warn"` each is a warning instead.
+The bytes between a pin and a smaller doc are room to grow back to the old pin, which is the ratchet going slack: one
+change may shrink a 29182-byte doc to 25000, and a later one add all 4182 bytes back, both within the pin. So the change
+that shrinks a doc lowers its pin in the same branch, where a reviewer sees the new ceiling in the diff.
+
 Under `"fail"`, `aidrian lint budget --pin` only lowers and drops pins. It never adds a pin or raises one, and it exits 1
 naming each doc it left over budget. Pinning a new doc is then a hand edit to `config.json`, a decision a reviewer sees in the diff.
 `--pin` pins only the team's docs, never those of a `.aidrian.local.json` source, and it writes nothing while a knowledge
 index has an error, since a bucket it cannot read would lose its pins.
+
+A project already on `"fail"` whose baseline pins a doc above that doc's size, or pins a doc within budget or no longer
+indexed, starts failing `aidrian check` on the version that made a slack pin an error, where it was a warning before.
+`aidrian lint budget --pin` writes the pins the rule asks for, and its diff is the sizes those docs have now; nothing
+else about the budgets changed, so no doc goes over budget that was within it.
 
 The key `docs.alwaysBudgetBytes` moved here as `alwaysBytes`; a `config.json` that still sets it gets an error naming the new key.
 [knowledge.md](knowledge.md#shaping-buckets) says how to shape buckets that stay within the budgets.

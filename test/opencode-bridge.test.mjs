@@ -190,9 +190,14 @@ const AFTER_ONLY = Object.freeze(Object.fromEntries(Object.entries(EVENTS).filte
 // The bridge set up on a fake context and spawn, with the tool events alone unless `events` says otherwise: `fire(event)`
 // runs its execute.after callback.
 async function bridge({ context = fakeContext(), spawn = fakeSpawn(), env = ENV, events = AFTER_ONLY, ...seams } = {}) {
-  assert.equal(await setup(context, { spawn: spawn.spawn, env, node: '/opt/node22/bin/node', events, ...seams }), undefined);
+  // Setup answers this setup's guard registration, the word install.mjs keys its delivered skill text on. Which of the
+  // two it is turns on what each case routes and refuses, so here it is only held to being one of them, never to
+  // nothing: the word's own meaning is pinned in test/guard-receipt-bridge.test.mjs, against the trace line that
+  // carries the same fact, and test/configured-merge.test.mjs holds what each answer is delivered.
+  const registration = await setup(context, { spawn: spawn.spawn, env, node: '/opt/node22/bin/node', events, ...seams });
+  assert.ok(['registered', 'unregistered'].includes(registration), `setup answered ${JSON.stringify(registration)}`);
   const fire = (event) => context.hooks['execute.after'](event);
-  return { context, calls: spawn.calls, fire };
+  return { context, calls: spawn.calls, fire, registration };
 }
 
 const sent = (call) => JSON.parse(call.stdin);
@@ -362,7 +367,8 @@ test('a route list that is missing, no JSON, or no list registers no tool hook, 
   for (const [name, routes] of Object.entries(cases)) {
     const trace = path.join(ROOT, `trace-routes-${name}.jsonl`);
     const context = fakeContext();
-    assert.equal(await setup(context, { spawn: fakeSpawn().spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace }, routes }), undefined, name);
+    // No route list is no guards, so the registration it answers with is the refusing one.
+    assert.equal(await setup(context, { spawn: fakeSpawn().spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace }, routes }), 'unregistered', name);
     assert.deepEqual(Object.keys(context.hooks), ['create.before', 'context', 'compaction'], name);
     assert.deepEqual(traceLines(trace).map(({ step, status }) => [step, status]), [['skip', 'routes'], ['setup', 2]], name);
   }
@@ -1122,11 +1128,13 @@ test('setup resolves when one registration rejects, still makes the other, and t
   await settle();
   await contextFails.hooks.compaction(request('ses_main'));
   assert.equal(lostContext.calls.length, 2, 'a deleted session drops its start with no context hook too');
-  assert.equal(await setup(null, { spawn: fakeSpawn().spawn, env: ENV }), undefined, 'not even a context');
-  assert.equal(await setup(fakeContext(), null), undefined, 'no seams');
+  // A setup that cannot run answers the refusing registration rather than nothing: the installer keys the delivered
+  // merge text on this word, so a setup that threw before it knew must read as a host with no guards.
+  assert.equal(await setup(null, { spawn: fakeSpawn().spawn, env: ENV }), 'unregistered', 'not even a context');
+  assert.equal(await setup(fakeContext(), null), 'unregistered', 'no seams');
   const throwing = { get scripts() { throw new Error('no scripts here'); } };
   for (const seams of [throwing, { spawn: fakeSpawn().spawn, env: ENV, scripts: 42 }, { env: ENV, scripts: null }]) {
-    assert.equal(await setup(fakeContext(), seams), undefined, 'a scripts seam that throws or is no string');
+    assert.equal(await setup(fakeContext(), seams), 'unregistered', 'a scripts seam that throws or is no string');
   }
 });
 

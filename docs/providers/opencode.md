@@ -3343,7 +3343,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
+| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.6.6 (checks), 2.7.0 (delivery) | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. `node scripts/opencode-child-delivery-proof.mjs` verified [the delivery write](#the-delivery-write-at-a-childs-idle). It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
 | `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
 
 ### Live Bash probe
@@ -3392,6 +3392,25 @@ These runs cover one follow-up within the same process and one level of nesting.
 `node scripts/opencode-restart-proof.mjs` separately resumed the original child across two standalone
 restarts on 2.6.4. A temporary recording route saw the same root `session_id` and child `agent_id` on
 each successful read. Shared-service restarts, deeper trees, Code Mode and scheduled calls remain unverified.
+
+### The delivery write at a child's idle
+
+`node scripts/opencode-child-delivery-proof.mjs` runs a standalone session with a scripted loopback model on a default
+install, which is `GUARDS` with no plugin option. A root dispatches one `general` child whose prompt carries a
+`Handoff file:` marker, and the child answers with its machine handoff and nothing else: the probe's answers give it no
+file tool and no shell, so the only thing that can write that file is the child stop. On 2026-12-29, OpenCode 2.7.0
+wrote it. The child stop's payload carried neither transcript field, the markers of the original dispatch, a
+`started_at` of the child session's creation, and `settled: true`; the dispatch folder held that one file, with the
+child's report as its JSON object, and the `stop` row recorded `handoffs_written: 1` with no send-back.
+`node --test test/opencode-child-delivery-proof.test.mjs` replays the shapes with no model, including the ones that must
+fail: a request with no vouch, one with none at all, markers other than the dispatch's, a transcript field, a second
+child stop, and a row that records no write.
+
+Two readings of `settledTurn` come from the same host version. A child's final assistant message carries
+`finish: "stop"` with no `error` and no `retry`, and a message that only called a tool carries `finish: "tool-calls"`.
+A child turn the provider failed with a 500 fired no `experimental.idle` for that child at all in two readings, so the
+hook saw no stop to write from; that is an observation of two runs and not a guarantee, which is why the vouch is
+withheld on anything but the finished shape rather than granted on the absence of a failure.
 
 ### Independent shell probe
 

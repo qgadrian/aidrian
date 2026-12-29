@@ -382,7 +382,7 @@ export function reviewDispatch(messages) {
 
 // Whether the idle snapshot's last assistant message ends a turn the model finished: `finish: 'stop'` with no error and
 // no retry. On OpenCode 2.7.0 a child's final message carries exactly that, and the message that only called a tool
-// carries `finish: 'tool-calls'` (docs/providers/opencode.md#child-guard-probes). Anything else is none, a snapshot that
+// carries `finish: 'tool-calls'` (docs/providers/opencode.md, the delivery write at a child's idle). Anything else is none, a snapshot that
 // could not be read included, so a delivery that rests on this is withheld rather than written from a partial report.
 // It reads only the message the report itself came from (lastAssistantText), so a send-back's synthetic message earlier
 // in the snapshot does not make the corrected turn unsettled.

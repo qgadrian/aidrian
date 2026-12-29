@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
 
 const reminder = 'IDLE_RECHECK';
@@ -19,7 +20,8 @@ const missing = 'docs/idle-proof-missing.md';
 
 const childScript = 'hook-subagent-stop.mjs';
 
-export const candidate = { event: 'SubagentStop', script: childScript, fixture: 'subagent-stop' };
+// The child route as the default registry holds it, for the evidence pair its fixtures carry (opencode-evidence.mjs).
+export const candidate = GUARDS.find((row) => row.script === childScript);
 export const replies = { '<missing_report>': `Wrote \`${missing}\`.`, '<clean_report>': initial };
 
 // Only the first stop of each independent run is evidence. The corrected stop is never the control.
@@ -122,7 +124,8 @@ function configure(dir, port, enabled, shared, bridge) {
     }` : `
     import { spawnSync } from 'node:child_process';
     ${shared ? `import { lastAssistantText } from ${modulePath('call.mjs')};` : ''}`;
-  const setup = bridge ? `await bridge.setup(ctx, { spawn: record, guards: [...GUARDS, ${JSON.stringify(candidate)}] });` : 'let sent = false;';
+  // The default registry, which holds the child route: the probe exercises what an install without the option runs.
+  const setup = bridge ? 'await bridge.setup(ctx, { spawn: record, guards: GUARDS });' : 'let sent = false;';
   const correction = bridge ? '' : `
         let text = parentID && !sent && ${enabled && !shared} ? '${reminder}' : '';
         if (${shared} && parentID) {

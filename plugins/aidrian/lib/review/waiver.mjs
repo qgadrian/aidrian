@@ -58,7 +58,7 @@ import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, LATE_ACCEPTED, noHigher, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
-import { NO_JUDGE } from './publish.mjs';
+import { JUDGE_AGENT, NO_JUDGE } from './publish.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
 import { heldWaiver } from './settled.mjs';
@@ -154,7 +154,9 @@ function itemProblem(item, stageOf) {
 }
 
 // The agent a waiver's judge is, as a host names it in the dispatch log: the plugin's code-reviewer, or a project's.
-const JUDGE_TYPE = /^(?:aidrian[:-])?code-reviewer$/u;
+// One definition, in publish.mjs, where the posted copy reads the same shape to tell a judge's verdict from the
+// session's own (judgeMarker): two would drift, and the copy would then credit a judge this file never took one from.
+const JUDGE_TYPE = JUDGE_AGENT;
 // Why the verdict `entry` names no judge this session dispatched, or null. `aidrian pr auto-merge` and the merge guard
 // each ask it of the verdict they take, so one recorded with no `--judge` never stands.
 export const judgeProblem = (args) => judgeDispatch(args).problem ?? null;

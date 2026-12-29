@@ -453,6 +453,13 @@ function withoutLocal(state) {
     if (!isObject(entry)) continue;
     delete entry.judge_id;
     delete entry.session;
+    // Who ruled, as every copy says it: the judge's own name, which this copy may post, else the marker of what the
+    // entry holds, and nothing where it marks nothing (judgeMarker). So this copy carries no word of the record's own
+    // text for it either, and a text check a project configured over those words cannot leave the line naming nobody.
+    if (typeof entry.judge !== 'string' || JUDGE_AGENT.test(entry.judge)) continue;
+    const marked = judgeMarker(entry.judge);
+    if (marked) entry.judge = marked;
+    else delete entry.judge;
   }
   return view;
 }
@@ -511,20 +518,40 @@ const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
 // another machine never reads a judge's ruling as the Human's.
 export const JUDGE_RULING = 'judge:';
 
-// What a merge-guard verdict's `judge` says when the session recorded it with no judge at all, which only a `refuse`
-// may be (lib/review/waiver.mjs appendVerdict): in words, that no judge ruled it. It lives beside JUDGE_RULING because
-// the copy below must let it through as it is: it is the absence of a name, not one, so withholding it with the names
-// would leave the line reading `by a judge` of a verdict no judge ruled.
+// What a merge-guard verdict's `judge` holds, which lib/review/waiver.mjs writes and this file must read (appendVerdict
+// settles it at the one place a verdict is written): the agent type of the judge's own dispatch, JUDGE_AGENT's three
+// spellings of a code-reviewer, or NO_JUDGE, in words, where the session recorded the verdict with no judge at all,
+// which only a `refuse` may be. A record an older plugin wrote holds neither: the recording agent's name, or
+// `"unknown"`.
+export const JUDGE_AGENT = /^(?:aidrian[:-])?code-reviewer$/u;
 export const NO_JUDGE = 'no judge, recorded by the session itself';
+
+// What marks a verdict as the session's own on a copy, as JUDGE_RULING marks a ruling as a judge's: the copies post this
+// in place of NO_JUDGE's words, and lib/review/state.mjs waiverLines writes the words itself. So a text check a project
+// configured over those words leaves the line saying who recorded the verdict all the same, and no copy reposts text
+// the project asked to keep off the forge.
+export const SESSION_VERDICT = 'session:';
 function judgeKept(source, out) {
   if (typeof source.by === 'string' && source.by.startsWith(JUDGE_RULING) && typeof out.by !== 'string') out.by = JUDGE_RULING;
   // The same for a merge-guard verdict's judge, which is the one `judge` any copy sees as a string: a stand-in judge's
-  // is gone by here (withoutEvidence) and an extension's is an object. A text check a project configured may match a
-  // reviewer's own name, and the line would then say nobody ruled a verdict a judge did, so the marker stands for it.
-  // NO_JUDGE is no name and needs none: nothing falls back to a judge that never ruled.
-  if (typeof source.judge === 'string' && source.judge !== NO_JUDGE && typeof out.judge !== 'string') out.judge = JUDGE_RULING;
+  // is gone by here (withoutEvidence) and an extension's is an object. A text check a project configured may match the
+  // judge's own name, or the words of a verdict no judge ruled, and the line would then name nobody: the marker of
+  // whichever it was stands for it, and neither marker holds any text the check withheld.
+  if (typeof source.judge === 'string' && typeof out.judge !== 'string') {
+    const marked = judgeMarker(source.judge);
+    if (marked) out.judge = marked;
+  }
   return out;
 }
+
+// The marker a verdict's `judge` stands for on a copy, or null where no copy says who ruled: a judge's dispatch (its
+// agent type, or either marker read back from a copy) or the session's own record. A value that is neither, which only a
+// record an older plugin wrote holds, marks nothing: in a copy its name cannot be told from one a judge's dispatch gave,
+// and a line that credited a judge for it would claim what no reader can check.
+const judgeMarker = (value) => {
+  if (value === NO_JUDGE || value === SESSION_VERDICT) return SESSION_VERDICT;
+  return value === JUDGE_RULING || JUDGE_AGENT.test(String(value)) ? JUDGE_RULING : null;
+};
 
 // The allowlisted copy, every string and every data-bearing key of it through every text check, as a backstop (G1): a
 // path or a defined name can match a configured pattern or a private word too.
@@ -669,24 +696,19 @@ function allowlisted(state, post, counter) {
     if (!isObject(source) || !pair(source.flow, source.invariant)) return drop();
     return object(source, { flow: (value) => value, invariant: (value) => value, ...extra });
   };
-  // A merge-guard verdict's judge (waivers above): the agent type of the dispatch it came from, kept for a name the
-  // plan or config defines, else reduced to the marker alone, as a ruling's `by` is (judgeBy), so the line still says a
-  // judge ruled where the name may not be posted. NO_JUDGE is kept as it is: it names no agent.
-  // The field is read as it stands, never by whether the entry still carries the judge's agent id: no copy keeps that
-  // id, so a machine that adopted a copy and posts it again has none, and an absent id would read every judge's verdict
-  // there as one the session recorded itself (R3-5 of pull request 1407). The writer settles which it is, at the one
-  // place a verdict is written (waiver.mjs appendVerdict), which is what lets every reader here trust two values and
-  // nothing else.
-  // Two residuals, stated rather than gated (pull request 1407, R3-6 and R2-4). A verdict an older plugin recorded holds
-  // the recording agent's name or `"unknown"`, which in a copy cannot be told from a name a judge's dispatch gave, so
-  // its line may credit a judge that never ruled; nothing here can name the judge of another machine's old entry, and no
-  // verdict recorded from now on holds either value. And a text check a project configures over the words below drops
-  // them, leaving the line naming nobody, which claims nothing: restoring them would repost the text the project asked
-  // to keep off the forge, and carrying the same fact in a second key is a gate for one contrived configuration.
+  // A merge-guard verdict's judge (waivers above): the name of the judge's dispatch where the plan or config defines
+  // that reviewer, else the marker of what the entry says (judgeMarker), as a ruling's `by` is reduced to `judge:`
+  // (judgeBy) — so the line still says who ruled where the name may not be posted, and a copy carries no word of the
+  // record's own text for it. A value neither marker covers is left out and counted, and the line then says nothing of
+  // who ruled: only a record an older plugin wrote holds one, the recording agent's name or `"unknown"`, which in a copy
+  // cannot be told from a name a judge's dispatch gave.
+  // Which of the two it is comes from the field itself, never from whether the entry still carries the judge's agent id:
+  // no copy keeps that id, so a machine that adopted a copy and posts it again has none, and an absent id would read
+  // every judge's verdict there as one the session recorded itself (R3-5 of pull request 1407). The writer settles it at
+  // the one place a verdict is written (waiver.mjs appendVerdict), which is what lets this read two values and no more.
   const judgeName = (value) => {
-    if (value === NO_JUDGE) return value;
-    if (typeof value !== 'string') return drop();
-    return names.reviewers.has(value) ? value : JUDGE_RULING;
+    if (typeof value === 'string' && names.reviewers.has(value) && JUDGE_AGENT.test(value)) return value;
+    return judgeMarker(value) ?? drop();
   };
   // A judge's ruling keeps `judge:<name>` for a name the plan or config defines, else `judge:` alone; a person's name
   // is left out.

@@ -17,7 +17,7 @@ import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSumma
 import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
-import { NO_JUDGE, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { NO_JUDGE, postedCopy, SESSION_VERDICT } from '../plugins/aidrian/lib/review/publish.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { anchorClones, MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
@@ -1848,12 +1848,30 @@ test('the posted copy says who ruled a verdict: the judge, the marker where its 
     const hidden = postedCopy(state, { ...post, checker: { allows: (value) => !String(value).includes('code-reviewer') } }).copy;
     assert.equal(line(hidden, 'waive').includes(': waive by a judge'), true, `${visibility}: ${line(hidden, 'waive')}`);
     assert.equal(line(hidden, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(hidden, 'refuse')}`);
+    // No copy carries the words of a verdict no judge ruled, only the mark of it, so a text check a project configured
+    // over those words leaves the line saying who recorded it all the same, and reposts nothing it withheld.
+    const filtered = postedCopy(state, { ...post, checker: { allows: (value) => !String(value).includes('session itself') } }).copy;
+    assert.equal(line(filtered, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(filtered, 'refuse')}`);
+    assert.ok(JSON.stringify(filtered.waivers).includes(SESSION_VERDICT) && !JSON.stringify(filtered.waivers).includes('session itself'), `${visibility}: the mark, not the words`);
     // A copy holds no judge's agent id, so a machine that adopts one and posts it again has only the field itself to go
     // by: a judge's verdict stays a judge's, and the session's stays the session's. Reading it by that id instead
     // turned an adopted judge's waive into a verdict no judge ruled (R3-5 of pull request 1407).
     const again = postedCopy(copy, post).copy;
-    assert.deepEqual(again.waivers.map((entry) => entry.judge), copy.waivers.map((entry) => entry.judge), `${visibility}: a round trip changes nobody`);
+    assert.deepEqual(waiverLines(again), waiverLines(copy), `${visibility}: a round trip changes nobody`);
   }
+  // A verdict an older plugin recorded holds the recording agent's name, or "unknown": no copy can tell that from a name
+  // a judge's dispatch gave, so none of them says who ruled it, and the line claims nobody rather than a judge.
+  const legacy = emptyState(5, 'acme/notes');
+  roundLimit(legacy);
+  waiver(legacy, { verdict: 'refuse', judged: false });
+  Object.assign(legacy.waivers.at(-1), { judge: 'unknown' });
+  for (const visibility of ['PRIVATE', 'PUBLIC']) {
+    const { copy } = postedCopy(legacy, { reading: { visibility, inside: true }, names: [], checker: { allows: () => true } });
+    assert.equal(copy.waivers[0].judge, undefined, `${visibility}: no copy keeps it`);
+    assert.match(line(copy, 'refuse'), /^- round_cap on `abcdef1`: refuse/u, `${visibility}: the line keeps the kind, head, and verdict`);
+    assert.doesNotMatch(line(copy, 'refuse'), / by /u, `${visibility}: ${line(copy, 'refuse')}`);
+  }
+  assert.equal(legacy.waivers[0].judge, 'unknown', 'this machine\'s own record is left as it is');
 });
 
 test('parallel issues of a run that each count the budget below its most: the merge guard takes the last waived merge for one, under the ledger lock, and refuses the other', async (t) => {

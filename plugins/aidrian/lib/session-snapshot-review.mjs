@@ -140,6 +140,10 @@ export function reviewSection(ctx, rows, plan = {}) {
   if (row === null) return null;
   // The records folder is resolved again and must lie inside no checkout, as every folder this snapshot reads below
   // the state folder is; the reader builds the one file name under the state folder it is given.
+  // **An accepted residual of pull request #1361, rated `contrived`:** the record read checks the file's type, link
+  // count, and size, and never its owner, so a `reviews` folder under a directory another local account may write
+  // could hand this section a planted record. Nothing guards it here: the section is display data no hook, gate, or
+  // agent decides from.
   ownPath(ctx, recordsFolder(ownState(ctx)));
   // **A row whose own repository no reader may compare has no record here.** `row.repo` is bounded text and nothing
   // more (isChangeRow), so a cached row can carry `notes`, which repoName reads as no repository at all. The reader

@@ -302,3 +302,35 @@ test('profile replaces effort-only settings but still checks variants and native
   const native = projectRoles([{ id: coordinator }, { id: worker, ref: models[1] }]);
   assert.throws(() => launchPlan(profile('openai', native), {}, models), /native/);
 });
+
+// The host's settings surface lists no plugin entry, so the picker is reachable on its own: by its own title in the
+// command palette and by name from the prompt, without the plugin's menu above it.
+test('the profile picker is its own command, by palette title and by slash name', async t => {
+  const cwd = process.cwd();
+  const fixture = mkdtempSync(join(tmpdir(), 'profiles-command-'));
+  t.after(() => { process.chdir(cwd); rmSync(fixture, { recursive: true, force: true }); });
+  process.chdir(fixture);
+  const state = { projects: {}, cockpit: {} };
+  const titles = [];
+  const menu = settings({
+    location: { directory: process.cwd() },
+    storage: { store: () => [state, fn => fn(state)] },
+    data: { location: { model: { sync: async () => {}, list: () => [] } } },
+    client: { rpc: () => ({ inspect: async () => assert.fail('the picker read the profile before a selection') }) },
+    ui: { router: { current: () => ({ type: 'home' }) }, model: { current: () => undefined }, dialog: {
+      select: ({ title }) => { titles.push(title); return undefined; },
+      confirm: () => assert.fail('no confirmation belongs to opening the picker'),
+      alert: ({ message }) => assert.fail(message),
+    } },
+  });
+  const picker = menu.commands.find(entry => entry.id === 'aidrian.profiles');
+  assert.equal(picker.title, 'Aidrian: Model profiles');
+  assert.equal(picker.palette, true);
+  assert.deepEqual(picker.slash, { name: 'aidrian-profiles', aliases: ['model-profiles', 'profiles'] });
+  await picker.run();
+  assert.equal(titles.length, 1);
+  assert.match(titles[0], /^Model profiles · Default: /u);
+  // The menu itself answers to a name of its own too, so neither surface depends on the other.
+  const main = menu.commands.find(entry => entry.id === 'aidrian.settings');
+  assert.deepEqual(main.slash, { name: 'aidrian', aliases: ['aidrian-settings'] });
+});

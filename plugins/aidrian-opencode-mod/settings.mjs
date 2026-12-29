@@ -576,8 +576,8 @@ export function settings(context) {
     if (key === 'models') return assignments(context, state.projects[project], draft => update(s => { s.projects[project] = draft; }), state);
     if (key === 'start') return start(context, state);
   }
-  const command = (id, title, action) => ({
-    id, title, palette: true,
+  const command = (id, title, action, extra = {}) => ({
+    id, title, palette: true, ...extra,
     run: async () => {
       try {
         await action();
@@ -589,7 +589,12 @@ export function settings(context) {
   });
   return {
     current: () => preferences(context.options, state.cockpit),
-    commands: [command('aidrian.settings', 'Aidrian: Settings', menu), command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit),
+    // The host's own settings surface takes no plugin entry, so each menu this one would be looked for in is a command
+    // of its own: the profile picker opens from the prompt by name, without the menu above it.
+    commands: [command('aidrian.settings', 'Aidrian: Settings', menu, { slash: { name: 'aidrian', aliases: ['aidrian-settings'] } }),
+      command('aidrian.profiles', 'Aidrian: Model profiles', profiles,
+        { slash: { name: 'aidrian-profiles', aliases: ['model-profiles', 'profiles'] } }),
+      command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit),
       command('aidrian.profile.default', 'Aidrian: Apply default profile', applyDefault)],
   };
 }

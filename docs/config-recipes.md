@@ -117,9 +117,9 @@ What it adds to full autonomy:
   sets none, so protect it with no bypass.
 - [`projectRun.allow`](config.md#project-run) lets the `project-autopilot` skill start a run. Its other keys keep
   their defaults: one issue at a time, at most 300 sessions a run, and 6 hours an issue.
-- **On OpenCode**, as in all four recipes, it leaves that host's default install, which registers no blocking route:
-  no Bash rule, write rule, GitHub or tracker check, agent gate, or child-Stop check runs, so a run's own sessions
-  write, merge, and report with nothing but this config holding them. `aidrian check` there reports "This install asks
+- **On OpenCode**, as in all four recipes, it leaves that host's default install, which registers no tool route:
+  no Bash rule, write rule, GitHub or tracker check, agent gate, or config guard runs, so a run's own sessions
+  write, merge, and report with nothing but this config and the two Stop routes holding them. `aidrian check` there reports "This install asks
   for none of them". A run with nobody watching needs a host whose guards are unconditional, and the opt-in is not
   that: it authorizes no unattended work ([Session guards on OpenCode](#session-guards-on-opencode)).
 
@@ -205,9 +205,9 @@ What it turns on:
   ([Screens checked on every device](#screens-checked-on-every-device)).
 - `decidedBy: "product-manager"` lets a `product-manager` agent's recorded verdict settle the feedback's product choices
   ([Who decides](config.md#who-decides)). Without it, a draft with one open choice waits for the Human.
-- **On OpenCode** none of this reaches the host's own checks: the recipe leaves the default install, which registers no
-  blocking route, so `merge-review`, `ready-hold`, `ready-checks` and `public-text` hold nothing there, and no agent
-  gate, config guard, or child-Stop check runs either. `aidrian pr auto-merge` refuses such an install at
+- **On OpenCode** almost none of this reaches the host's own checks: the recipe leaves the default install, which
+  registers no tool route, so `merge-review`, `ready-hold`, `ready-checks` and `public-text` hold nothing there, and no
+  agent gate or config guard runs either. The child-Stop checks of a subagent's report do run, there as anywhere. `aidrian pr auto-merge` refuses such an install at
   [the host row](providers/opencode.md#the-merge-gates-host-row), since nothing there would have judged the merge call,
   and the opt-in is that row's precondition and no licence ([Session guards on OpenCode](#session-guards-on-opencode)).
 
@@ -265,9 +265,9 @@ What it turns on, and where it stops:
   On Codex it writes a brief for a person to resume.
 - The same screen check as full autonomy, with the same needs: while feedback is on, a pull request whose changes
   match the list in force on the default branch and the base owes product feedback.
-- **On OpenCode** the recipe leaves the same default install as the others, with no blocking route registered, so the
-  merge and the ready mark it runs alone are held by no Bash rule or GitHub check there, and no agent gate or
-  child-Stop check reads a subagent's work. [The host row](providers/opencode.md#the-merge-gates-host-row) refuses the
+- **On OpenCode** the recipe leaves the same default install as the others, with no tool route registered, so the
+  merge and the ready mark it runs alone are held by no Bash rule or GitHub check there, and no agent gate reads a
+  subagent's call; the child-Stop checks of what it reports run either way. [The host row](providers/opencode.md#the-merge-gates-host-row) refuses the
   merge for that reason ([Session guards on OpenCode](#session-guards-on-opencode)).
 
 ## Hands-on
@@ -305,17 +305,19 @@ What it turns on:
 - The session-length reminder asks before a handoff, and the handoff writes a brief only.
 - Persona-audit triage confirms each issue before creating it.
 - **On OpenCode** the main-checkout guard above waits on that host's own opt-in: the recipe leaves the default install,
-  which registers no blocking route, so no write rule refuses an edit of a tracked file, no Bash rule refuses a commit
+  which registers no tool route, so no write rule refuses an edit of a tracked file, no Bash rule refuses a commit
   there, and no agent gate or config guard holds a subagent, until the plugin entry carries `"sessionGuards": true`.
   This recipe's attended work in a task worktree is what that option is for
   ([Session guards on OpenCode](#session-guards-on-opencode)).
 
 ## Session guards on OpenCode
 
-No recipe here touches OpenCode's own config, so each of the four leaves that host's default install, which registers no
-blocking route at all: root Stop and the hooks that only observe a call run, and the plugin entry's
-`options.sessionGuards` is what admits the rest, since without it the install drops the `PreToolUse` event whole
-(`eventsFor` in `plugins/aidrian/opencode/routes.mjs`).
+No recipe here touches OpenCode's own config, so each of the four leaves that host's default install, which refuses no
+tool call at all: root Stop, the child Stop that checks and delivers what a subagent reports, and the hooks that only
+observe a call run, and the plugin entry's `options.sessionGuards` is what admits the rest, since without it the install
+drops the `PreToolUse` event whole (`eventsFor` in `plugins/aidrian/opencode/routes.mjs`). The two Stop routes share one
+`experimental.idle` callback and no tool call passes through it, which is why they are in the default registry and the
+five tool routes are not.
 The choice is at the install line and not in `.aidrian/config.json`
 ([optional session guards](providers/opencode.md#optional-session-guards)).
 The `harness-setup` skill offers it as a question of its own, on every onboarding run whose `aidrian check` finds an
@@ -334,7 +336,10 @@ What a default install there does not run, on any recipe below:
 - The **GitHub** and **tracker** checks of a direct call.
 - The whole **agent gate** hook: the per-agent tool gates, the config guard that stops a subagent writing
   `.aidrian/config.json` or this machine's switches, and the handoff, project-run, confine and attempt-clone guards.
-- The **child-Stop** checks of what a subagent reports, its evidence check among them.
+
+What it does run, on every recipe: root Stop, and the child-Stop checks of what a subagent reports — the delivery check,
+which writes the `Handoff file:` a brief named when the agent itself did not, the marker, background and evidence
+checks, and the `stop` row behind the dispatch record.
 
 So on a **default** install there a recipe's own switches are all that hold a session, and the three recipes that merge
 alone are refused at [the host row](providers/opencode.md#the-merge-gates-host-row) for exactly that reason. Both halves

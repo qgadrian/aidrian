@@ -8,8 +8,10 @@
 // The delivery check: every .md or .json path the subagent's last message names must exist; when one does not, it is sent
 // back once, on the first stop of its turn, to write it or correct its report, and the send-back is recorded as a lesson
 // for that agent type (lib/lesson-signals.mjs). A handoff file its brief asked it to write and it did not (unwrittenHandoffs)
-// is the record its dispatcher reads. A transcript-free request only reports missing files. For transcript briefs the hook writes the agent's
-// final report there (deliverHandoffs), and sends it back for the file only when it has no report to write. While a
+// is the record its dispatcher reads. Where the hook has write authority for this run, its transcript or the host's
+// delivery request (lib/delivery-check.mjs writeAuthorized), it writes the agent's
+// final report there (deliverHandoffs), and sends it back for the file only when it has no report to write; with
+// neither it only reports the file as missing and never writes it. While a
 // background task of its own still runs and a later stop is sure, the file is not due: the host wakes the agent when that
 // task ends (wakingChildren: on Claude Code a shell's end notice or an agent's report), or the background check sends it
 // back, and the delivery check neither sends it back for the file nor records a lesson. A stop let end with only tasks the
@@ -40,7 +42,7 @@ import { CHILD_SEND_BACKS, childSendBacks, forgetChildSendBacks, storeChildSendB
 import { loadConfig } from '../lib/config.mjs';
 import { appendEvent } from '../lib/dispatch-log.mjs';
 import { blockingChildren, checkDelivery, runningChildren, sendsBack, sideStopRow, stopAgent, stopRow, undelivered, wakingChildren } from '../lib/dispatch-rows.mjs';
-import { deliverHandoffs, finalReport } from '../lib/delivery-check.mjs';
+import { deliverHandoffs, finalReport, writeAuthorized } from '../lib/delivery-check.mjs';
 import { claimProblem, passClaims, readCheckRuns, unsupportedClaims, validTurnId } from '../lib/check-runs.mjs';
 import { deny, isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost, isSideAgentStop } from '../lib/hosts/index.mjs';
@@ -196,7 +198,7 @@ export async function handle(input) {
       );
     }
     if (unwritten.length) {
-      const reason = input.agent_transcript_path ? handoffReason : reportOnlyReason;
+      const reason = writeAuthorized(input) ? handoffReason : reportOnlyReason;
       reasons.push(reason(unwritten));
     }
   }

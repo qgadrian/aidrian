@@ -13,6 +13,17 @@ export function reportRequest(input) {
   return request;
 }
 
+// The request that also authorizes the delivery write, or null. `settled: true` is the host's vouch for two things it
+// alone can see and the hook cannot: that these markers came from the prompt of the dispatch that started the session
+// now stopping, read at that launch and not from anything the child wrote, and that the turn ending gave its final
+// report rather than failing or being cut short. The authority reaches the delivery write and nothing else: no other
+// check reads this field, and a request without it permits reporting alone, which is what a host filling in `markers`
+// by itself gets. Every path rule still decides where a write may land (delivery-check.mjs briefHandoffs).
+export function deliveryRequest(input) {
+  const request = reportRequest(input);
+  return request?.settled === true ? request : null;
+}
+
 const MARKER_WORDS = String.raw`(?:handoff file:|\*\*handoff file:\*\*|\*\*handoff file\*\*:)`;
 const HANDOFF_MARKER = new RegExp(String.raw`^\s*(?:[-*]\s+)?${MARKER_WORDS}(?<value>[\s\S]*)$`, 'iu');
 const SENTENCE_MARKER = new RegExp(String.raw`[.!?;]\s+(?=${MARKER_WORDS})`, 'giu');

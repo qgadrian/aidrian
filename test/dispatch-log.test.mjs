@@ -323,6 +323,67 @@ test('report-only handoffs remain owed in preview and on the final stop, includi
   ]);
 });
 
+// The delivery write a host with no transcript gets, and the three states that must leave the disk alone. A role with no
+// file tool on such a host returned a review inline and it existed in one place, because nothing persisted it; the write
+// below is what persists it, and `settled` is the only thing that grants it. Each no-write case checks the file as well
+// as the exit, because a send-back and a write are decided apart (hook-subagent-stop.mjs).
+test('only a settled delivery request writes a transcript-free handoff, and only where the dispatch named', async (t) => {
+  const { dir, state, hook, log } = project(t);
+  const dispatch = path.join(state(), 'dispatch');
+  const own = path.join(dispatch, 'main-handoff-product-manager.json');
+  const elsewhere = path.join(dir, 'elsewhere.json');
+  const base = { cwd: dir, agent_id: 'a9', agent_type: 'aidrian:product-manager', stop_hook_active: false,
+    last_assistant_message: '{"status":"done","decision":"No critical-flow sign-off."}' };
+  const stop = (request, extra = {}) => hook('hook-subagent-stop.mjs',
+    { ...base, ...extra, ...(request === null ? {} : { handoff_request: { markers: [own], started_at: 1, ...request } }) });
+  const gone = (file) => assert.throws(() => lstatSync(file), { code: 'ENOENT' }, `${file} was written`);
+
+  // 1. An unverified dispatch. `briefFor` supplies no request at all for a dispatch it cannot tie to the launch it
+  // parsed, and a request the host did not vouch for carries no `settled`: neither writes, and neither does a
+  // `settled` of any shape but the boolean true.
+  gone(own);
+  assert.equal((await stop(null)).status, 0, 'no request owes nothing');
+  gone(own);
+  for (const settled of [{}, { settled: false }, { settled: 'true' }, { settled: 1 }, { settled: null }]) {
+    const sent = await stop(settled);
+    assert.equal(sent.status, 2, JSON.stringify(settled));
+    assert.match(sent.stderr, /The brief requests a handoff for this run/u, JSON.stringify(settled));
+    assert.doesNotMatch(sent.stderr, /this hook writes it there/u, 'an unvouched request promises no write');
+    gone(own);
+  }
+
+  // 2. A failed or interrupted turn. The bridge withholds the vouch for one (call.mjs settledTurn), so the hook sees the
+  // request of case 1; a turn that left no report at all cannot be written either, with the vouch or without it.
+  for (const message of [{ last_assistant_message: '' }, { last_assistant_message: undefined }]) {
+    assert.equal((await stop({ settled: true }, message)).status, 2, JSON.stringify(message));
+    gone(own);
+  }
+
+  // 3. A mismatched destination. The write lands on the marker the dispatch named and nowhere else: not on a path the
+  // agent's own report names, and not on a marker outside the dispatch folder or not named for this agent.
+  const other = path.join(dispatch, 'main-handoff-code-reviewer.json');
+  const outside = path.join(dir, 'outside-product-manager.json');
+  for (const markers of [[other], [outside], [path.join(dispatch, 'main-handoff-product-manager.txt')]]) {
+    await hook('hook-subagent-stop.mjs', { ...base, handoff_request: { markers, started_at: 1, settled: true } });
+    for (const file of markers) gone(file);
+  }
+  writeFileSync(elsewhere, 'untouched');
+  const named = await stop({ settled: true }, { last_assistant_message: `Done. Wrote the handoff to \`${elsewhere}\`.` });
+  assert.equal(named.status, 0, named.stderr);
+  assert.equal(readFileSync(elsewhere, 'utf8'), 'untouched', 'the path the report named is not a destination');
+  assert.equal(JSON.parse(readFileSync(own, 'utf8')).written_by, 'stop-hook', 'the marker the dispatch named took the report');
+
+  // The whole report reaches the marker as JSON, on a run of its own, and a second settled stop leaves it alone.
+  rmSync(own);
+  const wrote = await stop({ settled: true });
+  assert.equal(wrote.status, 0);
+  assert.equal(wrote.stderr, '');
+  assert.deepEqual(JSON.parse(readFileSync(own, 'utf8')), { status: 'done', decision: 'No critical-flow sign-off.' });
+  assert.equal((await stop({ settled: true }, { last_assistant_message: 'Later.' })).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(own, 'utf8')), { status: 'done', decision: 'No critical-flow sign-off.' });
+  assert.deepEqual(log().filter((row) => row.handoffs_written > 0).map((row) => [row.handoffs_written, row.sent_back_for]), [[1, []], [1, []]]);
+});
+
 test('report-only requests reject malformed arrays atomically and leave foreign handoffs alone', async (t) => {
   const { dir, state, hook, log } = project(t);
   const dispatch = path.join(state(), 'dispatch');

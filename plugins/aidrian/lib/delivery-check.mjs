@@ -7,8 +7,12 @@
 // The check also reads the subagent's brief: a handoff file the brief names on a `Handoff file: <path>` line, an absolute
 // `<state>/dispatch/*.json` path whose name holds the agent's own, must exist when it stops. A handback can reach another
 // session than the one that dispatched it, or none once that one has ended, so the file is the record its dispatcher reads.
-// Only a transcript can authorize a write. Markers supplied without one are checked for reporting alone.
-// When the agent stops without a transcript-requested file, with none of its own background tasks running, and is not sent back for another reason,
+// A write needs an authority (writeAuthorized): the agent's transcript, or a host's delivery request for this run, a
+// `handoff_request` whose `settled` is the host's vouch that the markers came from the verified dispatch and that the
+// turn ending gave its final report (brief-markers.mjs deliveryRequest). Markers supplied without either are checked
+// for reporting alone. The authority decides whether a report may be written at all, never where: every path rule
+// below still decides that, and no other check reads it.
+// When the agent stops without a requested file, with none of its own background tasks running, and is not sent back for another reason,
 // the stop hook writes its final report there (deliverHandoffs): a brief can name the file for an agent with no file tool or shell, or make it optional,
 // and the report is the handoff either way. The agent is sent back for it only when it has no report to write.
 // A handoff file counts as written only when it is a regular file changed at or after the subagent's transcript began,
@@ -31,7 +35,7 @@ import { ownIssue, ownsHandoff } from './project-run-guard.mjs';
 import { firstPrompt, readText, filesTouched, lastHandback } from './transcript.mjs';
 import { issueHeld, readUnattendedMark } from './unattended-mark.mjs';
 
-import { CLAIMED_PATHS, handoffMarkers, reportRequest } from './brief-markers.mjs';
+import { CLAIMED_PATHS, deliveryRequest, handoffMarkers, reportRequest } from './brief-markers.mjs';
 export { handoffMarkers };
 // A path an agent's last message names: a .md or .json token with a `/`, not inside a URL or a template, and not after
 // an ellipsis character, which shortens it, nor after `]` or `?`, where it is the tail of a glob such as `[ab]x/y.md`.
@@ -192,6 +196,12 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 // With `write: false`, nothing is written: the result is the delivery as it would be once every owed file is, with
 // `written` empty, so the stop hook decides on a send-back before it writes. A report the agent is sent back to correct
 // is not its last, and a file written from it would stand, since a later stop skips a handoff file that exists.
+// Whether anything may be written for this stop at all: the agent's own transcript, which is what a host that keeps one
+// supplies, or a host's delivery request for this run. Nothing else grants it, and neither grants anything but the
+// delivery write.
+export const writeAuthorized = (input) =>
+  (typeof input.agent_transcript_path === 'string' && input.agent_transcript_path !== '') || deliveryRequest(input) !== null;
+
 export function deliverHandoffs(input, delivery, { running = false, write = true } = {}) {
   const owed = delivery.unwritten ?? [];
   // A pending file is out of `claims` and `missing` too: a report that names it on a delivery line, such as a `Handoff:`
@@ -200,8 +210,8 @@ export function deliverHandoffs(input, delivery, { running = false, write = true
     const named = { claims: uncovered(input, delivery.claims, owed), missing: uncovered(input, delivery.missing, owed) };
     return { ...delivery, ...named, unwritten: [], pending: owed, written: [] };
   }
-  // Report-only markers stay owed even in the preview that decides whether to send a correction.
-  const report = owed.length && typeof input.agent_transcript_path === 'string' && input.agent_transcript_path ? finalReport(input) : null;
+  // A request with no write authority stays owed, in the preview that decides whether to send a correction too.
+  const report = owed.length && writeAuthorized(input) ? finalReport(input) : null;
   if (report === null) return { ...delivery, written: [] };
   const written = write ? writeHandoffs(owed, report, { since: delivery.since ?? null }) : [];
   const covered = write ? written : owed;

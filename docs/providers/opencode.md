@@ -1655,13 +1655,19 @@ reaches a wrapped server, and a consumer who never opted in never reads this sec
 [the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
 The `harness-setup` skill asks for it there as a question whose default is this one.
 
-What the default costs a dispatcher, which the two reasons above do not name: child Stop is in this option, and child Stop
-is the only route that runs `scripts/hook-subagent-stop.mjs`, the one caller of `deliverHandoffs`
-(`lib/delivery-check.mjs`). So on a default install the `Handoff file:` a brief named is written only where the agent
-wrote it itself: a path the agent missed, or derived its own name for, is neither filled from the agent's final report
-nor sent back for, and no `stop` row records that it was owed. A dispatcher reading
-[the dispatch record](../hooks.md#the-dispatch-record) sees `dispatch` rows with no `stop` rows beside them, which is
-this default and not a failure to write.
+Child Stop is **not** in this option, and was until the delivery write below. It is the only route that runs
+`scripts/hook-subagent-stop.mjs`, the one caller of `deliverHandoffs` (`lib/delivery-check.mjs`), so while it was
+opt-in the `Handoff file:` a brief named was written on a default install only where the agent wrote it itself: a path
+the agent missed, or derived its own name for, was neither filled from the agent's final report nor sent back for, and
+no `stop` row recorded that it was owed. A dispatcher reading
+[the dispatch record](../hooks.md#the-dispatch-record) then saw `dispatch` rows with no `stop` rows beside them. Two
+OpenCode-only days in one project left 320 dispatches and no `stop` row at all, and a role with no file tool returned
+its review inline, where it existed in one place and the dispatcher copied it out by hand.
+Neither reason above reaches that route: both of the default registry's blocking routes run on `experimental.idle`, one
+callback that no tool call passes through, so Code Mode costs nothing for them (`GUARDS` in
+`plugins/aidrian/opencode/routes.mjs`). It is in the default registry for that reason, and the five tool routes below
+are not. An install that opted in is no different here: the option adds no child-Stop route, so the handoff a brief
+named is filled from the agent's final report there too, on the same vouch and under the same path rules.
 
 For attended work in a task worktree, replace the existing plugin entry with the object form below.
 Keep the existing package reference if it differs. Only the boolean `true` enables the extra checks.
@@ -1674,9 +1680,8 @@ Keep the existing package reference if it differs. Only the boolean `true` enabl
 }
 ```
 
-This adds agent, Bash, file, direct GitHub and tracker checks to `execute.before`. It also checks
-child reports at idle. A child can receive a correction before the parent gets its final result,
-which can cost an extra model turn. Handoff checks never write the requested files. It refuses unknown
+This adds agent, Bash, file, direct GitHub and tracker checks to `execute.before`, and nothing else: child reports are
+checked at idle either way, and so is the handoff delivery below. It refuses unknown
 tools, including the outer Code Mode `execute` wrapper and session moves. Use `codemode: false` on
 individual MCP servers for direct calls. Ordinary wrapped tools may stop working. Remove the option
 to restore the default. Neither mode authorizes merging or unattended work: independent shells can
@@ -1692,11 +1697,13 @@ An edit of the tracked file triggered both guards. The model received the agent 
 order. A direct write to the tracked file triggered only the file guard's refusal. A write to ignored `allowed.md`
 succeeded and ran the Markdown post-hook. The same session then read the original tracked file, found it
 by `glob` and `grep`, and loaded the full installed `session-handoff` skill. Each of those four calls
-ran the agent gate successfully. The default guard registry still admits only root Stop.
+ran the agent gate successfully. The default guard registry admits the two idle routes and no tool route.
 
 `node scripts/opencode-package-child-proof.mjs` installs the committed plugin from a local Git
-repository on macOS. On OpenCode 2.6.6 the default skipped child Stop. With session guards,
+repository on macOS. On OpenCode 2.6.6, with the option off and with it on alike,
 a missing file claim triggered one child correction and a clean report passed immediately.
+The 2.6.6 readings for the option-off case were taken while child Stop was still opt-in, so what they
+record of it is the behaviour the option then added; the probe now asks for it on a default install too.
 The probe also checked turn IDs in two guarded resume cases. A resumed child that claimed
 its earlier test pass received one correction. A child that reran the same test passed
 without correction. These cases cover sequential turns without compaction.
@@ -2829,12 +2836,24 @@ is traced `codemode` whatever a route would have said. The refusal for a script 
 routes answered, and a call can match several: where one of them refused it in words, that refusal is what the caller
 reads, and the startup refusal stands in only where nothing else refused.
 
-`sessionGuards: true` enables `SubagentStop`. The default remains root Stop alone.
+`SubagentStop` is in the default registry beside root Stop: the two share this callback, so routing both registers one
+and refuses no tool call, and `sessionGuards: true` adds the five `execute.before` routes and nothing here.
 The bridge resolves the root and child together, sends the child's last reply and keeps corrections
 separate for each child. Relative claims use the child's own folder. Both folders must exist.
 A failed ancestry read skips startup and Stop for that idle. The next idle reads ancestry again.
-Only root sessions contribute context samples. The child route can report missing handoff files
-from the original dispatch. It never writes those files.
+Only root sessions contribute context samples.
+
+The child route reports the handoff files of the original dispatch, and writes one when the bridge vouches for that
+idle. The vouch is `settled: true` on the `handoff_request` the bridge sends (`opencode/briefs.mjs` `briefFor`), and it
+needs both halves: a brief whose every identity field still matches the session read, which is the dispatch
+verification `briefFor` already did, and a turn the model finished, the snapshot's last assistant message carrying
+`finish: "stop"` with no `error` and no `retry` (`opencode/call.mjs` `settledTurn`). Without it the request permits
+reporting alone, as a host that fills in `markers` by itself gets
+([the delivery check](../hooks.md#delivery-check)). The vouch authorizes the delivery write and nothing else: the
+marker must still be an absolute `.json` path in the project's `dispatch/` folder whose name holds the agent's own
+role, the issue-ownership and freshness rules still decide, and a path the child's own report names is never a
+destination. A read that failed, a turn the provider failed, and a turn that ended on a tool call all leave the file
+owed rather than written from a partial report.
 
 The verified child session read also supplies `child_token_total` for the [dispatch log](../dispatch-log.md).
 Input, output, reasoning, cache reads and cache writes must all be nonnegative safe integers, as must
@@ -2845,13 +2864,15 @@ and stops counts as one run at the latest total. Forks and reverts remain unveri
 
 On OpenCode 2.6.6, `node scripts/opencode-child-turn-proof.mjs` observed the same user message
 ID and creation time through a synthetic correction and a new pair on resume of the same child.
-With session guards enabled, the bridge uses the user message ID as `evidence_turn_id`
+The bridge uses the user message ID as `evidence_turn_id`
 on child shell records and child stops. A timestamp alone cannot resolve clock changes or ties.
 Two identical shell calls reused the same tool ID. At `execute.after` and idle, the assistant
 message ID and tool ID together identified each call and its preceding user message.
 The tool event itself has no direct user ID. This probe covers sequential turns without compaction.
 If the current user message cannot be identified, a scoped stop accepts no earlier test results.
-The default guard list leaves shell records unchanged. A verified new user message resets any
+Every registry that routes child idle carries it, this plugin's two among them: the scoped stop and the
+record it reads stand or fall together, so a child's completed shell call costs one more `session.context`
+read than it did while child Stop was opt-in. A verified new user message resets any
 interrupted child correction. Without a verified turn ID the next idle can inherit that correction.
 `node scripts/opencode-child-evidence-proof.mjs` verified both outcomes through the injected bridge:
 one correction when a resumed child claimed its earlier test pass, and no correction when it ran
@@ -3133,8 +3154,9 @@ does not satisfy the new request. The script chooses retirement; this does not t
 The production Stop route uses OpenCode's `experimental.idle` session hook. On a root session's idle
 it sends `hook-stop.mjs` the root session's own folder, `stop_hook_active`, `last_assistant_message`, the text of the
 last assistant message of `session.context`, which gives every message since the latest compaction, read under the
-same 2 s cap, and the idle hook's `background` as it came, as `opencode.background`. Child idle runs no
-stop route by default. With `sessionGuards: true`, child idle runs `SubagentStop` instead of root Stop.
+same 2 s cap, and the idle hook's `background` as it came, as `opencode.background`. Child idle runs `SubagentStop`
+instead of root Stop, on a default install as much as an opted-in one: the two routes share this callback, so routing
+both adds no registration and refuses no tool call.
 Unreadable ancestry skips both routes. A selected route needs both the session and root folders.
 A stop route's block sends the session back with a
 `session.synthetic` message holding the hook's reason. After delivery, the bridge sets `stop_hook_active`
@@ -3321,7 +3343,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
-| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. |
+| `hook-subagent-stop.mjs` | `SubagentStop` on `experimental.idle` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-child-idle-proof.mjs --bridge` verified one missing-file correction before parent completion, the revised result, dispatch records and a clean control. `--shared` runs the hook directly. It shares root Stop's callback, so routing it refuses no tool call and adds no registration ([the `setup` trace](#hooks)). |
 | `hook-session-end.mjs` | `SessionEnd` on `session.deleted` | yes | — | live on OpenCode 2.6.7 | `node scripts/opencode-root-delete-proof.mjs` archived a completed root, then deleted it. The archive ran no hook and kept its issue reads, and the session read back with `time.archived`; the delete removed those reads alone, and a second root's records stayed byte-for-byte identical. A root deleted under a live child published its own `session.deleted` before the child's, and left neither the child nor a listing of one. |
 
 ### Live Bash probe
@@ -3669,6 +3691,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`. For `subagent`, the adapter reads `output` and `metadata` to identify the child and mark a [background launch](#limits). The result is a launch receipt, not the child's final report. |
 | `transcript_path` | `hook-agent-gates.mjs` (the Human's typed prompts, which lift a session's unattended mark), `hook-subagent-stop.mjs` (the requests a subagent's transcript copies from its parent's), `hook-prompt.mjs`, `hook-stop.mjs`, `hook-session-end.mjs`, `hook-plan-exit.mjs`, and the rules of `hook-bash.mjs` and `hook-mcp-github.mjs` that read the Human's answers or a commit's author | None: OpenCode keeps a session in its own store, which no transcript reader of this plugin reads (`transcripts: false`) |
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
+| `handoff_request` | `hook-subagent-stop.mjs`, through `reportRequest` and `deliveryRequest` (`lib/brief-markers.mjs`), which stand in for the brief a host with a transcript keeps | At a child idle, the `Handoff file:` markers the bridge parsed out of the prompt of the dispatch that launched that child, with `started_at`, the child session's `time.created`, supplied only while every identity field of the kept brief still matches the session read (`opencode/briefs.mjs` `briefFor`). The prompt itself never travels, and a later resume replaces neither the markers nor the time. `settled: true` is added when the idle snapshot's last assistant message carries `finish: "stop"` with no `error` and no `retry` (`opencode/call.mjs` `settledTurn`), which is the host's vouch that authorizes the delivery write and nothing else; with no `settled` the request is checked for reporting alone ([the delivery check](../hooks.md#delivery-check)) |
 | `stop_hook_active` | `hook-stop.mjs`, `hook-subagent-stop.mjs` | The bridge's own state for each session: false on a turn's first idle, true on the idle after a send-back the session admitted ([Hooks](#hooks)). With no value, neither hook sends a stop back |
 | `last_assistant_message` | `hook-prompt.mjs` (names), `hook-stop.mjs` (the announce, merge hand-back, and hand-back checks), `hook-subagent-stop.mjs` (the delivery check and the final report) | At idle, the last assistant text from `session.context`. At a root prompt, only a final `stop` reply followed by at most idle events, up to 32,768 UTF-16 code units. A failed or timed-out read supplies nothing. |
 | `review_evidence` | `hook-stop.mjs` ([review-loop check](../hooks.md#review-loop-check), `reviewLoopOwed`) | At root idle with `stop_hook_active: false`, busy or not, the bridge takes only `kind` (`dispatch` or `running`), `pr` (pull request number) and `head` (commit SHA) from a qualifying review result in the current `session.context` snapshot. Once the review-loop check's own send-back has told the session, the bridge omits this field on later idles for the same session and user message ID. It is the send-back that commits that answer, not the supply: another Stop check may win the idle, and nothing here re-derives the step from the turn, so a stop sent back by the announce check leaves the step owed and a later idle of the same turn is supplied the same field again. That carrying is this bridge still reading the step from its own snapshot, and no promise that anything names the obligation later: a step only the payload holds returns while this host still supplies it, and no longer. That answer lives in the bridge's own process, and the hook's [continuation object](../hooks.md#the-continuation-object) backs it, not replaces it: the record in the project's continuation store outlives the bridge, so a restarted bridge that supplies the same evidence again adds no second send-back. Both hold, and the record is written only by the send-back that names the obligation. |

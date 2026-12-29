@@ -208,20 +208,19 @@ test('the merge-permission answer is claimed in neither the adapter nor the guid
   assert.deepEqual(PAGE.split(/\r?\n/u).filter((line) => line.includes('mergePermission')), []);
 });
 
-// What `sessionGuards: false` costs the handoff file a brief names, held to the route table that decides it.
+// What the warning may claim about the handoff file a brief names, held to the route table that decides it.
 // `hook-subagent-stop.mjs` is the only writer of a marked handoff file the agent did not write itself
-// (lib/delivery-check.mjs deliverHandoffs, called from scripts/hook-subagent-stop.mjs alone), and it sits in
-// `SESSION_GUARDS` and not in `GUARDS`, so on a default install no child Stop runs: a handoff exists only where the
-// agent put it, and a path a brief named and the agent missed is never filled and never sent back for. Two OpenCode-only
-// days in one project showed it -- 320 dispatches, zero `stop` rows -- while the warning a person reads named only
-// Bash, files, GitHub and tracker writes, so nothing told them handoffs were among what the default turns off.
-// The assertion reads the route table rather than restating the prose: whoever moves that route into `GUARDS` has to
-// come back here, because the warning would then be promising an option for something already on.
-test('the unguarded warning names the handoff delivery the optional guards carry', () => {
+// (lib/delivery-check.mjs deliverHandoffs, called from scripts/hook-subagent-stop.mjs alone). It was once opt-in, and
+// two OpenCode-only days in one project showed what that cost -- 320 dispatches, zero `stop` rows, a handoff only where
+// the agent put it -- so it is in `GUARDS` now and the warning says the delivery runs either way. The assertion reads
+// the route table rather than restating the prose, both ways: whoever moves that route back into the option has to come
+// back here, because the warning would then be promising as unconditional something a consumer has to ask for.
+test('the unguarded warning names the handoff delivery as running either way, as the route table says', () => {
   const extra = SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.script);
-  assert.ok(extra.includes('hook-subagent-stop.mjs'), extra.join(', '));
+  assert.ok(!extra.includes('hook-subagent-stop.mjs'), extra.join(', '));
+  assert.ok(GUARDS.some((row) => row.script === 'hook-subagent-stop.mjs'));
   assert.match(caps.unguarded.what, /`Handoff file:`/u);
-  assert.match(caps.unguarded.what, /a handoff file exists only where the agent wrote it/u);
-  // Red: the clause dropped, which is the state that left the default install's cost unnamed.
-  assert.doesNotMatch(caps.unguarded.what.replace(/, and the subagent delivery check[^.]*\./u, '.'), /`Handoff file:`/u);
+  assert.match(caps.unguarded.what, /Root and child Stop run either way/u);
+  // Red: the clause dropped, which is the state that left the delivery unnamed in what a person reads.
+  assert.doesNotMatch(caps.unguarded.what.replace(/ Root and child Stop run either way[^.]*\./u, ''), /`Handoff file:`/u);
 });

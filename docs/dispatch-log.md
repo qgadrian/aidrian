@@ -10,7 +10,8 @@ on this machine only, shared by every worktree of the repository.
 Three hooks append the dispatch, stop, side stop, and session rows on Claude Code, the last through a worker
 (see [`session`](#session-when-a-session-ends)); on OpenCode the bridge's dispatch hook appends a dispatch row too,
 with the child session ID when the structured results agree ([its limits](providers/opencode.md#limits)).
-With `sessionGuards` enabled, OpenCode's `SubagentStop` hook also appends `stop` rows for child sessions.
+OpenCode's `SubagentStop` hook appends a `stop` row for each child session too, on a default install: that route is in
+the bridge's default registry, so no plugin option is needed for it.
 OpenCode writes no `session` row.
 The plugin's blocking hooks append a `hook_deny` row,
 the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, or the hook before

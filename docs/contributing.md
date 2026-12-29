@@ -17,8 +17,8 @@ In a checkout where `npm ci` has not run there is nothing to run the rest agains
 first command: the [vendored-parser](working-agreement.md#rules-for-every-change) check names that step and reports
 nothing about the copy, since not a byte of it was read. It runs first for that reason — `scripts/build.mjs` reads a
 devDependency at module scope, so with it ahead the run ends on Node's own loader trace instead, which names no step.
-A task worktree under `.worktrees/` resolves the main checkout's packages and needs no install of its own while that
-checkout has them; a clone, and a worktree that resolves none above it, need `npm ci` of their own.
+A task worktree under `.worktrees/` resolves the main checkout's packages, which serve it only while they match its own
+pins: a branch that moves a dependency needs `npm ci` of its own, as do a clone and a worktree that resolves none above it.
 
 `npm run check:static` is everything but the tests: the vendored-parser check, the generated-files check,
 `aidrian check` on the example and on this repository, `npm run lint`, the version check, and the code-shape scan.

@@ -31,7 +31,7 @@ const child = { id: 'ses_child', parentID: session.id, agent, outcome: 'interrup
 const reply = { id: 'm1', type: 'assistant', model, finish: 'stop', content: 'private message' };
 
 test('named profiles group root outcomes separately from direct child observations and switches', () => {
-  const reports = profileOutcomes([
+  const { profiles: reports, routedRoots } = profileOutcomes([
     { session: child, messages: [reply, { ...reply, id: 'm2', model: { ...model, variant: 'high' } }] },
     { session, messages: [reply] },
     { session: { ...session, id: 'ses_failed', outcome: 'failed' } },
@@ -40,6 +40,7 @@ test('named profiles group root outcomes separately from direct child observatio
     { session: { ...child, id: 'ses_nested', parentID: child.id } },
   ]);
   assert.deepEqual(reports.map(row => row.profile), ['example', 'other']);
+  assert.equal(routedRoots, 0);
   assert.deepEqual(reports[0].outcomes, { succeeded: 1, failed: 1, interrupted: 0, unknown: 0 });
   assert.equal(reports[1].outcomes.unknown, 1);
   const { root, children } = reports[0].runs[0];
@@ -62,36 +63,57 @@ test('a fork inherits a profile but adds no run and still needs a unique ID', ()
   const fork = { session: { ...session, id: 'ses_copy', fork: { sessionID: session.id } }, messages: [reply] };
   const records = [original, { session: child }];
   const expected = profileOutcomes(records);
-  assert.equal(expected[0].runs[0].children.length, 1);
+  assert.equal(expected.profiles[0].runs[0].children.length, 1);
   assert.deepEqual(profileOutcomes([...records, fork]), expected);
   assert.throws(() => profileOutcomes([fork, fork]), /unique session IDs/u);
 });
 
 test('a session with a profile applied after launch adds no run', () => {
   const applied = { session: { ...session, metadata: { ...metadata, coordinatorProfileApplied: true } }, messages: [reply] };
-  assert.deepEqual(profileOutcomes([applied, { session: child }]), []);
+  assert.deepEqual(profileOutcomes([applied, { session: child }]), { profiles: [], routedRoots: 0 });
+});
+
+// A routed root records the profile its specialists run at under `aidrianRouting`, which keys no group here, so the
+// groups alone would read as the whole snapshot while the charges those specialists incurred appear in none of them
+// (docs/providers/opencode.md#compare-profile-outcomes).
+test('roots carrying a routing record are counted, apart from the roots left out for other reasons', () => {
+  const recorded = { aidrianRouting: { profile: 'example', models: { [agent]: { model: 'local/probe' } } } };
+  const routed = { session: { ...session, id: 'ses_routed', agent: 'build', metadata: recorded }, messages: [reply] };
+  const descendant = { session: { ...child, id: 'ses_routed_child', parentID: routed.session.id } };
+  // A root started from the configured default agent records no agent, and routes from the record under any default
+  // but `aidrian-coordinator`; either way no group holds it.
+  const unset = { session: { ...session, id: 'ses_unset', agent: undefined, metadata: recorded } };
+  const { profiles, routedRoots } = profileOutcomes([{ session }, { session: child }, routed, descendant, unset]);
+  assert.deepEqual(profiles.map(row => row.profile), ['example']);
+  assert.deepEqual(profiles[0].runs.map(run => run.root.agent), [session.agent]);
+  assert.equal(routedRoots, 2);
+  const fork = { session: { ...routed.session, id: 'ses_fork', fork: { sessionID: routed.session.id } } };
+  const applied = { session: { ...routed.session, id: 'ses_applied',
+    metadata: { ...recorded, coordinatorProfileApplied: true } } };
+  const plain = { session: { ...session, id: 'ses_plain', agent: 'build', metadata: {} } };
+  assert.equal(profileOutcomes([fork, applied, plain, descendant]).routedRoots, 0);
 });
 
 test('missing evidence stays unknown, including unavailable revert boundaries', () => {
   const partial = { ...child, agent: 'other', revert: { messageID: 'cut' } };
   const messages = [{ ...reply, model: { providerID: 'local', id: 'probe' } }, { type: 'assistant' }, { id: 'cut' }, reply];
   const records = [{ session: { ...session, tokens: {}, cost: undefined } }, { session: partial, messages }];
-  const { root, children: [row] } = profileOutcomes(records)[0].runs[0];
+  const { root, children: [row] } = profileOutcomes(records).profiles[0].runs[0];
   assert.deepEqual([root.tokens, root.cost, row.requested, row.unidentified], [null, null, null, 1]);
   assert.deepEqual(row.observed, [{ providerID: 'local', id: 'probe', variant: null, comparison: 'unknown', messages: 1 }]);
   partial.agent = agent;
-  assert.equal(profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison, 'unknown-variant');
+  assert.equal(profileOutcomes(records).profiles[0].runs[0].children[0].observed[0].comparison, 'unknown-variant');
   messages[0].model.providerID = 'other';
-  assert.equal(profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison, 'different-model');
+  assert.equal(profileOutcomes(records).profiles[0].runs[0].children[0].observed[0].comparison, 'different-model');
   partial.revert.messageID = 'absent';
-  assert.equal(profileOutcomes(records)[0].runs[0].children[0].unidentified, null);
+  assert.equal(profileOutcomes(records).profiles[0].runs[0].children[0].unidentified, null);
   assert.throws(() => profileOutcomes([...records, records[0]]), /unique/u);
 });
 
 function comparison(options, observed) {
   const root = { ...session, metadata: { ...metadata, ...options } };
   const records = [{ session: root }, { session: child, messages: [{ ...reply, model: observed }] }];
-  return profileOutcomes(records)[0].runs[0].children[0].observed[0].comparison;
+  return profileOutcomes(records).profiles[0].runs[0].children[0].observed[0].comparison;
 }
 
 test('future assignments supply the requested model only for children without an installed choice', () => {
@@ -161,6 +183,6 @@ test('snapshot command emits only projected evidence', () => {
   const input = JSON.stringify([{ session: { ...session, title: 'private title' }, messages: [reply] }]);
   const result = spawnSync(process.execPath, ['scripts/opencode-profile-outcomes.mjs'], { input, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout)[0].profile, 'example');
+  assert.equal(JSON.parse(result.stdout).profiles[0].profile, 'example');
   assert.doesNotMatch(result.stdout, /private|ses_root|m1/u);
 });

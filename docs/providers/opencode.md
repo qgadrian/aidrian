@@ -1283,12 +1283,16 @@ Sessions with a profile applied after launch (`coordinatorProfileApplied`) are e
 counters include usage from before the switch. A root routing its specialists from a routing record
 (`aidrianRouting`) is counted under no profile at all: these outcomes group by the `coordinatorProfile`
 of a root on `aidrian-coordinator`, which such a root carries on neither count, so the charges its
-specialists incur at that profile's providers are attributed to none.
+specialists incur at that profile's providers are attributed to none. `routedRoots` counts the roots
+left out for carrying that record, their direct children with them, so the groups never read as the
+whole snapshot. The two exclusions above are decided first, so neither a fork nor a root with a
+profile applied after launch reaches that count.
 
-Each named coordinator profile lists root outcome counts and individual runs with
-their direct children. `requested` is the root's current session selection or the
-child's profile assignment. An installed assignment takes precedence over a future assignment
-for the same role. Neither establishes the original request after a switch.
+The report is `{ profiles, routedRoots }`. In `profiles`, each named coordinator profile
+lists root outcome counts and individual runs with their direct children. `requested` is
+the root's current session selection or the child's profile assignment. An installed
+assignment takes precedence over a future assignment for the same role. Neither
+establishes the original request after a switch.
 `observed` counts supplied assistant messages by provider, model and variant before
 the revert boundary. `unidentified` counts missing model identities. A missing
 message list or revert boundary gives `unidentified: null`; an empty observation

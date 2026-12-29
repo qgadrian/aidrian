@@ -95,11 +95,23 @@ function describe(root, { session, messages }) {
   };
 }
 
+// A root that routes its specialists from a routing record is marked by the key itself: `applyToSession`
+// (session-profile.mjs) writes `aidrianRouting` only with both a named profile and the models to route from, and
+// writes no key at all for a record that would route nothing.
+const routingRecord = session =>
+  typeof session.metadata?.aidrianRouting === 'object' && session.metadata.aidrianRouting !== null;
+
 // Explicit snapshots only. Restrict attribution to direct children of the selected roots.
 export function profileOutcomes(records) {
   const seen = new Set();
   const children = new Map();
   const roots = [];
+  // The roots this grouping has no key for: a routed root records the profile its specialists run at as a routing
+  // record, not as the `coordinatorProfile` the groups below are keyed by, so neither it nor any of its children joins
+  // a group, while its specialists spend at that profile's providers. Counting them keeps `profiles` from reading as
+  // the whole snapshot. A fork and a root with a profile applied after launch are left out for their own reasons,
+  // decided before this count, so neither reaches it.
+  let routedRoots = 0;
   for (const record of records) {
     const { session } = record;
     if (!label(session.id) || seen.has(session.id)) throw new Error('Expected unique session IDs.');
@@ -107,8 +119,9 @@ export function profileOutcomes(records) {
     if (session.parentID) {
       if (!children.has(session.parentID)) children.set(session.parentID, []);
       children.get(session.parentID).push(record);
-    } else if (session.fork == null && !session.metadata?.coordinatorProfileApplied && session.agent === coordinator && label(session.metadata?.coordinatorProfile)) {
-      roots.push(record);
+    } else if (session.fork == null && !session.metadata?.coordinatorProfileApplied) {
+      if (session.agent === coordinator && label(session.metadata?.coordinatorProfile)) roots.push(record);
+      else if (routingRecord(session)) routedRoots++;
     }
   }
   const profiles = new Map();
@@ -126,5 +139,5 @@ export function profileOutcomes(records) {
     });
     profiles.set(profile, group);
   }
-  return [...profiles.values()];
+  return { profiles: [...profiles.values()], routedRoots };
 }

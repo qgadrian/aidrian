@@ -674,10 +674,12 @@ test('a correction from another project names that project, in the record and in
   // In the record, where the lesson's own project is a line of its own, a correction from that same project adds no
   // name: there is nothing to tell apart. In stats, which prints no project at all, every correction names its writer.
   assert.equal((await consumer.run(['update', id, '--expect', 'report: none judged by type, read per call'])).status, 0);
-  assert.deepEqual((await plugin.run(['list', id])).stdout.split('\n').filter((line) => line.trimStart().startsWith('amended ')).map((line) => line.trim()), [
-    `amended ${new Date().toISOString().slice(0, 10)} from ${other.id}`,
-    `amended ${new Date().toISOString().slice(0, 10)}`,
-  ], `the correction from ${notes} is unmarked: the lesson came from that project`);
+  assert.deepEqual(
+    (await plugin.run(['list', id])).stdout.split('\n').filter((line) => line.trimStart().startsWith('amended '))
+      .map((line) => line.trim().replace(/\d{4}-\d\d-\d\d/u, '<date>')),
+    [`amended <date> from ${other.id}`, 'amended <date>'],
+    `the correction from ${notes} is unmarked: the lesson came from that project`,
+  );
   assert.deepEqual((await plugin.run(['stats'])).stdout.split('\n').filter((line) => line.includes('amended')).map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>').trim()), [
     `amended <date> from ${other.id}: report: none judged by type, per call`,
     'amended <date>: report: none judged by type, read per call',

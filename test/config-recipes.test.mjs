@@ -263,8 +263,9 @@ test('each prerequisite the offer names is the one the guard itself waits on, fr
   // A real main checkout, because the write rule answers from git: without one it returns null whatever the key says,
   // so a fixture with no repository could not tell the key's two states apart at all.
   const checkout = projectWith(t, { git: { mainCheckout: { guard: true } } });
-  // process-proof: the write rule compares the checkout git reports with the project's main one, so only a repository
-  // git made can put the key's two answers side by side.
+  // The write rule compares the checkout git reports with the project's main one, so only a real repository can put
+  // the key's two answers side by side; without one it returns null whatever the key says.
+  // process-proof: git itself is what tells the write rule this folder is the project's main checkout.
   execFileSync('git', ['init', '-q', checkout]);
   writeFileSync(path.join(checkout, 'README.md'), '# widgets\n');
   const guardKey = (guard) => writeFileSync(path.join(checkout, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard } } }));

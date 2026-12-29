@@ -730,10 +730,11 @@ test('no stored text can forge a heading of the record, whichever break it holds
   const lines = (await run(['list', lesson])).stdout.split('\n');
   assert.deepEqual(lines.filter((line) => /^ {10}project:/u.test(line)), [], 'no line of stored text stands as the heading');
   // Nor as any other heading of the record: the stored text is labelled and indented under its own label.
-  assert.deepEqual(lines.filter((line) => /^ {10}(?:captured|key|seen|mechanism|rule|issue|merged|rejected|amended|similar):?/u.test(line)).map((line) => line.trim().split(':')[0]), [
-    'captured',
-    'mechanism 2026-12-29',
-  ]);
+  assert.deepEqual(
+    lines.filter((line) => /^ {10}(?:captured|key|seen|mechanism|rule|issue|merged|rejected|amended|similar):?/u.test(line))
+      .map((line) => line.trim().split(':')[0].replace(/\d{4}-\d\d-\d\d/u, '<date>')),
+    ['captured', 'mechanism <date>'],
+  );
   assert.deepEqual(lines.filter((line) => /^ {10}evidence:/u.test(line)).length, 1, 'the one evidence item of the record is the one heading of its kind');
   assert.ok(lines.filter((line) => line.includes(forged)).length >= 3, 'every piece of that text is still shown, in its place');
   assert.ok(!/[\u2028\u2029]/u.test(lines.join('\n')), 'a line or paragraph separator prints as its escape, so it breaks no line');

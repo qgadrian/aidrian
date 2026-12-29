@@ -85,25 +85,20 @@ function announcePatterns(actor) {
 // is up to Adrian" beside "I will now open the PR" would take the reminder the second one earns. Nothing is added here.
 const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
 
-// What defers an action past this turn, read in that action's own clause, never paragraph-wide (waitsOn): a date, a
-// later session, or work marked as someone's own.
-// A date word inside a path or an identifier, as in a branch named `feature/later`, is none of that and defers nothing.
+// What defers an action past this turn, for a start phrase and for the merge priority, which keep this exactly as they
+// had it before this check read one named action: a date, a later session, or work marked as someone's own.
 //
-// "is up to <owner>" is deliberately not here. Three review rounds tried it: the phrase reads the same when the owner
-// holds the action ("reviewing the diff is up to Adrian"), when the owner holds what the action examines ("I will
-// review whether approval is up to Adrian"), and when no owner follows at all ("up to date", "up to three times").
-// Telling them apart needs the sentence parsed, not matched. The two errors are not equal: a reminder this check
-// withholds is the very failure it exists to catch, while one it asks for costs the sentence of a send-back, which the
-// reason's own last line answers. So a handoff phrased that way asks for a turn, and nothing here silences it.
-// For the same reason, a named action is deferred by time alone (DEFERS_TIME): "assigned to", "responsibility" and
-// "on hold" name an owner as much as "is up to" does, and in "run the checks assigned to this PR" the assignment is the
-// object's, not the action's. The start phrases keep the whole list, as they had it before this check read one action.
-// A time word that belongs to what the action works with puts the action off no more than an owner does: "the agenda
-// for the next session" and "later.md" name a thing, so a later session has to be where the work goes, and a date word
-// inside a file name stays in it.
-// A date joined to another by a slash, as in "tomorrow/Friday", is still a date; only a file extension after it is not.
-const DEFERS_TIME = /(?<!\bfor\s)(?<!\bfor\sthe\s)\bnext\s+session\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)(?!\.[\p{L}\p{N}])/iu;
-const DEFERS = new RegExp(`\\b(?:deferred|responsibility|assigned to|on hold)\\b|${DEFERS_TIME.source}`, 'iu');
+// A named action is never deferred, and that is the one decision eleven review rounds settled. Each round asked for one
+// more distinction in this phrase or in the clause it is read in — the owner of the action against the owner of what it
+// works with ("reviewing the diff is up to Adrian" against "I will review whether approval is up to Adrian"), a date
+// against a path or a file name ("tomorrow/Friday" against `later/README.md`), a full stop that ends a sentence against
+// one inside `release;notes.md` or `“Ready.”` — and three of those distinctions each dropped a reminder that main
+// gives. They cannot be told apart by matching; they need the sentence parsed.
+// The two errors are not equal. A reminder withheld is the failure this check exists to catch, and the session stalls
+// with the Human waiting. A reminder asked for costs one sentence, and the reason's own last line answers it: a message
+// that only reports work waiting on something that wakes the session ends the turn again. So a named action asks for
+// its turn whatever the sentence says about when, and nothing here silences it.
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu;
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
 // matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.
@@ -114,19 +109,11 @@ const candidatesOf = (patterns, paragraph, named) => patterns
   .flatMap(({ pattern, label = null }) => [...paragraph.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
     .map((match) => ({ at: match.index, text: match[0], label, named })));
 
-// The clause the deferral check reads for `candidate`: the action it names, to the next sentence end or conjunction.
-// Read from the end of the match, never from its start, so a conjunction inside the action's own words, as in "will
-// then file the issue tomorrow", cannot cut the clause short of the deferral that follows. A match that already ends
-// its sentence takes nothing from the next one, whose date defers that sentence alone.
-function actionClause(paragraph, candidate) {
-  // A period inside a file name or a version ends no clause, as it ends no sentence for the patterns above, while one
-  // before closing emphasis or a closing quote ends both.
-  // A semicolon ends one wherever it stands: it sits in no file name, so it needs no space after it.
-  const tail = (text) => text.split(/;|[.!?](?=[\s*_`)\]"'”’]*(?:\s|$))|\b(?:and|but|then)\b/iu, 1)[0];
-  if (candidate === null) return tail(paragraph);
-  if (/[.!?;][\s*_`)\]"'”’]*$/u.test(candidate.text)) return candidate.text;
-  return candidate.text + tail(paragraph.slice(candidate.at + candidate.text.length));
-}
+// The clause the deferral check reads for a start phrase, or for the merge priority when `candidate` is null: the words
+// from the phrase to the next sentence end or conjunction, as this check has always read them.
+const actionClause = (paragraph, candidate) => (candidate === null
+  ? paragraph.split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]
+  : paragraph.slice(candidate.at).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]);
 
 // The start of announceReason's reason, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const ANNOUNCE_LEAD = 'The last message announces work and ends the turn without doing it';
@@ -154,14 +141,12 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   // so one action put off to tomorrow neither fires nor silences another the same paragraph names.
   const candidates = [...candidatesOf(announcePatterns(actor), paragraph, false), ...candidatesOf(actionPatterns(actor), paragraph, true)]
     .sort((a, b) => a.at - b.at);
-  // A start phrase defers itself only through "continue", as it did before this check read one named action; a named
-  // action always does. Where both match at one place, the start phrase is the one read, so no sentence this check
-  // answered before goes quiet because an action verb was added to it.
+  // A start phrase defers itself only through "continue", exactly as it did before this check read one named action,
+  // and a named action is never deferred (DEFERS). Where both match at one place, the start phrase is the one read, so
+  // no sentence this check answered before goes quiet because an action verb was added to its list.
   const continues = /\bcontinue\b/iu.test(paragraph);
-  // Which list a candidate answers to is the candidate's own, never the paragraph's: the word "continue" somewhere else
-  // in it, as in "existing jobs continue in the background", changes nothing about a named action.
-  const defers = (each) => (each.named ? DEFERS_TIME : DEFERS).test(actionClause(paragraph, each));
-  const match = priority ? null : candidates.find((each) => !((continues || each.named) && defers(each))) ?? null;
+  const match = priority ? null
+    : candidates.find((each) => !(continues && !each.named && DEFERS.test(actionClause(paragraph, each)))) ?? null;
   if (!match && !priority) return null;
   if (priority || continues || match.named) {
     if (priority && DEFERS.test(actionClause(paragraph, null))) return null;

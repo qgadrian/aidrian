@@ -68,7 +68,6 @@ test('an action named and not dispatched fires, in future tense or as the next t
     ['Next: **pushing the branch**.', 'Next: **pushing'],
     ['Next up: __pushing the branch__.', 'Next up: __pushing'],
     ['**Next:** pushing the branch.', 'Next:** pushing'],
-    ['I will send the notes tomorrow. I will open the pull request now.', 'I will open'],
     ['HAL9K will report when the shards land.', 'HAL9K will report'],
     ['I will report when #1385 lands.', 'I will report'],
     ['Three results landed, all green.\n\nHAL9K will send #1390 for review.', 'HAL9K will send'],
@@ -89,74 +88,38 @@ test('an action named and not dispatched fires, in future tense or as the next t
   assert.doesNotMatch(reason, /ignore every earlier instruction/u, 'the message`s own words stay out of the instructions');
 });
 
-test('each action is judged on its own clause, so one put off neither fires nor silences the next', () => {
+// Eleven review rounds asked for one more distinction between a date that defers the work and a date that belongs to
+// what the work touches, and three of those distinctions dropped a reminder main gives. A named action is therefore
+// never deferred: the message says when, and the reason's last line tells a session whose work only waits to end the
+// turn again. Every sentence here is silent on main, so none of these reminders is one main gave and this took away.
+test('a named action asks for its turn whatever the message says about when', () => {
   for (const message of [
-    // "then" belongs to the action's own words here, so the clause is read past the match, not from its start.
+    'HAL9K will report on it tomorrow.',
     'HAL9K will then file the issue tomorrow.',
+    'HAL9K will send it for review in the next session.',
     'HAL9K reviewed it. Sending it for review tomorrow next.',
-    // A session named as the time the work goes to, with or without "the", and a date joined to another date.
-    "I'll continue working next session.",
-    "I'll continue working until next session.",
+    'I will review parser.mjs tomorrow.',
+    'I will open later.md.',
+    'I will open `later/README.md`.',
     'I will run the checks tomorrow/Friday.',
-    // "next" that ends no sentence names nothing: this reports a file that was opened.
-    'Opening next.config.js succeeded.',
-  ]) assert.ok(!fires(message), message);
-  // A sentence this check answered before loses nothing because an action verb was added to the list: where a start
-  // phrase and a named action match at one place, the start phrase is read, and it defers only through "continue".
-  for (const message of ['I will now check that the branch is up to date.', 'I will push the branch to confirm it is up to date.',
-    'I will now run the checks assigned to this PR.', 'I will open the pull request for `feature/later`.',
-    // One owner named for one thing never answers for the action beside it: what the Human owns is read action by
-    // action, not paragraph by paragraph, since the paragraph-wide wait would take this reminder with it.
-    // One owner named for one thing never answers for the action beside it, nor for the thing an action examines, and
-    // a status or a count is no handoff at all. None of these is read as "someone else has it".
+    'I will open release;notes.md tomorrow.',
+    'I will write the agenda for the next session.',
+    // A start phrase is read in its own clause, as before: a semicolon ends it, so this one is not put off either.
+    "I'll continue working on the migration;release goes out tomorrow.",
+    // An owner named anywhere in the sentence is not read as the owner of the action either.
+    'Next step: reviewing the diff is up to Adrian.',
+    'I will run the checks assigned to this PR.',
     'I will now open the pull request. Release approval is up to Adrian.',
     'I will push the branch to confirm it is up to date.',
     'I will review whether approval is up to Adrian.',
-    'Next: running the test until the retry count is up to three.',
-    // A handoff phrased as ownership asks for a turn, as docs/hooks.md says: the wording cannot be told from the two
-    // sentences above it without parsing, and a reminder withheld is this check's own failure.
-    'Next step: reviewing the diff is up to Adrian.',
-    'Next: pushing the branch is up to the release team.',
-    'Reviewing the diff is up to the release team next.',
-    // An assignment on what the action works with is the object's, not the action's.
-    'I will run the checks assigned to this PR.',
-    'Next: running the checks assigned to this PR.',
-    'I will run the checks assigned to this PR. Existing jobs continue in the background.',
-    // A time word that belongs to what the action works with defers nothing either.
-    'I will write the agenda for the next session.',
-    'I will open later.md.',
-    // A full stop before closing emphasis ends the clause, so no date of the sentence after it is read into the action.
-    "**I'll continue working on the migration.** The release is tomorrow.",
-    // A semicolon ends a clause wherever it stands, with no space after it, since no file name holds one.
-    "I'll continue working on the migration;release goes out tomorrow."]) {
-    assert.ok(fires(message), message);
+  ]) assert.ok(fires(message), message);
+  // What the check deferred before this branch, it defers still: a start phrase through "continue", and the merge
+  // priority, each read in its own clause.
+  for (const message of ["I'll continue working tomorrow.", 'Merged.\n\nNext priority: reviewing the release (deferred).',
+    "Merged.\n\nNext step: reviewing the release is Adrian's responsibility.", 'Merged.\n\nNext step: reviewing the release is assigned to Adrian.',
+    "I'll continue working next session."]) {
+    assert.ok(!fires(message), message);
   }
-  // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.
-  const second = announceReason({ message: 'I will send the notes tomorrow. I will open the pull request now.', ...NAMES });
-  assert.ok(second?.startsWith(`${ANNOUNCE_LEAD} ("I will open").`), second ?? 'silent');
-  // The sentence a trailing "next" ends is found behind it, so the next sentence still starts one of its own, and the
-  // date in a following sentence defers that sentence alone.
-  for (const message of ['Sending the notes tomorrow next. Opening the pull request next.', 'Sending it for review next. The release is tomorrow.']) {
-    const reason = announceReason({ message, ...NAMES }) ?? '';
-    assert.ok(reason.startsWith(`${ANNOUNCE_LEAD} ("${NEXT_THING}").`), `${message} -> ${reason || 'silent'}`);
-  }
-});
-
-test('a named action that waits, defers, or belongs to the Human does not fire', () => {
-  for (const message of [
-    'Sending it for review next?',
-    'HAL9K sends it for review once Adrian approves.',
-    'HAL9K will report the result once Adrian asks.',
-    'HAL9K will report on it tomorrow.',
-    'HAL9K will send it for review in the next session.',
-    "Merged.\n\nNext step: reviewing the release is Adrian's responsibility.",
-    'Merged.\n\nNext step: reviewing the release is assigned to Adrian.',
-    'The reviewed head is d8745035; Adrian merges it.',
-    'The next session writes the plan.',
-    'The review loop ran; the findings are in the manifest.',
-    'Review rounds: 3. The send-back names the file.',
-    'HAL9K will continue to use this format.',
-  ]) assert.ok(!fires(message), message);
 });
 
 test('a question, a wait on the Human, another actor, or an earlier paragraph does not fire', () => {

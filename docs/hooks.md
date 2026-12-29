@@ -2801,23 +2801,22 @@ These phrases count, in any case, where the AI is its name from [names](config.m
   ("Sending it for review next."), or a "Next:" or "Next up:" lead followed by one ("Next up: pushing the branch").
   The reason names that first shape instead of quoting it, since the words between the action and "next" are the
   message's own and the reason reaches the model as its next request.
+  A sentence that only contains "next", as in "Opening next.config.js succeeded", names nothing.
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
 "Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
 assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
 or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
 requests no extra turn. Explicit deferrals such as “tomorrow” or “in the next session”, and assignments marked
-“responsibility” skip it for a start phrase such as “I'll continue working” and for the merge priority below, which
-keep the whole list. A named action is deferred by time alone, and only where the time is the work's: “tomorrow”,
-“later”, “next session”, never “the agenda for the next session” or a file named `later.md`.
-A handoff to an owner is not read as one for a named action — “reviewing the diff is up to Adrian”, “run the checks
-assigned to this PR” — because that wording reads the same when the owner holds what the action works with
-(“I will review whether approval is up to Adrian”) and when no owner follows it at all (“up to date”).
-A reminder withheld is this check's own failure, where a spare one costs the sentence it sends.
-Each named action in
-the paragraph is read with its own clause, so one put off to tomorrow neither asks for a turn nor silences another the
-same paragraph names for this one; a start phrase such as “I'll now” defers only through “continue”, and where it and a
-named action begin at the same place, the start phrase is the one read.
+“responsibility”, skip it for a start phrase such as “I'll continue working”, read in that phrase's own clause, and for
+the merge priority below.
+A named action is never deferred: “HAL9K will report on it tomorrow” asks for its turn, and the reason's last sentence
+is what answers it, as it answers a message that only reports work already waiting. Whether a date or an owner in the
+sentence belongs to the work or to what the work touches — “tomorrow/Friday” against `later/README.md`, “reviewing the
+diff is up to Adrian” against “I will review whether approval is up to Adrian” — cannot be told by matching, and a
+reminder withheld is this check's own failure where a spare one costs the sentence it sends.
+Where a start phrase and a named action begin at the same place, the start phrase is the one read, so no sentence this
+check answered before goes quiet because an action verb was added to its list.
 These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",

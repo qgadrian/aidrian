@@ -559,23 +559,35 @@ test('every claim a delivered body makes about the checks command is the answer 
   // R3-4 is the cutoff itself: it is strict, so a budget of exactly one interval takes no poll, and the 70 s fixture
   // below passes under either boundary rule. Only the body names the exit, which the optional group allows for.
   const flatten = (text) => text.replace(/\s+/gu, ' ');
-  const WAIT_CLAUSE = /polls while the verdict is pending and reports it as soon as it is not, so a failure elsewhere ends the wait at once, and reports `pending`(?:, exit \d+,)? once its budget has no more than one further interval left, which is a budget of one interval taking no poll at all/u;
-  for (const [where, text] of [['the pr-merge-when-green body', waits], ['docs/providers/opencode.md § Attended skills', guide]]) {
-    assert.match(flatten(text), WAIT_CLAUSE,
+  // R6-10: anchored at the command, with `polls` required immediately after it. Starting at `polls` let the guide say
+  // the command "never polls while the verdict is pending" and match anyway, since the command name was only checked
+  // somewhere in the section.
+  // R6-9: the exit is captured from the clause rather than allowed as any number, so a text naming a different one
+  // fails instead of being ignored. The body must name it; the guide need not, and if it does it must agree.
+  const WAIT_CLAUSE = /`aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a failure elsewhere ends the wait at once, and reports `pending`(?:, exit (\d+),)? once its budget has no more than one further interval left, which is a budget of one interval taking no poll at all/u;
+  const exits = new Map();
+  for (const [where, text, namesTheExit] of [['the pr-merge-when-green body', waits, true],
+    ['docs/providers/opencode.md § Attended skills', guide, false]]) {
+    const found = flatten(text).match(WAIT_CLAUSE);
+    assert.ok(found,
       `${where} sends a person to \`--wait\` without tying what it answers to when it answers it. The clause must read, ` +
-      'whatever its line breaks: polls while the verdict is pending and reports it as soon as it is not, so a failure ' +
-      'elsewhere ends the wait at once, and reports `pending` once its budget has no more than one further interval ' +
-      'left, which is a budget of one interval taking no poll at all.');
+      'whatever its line breaks: `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon ' +
+      'as it is not, so a failure elsewhere ends the wait at once, and reports `pending` once its budget has no more ' +
+      'than one further interval left, which is a budget of one interval taking no poll at all.');
+    if (namesTheExit) {
+      assert.ok(found[1], `${where} names no exit for the pending answer, so there is nothing to hold the command to`);
+    }
+    if (found[1]) exits.set(where, Number(found[1]));
   }
+  assert.deepEqual([...new Set(exits.values())].length, 1,
+    `the texts name different exits for the pending answer, so at most one of them can be the command's: ${JSON.stringify([...exits])}`);
   assert.ok(!bodyOf('pr-auto-merge').includes('--wait'), 'pr-auto-merge names the command without the flag, so it makes no claim about the wait');
   // The exit comes from the body's own sentence, not from EXIT_BY_VERDICT: asserting the command's exit against the
   // table the command reads it from would pass on any number the two moved to together, which is the tautology R1-2
   // named. Read this way, a changed exit fails against the text that tells a person which one to expect.
-  // Read from the clause above, not from anywhere in the body: an exit named in a sentence of its own would be held to
-  // nothing, which is the same split the clause closes.
-  const saysExit = flatten(waits).match(/reports `pending`, exit (\d+), once its budget/u);
-  assert.ok(saysExit, 'pr-merge-when-green names no exit for the pending answer, so there is nothing to hold the command to');
-  const promised = Number(saysExit[1]);
+  // The one exit every text that names it agrees on, taken from inside the clause above rather than from anywhere in a
+  // body: an exit named in a sentence of its own would be held to nothing, which is the same split the clause closes.
+  const promised = [...exits.values()][0];
   // An advancing clock, so the wait is observed polling rather than skipping the loop: 70 s of budget and the default
   // 30 s interval leave room for two whole intervals and not a third.
   let clock = 0;

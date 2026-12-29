@@ -15,7 +15,8 @@ import { continuation, planApprovedContext, sessionUsage } from '../lib/session-
 import { readText } from '../lib/transcript.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   if (input.tool_name !== 'ExitPlanMode' || input.agent_id || typeof input.transcript_path !== 'string') return;
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
@@ -27,4 +28,5 @@ export async function handle(input) {
   if (context) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: context } }));
 }
 
+export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

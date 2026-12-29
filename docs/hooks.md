@@ -1711,7 +1711,9 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   release that session's stale hold on a missing run, which no ledger could confirm anyway; it can end no run. A
   folder the walk then finds there after all is not missing, nor is one behind a link that resolves once it is read.
   The release asks for the run's folder again first, and only then reads the copy of the mark it checked, which must
-  be the one rewritten, the same file by device, inode, modification time, and content, or it refuses: a copy in
+  be the one rewritten, the same file by device and inode, both read as exact 64-bit values, since an inode does not fit
+  a `Number` and two files of one device whose identifiers round to the same `Number` are two files, by modification
+  time to the nanosecond, and by content, or it refuses: a copy in
   another mark folder never stands in for it, and is never rewritten, since it is not the mark the hooks read; a later
   `release-mark` releases it once it is. The copy is read once more just before its rename, so a mark refreshed
   meanwhile is never overwritten, and a file written aside for the rename that fails midway is removed. The release
@@ -1879,6 +1881,62 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   state folder must also be one the project at that main checkout names, so a ledger and a main checkout a session
   builds in its temporary folder or a state work folder link nothing; so must its git folder hold no `commondir` or
   `config.worktree` but the gate's placeholders. Any other reader, and a clone that fails a check, read every machine switch off.
+- **Attempt checkpoint advisory.** The existing root handlers for PreToolUse, PostToolUse, UserPromptSubmit,
+  SessionStart and PreCompact, and an already-refusing Stop, can append the attempt-time warning.
+  No subagent, SessionEnd or SubagentStop registration is added.
+  The wrapper loads `lib/project-checkpoint.mjs`, not the run gate or result/feedback ingestion. Checkpoint
+  preparation and driver enforcement share the read-only policy and timing rules in `lib/project-run-policy.mjs`
+  and pause accounting in `lib/project-pause.mjs`; hook import closures remain isolated from result ingestion.
+  The original handler runs first, with its own start and guard budgets unchanged. Its stderr remains immediate;
+  up to 256 KiB of stdout is held for composition. Explicit exits are deferred only in this wrapper, then replayed
+  with their original code after capture is restored. Exceptions, overflow, malformed/conflicting output and
+  successful Stop flush the original output without advisory reads or a marker.
+  Preparation uses one monotonic cutoff, four seconds after the invocation's original start. Forge reads,
+  implicit project Git reads and the clone-config parser each receive the remaining budget and SIGKILL; no
+  optional system-config lookup runs in that scope. Unknown or exhausted timing omits the warning, even on a
+  hook whose registration allows more time. Ordinary Git callers and guard budgets are unchanged.
+  Forge timeout diagnostics preserve their structured timeout code and cause: a stopped read omits the advisory,
+  rather than becoming the promptly reported outage that enforcement's existing settlement can handle.
+  The synchronous finalizer starts no child, import, policy read, discovery, retry or lock wait. It rechecks local
+  authenticated identity, pinned roots, running ledger/latest start and paused time against the policy settled
+  for this invocation alone, then exclusively claims the marker and composes. Original decisions/fields remain;
+  exit-two stderr keeps the original reason before the labeled advisory. There is no cross-hook policy cache.
+  Before remote policy reads, a pure local preflight tests possible warning windows for every valid whole-hour
+  limit, plus positive finite legacy/default fallback limits. It uses shared active/pause accounting and only the
+  remaining invocation deadline as look-ahead. Early hooks and gaps between windows make no advisory forge calls;
+  final eligibility still uses the current settled policy and exact remaining time. Possible windows are not authority.
+  Within a possible window, a fresh readable not-yet-due result may suppress further preparation for at most
+  30 seconds, or until its observed warning boundary if sooner. Only a protected attempt-scoped digest and two
+  timestamps persist in `checkpoint-warning.refresh.json`, never policy or positive authority. Authentication,
+  current start/run/ledger evidence and natural pause phases are rechecked under the same cutoff before a hit.
+  Invalid, linked, oversized, future or stale metadata is a miss; outages, withdrawal, read/write failures and
+  deadline exhaustion establish no suppression. Hits never extend expiry. Atomic writes use no lock or retry,
+  so concurrent misses may both read the forge. Finalization remains local-only and never reads refresh metadata.
+  Every actual warning obtains fresh policy. A changed remote limit may delay the advisory until the next capable
+  hook after the interval, or remove its opportunity if the attempt expires first; enforcement is unchanged.
+  An affirmative host-adapter capability is required before discovery or policy reads. OpenCode successful
+  PreToolUse cannot claim a warning: a peer denial or failed tool can discard its context. Its existing SessionStart,
+  completed PostToolUse and already-refusing PreToolUse/Stop paths remain eligible. Codex PreCompact never claims,
+  for plain or structured output. Unknown hosts skip advisories. No routes, bridge behavior or receipts are added.
+  Unfinished-file recovery uses only the next attempt's existing cache grant, with no sandbox access expansion:
+  opaque payloads and an escaped data-only manifest, never the old checkout or classifier metadata.
+  Recovery choices reuse the guarded `project resume` grammar: paired `--recovery-request` and
+  `--recovery-action recover|start-over`, with optional `--recovery-exclusions-stdin` only for recover.
+  Ordinary file input redirection supplies data, not commands. These flags never combine with `--custody`
+  or its full-auto waiver. Native session/agent identity and attended eligibility remain required; request ids
+  and snapshot digests are correlation/integrity evidence, not bearer authorization. The host-named driver
+  continuation cannot answer. Existing optional/absent host-guard limitations are unchanged.
+  Protected run state holds one canonical request, an authenticated answer reference and a consuming
+  write-ahead start; remote-change invalidation persists. Incomplete ledger/unsupported recovery state refuses.
+  The pending gate survives generic resumes and unrelated halts. Explicit recovery-time pattern snapshots
+  are the sole new classifier source; no arbitrary configuration reads or child grants are added.
+  A safely verified malformed/unsupported index on an absent unknown-history retry may create a version-2
+  unavailable-offer request, only after successful cleanup and within the original recovery budget.
+  Its command permits only `--recovery-action start-over`: recover and policy input refuse before input reads.
+  This still requires independent attendance and exact single-use authority; the initial refusal starts nothing.
+  Unsafe identity, policy, cleanup or exhausted-budget failures create no request. Repairing the index does not
+  promote an unavailable request. An answered retry parked unreconciled permanently retires that opportunity,
+  without consuming a start or passing its policy to unrelated work.
 - **The write allowlist of a session no Human attends** (`lib/unattended-write.mjs`). A session its own unattended
   mark holds, read by the hook payload's session id, and every subagent of it, writes only the places below. A call that
   writes anything and names a target that climbs with `..` from a folder it names, as `<worktree>/a/out/../x`,
@@ -1999,6 +2057,30 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
   session ([The background route](handoff.md#the-background-route));
+  every host's credential store, as each adapter's `credentialStores` names it ([Adding a host](providers/adding-a-host.md)):
+  Codex's `auth.json` in `CODEX_HOME` and in `~/.codex`, and OpenCode's `opencode` folder of `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and their defaults under the home folder, and `OPENCODE_CONFIG_DIR`. Whatever the
+  session's places, since the next session of that host reads what lies there as its own login, provider key or service
+  password; Claude Code declares none of its own, so its `~/.claude` login is held by the home dot rule alone. A
+  `.json` or `.jsonc` name is a file, met through a hard link to it as well; any other is a folder, refused with all it
+  holds, and so is a glob that may reach one. A removal or move that the shared lexer reads as taking a folder which
+  holds a store along is refused too, the session's own worktree included, since a store the next session reads is as
+  lost deleted as rewritten; a command whose sweep that lexer does not read as naming the folder, such as `git clean
+  -xdf`, is not refused here, as it is not for the other entries refused wherever they lie. That refusal says the folder
+  *holds* a store and names the store, rather than calling the folder one. The rule matters where a host's own variables
+  put a store inside a place: `CODEX_HOME` or `OPENCODE_CONFIG_DIR` set to a folder of the checkout a session works in,
+  or an XDG folder under the temporary folder, which every other rule lets a write through. A store named through the
+  variable that places it, as `"$CODEX_HOME/auth.json"`, is refused as its literal path is: the guard writes out every
+  variable of the environment whose value is an absolute path that a store is at or inside, except one at or above the
+  account's home folder (`storeVariables` in `lib/unattended-write.mjs`), so no host's variable is listed in shared code.
+  A use that writer cannot write out, such as `${VAR%/*}` or one in a command that may set `VAR`, is judged by its names
+  alone and is not refused here. Where the home dot entry rule below would refuse the same path anyway — one under a dot
+  entry of the account's home folder that no place holds and that is no folder a host gave the session as its own
+  scratch folder — the store refusal speaks in that rule's words, whose message names how to read a file there, as a
+  session reading its own saved output beside a store needs. It never steps aside for it: that rule runs only after the
+  places are asked, so a store in a checkout under a dot entry of the home folder, as a dotfiles repository's worktree
+  is, would otherwise be left to the place that holds it and pass. Wherever the store's own words are used they carry the
+  same read and scratch routes;
   the review and attest records in `reviews`, by a write or a delete; any other path in `dispatch`, and the dispatch log
   and the judged store beside it, `<state>/dispatch-log.jsonl` and `<state>/judged`; the persona audits' triage record, `<state>/audits/triage.json`, its lock,
   and a temporary copy of either, by a write, a delete, a removal of a folder above them, or a hard link to the record,
@@ -2701,7 +2783,8 @@ so it costs no process of its own. It takes the cache's life as 5 minutes, even 
 
 ## Announced work
 
-When the main session ends a turn on a message whose last paragraph announces work the AI is about to start, and does
+When the main session ends a turn on a message whose last paragraph announces work the AI is about to start, or names
+one action it has not dispatched, and does
 not start it, the Stop hook sends it back once: nothing wakes the session until the Human writes, so the Human would wait
 on work that never begins. The agent does the work, asks the Human with the question tool when it needs a decision first,
 or ends the turn again when the message only reports work done or work that something else wakes it for.
@@ -2712,23 +2795,51 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 - "unless the Human says otherwise", "unless told otherwise", "unless the Human objects";
 - "starting now", "proceeding now", "starting on it now";
 - "We will now", "I'll start", "we will proceed", "we're going to begin", "I'll continue working";
-- "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs.
+- "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs;
+- the AI's future tense followed by one verb that names a single action it takes — "I'll push the branch",
+  "HAL9K will report when the shards land", "we're going to dispatch the reviewer" — where the verbs are
+  send, dispatch, hand, report, push, open, file, post, publish, launch, run, write, draft, review, mark, and merge;
+- that same action as the next thing, with no actor named at all: a sentence that ends on "next"
+  ("Sending it for review next."), or a "Next:" or "Next up:" lead followed by one ("Next up: pushing the branch").
+  The reason names that first shape instead of quoting it, since the words between the action and "next" are the
+  message's own and the reason reaches the model as its next request.
+  A sentence that only contains "next", as in "Opening next.config.js succeeded", names nothing.
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
 "Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
 assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
 or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
-requests no extra turn. Explicit deferrals such as “tomorrow” and assignments marked “responsibility”
-skip this check. These phrases cannot identify every handoff or every unfinished task.
+requests no extra turn. Explicit deferrals such as “tomorrow” or “in the next session”, and assignments marked
+“responsibility”, skip it for a start phrase such as “I'll continue working”, read in that phrase's own clause, and for
+the merge priority below.
+A named action is never deferred: “HAL9K will report on it tomorrow” asks for its turn, and the reason's last sentence
+is what answers it, as it answers a message that only reports work already waiting. Whether a date or an owner in the
+sentence belongs to the work or to what the work touches — “tomorrow/Friday” against `later/README.md`, “reviewing the
+diff is up to Adrian” against “I will review whether approval is up to Adrian” — cannot be told by matching, and a
+reminder withheld is this check's own failure where a spare one costs the sentence it sends.
+Where a start phrase and a named action begin at the same place, the start phrase is the one read, so no sentence this
+check answered before goes quiet because an action verb was added to its list.
+These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
-"waits for the Human"), or names another actor. A background task of the session's own still running does not hold it:
+"waits for the Human"), or names another actor.
+It reads the last paragraph as the session's own words, so an action inside copy the message quotes counts as named.
+The one send-back that costs is answered by ending the turn again, as the reason's last sentence says.
+A background task of the session's own still running does not hold it:
 the turn where several task results land at once is the one where a dispatch the same message names slides past, so it
 is the turn the check exists for, and the reason's last sentence asks the agent to end the turn again when the message
 only reports work that waits on something that wakes the session, such as a background task.
 A question tool call earlier in the turn exempts nothing: the call waits for the Human's
 answer, so a turn never stops on it, and an announcement written after the answer stalls the same.
-The message is the payload's `last_assistant_message`, else the last turn of the transcript.
+The message is the payload's `last_assistant_message`, else the last turn of the transcript. Every host supplies that
+field for a turn that ended on text — Claude Code and Codex in the payload, OpenCode from its idle read — so this check
+needs no transcript and is blind on no host, unlike the [draft half](#review-loop-check) of the review-loop check, which
+reads one. Where a host's own read of that text fails, as OpenCode's idle read can, the field is absent, and on a host
+with no transcript to fall back to that one stop is silent.
+Its residual is the action named with no actor and no tense of its own, such as "the roadmap goes up once
+the quorum rules": a wait on a dispatched background result reads the same as a wait on one never dispatched, and only
+the turn itself knows which, so what covers that shape is the rule in
+[the working agreement](working-agreement.md#rules-for-every-change), not this check.
 It runs before the session-length reminder, which writes its marker only when it fires, so a reminder due on the same
 stop comes at the next one. A payload without `stop_hook_active` does nothing. `lib/stop-announce.mjs` holds the phrases.
 
@@ -2788,9 +2899,15 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
 The draft check reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`).
-On Codex, whose rollout is not read, it is silent. The review step reaches it from the turn when the turn ends on one,
-else from the payload, else from an open `dispatch_owed` row of the session (`lib/dispatch-owed.mjs`) on a host whose
-adapter declares `dispatchRows`, which today is Claude Code and OpenCode.
+On Codex, whose rollout is not read, and on OpenCode, which reads no transcript at all
+([`transcripts: false`](providers/opencode.md#limits)) and supplies the review step alone as `review_evidence`,
+it is silent: nothing there derives a draft from the turn, so no send-back follows one.
+What obliges the session on those hosts is the project's own rule and the line
+[`aidrian pr checks`](config.md#keys) prints on a green draft, which every host runs the same way.
+The review step itself, as against a draft, reaches this check from the turn when the turn ends on one, else from the
+payload, else from an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row
+of the session (`lib/dispatch-owed.mjs`) on a host whose adapter declares `dispatchRows`, which today is Claude Code
+and OpenCode.
 It runs after the announce check and before the merge hand-back check.
 
 The file-backed Stop uses one regular descriptor and captures its end once. It scans backwards to the last qualifying
@@ -3260,20 +3377,28 @@ shell call created. It reads the command with `lib/shell-lex.mjs` (`lib/session-
 shell fills in, a branch or an option it does not know that starts with `-`, or `--plan`, records nothing. A row also
 needs the command's own result in the call's output: the one JSON line `aidrian worktree new` prints, whatever happens,
 here with `status: "created"`, that branch, and an absolute `worktree_path`, read from the output's first 64 KB. Each
-result is matched to its own call by its place (`worktreeCalls` and `createdWorktrees`): the line must open with bare
-assignments and `cd`s the walk leaves out, joined by `&&`, `;`, or a newline, then one or more calls joined by `&&`, so
-nothing prints before the first call, each call runs only once the one before it succeeded, and the nth JSON line with a
-`status` is the nth call's.
+result is matched to its own call **by the branch that call asked for** (`worktreeCalls` and `createdWorktrees`): the
+line must open with bare assignments and `cd`s the walk leaves out, joined by `&&`, `;`, or a newline, then one or more
+calls joined by `&&`, so nothing prints before the first call and each call runs only once the one before it succeeded.
+Which result answers for which call is then the branch's to settle, not the order the two were read in: a result that
+never reached the output leaves its call with none, and no arrangement of the line makes one call's result answer for
+another's.
 From the first call to the end of the line, every command is joined to the next by `&&`, a pipe allowed inside a
 command after the calls, and only a `;` or a newline may end the line, so no command after a call runs unless that
 call succeeded.
+A pipe may also end the calls, sending the last call's own output through a filter, as in
+`aidrian worktree new <branch> 2>&1 | tail -20`, which a session writes to keep a long bootstrap out of its context.
+The command prints its result as one line and captures its bootstrap's output, so a filter has the whole result or
+nothing of it: `| tail -20` keeps it and records the worktree, and a filter that drops it records nothing. What the
+filter cannot do is hand the result to another call, which is why the branch decides the pairing.
 What follows the last call may print anything, so `aidrian worktree new <branch> && npm test` records its worktree, and
 `aidrian worktree new <a> && aidrian worktree new <b>` records both, in order.
 A line with `;`, `||`, a newline, or a `&` after its first call records nothing, as
 `aidrian worktree new <branch> && npm test || cat <saved result>` would let a saved result take the place of a call
 that failed and printed nothing.
-Pairing stops at the first result that is neither created nor planned: that call failed, and no call after it ran.
-A call piped elsewhere or whose output is redirected records nothing, with any call after it, and so do a negated
+Pairing reads only the results above the first that is neither created nor planned: that call failed, and no call after
+it ran, so a result printed below it belongs to no call of the line.
+A call whose output is redirected elsewhere records nothing, with any call after it, and so do a negated
 call and every call after a substitution other than a plain `cat`, whose error output the shell does not capture.
 So a call that was skipped, as after `false &&`, refused, as for a branch already checked out, or printed nothing
 records nothing, and neither does an echoed or replayed result, such as
@@ -3795,3 +3920,33 @@ husky sets the relative `.husky/_` again on each install, so under husky the gua
 is elsewhere. This repository's `make hooks` sets its own `.githooks` by absolute path.
 A project without these lines still gets the [main-checkout](#main-checkout) Bash rule, which reads command text:
 it blocks an agent's commit in the main checkout, but not the Human's.
+
+## Recovery initialization budget
+
+The unfinished-file classifier charges 128 entries and 64 KiB before its empty-template, bare `git init`,
+without refunding that allowance to the final directory size. It covers transient files as well as persistent
+ones. This is private classifier overhead within the shared 2000-entry/64-MiB recovery budget, not another allowance.
+The subsequent source reads, snapshots, child input/output, validation reads and payload writes are charged separately.
+
+The bound follows Git's [2.30 initialization](https://github.com/git/git/blob/v2.30.0/builtin/init-db.c)
+and [2.50.1 initialization](https://github.com/git/git/blob/v2.50.1/setup.c):
+with no template, inherited config, shared mode or worktree, at most seven config setters write format,
+object format (SHA-256 only), file mode, bare mode, and the optional symlink, case and Unicode results.
+Each setter parses and maps the prior config and writes its replacement through `config.lock`, then renames it
+([config writer](https://github.com/git/git/blob/v2.50.1/config.c)).
+The config contains only those fixed keys and scalar values; it grows monotonically and stays below 1 KiB.
+For each of seven setters, two input passes, generated replacement material and the write cost at most 4 KiB,
+28 KiB in total. The generated default HEAD and its lock fit within another 4 KiB. The remaining half of the
+64 KiB envelope covers configuration rereads between initialization phases and filesystem probes.
+Empty file/symlink probes, including macOS's
+[Unicode probe](https://github.com/git/git/blob/v2.50.1/compat/precompose_utf8.c), leave the total below 64 KiB.
+The entry allowance covers the repeated lock/config inspections and creations, six generated directories,
+HEAD/ref probes and the filesystem probes; it is deliberately not the final eight persistent entries.
+The [files ref backend](https://github.com/git/git/blob/v2.50.1/refs/files-backend.c) writes HEAD through
+`HEAD.lock`; bare initialization with no log policy writes no reflog.
+
+Before any old snapshot enters the store, validation requires exactly the six directories plus regular,
+single-link `HEAD` and `config`, each at most 1 KiB. Any unexpected output refuses recovery.
+Tests exercise both accepted object formats with real system Git, check the precharged envelope and
+refusal before init with insufficient headroom. These checks complement the source-derived transient bound;
+final output inspection alone cannot measure a child's deleted or renamed files.

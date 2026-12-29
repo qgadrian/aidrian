@@ -354,6 +354,8 @@ export default {
   // the worktree's own folders up to the project root, which instructionFiles covers.
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    attemptWarningDelivery: ({ event, code }) => (code === 0 && ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart'].includes(event))
+      || (code === 2 && ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'Stop'].includes(event)),
     mergeGuard: true,
     // From the root session's id, which a subagent's payload carries too.
     sessionStartedAt: (input) => idTime(input.session_id),

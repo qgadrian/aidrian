@@ -308,7 +308,7 @@ export const RECORD_TOTAL_CAP = 8 * 1024 * 1024;
 // link, or huge file never stalls a reader, such as the merge guard, past its hook's time, nor leads it to a file
 // elsewhere. `key` names the file's version, for the memo.
 // With `uid`, the file must belong to that user as well. **Every one of these is judged on the descriptor this function
-// read from**, through one `fstat` of it, never on a name: a check by name and a read by name are two calls, and an
+// read from**, through an `fstat` of it, never on a name: a check by name and a read by name are two calls, and an
 // entry created or replaced between them would hand the reader a file the check never saw. So a caller that asks for an
 // owner gets a record from a file of that user or no record at all, with no window in between.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -328,7 +328,12 @@ function recordText(target, { stat: only = false, uid = ownerUid } = {}) {
     }
     if (stat.nlink !== 1) return { problem: `it has ${stat.nlink} hard links` };
     if (stat.size > RECORD_FILE_CAP) return { problem: `it is larger than ${RECORD_FILE_CAP} bytes` };
-    const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    // The identity half of the key comes from a second `fstat` of **this same descriptor**, asked for `{ bigint: true }`:
+    // an inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly, so two files of one device can round
+    // to the same key, while the owner, the link count, and the size this read is bounded by are the `Number`s the guard
+    // above and the buffer below need. Both stats answer for the one open file, so the key still names what was read.
+    const ids = fstatSync(fd, { bigint: true });
+    const key = `${ids.dev}:${ids.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
     if (only) return { size: stat.size, key };
     if (memo?.has(target) && memo.get(target).key === key) return { key, parsed: memo.get(target).parsed, text: memo.get(target).text };
     const buffer = Buffer.alloc(stat.size);

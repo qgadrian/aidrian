@@ -1,13 +1,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { closeSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+import fs, { closeSync, constants, cpSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { homedir, hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { coverage, coverageLines, SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { coverage, coverageLines, logPath, readLog, SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { deliverHandoffs, handoffMarkers, handoffSince } from '../plugins/aidrian/lib/delivery-check.mjs';
 import { briefLine, briefMark, claimedPaths, denyRow, dispatchRow, sessionRow, stopAgent, stopRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { formatReport, summarize } from '../plugins/aidrian/lib/report-agents.mjs';
@@ -64,6 +65,49 @@ function project(t, { stateHome = 'state' } = {}) {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// One version of a log part is told from the next by its device, inode, size, and times (dispatch-log.mjs partId). A
+// `BigInt` stat answers `mtimeMs` in whole milliseconds, so the times are read as `mtimeNs` and `ctimeNs`: two versions
+// that agree in every other field and differ inside a millisecond are still two, and a read that spans them says so
+// rather than handing back rows from both. The stat reports that pair, since a test cannot write a file twice inside a
+// millisecond and hold its size and its whole-millisecond times besides.
+test('a rotated part that changed only inside a millisecond is a part that changed', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-partid-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // The project is this folder and its state folder lies inside it, by an absolute path, so the log the case writes is
+  // the log it reads wherever the temporary folder lies -- a relative one resolves from the main checkout, which is this
+  // repository's when TMPDIR is inside it -- and nothing of it is written where another project keeps its own.
+  const project = { root: dir };
+  const config = { ...DEFAULTS, state: { ...DEFAULTS.state, dir: path.join(dir, 'state') } };
+  const file = logPath(project, config);
+  assert.equal(file, path.join(dir, 'state', 'dispatch-log.jsonl'));
+  const rotated = file.replace(/\.jsonl$/u, '.1.jsonl');
+  mkdirSync(path.dirname(file), { recursive: true });
+  const row = (event) => `${JSON.stringify({ event, ts: '2026-12-29T10:00:00Z', session_id: 's1' })}\n`;
+  writeFileSync(rotated, row('rotate'));
+  writeFileSync(file, row('stop'));
+  assert.deepEqual(readLog(project, config).rows.map((each) => each.event), ['rotate', 'stop'], 'both parts are read');
+  assert.equal(readLog(project, config).torn, false, 'a part nothing rewrites is one version');
+  const real = fs.statSync;
+  let bump = 0n;
+  fs.statSync = (at, options) => {
+    const stat = real(at, options);
+    if (String(at) !== rotated || !stat) return stat;
+    // Everything the key holds but the nanoseconds stays as it is: the same file, the same size, the same millisecond.
+    bump += 1n;
+    return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { mtimeNs: stat.mtimeNs + bump, ctimeNs: stat.ctimeNs + bump });
+  };
+  syncBuiltinESMExports();
+  try {
+    const read = readLog(project, config);
+    assert.equal(read.torn, true, 'the part changed between the two reads, inside one millisecond');
+    assert.deepEqual(read.rows.map((each) => each.event), ['rotate', 'stop'], 'and the rows it did read come back for a report');
+  } finally {
+    fs.statSync = real;
+    syncBuiltinESMExports();
+  }
+  assert.equal(readLog(project, config).torn, false, 'the disk answers for itself again');
+});
 
 test('a dispatch row keeps names, counts, and a short description, and never the prompt', () => {
   const row = dispatchRow(

@@ -9,10 +9,12 @@ import { isMain, runHook } from '../lib/hook-io.mjs';
 import { findProject } from '../lib/project.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   if (input.tool_name !== 'Agent' && input.tool_name !== 'Task') return;
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (project) appendEvent(project, loadConfig(project).config, dispatchRow(input));
 }
 
+export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

@@ -92,7 +92,8 @@ const RULES = [
 
 // The hook's body, for the payload `input`; `start` is when the call began, 0 for the hook's own process (lib/hook-io.mjs
 // callHook).
-export async function handle(input, { start = 0 } = {}) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input, { start = 0 } = {}) {
   const command = input.tool_input?.command;
   if (input.tool_name !== 'Bash' || typeof command !== 'string' || command === '') return;
   // This guard judged a call of the session the payload names, which is the root on every host, so a descendant's call
@@ -122,4 +123,5 @@ export async function handle(input, { start = 0 } = {}) {
   if (notes.length) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notes.join('\n') } }));
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

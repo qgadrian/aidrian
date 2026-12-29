@@ -559,6 +559,21 @@ export const WIDENED_SKILLS = 'declared skills widen its tools list, which does 
 export const MISSING_SERVER = 'MCP server not declared by this project for OpenCode: ';
 export const MISSING_SERVER_FIX = '; its tools carry as ask rules, its server does not, so run `aidrian mcp sync --opencode`';
 
+// The one consequence of "everything is denied first" that no tool name states, which is why it belongs to the caveat
+// and not to a per-role warning: it is true of every role this mapping writes, so a warning would fire on all of them
+// and say nothing about any one.
+// `external_directory` is not a tool. OpenCode asks for it on top of `read` or `edit` whenever the path leaves the
+// session directory, and an unmatched action on this host defaults to `ask`
+// (docs/providers/opencode.md#export-project-roles), so the leading `*`/`*` deny turns that default into a deny: a
+// source whose `Read` reaches any path becomes a role that reads inside the workspace alone, and no tool was dropped
+// for the generated `tools` list to show it.
+// What is outside every workspace, stated because it is what the denial actually costs: the `Handoff file:` under the
+// folder `aidrian state` prints, and an installed plugin's own skill `references/`. Both read fine from a shell, which
+// is what makes the denial read as a missing file rather than as a rule, and cost four agents a round each.
+// The rule itself stays a person's to add -- which is why the comparison exempts the action from its widening refusal
+// (scripts/opencode-specialist-comparison.mjs) -- so the caveat names the rule to add rather than emitting it.
+export const EXTERNAL_CAVEAT = 'The first deny also covers external_directory, which OpenCode asks on top of read and edit for a path outside the session directory, so a generated role reaches neither the handoff file under `aidrian state` nor an installed plugin\'s skill references: add a reviewed { "action": "external_directory", "resource": "*", "effect": "ask" } by hand to a role that needs them.';
+
 // Whether `permissions` is a table this mapping may return: the `*`/`*` deny first, and no `allow` anywhere.
 export const deniedFirstAsks = (permissions) => Array.isArray(permissions) && permissions.length > 0
   && permissions[0].action === '*' && permissions[0].resource === '*' && permissions[0].effect === 'deny'

@@ -31,7 +31,9 @@ export function runGh(args, { cwd, exec = execFileSync, timeoutMs = GH_TIMEOUT_M
     });
   } catch (err) {
     if (err?.code === 'ETIMEDOUT') {
-      throw new Error(`gh ${args.join(' ')} did not finish in ${timeoutMs / 1000} s and was stopped. Check the network and \`gh auth status\`.`);
+      const error = new Error(`gh ${args.join(' ')} did not finish in ${timeoutMs / 1000} s and was stopped. Check the network and \`gh auth status\`.`, { cause: err });
+      error.code = err.code;
+      throw error;
     }
     if (err?.code !== 'ENOBUFS') throw err;
     const mb = Math.round(GH_MAX_BUFFER_BYTES / 1024 / 1024);

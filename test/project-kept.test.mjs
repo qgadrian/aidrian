@@ -265,6 +265,9 @@ test('kept commits are taken only after a limit, only with no other attempt sinc
     assert.match(answer(ledger).why ?? '', why, message);
   }
   notTaken(setting, prepare({ found: ledgers[0][1] }), ledgers[0][2], ledgers[0][0]);
+  const malformedLatest = prepare({ found: { ...fx.run(), rows: [...rows, { ...start, outcome: 'unsupported' }] } });
+  assert.match(malformedLatest.problem, /latest retained source has no valid recovery binding/u);
+  assert.equal(existsSync(attemptFolder(fx.state, 'launch', 'ENG-1', 2)), false, 'malformed latest authority never falls back to older valid rows');
   // A start given back since, and ones that were offered that very commit and left no folder, change nothing.
   const later = (attempt, more) => ({ ...start, attempt, at: now(), ...more });
   const limit = (attempt, reason = 'limit') => ({ event: 'ended', key: 'ENG-1', attempt, reason, at: now() });
@@ -333,8 +336,9 @@ test('kept commits are taken only after a limit, only with no other attempt sinc
   assert.equal(prepare().kept.why, 'the forge has its commits');
   execFileSync('git', ['-C', fx.bare, 'update-ref', '-d', `refs/heads/${BRANCH}`]);
   const cut = prepare();
-  assert.equal(cut.kept.why, 'the forge has no branch of the issue', 'a deleted branch starts the issue over');
-  assert.equal(inClone(fx, 2)('rev-parse', 'HEAD'), tip);
+  assert.match(cut.halt, /attended recovery requires the driver request boundary/u, 'unknown publication history requires a choice, not an inferred reset');
+  assert.equal(existsSync(attemptFolder(fx.state, 'launch', 'ENG-1', 2)), false, 'no partial fresh attempt survives the wait');
+  assert.equal(existsSync(path.join(kept, 'git')), true, 'the retained source stays intact');
 });
 
 test('kept commits that change a host, policy, or workflow file are not taken, and nothing parks', (t) => {

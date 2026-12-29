@@ -460,6 +460,8 @@ export default {
   // session works in a fresh clone, which loads none of them, so they refuse no start.
   mainCheckoutPaths: MAIN_CHECKOUT_PATHS,
   capabilities: {
+    attemptWarningDelivery: ({ event, code }) => (code === 0 && ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'SessionStart', 'PreCompact'].includes(event))
+      || (code === 2 && ['PreToolUse', 'PostToolUse', 'UserPromptSubmit', 'PreCompact', 'Stop'].includes(event)),
     mergeGuard: true,
     // The session a session went on as, when the host continued it under a new id (hosts/claude-code-continuation.mjs),
     // as { id, at }, or null: a project run whose driver it continued is stranded (lib/project-run-gate.mjs strandedDriver).

@@ -6,6 +6,12 @@ and a root session's [Stop and end hooks](#hooks). At root idle, Stop can reques
 [Session guards](#optional-session-guards) are optional and off by default. A live OpenCode 2.6.4 request confirmed delivery of project names at session start.
 OpenCode 1.x is not supported. The install command is also in the [README](../../README.md#opencode).
 
+Attempt checkpoint advisories defer successful PreToolUse: peer refusals, rewrite conflicts or tool failure
+can discard that context, so no policy read or marker claim occurs there. Existing SessionStart, completed
+PostToolUse and already-refusing PreToolUse/Stop paths can deliver the advisory. Successful Stop, prompt
+and compaction are not claim opportunities. No bridge ordering, route or delivery receipt changes are involved;
+this matrix is covered by adapter and merged-result tests, not a new live-host verification.
+
 ## Check readiness before dispatch
 
 What a session has before work starts comes from two places. The plugin copy's own readiness, the specialists it ships,
@@ -465,6 +471,16 @@ A role whose source lists Bash but not both Edit and Write gets no shell from th
 sandbox shell, so a person decides: add a reviewed rule by hand, such as
 `{ "action": "shell", "resource": "git diff *", "effect": "ask" }`. The comparison refuses an `allow` or `ask`
 rule for a tool the source does not grant. It leaves `external_directory` to review.
+
+**What that one leaves to review, since no dropped tool shows it.** `external_directory` is not a tool: OpenCode asks
+for it on top of `read` or `edit` whenever the path leaves the session directory, and an unmatched action here defaults
+to `ask`, so the leading `*`/`*` deny turns that default into a deny. A source whose `Read` reaches any path therefore
+becomes a role that reads inside the workspace alone. Two things every such role is told to reach sit outside it: the
+`Handoff file:` its brief names, under the folder `aidrian state` prints, and an installed plugin's own skill
+`references/`, which lives in the host's package cache and whose path rotates on each re-clone. Both read fine from a
+shell, so the denial reads as a missing file rather than as a rule — an agent reports the handoff path absent from disk
+and falls back to the prompt. `aidrian agents` and `aidrian check` say this in `EXTERNAL_CAVEAT`
+(`lib/hosts/opencode-agent-files.mjs`); the rule stays a person's to add, as above.
 An MCP tool a source grants carries as the `ask` rule for that one tool, written under the action OpenCode asks that
 tool by: `{ "action": "<server>_<tool>", "resource": "*", "effect": "ask" }`, the server's name and the tool's own, each
 with every character outside `[A-Za-z0-9_-]` as `_`, which is the same name the hooks already read a call by
@@ -1632,6 +1648,14 @@ to attended work in a task worktree, which is neither merging nor unattended wor
 reaches a wrapped server, and a consumer who never opted in never reads this section, so
 [the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
 
+What the default costs a dispatcher, which the two reasons above do not name: child Stop is in this option, and child Stop
+is the only route that runs `scripts/hook-subagent-stop.mjs`, the one caller of `deliverHandoffs`
+(`lib/delivery-check.mjs`). So on a default install the `Handoff file:` a brief named is written only where the agent
+wrote it itself: a path the agent missed, or derived its own name for, is neither filled from the agent's final report
+nor sent back for, and no `stop` row records that it was owed. A dispatcher reading
+[the dispatch record](../hooks.md#the-dispatch-record) sees `dispatch` rows with no `stop` rows beside them, which is
+this default and not a failure to write.
+
 For attended work in a task worktree, replace the existing plugin entry with the object form below.
 Keep the existing package reference if it differs. Only the boolean `true` enables the extra checks.
 
@@ -2568,6 +2592,43 @@ temporary home. The loopback model and its connections close even on failure.
   `aidrian-knowledge` run in its shell tool, and the `aidrian` that reads the ledger is the copy whose hook wrote it.
   It adds nothing when that `PATH` already holds the folder, or when the folder's path is not absolute or holds the
   path delimiter. A shell with no `PATH` of its own, such as one on another machine, is left as it is.
+- **That folder is a cache directory, and it can vanish under a running session.** The `bin/` above is the installed
+  copy's own, so on a Git install it is a folder of OpenCode's package cache,
+  `$XDG_CACHE_HOME/opencode/npm/git-aidrian-<hash>/<timestamp>/node_modules/aidrian/bin`. The bridge resolves that exact
+  timestamped path once, at setup, and a session keeps it for the rest of its life. Anything that removes the folder —
+  a cache cleaner sweeping the cache, or the cache dropping an install of its own — therefore strands the session that
+  is running: every `aidrian` call in it fails with `command not found`, in a git hook and a subagent brief as much as
+  in the shell tool, and the full path a [start line](../hooks.md#start-lines) printed is dead for the same reason,
+  since it names the same folder. Where another copy of the plugin sits further along that same `PATH`, such as a
+  global install beside a project entry, the bare name runs **that** copy instead of failing, and nothing says so: the
+  start line's `Commands:` check read the `PATH` at setup, when this copy still came first, so the switch is silent,
+  and the copy that answers may be another version than the one whose hooks wrote this session's records, or the same
+  version from another install. The session that was running recovers only if the files come back **at that exact
+  path**: a route checks its script on each call and runs it again on the first call after it is restored (the `run`
+  row under [Troubleshooting](#troubleshooting)), while a fresh fetch lands under a new timestamp and restores nothing
+  for that session. A new session is no recovery either, since with the configuration unchanged a second session reuses
+  the copy the service already loaded and writes no new `setup` line ([Remove the plugin](#remove-the-plugin)).
+  `opencode service restart` drops the copy that service loaded, and the next plugin-loading command or session start
+  then loads the plugin again, which is what can fetch the package back; whether that load fetches it into a cache missing
+  only this folder, rather than needing the entry installed again ([Install](#install)), has not been read here. Read
+  that in a **fresh session** of the affected project and not from the restart itself: `command -v aidrian` has to name
+  a folder inside the intended package, since another `PATH` entry answers it just as well, and whether the session's
+  own checks are back is settled by triggering the check the task needs there and reading its own result, such as a
+  ledger row for a pull request call, because a trace's `run` line stands for a missing script, a timeout and a failed
+  exit as much as for a clean run, and names no session.
+  Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
+  What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
+  `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
+  install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
+  [session guards](#optional-session-guards) on, not even that runs from a guarded tool: the guard scripts were in the
+  same folder, and a blocking route refuses a call whose script is missing (the `run` row under
+  [Troubleshooting](#troubleshooting)), so such a session runs no command at all **while those scripts are missing**:
+  the files back at that path are enough, and nothing has to be loaded again for the next call to reach the guard.
+  This repository's own install asks for no session guards. The command is also all that such a copy brings back: the
+  bridge still names the evicted scripts, so this session's own hooks go on reporting `missing` — no ledger row, no
+  root Stop check — and a command that answers is no evidence that the session's records or checks recovered, which its
+  report has to say. A session with no vendored checkout reports that it cannot run the plugin's commands, and reports
+  whatever needed one as unverified, rather than working around them.
 - In a terminal outside OpenCode, put the folder on the `PATH` first; from a checkout:
   `export PATH="/absolute/path/to/aidrian-harness/plugins/aidrian/bin:$PATH"`.
 - The hook scripts need Node 22, and OpenCode's own binary is Bun. Server plugins run in OpenCode's background
@@ -3661,6 +3722,18 @@ project folder it loaded the plugin for ([Install trial outside a checkout](#ins
   removed worktree's is, or could not be read, and no absolute `workdir` names the folder instead.
 - `run` with `0` and no row: the folder holds no project with `.aidrian/`, or the command made no pull request call
   the [session ledger](../hooks.md#session-ledger) records.
+- `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
+  the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
+  ([Running aidrian](#running-aidrian)). Only the files back at that exact path reach the session that is running, and
+  a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
+  copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project
+  that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
+  read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed
+  exit and names no session. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
+  of the task, unless session guards are on, where the missing guard scripts refuse the call before it runs; it brings
+  back the command alone, not this session's hooks, so its records and checks stay missing. With no such checkout the
+  session has no copy of its own to run and says so, and a bare `aidrian` that still answers is another copy on the
+  `PATH`, silently, whose version is not known to be the one this session's hooks ran.
 - `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
   already in use by PID <pid>`: a second OpenCode home on this machine, such as one with its own `XDG_CONFIG_HOME`,
   takes the same default managed port as the first. On Linux the same collision named no PID: `Managed service port
@@ -4139,22 +4212,31 @@ checks stable history, not the synthetic edit between pages.
 Every proof above reads the message route through a client a plugin was handed, or through a private server of a
 disposable home. Neither is what a hook script has: the bridge spawns each script as a child process with the server
 process's own environment (`opencode/output.mjs` `run`, `env: runner.env`) and no plugin context at all. This section
-records what such a process can reach while the session it was spawned for is still alive, and declares no adapter
-field: `transcripts` stays `false` and no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript` is
+records what such a process can reach, while the session it was spawned for is alive and after it has ended, and
+declares no adapter field: `transcripts` stays `false` and no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript` is
 supplied.
 
-`node scripts/opencode-service-route-proof.mjs <sessionID>` reads one page of a live session from any process of the
+`node scripts/opencode-service-route-proof.mjs <sessionID>` reads the tail of a live session from any process of the
 account that runs OpenCode. It reaches the **background service**, which is where a default install keeps its sessions:
 the service records itself as `{ id, version, url, pid, password }` in `service.json` under the state folder, owner-read
 only, so the only thing the reader needs from its environment is a home folder. The request is a plain `fetch` of
-`GET /api/session/{sessionID}/message?limit=100&order=asc`, authorized as HTTP Basic with the user name `opencode` and
-that password, and paged by `cursor.next`.
+`GET /api/session/{sessionID}/message?limit=3&order=desc`, authorized as HTTP Basic with the user name `opencode` and
+that password, and it takes neither a cursor nor a size from its caller. **It never pages, because the route refuses
+the paged form of this request:** a cursor beside an order answers `400 InvalidCursorError: Cursor cannot be combined
+with order` on 2.7.0, so the proof reads one bounded tail. It carries the cursor out of that read **unread** and
+reports nothing from it, because **a cursor comes back for any non-empty page** and so says nothing the row count has
+not already said: on 2.7.0 `limit=200&order=desc` answered 87, 93 and 109 rows on three sessions — every entry each of
+them held — and each answer still carried a cursor, a follow of one of which answered 200 with no rows.
+The order is asked for rather than assumed, though on 2.7.0 `limit=3` with no order returned the
+same rows as `order=desc`, so the route's own default is descending: a default can change where an explicit parameter
+cannot. A tail is also the half a reader of this route would want, since `typedSince` asks what happened last.
 
 On OpenCode 2.6.7, run from a child process of a live terminal session with `HOME` and `PATH` alone in its
 environment, the route answered 200 with that session's own entries: `user` rows as `{ id, time, text, type }` and
 `assistant` rows as `{ id, time, type, agent, model, credentialID, content, snapshot, finish, rawFinish, cost, tokens,
-native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows on the first page carrying
-`tokens`. An unknown session answered 404, and the same read with no header, a Bearer header, or either password
+native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows carrying `tokens` — those counts
+read over a 100-entry page, which is what the proof asked for on that version, not the three-row tail it asks for now.
+An unknown session answered 404, and the same read with no header, a Bearer header, or either password
 header answered 401. The probe keeps the type, the id and the time of each entry and nothing else, because the route
 returns the Human's typed prompt and every tool result with it; `test/opencode-service-route.test.mjs` fails if that
 projection widens.
@@ -4226,34 +4308,70 @@ Four things this route is not, each of which a reader has to handle rather than 
   refused at once and so never reaches the bound; what holds the bound is a stub that accepts a connection and answers
   nothing, read against a short one.
 
+**A completed turn's final row is stored by the time the idle fires, with margin.** On OpenCode 2.7.0, 8 of 8 controlled idles
+had the turn's final assistant row already complete: the idle handler ran 1 to 3 ms after that row completed, and a
+child spawned as the hook scripts are read the same completed row 28 to 33 ms after the handler, on turns of 5 to
+20 ms. The live store agrees at scale — of 7,035 idle rows across 1,658 sessions every one had a preceding assistant
+row and 7,002 had it complete, and the 33 exceptions are exactly the failed and interrupted outcomes, which have no
+completed final row to store. No lag was negative. A script reading at the idle the bridge routes therefore reads a
+**completed** turn's last row — and reads none for a failed or interrupted turn, which is what those 33 are, so a
+reader built on this cannot treat a missing final row as a read that came too early. The readings further above are
+taken from a shell during a turn and say nothing about that moment.
+
+**One field comes close to separating a typed prompt from a dispatched one, and it is a trap.** Over 5,327 `user` rows
+in 2,295 sessions on 2.7.0, `type === 'user'` alone gives 4,355 false positives, which is the measured negative above
+counted. The one field that parts them in that corpus is `agents`, present on **none** of those 4,355 dispatched
+rows — but it is the composer's envelope, documented nowhere as a record of attendance, and any caller passing
+`agents: []` mints a false positive. It also missed 304 root prompts, 235 of them injected programmatically into
+attended sessions. A candidate, not a separator.
+
+**A detached reader reaches ended sessions, and one read is still one read.** On 2.7.0, 27 of 27 ended sessions
+answered over this route, up to 306 days old and three of them archived. That reading asked for 100 rows: below 100 it
+was served what the store held, and above it the read stopped at the 100 it asked for. `node:sqlite` is present and the
+store is readable while the service holds it, but assistant content is not inline there: an entry's parts live in a
+separate table.
+
 What this does **not** establish, and what the [transcript fields](adding-a-host.md#the-adapters-fields) would need
 before any of them is declared over this route:
 
-- That the final assistant row of a turn is stored by the time `experimental.idle` fires. Every reading here was taken
-  from a shell during a turn, not from a Stop script at the idle the bridge routes.
 - **That a reader could tell an attended session from a dispatched one at all.** This is not an open measurement but a
-  measured negative, above: a dispatch prompt is a `user` entry, and nothing on the entry separates it from a typed
-  one. `humanPrompt` over this route would be wrong, in the direction that marks an unattended session attended,
-  until something other than the entry type carries that distinction.
+  measured negative, above: a dispatch prompt is a `user` entry, nothing on the entry separates it from a typed one,
+  and `agents` is a candidate that cannot be relied on. `humanPrompt` over this route would be wrong, in the direction
+  that marks an unattended session attended, until something other than the entry type carries that distinction.
 - **Which session id a reader would pass.** A hook payload carries the root as `session_id` and the subagent as
   `agent_id`, and the route answers for whichever id it is given. A reader that passed the wrong one would read the
   parent's history inside a subagent's Stop check and report it as that subagent's, with no error anywhere.
-- Whether a path can be vouched for here the way `ownTranscript` vouches on the other hosts. There it is a location
-  the host confines: `claude-code.mjs` `ownTranscript` checks the shape of a path and nothing else, because the host
-  keeps a session's transcript where that session cannot write. This service confines nothing — one credential reads
-  every session it holds — so "own" would be the plugin passing the right id rather than the host answering only for
-  the caller, and `trustedTranscript`'s vouching-by-location does not translate as written.
-- Whether paging works. Every reading here is one page. The probe carries the ascending order onto a cursor request,
-  but no run has followed one, live or in tests, so the single page is the whole reading.
-- Where a derived file would live. The shared reader takes `ownTranscript` as a real path read as JSON Lines, and
-  vouches for it by location: the host keeps it where an unattended session cannot write. Nothing the host keeps here
-  is such a file, so one would be derived from this route and written by the bridge or the hook, which makes the
-  plugin the thing vouching for its own write, and asks what `transcriptFolders` then names for the write guard to
-  refuse. That is a decision, not a missing measurement.
-- Whether the Human's prompt text may be written to such a file at all. `humanPrompt` and `entryTime` read a typed
-  prompt and its time; the projection above keeps neither text nor any part, and widening it is a privacy surface.
-  The `type=user` filter narrows the question to the prompts alone, which is the smallest form it can take; it does
-  not answer it.
+- Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
+  200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
+  wants every entry pages unordered after its first read. No run has followed a cursor across a session too long for
+  one page, live or in tests: the `limit=200` follows above ended on sessions one page held whole, and the three-row
+  hop just named went one page into a session it did not. One read is not the history either — `limit` caps at 200,
+  with `limit=201` answering `400 InvalidRequestError: Expected a value less than or equal to 200` — and a page is
+  expensive. Five full pages measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, about 4 to 24 KB a
+  row against the tail's own 5 to 20 KB, beside a second reading of three full pages at 353 KB, 535 KB and 629 KB,
+  which overlaps that spread and reaches a little below it. By arithmetic on the largest, one page alone is roughly
+  30 per cent of the whole 8 MiB a projection may spend, against the 20 pages and 8 MiB this route's own reader in
+  the bridge allows one (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is
+  not the attendance reader named below).
+- Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
+  the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
+  narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.
+
+**The one question here that was never a measurement is settled: the bridge derives no transcript file, and the
+adapter declares none of the transcript fields** ([adr/0002](../adr/0002-declare-no-transcript-fields-on-opencode.md),
+a quorum whose losing side conceded). The shared reader takes `ownTranscript` as a real path read as JSON Lines and
+vouches for it by location, which on the other hosts is a location the host confines: `claude-code.mjs`
+`ownTranscript` checks the shape of a path and nothing else, because the host keeps a session's transcript where that
+session cannot write. This service confines nothing — one credential reads every session it holds — so a file here
+would be derived from this route and written by the bridge or a hook, making the plugin the thing that vouches for its
+own write. What decides it is `promptReader` in `lib/hosts/index.mjs`: it answers `null` unless the adapter supplies
+**both** `humanPrompt` and `ownTranscript`, so a file named in `transcriptFolders` and passed as `transcript_path`
+reaches no reader at all, and declaring the pair means declaring the vouch that cannot be made honestly here.
+`transcriptFolders` is defined for the folders under the account's home folder where a host keeps its own transcripts,
+which `lib/unattended-write.mjs` enumerates from the account home and the environment alone, and a folder under the
+plugin's state folder is not one of those. **One residual, named rather than closed:** `hook-session-end.mjs` gates
+the telemetry worker on `transcript_path` and the project's telemetry switch alone, so a derived record carrying usage
+is the one consumer this leaves unserved, and no session row is written here for a deleted session.
 
 ## Historical price estimates
 
@@ -4435,7 +4553,7 @@ input it waits for, never "unsupported":
 
 | Part | On this host | The input it waits for |
 |---|---|---|
-| A complete installed history reader | Not declared. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". The rows do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives — but a `user` entry there is **not** a person: a dispatch prompt is one too, so attendance is measured and negative, not pending ([the service's message route](#the-running-services-message-route)). | Not reachability. Something other than the entry type that separates a typed prompt from a dispatched one; a reading of whether a turn's last row is stored at the idle the bridge routes; and the decisions that section ends on, including which id a reader passes and what vouches for a derived path on a service that confines nothing. Until then the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
+| A complete installed history reader | Not declared. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". The rows do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives and after it has ended — but a `user` entry there is **not** a person: a dispatch prompt is one too, so attendance is measured and negative, not pending ([the service's message route](#the-running-services-message-route)). | Not reachability. Every open item that section still carries: something other than the entry type that separates a typed prompt from a dispatched one, a location the host confines, which id a reader would pass, whether a whole history can be paged and at what cost, and whether the Human's prompt text may be read at all. A **completed** turn's last row **is** stored at the idle the bridge routes, measured on 2.7.0, and a failed or interrupted turn has none to store; what vouches for a derived path needs no reading, because the bridge derives no transcript file and the adapter declares none of the fields ([adr/0002](../adr/0002-declare-no-transcript-fields-on-opencode.md)). Until the rest is answered the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
 | Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
 | A trusted fresh destination | Not reachable, and the adapter is the only thing in the way: with no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. The host half is measured and present — a parentless create starts a session in a directory it names, a linked worktree included ([the trial](#named-model-profiles)). | An adapter that names a folder for a new session, and verifies it first, since the host accepts a path that does not exist. |
 | Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |

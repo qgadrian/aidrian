@@ -26,8 +26,19 @@ export class HookExit extends Error {
 
 // The stderr text of the hook callHook runs, or null when the hook runs as its own process.
 let called = null;
+let invocation = null;
 
 function end(code) {
+  if (invocation?.deferExit) {
+    invocation.exitCode ??= code;
+    throw new HookExit(invocation.exitCode);
+  }
+  invocation?.finish(code);
+  exitHook(code);
+}
+
+// Replay only after detaching invocation capture; production and in-process hooks keep the same exit semantics.
+export function exitHook(code) {
   if (called) throw new HookExit(code);
   process.exit(code);
 }
@@ -39,8 +50,60 @@ function writeErr(text) {
 
 // Prints `text` and a newline on stdout, where a hook hands the host its JSON or context; callHook keeps it instead.
 export function print(text) {
-  if (called) called.stdout += `${text}\n`;
-  else writeSync(1, `${text}\n`);
+  const line = `${text}\n`;
+  if (invocation) invocation.print(line);
+  else writeOut(line);
+}
+
+function writeOut(text) {
+  if (called) called.stdout += text;
+  else writeSync(1, text);
+}
+
+// Separate from callHook's observation: only this invocation's stdout is held. stderr is never delayed.
+// compose is synchronous because end must finish before process.exit; any failure flushes the original output.
+export function captureHookOutput(compose, { deferExit = false } = {}) {
+  if (invocation) throw new Error('hook output already captured');
+  let text = '';
+  let size = 0;
+  let overflow = false;
+  let finished = false;
+  const capture = {
+    deferExit,
+    exitCode: null,
+    output: () => (overflow ? null : text),
+    print(line) {
+      if (finished || overflow) return writeOut(line);
+      size += Buffer.byteLength(line);
+      if (size > 256 * 1024) {
+        overflow = true;
+        writeOut(text);
+        text = '';
+        writeOut(line);
+      } else text += line;
+    },
+    finish(code, advisory = true) {
+      if (finished) return;
+      finished = true;
+      let output = null;
+      if (advisory && !overflow) {
+        try {
+          output = compose(text, code);
+        } catch {
+          // A checkpoint is advisory; neither output nor exit status depends on its finalizer succeeding.
+        }
+      }
+      writeOut(output?.stdout ?? text);
+      if (output?.stderr) writeErr(output.stderr);
+      text = '';
+    },
+    restore() {
+      capture.finish(0, false);
+      if (invocation === capture) invocation = null;
+    },
+  };
+  invocation = capture;
+  return capture;
 }
 
 // Whether the module at `url` is the script node was started with, so a hook script runs its body only then, and a
@@ -83,8 +146,8 @@ export async function block(input, rule, reason, options) {
 export async function runHook(body) {
   try {
     await body(normalizeHookInput(readHookInput()));
-  } catch {
-    process.exit(0);
+  } catch (error) {
+    exitHook(error instanceof HookExit ? error.code : 0);
   }
 }
 

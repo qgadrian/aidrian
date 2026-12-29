@@ -31,6 +31,61 @@ function pluginText() {
   return found;
 }
 
+test('the hosts the draft check is silent on are exactly the hosts that read no transcript', async () => {
+  // A session that read "the Stop hook sends it back once" and took it for every host stopped at six unreviewed drafts
+  // on one where the check reads nothing at all. The doc now names those hosts; this holds its list to the adapters.
+  const { HOSTS } = await import('../plugins/aidrian/lib/hosts/index.mjs');
+  const silent = HOSTS.filter((host) => !host.capabilities.transcripts).map((host) => host.name);
+  assert.ok(silent.length > 0, 'a host that reads no transcript is what the claim is about');
+  const hooks = flat('docs/hooks.md');
+  const claim = hooks.slice(hooks.indexOf('The draft check reads Claude Code transcripts only'));
+  const scope = claim.slice(0, claim.indexOf('It runs after the announce check'));
+  for (const name of silent) assert.match(scope, new RegExp(`[Oo]n ${name}`, 'u'), `${name} reads no transcript, so the check is silent there`);
+  assert.match(scope, /it is silent: nothing there derives a draft from the turn, so no send-back follows one\./u);
+  // And it says what carries the obligation where the hook cannot: the project's rule, and the one command every host runs.
+  assert.match(scope, /What obliges the session on those hosts is the project's own rule and the line \[`aidrian pr checks`\]/u);
+});
+
+test('the verbs the announce check reads as one named action are the verbs docs/hooks.md lists', async () => {
+  // The list is what tells a session which phrasings the machine catches and which only the rule covers, so a verb
+  // added to the check and not to the doc, or the other way, leaves that boundary wrong (lesson dab49cc2).
+  const { ACTIONS } = await import('../plugins/aidrian/lib/stop-announce.mjs');
+  const verbs = ACTIONS.split('|');
+  const hooks = flat('docs/hooks.md');
+  const listed = /where the verbs are ([^.;]+)[.;]/u.exec(hooks.slice(hooks.indexOf('## Announced work')));
+  assert.ok(listed, 'the section names the verbs');
+  assert.deepEqual(listed[1].replace(/,? and /u, ', ').split(', '), verbs, 'the doc lists exactly the check\'s verbs');
+});
+
+test('github.markReady names the OpenCode skill bodies that mark nothing ready, and no body it claims marks ready forbids it', () => {
+  // The agreement sends "who marks a draft ready" to this key, so the key must answer for every host. On OpenCode the
+  // merge skills run replaced bodies that neither merge nor mark ready, and `autopilot` is one of them, while
+  // `pr-review-loop`, which the key names first, has no replaced body there and marks drafts ready as elsewhere.
+  const bodies = path.join(PLUGIN, 'opencode/skill-bodies');
+  const replaced = readdirSync(bodies).filter((file) => file.endsWith('.md')).map((file) => file.replace(/\.md$/u, ''));
+  const refuses = replaced.filter((skill) => /marking it ready is the Human's step/u.test(flat(path.join('plugins/aidrian/opencode/skill-bodies', `${skill}.md`))));
+  assert.ok(refuses.includes('autopilot'), 'autopilot leaves marking ready to the Human on OpenCode');
+  // Every skill the key names as marking ready that OpenCode does not replace still marks it ready there, so the clause
+  // has to name each of them: the loop, and the orchestrator, whose step 7 marks the draft ready itself. The body each
+  // delivers is read for the affirmative instruction, not for the command alone, which a prohibition quotes too.
+  const marks = { 'pr-review-loop': 'skills/pr-review-loop/SKILL.md', orchestration: 'skills/orchestration/SKILL.md' };
+  for (const [skill, file] of Object.entries(marks)) {
+    assert.ok(!replaced.includes(skill), `${skill} keeps its shared steps there, so it is one of the routes that mark a draft ready`);
+    // One match, so the condition governs the instruction: the key at `"auto"`, then the step that marks it ready.
+    assert.match(flat(path.join('plugins/aidrian', file)),
+      /`github\.markReady` is `"auto"`, the default,.{0,600}?on exit 0, mark it ready with `gh pr ready <n>`/iu,
+      `${skill} marks a draft ready under the key's default, rather than leaving it`);
+  }
+  const row = read('docs/config.md').split('\n').find((line) => line.startsWith('| `github.markReady` |'));
+  assert.ok(row, 'the key still has its row');
+  assert.match(row, /On OpenCode these two, [^|]*run replaced bodies that stop at the draft and leave marking it ready to the Human/u);
+  for (const skill of refuses) {
+    assert.match(row, new RegExp(`On OpenCode these two, [^|]*\`${skill}\``, 'u'), `the key answers for ${skill} on OpenCode, which marks nothing ready`);
+  }
+  assert.match(row, /there a draft is marked ready by a `pr-review-loop` run of its own or by the `orchestrator`'s own ready step/u,
+    'and says every route that does mark it ready there');
+});
+
 test('no shipped plugin text states flatly that a hook holds something', () => {
   // The flat form is the trap: it reads as a fact about the machine, so a session relies on it instead of keeping the
   // rule itself. A claim about a hook names where it runs, or the sentence tells the session what to do and owns it.

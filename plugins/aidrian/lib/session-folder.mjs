@@ -331,7 +331,7 @@ export function reserveFile(folder, name, { windowMs, now = Date.now() } = {}) {
   let fd;
   try {
     fd = openSync(file, CREATE, 0o600);
-    const { dev, ino } = fstatSync(fd);
+    const { dev, ino } = fstatSync(fd, { bigint: true });
     return () => releaseReservation(file, dev, ino);
   } catch {
     return null;
@@ -340,9 +340,13 @@ export function reserveFile(folder, name, { windowMs, now = Date.now() } = {}) {
   }
 }
 
+// Deletes the reservation at `file` while it is still the one this call made, by device and inode. Both stats are asked
+// for `{ bigint: true }`, because an inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly: on a
+// filesystem that hands out large inode numbers two different files of one device round to the same `Number`, and this
+// comparison answers a removal with, so a rounded match would delete another window's reservation.
 function releaseReservation(file, dev, ino) {
   try {
-    const stat = lstatSync(file);
+    const stat = lstatSync(file, { bigint: true });
     if (stat.dev === dev && stat.ino === ino) unlinkSync(file);
   } catch {
     // Gone already; the sweep removes what is left.

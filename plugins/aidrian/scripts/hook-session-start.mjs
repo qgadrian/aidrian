@@ -78,7 +78,8 @@ const FOREGROUND_LINE = 'Agent calls: pass `run_in_background: false`.';
 const STARTS_AGAIN = new Set(['compact', 'resume', 'fork']);
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   const subagent = process.argv.includes('--subagent');
   const tokenLine = subagent ? null : shareShellVars(input);
   const where = startFolder(input);
@@ -137,6 +138,7 @@ export async function handle(input) {
   }
 }
 
+export const handle = withAttemptWarning('SessionStart', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // Where this session started, for findProject: { dir } for a folder that is there, { dir, missing: true } when the host

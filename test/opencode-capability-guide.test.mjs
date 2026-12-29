@@ -28,6 +28,7 @@ import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { backgroundList, continueRoutes, mergePermission } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { anchorSection } from './doc-sections.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -205,4 +206,22 @@ test('the merge-permission answer is claimed in neither the adapter nor the guid
   assert.equal(caps.mergePermission, undefined);
   assert.equal(mergePermission(opencode, { session: null, cwd: ROOT, env: {} }).answer, 'unknown');
   assert.deepEqual(PAGE.split(/\r?\n/u).filter((line) => line.includes('mergePermission')), []);
+});
+
+// What `sessionGuards: false` costs the handoff file a brief names, held to the route table that decides it.
+// `hook-subagent-stop.mjs` is the only writer of a marked handoff file the agent did not write itself
+// (lib/delivery-check.mjs deliverHandoffs, called from scripts/hook-subagent-stop.mjs alone), and it sits in
+// `SESSION_GUARDS` and not in `GUARDS`, so on a default install no child Stop runs: a handoff exists only where the
+// agent put it, and a path a brief named and the agent missed is never filled and never sent back for. Two OpenCode-only
+// days in one project showed it -- 320 dispatches, zero `stop` rows -- while the warning a person reads named only
+// Bash, files, GitHub and tracker writes, so nothing told them handoffs were among what the default turns off.
+// The assertion reads the route table rather than restating the prose: whoever moves that route into `GUARDS` has to
+// come back here, because the warning would then be promising an option for something already on.
+test('the unguarded warning names the handoff delivery the optional guards carry', () => {
+  const extra = SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.script);
+  assert.ok(extra.includes('hook-subagent-stop.mjs'), extra.join(', '));
+  assert.match(caps.unguarded.what, /`Handoff file:`/u);
+  assert.match(caps.unguarded.what, /a handoff file exists only where the agent wrote it/u);
+  // Red: the clause dropped, which is the state that left the default install's cost unnamed.
+  assert.doesNotMatch(caps.unguarded.what.replace(/, and the subagent delivery check[^.]*\./u, '.'), /`Handoff file:`/u);
 });

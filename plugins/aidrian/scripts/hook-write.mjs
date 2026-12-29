@@ -17,7 +17,8 @@ import { checkTool } from '../lib/rules/main-checkout.mjs';
 const MAX_REPORTED = 10;
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   // An attempt clone is linked only for the session the payload names (lib/attempt-clone.mjs).
   anchorClones({ session: input.session_id });
   const reason = checkTool(input);
@@ -40,6 +41,7 @@ export async function handle(input) {
   print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: context } }));
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The review-disposition refusal for this write, or null. Only a write with a review manifest among its targets, in any

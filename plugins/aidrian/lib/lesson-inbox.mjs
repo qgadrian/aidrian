@@ -5,7 +5,8 @@
 // the inbox; lesson-cli.mjs is the `aidrian lesson` command.
 //
 // The file is only ever appended to, so no session's write can drop another's. Each row is one event on one lesson:
-// `add` starts it, `seen` records it again, `update` changes its tier, kind, or target or records its triage, `resolve`
+// `add` starts it, `seen` records it again, `update` changes its tier, kind, or target or records its triage, `amend`
+// corrects what its note or expect line says without replacing either, `resolve`
 // closes it, and `move` takes it out of this inbox after its rows were copied to another (moveLessons).
 // fold() replays the rows into the current state of every lesson. An `add` whose `key` an earlier lesson holds is that
 // lesson seen again, so automatic signals dedupe without reading the file first. One that also repeats an earlier row's
@@ -28,6 +29,8 @@ export const KINDS = ['bug', 'gap', 'improvement', 'rule'];
 export const TARGETS = ['plugin', 'project'];
 // mechanism and rule are fixes; issue hands the work to the tracker; merged names the lesson it repeats.
 export const OUTCOMES = ['mechanism', 'rule', 'issue', 'merged', 'rejected'];
+// The outcomes that are fixes: the ones `stats` re-checks and counts as held or recurred.
+export const FIX_OUTCOMES = new Set(['mechanism', 'rule']);
 // An occurrence after one of these reopens the lesson: the fix did not hold, or the rejection was wrong.
 // An issue keeps counting without reopening: the tracker owns that work.
 const REOPENS = new Set(['mechanism', 'rule', 'rejected']);
@@ -134,8 +137,8 @@ export const safeId = (id) => typeof id === 'string' && ID.test(id) && !id.inclu
 // writer of a lesson inbox from the read its row depends on to its append: a row for a moving lesson lands before the
 // move reads `from`, and travels with it, or after the move, where its writer finds the lesson in `to`.
 // A lesson whose key a lesson in `to` already holds joins that lesson: only its occurrences go, its `add` rows (each
-// carrying the key, so they land on the holder) and its `seen` rows. Its own updates and resolutions stay behind, so the
-// holder keeps its labels and status; an occurrence dated after the holder's fix reopens it, as any occurrence does.
+// carrying the key, so they land on the holder) and its `seen` rows. Its own updates, amendments, and resolutions stay behind, so the
+// holder keeps its labels, amendments, and status; an occurrence dated after the holder's fix reopens it, as any occurrence does.
 // A holder that is the moving lesson itself, its rows copied by a move cut short, is no other lesson: the move resumes
 // and copies the rest.
 // Returns the ids moved.
@@ -265,6 +268,32 @@ export function fold(rows) {
         Object.assign(lesson, labels(row, lesson));
         if (isRecord(row.triage)) lesson.triage = row.triage;
       }
+    } else if (event === 'amend') {
+      // A correction to what the record says, read beside what it corrects. It is not a second resolution and never
+      // stands in for one: it writes only `amendments`, so the note, the expect line, the outcome, the link, the status
+      // and every resolution row stay exactly as they were, and a reader sees the original, the correction, and the
+      // date of each. An amendment on a lesson that was never resolved corrects its note alone; `expect` then has
+      // nothing to correct yet, and the row still records what the writer found.
+      const lesson = find(row.id);
+      // `after` is the fix the correction belongs to, by replay order rather than by its date, so two rows written in
+      // the same millisecond still belong where they were written; null for a lesson with no fix yet. It is the latest
+      // fix, not the latest resolution: an expect line is read by a re-check, and `stats` re-checks the fixes, so a
+      // correction recorded while an `issue` or a rejection stands corrects the fix that line came from.
+      // `project` is the project whose session wrote the correction, kept because the plugin's inbox holds the rows of
+      // every project on the machine: a reader of a correction sees whose it is, as it does for the lesson itself.
+      const amendment = {
+        at: row.at ?? null,
+        expect: amendText(row.expect),
+        note: amendText(row.note),
+        after: lesson ? lastFix(lesson) : null,
+        project: typeof row.project === 'string' && row.project ? row.project : null,
+      };
+      if (lesson && (amendment.expect || amendment.note)) {
+        lesson.amendments.push(amendment);
+        // A corrected note names another cause, so the triage made on the old one no longer holds: the next triage reads
+        // the lesson again, as it does after an occurrence later than the record (staleTriage).
+        if (amendment.note) lesson.triage = null;
+      }
     } else if (event === 'move') {
       const lesson = byId.get(row.id);
       if (lesson && !lesson.mergedInto) forget(lesson);
@@ -305,9 +334,13 @@ function newLesson(row) {
     resolvedAt: null,
     reopened: 0,
     resolutions: [],
+    amendments: [],
     triage: null,
   };
 }
+
+// The text an `amend` row carries for a field, or null: an amendment says something, so an empty string corrects nothing.
+const amendText = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
 // An occurrence later than the lesson's triage record makes the record stale: triage reads the lesson again.
 function staleTriage(lesson, row) {
@@ -355,6 +388,9 @@ function applyResolution(lesson, row, find, alias) {
       alias.set(lesson.id, target.id);
       lesson.mergedInto = target.id;
       target.merged.push(lesson.id);
+      // Accepted residual: a merged lesson's own corrections stay on its record, as its updates and resolutions do, so
+      // the holder shows the note it was captured with and not the correction to it. Carrying them over would need each
+      // one to name the occurrence it belongs to, a mechanism for a case a correction answers better: amend the holder.
       // The merged lesson and its occurrences are occurrences of the target: any later than its triage record clears it.
       const items = [{ id: lesson.id, at: lesson.at, note: lesson.note, evidence: lesson.evidence, session: lesson.session, agent: lesson.agent, seen: 1 }];
       // Moved, not copied: each occurrence lives on one lesson, so totals over every lesson count it once.
@@ -366,7 +402,10 @@ function applyResolution(lesson, row, find, alias) {
     }
   }
   const expect = typeof row.expect === 'string' && row.expect ? row.expect : null;
-  lesson.resolutions.push({ at, outcome, link, expect, recurred: 0 });
+  // `project` is the project whose session resolved it, kept for the same reason an amendment keeps it: in the plugin's
+  // inbox another project may have recorded this fix, and its expect line is a line a re-check reads.
+  const project = typeof row.project === 'string' && row.project ? row.project : null;
+  lesson.resolutions.push({ at, outcome, link, expect, project, recurred: 0 });
   Object.assign(lesson, { status: 'resolved', outcome, link, expect, resolvedAt: at, triage: null });
 }
 
@@ -438,9 +477,9 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
   const live = all.filter((lesson) => !lesson.mergedInto);
   const open = live.filter((lesson) => lesson.status === 'open');
   const after = (at) => Date.parse(at) >= sinceMs;
-  const resolutions = all.flatMap((lesson) => lesson.resolutions.map((resolution) => ({ lesson, ...resolution }))).filter((item) => after(item.at));
+  const resolutions = all.flatMap((lesson) => lesson.resolutions.map((resolution, index) => ({ lesson, index, ...resolution }))).filter((item) => after(item.at));
   const toResolve = resolutions.map((item) => (Date.parse(item.at) - Date.parse(item.lesson.at)) / DAY_MS).filter(Number.isFinite);
-  const fixes = resolutions.filter((item) => item.outcome === 'mechanism' || item.outcome === 'rule');
+  const fixes = resolutions.filter((item) => FIX_OUTCOMES.has(item.outcome));
   return {
     open: {
       count: open.length,
@@ -464,11 +503,36 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
       at: item.at,
       link: item.link,
       expect: item.expect,
+      // The project whose session wrote this line, when that is not the one the lesson came from; null otherwise, which
+      // a reader reads as the lesson's own project (`writtenBy`).
+      from: writtenBy(item.lesson, item.project),
+      // The corrections to this fix's expect line: the amendments recorded while this fix was the lesson's latest one.
+      // The line itself stays as it was recorded, so a reader sees what was expected and what it became.
+      amendments: expectAmendments(item),
       recurred: item.recurred,
       held_days: item.recurred ? null : ageDays(item.at, now),
     })),
   };
 }
+
+// The expect lines that correct the resolution `item`, oldest first: each amendment names the index of the fix that was
+// the latest when the rows were replayed (`after`), so no two rows of one millisecond, and no clock, decide which fix it
+// belongs to.
+const expectAmendments = (item) => item.lesson.amendments
+  .filter((amendment) => amendment.expect && amendment.after === item.index)
+  .map(({ at, expect, project }) => ({ at, expect, from: writtenBy(item.lesson, project) }));
+
+// The index of the lesson's latest fix among its resolutions, or null when it has none: what an expect line corrects.
+export const lastFix = (lesson) => {
+  for (let index = lesson.resolutions.length - 1; index >= 0; index -= 1) if (FIX_OUTCOMES.has(lesson.resolutions[index].outcome)) return index;
+  return null;
+};
+
+// The project to name on a line of the record: the one whose session wrote it, when that is not the project the lesson
+// came from; null when it is, or when the row names none, which is the same thing. A project's own inbox is written by
+// that project alone, and every row in the plugin's inbox carries its project, so an unnamed writer is the lesson's own
+// project in both.
+export const writtenBy = (lesson, project) => (project && project !== lesson.project ? project : null);
 
 export const firstLine = (text) => String(text).split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 const cut = (text) => (text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text);

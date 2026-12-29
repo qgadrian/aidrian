@@ -1,7 +1,10 @@
 // The announce check behind the Stop hook: a main-session turn that ends by announcing work the AI is about to start,
-// such as "Starting now unless the Human says otherwise", and then stops. Nothing wakes the session until the Human
+// such as "Starting now unless the Human says otherwise", or by naming one action it has not dispatched, such as
+// "sending it for review next", and then stops. Nothing wakes the session until the Human
 // writes again, so the announced work never starts. The hook sends the agent back once, to do it, or to ask the Human
 // with the question tool when it needs a decision first. docs/hooks.md#announced-work describes it.
+// It reads the turn's last message alone, which every host puts in the Stop payload when its own read of the turn gave
+// one, so unlike the review-loop check's draft half it is blind on no host (docs/hooks.md#announced-work).
 //
 // Only the last paragraph can announce work. A next priority also needs a merge report in the message.
 // A background task of its own still running does not hold the check: a wake-up that delivers one task's result starts
@@ -21,12 +24,50 @@ const alternatives = (names) => [...new Set(names.filter((name) => typeof name =
 // The last paragraph of a Markdown message: what follows its last blank line, trimmed.
 export const lastParagraph = (message) => message.trim().split(/\n[ \t]*\n/u).at(-1).trim();
 
-// A paragraph that ends on a question to the Human, before any closing emphasis, code, bracket, or quote.
+// Closing emphasis, code, bracket, or quote, which may follow a sentence's last word or its full stop.
+const CLOSING = '[\\s*_`)\\]"\'”’]*';
+
+// A paragraph that ends on a question to the Human, before any of that.
 const ENDS_ON_QUESTION = /[?？][\s*_`)\]"'”’]*$/u;
+
+// The future tense of the actor: "will", "shall", "'ll", "is going to".
+const WILL = `(?:\\s+will|\\s+shall|['’]ll|(?:\\s+(?:is|am|are)|['’](?:s|m|re))\\s+going\\s+to)`;
+
+// The verbs that name one action the session itself takes — a dispatch, a push, a report — rather than starting work in
+// general, and the gerund of each. A message that names one of these and ends the turn is the shape of lesson dab49cc2:
+// "sending it for review next", "HAL9K will report when the shards land". "continue" stays out of the list: it keeps the
+// qualifier announcePatterns gives it, because "will continue to use this format" announces no action at all.
+export const ACTIONS = 'send|dispatch|hand|report|push|open|file|post|publish|launch|run|write|draft|review|mark|merge';
+const GERUNDS = 'sending|dispatching|handing|reporting|pushing|opening|filing|posting|publishing|launching|running|writing|drafting|reviewing|marking|merging';
+
+// What the reason quotes for a pattern that spans the message's own words to its end: the words between the action and
+// "next" are the message's, and the reason is delivered to the model as its next prompt, so they are named, not quoted.
+// The patterns that quote only the few words of the action prefix carry no label.
+export const NEXT_THING = 'an action named as the next step';
+
+// The phrases that name one such action, which, like "continue", can defer themselves (announceReason).
+// A sentence of the message may hold a version number or a file name, whose period ends no sentence, so a period
+// followed by a non-space stays inside the one sentence read.
+function actionPatterns(actor) {
+  const emphasis = '(?:\\*\\*|__|[*_`])?\\s*';
+  return [
+    // "HAL9K will send it for review", "I'll report when the shards land", "we're going to dispatch the reviewer".
+    { pattern: new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:then\\s+|also\\s+|now\\s+)?(?:${ACTIONS})(?![\\p{L}\\p{N}_])`, 'iu') },
+    // "Sending it for review next.", "Sending parser.mjs for review next." — the action with no actor, ending on "next".
+    // The clause it starts is found behind it, never consumed, so the next clause of the paragraph still starts one.
+    // One boundary does both jobs here, the same one the deferral clause is read to (actionClause): a semicolon ends a
+    // clause wherever it stands, and a full stop ends one before a space or a line, so "Already reviewed;opening the
+    // pull request next" names its action, and "the old suite is complete;the rollout is next" borrows the "next" of
+    // the clause after it no more than it would across a full stop.
+    // "next" has to end that clause: in "Opening next.config.js succeeded" it does not, and nothing is named.
+    { pattern: new RegExp(`(?<=^|[.!?]\\s|;|\\n)\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])(?:[^.!?;\\n]|[.!?](?=\\S))*\\bnext\\b${CLOSING}(?:[.!]${CLOSING}(?!\\S)|$)`, 'iu'), label: NEXT_THING },
+    // "Next: sending it for review", "Next up: **pushing the branch**", "**Next:** pushing the branch".
+    { pattern: new RegExp(`\\bnext(?:\\s+(?:up|step))?${emphasis}[,:]\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu') },
+  ];
+}
 
 // The phrases that announce imminent work, for the AI named `ai`. `actor` is the AI by name, "I", or "we".
 function announcePatterns(actor) {
-  const will = `(?:\\s+will|\\s+shall|['’]ll|(?:\\s+(?:is|am|are)|['’](?:s|m|re))\\s+going\\s+to)`;
   return [
     // "unless the Human says otherwise", "unless told otherwise", "unless the Human objects".
     /\bunless\s+(?:told|instructed)\s+otherwise\b/iu,
@@ -35,16 +76,48 @@ function announcePatterns(actor) {
     // "Starting now", "Proceeding now", "Starting on it now".
     /\b(?:starting|beginning|proceeding|continuing)\s+(?:(?:on|with)\s+(?:it|that|this)\s+)?now\b/iu,
     // "We will now", "I'll now".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+now\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+now\\b`, 'iu'),
     // "I'll start", "we will proceed", "we're going to begin".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
     // "Next, <name> writes the plan", "Next up: we will".
-    new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
+    new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${WILL}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
 }
 
 // What the Human still has to do before the work starts: "once the Human approves", "waits for the Human".
+// This reads the whole last paragraph, so a phrase added here silences every action the paragraph names: "the release
+// is up to Adrian" beside "I will now open the PR" would take the reminder the second one earns. Nothing is added here.
 const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
+
+// What defers an action past this turn, for a start phrase and for the merge priority, which keep this exactly as they
+// had it before this check read one named action: a date, a later session, or work marked as someone's own.
+//
+// A named action is never deferred, and that is the one decision eleven review rounds settled. Each round asked for one
+// more distinction in this phrase or in the clause it is read in — the owner of the action against the owner of what it
+// works with ("reviewing the diff is up to Adrian" against "I will review whether approval is up to Adrian"), a date
+// against a path or a file name ("tomorrow/Friday" against `later/README.md`), a full stop that ends a sentence against
+// one inside `release;notes.md` or `“Ready.”` — and three of those distinctions each dropped a reminder that main
+// gives. They cannot be told apart by matching; they need the sentence parsed.
+// The two errors are not equal. A reminder withheld is the failure this check exists to catch, and the session stalls
+// with the Human waiting. A reminder asked for costs one sentence, and the reason's own last line answers it: a message
+// that only reports work waiting on something that wakes the session ends the turn again. So a named action asks for
+// its turn whatever the sentence says about when, and nothing here silences it.
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu;
+
+// The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
+// matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.
+// Every occurrence counts, not the first alone: a paragraph that puts one action off to tomorrow can name a second for
+// this turn, and that second one is what the turn is sent back for.
+const candidatesOf = (patterns, paragraph, named) => patterns
+  .map((entry) => (entry instanceof RegExp ? { pattern: entry } : entry))
+  .flatMap(({ pattern, label = null }) => [...paragraph.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
+    .map((match) => ({ at: match.index, text: match[0], label, named })));
+
+// The clause the deferral check reads for a start phrase, or for the merge priority when `candidate` is null: the words
+// from the phrase to the next sentence end or conjunction, as this check has always read them.
+const actionClause = (paragraph, candidate) => (candidate === null
+  ? paragraph.split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]
+  : paragraph.slice(candidate.at).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]);
 
 // The start of announceReason's reason, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const ANNOUNCE_LEAD = 'The last message announces work and ends the turn without doing it';
@@ -63,19 +136,32 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   if (waitsOn(alternatives([human, 'the Human', 'the user', 'you'])).test(paragraph)) return null;
   const actor = alternatives([ai, 'I', 'we']);
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
+  // Residual, left as it was: this branch and the wait above answer for the whole paragraph, so a second action named
+  // beside a deferred priority or a wait on the Human gets no reminder of its own. Letting the deferred priority fall
+  // through to the candidates would make "Next step: reviewing the release is Adrian's responsibility" ask for a turn,
+  // which the suite pins as silent, so the per-action read stops at this line.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
-  // The earliest phrase is the one quoted back.
-  const [match] = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
+  // The earliest phrase that has not deferred itself is the one quoted back: each candidate is judged on its own clause,
+  // so one action put off to tomorrow neither fires nor silences another the same paragraph names.
+  const candidates = [...candidatesOf(announcePatterns(actor), paragraph, false), ...candidatesOf(actionPatterns(actor), paragraph, true)]
+    .sort((a, b) => a.at - b.at);
+  // A start phrase defers itself only through "continue", exactly as it did before this check read one named action,
+  // and a named action is never deferred (DEFERS). Where both match at one place, the start phrase is the one read, so
+  // no sentence this check answered before goes quiet because an action verb was added to its list.
+  const continues = /\bcontinue\b/iu.test(paragraph);
+  const match = priority ? null
+    : candidates.find((each) => !(continues && !each.named && DEFERS.test(actionClause(paragraph, each)))) ?? null;
   if (!match && !priority) return null;
-  if (priority || /\bcontinue\b/iu.test(paragraph)) {
-    // Only the first announced action can defer itself. Dates in a later sentence do not defer it.
-    const [action] = paragraph.slice(priority ? 0 : match.index).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1);
-    if (/\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu.test(action)) return null;
+  if (priority || continues || match.named) {
+    if (priority && DEFERS.test(actionClause(paragraph, null))) return null;
     const first = message.trim().split(/\n[ \t]*\n/u, 1)[0].replace(/[*_]/gu, '');
     if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)[.!]?$/iu.test(first)) return null;
   }
-  // The phrase may span lines; quoted on one, no line of the reason starts with message text.
-  const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ');
+  // The phrase may span lines, and may start at the end of the sentence before it; quoted on one line, trimmed of that
+  // punctuation and of any emphasis, so no line of the reason starts with message text, and a pattern that spans the
+  // message's own words to the end of its sentence is named by its label instead of quoted (NEXT_THING).
+  const phrase = priority ? 'next action after a merge'
+    : match.label ?? match.text.replace(/\s+/gu, ' ').replace(/^[.!?;\s*_`]+/u, '').trim();
   return `${ANNOUNCE_LEAD} ("${phrase}"). ` +
     `Nothing wakes this session until ${human} writes again, so the announced work would not start. ` +
     `Check the original request and later instructions. Continue only unfinished work already authorized by ${human}. ` +

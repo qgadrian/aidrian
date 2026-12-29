@@ -7,7 +7,10 @@ The first decision record in this repository. A rule every change keeps belongs 
 
 - Date: 2026-12-28
 - Deciders: Adrian, on `architect`'s ruling for slice S1 of the `#1322` split
-- Status: Accepted
+
+## Status
+
+Accepted.
 
 ## Context
 

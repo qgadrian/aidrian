@@ -15,6 +15,7 @@ import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs'
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
@@ -783,6 +784,56 @@ test('a direct run of an implementing skill goes on into the review loop, and a 
     /`"auto"`, the default: once this skill, and any skill that ran it, such as a top-level `issue-implement` or `plan-implement`, has ended,/,
     'the top-level implementing skill is a skill that ran pr-write');
   assert.match(readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8'), /\| `github\.reviewLoop` \|[^\n]*a top-level `issue-implement` or `plan-implement`/);
+});
+
+test('the ownership rule obliges the review loop and the ready step on every host, and scopes merging to the hosts that may merge', () => {
+  // The incident: the rule named Claude Code and Codex alone, so an OpenCode session read the one always-loaded doc of
+  // this repository, found no sentence covering its host, opened six drafts, and left every one unreviewed and in draft.
+  const agreement = readFileSync(path.join(ROOT, 'docs/working-agreement.md'), 'utf8').replace(/\s+/gu, ' ');
+  const rule = agreement.slice(agreement.indexOf('the session that opens a pull request owns it to the end'));
+  const merge = rule.indexOf('On Claude Code and Codex it then merges it through `pr-auto-merge`');
+  assert.ok(merge > 0, 'the merge half still names the hosts that may merge, and the gate it goes through');
+  const duty = rule.slice(0, merge);
+  assert.match(duty, /it runs the review loop and marks it ready as \[`github\.markReady`\]\(config\.md#keys\) says, whatever opened the draft, `pr-write` or a bare `gh pr create --draft`\./u,
+    'who marks ready is the key\'s answer, so a skill the key leaves to the Human, such as `autopilot` on OpenCode, is no contradiction');
+  // The half that obliges review and the ready step names no host, so a host the plugin takes on next inherits it.
+  for (const host of ['Claude Code', 'Codex', 'OpenCode']) assert.doesNotMatch(duty, new RegExp(host, 'u'), `the duty is not scoped to ${host}`);
+  assert.match(rule.slice(merge), /where merging is barred outright, as on OpenCode, it reports the reviewed head for Adrian to merge\./u,
+    'a session that cannot merge still owns the draft to ready, and hands the head over');
+});
+
+test('the turn-end rule forbids naming an undispatched action, and the check fires on every phrase it quotes', () => {
+  // Lesson dab49cc2: a session wrote "sending it for review next" and ended the turn with that call undispatched,
+  // repeatedly, on the turn that relayed several background results. The rule belongs in the always-loaded doc, and
+  // every phrase it quotes as the shape is one the Stop hook's announce check reads, so neither drifts from the other.
+  const lead = '- Never end a turn naming an action that is not dispatched.';
+  const agreement = readFileSync(path.join(ROOT, 'docs/working-agreement.md'), 'utf8');
+  const start = agreement.indexOf(lead);
+  assert.ok(start > 0, `the one always-loaded doc of this repository carries the rule, as "${lead}"`);
+  const bullet = agreement.slice(start).split(/\n- /u, 1)[0].replace(/\s+/gu, ' ');
+  assert.match(bullet, /either its call goes in the same turn, or it is already running and the sentence says so rather than naming it as what comes next, or the sentence comes out/u,
+    'the three ways out of the sentence: dispatch it, report the wait, or drop it');
+  assert.match(bullet, /The turn that relays several background results is where a named dispatch slides past/u,
+    'the turn the lesson found, which is the one the check exists for');
+  assert.match(bullet, /"tell the user what you launched and end the response" covers the turn that launched something, never the turn that only named it/u,
+    'the misread of the host\'s own guidance that reinforced the habit');
+  const quoted = [...bullet.matchAll(/"([^"]+)"/gu)].map(([, phrase]) => phrase).filter((phrase) => !phrase.startsWith('tell the user'));
+  assert.deepEqual(quoted, ['sending it for review next', 'HAL9K will report when the shards land'], 'the shapes the lesson recorded');
+  for (const phrase of quoted) {
+    assert.ok(announceReason({ message: `${phrase[0].toUpperCase()}${phrase.slice(1)}.`, ai: 'HAL9K', human: 'Adrian' }),
+      `the announce check sends back the turn that ends on "${phrase}"`);
+  }
+});
+
+test('github.reviewLoop follows a draft however it was opened, not pr-write having ended', () => {
+  // The six drafts were opened with a bare `gh pr create --draft`, which ends no skill, so a trigger written as the end
+  // of a skill run covered none of them.
+  const row = readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8').split('\n').find((line) => line.startsWith('| `github.reviewLoop` |'));
+  assert.ok(row, 'the key still has its row');
+  assert.match(row, /What a draft pull request owes, however it was opened\./u);
+  assert.match(row, /A draft opened with a bare `gh pr create --draft`, which ends no skill, owes the loop from the moment it exists/u);
+  assert.match(row, /on a draft whose verdict is `ready` or `unproven` under `"auto"`[^|]*its line ends with that sentence and its `--json` carries it as `review_loop_owed`/u,
+    'the command every host runs the same way is what says so');
 });
 
 test('a pull request pr-auto-merge refuses on a path goes to the Human in the final report, rated, and each route says so', () => {

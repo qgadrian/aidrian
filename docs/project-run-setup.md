@@ -272,6 +272,18 @@ The run then never starts it, nor an issue that waits on it, and a later run tak
 
 ## Keep the user-scope plugin current
 
+Retained timeout/limit work can pause a run for an attended recovery choice. Follow the exact request-bound
+`project resume` commands in its diagnostic; ordinary resume and custody transfer do not answer. A present
+branch can also wait for explicitly supplied recovery-time exclusion patterns. Use a regular file redirected
+to `--recovery-exclusions-stdin`, including an empty regular file for explicit empty policy; pipes and
+`/dev/null` are not this input channel. Patterns govern this offer now, not historical global Git settings.
+Start-over skips unfinished-file recovery and preserves retained work; it never resets a present branch.
+All new starts pause while a request waits, but running sessions are not stopped by that request.
+
+This workflow requires the updated driver and CLI. New code reads old ledgers without fabricating historical
+publication or exclusion receipts. An older installed driver may ignore new recovery records; no downgrade
+interlock is promised. See [unfinished recovery](config.md#project-run) for binding, caps and limitations.
+
 The issue session starts with `--setting-sources user`, so it loads only the plugin the user's settings enable: a
 user-scope install, or `"enabledPlugins": { "aidrian@<marketplace>": true }` in `~/.claude/settings.json`. A
 project-scope install never loads there, and the start waits for a hook that never runs. Install it at user scope

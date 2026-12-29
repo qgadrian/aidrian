@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -10,6 +10,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS } from '../plugins/aidrian/lib/config-guard.mjs';
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
+import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
 import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
@@ -21,6 +22,7 @@ import { originFolder, readOrigins } from '../plugins/aidrian/lib/session-origin
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
+import { roundingInodes } from './rounding-inodes.mjs';
 
 // The hooks this file runs record their blocks in the state folder; keep those rows out of the real one.
 process.env.XDG_STATE_HOME = mkdtempSync(path.join(tmpdir(), 'aidrian-state-'));
@@ -30,6 +32,21 @@ const FOLDS = process.platform === 'darwin' || process.platform === 'win32';
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
 // The agent gates hook, called in this process as the host runs its script: spawnSync's options, its result's shape.
 const inHook = (options) => hookCall(HOOK, options);
+// Semantic cases hold the hook clock as guard-budget's frozenRun does; native deadline cases stay separate.
+async function heldHook(options) {
+  const real = performance.now;
+  performance.now = () => 0;
+  const before = process.cpuUsage();
+  try {
+    const result = await inHook(options);
+    const { user, system } = process.cpuUsage(before);
+    // Same 4 s processor-work ceiling as guard-budget's WELL_INSIDE, excluding scheduler/startup wall time.
+    assert.ok((user + system) / 1000 < 4000, 'guard traversal stays inside the processor-work ceiling');
+    return result;
+  } finally {
+    performance.now = real;
+  }
+}
 const GATED = { version: 1, agents: { explorer: { deny: ['WebFetch'] } }, names: { human: 'the product owner' } };
 
 // A project with gates in `config`, a knowledge folder, and a source file. `spelled` is the folder as tmpdir() spells it,
@@ -408,6 +425,61 @@ test('a link to a config file not made yet changes it: a write through the link 
   }
   assert.match(verdict(dir, subagent(dir, 'Write', { file_path: path.join(dir, 'out/alias') })) ?? '', /changes \.aidrian\.local\.json/);
   assert.equal(verdict(dir, subagent(dir, 'Bash', { command: 'echo x > out/other' })), null);
+});
+
+// The guard asks `sameFile` (lib/glob-links.mjs) whether a write reaches a guarded file by another path, as a hard link
+// gives one: the device and the inode are all that tell, since a hard link keeps its own path. An inode is a 64-bit
+// identifier and a `Number` holds 53 bits of one exactly, so on a filesystem that hands out large ones two different
+// files of a device round to the same `Number` (test/rounding-inodes.mjs) and the guard would refuse an ordinary source
+// file for the config file it is not, with no way for its author to tell why.
+test('a source file whose inode rounds to the config file`s is another file, and a hard link to it is not', (t) => {
+  const { dir } = project(t);
+  const config = path.join(dir, '.aidrian/config.json');
+  const app = path.join(dir, 'src/app.js');
+  const asked = (file) => verdict(dir, subagent(dir, 'Edit', { file_path: file }));
+  assert.equal(asked(app), null, 'the ordinary file is written with the real inodes of this disk');
+  const rounded = roundingInodes(() => ({
+    collide: statSync(app).ino === statSync(config).ino,
+    exact: statSync(app, { bigint: true }).ino !== statSync(config, { bigint: true }).ino,
+    refusal: asked(app),
+  }), { first: [config, app] });
+  assert.deepEqual([rounded.collide, rounded.exact], [true, true], 'inside the window the two files are one Number and two 64-bit identifiers');
+  assert.equal(rounded.refusal, null, 'the source file is still another file than the config file');
+  // The other half: a hard link really is the file, with the fault and without it, since both paths are one inode.
+  const linked = path.join(dir, 'src/linked.json');
+  linkSync(config, linked);
+  assert.match(asked(linked) ?? '', /changes \.aidrian\/config\.json/, 'a hard link to the config file changes it');
+  assert.match(roundingInodes(() => asked(linked), { first: [config, linked] }) ?? '', /changes \.aidrian\/config\.json/);
+});
+
+// The link walk reads each folder once a call, cached by the folder's own device and inode (`folderKey`), and inside a
+// `**` it passes over a folder it has already visited. Two folders of one device whose identifiers round to the same
+// `Number` (test/rounding-inodes.mjs) are one folder to it: the second's entries read as the first's, or the second is
+// never walked, so a link there to a guarded file is never seen and the write that reaches it passes.
+test('a glob walks two folders whose inodes round to one Number as two folders', (t) => {
+  const { dir } = project(t);
+  const config = path.join(dir, '.aidrian/config.json');
+  const [first, second] = ['one', 'two'].map((name) => path.join(dir, name));
+  for (const folder of [first, second]) mkdirSync(folder);
+  symlinkSync(config, path.join(second, 'alias'));
+  // A fresh walk each time, so no answer rides on a cache another call filled.
+  const reaches = (text) => globLinksTo({ text, dirs: [dir] }, config, linkWalk({}));
+  // The two folders exist at once, so every filesystem gives them two inodes and only the fault makes them one `Number`,
+  // which the window checks for itself: a disk that answered with one folder would fail here rather than pass.
+  const rounded = (text) => roundingInodes(() => ({
+    collide: statSync(first).ino === statSync(second).ino,
+    exact: statSync(first, { bigint: true }).ino !== statSync(second, { bigint: true }).ino,
+    answer: reaches(text),
+  }), { first: [first, second] });
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) {
+    assert.equal(reaches(text), true, `${text}: the link in the second folder, on the inodes this disk hands out`);
+    const walked = rounded(text);
+    assert.deepEqual([walked.collide, walked.exact], [true, true], `${text}: one Number, two 64-bit identifiers`);
+    assert.equal(walked.answer, true, `${text}: the second folder is not the first, so the link it holds is still found`);
+  }
+  // And a folder that holds no such link still answers no, so the walk is reading entries rather than failing closed.
+  rmSync(path.join(second, 'alias'));
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) assert.equal(rounded(text).answer, false, `${text}: no link to the config file`);
 });
 
 test('ln, truncate, install, dd, git checkout --, git restore, and a glob that may name a guarded file change it', async (t) => {
@@ -1326,11 +1398,7 @@ test('a subagent\'s ** glob passes a link to the store any number of folders dow
   mkdirSync(path.join(clean, 'a/b'), { recursive: true });
   symlinkSync('..', path.join(clean, 'a/up'));
   writeFileSync(path.join(clean, 'a/b/notes.log'), '');
-  const run = async (tool, toolInput) => {
-    const started = performance.now();
-    const result = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(subagent(dir, tool, toolInput)), cwd: dir, encoding: 'utf8', timeout: 5000 });
-    return { ...result, took: performance.now() - started };
-  };
+  const run = (tool, toolInput) => heldHook({ input: JSON.stringify(subagent(dir, tool, toolInput)), cwd: dir });
   for (const [tool, toolInput] of [
     ['Bash', { command: `printf x | tee ${out}/**/alias*` }],
     ['Monitor', { command: `printf x | tee ${out}/**/alias*`, description: 'watch' }],
@@ -1341,7 +1409,6 @@ test('a subagent\'s ** glob passes a link to the store any number of folders dow
     const result = await run(tool, toolInput);
     assert.equal(result.status, 2, `${tool}: ${toolInput.command}`);
     assert.match(result.stderr, /the handoff continuation store/u, toolInput.command);
-    assert.ok(result.took < 4000, `${toolInput.command}: took ${Math.round(result.took)} ms`);
   }
   for (const [tool, toolInput] of [
     ['Bash', { command: `rm -f ${clean}/**/**/*.log` }],
@@ -1352,8 +1419,9 @@ test('a subagent\'s ** glob passes a link to the store any number of folders dow
   ]) {
     const result = await run(tool, toolInput);
     assert.equal(result.status, 0, `${tool}: ${toolInput.command}: ${result.stderr}`);
-    assert.ok(result.took < 4000, `${toolInput.command}: took ${Math.round(result.took)} ms`);
   }
+  assert.equal(readFileSync(marker, 'utf8'), '{}', 'guard inspection never changes the protected fixture');
+  assert.equal(readFileSync(path.join(clean, 'a/b/notes.log'), 'utf8'), '', 'clean commands were inspected, not executed');
 });
 
 test('a subagent\'s glob that passes an existing link to a config file or the local file is refused; one that reaches neither runs', async (t) => {
@@ -1617,9 +1685,10 @@ test('a subagent\'s PowerShell word that starts with ~ is read in the home folde
 });
 
 test('a subagent\'s PowerShell command with more words than the guards read is refused; the main session\'s runs', async (t) => {
+  assert.equal(OPAQUE_WORDS, 512, 'independent word-boundary contract');
   const { dir } = project(t, { version: 1 });
   const words = (count) => Array.from({ length: count }, (_, i) => `w${i}`).join(' ');
-  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  const run = (input) => heldHook({ input: JSON.stringify(input), cwd: dir });
   // Write-Host counts twice, as given and in lower case.
   const refused = await run(subagent(dir, 'PowerShell', { command: `Write-Host ${words(OPAQUE_WORDS - 1)}` }));
   assert.equal(refused.status, 2);
@@ -1631,7 +1700,7 @@ test('a subagent\'s PowerShell command with more words than the guards read is r
 
 test('a glob of many thousand ** parts still reaches the store, for Bash and PowerShell, and never runs the guard out of stack', async (t) => {
   const { dir } = project(t, { version: 1 });
-  const run = (tool, command) => spawnSync(process.execPath, [HOOK], { input: JSON.stringify(subagent(dir, tool, { command })), cwd: dir, encoding: 'utf8', timeout: 4000 });
+  const run = (tool, command) => heldHook({ input: JSON.stringify(subagent(dir, tool, { command })), cwd: dir });
   const deep = `${'/**'.repeat(17000)}/x`;
   for (const [tool, command] of [['Bash', `rm -rf ${deep}`], ['PowerShell', `Remove-Item -Recurse ${deep}`]]) {
     const result = await run(tool, command);

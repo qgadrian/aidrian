@@ -10,7 +10,11 @@ import { DEFAULTS } from '../lib/config-defaults.mjs';
 import { quorumRoles } from '../lib/quorum.mjs';
 
 const digest = text => createHash('sha256').update(text).digest('hex');
-const stat = path => lstatSync(path, { throwIfNoEntry: false });
+// Every stat here is asked for `{ bigint: true }`, because an inode is a 64-bit identifier and a `Number` holds 53 bits
+// of one exactly: on a filesystem that hands out large inode numbers two different files of one device round to the same
+// `Number`, and stagedLink answers a removal with. The link count comes back a `BigInt` with it, so the counts it is
+// held against are written as `BigInt` too.
+const stat = path => lstatSync(path, { bigint: true, throwIfNoEntry: false });
 
 function directory(path) {
   const entry = stat(path);
@@ -34,7 +38,7 @@ const staging = /^\.agent-stage-([1-9]\d{0,8})-[a-f0-9-]{36}\.tmp$/u;
 
 // An interrupted install can leave the staging name linked to the published file.
 function stagedLink(folder, entry) {
-  if (entry.nlink !== 2) return false;
+  if (entry.nlink !== 2n) return false;
   return readdirSync(folder).find(name => {
     if (!staging.test(name)) return false;
     const other = stat(join(folder, name));
@@ -45,7 +49,7 @@ function stagedLink(folder, entry) {
 function snapshot(path, id) {
   const entry = stat(path);
   if (!entry) return null;
-  if (!entry.isFile() || (entry.nlink !== 1 && !stagedLink(dirname(path), entry))) return false;
+  if (!entry.isFile() || (entry.nlink !== 1n && !stagedLink(dirname(path), entry))) return false;
   const bytes = readFileSync(path);
   const text = bytes.toString('utf8');
   const body = text.slice(text.indexOf('\n', 4) + 1);
@@ -113,8 +117,8 @@ function recover(folder, ids) {
     if (!entry?.isFile()) continue;
     for (const id of ids) {
       const role = join(folder, `${id}.md`);
-      if (entry.nlink === 1 && snapshot(path, id)) unlinkSync(path);
-      else if (entry.nlink === 2 && snapshot(role, id) && stagedLink(folder, stat(role)) === name) unlinkSync(path);
+      if (entry.nlink === 1n && snapshot(path, id)) unlinkSync(path);
+      else if (entry.nlink === 2n && snapshot(role, id) && stagedLink(folder, stat(role)) === name) unlinkSync(path);
       else continue;
       break;
     }

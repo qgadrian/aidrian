@@ -41,7 +41,8 @@
 // gives no row at all is an error too, and which one it is comes from the pull request's own mergeability, read only
 // then and only of the pull request and the head the verdict is about: a pull request GitHub cannot merge has no merge
 // ref, so it starts no `pull_request` workflow and that head has no check of theirs to read, which the error names
-// instead of the gh call it made, carrying gh's own line with it when the read failed rather than answered empty. A head
+// instead of the gh call it made, carrying gh's own line with it when the read failed rather than answered empty: that
+// line is what gh wrote to stderr, never the "Command failed: gh ..." the caller already knows (readFailure). A head
 // that read finds moved is the moving branch again, not an error (conflictsWithBase, noChecks).
 
 import { namesCheck } from './check-names.mjs';
@@ -237,7 +238,7 @@ export function headReader(forge, prNumber, repo) {
 // GitHub computes a merge ref for every open pull request and runs each `pull_request` workflow on it, so a pull request
 // that conflicts with its base has no ref for them to run on and none of them starts. It is about that event and no
 // other: a `push` workflow runs on the pushed ref and a `pull_request_target` one in the base repository's context, so
-// the conflict stops neither, and neither is evidence about this head either. Nor does it say nothing ever ran: a
+// the conflict stops neither, whatever each then tests. Nor does it say nothing ever ran: a
 // `pull_request` workflow that ran before the base advanced into the conflict keeps its rows. It is why the event's
 // workflows cannot start now. The two fields that say so are `mergeable`
 // CONFLICTING and `mergeStateStatus` DIRTY, and either alone is the answer, since GitHub fills them from the same merge
@@ -251,6 +252,16 @@ export function conflictsWithBase(view) {
   const base = typeof view?.baseRefName === 'string' && view.baseRefName.trim() ? view.baseRefName : 'its base';
   return `the pull request conflicts with ${base}, so GitHub starts no pull_request workflow for this head: `
     + `rebase onto ${base} and push`;
+}
+
+// The line of a failed gh read that says what went wrong. gh writes its own message to stderr, such as "no checks
+// reported on the <branch> branch" or an HTTP status, while the error Node raises for a non-zero exit carries "Command
+// failed: gh ..." as its message, which names only the command the caller already knows. So the first line of stderr
+// with text in it, and the message's first line when stderr has none, as for an error this plugin raised itself: a gh
+// that did not finish in time, or one whose stdout passed the ceiling (forges/github-cli.mjs).
+export function readFailure(error) {
+  const lines = String(error?.stderr ?? '').split('\n').map((line) => line.trim());
+  return lines.find((line) => line !== '') ?? String(error?.message ?? error).split('\n')[0];
 }
 
 // What to report when the checks read gave no row, as `{ error }`, or `{ movedTo }` when the head moved under it:
@@ -296,7 +307,7 @@ export function verdictNow(forge, prNumber, repo, github, { draft, sha = null } 
   try {
     rows = forge.checks(prNumber, { repo });
   } catch (error) {
-    const failedRead = String(error?.message ?? error).split('\n')[0];
+    const failedRead = readFailure(error);
     return noChecks(forge, prNumber, repo, { sha, failedRead, fallback: `could not read the checks with gh (${failedRead})` });
   }
   if (!Array.isArray(rows) || rows.length === 0) {

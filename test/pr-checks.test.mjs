@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
-import { checkoutRepos, computeVerdict, conflictsWithBase, currentRows, namesRemote, parseCliArgs, proves, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { checkoutRepos, computeVerdict, conflictsWithBase, currentRows, namesRemote, parseCliArgs, proves, readFailure, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
 
 const row = (name, state) => ({ name, state });
 const verdict = (rows, policy, options) => computeVerdict(rows, policy, options).verdict;
@@ -166,8 +166,10 @@ test('a checks read with no row names the conflict that left the head without on
   // said mergeable CONFLICTING and mergeStateStatus DIRTY: GitHub computes no merge ref for a pull request it cannot
   // merge, so the `pull_request` workflows never start. The lane rebased, and CI queued within seconds of the push that
   // made the branch mergeable, with no other change. The session had waited ten minutes on checks that could not exist.
-  const failed = 'Command failed: gh pr checks 7 --json name,state,workflow,event,link';
-  const unreadable = () => { throw new Error(failed); };
+  // What gh leaves behind when it exits non-zero: Node's own message names the command, and gh's message is on stderr.
+  const failed = 'no checks reported on the fix/checks-conflict branch';
+  const ghError = () => Object.assign(new Error('Command failed: gh pr checks 7 --json name,state,workflow,event,link'), { stderr: `\n${failed}\n` });
+  const unreadable = () => { throw ghError(); };
   const head = 'a'.repeat(40);
   const asked = [];
   // A forge whose head read always answers (that read is the one asking for `isDraft`), and whose mergeability read
@@ -194,8 +196,14 @@ test('a checks read with no row names the conflict that left the head without on
   // gh failed instead: the conflict leads, and gh's own line rides with it. Neither is dropped for the other, so a
   // network fault on a pull request that also conflicts is not reported as a rebase and nothing else.
   assert.deepEqual(verdictNow(forge(unreadable, conflicted), 7, null, {}, about), { error: `${named} (the checks read failed too: ${failed})` });
-  assert.deepEqual(verdictNow(forge(() => { throw new Error('gh: HTTP 502'); }, conflicted), 7, null, {}, about),
-    { error: `${named} (the checks read failed too: gh: HTTP 502)` });
+  assert.deepEqual(verdictNow(forge(() => { throw Object.assign(new Error('Command failed: gh pr checks 7'), { stderr: 'HTTP 502: Bad gateway' }); }, conflicted), 7, null, {}, about),
+    { error: `${named} (the checks read failed too: HTTP 502: Bad gateway)` }, 'the line is gh`s own, not the command Node names');
+  // An error this plugin raised itself, such as its gh timeout, carries no stderr and speaks for itself.
+  assert.deepEqual(verdictNow(forge(() => { throw new Error('gh pr checks 7 did not finish in 60 s and was stopped.'); }, conflicted), 7, null, {}, about),
+    { error: `${named} (the checks read failed too: gh pr checks 7 did not finish in 60 s and was stopped.)` });
+  assert.equal(readFailure(Object.assign(new Error('Command failed: gh x'), { stderr: '  \n  gh: Not Found (HTTP 404)\nsecond line\n' })), 'gh: Not Found (HTTP 404)');
+  assert.equal(readFailure(Object.assign(new Error('Command failed: gh x'), { stderr: '   \n\n' })), 'Command failed: gh x', 'stderr with no text in it is no message');
+  assert.equal(readFailure(new Error('gh: not found')), 'gh: not found');
   // Either field alone is the answer: GitHub fills them from one merge attempt, and a view may be read between the two.
   assert.equal(verdictNow(forge([], { mergeable: 'CONFLICTING', baseRefName: 'release/8', headRefOid: head }), 7, null, {}, about).error,
     'the pull request conflicts with release/8, so GitHub starts no pull_request workflow for this head: rebase onto release/8 and push');
@@ -243,7 +251,7 @@ test('a checks read with no row names the conflict that left the head without on
   assert.deepEqual(asked, [[7, 'checks'], [7, mergeability]], 'and one read, of those fields, when they do not');
   // The fields alone, with no forge: what each combination means. The sentence is about the one event whose workflows
   // the conflict stops: a `push` workflow runs on the pushed ref, and a `pull_request_target` one in the base
-  // repository's context, so neither is stopped by the conflict and neither is evidence about this head either.
+  // repository's context, so the conflict stops neither, whatever each of them then tests.
   assert.equal(conflictsWithBase({ mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND', baseRefName: 'main' }), null);
   assert.equal(conflictsWithBase({ mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' }), null, 'GitHub is still computing the merge: no answer either way');
   assert.equal(conflictsWithBase(null), null);
@@ -680,6 +688,24 @@ test('--wait polls while the checks are pending, and reports the pending verdict
     assert.equal(await runChecks(args, policy(), forgeHead([])), 3, args.join(' '));
     assert.match(lines.at(-1), /needs a number of seconds above 0/u);
   }
+});
+
+test('with no number given, the first read resolves the branch and every read after it names the pull request it gave', async (t) => {
+  // Found in review: the checks read and both head re-reads still asked for the branch, which a reverted follow-up
+  // reader showed no case held. A branch may come to name another pull request between two reads, and two of them may
+  // share a head while their bases differ, so a later read of the branch could answer about the other one with every
+  // check of identity here still passing. Only the first read resolves it; the number it gives names the rest.
+  const lines = capture(t);
+  const states = ['PENDING', 'SUCCESS'];
+  const calls = [];
+  const forge = forgeHead(() => [row('e2e', states.shift() ?? 'SUCCESS')], { calls });
+  const seams = { sleep: async () => {}, now: () => 0 };
+  assert.equal(await runChecks(['--wait', '--interval-sec', '30'], policy(), forge, () => [], seams), 0);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`);
+  // In order: the head, the rows, the poll's head, its rows, and the head the ready verdict is checked against again.
+  const head = 'number,headRefOid,isDraft';
+  assert.deepEqual(calls.map(([what, ref]) => [what, ref]),
+    [[head, undefined], ['checks', 7], [head, 7], ['checks', 7], [head, 7]]);
 });
 
 const OWED = 'still a draft: config.json github.reviewLoop is "auto", so this pull request owes a pr-review-loop run '

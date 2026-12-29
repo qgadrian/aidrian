@@ -280,12 +280,15 @@ checks read with no answer alone, and on `CONFLICTING` or `DIRTY` it exits 3 wit
 `the pull request conflicts with <base>, so GitHub starts no pull_request workflow for this head: rebase onto <base> and push`.
 That is what the conflict stops now, and it is about that event alone, not a claim that nothing ever ran: a `push`
 workflow runs on the pushed ref and a `pull_request_target` one in the base repository's context, so the conflict stops
-neither and neither is evidence about this head either, and rows a `pull_request` workflow produced before the base
-advanced into the conflict stay.
+neither, whatever each of them tests, and rows a `pull_request` workflow produced before the base advanced into the
+conflict stay.
 Where the checks read failed rather than answering empty, gh's own line rides with the conflict, as
-`... and push (the checks read failed too: <gh's first line>)`, so a network fault on a pull request that also conflicts
-is not reported as a rebase and nothing else. Anything else keeps the read that failed on its own,
-`could not read the checks with gh (<gh's first line>)` or `gh returned no checks for this pull request`: a mergeability
+`... and push (the checks read failed too: <gh's line>)`, so a network fault on a pull request that also conflicts
+is not reported as a rebase and nothing else. That line is the first line of text gh wrote to stderr, what gh itself
+said, rather than the `Command failed: gh ...` message Node raises for a non-zero exit, which names only the command;
+where stderr holds nothing, such as for a gh this plugin stopped at its own timeout, the error's message stands.
+Anything else keeps the read that failed on its own,
+`could not read the checks with gh (<gh's line>)` or `gh returned no checks for this pull request`: a mergeability
 GitHub has not computed yet (`UNKNOWN`, as for the first seconds after a push), a mergeability read that fails itself,
 and a head or a pull request no read of this command established. Where that read finds another head instead, the
 command exits 3 with `the head moved while the checks were read (<a> → <b>)`, the refusal a caller retries, since the

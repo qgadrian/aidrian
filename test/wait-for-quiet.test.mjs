@@ -57,14 +57,17 @@ test('a run of the tests is counted by the program it runs, in this checkout or 
 });
 
 test('a wrapped suite counts through the run it starts, never through its wrapper', () => {
-  // Each row is judged on its own, so a named script or another package manager is seen by what it started, not by itself.
+  // Each row is judged on its own, so a named script or another package manager is seen by what it started, not by
+  // itself, and either recognized row counts: the `npm test` of a suite that never reaches `node --test` as much as
+  // the `node --test` of one that does.
   const wrapped = [
     '  8001 npm run test:unit',
     '  8002 /opt/homebrew/bin/pnpm test',
     '  8003 make test',
     '  8004 /usr/bin/node --test test/a.test.mjs',
+    '  8005 npm test',
   ];
-  assert.deepEqual(testRuns(wrapped.join('\n')).map((row) => row.pid), [8004]);
+  assert.deepEqual(testRuns(wrapped.join('\n')).map((row) => row.pid), [8004, 8005]);
 });
 
 test('a run is named by its runner and its pid, never by its arguments', () => {
@@ -138,7 +141,7 @@ test('a real decoy is not counted, a real test run is, and the waiter counts nei
   assert.ok(lines.includes(`${running.pid} node --test`), `the run is named by its runner: ${waited.stdout}`);
 });
 
-test('a timeout under a second schedules the wait it names, not none at all', () => {
+test('a timeout under a second schedules the wait it names, not none at all', t => {
   const said = [];
   const quiet = (stream) => {
     const wrote = stream.write;
@@ -148,19 +151,29 @@ test('a timeout under a second schedules the wait it names, not none at all', ()
     };
   };
   const loud = [quiet(process.stdout), quiet(process.stderr)];
+  // Whatever the case ends by, the streams go back: a stubbed stdout would swallow the rest of this file's output.
+  t.after(() => {
+    for (const back of loud) back();
+  });
   // The clock is the case's own, so what it reads is the sleep the code asked for, never the wall time a loaded machine gave it.
   const naps = [];
   let clock = 1000;
+  let scans = 0;
   const status = handle(['--timeout', '0.4', '--interval', '5'], {
-    read: () => '  5001 npm test\n',
+    read: () => {
+      scans += 1;
+      // The fake clock moves only inside the sleep, so a poll that skips the sleep would spin here for ever.
+      assert.ok(scans <= 2, `scan ${scans} came without a wait before it`);
+      return '  5001 npm test\n';
+    },
     now: () => clock,
     wait: (ms) => {
       naps.push(ms);
       clock += ms;
     },
   });
-  for (const back of loud) back();
   assert.equal(status, 1);
+  assert.equal(scans, 2, 'one poll, the wait, and the poll that finds the deadline gone');
   // A whole-second deadline rounds 0.4 to zero and asks for no sleep at all; a wait is no wait if it never happened.
   assert.deepEqual(naps, [400], 'the whole timeout is slept once, then the deadline ends the wait');
   assert.ok(said.some((text) => text.includes('looking again in 0.4s')), `it names the wait it asked for: ${said.join('')}`);

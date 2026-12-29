@@ -31,8 +31,7 @@ function copyPackage(root, name) {
 // by its bare name, then the system folders. The entry stays on the PATH after the folder is removed, as a running
 // session's does.
 const run = (command, bin) =>
-  // process-proof: only a real shell looks a bare name up on PATH and runs a `#!/bin/sh` wrapper, which is the whole
-  // question here; nothing in process can say what the session's shell finds.
+  // process-proof: only a real shell looks a bare name up on PATH and runs a `#!/bin/sh` wrapper, the question here
   spawnSync('/bin/sh', ['-c', command], {
     encoding: 'utf8',
     env: { PATH: [bin, path.dirname(process.execPath), ...SYSTEM_PATH].join(path.delimiter) },

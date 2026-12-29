@@ -74,10 +74,18 @@ const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relat
 // read as a defect in this check and never as the install that is missing (lesson d59611cb). Every such read goes
 // through here, so the step is named on the line a run summary prints for the first failure (scripts/run-failures.mjs),
 // and `from` is the resolver so the case below can hand it one that resolves nothing.
+//
+// **Only a module that is not there is that step** (R1-3). A package that is installed resolves badly for its own
+// reasons -- an `exports` map that does not expose `package.json` raises ERR_PACKAGE_PATH_NOT_EXPORTED -- and
+// answering that with the install step states a cause nobody read and loses the one that was raised. So every other
+// error keeps its code, and the error it came from as `cause`.
 function installedManifest(from = createRequire(import.meta.url)) {
   try {
     return from.resolve('yaml/package.json');
-  } catch {
+  } catch (error) {
+    if (error?.code !== 'MODULE_NOT_FOUND') {
+      throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, so the installed package could not be read`, { cause: error });
+    }
     throw new Error('the pinned yaml is not installed, so npm ci has not run in this checkout: run it, then this file again');
   }
 }
@@ -434,6 +442,13 @@ function installedModules() {
 // With `installed: false` the link is left out, which is a checkout where `npm ci` has not run: nothing resolves
 // `yaml` from a temporary folder, so the script there reads the state a fresh clone is in, at the cost of one process
 // rather than of a clone and an install.
+//
+// **That root carries the flags its launches need** (R1-2). Leaving the link out stops nothing but the local lookup:
+// Node still searches its global paths, so a `NODE_PATH` in the environment -- a reviewer's probe pointed one at the
+// main checkout's packages -- or a `.node_modules` in the home folder resolves `yaml` from the machine, the script
+// reports a copy it could compare after all, and the case asserting what a never-installed checkout is told fails
+// against correct code. A case whose verdict is the machine's answer holds nothing, so the flags travel with the root
+// rather than with the caller that remembers them.
 function fixtureRoot(t, pin = PINNED, { installed = true } = {}) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-vendor-yaml-')));
   t.after(() => rmSync(root, { force: true, recursive: true }));
@@ -444,14 +459,14 @@ function fixtureRoot(t, pin = PINNED, { installed = true } = {}) {
   const vendor = path.join(root, 'plugins/aidrian/lib/vendor/yaml');
   mkdirSync(path.dirname(vendor), { recursive: true });
   cpSync(VENDOR_PATH, vendor, { recursive: true });
-  return { root, vendor };
+  return { root, vendor, node: installed ? [] : ['--no-global-search-paths'] };
 }
 
-// What `--check` reported in that root: { status, stderr }.
-function check(root) {
+// What `--check` reported in that root: { status, stderr }. `node` is the fixture's own launch flags.
+function check(root, node = []) {
   try {
     // process-proof: what a check reports is its own exit status and its stderr, which only running it shows
-    const stdout = execFileSync(process.execPath, [path.join(root, 'scripts/vendor-yaml.mjs'), '--check'], { cwd: root, encoding: 'utf8' });
+    const stdout = execFileSync(process.execPath, [...node, path.join(root, 'scripts/vendor-yaml.mjs'), '--check'], { cwd: root, encoding: 'utf8' });
     return { status: 0, stdout, stderr: '' };
   } catch (error) {
     return { status: error.status, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') };
@@ -460,10 +475,10 @@ function check(root) {
 
 // What the **write** -- the script with no `--check`, the command the report tells a maintainer to run -- reported in
 // that root: { status, stderr }.
-function vendorWrite(root) {
+function vendorWrite(root, node = []) {
   try {
     // process-proof: what the write does to the filesystem, and whether it refuses, only running it shows
-    const stdout = execFileSync(process.execPath, [path.join(root, 'scripts/vendor-yaml.mjs')], { cwd: root, encoding: 'utf8' });
+    const stdout = execFileSync(process.execPath, [...node, path.join(root, 'scripts/vendor-yaml.mjs')], { cwd: root, encoding: 'utf8' });
     return { status: 0, stdout, stderr: '' };
   } catch (error) {
     return { status: error.status, stdout: String(error.stdout ?? ''), stderr: String(error.stderr ?? '') };
@@ -635,8 +650,8 @@ test('--check reports a pin the installed package does not match, with no stack 
 // copy or of this check, and its closing line told the maintainer to re-vendor and commit -- a diff that does not
 // exist, and a write this state cannot even make. The step is the whole report instead.
 test('--check names the install step and nothing about the copy when the pinned package is not installed', (t) => {
-  const { root } = fixtureRoot(t, PINNED, { installed: false });
-  const result = check(root);
+  const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+  const result = check(root, node);
   assert.equal(result.status, 1, 'a checkout with nothing installed must fail the check');
   assert.match(result.stderr, /is not installed, so not a byte of the copy was read/u, 'the report must say that nothing of the copy was read');
   assert.match(result.stderr, /^Run npm ci in this checkout/mu, 'the report must name the step a session runs, on a line of its own');
@@ -645,11 +660,43 @@ test('--check names the install step and nothing about the copy when the pinned 
   assert.doesNotMatch(result.stderr, /commit what changes/u, 'there is no diff to commit, so the report must not ask for one');
   assert.doesNotMatch(result.stderr, /missing: |differs: /u, 'no carried file was read, so none of them is missing or differing');
   assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the refusal must be reported, never thrown: no stack frame belongs in it');
+  assert.match(result.stderr, /Then run this check again/u, 'the check`s own follow-up is to read again, which is what this command does');
 
-  // And the write, which cannot run either, names the same step rather than leaving its own line unactionable.
-  const written = vendorWrite(root);
+  // **And the write names the install step and then its own follow-up, which is never to repeat the write** (R1-1).
+  // It printed the check's line -- run `npm ci`, then this command again, nothing to re-vendor and nothing to commit
+  // -- and repeating *this* command removes the carried tree, writes it anew and stages it with `git add`, over any
+  // local work in that tree. A report that answers "nothing is installed" with a destructive command is the very
+  // fault this branch exists to clear, one path over.
+  const written = vendorWrite(root, node);
   assert.equal(written.status, 1, 'the write must refuse a checkout with nothing installed');
   assert.match(written.stderr, /^Run npm ci in this checkout/mu, 'the write`s refusal must name the step too');
+  assert.match(written.stderr, /Then run node scripts\/vendor-yaml\.mjs --check to verify the copy/u,
+    'the write must send a reader who only wanted the copy verified to the check, which reads and writes nothing');
+  assert.match(written.stderr, /Do not repeat this write to clear this/u, 'the write must say that repeating it is not what clears this');
+  assert.match(written.stderr, /removes the carried tree, writes it anew and stages it/u, 'the write must say what repeating it would do');
+  assert.doesNotMatch(written.stderr, /Then run this check again/u, 'the write told the maintainer to repeat the write, which removes the tree and stages over local work');
+  assert.doesNotMatch(written.stderr, /nothing is to be re-vendored and nothing committed/iu,
+    'the write assured the maintainer that nothing is re-vendored or committed, which is what repeating it does');
+});
+
+// **A package that is installed and resolves badly keeps its own cause** (R1-3). Every failure of the lookup was read
+// as the missing install, so an `exports` map that does not expose `package.json` -- ERR_PACKAGE_PATH_NOT_EXPORTED,
+// from a package that is there and whose files could be compared -- was answered with "run npm ci", a cause nobody
+// read, while the one that was raised went unsaid. The fixture is such a package: a manifest with an `exports` map and
+// nothing else, which resolves as badly in the script as in any reader.
+test('--check reports a resolver error that is no missing module by its code, and not as the install step', (t) => {
+  const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+  const stub = path.join(root, 'node_modules/yaml');
+  mkdirSync(stub, { recursive: true });
+  writeFileSync(path.join(stub, 'package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED, exports: { '.': './dist/index.js' } })}\n`);
+
+  const result = check(root, node);
+  assert.equal(result.status, 1, 'a package whose manifest cannot be resolved must fail the check');
+  assert.match(result.stderr, /resolving yaml\/package\.json failed with ERR_PACKAGE_PATH_NOT_EXPORTED/u,
+    'the report must name the lookup that failed and the code it failed with');
+  assert.doesNotMatch(result.stderr, /is not installed/u, 'a package that is installed must not be reported as one that is not');
+  assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'the install step is the answer to nothing being installed, and this package is');
+  assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the refusal must be reported, never thrown: no stack frame belongs in it');
 });
 
 // **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases
@@ -679,6 +726,21 @@ test('a checkout with nothing installed is answered with the install step, on th
   assert.match(failure.source, /npm ci/u, 'the source line the summary prints for this failure names no step');
   assert.match(formatSummary({ status: 1, code: 1, ran: 1, failed: [failure] }), /npm ci/u,
     'the run summary a session reads does not carry the step, so the words are too long for its line or on the wrong one');
+
+  // **And a resolver error that is no missing module keeps its own cause** (R1-3): the install step is the answer to
+  // a package that is not there, and stating it for a package that is there loses what really failed.
+  const exported = Object.assign(new Error('No "exports" main defined'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
+  let other = null;
+  try {
+    installedManifest({ resolve: () => {
+      throw exported;
+    } });
+  } catch (error) {
+    other = error;
+  }
+  assert.match(other.message, /failed with ERR_PACKAGE_PATH_NOT_EXPORTED/u, 'a resolver error that is no missing module must be reported by its code');
+  assert.doesNotMatch(other.message, /npm ci/u, 'a package that is installed must not be answered with the install step');
+  assert.equal(other.cause, exported, 'the error that was raised must be kept as the cause, or the only reading of it is gone');
 
   // And every read of the installed package here goes through that one place, or the traces come back for the rest.
   // The pattern matches the resolving call and not its own escaped source, so this counts the reads and never itself.

@@ -119,21 +119,37 @@ function write(root, { target, current, text }) {
 //     `constants` carry no `O_NOFOLLOW` at all, where `fstatSync` would report a followed link's target as a file.
 //   - `O_NONBLOCK` keeps a path replaced by a FIFO from hanging this run with the sync lock in its hand, and the
 //     `fstatSync` turns that FIFO away instead of reading it.
-//   - The buffer is **one byte longer than the file is said to hold**, and a read that returns anything but exactly
-//     that size is a read of a file that is no longer the one measured. `fstatSync` sizes the buffer, and a writer
-//     that appends between the stat and the read would otherwise leave the digest covering a matching **prefix** of a
-//     file that already holds more -- which let a grown file pass for the scanned one and be removed in its place.
-//     The scan's own digest may be of a prefix in the same way, and that is the safe direction: this read then covers
-//     more bytes than the scan did, the digests differ, and nothing is removed.
+//   - The bytes read are the bytes of the file whose metadata was checked, and not of whatever the path led to a
+//     moment later: `lstatSync` and `fstatSync` both run anyway, so comparing the device and inode they report costs
+//     no call and binds the two. `O_NOFOLLOW` governs the final component alone, so a **parent** replaced by a link
+//     between its own check and this open resolves to a file outside this checkout -- an identical copy of which
+//     would otherwise answer for the definition, and be unlinked in its place. The opened file's inode is then not
+//     the one `lstatSync` saw, and the read is refused. What this does not cover is said where the walk is
+//     (`matchesScan`).
+//   - The read runs **to the end of the buffer or to end of file**, and the buffer is one byte longer than the file
+//     is said to hold, so only a file of exactly the stat's size is accepted. A single read was not enough: `readSync`
+//     may return fewer bytes than asked for without having reached the end, so a read that returned exactly the
+//     stat's size established a prefix and not a whole file, and a writer appending between the stat and the read
+//     left the digest covering a matching **prefix** of a file that already held more -- which was leave to remove a
+//     file that was no longer the one scanned. The scan's own digest may be of a prefix in the same way, and that is
+//     the safe direction: this read then covers more bytes than the scan did, the digests differ, nothing is removed.
 function scannedBytes(file) {
   let fd;
   try {
-    if (!lstatSync(file).isFile()) return null;
+    const entry = lstatSync(file);
+    if (!entry.isFile()) return null;
     fd = openSync(file, NO_FOLLOW);
     const opened = fstatSync(fd);
     if (!opened.isFile() || opened.size > DEFINITION_CAP) return null;
+    if (opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
     const buffer = Buffer.alloc(opened.size + 1);
-    return readSync(fd, buffer, 0, opened.size + 1, 0) === opened.size ? buffer.subarray(0, opened.size) : null;
+    let read = 0;
+    while (read < buffer.length) {
+      const got = readSync(fd, buffer, read, buffer.length - read, read);
+      if (got === 0) break;
+      read += got;
+    }
+    return read === opened.size ? buffer.subarray(0, opened.size) : null;
   } catch {
     return null;
   } finally {
@@ -153,6 +169,19 @@ function scannedBytes(file) {
 // definition itself -- as `still there`, and as leave to unlink. A path whose directories cannot be established
 // answers no, for the reason an unreadable file does. `..` and `.` never reach here from discovery, which builds every
 // target from a folder entry's own name; they are refused rather than argued about, since confinement is the claim.
+//
+// **What the walk establishes, and what it does not.** It establishes the layout **as it stands when it is checked**:
+// a `.opencode`, a `.opencode/agents`, or any folder below them that *is* a link is refused, which is the layout that
+// persists on a disk and the one a run meets. It does not make the confinement race-free. Each component is asked for
+// by path and the file is then opened by path, and the Node 22 built-ins -- all this plugin may use, since it runs
+// from the installed plugin with no `npm ci` -- expose no `openat`, no `O_PATH`, and no descriptor-relative open on
+// `fs.Dir`: the one built-in way to bind a resolution to a directory already verified is `process.chdir`, which is
+// process-global state a library running inside a host's process, and inside the tests' own process, may not take.
+// So **a parent replaced in the window between its own check and the file's `lstatSync`, and left replaced, is not
+// refused**. From that `lstatSync` on, the identity check in `scannedBytes` does refuse it, so what remains is that
+// one window, and it is the class of window this command already documents and does not close, the one between the
+// match and the unlink (docs/project-folder.md). Asking each component again after the read would refuse no layout
+// that a swap and a restore cannot defeat as well, so the residual is stated rather than gated.
 function matchesScan(root, target, digest) {
   if (typeof digest !== 'string') return false;
   const parts = target.split('/');
@@ -242,6 +271,9 @@ function publish(root, updates, folders, failures) {
 // stderr is about the call, so neither answers the one question this attempt raises, which is whether the wider
 // grants are still installed. A reader was left to infer it from `out of sync` and an errno, and inferred wrongly
 // wherever the file was already gone or replaced.
+// What `kept` holds is the **removal record**, not the line: the line is read off the path, and this run goes on to
+// write other roles before any of these lines is printed, so a line rendered here and replayed later would claim a
+// state from before those writes. The removals loop reads the path at the moment it prints, and so does this.
 function staleGrant(root, role, folders, failures, retired, kept) {
   if (typeof role.current !== 'string' || !grantsMoreThan(role.current, role.permissions)) return;
   const removal = { target: role.target, current: role.current, bytes: role.currentBytes, digest: role.currentDigest };
@@ -251,7 +283,7 @@ function staleGrant(root, role, folders, failures, retired, kept) {
     retired.add(role);
   } catch (error) {
     failures.push(error.message);
-    kept.set(role, failedRemovalLine(root, removal));
+    kept.set(role, removal);
   }
 }
 
@@ -301,7 +333,7 @@ function sync(root, values) {
     const wrote = written.has(role);
     print(wrote ? `${role.id}: ${said(role)}` : stateLine(role), ...role.warnings.map((warning) => `  ${role.id}: ${warning}`));
     if (retired.has(role)) print(`${role.id}: removed ${role.target}`);
-    else if (kept.has(role)) print(`${role.id}: ${kept.get(role)}`);
+    else if (kept.has(role)) print(`${role.id}: ${failedRemovalLine(root, kept.get(role))}`);
   }
   const drift = updates.length + removals.length + refused.length + conflicts.length;
   if (!drift) print('Project agents are up to date for OpenCode');

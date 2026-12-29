@@ -14,7 +14,17 @@
 
 import { register } from 'node:module';
 
-const KINDS = ['unlink-enoent', 'append-pinned'];
+// `unlink-enoent`   the file is deleted and the unlink answers ENOENT: a deletion between the match and the unlink.
+// `append-pinned`   bytes are appended on the first open and every later stat of the path is pinned to the size from
+//                   before them: an append between the stat that sizes a read and the read itself.
+// `append-short`    the same, and the first read of that file returns only the pinned size: `readSync` may return
+//                   fewer bytes than asked for without having reached the end, which is how a prefix passed for a
+//                   whole file even against a buffer sized to catch one.
+// `swap-parent`     the folder named in AIDRIAN_FAULT_SWAP becomes a link to AIDRIAN_FAULT_TO as the file is opened:
+//                   a parent replaced between its own check and the open that reads through it.
+// `keep-then-lose`  the unlink answers EACCES with the file still there, and the file is then deleted by the next
+//                   write of another path: the state a line rendered at the failure and printed later would misstate.
+const KINDS = ['unlink-enoent', 'append-pinned', 'append-short', 'swap-parent', 'keep-then-lose'];
 
 export function resolve(specifier, context, next) {
   const modules = (process.env.AIDRIAN_FAULT_MODULES ?? '').split(',').filter(Boolean);
@@ -37,33 +47,81 @@ const extra = process.env.AIDRIAN_FAULT_APPEND ?? '';
 // invisible to the reader's stat, exactly as a writer appending between the stat and the read leaves them.
 let pinned = null;
 let faultedFd = -1;
+let short = false;
+let opens = 0;
+
+const appending = kind === 'append-pinned' || kind === 'append-short';
 
 export const unlinkSync = (file, ...rest) => {
   if (kind === 'unlink-enoent' && String(file) === at) {
     real.rmSync(file, { force: true });
     throw Object.assign(new Error(\`ENOENT: no such file or directory, unlink '\${file}'\`), { code: 'ENOENT' });
   }
+  if (kind === 'keep-then-lose' && String(file) === at) {
+    throw Object.assign(new Error(\`EACCES: permission denied, unlink '\${file}'\`), { code: 'EACCES' });
+  }
   return real.unlinkSync(file, ...rest);
 };
 
+// The write of any other path, which in a sync is a later role's: the file the failed retirement was for goes with it.
+const loseIt = (to) => {
+  if (kind === 'keep-then-lose' && String(to) !== at) real.rmSync(at, { force: true });
+};
+
+export const renameSync = (from, to, ...rest) => {
+  loseIt(to);
+  return real.renameSync(from, to, ...rest);
+};
+
+export const linkSync = (from, to, ...rest) => {
+  loseIt(to);
+  return real.linkSync(from, to, ...rest);
+};
+
+export const writeFileSync = (file, ...rest) => {
+  // A write to this path's own temporary file is how writeText starts, so refusing it fails that role's rewrite and
+  // leaves the retirement of its wider grants to be attempted.
+  if (kind === 'keep-then-lose' && String(file).startsWith(\`\${at}.\`)) {
+    throw Object.assign(new Error(\`EACCES: permission denied, open '\${file}'\`), { code: 'EACCES' });
+  }
+  return real.writeFileSync(file, ...rest);
+};
+
 export const openSync = (file, ...rest) => {
+  if (kind === 'swap-parent' && String(file) === at) {
+    opens += 1;
+    // Between the walk that checked this path's directories and the open that resolves through them -- and not
+    // before: the scan opens this path first, and a swap by then is the layout the walk itself refuses, which is the
+    // static case and a different one. AIDRIAN_FAULT_AFTER is how many opens of it to let through untouched.
+    if (opens > Number(process.env.AIDRIAN_FAULT_AFTER)) {
+      real.rmSync(process.env.AIDRIAN_FAULT_SWAP, { force: true, recursive: true });
+      real.symlinkSync(process.env.AIDRIAN_FAULT_TO, process.env.AIDRIAN_FAULT_SWAP);
+    }
+  }
   const fd = real.openSync(file, ...rest);
-  if (kind !== 'append-pinned' || String(file) !== at) return fd;
+  if (!appending || String(file) !== at) return fd;
   if (pinned === null) {
     pinned = real.fstatSync(fd).size;
     real.appendFileSync(file, extra);
   }
   faultedFd = fd;
+  short = kind === 'append-short';
   return fd;
 };
 
 export const fstatSync = (fd, ...rest) => {
   const stat = real.fstatSync(fd, ...rest);
-  if (kind !== 'append-pinned' || fd !== faultedFd || pinned === null) return stat;
-  return { isFile: () => stat.isFile(), isDirectory: () => stat.isDirectory(), isSymbolicLink: () => stat.isSymbolicLink(), size: pinned };
+  if (!appending || fd !== faultedFd || pinned === null) return stat;
+  return { isFile: () => stat.isFile(), isDirectory: () => stat.isDirectory(), isSymbolicLink: () => stat.isSymbolicLink(), size: pinned, dev: stat.dev, ino: stat.ino };
 };
 
-export const { closeSync, constants, lstatSync, readSync, statSync, opendirSync } = real;
+export const readSync = (fd, buffer, offset, length, position, ...rest) => {
+  if (!short || fd !== faultedFd) return real.readSync(fd, buffer, offset, length, position, ...rest);
+  short = false;
+  return real.readSync(fd, buffer, offset, Math.min(length, pinned), position, ...rest);
+};
+
+export const { closeSync, constants, lstatSync, statSync, opendirSync, mkdirSync, rmSync, appendFileSync, symlinkSync } = real;
 export default real;
 `;
   return { format: 'module', shortCircuit: true, source };
@@ -72,13 +130,17 @@ export default real;
 // The environment a child runs one fault under. `modules` are file URLs, `kind` one of KINDS, `at` an absolute path as
 // the command under test spells it -- its own `realpathSync`, since a fixture under a linked temporary folder reaches
 // the command through Git's resolved checkout path and the fault compares the two as strings.
-export function faultEnv({ at, kind, modules, append = '' }) {
+export function faultEnv({ at, kind, modules, append = '', swap = '', to = '', after = 1 }) {
   if (!KINDS.includes(kind)) throw new Error(`unknown fault: ${kind}`);
+  if ((kind === 'swap-parent') !== Boolean(swap && to)) throw new Error(`${kind} takes no swap, or takes both`);
   return {
     AIDRIAN_FAULT_PATH: at,
     AIDRIAN_FAULT_KIND: kind,
     AIDRIAN_FAULT_MODULES: modules.join(','),
     AIDRIAN_FAULT_APPEND: append,
+    AIDRIAN_FAULT_SWAP: swap,
+    AIDRIAN_FAULT_TO: to,
+    AIDRIAN_FAULT_AFTER: String(after),
   };
 }
 

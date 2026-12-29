@@ -596,9 +596,22 @@ file is the very one already scanned, and a link anywhere on the path reads thro
 hold, whose bytes may match and whose removal is then someone else's loss. A folder below `.opencode/agents`, and
 every component once discovery has run, is covered by nothing else: discovery refuses a `.md` link by name and the
 run refuses a linked `.opencode` or `.opencode/agents` before it reads anything, and both of those happen earlier.
-Asking for one byte more than the file is said to hold is what makes the read whole: a writer appending between the
-stat that sizes it and the read itself would otherwise leave the digest covering a matching **prefix**, and a prefix
-was leave to unlink a file that already held more.
+The read runs to the end of a buffer one byte longer than the file is said to hold, or to end of file, and only a file
+of exactly the stat's size is accepted: a writer appending between the stat that sizes the read and the read itself
+would otherwise leave the digest covering a matching **prefix**, and a prefix was leave to unlink a file that already
+held more. One read was not enough to establish that, because a read may return fewer bytes than asked for without
+having reached the end. The bytes hashed are also checked to be the bytes of the file whose own metadata was checked,
+by device and inode, so a path that led somewhere else between the two calls is refused.
+
+**What the confinement establishes, and what it does not.** It establishes the layout **as it stands when it is
+checked**: a link where one of those folders belongs is refused, which is the layout that persists on a disk. It is
+not race-free, and cannot be made so here. Each component is asked for by path and the file is then opened by path,
+and `O_NOFOLLOW` governs the final component alone; the Node 22 built-ins this plugin is held to expose no `openat`,
+no `O_PATH`, and no descriptor-relative open, and the one built-in way to bind a resolution to a directory already
+verified, `process.chdir`, is process-global state a library inside a host's process may not take. So a parent
+replaced in the window between its own check and the file's own `lstat`, and left replaced, is not refused. From that
+`lstat` to the bytes read the device and inode check does refuse it, and what remains is the same class of window as
+the one below, which this command has always stated rather than closed.
 **None of that closes the window between the comparison and the removal.** There is no
 compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
 descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its

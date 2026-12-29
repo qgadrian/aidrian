@@ -14,10 +14,10 @@ import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { baseProblem } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { capProblem, guardWaiver, MAX_REASON, NO_JUDGE, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
-import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
+import { NO_JUDGE, postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { appendToRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { anchorClones, MACHINE_FILE } from '../plugins/aidrian/lib/attempt-clone.mjs';
@@ -255,6 +255,7 @@ test('a local file git tracks reads the waiver switch "off" with the tracked-fil
 // `change` replaces the head read, which runs between the record's read and its write. The base read before it names
 // this checkout's own branch, or `base` when given: its config holds the same state.dir.
 // `visibility` is what the forge reads the repository as; the pull request comes from inside the team.
+// process-proof: the record is read from the state.dir the base branch commits, so the base must be the branch git itself reports for the fixture, not a name a test picked.
 function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'comment', base = r.git('branch', '--show-current'), visibility = 'PRIVATE', switchFile = null, env = {} } = {}) {
   const log = t.mock.method(console, 'log', () => {});
   const headRead = change ?? ((ref, fields) => (assert.equal(fields, 'number,headRefOid,url'), { number: Number(ref), headRefOid: head, url: URL }));
@@ -380,8 +381,13 @@ test('aidrian pr waive on a repository that is not private posts the waiver line
     assert.equal(readLocalState(r.project(), 5).waivers[0].reason, 'the three open findings are style nits', `${visibility}: the local record keeps the reason`);
     assert.doesNotMatch(issue[0].body, /style nits/u, `${visibility}: the line names no reason`);
     assert.equal(stateFromComment(issue[0].body, 5).waivers[0].reason, undefined, `${visibility}: the posted record holds none`);
-    // A judge's name is posted only where the plan or the config defines it, and this record holds no plan note.
+    // A judge's name is posted only where the plan or the config defines it, and this record holds no plan note: the
+    // marker alone stands for it, so the line still says a judge ruled.
     assert.match(issue[0].body, /- round_cap on `abcdef1`: waive by a judge \(an audit entry, not proof\)/u, `${visibility}: the line keeps the kind, head, and verdict`);
+    // A refuse the session recorded with no judge is no judge's: those words are no name, so they are posted as they
+    // are, where withholding them would leave the line claiming a judge ruled it.
+    const { issue: second } = await waive(t, r, ['--verdict', 'refuse', '--reason', 'R2-1 is a real fix_now'], { visibility, issue });
+    assert.match(second[0].body, new RegExp(`- round_cap on \`abcdef1\`: refuse by ${NO_JUDGE} \\(an audit entry, not proof\\)`, 'u'), `${visibility}: no judge ruled it, and the line says so`);
   }
 });
 
@@ -551,7 +557,9 @@ test('a reason cannot carry a record marker into the summary comment', () => {
 });
 
 test('aidrian --help lists the waive action', () => {
-  assert.match(commands.pr.usage, /\| waive PR --verdict waive\|refuse --reason TEXT \[--head SHA\] \[--judge AGENT_ID\] \| waive PR --gate \[--json\] \|/u);
+  // `--judge` is required of a `waive` and optional for a `refuse`, so the synopsis gives each its own form: a caller
+  // cannot build a valid command from one that brackets it for both.
+  assert.match(commands.pr.usage, /\| waive PR --verdict waive --reason TEXT --judge AGENT_ID \[--head SHA\] \| waive PR --verdict refuse --reason TEXT \[--head SHA\] \[--judge AGENT_ID\] \| waive PR --gate \[--json\] \|/u);
 });
 
 // ---- the guard (AC8, AC9, AC10)
@@ -1231,6 +1239,7 @@ test('aidrian pr waive --judge keeps the judge\'s agent id and the session, and 
 });
 
 test('a verdict names its judge by the dispatch it came from, and one that names no judge says so instead of "unknown"', async (t) => {
+  // process-proof: the judge's name has to reach the record on disk and the summary comment the real command writes, which reads the machine switch and the base branch's policy from a repository git trusts.
   const r = repo(t, { local: ON });
   r.record(5, roundLimit);
   // The judge of JUDGE_ROW, dispatched by the session that records: the entry names it by that row's agent type. The

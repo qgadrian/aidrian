@@ -2014,7 +2014,9 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   The posted copy keeps no `cap`,
   on the outcome or a round, and no waiver's `judge_id` and `session`. Each binds to one head and
   one kind. The summary comment shows them under **Merge guard waivers**, each marked an audit entry, not proof; the
-  posted copy keeps no `judge_id` or `session`.
+  posted copy keeps no `judge_id` or `session`, and keeps `judge` only where the plan or the config defines that
+  reviewer, else `judge:` alone, which the line shows as "by a judge". The words a verdict with no judge carries are
+  no name, so they are posted as they are: the line never says a judge ruled one.
   A record without the list has none. The [merge guard](hooks.md#merge-guard) and `aidrian pr auto-merge` read them only
   while the team's `github.unattendedWaiver.allow` and this machine's switch are both on, and only once the review bot
   passed the head: [Unattended waiver](config.md#unattended-waiver).

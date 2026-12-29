@@ -57,6 +57,7 @@ import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, LATE_ACCEPTED, noHigher, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
+import { NO_JUDGE } from './publish.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
 import { heldWaiver } from './settled.mjs';
@@ -90,8 +91,10 @@ export const READ_TIMEOUT_MS = 1000;
 export const VIEW_TIMEOUT_MS = 3000;
 const VIEW_FIELDS = 'number,headRefOid,baseRefName,url';
 
-// `aidrian pr waive <PR> --verdict waive|refuse --reason TEXT [--head SHA] [--judge AGENT_ID]`: { pr, verdict, reason,
-// head, judge }; or `aidrian pr waive <PR> --gate [--json]`: { pr, gate: true, json }.
+// `aidrian pr waive <PR> --verdict waive --reason TEXT --judge AGENT_ID [--head SHA]`, or `--verdict refuse` with
+// `--judge` optional: { pr, verdict, reason, head, judge }. A `waive` with no judge is refused where the verdict is
+// written (appendVerdict), the one place that reads the dispatch log. Or `aidrian pr waive <PR> --gate [--json]`:
+// { pr, gate: true, json }.
 export function parseWaive(args) {
   const [ref, ...rest] = args;
   const match = /^#?(\d+)$/u.exec(ref ?? '') ?? /\/pull\/(\d+)/u.exec(ref ?? '');
@@ -707,14 +710,13 @@ export const urlRef = (ref) => (typeof ref === 'string' && !/^#?\d+$/u.test(ref)
 export const VERDICT_UNREAD = 3;
 export const unreadRepo = (pr) => `cannot read pull request #${pr} on the forge, so its repository cannot be told: nothing is recorded, since origin's pull request of that number may be another one. Run it again once gh can read it`;
 
-// What a verdict's `judge` says when the session recorded it with no `--judge`: in words, that no judge ruled it. The
-// field held the recording agent's own name before, which every host but Claude Code gives as nothing, so a verdict a
-// dispatched judge really did rule was recorded `"unknown"`, and a reader of the record, or of the summary comment,
-// where the judge's id is withheld (publish.mjs postedCopy), could not tell it from one a session wrote for itself
-// (lesson a1369973). Only a `refuse` reaches it: a refusal needs no judge, since it only ever leaves the guard standing,
-// and a later one withdraws an earlier waive.
-export const NO_JUDGE = 'no judge, recorded by the session itself';
-
+// A verdict the session recorded with no `--judge` carries NO_JUDGE (publish.mjs, where the posted copy's rule for the
+// field is), the words that say no judge ruled it. The field held the recording agent's own name before, which every
+// host but Claude Code gives as nothing, so a verdict a dispatched judge really did rule was recorded `"unknown"`, and
+// a reader of the record, or of the summary comment, where the judge's id is withheld (publish.mjs postedCopy), could
+// not tell it from one a session wrote for itself (lesson a1369973). Only a `refuse` reaches it: a refusal needs no
+// judge, since it only ever leaves the guard standing, and a later one withdraws an earlier waive.
+//
 // Why a `waive` with no `--judge` is refused outright, before anything is written: the merge guard and auto-merge take a
 // verdict only for the judge the recording session's dispatch log shows (judgeProblem), so such a verdict could never
 // lift the denial it is for, and the record would hold a waive whose judge no reader can name. The gate exists to prove

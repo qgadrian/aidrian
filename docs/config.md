@@ -968,7 +968,8 @@ The last verdict for a head counts, so a `refuse` withdraws an earlier `waive`, 
 Its `waive` needs `--judge <agent id>` as well: a verdict that names no judge could never lift the guard's denial, so it is refused with nothing written.
 A `refuse` needs none, and then says in its `judge` that the session recorded it itself.
 The verdicts are kept in the [review record](review.md#the-record), and shown in the pull request's summary comment
-when `review.record` posts the record there, each naming the judge that ruled it.
+when `review.record` posts the record there, each saying who ruled it: the judge, where its name may be posted, and
+otherwise that a judge did.
 
 ### Trust
 

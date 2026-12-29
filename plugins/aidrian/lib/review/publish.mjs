@@ -510,6 +510,12 @@ const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
 // which test/review-publish.test.mjs holds equal). A copy that cannot post the judge's name posts the prefix alone, so
 // another machine never reads a judge's ruling as the Human's.
 export const JUDGE_RULING = 'judge:';
+
+// What a merge-guard verdict's `judge` says when the session recorded it with no judge at all, which only a `refuse`
+// may be (lib/review/waiver.mjs appendVerdict): in words, that no judge ruled it. It lives beside JUDGE_RULING because
+// the copy below must let it through as it is: it is the absence of a name, not one, so withholding it with the names
+// would leave the line reading `by a judge` of a verdict no judge ruled.
+export const NO_JUDGE = 'no judge, recorded by the session itself';
 function judgeKept(source, out) {
   if (typeof source.by === 'string' && source.by.startsWith(JUDGE_RULING) && typeof out.by !== 'string') out.by = JUDGE_RULING;
   return out;
@@ -657,6 +663,14 @@ function allowlisted(state, post, counter) {
   const pairEntry = (extra) => (source) => {
     if (!isObject(source) || !pair(source.flow, source.invariant)) return drop();
     return object(source, { flow: (value) => value, invariant: (value) => value, ...extra });
+  };
+  // A merge-guard verdict's judge (waivers above): the agent type of the dispatch it came from, kept for a name the
+  // plan or config defines, else reduced to the marker alone, as a ruling's `by` is (judgeBy), so the line still says a
+  // judge ruled where the name may not be posted. NO_JUDGE is kept as it is: it names no agent.
+  const judgeName = (value) => {
+    if (value === NO_JUDGE) return value;
+    if (typeof value !== 'string') return drop();
+    return names.reviewers.has(value) ? value : JUDGE_RULING;
   };
   // A judge's ruling keeps `judge:<name>` for a name the plan or config defines, else `judge:` alone; a person's name
   // is left out.
@@ -860,7 +874,7 @@ function allowlisted(state, post, counter) {
       choice: check((value) => value === null || value === 'human' || (typeof value === 'string' && CHOICE.test(value) && names.reviewers.has(CHOICE.exec(value)[1]))),
       signoff: (value) => (value === null ? null : object(value, { at: date, by: () => drop() })),
     })),
-    waivers: list((entry) => object(entry, { head: sha, kind: word(), verdict: word(new Set(['waive', 'refuse'])), judge: reviewer, at: date })),
+    waivers: list((entry) => object(entry, { head: sha, kind: word(), verdict: word(new Set(['waive', 'refuse'])), judge: judgeName, at: date })),
     // The Human's answer at the round limit (lib/review/delegation.mjs): who recorded it, and in which session, stay here.
     delegations: list((entry) => object(entry, {
       head: sha,

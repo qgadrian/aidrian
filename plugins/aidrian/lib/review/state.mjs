@@ -1318,11 +1318,17 @@ export const WAIVER_HEADING = '**Merge guard waivers:**';
 // Every judge verdict recorded for the merge guard (`waivers`, lib/review/waiver.mjs): a blank line, the heading, and
 // one line per entry; nothing when there is none. The judge's word, so each line says it is no proof. A reason shows
 // only where the copy holds it.
+// Who ruled comes from the entry's own `judge`, as an overrule's and an acceptance's `by` do: the judge named, the
+// marker alone where the copy may not post the name (publish.mjs judgeName), and, for a verdict the session recorded
+// with no judge at all, the words that say so (publish.mjs NO_JUDGE). The line said `by a judge` of every entry,
+// whatever it held, which is false of that last one, and the one field a reader of a waiver reads is who ruled it.
+const waiverJudge = (entry) => (typeof entry.judge !== 'string' ? '' : entry.judge === JUDGE_RULING ? ' by a judge' : ` by ${clip(entry.judge)}`);
+
 export function waiverLines(copy) {
   const waivers = (Array.isArray(copy?.waivers) ? copy.waivers : []).filter(isObject);
   if (!waivers.length) return [];
   return ['', WAIVER_HEADING, ...waivers.map((entry) =>
-    `- ${clip(entry.kind ?? 'unknown')} on \`${String(entry.head).slice(0, 7)}\`: ${clip(entry.verdict ?? 'unknown')} by ${clip(entry.judge ?? 'a judge')}${typeof entry.reason === 'string' ? `: ${clip(entry.reason)}` : ''} (an audit entry, not proof)`)];
+    `- ${clip(entry.kind ?? 'unknown')} on \`${String(entry.head).slice(0, 7)}\`: ${clip(entry.verdict ?? 'unknown')}${waiverJudge(entry)}${typeof entry.reason === 'string' ? `: ${clip(entry.reason)}` : ''} (an audit entry, not proof)`)];
 }
 
 export const DELEGATION_HEADING = '**Round limit, left to the session:**';

@@ -2364,8 +2364,11 @@ hard request failures instead of earlier compaction.
 
 The **missing input** is a per-session usage record the host keeps where a process can read it *after the session has
 closed*. OpenCode keeps one, but only behind its running server: `GET /api/session/{id}/message` and `Session.Info`,
-reachable from a loaded plugin that holds a client, not from a detached worker started by a hook once the session is
-gone. `capabilities.transcripts: false` on this host records exactly that absence, and is why no cost is estimated for
+reachable from a loaded plugin that holds a client, or from any process of the account while the session is still
+there ([the service's message route](#the-running-services-message-route)), but not from a detached worker started by a
+hook once the session is gone: the route answers 404 for an id the service does not hold, and `SessionEnd` runs on
+`session.deleted`, so the record this row needs is the one that has stopped being there by the time anything reads it.
+`capabilities.transcripts: false` on this host records exactly that absence, and is why no cost is estimated for
 its sessions and why its models carry no price table. The sessions view names the host rather than reporting its
 sessions as none ([Sessions](../dispatch-log.md#sessions)).
 
@@ -4082,6 +4085,63 @@ the classifier must start twice with `limit: 1`, following the SDK's own cursors
 each time, and return `succeeded` without another provider request. This control
 checks stable history, not the synthetic edit between pages.
 
+## The running service's message route
+
+Every proof above reads the message route through a client a plugin was handed, or through a private server of a
+disposable home. Neither is what a hook script has: the bridge spawns each script as a child process with the server
+process's own environment (`opencode/output.mjs` `run`, `env: runner.env`) and no plugin context at all. This section
+records what such a process can reach while the session it was spawned for is still alive, and declares no adapter
+field: `transcripts` stays `false` and no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript` is
+supplied.
+
+`node scripts/opencode-service-route-proof.mjs <sessionID>` reads one page of a live session from any process of the
+account that runs OpenCode. It reaches the **background service**, which is where a default install keeps its sessions:
+the service records itself as `{ id, version, url, pid, password }` in `service.json` under the state folder, owner-read
+only, so the only thing the reader needs from its environment is a home folder. The request is a plain `fetch` of
+`GET /api/session/{sessionID}/message?limit=100&order=asc`, authorized as HTTP Basic with the user name `opencode` and
+that password, and paged by `cursor.next`.
+
+On OpenCode 2.6.7, run from a child process of a live terminal session with `HOME` and `PATH` alone in its
+environment, the route answered 200 with that session's own entries: `user` rows as `{ id, time, text, type }` and
+`assistant` rows as `{ id, time, type, agent, model, credentialID, content, snapshot, finish, rawFinish, cost, tokens,
+native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows on the first page carrying
+`tokens`. An unknown session answered 404, and the same read with no header, a Bearer header, or either password
+header answered 401. The probe keeps the type, the id and the time of each entry and nothing else, because the route
+returns the Human's typed prompt and every tool result with it; `test/opencode-service-route.test.mjs` fails if that
+projection widens, and fails on a probe that imports a process launcher.
+
+Three things this route is not, each of which a reader has to handle rather than assume away:
+
+- **`opencode api` is not the way in.** Its bare form makes a request to the running server, but when the state folder
+  records no service it *starts* one (`opencode serve --service`), so a hook that shelled out to it could start a server
+  as a side effect of a read. In a disposable home on 2.6.7 the bare form tried exactly that and failed only because the
+  managed port was already taken. The probe therefore reads `service.json` and makes the request itself.
+- **It is one machine-wide service, not the session's own server.** A session started with `--standalone` or
+  `--server <url>` is served elsewhere, and a read of the recorded service answers 404 for it rather than its history.
+  That answer is an absence, and a reader that takes a 404 or a missing record for an empty conversation would report a
+  session with no prompts in it.
+- **It needs a credential.** The password grants the account's own access to its own service, so reading it adds no
+  privilege to a hook that already runs as that account, but it is a credential a script handles: it belongs in the
+  Authorization header and in no argument, log, trace or error.
+
+What this does **not** establish, and what the [transcript fields](adding-a-host.md#the-adapters-fields) would need
+before any of them is declared over this route:
+
+- That the final assistant row of a turn is stored by the time `experimental.idle` fires. Every reading here was taken
+  from a shell during a turn, not from a Stop script at the idle the bridge routes.
+- That a send-back is distinguishable from a typed prompt on this route. The host does distinguish the two as message
+  types in session context — `opencode/call.mjs` `WOKEN` reads `user` and `synthetic` apart, and the bridge's own
+  send-back is `synthetic` — but no reading here contained one, so that a `synthetic` row never arrives labelled `user`
+  is unverified. `humanPrompt` is wrong in the direction that matters if it is not: it would mark a session attended
+  on the plugin's own text.
+- Where a derived file would live. The shared reader takes `ownTranscript` as a real path read as JSON Lines, and
+  vouches for it by location: the host keeps it where an unattended session cannot write. Nothing the host keeps here
+  is such a file, so one would be derived from this route and written by the bridge or the hook, which makes the
+  plugin the thing vouching for its own write, and asks what `transcriptFolders` then names for the write guard to
+  refuse. That is a decision, not a missing measurement.
+- Whether the Human's prompt text may be written to such a file at all. `humanPrompt` and `entryTime` read a typed
+  prompt and its time; the projection above keeps neither text nor any part, and widening it is a privacy surface.
+
 ## Historical price estimates
 
 The history reader counts reasoning once as output for every provider, as OpenCode 2.6.6 does in `calculateCost2`.
@@ -4262,7 +4322,7 @@ input it waits for, never "unsupported":
 
 | Part | On this host | The input it waits for |
 |---|---|---|
-| A complete installed history reader | Not reachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". | A per-session transcript the host keeps where the session cannot write it, and an adapter that finds it from the command's own environment. Until then the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
+| A complete installed history reader | Not declared, and no longer unreachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell" — but the rows themselves do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives ([the service's message route](#the-running-services-message-route)). | Not the source any more: the four checks that section ends on, which are a provenance reading, an idle-timing reading, and two decisions about a derived file and the prompt text in it. Until they are answered the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
 | Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
 | A trusted fresh destination | Not reachable, and the adapter is the only thing in the way: with no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. The host half is measured and present — a parentless create starts a session in a directory it names, a linked worktree included ([the trial](#named-model-profiles)). | An adapter that names a folder for a new session, and verifies it first, since the host accepts a path that does not exist. |
 | Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |

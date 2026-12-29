@@ -379,11 +379,13 @@ function postSetup(t) {
   const env = { ...process.env, OPENCODE_CONFIG_DIR: host, XDG_STATE_HOME: path.join(dir, 'state') };
   delete env.OPENCODE_CONFIG;
   const own = path.join(dir, 'opencode.json');
-  return { dir, check: async (text, project = null) => {
+  mkdirSync(path.join(dir, 'packages/app'), { recursive: true });
+  // `from` is the folder the command runs in, which is the project root unless a case asks otherwise.
+  return { dir, check: async (text, project = null, from = dir) => {
     writeFileSync(path.join(host, 'opencode.json'), text);
     if (project === null) rmSync(own, { force: true });
     else writeFileSync(own, project);
-    const { stdout, stderr } = await cliCall(['check'], { cwd: dir, env });
+    const { stdout, stderr } = await cliCall(['check'], { cwd: from, env });
     return `${stdout}${stderr}`;
   } };
 }
@@ -416,6 +418,17 @@ test('the step 4 check names each install state the question branches on, and th
   }
   // The two states that print no OpenCode warning are distinct, and the offer sends them down different branches: one
   // has a config it could not read, the other has no entry of this plugin at all.
+  // Where the check probes from, measured: a config in a subdirectory, which a session opened there would load, is
+  // not in its answer at all. That is why the offer says which config holds the entry is a different question from the
+  // one the check answers, and points at the page recording the host's own walk rather than restating it.
+  writeFileSync(path.join(dir, 'packages/app/opencode.json'), JSON.stringify({ plugins: [{ package: PLUGIN_SPEC, options: { sessionGuards: true } }] }));
+  for (const from of [dir, path.join(dir, 'packages/app')]) {
+    const printed = await check(INSTALL_STATES.off.config(), null, from);
+    assert.ok(printed.includes('This install asks for none of them.'),
+      `run from ${from === dir ? 'the project root' : 'the subdirectory'}, the check reads an install state the nested config would change:\n${printed}`);
+  }
+  rmSync(path.join(dir, 'packages'), { recursive: true, force: true });
+
   const unnamed = await check(INSTALL_STATES['unread, install unnamed'].config());
   assert.ok(unnamed.includes('host.config:'), 'an unreadable config no longer warns by name');
   // Which is why no report line may call that state off: the check establishes neither answer for it.
@@ -428,6 +441,9 @@ test('the step 4 check names each install state the question branches on, and th
 // prescription was to reuse the check instead. Keeping each mechanism small means not having that snippet at all, so
 // this holds the section to running no command over those configs: a fourth version fails here.
 const CONFIG_READERS = ['opencode.json', 'opencode.jsonc', 'OPENCODE_CONFIG', 'jsoncValue', 'grep', 'plugin_root'];
+// The sections of the provider guide the offer defers to, by the words it points with and the heading each needs.
+const GUIDE = readFileSync(path.join(ROOT, 'docs/providers/opencode.md'), 'utf8');
+const GUIDE_POINTERS = { "Rules for the other hosts' sessions": "Rules for the other hosts' sessions", Install: 'Install' };
 
 test('the offer reads no config of its own, and says where the entry is instead', () => {
   const raw = rawSection(SETUP, GUARD_QUESTION);
@@ -438,21 +454,24 @@ test('the offer reads no config of its own, and says where the entry is instead'
       assert.ok(!body.includes(reader), `a ${lang || 'plain'} block reads OpenCode's configs itself, through ${reader}`);
     }
   }
-  // What replaces it: the places OpenCode loads an entry from, so the Human can find their own, and the rule that
-  // keeps a second entry from being added anywhere.
+  // What replaces it: pointers to the page that owns both facts, since restating the discovery order and what a
+  // duplicate does produced findings in two consecutive rounds, and a pointer cannot drift from the recorded trial.
   const offer = section(SETUP, GUARD_QUESTION);
-  assert.match(offer, /The report names no file and runs no command to find\s+one/u, 'the offer still promises to locate the entry');
-  for (const place of ['`OPENCODE_CONFIG`', '`OPENCODE_CONFIG_DIR`', '`opencode.jsonc`', '`.opencode` folder']) {
-    assert.ok(offer.includes(place), `the offer does not say the entry may be in ${place}`);
+  assert.match(offer, /The report names no file\s+and runs no command to find one/u, 'the offer still promises to locate the entry');
+  assert.doesNotMatch(offer, /OPENCODE_CONFIG\b/u, 'the offer enumerates the configs again instead of pointing at the page that owns the walk');
+  assert.ok(offer.includes('`docs/providers/opencode.md`'), 'the offer points at no page for the discovery walk');
+  for (const [pointer, heading] of Object.entries(GUIDE_POINTERS)) {
+    assert.ok(offer.includes(`"${pointer}"`), `the offer points at no "${pointer}" section`);
+    assert.ok(GUIDE.includes(`\n## ${heading}\n`), `docs/providers/opencode.md has no "${heading}" section to point at`);
   }
-  assert.match(offer, /Never add a second entry anywhere/u, 'the offer does not forbid a second entry');
-  assert.match(offer, /changes\s+which projects the install covers/u, 'the offer does not say what an entry elsewhere changes');
-  // The places named are the ones the check itself reads, so this list cannot drift from the reader it defers to.
-  const reader = readFileSync(path.join(ROOT, 'plugins/aidrian/lib/hosts/opencode-setup.mjs'), 'utf8');
-  assert.match(reader, /const NAMES = \['opencode\.json', 'opencode\.jsonc'\];/u, 'the config names the check reads changed');
-  assert.match(reader, /absolute\(env\.OPENCODE_CONFIG\)/u, 'the check no longer reads the file OPENCODE_CONFIG names');
-  assert.match(reader, /absolute\(env\.OPENCODE_CONFIG_DIR\)/u, 'the check no longer reads OPENCODE_CONFIG_DIR');
-  assert.match(reader, /path\.join\(folder, '\.opencode'\)/u, 'the check no longer reads the .opencode folder beside each');
+  // The duplicate is not a failed session: the guide's trial recorded one copy loading in silence while the plugin
+  // commands failed, which is the outcome this question most has to avoid, since the guards then read as on.
+  assert.match(offer, /a duplicate is not refused/u, 'the offer still says a duplicate fails the session');
+  assert.match(offer, /loads one of the two without a word/u, 'the offer does not describe the silent selection');
+  assert.match(offer, /`plugin check` and `plugin update` fail on/u, 'the offer does not separate the diagnostic failure from it');
+  assert.match(offer, /someone believes they are on/u, 'the offer does not name the false belief a duplicate leaves');
+  assert.ok(GUIDE.includes('loaded one of them without a word'), 'the guide no longer records the silent selection this points at');
+  assert.ok(GUIDE.includes('Duplicate plugin ID: aidrian'), 'the guide no longer records the duplicate the commands report');
 });
 
 // The gate may not rest on the clause a project with no project folder never sees. The check there stops at "no project

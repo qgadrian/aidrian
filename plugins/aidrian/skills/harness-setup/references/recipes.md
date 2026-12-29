@@ -111,15 +111,18 @@ What the report adds to the line the table above gives:
 - Left unchanged, not asked, or any state that skips the question: nothing about the entry, no edit and no command,
   since nothing is to be applied, and nothing beyond that line except the recovery line the table gives a row whose
   config could not be read.
-- Turn them on: after the line, the entry and the restart below, for the Human to put on the plugin entry OpenCode
-  already loads. The report names no file and runs no command to find one: the step 4 check is this flow's only reader
-  of those configs, and which file holds the entry is not what it answers. Say instead where the entry is: OpenCode
-  loads the file `OPENCODE_CONFIG` names, the global config (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
-  else `~/.config/opencode`), and `opencode.json` or `opencode.jsonc` in the project root and each folder above it,
-  every one of those with its `.opencode` folder beside it; the option goes on the entry in whichever of them holds it,
-  in place, keeping its package reference and every other option it carries. Never add a second entry anywhere:
-  OpenCode fails the session with `Duplicate plugin ID: aidrian`, and an entry added to a project's own config changes
-  which projects the install covers.
+- Turn them on: after the line, the entry and the restart below, for the Human to put on the plugin entry their own
+  session loads, in place, keeping its package reference and every other option it carries. The report names no file
+  and runs no command to find one: which config holds that entry is not what the step 4 check answers, and the two
+  questions have different answers. That check probes from the project root and the folders above it; OpenCode
+  discovers a session's configs from the folder that session opens in, so a session started in a subdirectory loads
+  that folder's config and `.opencode` folder too, which neither the check nor this report has looked at. The walk is
+  recorded in the plugin repository's `docs/providers/opencode.md`, under "Rules for the other hosts' sessions".
+- Never add a second entry, anywhere, and say why rather than only saying not to: a duplicate is not refused. OpenCode
+  loads one of the two without a word, while `plugin check` and `plugin update` fail on
+  `Duplicate plugin ID: aidrian`, so an entry added with the option can be the copy that never loads, and a session
+  can start normally while the guards are off and someone believes they are on. That page's "Install" section records
+  the trial, on both platforms, including which copy the session loaded.
 
 ```jsonc
 { "package": "<the package reference the entry already names>", "options": { "sessionGuards": true } }

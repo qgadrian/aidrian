@@ -793,6 +793,11 @@ test('a native role with an empty prompt is never offered, and a confirmed one t
 
 // One palette command, **Aidrian: Apply default profile**, applies the saved default to the open root. The same
 // context the picker needs, with the command taken by position rather than by searching its title.
+// SHORTCUT: each case that runs it, like the picker cases above, races the real `localIdentity` (settings.mjs:348)
+// and `inspect` (settings.mjs:112) against their own 5 s execFile deadlines, which no case here tests: a failure at
+// about 5 s on a loaded machine is that deadline and not the behaviour asserted, which bends
+// docs/contributing.md#load-independent-deadlines. A test-visible timeout seam for those two reads, as
+// test/fixtures/frozen-clock.mjs gives the hook deadlines, is the fix when someone takes it.
 function defaultCommand(state, saved, { candidates = [], agents = [], version = profileVersion } = {}) {
   const { menus } = menu(state, saved, [], candidates, agents, version);
   return { menus, run: () => settings(state.context).commands[2].run() };

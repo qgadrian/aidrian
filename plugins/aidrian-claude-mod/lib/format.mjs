@@ -225,8 +225,12 @@ const STAGE_WORDS = Object.freeze({
 // The review loop's own measure, `round 2 · 3 open`, for the `in review` phase alone. [] where no round was read —
 // `review` null, its read failed, or a record with no round yet — so the row falls back to the fraction, and the band
 // never draws a round or a finding count the snapshot did not read.
+// [] too where `tied` is not true: the snapshot could not prove that pull request is this plan's own work, and a
+// measure of another task is no measure of this one (docs/handoff.md#review-stage). A snapshot an older plugin printed
+// carries no such key, and so draws the fraction.
 function reviewMeasure(review) {
   const round = isObject(review) ? review.round : null;
+  if (!isObject(review) || review.tied !== true) return [];
   if (!isCount(round) || round < 1) return [];
   const stage = typeof review.stage === 'string' && Object.hasOwn(STAGE_WORDS, review.stage) ? STAGE_WORDS[review.stage](review) : '';
   return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];

@@ -94,10 +94,13 @@ export function auditsSection(ctx) {
 // "no plan" from a read that never finished, and the largest real plans folder holds about 130.
 export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 1024 * 1024 });
 
-// { plan, phase, slices }: the one local plan that resolves to one of this session's candidate checkouts, `groups` as
-// planCheckouts gives them (lib/session-plan-checkouts.mjs), by its file name, the phase word its own fields give
-// (phaseOf), and how its slices are marked (sliceCounts), which counts the slices *marked* complete, since what a slice
-// holds is what its caller declared and no gate checks it.
+// { plan, phase, slices, branch }: the one local plan that resolves to one of this session's candidate checkouts,
+// `groups` as planCheckouts gives them (lib/session-plan-checkouts.mjs), by its file name, the phase word its own
+// fields give (phaseOf), and how its slices are marked (sliceCounts), which counts the slices *marked* complete, since
+// what a slice holds is what its caller declared and no gate checks it.
+// `branch` is the branch the checkout that matched is on, as the worktree list carries it, or null where that checkout
+// is on none and where the whole-text recheck failed. It leaves the section as no key of its own: it is what the
+// `review` section ties a pull request to this plan by (tiedTo), and nothing else reads it.
 // The groups are tried in order and **the first group with any match decides, a refusal included**, so the groups after
 // it are never pulled. Within a group the rules are the shipped ones: a plan matches a checkout by path with its
 // `branch_name` as a refusal alone (namesCheckout), the `complete` plans are dropped where two or more match, two still
@@ -155,11 +158,12 @@ function countedPlan(dir, { name, head }, selected, named, errors) {
   const read = readOwnFile(path.join(dir, name), { cap: PLANS_SCAN.cap });
   const facts = read === null ? null : factsOf(read.text);
   const reselected = selected && facts !== null && (facts.status === 'complete') !== (head.status === 'complete');
-  if (facts === null || reselected || named(facts) === null) {
+  const checkout = facts === null ? null : named(facts);
+  if (facts === null || reselected || checkout === null) {
     errors.add('progress');
-    return { plan: name, phase: null, slices: null };
+    return { plan: name, phase: null, slices: null, branch: null };
   }
-  return { plan: name, phase: phaseOf(facts.status, facts.counts), slices: facts.counts };
+  return { plan: name, phase: phaseOf(facts.status, facts.counts), slices: facts.counts, branch: checkout.branch };
 }
 
 // What the plan `text` holds, or null when the parser refuses it: a plan `aidrian plan` would refuse to mark is a plan

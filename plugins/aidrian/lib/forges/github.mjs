@@ -97,8 +97,9 @@ export const MAX_BODY_NODES = 30;
 // closingIssuesReferences, and bodyText where MAX_BODY_NODES allows it (BODY), give the row's `closes` (closesOf), with
 // viewerDidAuthor and authorAssociation, which say whose body it is; bodyText holds no HTML comment, so a pull request
 // template's commented placeholder never matches, and the body itself never leaves the adapter.
-// headRefName names the branch a ref resolves by (answeredChange), and headRefOid the row's `head`, the head commit
-// itself (changeRow): one more field on the fragment this one batched read already sends, and no further call.
+// headRefName names the branch a ref resolves by (answeredChange) and the row's `headBranch`, and headRefOid the row's
+// `head`, the head commit itself (changeRow): fields on the fragment this one batched read already sends, and no
+// further call.
 const CHANGE_FIELDS = 'fragment change on PullRequest { number title url isDraft state mergeable reviewDecision createdAt headRefName headRefOid viewerDidAuthor authorAssociation '
   + `closingIssuesReferences(first: ${MAX_CLOSES}) { nodes { number repository { name owner { login } } } } `
   + 'headRepository { name owner { login } } repository { name owner { login } } reviewThreads(first: 100) { nodes { isResolved } } '
@@ -265,9 +266,10 @@ function closesOf(node, owner, name) {
 // name, number, or state has no GitHub shape. `url` is built from the owner, name, and number GitHub answered, and kept
 // only when GitHub's own url equals it. `closes` is closesOf's, `[]` when the pull request names none.
 // `head` is the head commit as GitHub wrote it (headRefOid, a GitObjectID of 40 hex), or null when GitHub gives no
-// string for it, as an answer that resolved the pull request without the field would. Any other text is passed on, not
-// nulled: the one shape check is isChangeRow's (lib/session-prs.mjs), which makes such a row no row rather than let a
-// reader take an unknown head for a known one.
+// string for it, as an answer that resolved the pull request without the field would, and `headBranch` is the branch
+// that commit sits on (headRefName), the same field a branch ref resolves by, or null on the same terms. Any other text
+// is passed on, not nulled: the one shape check is isChangeRow's (lib/session-prs.mjs), which makes such a row no row
+// rather than let a reader take an unknown head or branch for a known one.
 function changeRow(node) {
   const owner = node?.repository?.owner?.login;
   const name = node?.repository?.name;
@@ -281,7 +283,8 @@ function changeRow(node) {
     url: node.url === url ? url : null, isDraft: node.isDraft === true, state: pick(STATES, node.state), mergeable: pick(MERGEABLE, node.mergeable),
     reviewDecision: pick(DECISIONS, node.reviewDecision), unresolvedThreads: threads.filter((thread) => thread?.isResolved === false).length,
     checks: checkCounts(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
-    head: typeof node.headRefOid === 'string' ? node.headRefOid : null, closes: closesOf(node, owner, name),
+    head: typeof node.headRefOid === 'string' ? node.headRefOid : null,
+    headBranch: typeof node.headRefName === 'string' ? node.headRefName : null, closes: closesOf(node, owner, name),
   };
 }
 

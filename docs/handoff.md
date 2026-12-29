@@ -1297,7 +1297,7 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | --- | --- |
 | `session` | `{ id, transcript, cwd }`: the id when it passes `SESSION_ID`, else null, and the two paths. |
 | `handoff` | `{ ratio, breakEven, level, nextRatio, context, ceiling, resume, chain, maxChain, continueArmed, lastBrief }`, below. |
-| `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
+| `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, headBranch, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
 | `lessons` | `{ open, byTier: { P1, P2, P3 } }`: the open [lessons](lessons.md) of the project's inbox; null, and in `errors`, when the state folder is inside a checkout, or is not the user's own. |
 | `worktrees` | `{ owned, mergedNotCleaned }`, and `stale: true` when the merged count is a cached value past its minute. |
 | `decisions` | `{ provisional }`: the decision markers with status `unconfirmed` in the indexed docs, as `aidrian decisions list` reads them. |
@@ -1432,10 +1432,13 @@ boolean, `mergeable` true, false, or null while the forge has not worked it out,
 `checks` `{ passed, failed, pending, skipped }` counted over every check of the head commit with no check-name rule, and `url` the pull request's link on
 github.com, or null when the forge answered any other; a cached `url` shows only when it is the link the adapter's
 `changeUrl` builds for the entry's forge, repository, and number, else null.
-`head` is the pull request's head commit, 40 hex characters, read in the same call and null when the forge gives no
-string for it. An entry a cache an older plugin wrote has no `head` at all, and so shows none; one whose cached `head`
-is neither null nor a full commit is no entry, as a cached `closes` of another shape is. Like every other number the
-section reads, it is as fresh as the cache's own minute, so it can be one push behind.
+`head` is the pull request's head commit, 40 hex characters, and `headBranch` the branch that commit sits on, both read
+in the same call and null when the forge gives no string for either. An entry a cache an older plugin wrote has neither
+key at all, and so shows none; one whose cached `head` is neither null nor a full commit, or whose `headBranch` is
+neither null nor a branch git would take with no hidden character, is no entry, as a cached `closes` of another shape
+is. `headBranch` is what ties a pull request to the session's own plan ([The tie](#the-tie)), so an entry carrying text
+of an unknown shape there is dropped rather than compared. Like every other number the section reads, both are as fresh
+as the cache's own minute, so they can be one push behind.
 A row on a host no adapter declares, such as gitlab.com, passes
 the snapshot's own checks (a host name, an absolute folder, a positive number, a branch git takes) and shows with
 `unsupported: true`, no `forge`, and null for what the forge would answer; it starts no forge call. The ledger hook
@@ -1737,7 +1740,8 @@ denominator, so there is no single number for how much of a task is left.
 | `implementing` | `2/4 complete` | Free, and the measure. |
 | `blocked` | `1/4 complete` | Free: a plan can be blocked at any point. |
 | `planning` | `0/4 complete` | Free: `open-questions` fixes no slice's status, so a planning plan may hold complete slices. |
-| `in review` | `round 2 · 3 open` | Forced to N/N; the review loop's own numbers are what is left ([Review stage](#review-stage)). |
+| `in review`, tied to a pull request | `round 2 · 3 open` | Forced to N/N; the review loop's own numbers are what is left ([Review stage](#review-stage)). |
+| `in review`, tied to none | `4/4 complete` | Forced, and nothing proves the review is this task's ([The tie](#the-tie)). |
 | `done` | `4 slices` | Forced to N/N, so the task's size again. |
 | `done`, with `complete` below `total` | `1/2 complete` | **Not** forced: the fraction is the one place the discrepancy shows. |
 | any, with no slice | nothing | The phase word stands alone. |
@@ -1748,10 +1752,11 @@ fraction: the frontmatter `status:` can stay `complete` after `aidrian plan set`
 every surface, since `done · 2 slices` would hide the slice that is not complete. The ruling that dropped the count
 where the phase forces it reaches no count the phase does not force.
 
-At `in review` the review measure draws only when `review.round` is above 0. Where `review` is null, its read failed,
-or the record holds no round yet, the row falls back to `4/4 complete`, which is true though uninformative, and the
-failure, where there was one, is reported through `errors` alone: **no surface ever prints a round or a finding count
-it did not read.** Behind `round N` comes the one fact of the record's `stage`, `3 open`, `1 owed`, `head moved`,
+At `in review` the review measure draws only when `review.tied` is true and `review.round` is above 0. Where `review`
+is null, its read failed, the record holds no round yet, or nothing proves that pull request is this plan's own work
+([The tie](#the-tie)), the row falls back to `4/4 complete`, which is true though uninformative, and the failure, where
+there was one, is reported through `errors` alone: **no surface ever prints a round or a finding count it did not
+read, nor one measured on another task.** Behind `round N` comes the one fact of the record's `stage`, `3 open`, `1 owed`, `head moved`,
 `stopped`, or `reviewed`, and nothing at all for a `null` stage. The round's cap is on no surface behind the round:
 the engine's cap is the base branch's and `github.extraRounds` can lift it, so `round 2 of 10` would read as a
 denominator it is not, and `round 4 of 3` as a broken count.
@@ -1839,6 +1844,8 @@ that, in a checkout with a fork and an upstream, an old origin record for #7 wou
 | Key | What it holds |
 | --- | --- |
 | `pr` | The pull request's number. |
+| `repo` | Its repository, as the entry of `prs` carries it, `owner/name`: the number alone names a different pull request in every repository, so every surface that shows the record names both ([The tie](#the-tie)). |
+| `tied` | Whether the record's pull request is proven to be the resolved plan's own work: its head branch is the branch of the checkout that plan resolved to. False where no tie could be established ([The tie](#the-tie)). |
 | `stage` | The one word for how the review stands, from the ladder below, or null. |
 | `round` | How many rounds the record holds. `github.extraRounds` can grant rounds past the cap, so this can be above `maxRounds`. |
 | `maxRounds` | The working copy's `github.maxReviewRounds`. It is a mutable upper bound, **not a denominator**: the review engine takes the cap from the base branch and can lift it with `github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3. No surface writes it behind the round; the cockpit's panel names it `this working copy's cap 10`. |
@@ -1889,13 +1896,32 @@ What a failure does. The two shapes the sections share decide it, and which one 
 | `prs` failed, so the section cannot name a pull request, including a session id that fails `SESSION_ID` | Null, and **`review` in `errors`**. Unlike `tickets`, which keeps the keys of its other rules, this section has one source, so a bare null would read as "no pull request". |
 | The state folder is inside a checkout, or is not the user's own, or its `reviews/` resolves inside one | Null, and **`review` in `errors`**, as `lessons`, `audits`, and `progress` are. |
 
-Every surface draws this section as part of the one plan row, at the `in review` phase alone, where it replaces a
-fraction that phase has already forced to N/N ([What the row shows behind the phase word](#the-plan-row)). `stage` and
-`round` are what the compact row shows; `maxRounds`, the exact `outcome`, and `owed` show in the cockpit's detail panel,
-beside the pull request's own number, since the two halves of that row come from two independent sections — the phase
-from the plan that resolved to this checkout, the review from the newest pull request the session's ledger names —
-and nothing in either proves they are the same task. In an ordinary session they are, which is why the compact row
-deliberately shows too little to act on without opening the panel.
+<a id="the-tie"></a>**The tie.** The two halves of the plan row come from two independent sections: the phase from the plan that resolved
+to a checkout, the review from the newest own open pull request the session's ledger names. A session working on plan A
+can touch pull request B — the ledger records every pull request a session touches — so **a measure may replace the
+fraction only where the record proves the two are the same task**, and `tied` is that proof:
+
+| `tied` | When |
+| --- | --- |
+| `true` | The pull request's `headBranch` is the branch of the checkout the `progress` section resolved its plan to, each of them a branch the snapshot read. |
+| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch`, and a `progress` read that failed. |
+
+The branch is the tie because it is what both sides are keyed by: a plan is resolved to a checkout and refused by the
+branch that checkout is on ([Plan progress](#plan-progress)), and the entry names the branch its head sits on, so where
+those are one branch the review is a review of this plan's own work. The two are compared case for case, as git spells
+both: refs differing in case are distinct refs.
+**A tie that cannot be established is no tie**, never a tie assumed from an ordinary session, since that is the one
+reading that puts another task's numbers under this task's phase word.
+
+Where `tied` holds, every surface draws this section as part of the one plan row, at the `in review` phase alone, where
+it replaces a fraction that phase has already forced to N/N
+([What the row shows behind the phase word](#the-plan-row)): `stage` and `round` are what the compact row shows.
+Where it does not, the compact row keeps that fraction and says nothing of the review at all.
+`maxRounds`, the exact `outcome`, and `owed` show in the cockpit's detail panel either way, under the pull request's own
+**repository and number**, `acme/notes#1348`: the panel is the whole of what an untied record shows, and a number alone
+names a different pull request in every repository.
+`review` itself is reported in `--json` whatever `tied` says: the record was read, and which task it belongs to decides
+where it may be drawn, not whether it was read.
 
 ## The cost model
 

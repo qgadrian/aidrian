@@ -62,8 +62,12 @@ const STAGE_WORDS = {
 // The review loop's own measure, `round 2 · 3 open`, for the `in review` phase alone. [] where no round was read —
 // `review` null, its read failed, or a record with no round yet — so the row falls back to the fraction and never shows
 // a round or a finding count the snapshot did not read.
+// [] too where `tied` is not true: the snapshot could not prove that pull request is this plan's own work, and showing
+// another task's rounds as this task's progress is the one thing this row must not do. The record still shows in the
+// detail panel below, named by its own repository and number.
 function reviewMeasure(review) {
   const round = review?.round;
+  if (review?.tied !== true) return [];
   if (!isCount(round) || round < 1) return [];
   const stage = typeof review.stage === 'string' && Object.hasOwn(STAGE_WORDS, review.stage) ? STAGE_WORDS[review.stage](review) : '';
   return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];
@@ -107,11 +111,16 @@ function markedSentence(progress) {
   return progress.phase === 'done' ? marked : `${marked} (${Math.floor((complete * 100) / total)}%)`;
 }
 
-// `#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull request
-// the round belongs to, since the phase comes from the plan of this checkout and the review from the newest pull
-// request the session's ledger names; the round, on its own; the cap, named for where it was read; the exact outcome
-// word the stage folds; the owed count; and whose record it is, since under `review.record: "comment"` the
-// authoritative copy lives in a comment the snapshot does not read. '' when no record was read.
+// `acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull
+// request the round belongs to, **by repository and number**, since the phase comes from the plan of this checkout and
+// the review from the newest open pull request the session's ledger names, and a number alone names a different pull
+// request in every repository; the round, on its own; the cap, named for where it was read; the exact outcome word the
+// stage folds; the owed count; and whose record it is, since under `review.record: "comment"` the authoritative copy
+// lives in a comment the snapshot does not read. '' when no record was read.
+// The repository is dropped only where the snapshot named none, as a cache an older plugin wrote; it is never
+// shortened, since the owner is half of what tells two repositories of one name apart.
+// Where the compact row showed no measure at all because the two are not the same task (`tied`), this line is the whole
+// of what the panel says about the review, which is why it must name the pull request it belongs to.
 //
 // **The cap is never written as a denominator of the round.** `maxRounds` is this working copy's own
 // `github.maxReviewRounds`, while the review engine takes the cap from the base branch and can lift it with
@@ -120,7 +129,8 @@ function markedSentence(progress) {
 // independent numbers it is, so the panel names each for what it is.
 function recordSentence(review) {
   if (!isCount(review?.pr) || review.pr === 0) return '';
-  const parts = [`#${review.pr}`];
+  const repo = typeof review.repo === 'string' && review.repo !== '' ? review.repo : '';
+  const parts = [`${repo}#${review.pr}`];
   // The uncertainty the compact row answers by going quiet, said in words where there is room for them: the forge
   // refused to answer for this pull request again, so the head every number below was read against is the last answer's
   // and a push since then does not show. Only `fresh: false` says so; a snapshot with no such key says nothing.

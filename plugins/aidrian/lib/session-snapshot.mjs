@@ -165,8 +165,16 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  section('progress', () => shownProgress(progressSection(ctx, planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors), errors)));
-  if (changes) section('review', () => shownReview(reviewSection(ctx, changes())));
+  // The branch the plan resolved through is kept for the `review` section, which runs after it and ties a pull request
+  // to this plan by it (session-snapshot-review.mjs tiedTo); it is no key of the `progress` section itself. A progress
+  // read that failed leaves it null, so no review is ever tied to a plan the section could not finish reading.
+  const plan = { branch: null };
+  section('progress', () => {
+    const found = progressSection(ctx, planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors), errors);
+    plan.branch = found?.branch ?? null;
+    return shownProgress(found);
+  });
+  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), plan.branch)));
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
@@ -190,7 +198,9 @@ function ticketsSection(cwd, prefixes, { links, changes }, errors) {
 
 const shownLink = (link) => link && { branch: displayText(link.branch), worktree: displayText(link.worktree, DISPLAY_CAPS.path), source: link.source };
 
-// A plan's progress as shown: its file name through displayText, as every name from a file is.
+// A plan's progress as shown: its file name through displayText, as every name from a file is. The branch the plan
+// resolved through is not among them: the `review` section reads it to tie a pull request to this plan, and the
+// `links` section already reports the session's own branch.
 const shownProgress = (progress) => progress && { plan: displayText(progress.plan), phase: progress.phase, slices: progress.slices };
 
 // The review record as shown: its documented keys in order, with `outcome`, the one string a record file supplies,
@@ -200,7 +210,8 @@ const shownProgress = (progress) => progress && { plan: displayText(progress.pla
 // section already read and adds no read but the one record file; a failed prs read throws there too, which names
 // `review` in `errors`, since this section has one source and a bare null would read as "no pull request".
 const shownReview = (review) => review && {
-  pr: review.pr, stage: review.stage, round: review.round, maxRounds: review.maxRounds, open: review.open,
+  pr: review.pr, repo: displayText(review.repo, DISPLAY_CAPS.path), tied: review.tied,
+  stage: review.stage, round: review.round, maxRounds: review.maxRounds, open: review.open,
   owed: review.owed, outcome: review.outcome === null ? null : displayText(review.outcome), headMoved: review.headMoved,
   fresh: review.fresh,
 };
@@ -286,7 +297,7 @@ const flag = (value) => value === true;
 const capped = (cap) => (value) => (typeof value === 'string' ? displayText(value, cap) : value);
 const SHOWN = Object.entries({ forge: capped(DISPLAY_CAPS.name), host: capped(DISPLAY_CAPS.name), repo: capped(DISPLAY_CAPS.path), number: same, title: capped(DISPLAY_CAPS.title), url: capped(DISPLAY_CAPS.path), isDraft: same, state: same,
   mergeable: same, reviewDecision: same, unresolvedThreads: same, checks: (checks) => checks && { passed: checks.passed, failed: checks.failed, pending: checks.pending, skipped: checks.skipped },
-  head: capped(DISPLAY_CAPS.name), stale: flag, unsupported: flag, inherited: flag });
+  head: capped(DISPLAY_CAPS.name), headBranch: capped(DISPLAY_CAPS.name), stale: flag, unsupported: flag, inherited: flag });
 const shownChange = (row) => Object.fromEntries(SHOWN.filter(([key]) => Object.hasOwn(row, key)).map(([key, shape]) => [key, shape(row[key])]));
 
 // { owned, mergedNotCleaned }, and `stale: true` when the merged count is a cached value past its window. `owned` counts
@@ -381,8 +392,12 @@ const STAGE_WORDS = Object.freeze({
 // The review loop's own measure, `round 2 · 3 open`, for the `in review` phase alone. [] where no round was read —
 // `review` null, its read failed, or a record with no round yet — so the row falls back to the fraction, and no surface
 // ever prints a round or a finding count it did not read.
+// [] too where `tied` is not true: the record is then some other task's measure, and a measure may only be shown
+// against a task the snapshot proved it belongs to (docs/handoff.md#review-stage). The record still shows in the
+// cockpit's detail panel, named by its own repository and number.
 function reviewMeasure(review) {
   const round = review?.round;
+  if (review?.tied !== true) return [];
   if (!isCount(round) || round < 1) return [];
   const stage = typeof review.stage === 'string' && Object.hasOwn(STAGE_WORDS, review.stage) ? STAGE_WORDS[review.stage](review) : '';
   return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];

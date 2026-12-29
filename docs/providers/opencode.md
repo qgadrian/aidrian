@@ -2013,19 +2013,24 @@ declared. Where the phase forces the fraction the measure is something else: `�
 `📋 Plan: done · 4 slices` show the task's size — though a `done` plan whose completed count is below its total keeps
 `📋 Plan: done · 1/2 complete`, since there the phase forces nothing and the fraction is the one place the discrepancy
 shows — and `📋 Plan: in review · round 2 · 3 open` shows this machine's
-[review record](../review.md) for the newest pull request the session's ledger names, its round and the one fact of its
-stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. Where no round was read the row falls back to
-`📋 Plan: in review · 4/4 complete` and shows no round and no finding count.
+[review record](../review.md) for the newest open pull request the session's ledger names, its round and the one fact of
+its stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. That measure shows only where the snapshot
+proved that pull request is this plan's own work, its head branch being the branch of the checkout the plan resolved to
+([The tie](../handoff.md#the-tie)): a session working on one plan can have touched another task's pull request, and
+another task's review is no measure of this one. Where no round was read, or nothing tied the two, the row falls back
+to `📋 Plan: in review · 4/4 complete` and shows no round and no finding count.
 The measure never shows without the phase word. A plan with no slice shows the phase word
 alone, and a phase the snapshot could not name shows no row at all, so no measure ever stands by itself.
 The panel adds, under the row, the full sentence the compact row has no room for,
 `2 of 4 slices marked complete (50%)` — the one place any surface shows a percentage, and none for a plan whose own
 status is already `complete`, which shows `4 of 4 slices marked complete`: finished plans are kept as the durable
 record, so a `100%` of one would read as a live task that has just finished. Under it, where a record was read,
-`#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull request the
-round belongs to, the round on its own, the cap named for where it was read, the exact outcome word the stage folds,
-the owed count, and whose record it is, since under `review.record: "comment"` the authoritative copy lives in a
-comment the snapshot does not read.
+`acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull
+request the round belongs to, **by repository and number**, since a number alone names a different pull request in
+every repository; the round on its own; the cap named for where it was read; the exact outcome word the stage folds;
+the owed count; and whose record it is, since under `review.record: "comment"` the authoritative copy lives in a
+comment the snapshot does not read. Where nothing tied that pull request to this plan, so the compact row kept its
+fraction, this line is the whole of what the panel says about the review, which is why it names what it belongs to.
 Where the forge refused to answer for that pull request again, `head not re-read` comes before the numbers: every one
 of them was read against the last answer's head, and the compact row answers the same uncertainty by going quiet
 ([Review stage](../handoff.md#review-stage)). The cap is **never** written as a denominator of the round: it is this working

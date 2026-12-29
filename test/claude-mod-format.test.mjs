@@ -375,7 +375,7 @@ test('the plan`s progress draws last, draws the measure its phase calls for, and
 test('the band draws the review stage at `in review`, and never a round the snapshot did not read', () => {
   const slices = { total: 4, complete: 4, inProgress: 0, blocked: 0, pending: 0, other: 0 };
   const progress = { plan: 'a-plan.md', phase: 'in review', slices };
-  const record = (fields) => ({ pr: 7, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
+  const record = (fields) => ({ pr: 7, repo: 'acme/notes', tied: true, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
   const cases = [
     [record({ stage: 'open', open: 3, outcome: 'fix_required' }), '📋 in review · round 2 · 3 open'],
     [record({ stage: 'head_moved', open: 3, outcome: 'fix_required', headMoved: true }), '📋 in review · round 2 · head moved'],
@@ -396,6 +396,14 @@ test('the band draws the review stage at `in review`, and never a round the snap
     [record({ stage: 'open', open: 3, round: '2' }), '📋 in review · 4/4 complete'],
     ['round 2 · 3 open', '📋 in review · 4/4 complete'],
     [[record({ stage: 'open', open: 3 })], '📋 in review · 4/4 complete'],
+    // The measure stands for this plan's progress, so it draws only where the snapshot proved that pull request is this
+    // plan's own work: another task's review is no measure of this task, and a snapshot an older plugin printed, which
+    // carries no such key, draws the fraction.
+    [record({ tied: false, stage: 'open', open: 3 }), '📋 in review · 4/4 complete'],
+    [record({ tied: undefined, stage: 'reviewed', outcome: 'received' }), '📋 in review · 4/4 complete'],
+    [record({ tied: null, stage: 'owed', owed: 1 }), '📋 in review · 4/4 complete'],
+    [record({ tied: 'yes', stage: 'open', open: 3 }), '📋 in review · 4/4 complete'],
+    [record({ tied: 1, stage: 'open', open: 3 }), '📋 in review · 4/4 complete'],
   ];
   for (const [review, words] of cases) {
     assert.equal(textsOf(progressParts(progress, review)), words, JSON.stringify(review ?? null));

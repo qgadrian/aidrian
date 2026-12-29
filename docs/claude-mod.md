@@ -34,9 +34,10 @@ gives the snapshot's line without it.
   `📋 not started · 4 slices` and `📋 done · 4 slices` draw the task's size — though a `done` plan whose completed count
   is below its total keeps `📋 done · 1/2 complete`, since there the phase forces nothing and the fraction is the one
   place the discrepancy shows — and `📋 in review · round 2 · 3 open` draws
-  this machine's review record for the newest pull request the session's ledger names, its round and the one fact of
-  its stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. Where no round was read the row falls back to
-  `📋 in review · 4/4 complete` and draws no round and no finding count. The band draws no percentage at all, since it
+  this machine's review record for the newest open pull request the session's ledger names, its round and the one fact
+  of its stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed` — where that pull request is proven to be
+  this plan's own work ([The tie](handoff.md#the-tie)). Where no round was read, or nothing tied the two, the row falls
+  back to `📋 in review · 4/4 complete` and draws no round and no finding count. The band draws no percentage at all, since it
   encodes the fraction's own number a second time. The measure never draws without the phase word, and with no slice
   the word stands alone.
   Then, on a row of their own so a long list never cuts the signals off, the pull requests the

@@ -150,7 +150,7 @@ test('a row on gitlab.com or a made-up host is unsupported, with no forge, only 
   ];
   const { refs, unsupported } = sessionRefs(rows, forge);
   assert.deepEqual(refs, []);
-  const unknown = { title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null, unsupported: true };
+  const unknown = { title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null, headBranch: null, unsupported: true };
   assert.deepEqual(unsupported, [
     { host: 'git.example.test', repo: 'team/sub/notes', number: null, ...unknown },
     { host: 'gitlab.com', repo: 'acme/notes', number: 3, ...unknown },
@@ -213,6 +213,23 @@ test('isChangeRow takes a head absent, null, or a full commit, and refuses any o
   ];
   for (const given of refused) assert.equal(isChangeRow({ ...CHANGE_BASE, head: given }), false, JSON.stringify(given) ?? String(given));
   assert.equal(isChangeRow({ ...CHANGE_BASE, head: undefined }), false, 'an explicit undefined is a key with no head, not an absent one');
+});
+
+// `headBranch` is the branch that head commit sits on, the one field a plan and a pull request are tied by
+// (lib/session-snapshot-review.mjs), so it takes the same three values and no fourth, a branch in the one shape every
+// reader of a branch here takes.
+test('isChangeRow takes a head branch absent, null, or a branch git would accept, and refuses any other', () => {
+  assert.ok(isChangeRow(CHANGE_BASE), 'no headBranch: a cache an older plugin wrote');
+  assert.ok(isChangeRow({ ...CHANGE_BASE, headBranch: null }), 'null: what the adapter writes when the forge gives no string');
+  for (const given of ['feat/x', 'Feat/X', 'main', 'release/1.2.3', `a${'b'.repeat(200)}`]) {
+    assert.ok(isChangeRow({ ...CHANGE_BASE, headBranch: given }), given);
+  }
+  const refused = [
+    '', '-lead', '/lead', 'trail/', 'trail.', 'a..b', 'a b', 'a\tb', 'a\nb', 'a//b', 'a@{b', '@', 'a~b', 'a^b', 'a:b', 'a?b', 'a*b', 'a[b', 'a\\b',
+    '.hidden/x', 'x/.hidden', 'x/y.lock', 'feat/x‮', 'feat/x\u0000', 'a'.repeat(300), 0, 7, true, false, ['feat/x'], { name: 'feat/x' }, { toString: () => 'feat/x' },
+  ];
+  for (const given of refused) assert.equal(isChangeRow({ ...CHANGE_BASE, headBranch: given }), false, JSON.stringify(given) ?? String(given));
+  assert.equal(isChangeRow({ ...CHANGE_BASE, headBranch: undefined }), false, 'an explicit undefined is a key with no branch, not an absent one');
 });
 
 test('a reused branch resolves as its newest row`s call did: a touched one to the open pull request, as gh looks it up; a pushed one to the user`s own', () => {

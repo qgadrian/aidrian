@@ -416,7 +416,7 @@ function groupRefs(rows, forge) {
 }
 
 // What a row on a host no adapter declares cannot know.
-const UNKNOWN = Object.freeze({ title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null });
+const UNKNOWN = Object.freeze({ title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null, headBranch: null });
 
 // A ref's key in the change requests' cache: every field the forge's answer for it depends on.
 const refKey = ({ host, path: repoPath, number, branch, rank = null }) => JSON.stringify([host, repoPath, number, branch, rank]);
@@ -487,10 +487,19 @@ const isCloses = (row) => !Object.hasOwn(row, 'closes')
 // Any other value is no head, and makes the row no row: a reader that tells a stale review from a current one by this
 // commit must never take text of an unknown shape for the head, nor a null it cannot tell from a commit it could not read.
 const isHead = (row) => !Object.hasOwn(row, 'head') || row.head === null || (typeof row.head === 'string' && SHA_FULL.test(row.head));
+// A row's `headBranch`, the branch that head commit sits on: absent, as a cache an older plugin wrote holds it; null,
+// which the adapter writes when the forge gives no string for it; or a branch, in the one shape every reader of a
+// branch here takes (isRefName) and with no hidden character, exactly as the ledger holds a worktree row's own branch
+// (isWorktreeRow): no spelling of a name git would refuse, and none that reads as another branch, ever passes.
+// Any other value is no branch, and makes the row no row: this is the one field a plan and a pull request are tied by
+// (lib/session-snapshot-review.mjs), so a reader comparing it with the branch a checkout is on must never take text of
+// an unknown shape for a branch, nor a null it cannot tell from a branch it could not read.
+const isHeadBranch = (row) => !Object.hasOwn(row, 'headBranch') || row.headBranch === null
+  || (isRefName(row.headBranch) && !hasHidden(row.headBranch));
 
 // Whether `row` has the forge-neutral shape of a change request (docs/providers/adding-a-host.md#adding-a-forge), as a
 // row the forge answers, or a cached one, must before it is shown.
-export const isChangeRow = (row) => row !== null && typeof row === 'object' && isCloses(row) && isHead(row) && isText(row.forge) && isText(row.host) && isText(row.repo)
+export const isChangeRow = (row) => row !== null && typeof row === 'object' && isCloses(row) && isHead(row) && isHeadBranch(row) && isText(row.forge) && isText(row.host) && isText(row.repo)
   && Number.isSafeInteger(row.number) && row.number > 0 && isText(row.title) && (row.url === null || isText(row.url))
   && typeof row.isDraft === 'boolean' && STATES.has(row.state) && [true, false, null].includes(row.mergeable)
   && (row.reviewDecision === null || DECISIONS.has(row.reviewDecision)) && isCount(row.unresolvedThreads)

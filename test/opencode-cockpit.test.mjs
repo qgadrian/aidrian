@@ -117,7 +117,7 @@ test('the plan row pairs its phase word with the measure that phase calls for, a
 // a fraction the phase forces (docs/handoff.md#the-plan-row).
 test('the plan row shows the review stage at `in review`, and never a round the snapshot did not read', () => {
   const progress = { plan: 'p.md', phase: 'in review', slices: counted(4, 4) };
-  const record = fields => ({ pr: 7, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
+  const record = fields => ({ pr: 7, repo: 'acme/notes', tied: true, stage: null, round: 2, maxRounds: 10, open: null, owed: 0, outcome: null, headMoved: false, ...fields });
   const row = review => plain(rows({ progress, review })).at(-1);
   assert.equal(row(record({ stage: 'open', open: 3, outcome: 'fix_required' })), '📋 Plan: in review · round 2 · 3 open');
   assert.equal(row(record({ stage: 'head_moved', open: 3, outcome: 'fix_required', headMoved: true })), '📋 Plan: in review · round 2 · head moved');
@@ -136,6 +136,14 @@ test('the plan row shows the review stage at `in review`, and never a round the 
   for (const review of ['round 2 · 3 open', [record({ stage: 'open', open: 3 })], record({ round: '2', stage: 'open', open: 3 })]) {
     assert.equal(row(review), '📋 Plan: in review · 4/4 complete', JSON.stringify(review));
   }
+  // The measure stands for this plan's progress, so it draws only where the snapshot proved the pull request is this
+  // plan's own work (`tied`). Untied, the row keeps the fraction the phase forced and shows no round and no count at
+  // all: another task's review is no measure of this task.
+  for (const tied of [false, undefined, null, 'yes', 1]) {
+    assert.equal(row(record({ tied, stage: 'open', open: 3 })), '📋 Plan: in review · 4/4 complete', JSON.stringify(tied) ?? 'undefined');
+  }
+  const untied = plain(rows({ progress, review: record({ tied: false, stage: 'open', open: 3, outcome: 'fix_required' }) }));
+  assert.ok(!/round|open|fix_required/u.test(untied.join('\n')), untied.join('\n'));
   // The cap and the exact outcome word belong to the detail panel alone.
   const compact = plain(rows({ progress, review: record({ stage: 'open', open: 3, outcome: 'fix_required' }) })).join('\n');
   assert.ok(!/of 10|fix_required/u.test(compact), compact);
@@ -150,11 +158,11 @@ test('the plan row shows the review stage at `in review`, and never a round the 
 // with the one percentage any surface draws, and which pull request the round belongs to.
 test('the detail panel draws the full sentence, this machine`s record, and the plan`s file name', () => {
   const progress = { plan: 'sidebar-plan.md', phase: 'in review', slices: counted(4, 4) };
-  const review = { pr: 1348, stage: 'owed', round: 2, maxRounds: 10, open: null, owed: 1, outcome: 'fix_required', headMoved: false };
+  const review = { pr: 1348, repo: 'acme/notes', tied: true, stage: 'owed', round: 2, maxRounds: 10, open: null, owed: 1, outcome: 'fix_required', headMoved: false };
   assert.deepEqual(plain(rows({ progress, review }, true)), [
     '📋 Plan: in review · round 2 · 1 owed',
     '4 of 4 slices marked complete (100%)',
-    "#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record",
+    "acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record",
     'sidebar-plan.md',
   ]);
   const panel = (fields, detail = {}) => plain(rows({ progress: { ...progress, ...fields }, ...detail }, true));
@@ -173,28 +181,39 @@ test('the detail panel draws the full sentence, this machine`s record, and the p
   assert.deepEqual(panel({ plan: null, slices: counted(2, 1), phase: 'implementing' }), ['📋 Plan: implementing · 1/2 complete', '1 of 2 slices marked complete (50%)']);
   // A record whose values the panel may not read drops the line, or the part it could not read.
   const line = fields => panel({}, { review: { ...review, ...fields } })[2];
-  assert.equal(line({ maxRounds: null }), "#1348 · round 2 · fix_required · 1 owed · this machine's record", 'no cap read, no cap drawn');
-  assert.equal(line({ outcome: null }), "#1348 · round 2 · this working copy's cap 10 · 1 owed · this machine's record", 'no step recorded an outcome');
-  assert.equal(line({ owed: 0 }), "#1348 · round 2 · this working copy's cap 10 · fix_required · this machine's record", 'nothing owed');
-  assert.equal(line({ round: '2' }), "#1348 · this working copy's cap 10 · fix_required · 1 owed · this machine's record", 'a round that is no count is no round');
+  assert.equal(line({ maxRounds: null }), "acme/notes#1348 · round 2 · fix_required · 1 owed · this machine's record", 'no cap read, no cap drawn');
+  assert.equal(line({ outcome: null }), "acme/notes#1348 · round 2 · this working copy's cap 10 · 1 owed · this machine's record", 'no step recorded an outcome');
+  assert.equal(line({ owed: 0 }), "acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · this machine's record", 'nothing owed');
+  assert.equal(line({ round: '2' }), "acme/notes#1348 · this working copy's cap 10 · fix_required · 1 owed · this machine's record", 'a round that is no count is no round');
   // The cap is never written as a denominator of the round: `maxRounds` is this working copy's config, while the
   // engine takes the cap from the base branch and can lift it, so a valid review can hold round 4 under a configured 3,
   // and `round 4 of 3` would read as a broken count rather than as the two independent numbers it is.
   // A `prs` row the forge refused to refresh: the compact row goes quiet (the plugin withholds the stage), and the
   // panel says why, before every number it was read against the last answer's head.
-  assert.equal(line({ fresh: false }), "#1348 · head not re-read · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
-  assert.equal(line({ fresh: true }), "#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
+  assert.equal(line({ fresh: false }), "acme/notes#1348 · head not re-read · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
+  assert.equal(line({ fresh: true }), "acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
   for (const fresh of [undefined, null, 'no', 0]) {
     assert.ok(!line({ fresh }).includes('head not re-read'), `only false says so: ${JSON.stringify(fresh)}`);
   }
   const granted = panel({}, { review: { ...review, round: 4, maxRounds: 3 } })[2];
-  assert.equal(granted, "#1348 · round 4 · this working copy's cap 3 · fix_required · 1 owed · this machine's record");
+  assert.equal(granted, "acme/notes#1348 · round 4 · this working copy's cap 3 · fix_required · 1 owed · this machine's record");
   for (const fields of [{}, { round: 4, maxRounds: 3 }, { round: 2, maxRounds: 10 }]) {
     assert.doesNotMatch(panel({}, { review: { ...review, ...fields } }).join('\n'), /round \d+ of \d+/u, JSON.stringify(fields));
   }
   for (const pr of [null, 0, '1348', 1.5]) {
     assert.deepEqual(panel({}, { review: { ...review, pr } }).length, 3, `no pull request to name the record by: ${JSON.stringify(pr)}`);
   }
+  // The record is named by **repository and number**: a number alone names a different pull request in every
+  // repository, and where the two are not the same task this line is the whole of what the panel says about the review.
+  const apart = panel({}, { review: { ...review, tied: false } });
+  assert.deepEqual(apart, ['📋 Plan: in review · 4/4 complete', '4 of 4 slices marked complete (100%)',
+    "acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record", 'sidebar-plan.md'],
+  'the compact row keeps the fraction and the panel still names the record, by its own repository and number');
+  for (const repo of [null, '', 42, ['acme/notes']]) {
+    assert.equal(line({ repo }), "#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record",
+      `a snapshot that named no repository leaves the number bare: ${JSON.stringify(repo)}`);
+  }
+  assert.equal(line({ repo: 'other/fork' }), "other/fork#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record");
   for (const value of [null, undefined, 'x', 42, []]) assert.deepEqual(panel({}, { review: value }).length, 3, String(value));
   // The settings key turns the whole row off, the detail lines with it: the review data has no row of its own.
   assert.deepEqual(plain(rows({ progress, review }, true, { progress: false })), []);

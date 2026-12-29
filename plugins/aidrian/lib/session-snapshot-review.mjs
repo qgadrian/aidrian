@@ -40,6 +40,22 @@ const reviewedChange = (rows) => rows.find((row) => row.inherited !== true && ro
 // reads only `=== true`, so no surface ever reports a moved head from a head it did not read.
 const headMovedOf = (recorded, head) => (typeof recorded === 'string' && typeof head === 'string' ? !sameCommit(recorded, head) : null);
 
+// Whether this pull request and the session's resolved plan are **the same task**: the pull request's head branch is
+// the branch of the checkout that plan resolved to (`planBranch`, lib/session-snapshot-state.mjs), each of them a
+// branch the snapshot read. The plan's slices and the review's rounds come from two independent sections — the plan of
+// a checkout, the newest open pull request of the session's ledger — and a session working on plan A can touch pull
+// request B, so without a tie the row would show B's `reviewed` or finding count as A's own progress, which is the one
+// thing no surface may do. The branch is the tie because it is what both sides are keyed by: a plan is resolved to a
+// checkout and refused by the branch that checkout is on (namesCheckout), and the pull request names the branch its
+// head sits on, so where those are one branch the review is a review of this plan's work.
+// False, never null, where either side is missing — no plan resolved, a plan resolved through a detached checkout or
+// a checkout git named by folder alone, an `unsupported` row or a cache an older plugin wrote with no `headBranch` —
+// because a tie that cannot be established is no tie: the compact row keeps the fraction and the review shows in the
+// detail panel alone, named by its own repository and number.
+// Case for case as git spells both: refs differing in case are distinct refs, and a branch is compared with a branch
+// git itself reported for the checkout, so folding here would tie a plan to another branch's pull request.
+const tiedTo = (planBranch, headBranch) => typeof planBranch === 'string' && typeof headBranch === 'string' && planBranch === headBranch;
+
 // The one word for how the review stands, the first row of the ladder that holds (docs/handoff.md#review-stage),
 // derived in the plugin so all three surfaces agree, exactly as phaseOf derives `progress.phase`. `head_moved` leads
 // because it is a guard on the rest, not an extra: where the head has moved, the open count and the outcome word both
@@ -66,8 +82,11 @@ export function reviewStage({ headMoved, open, owed: owedCount, outcome, fresh }
   return null;
 }
 
-// { pr, stage, round, maxRounds, open, owed, outcome, headMoved, fresh }: this machine's review record for the newest
-// own open supported pull request of `rows`, the whole rows the `prs` section read, or null.
+// { pr, repo, tied, stage, round, maxRounds, open, owed, outcome, headMoved, fresh }: this machine's review record for
+// the newest own open supported pull request of `rows`, the whole rows the `prs` section read, or null.
+// `planBranch` is the branch of the checkout the `progress` section resolved its plan to, null where it resolved none
+// or that checkout is on no branch, and it decides `tied` alone (tiedTo): the whole section is display data, so it
+// never changes which record is read, only whether a surface may present it as this plan's own measure.
 // Null, with nothing named in `errors`, when no such row is there and when this machine keeps no record for it: most
 // sessions have no pull request, and a pull request with no record here is an answer, not a failed read.
 // It throws, so the section is null with `review` in `errors`, when the record file is there and cannot be read at all
@@ -78,7 +97,7 @@ export function reviewStage({ headMoved, open, owed: owedCount, outcome, fresh }
 // A file that parses and carries no record of that pull request (wellFormed) is no record, not a failed read: that is
 // the review engine's own verdict on the file, which every reader of a record takes, and this one does not overrule it.
 // `snapshot: false` skips the adoption baseline localSnapshot prepares for a future write: this reader never writes.
-export function reviewSection(ctx, rows) {
+export function reviewSection(ctx, rows, planBranch = null) {
   const row = reviewedChange(rows);
   if (row === null) return null;
   // The records folder is resolved again and must lie inside no checkout, as every folder this snapshot reads below
@@ -93,11 +112,12 @@ export function reviewSection(ctx, rows) {
   const state = readLocalState(foreignRecords(ownState(ctx), null), row.number, row.repo, { strict: true, snapshot: false });
   if (state === null) return null;
   const facts = {
-    pr: row.number, round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,
+    pr: row.number, repo: row.repo, tied: tiedTo(planBranch, row.headBranch),
+    round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,
     open: openCount(state, row.head), owed: owed(state).length,
     outcome: typeof state.outcome?.status === 'string' ? state.outcome.status : null,
     headMoved: headMovedOf(state.outcome?.head, row.head), fresh: row.stale !== true,
   };
-  const { pr, ...rest } = facts;
-  return { pr, stage: reviewStage(facts), ...rest };
+  const { pr, repo, tied, ...rest } = facts;
+  return { pr, repo, tied, stage: reviewStage(facts), ...rest };
 }

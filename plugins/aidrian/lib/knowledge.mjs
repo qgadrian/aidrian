@@ -12,17 +12,21 @@ const TAG = /^[a-z][a-z0-9_]*$/;
 // Every summary is read in search results and in the index, so it stays one short line.
 const SUMMARY_MAX = 160;
 
-// Returns { config, buckets, errors, warnings } for a project from lib/project.mjs, reading every knowledge source in order.
-// `errors` also holds the problems of the root files and of config.json, so one call checks everything an agent reads,
-// and `warnings` each key of the local file the plugin does not read.
+// Returns { config, buckets, errors, indexErrors, warnings } for a project from lib/project.mjs, reading every knowledge
+// source in order. `errors` also holds the problems of the root files and of config.json, so one call checks everything
+// an agent reads, and `warnings` each key of the local file the plugin does not read.
+// `indexErrors` are the errors of `errors` that left a bucket out: an index file that could not be read, and one whose
+// bucket id another file already defined. A caller that judges the docs tells those from a project that is not set up,
+// whose `errors` say so and whose index holds nothing to miss.
 // A project doc's path is relative to the project root; a local source's doc has its absolute path and its `source`.
 export function loadKnowledge(project) {
   const { config, errors: configErrors, warnings: configWarnings, current } = loadConfig(project);
   const errors = [...project.errors, ...configErrors];
   const buckets = [];
+  const indexErrors = [];
   const warnings = [...project.warnings, ...configWarnings];
   // A folder of another version may hold indexes of another shape; config.json already reports it.
-  if (!current) return { config, buckets, errors, warnings };
+  if (!current) return { config, buckets, errors, indexErrors, warnings };
   // The index file that defines each bucket id, as errors show it.
   const owners = new Map();
   for (const source of project.sources) {
@@ -35,17 +39,18 @@ export function loadKnowledge(project) {
         if (!bucket) continue;
         const shown = source.local ? `${source.label}/${source.index}/${name}` : `${source.index}/${name}`;
         if (owners.has(bucket.id)) {
-          errors.push(`${shown}: bucket "${bucket.id}" is already defined by ${owners.get(bucket.id)}`);
+          indexErrors.push(`${shown}: bucket "${bucket.id}" is already defined by ${owners.get(bucket.id)}`);
           continue;
         }
         owners.set(bucket.id, shown);
         buckets.push(bucket);
       }
     }
-    errors.push(...own.map((error) => (source.local ? `${source.label}: ${error}` : error)));
+    indexErrors.push(...own.map((error) => (source.local ? `${source.label}: ${error}` : error)));
     warnings.push(...ownWarnings.map((warning) => (source.local ? `${source.label}: ${warning}` : warning)));
   }
-  return { config, buckets, errors, warnings };
+  errors.push(...indexErrors);
+  return { config, buckets, errors, indexErrors, warnings };
 }
 
 // A local source's optional config.json holds only `version`. Returns whether the source is of this plugin's version.
@@ -307,9 +312,9 @@ export function indexedPaths(buckets) {
 // within budget or no longer indexed, is an error under "fail" too, and a warning under "warn", so under "fail" every
 // pin states its doc's size now: a pin left above its doc is headroom to grow back to the old pin, which is the ratchet
 // going slack, and `lint budget --pin` lowers and drops pins to close it.
-// `complete` is whether `buckets` is every bucket the project indexes: false when an index could not be read, and then a
-// pin whose doc no loaded bucket names is left unjudged, since the bucket that did not load may be the one that names it.
-// The caller reports that read failure; this check never reads an unreadable index as a doc that is gone.
+// `complete` is whether `buckets` is every bucket the project indexes: false when an index could not be read, and then no
+// pin is called stale, since the bucket that did not load may name the doc or tag it. The caller reports that read
+// failure; this check never reads an unreadable index as a doc that is gone or as one within a budget it is not held to.
 // Returns { problems, warnings, summary, always, pins }: `always` is { bytes, budget, buckets: { <id>: bytes } }, for
 // aidrian report docs, and `pins` the baseline that pins every doc over budget now, at its size, for `lint budget --pin`.
 export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untaggedDocBytes = null, enforce = 'warn', baseline = {} }, { complete = true } = {}) {
@@ -351,8 +356,9 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
     else warnings.push(`${over}, pinned in knowledge.budgets.baseline: ${why}`);
   }
   // Same headroom, where the doc fell under its budget or left the index: the pin would cap it at the old size again.
-  for (const doc of Object.keys(baseline).filter((each) => !pinned.has(each))) {
-    if (!docs.has(doc) && !complete) continue;
+  // While a bucket is missing no pin is judged here at all: that bucket may name the doc, or carry the tags that decide
+  // which budget it is held to, so a pin this list called stale could be a pin the project still needs.
+  for (const doc of complete ? Object.keys(baseline).filter((each) => !pinned.has(each)) : []) {
     const state = docs.has(doc) ? 'is within its budget' : 'is not an indexed doc';
     (fail ? problems : warnings).push(`knowledge.budgets.baseline pins ${doc}, which ${state}: drop the pin; ${repin}`);
   }

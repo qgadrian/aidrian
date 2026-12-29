@@ -416,6 +416,21 @@ test('aidrian lint budget reports an index it could not read, and judges no pin 
   assert.equal(unread.status, 1, 'an index that did not load is a problem of its own');
   assert.match(unread.stderr, /^budget: \.aidrian\/knowledge\/kb\.json: /mu, 'it names the read that failed');
   assert.doesNotMatch(unread.stderr, /drop the pin|not an indexed doc/u, 'the doc of an unread index is not reported as gone');
+
+  // Two buckets may index one doc, and its budget uses the tags of both: with the bucket that tags it unread, the doc
+  // is still named, by the bucket that loaded, and would read as untagged and so within the unlimited untagged budget.
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  writeFileSync(path.join(dir, '.aidrian/knowledge/plain.json'), JSON.stringify({ dir: 'kb', description: 'The same doc, with no tag.', docs: { 'a.md': { summary: 'A.' } } }));
+  assert.equal((await lint()).status, 0, 'the two buckets together keep the doc tagged, at its pin');
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), '{ not json');
+  const halfRead = await lint();
+  assert.equal(halfRead.status, 1);
+  assert.doesNotMatch(halfRead.stderr, /drop the pin|is within its budget/u, 'a pin is not called stale while the bucket that tags its doc is unread');
+
+  // A folder with no project folder lints the default budget, as it did before index errors became problems here.
+  const bare = tempDir(t);
+  const none = await cliCall(['lint', 'budget', '--project', bare], { cwd: bare });
+  assert.deepEqual([none.status, none.stdout, none.stderr], [0, 'budget: 0 of 16384 always-doc bytes\n', ''], 'a missing config.json is not an index that failed to load');
 });
 
 test('aidrian lint review: dead flow globs, a missing invariants doc, and a bad cite are errors; no invariants is a warning', (t) => {

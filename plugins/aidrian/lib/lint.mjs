@@ -76,7 +76,7 @@ export const commands = {
       }
       const project = projectAt(path.resolve(values.project ?? '.'));
       const config = commandConfig(project);
-      const { buckets, errors } = loadKnowledge(project);
+      const { buckets, errors, indexErrors } = loadKnowledge(project);
       if (values.pin) return pinBudget(project, config.knowledge.budgets, buckets, errors);
       const at = (rel) => path.join(project.root, rel);
       const runs = {
@@ -85,9 +85,10 @@ export const commands = {
         paths: () => lintPaths(project.root, values.staged),
         // An index that did not load is reported as what it is, never as docs that are gone: a budget read off a partial
         // index would name pins to drop that the unread bucket still indexes. `aidrian check` reports the same errors.
+        // Only the index errors, so a folder with no project folder still lints its default budget, as it did before.
         budget: () => {
           const budget = checkBudgets(project.root, buckets, config.knowledge.budgets, { complete: !errors.length });
-          return { ...budget, problems: [...errors, ...budget.problems] };
+          return { ...budget, problems: [...indexErrors, ...budget.problems] };
         },
         terms: () => lintTerms(project, config, values.staged, values.rule ?? null),
         review: () => lintReview(project, config),

@@ -1452,7 +1452,7 @@ A row whose time does not parse, or is more than 60 seconds after the snapshot's
 read, so a row dated next year cannot hold the first of the 25 places, or a ticket. After the clock is set back, the
 rows written before it stay hidden until the clock passes them.
 
-**Across a handoff.** A session a handoff started shows the pull requests of the sessions it came from too. The
+<a id="across-a-handoff"></a>**Across a handoff.** A session a handoff started shows the pull requests of the sessions it came from too. The
 snapshot walks the [chain floors](#the-chain)' `parent` names back from the session, nearest first: at most 5 earlier
 sessions, as far back as a floor and a session folder live, 30 days. The walk ends at an id it has seen, the session's
 own included, compared in the case the disk folds to, at a floor with no parent, and once it has read 16 floor files.
@@ -1533,7 +1533,7 @@ adds no error of its own: `prs` names the failure. The tickets read the pull req
 forge is still asked once a snapshot. Without `--session` only rule 1 runs; in a folder with no project `tickets` is
 null like every section.
 
-**The worktree.** `links` reads the session's `links.jsonl`, the worktrees its `aidrian worktree new` calls created
+<a id="the-worktree"></a>**The worktree.** `links` reads the session's `links.jsonl`, the worktrees its `aidrian worktree new` calls created
 ([Session ledger](hooks.md#session-ledger)). It keeps the newest row of each key, `host/path:branch`, drops each whose
 `cwd` is not, string for string, the path of a worktree `git worktree list` names and does not mark prunable, and
 shows the newest left with `source: "own"`; with none left, it does the same for the nearest earlier session's rows,

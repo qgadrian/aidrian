@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
+import { pageAnchors, relativeLinks } from './doc-sections.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const json = (rel) => JSON.parse(readFileSync(path.join(ROOT, rel), 'utf8'));
@@ -153,6 +154,69 @@ test('no tracked file states that this host lacks a tool guard', () => {
     }
   }
   assert.deepEqual(hits, []);
+});
+
+// Every relative link under docs/ resolves: the path it names is tracked, and where the link carries an anchor, the
+// page it names answers for that anchor - a heading of it, or an explicit `<a id>` tag. Until this case `anchorSection`
+// held the anchors of docs/providers/opencode.md alone, which test/opencode-capability-guide.test.mjs ties to the
+// adapter, and nothing held a link anywhere else; three unrelated doc defects survived one week because of it.
+// Eight links had never resolved: `#across-a-handoff` at four sites and `#the-worktree` at three, whose target
+// paragraphs in docs/handoff.md were the two of four that never got the `<a id>` tag their siblings carry, and one
+// `handoff.md#the-check`. Across the 74 commits that ever touched docs/handoff.md, no revision of it carried a heading
+// `Across a handoff`, `The worktree`, or `The check` at any level: all three were born dangling.
+//
+// It reads docs/ alone. No file there is generated - no script writes one, so the whole tree meets the same bar - and
+// README.md, the plugin's skills and the agent sources are left to their own checks. An absolute URL is not read: that
+// would need the network, and this file must stay fast. Nothing here reads a link's text; `relativeLinks` in
+// ./doc-sections.mjs names the links it cannot see, each of which loses a link rather than inventing a failure.
+//
+// `pages` maps every tracked path to the anchors it answers for, and to null where it is no markdown page. A path it
+// does not hold is untracked: a directory, which nine pages link to on purpose and git's index never lists, or a file
+// no reader but this machine has. So a directory passes on existence, and only a file is held to the index.
+const resolveLink = (pages, file, target) => {
+  const cut = target.indexOf('#');
+  const rel = cut === -1 ? target : target.slice(0, cut);
+  const anchor = cut === -1 ? '' : target.slice(cut + 1);
+  const to = path.posix.normalize(rel === '' ? file : path.posix.join(path.posix.dirname(file), rel));
+  if (!pages.has(to)) return existsSync(path.join(ROOT, to)) ? '' : `no such path: ${to}`;
+  if (anchor === '') return '';
+  if (pages.get(to) === null) return `an anchor on a file that is no markdown page: ${to}`;
+  return pages.get(to).has(anchor) ? '' : `no heading and no <a id> for #${anchor} in ${to}`;
+};
+
+test('every relative link under docs/ names a tracked path, and its anchor a heading or an explicit anchor there', () => {
+  // Red on each shape, so a future dangling link fails here rather than in a reader's browser. The pages are
+  // synthetic: the sweep below passes once the tree is clean, and would then prove nothing on its own.
+  const probe = new Map([
+    ['docs/a.md', pageAnchors('# A\n\n## The snapshot\n\n<a id="the-tickets"></a>**The tickets.** Keys.\n\n```\n## Not a heading\n```\n')],
+    ['docs/b.md', pageAnchors('# B\n')],
+    ['package.json', null],
+  ]);
+  assert.equal(resolveLink(probe, 'docs/b.md', 'a.md#the-snapshot'), '');
+  assert.equal(resolveLink(probe, 'docs/b.md', 'a.md#the-tickets'), '', 'an explicit <a id> answers for an anchor');
+  assert.equal(resolveLink(probe, 'docs/b.md', 'a.md#the-worktree'), 'no heading and no <a id> for #the-worktree in docs/a.md');
+  assert.equal(resolveLink(probe, 'docs/a.md', '#the-tickets'), '', 'a link to the page it sits on');
+  assert.equal(resolveLink(probe, 'docs/a.md', '#not-a-heading'), 'no heading and no <a id> for #not-a-heading in docs/a.md');
+  assert.equal(resolveLink(probe, 'docs/b.md', 'gone.md'), 'no such path: docs/gone.md');
+  assert.equal(resolveLink(probe, 'docs/b.md', '../package.json#x'), 'an anchor on a file that is no markdown page: package.json');
+  assert.deepEqual([...relativeLinks('[a](a.md)\n```\n[b](b.md)\n```\n[c](https://x/c.md)\n')], [{ at: 0, target: 'a.md' }]);
+
+  const docs = tracked.filter((file) => file.startsWith('docs/') && file.endsWith('.md'));
+  const pages = new Map(tracked.map((file) => [file, file.endsWith('.md') ? pageAnchors(readFileSync(path.join(ROOT, file), 'utf8')) : null]));
+  const dangling = [];
+  let links = 0;
+  for (const file of docs) {
+    for (const { at, target } of relativeLinks(readFileSync(path.join(ROOT, file), 'utf8'))) {
+      links += 1;
+      const wrong = resolveLink(pages, file, target);
+      if (wrong !== '') dangling.push(`${file}:${at + 1}: ${target}: ${wrong}`);
+    }
+  }
+  // Derived from the tree, not pinned: a selection that read no page, or a page whose links it never found, would
+  // otherwise pass as a clean sweep. docs/ holds 25 pages and over two thousand relative links today.
+  assert.ok(docs.length >= 20, `docs pages read: ${docs.length}`);
+  assert.ok(links >= 1000, `relative links read: ${links}`);
+  assert.deepEqual(dangling, []);
 });
 
 test('only the repository root and the example name a file AGENTS.md or CLAUDE.md, in any case', () => {

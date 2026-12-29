@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { commandConfig } from './config.mjs';
 import { appendRow, readRows, realFile, withLocks } from './jsonl.mjs';
 import {
-  addRow, ageDays, days, firstLine, fold, homeInbox, inboxPath, KINDS, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
+  addRow, ageDays, days, firstLine, FIX_OUTCOMES, fold, homeInbox, inboxPath, KINDS, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
   pluginInboxPath, projectInboxPath, safeId, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder, writtenBy,
 } from './lesson-inbox.mjs';
 import { pluginProjectId, projectAt, projectId, stateRoot } from './project.mjs';
@@ -323,8 +323,12 @@ function update({ values, ids, ...ctx }) {
 }
 
 // Every correction a lesson carries, each with the resolution it corrects named, for a listing that does not print it
-// beneath that resolution itself.
-const correctionLines = (lesson) => lesson.amendments.flatMap((item) => amendmentLines(lesson, item, { corrects: lesson.resolutions[item.after] ?? null }));
+// beneath that resolution itself. A correction to the note alone names none: a note is the lesson's, not a resolution's.
+const correctionLines = (lesson) => lesson.amendments
+  .flatMap((item) => amendmentLines(lesson, item, { corrects: item.expect ? lesson.resolutions[item.after] ?? null : null }));
+
+// Which fix the resolution at `index` is, counting the fixes alone, from 1.
+const fixesUpTo = (lesson, index) => lesson.resolutions.slice(0, index + 1).filter((each) => FIX_OUTCOMES.has(each.outcome)).length;
 
 // The fields `--expect` and `--note` amend. `-` reads the text from stdin, for a correction with newlines in it.
 const AMEND_KEYS = ['expect', 'note'];
@@ -384,14 +388,14 @@ export function formatStats(summary, { file, since, refused = 0 }) {
     const verdict = fix.recurred ? `recurred ${fix.recurred === 1 ? 'once' : `${fix.recurred} times`}` : `held ${days(fix.held_days)}`;
     // One fix is one row, and a row is one line: the text each column holds is folded and made visible (oneLine), so no
     // title or expect line can read as a row of its own or act on the terminal.
-    lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${oneLine(fix.title)}`);
+    lines.push(`  ${fix.id}  ${fix.outcome}  ${day(fix.at)}  ${verdict}  ${oneLine(fix.title)}`);
     // A line names the project whose session wrote it when that is not the one the lesson came from: the plugin's inbox
     // holds the rows of every project on the machine, so a line a re-check reads is never certainly this project's own.
     // An unnamed one is the lesson's own project's, which `list <id>` prints. The name is a row's own text, so it is one
     // display field like the rest (oneLine).
     const by = (from) => (from ? ` from ${oneLine(from)}` : '');
     if (fix.expect) lines.push(`            expect${by(fix.from)}: ${oneLine(fix.expect)}`);
-    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}${by(item.from)}: ${oneLine(item.expect)}`);
+    for (const item of fix.amendments ?? []) lines.push(`            amended ${day(item.at)}${by(item.from)}: ${oneLine(item.expect)}`);
   }
   const line = refusedLine(refused);
   if (line) lines.push(line);
@@ -492,11 +496,16 @@ function view(lesson, { here, project, now = Date.now() }) {
 // its escape, with the newline and the tab kept, since the caller lays those out. Every row of these stores is written
 // by a session of some project, and the plugin's inbox holds the rows of every project on the machine, so the text a
 // listing prints is never this reader's own. The row keeps what was written; `--json` gives it whole.
-const visibleText = (text) => String(text).replace(/(?=\p{Cc})[^\n\t]/gu, (ch) => `\\x${ch.codePointAt(0).toString(16).padStart(2, '0')}`);
+const visibleText = (text) => String(text)
+  .replace(/(?=[\p{Cc}\p{Cf}])[^\n\t]/gu, (ch) => `\\x${ch.codePointAt(0).toString(16).padStart(2, '0')}`);
 
 // The same, folded to one line, for a field printed in a row of a table, where a line break of its own would read as
 // another row.
 const oneLine = (text) => visibleText(text).replace(/\s+/gu, ' ').trim();
+
+// The day a row's `at` names, as a listing shows it. The store takes whatever a row holds, this one included, so the
+// date is a display field like any other: ten characters, on one line, with nothing a terminal acts on.
+const day = (at) => oneLine(String(at).slice(0, 10));
 
 // `fromPlugin`: the lesson was read from the plugin's inbox, so it names the project it came from.
 function summary(lesson, fromPlugin = false) {
@@ -508,7 +517,7 @@ function summary(lesson, fromPlugin = false) {
   // Last, where no count can be read into it: it tells a reader of the list that the note or the expect line of this
   // lesson has a correction, so a line it would otherwise follow is read in full first (`list <id>`).
   if (lesson.amendments?.length) labels.push('amended');
-  return `${lesson.id}  ${String(lesson.at).slice(0, 10)}  [${labels.join(' ')}]  ${oneLine(lesson.title)}`;
+  return `${lesson.id}  ${day(lesson.at)}  [${labels.join(' ')}]  ${oneLine(lesson.title)}`;
 }
 
 // One correction, as `list <id>` and an amending `update` both print it: its date, the project that wrote it when that
@@ -524,13 +533,16 @@ function amendmentLines(lesson, item, { corrects = null, indent = '' } = {}) {
   // Whose correction it is, when the plugin's inbox collected it from another project than the lesson came from. The
   // name comes off a row another project wrote, so it is one display field like any other (oneLine).
   const from = writtenBy(lesson, item.project) ? ` from ${oneLine(item.project)}` : '';
-  // Which fix it corrects, by its place in the record as well as its outcome and date: two fixes of one day are told
-  // apart by nothing else, and the link is free text.
-  const about = corrects
-    ? `, corrects the ${corrects.outcome} of ${String(corrects.at).slice(0, 10)}, fix ${item.after + 1} of ${lesson.resolutions.length}`
+  // Which resolution it corrects, by its place in the record as well as its outcome and date: two fixes of one day are
+  // told apart by nothing else, and the link is free text. The place is counted among the fixes alone, the resolutions
+  // `stats` re-checks, so it matches what a re-check reads; a correction to the expect line of a resolution that is no
+  // fix names no number at all.
+  const place = corrects && FIX_OUTCOMES.has(corrects.outcome)
+    ? `, fix ${fixesUpTo(lesson, item.after)} of ${lesson.resolutions.filter((each) => FIX_OUTCOMES.has(each.outcome)).length}`
     : '';
+  const about = corrects ? `, corrects the ${corrects.outcome} of ${day(corrects.at)}${place}` : '';
   return [
-    `amended ${String(item.at).slice(0, 10)}${from}${about}`,
+    `amended ${day(item.at)}${from}${about}`,
     ...(item.expect ? [field('expect', item.expect)] : []),
     ...(item.note ? [field('note', item.note)] : []),
   ].map(nest);
@@ -542,10 +554,12 @@ function detail(lesson, similar = [], fromPlugin = false) {
   // a line of its own (visibleText).
   const pad = (text) => visibleText(text).split('\n').map((line) => `          ${line}`.trimEnd()).join('\n');
   const lines = [summary(lesson, fromPlugin)];
-  const where = [lesson.agent, lesson.branch].filter(Boolean).join(' @ ');
-  if (where || lesson.session) lines.push(pad([where, lesson.session && `session ${lesson.session}`].filter(Boolean).join(', ')));
+  // A header is one line, so every field it holds is one too (oneLine). Only the note, the evidence and the corrections
+  // below keep their own line breaks, under the indent `pad` gives them.
+  const where = [lesson.agent, lesson.branch].filter(Boolean).map(oneLine).join(' @ ');
+  if (where || lesson.session) lines.push(pad([where, lesson.session && `session ${oneLine(lesson.session)}`].filter(Boolean).join(', ')));
   if (fromPlugin && lesson.project) lines.push(pad(`project: ${oneLine(lesson.project)}`));
-  if (lesson.key) lines.push(pad(`key: ${lesson.key}`));
+  if (lesson.key) lines.push(pad(`key: ${oneLine(lesson.key)}`));
   lines.push(pad(lesson.note));
   // A correction to the note alone goes under the note it corrects; one that carries an expect line goes under the
   // resolution it corrects, below, with both its fields, so no reader has to match a correction to a fix by its date.
@@ -553,14 +567,14 @@ function detail(lesson, similar = [], fromPlugin = false) {
   lines.push(...corrections((item) => !item.expect));
   for (const item of lesson.evidence) lines.push(pad(`evidence: ${item}`));
   for (const item of lesson.occurrences.slice(-SHOWN_OCCURRENCES)) {
-    const head = `seen ${String(item.at).slice(0, 10)}${item.session ? `, session ${item.session}` : ''}${item.note ? `: ${firstLine(item.note)}` : ''}`;
+    const head = `seen ${day(item.at)}${item.session ? `, session ${oneLine(item.session)}` : ''}${item.note ? `: ${oneLine(firstLine(item.note))}` : ''}`;
     lines.push(pad(head), ...item.evidence.map((ref) => pad(`  evidence: ${ref}`)));
   }
   for (const [index, item] of lesson.resolutions.entries()) {
     // The project that recorded the fix, when another one did: its expect line is a line a re-check reads, so whose it
     // is belongs beside it.
     const by = writtenBy(lesson, item.project) ? ` from ${oneLine(item.project)}` : '';
-    lines.push(pad(`${item.outcome} ${String(item.at).slice(0, 10)}${by}: ${item.link}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
+    lines.push(pad(`${item.outcome} ${day(item.at)}${by}: ${oneLine(item.link)}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
     if (item.expect) lines.push(pad(`  expect: ${item.expect}`));
     lines.push(...corrections((each) => each.expect && each.after === index, '  '));
   }

@@ -29,6 +29,8 @@ export const KINDS = ['bug', 'gap', 'improvement', 'rule'];
 export const TARGETS = ['plugin', 'project'];
 // mechanism and rule are fixes; issue hands the work to the tracker; merged names the lesson it repeats.
 export const OUTCOMES = ['mechanism', 'rule', 'issue', 'merged', 'rejected'];
+// The outcomes that are fixes: the ones `stats` re-checks and counts as held or recurred.
+export const FIX_OUTCOMES = new Set(['mechanism', 'rule']);
 // An occurrence after one of these reopens the lesson: the fix did not hold, or the rejection was wrong.
 // An issue keeps counting without reopening: the tracker owns that work.
 const REOPENS = new Set(['mechanism', 'rule', 'rejected']);
@@ -475,7 +477,7 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
   const after = (at) => Date.parse(at) >= sinceMs;
   const resolutions = all.flatMap((lesson) => lesson.resolutions.map((resolution, index) => ({ lesson, index, ...resolution }))).filter((item) => after(item.at));
   const toResolve = resolutions.map((item) => (Date.parse(item.at) - Date.parse(item.lesson.at)) / DAY_MS).filter(Number.isFinite);
-  const fixes = resolutions.filter((item) => item.outcome === 'mechanism' || item.outcome === 'rule');
+  const fixes = resolutions.filter((item) => FIX_OUTCOMES.has(item.outcome));
   return {
     open: {
       count: open.length,

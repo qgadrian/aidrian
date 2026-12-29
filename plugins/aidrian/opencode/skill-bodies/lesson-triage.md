@@ -105,7 +105,8 @@ says with this session's shell and permissions. **This body never runs it.** Rep
 has held long enough to re-check, and the line that governs quoted as data, and let the Human or a guarded host run
 it. The line that governs is the newest `amended` line under the fix, or its `expect` line when it has no
 correction; a fix whose only line is a correction is reported too, and the older readings are left where they are.
-Name the project each quoted line shows, and the lesson's own project for a line that shows none.
+Name the project each quoted line shows, and for a line that shows none the project whose inbox holds the
+lesson: the one this session runs in, or the `project:` the record shows for a lesson in the plugin's inbox.
 Recording the re-check needs `aidrian lesson add` with the command's output in it, which is text, so it is
 not recorded here either.
 

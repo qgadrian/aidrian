@@ -698,13 +698,39 @@ test('text from a row prints without acting on the terminal, and a fix stays one
   assert.deepEqual(stats.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'one fix is one row: a line break in the text starts none');
   assert.equal(stats.split('\n').filter((line) => line.includes('amended')).length, 1);
   assert.equal((await json(['list', id]))[0].amendments[0].expect, text, '--json keeps the text as it was written');
-  // The project a row names is text from that row too, and every line that prints one is one line.
-  appendRow(await inbox(), { event: 'amend', id, at: new Date().toISOString(), expect: 'report: y drops', project: 'evil\u001b[2K\n  ffffffff  mechanism  2026-01-01  held 99 days  faked' });
+  // The project a row names, and the date it carries, are text from that row too: the store keeps what was written, so
+  // every line that prints one is one line. A row like this one reaches the plugin's inbox from any project.
+  appendRow(await inbox(), {
+    event: 'amend',
+    id,
+    at: '2026\u001b[2K\n  ffffffff  mechanism  2026-01-01  held 99 days  by its date',
+    expect: 'report: y drops',
+    project: 'evil\u001b[2K\u202e\n  ffffffff  mechanism  2026-01-01  held 99 days  faked',
+  });
   for (const text of [(await run(['list', id])).stdout, (await run(['stats'])).stdout]) {
-    assert.ok(!text.includes('\u001b'), 'no control character reaches the terminal');
-    assert.match(text, / from evil\\x1b\[2K ffffffff mechanism 2026-01-01 held 99 days faked[:\n]/u, 'the name is one display field, folded to one line');
-    assert.deepEqual(text.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'and it starts no row of its own');
+    assert.ok(!/[\u001b\u202e]/u.test(text), 'no control or direction character reaches the terminal');
+    assert.match(text, / from evil\\x1b\[2K\\x202e ffffffff mechanism 2026-01-01 held 99 days faked[:\n]/u, 'the name is one display field, folded to one line');
+    assert.match(text, /amended 2026\\x1b\[2K /u, 'and so is the date');
+    assert.deepEqual(text.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'and neither starts a row of its own');
   }
+});
+
+test('a correction names a fix by its place among the fixes, and names no fix for a resolution that is none', async (t) => {
+  const { run, pipe, add } = setup(t);
+  const id = await add('the planner re-reads every doc');
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'aaa1111', '--expect', 'report: no re-read'])).status, 0);
+  await pipe(['add', '--same', id], 'it happened again');
+  // An issue is no fix: `stats` re-checks mechanism and rule, so the count a correction names follows those.
+  assert.equal((await run(['resolve', id, '--outcome', 'issue', '--link', 'ACME-12', '--expect', 'the issue closes'])).status, 0);
+  const amended = await run(['update', id, '--expect', 'report: no re-read, per dispatch']);
+  assert.match(amended.stdout, /\namended \d{4}-\d\d-\d\d, corrects the issue of \d{4}-\d\d-\d\d\n/u, 'the issue is named, with no fix number');
+  assert.doesNotMatch(amended.stdout, /fix \d+ of/u);
+  // A correction to the note alone corrects no resolution at all, whatever the lesson was closed with.
+  const note = await pipe(['update', id, '--note', '-'], 'the cause was the hook, not the agent\n');
+  assert.deepEqual(note.stdout.trimEnd().split('\n').slice(-2).map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>')), [
+    'amended <date>',
+    '  note: the cause was the hook, not the agent',
+  ], 'the note correction names no resolution: a note is the lesson\'s, not a fix\'s');
 });
 
 test('a corrected expect line reaches stats under the fix it corrects, and a later fix keeps its own', () => {

@@ -907,6 +907,10 @@ nice -n 19 /usr/bin/sandbox-exec -p '(version 1)(allow default)(deny network-out
 The loopback model saw these tools and verified their effects after a control read:
 explorer (none), backend developer (edit, shell, delegation), harness mechanic (edit, shell),
 architect (shell, delegation), code reviewer (shell), product manager (delegation).
+Those six are one role a permission pattern, and the packaged catalog has no seventh pattern:
+`test/opencode-role-permissions.test.mjs` derives the patterns from the catalog and fails when
+one has no role in the proof's list, so a role in a new pattern cannot pass unprobed. A role added
+inside a pattern already listed needs no new run.
 The proof checks advertised actions on every specialist request, `printf` output and exit code,
 and session and parent IDs. It verifies the marker path and contents on the specialist's initial
 read and the nested general agent's read, including any edit. Tools denied by the packaged definitions were absent
@@ -5256,7 +5260,9 @@ On OpenCode 2.6.7 the skill description run printed
   prevented generated denials from surviving on a project agent with partial permission overrides.
   `node scripts/opencode-agent-precedence-proof.mjs` checked later discovery at prompt time on 2.6.6 and 2.6.7.
   It found partial JSON and Markdown overrides but omitted disabled IDs. Registering missing IDs then
-  advertised a disabled agent. The installed plugin leaves registration off.
+  advertised a disabled agent. The installed plugin leaves registration off, and
+  `test/opencode-registration-runtime.test.mjs` holds it off: no shipped module may name `registerAgents`
+  but its own declaration, so wiring it into the bridge or the server entry fails there.
 
   **Permission order.** On 2.6.6 `node scripts/opencode-permission-order-proof.mjs` found no
   global or project markers in a fresh `agent.transform` target. A second transform saw the first

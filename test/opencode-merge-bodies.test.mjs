@@ -564,11 +564,17 @@ test('every claim a delivered body makes about the checks command is the answer 
   // somewhere in the section.
   // R6-9: the exit is captured from the clause rather than allowed as any number, so a text naming a different one
   // fails instead of being ignored. The body must name it; the guide need not, and if it does it must agree.
-  const WAIT_CLAUSE = /`aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a failure elsewhere ends the wait at once, and reports `pending`(?:, exit (\d+),)? once its budget has no more than one further interval left, which is a budget of one interval taking no poll at all/u;
+  // R7-11: every matching clause, and exactly one per text. Reading the first match let a second copy naming another
+  // exit sit behind the one that omits it, with the agreement check never seeing it - and two statements of the same
+  // handover in one text is a defect of its own, since a reader meets whichever they reach first.
+  const WAIT_CLAUSE = /`aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a failure elsewhere ends the wait at once, and reports `pending`(?:, exit (\d+),)? once its budget has no more than one further interval left, which is a budget of one interval taking no poll at all/gu;
   const exits = new Map();
   for (const [where, text, namesTheExit] of [['the pr-merge-when-green body', waits, true],
     ['docs/providers/opencode.md § Attended skills', guide, false]]) {
-    const found = flatten(text).match(WAIT_CLAUSE);
+    const matches = [...flatten(text).matchAll(WAIT_CLAUSE)];
+    assert.ok(matches.length <= 1,
+      `${where} states the wait clause ${matches.length} times, so a reader meets whichever they reach first and only one of them is held to the command`);
+    const [found] = matches;
     assert.ok(found,
       `${where} sends a person to \`--wait\` without tying what it answers to when it answers it. The clause must read, ` +
       'whatever its line breaks: `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon ' +

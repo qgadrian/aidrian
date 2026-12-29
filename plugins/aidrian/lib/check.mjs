@@ -1,5 +1,6 @@
 // `aidrian check` validates a project folder end to end, knowledge budgets included; `aidrian init` sets one up;
-// `aidrian state` prints the machine-local state folder. docs/project-folder.md describes all three.
+// `aidrian state` prints the machine-local state folder, and with `--id` the project id that names it.
+// docs/project-folder.md describes all three.
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -9,12 +10,12 @@ import { commandConfig, VERSION, versionFloorProblem } from './config.mjs';
 import { autoMergeConsent } from './config-local.mjs';
 import { place, scanDecisions } from './decisions-cli.mjs';
 import { decisionWarnings, escalateDocWarnings, lowerMode } from './decisions.mjs';
-import { isWithin, linksOutside, readJson } from './fs.mjs';
+import { isDirectory, isWithin, linksOutside, readJson } from './fs.mjs';
 import { checkoutRoots, isIgnored, runGit } from './git.mjs';
 import { hooksPathProblem } from './hooks-path.mjs';
 import { HOSTS } from './hosts/index.mjs';
 import { checkBudgets, indexRows, loadKnowledge, tagWarnings } from './knowledge.mjs';
-import { findProject, noProjectMessage, projectAt, stateDir, worktreesDir } from './project.mjs';
+import { findProject, noProjectMessage, projectAt, projectId, stateDir, worktreesDir } from './project.mjs';
 import { readiness, readinessLine, readinessProblems } from './readiness.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
 import { insideCheckout } from './review/in-force.mjs';
@@ -234,11 +235,25 @@ export const commands = {
     },
   },
   state: {
-    usage: '[--project DIR]',
-    about: 'print the machine-local state folder: plans, handoffs, lessons, and the dispatch log',
+    usage: '[--project DIR] [--id]',
+    about: 'print the machine-local state folder: plans, handoffs, lessons, and the dispatch log; --id prints the project id that names it instead',
     run(args) {
-      const project = projectAt(parseArgs({ args, options: OPTIONS }).values.project ?? '.');
-      console.log(stateDir(project, { config: commandConfig(project) }));
+      const { project: dir = '.', id } = parseArgs({ args, options: { ...OPTIONS, id: { type: 'boolean' } } }).values;
+      // The id is what the default folder is keyed by, so it is no part of the path when `state.dir` moves the folder:
+      // a reader that needs the id asks for it, and never takes the folder's last segment for it.
+      if (!id) {
+        const project = projectAt(dir);
+        console.log(stateDir(project, { config: commandConfig(project) }));
+        return 0;
+      }
+      // An absent folder has no project to identify, and an id computed from a path that is not there is a guess, so
+      // this says which read failed rather than printing one. The folder form still answers, since it names where the
+      // state of a project would go whether or not the folder is there yet.
+      if (!isDirectory(dir)) {
+        console.error(`cannot read the project id: ${path.resolve(dir)} is not a folder on this machine`);
+        return 1;
+      }
+      console.log(projectId(projectAt(dir)));
       return 0;
     },
   },

@@ -110,11 +110,24 @@ test('a written-out key in the raw form still guards, with its read clearing its
 
 test('a refusal names the read as the Codex model sees that tool', (t) => {
   const dir = project(t, { tracker: SHORT });
-  const { stderr } = hook('hook-tracker-pre.mjs', dir, pre(RAW_WRITE));
-  assert.match(stderr, /Call mcp__codex_apps__linear_get_workspace or mcp__codex_apps__linear_GetCurrentUser so it reports user\.organization\.url or url, then write again/u);
+  // process-proof: the tracker entry point must exit with a refusal and print the model-facing read names on stderr.
+  const { status, stdout, stderr } = hook('hook-tracker-pre.mjs', dir, pre(RAW_WRITE));
+  assert.equal(status, 2, 'the unread workspace must still block the write');
+  assert.equal(stdout, '', 'the refused call gets no success or rewritten input');
+  assert.match(stderr, /Call mcp__codex_apps__linear_get_workspace or mcp__codex_apps__linear_getcurrentuser so it reports user\.organization\.url or url, then write again/u);
+  assert.doesNotMatch(stderr, /linear_GetCurrentUser/u, 'the mixed-case connector name does not resolve');
   assert.doesNotMatch(stderr, /mcp__codex_apps_linear__get_workspace/u, 'a name the model never saw');
   assert.equal(codex.nativeToolName('mcp__codex_apps_linear__get_workspace'), 'mcp__codex_apps__linear_get_workspace');
   assert.equal(codex.nativeToolName('mcp__linear_server__get_workspace'), 'mcp__linear_server__get_workspace');
+});
+
+test('only model-facing Codex connector methods change case', () => {
+  const standard = 'mcp__codex_apps_linear__GetCurrentUser';
+  const raw = 'mcp__codex_apps__linear__GetCurrentUser';
+  assert.equal(codex.nativeToolName(standard), 'mcp__codex_apps__linear_getcurrentuser');
+  assert.equal(codex.rawToolName(standard), raw);
+  assert.deepEqual(codex.hookInput({ tool_name: raw }), { tool_name: standard, raw_tool_name: raw });
+  assert.equal(codex.nativeToolName('mcp__linear_server__GetCurrentUser'), 'mcp__linear_server__GetCurrentUser');
 });
 
 test('Codex calls the question tool request_user_input; Claude Code calls it by the standard name', () => {

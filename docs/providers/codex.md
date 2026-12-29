@@ -80,7 +80,9 @@ export PATH="${aidrian_dir}bin:$PATH"
 - An app connector, such as Linear's, runs through the host's own MCP server, `codex_apps`, so its tools reach the hooks too.
   `codex mcp list` does not list them. They arrive as `mcp__codex_apps__<connector>__<tool>`,
   and the [adapter](../../plugins/aidrian/lib/hosts/codex.mjs) gives the hooks `mcp__codex_apps_<connector>__<tool>`,
-  so a connector counts as a server of its own. The model sees `mcp__codex_apps__<connector>_<tool>`, with one underscore there.
+  so a connector counts as a server of its own. The model sees `mcp__codex_apps__<connector>_<tool>`, with one underscore there
+  and the method in lowercase: `GetCurrentUser` becomes `mcp__codex_apps__linear_getcurrentuser` for the Linear connector.
+  Refusal guidance uses that model-facing spelling; raw hook names and non-connector MCP names keep their case.
 - Codex replaces each character outside `[A-Za-z0-9_]` in a tool's name,
   so an MCP server `linear-server` reaches the hooks as `mcp__linear_server__<tool>`.
 - Hosted tools, such as web search, never reach a hook. No tracker write goes through one.
@@ -145,6 +147,9 @@ A hook would also have to keep the answer where the session's shell cannot write
 
 Everything below the hook is verified, and no live hook has run:
 see [Where the tracker guard is verified](../hooks.md#where-the-tracker-guard-is-verified).
+The fixture in `test/host-raw-names.test.mjs` runs the tracker hook entry point and checks its refusal exit and stderr:
+the suggested reads include `mcp__codex_apps__linear_getcurrentuser`, not the mixed-case connector spelling.
+That proves the fixture's refusal output, not live Codex hook delivery or a successful connector call.
 The one thing that takes a person is the trust step, so a person runs this once,
 in a project with `"tracker": { "enabled": true, "provider": "linear", ... }`:
 

@@ -87,6 +87,16 @@ const ROUTES = new Map(await Promise.all([...HOSTS, fakeHost].map(async (host) =
 // Whether the hook script `name` runs on `host`: every hook does on a hooks-json host, and on a bridge host the ones a route names.
 const delivers = (host, name) => host.delivery === 'hooks-json' || (ROUTES.get(host.id) ?? []).some((route) => route.script === name);
 
+test('mixed-case MCP methods retain each other host model-facing contract', () => {
+  const standard = 'mcp__linear__GetCurrentUser';
+  const claude = HOSTS.find((host) => host.id === 'claude-code');
+  const opencode = HOSTS.find((host) => host.id === 'opencode');
+  assert.equal(claude.nativeToolName(standard), standard);
+  assert.equal(claude.rawToolName(standard), standard);
+  assert.equal(opencode.nativeToolName(standard), 'linear_GetCurrentUser');
+  assert.equal(opencode.rawToolName(standard), standard, 'the bridge supplies MCP identity separately');
+});
+
 test('every host claiming merge guard support delivers both shell and GitHub guards', () => {
   for (const host of HOSTS) {
     if (host.capabilities.mergeGuard !== true) continue;

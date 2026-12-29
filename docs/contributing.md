@@ -160,7 +160,7 @@ including helpers, for listed reader names followed by `(` and checks the same l
 
 Real gate and hook handlers can also read the account's own state, both in process and when spawned.
 Neither `HOME` nor `XDG_STATE_HOME` redirects that lookup. Use direct calls for reader tests and keep
-[real script runs](#hooks-in-the-tests-process) for entry points and process behaviour.
+[real script runs](test-processes.md#hooks-in-the-tests-process) for entry points and process behaviour.
 A probe script that runs a hook or a command by hand takes the same preload: `node --import ./scripts/test-state.mjs probe.mjs`.
 The hooks in `.githooks/` keep the private words of `.banned-terms.local` out of commit messages and branch names,
 and refuse a commit in the main checkout, one that newly stages a git-ignored file, or one that adds a conflict marker ([Commit guard](hooks.md#commit-guard)).
@@ -205,86 +205,6 @@ the report.
 Its exit 0 would say every read it found is exact, and nothing about one it cannot see, which its head names.
 A test drives such a pair of inodes with `test/rounding-inodes.mjs`, which reports them at the stat, since a
 volume a test can write to hands out small ones.
-
-## Load-independent deadlines
-
-A full local run loads the machine, and a test that races a real deadline then fails at random.
-A test that does not test the deadline itself gives the code the time the test says:
-
-- In process, through the rule's clock seam, such as the ready hold's `now` (`deadlineForge`, `FROZEN` in
-  `test/ready-hold.test.mjs`), or a `Date.now` mock that steps 1 ms a read, which still ends a lock's wait
-  (`test/hook-bash-post.test.mjs`).
-- For a hook run as a program, under a test-owned preload: `test/fixtures/frozen-clock.mjs` stands `Date.now` at the
-  process's start, so the ready hold gives each `gh` call its 3.5 s; `test/fixtures/frozen-performance.mjs` stands
-  `performance.now`, the guards' clock (`lib/deadline.mjs`), at `FROZEN_PERFORMANCE_MS` from the hook's start (`late`
-  in `test/guard-budget.test.mjs`). The plugin reads no test switch: a real session's hook keeps its whole deadline.
-- `node --import test/fixtures/gh-spawns.mjs <cli>` records each `gh` call in the command's process before the spawn,
-  with the time limit and signal asked for, and in `<GH_SPAWN_LOG>.exits` the status and signal it ended with.
-  Assert what was asked, never the wall time from it.
-- `node --import test/fixtures/waits.mjs <hook>` with `WAIT_LOG` set records each sleep and `Atomics.wait` it starts:
-  "at once" is no wait at all.
-- A "fast" claim bounds processor time: `process.cpuUsage()` around an in-process call, or
-  `node --import test/fixtures/cpu-used.mjs <cli>` with `CPU_USED_LOG`, which counts that process alone.
-  Over a large fixture that bound is wide and belongs to the runners, not to one machine: derive its constant, and
-  count what can be counted beside it, as [Where a case bounds processor time](test-processes.md#where-a-case-bounds-processor-time) does.
-- A kill a test gives a run it starts, such as spawnSync's `timeout`, stops a run that never ends and asserts nothing.
-  Set it far above any time the run can take, never at the deadline the code races: that kill counts node's own start
-  and every read before the code under test, which a loaded machine stretches while the work stays the same, so it fails
-  for a busy machine and passes for an idle one on the same code (`HANG_STOP` in `test/guard-budget.test.mjs`).
-  `node --import test/fixtures/slow-start.mjs <hook>` with `SLOW_START_MS` blocks a hook's start for that long, which is
-  how a loaded machine's slow start is reproduced; it spends no processor time, so a processor-time bound measures the
-  same work with it as without.
-- A kill far out is still the clock: a 120 second one killed a hook whose work costs 600 ms on a machine running ten
-  suites at once. A case that bounds the work a command costs the guards runs in this process instead, with the clock
-  held at their start, so no kill and no wall time takes part and the guards read the whole command however loaded the
-  machine is (the chain and glob cases in `test/guard-budget.test.mjs`). Keep a real process for what only a program
-  shows, such as a delayed start. On the real clock such a case also stops measuring what it names: under load the
-  budget cuts the guards off, the hook refuses the call for the load, and a case that asserts no answer counts that
-  refusal as a pass. Assert the answer the case claims, which the held clock makes load-independent.
-
-A test of the deadline itself keeps the real clock, and no production deadline changes for a test.
-A hook's own answer time is wall clock, so no test bounds it: what says a hook answers inside the host's timeout is its
-deadline ending inside that timeout, checked against `hooks.json`, and the work it does before the deadline, bounded in
-processor time.
-
-## Hooks in the test's process
-
-Each hook script exports its body as `handle`, and runs it only as the main script. A test calls a hook with
-`await hookCall(script, { input, cwd, env })` (`test/hook-call.mjs`), which runs `handle` in the test's own process and
-returns spawnSync's `{ status, stderr, stdout }`, without starting a node process for each call. Calls run one at a
-time: `callHook` (`lib/hook-io.mjs`) swaps in the call's folder and environment, and each call starts with no stopped
-git call and no clone anchor, as a host's fresh process does. A hook with a time budget counts it from the call's start.
-
-`runGit` (`lib/git.mjs`) keeps the answers to the questions the plugin asks most, for as long as the process lives, a
-test file's or a host's: where a checkout's folders are, a config value, the commit a ref names, a file at a commit.
-`lib/git-answers.mjs` gives one again only after it reads every file the answer came from and finds the same text, so a
-test may still change a repository between two calls, and a new kind of question joins that module only with the files its
-answer depends on and a case in `test/git-answers.test.mjs`, which holds each kept answer against a real git after every
-kind of change. A test that counts git calls passes its own spawn, `stubGitSpawn(spawnSync)`, which every call then
-reaches, or calls `forgetGitAnswers()` where a host would start a new process.
-
-A lib call outside `withGitFacts` (`lib/git.mjs`) looks at the repository every time, so a test may change it between two
-calls, such as with `git remote add`. Inside one, a checkout's roots, its prefix, origin's URL, and the remote URLs are
-each read once per folder, until the call ends. A review step runs inside one (`lib/review/run.mjs` reviewStep), so a
-test that changes a repository's remotes or folders does it between steps, or during the bot wait: that wait runs in
-`withoutGitFacts`, which asks git for each read and makes the step forget every answer once the wait ends. Outside a review
-step, one read or write of the review record (`lib/review/state.mjs` readLocalState and writeLocalState,
-`lib/review/record.mjs` recordPass) opens one for that call alone, and inside one it shares the step's, so a test changes
-the remotes between two such calls. The forge reading a record write may ask for runs in `withoutGitFacts` too.
-Two guard reads open one for that call alone as well: the places of a session no Human attends
-(`lib/unattended-write.mjs` unattendedPlaces) and the whole list of a project's state folders (`lib/handoff-guard.mjs`
-stateFolders without `lazy`, whose iterator opens none), so a test changes a repository between two such calls.
-`test/git-call-log.mjs` logs the git calls a test makes: `factReads` gives the fact reads of a call in the test's process,
-and `gitLog` a PATH value for an environment the test hands a call.
-Nothing opens one for a whole process, a hook's or a command's: only an answer checked against its files lasts that long.
-
-A test still starts the script as a program where only a process shows the behaviour: its stdin reading, a `timeout`
-or signal it relies on, exit timing, or a deadline it measures. Keep at least one such run for each hook script a file
-covers, so the script's own entry stays tested. A hook body that reads the clock under `Date.now` can be held still
-in process by replacing `Date.now` around the call, as `test/ready-hold.test.mjs` does.
-
-The tests' git config holds a user identity: without one, git guesses an email from the machine's host name, and on a
-machine whose name does not resolve each clone, checkout, or commit waits about 5 seconds for that lookup.
 
 ## What the tests hold
 
@@ -385,16 +305,9 @@ A case earns its place when it passes with the plugin and fails without it. Resu
 Users receive a change only after its plugin's version changes on main: Claude Code and Codex install from main and
 cache by version. OpenCode is the exception: an entry that follows `#main` gets a merge before its release commit
 ([OpenCode](providers/opencode.md#update)). A version change is a release, and only the release workflow, `.github/workflows/release.yml`, makes one.
-Each plugin of the marketplace versions, tags, and releases on its own: the `PLUGINS` table in `scripts/version.mjs`
-names each plugin's folder, its tag prefix, and the files that carry its version.
-
-| Plugin | Folder | Tags | Version files |
-| --- | --- | --- | --- |
-| `aidrian` | `plugins/aidrian/` | `vX.Y.Z` | both plugin manifests, `plugins/aidrian/package.json` (the OpenCode package), the root `package.json`, `package-lock.json` |
-| `aidrian-mod` | `plugins/aidrian-claude-mod/` | `aidrian-mod-vX.Y.Z` | `.claude-plugin/plugin.json` |
-
-A marketplace entry that sets a version is one more version file, for the plugin its name matches; an entry that sets
-a version under a name no plugin has fails `npm run check`. A table plugin whose folder does not exist yet is skipped.
+Each plugin of the marketplace versions, tags, and releases on its own, and
+[releases.md](releases.md) holds that workflow: the plugins it releases, its two jobs, a merge that lands while it runs,
+a plugin's first release, and how a run is timed.
 
 A pull request never changes a version, so two open pull requests never conflict on it.
 `npm run check` fails when a plugin's version files disagree, and when the branch holds a version other than its merge
@@ -402,44 +315,6 @@ base with `origin/main` in any of them. A plugin new on the branch, with no vers
 version change: its files need only agree. Nor is a version file new on the branch, such as a manifest a host gains:
 the check holds it to the plugin's other files. Main may release while a branch is open: the branch takes the new version
 when it merges main, and need not before. Without `origin/main`, or on `main` itself, that comparison is skipped.
-
-After each merge to main, the workflow runs `node scripts/version.mjs release`. For each plugin, it counts the commits
-since that plugin's latest tag that change its folder; with none, that plugin releases nothing. Otherwise it raises
-the version in every file that carries it, and prints one result line for the plugin. It reads the current version
-from the files that its latest tag holds: a version file a pull request added may hold an older version, from the
-branch's last merge of main, and the release raises it with the others. A first job, with no write token,
-runs `release` and writes its commit and result lines as outputs, then installs with `npm ci --ignore-scripts`.
-On Node 24 it runs the two parts of `npm run check` as separate steps: `npm run check:static`, then `npm test`
-once, without shards. A static failure skips the tests. Either failure blocks the second job.
-
-The second job, the only one with the write token, first fails unless the first job's commit is a full sha that
-is on `origin/main`. It installs nothing, caches nothing, and runs no repository code but `scripts/version.mjs`, one call
-per step: `release --expect` runs `release` again on that commit and fails, before it writes, unless its result lines
-are the first job's; `commit-and-tag --results` commits the version files once as
-`chore(release): aidrian vX.Y.Z, aidrian-mod vX.Y.Z` and tags each released plugin, deciding by each place a
-version is written, so a marketplace that versions both plugins serves one plugin's release and another's first.
-The job then pushes the commit and the tags at once, with no git hook, and publishes each tag's release notes; only
-aidrian's release is marked the repository's latest. A plugin's notes list every pull request merged since that
-plugin's previous tag, the other plugin's too, since both share one history.
-
-To measure the next eligible Release run, use one successful attempt and record the run and attempt numbers.
-For `Release static checks (Node 24)` and `Release npm test (Node 24, unsharded)`, subtract each step's `started_at`
-from its `completed_at`. The suite time includes npm, runner overhead and cleanup, not installation or static checks.
-A missing or unsuccessful step gives no sample. Keep attempts separate. Never start or retry a release for timing.
-The first job checks out current main and applies the version changes, so the event SHA need not identify the code tested.
-Report the checked revision as unknown unless existing metadata establishes it independently. Do not use logs to fill gaps.
-
-A pull request that merges while that run works does not make it start over. The release commit stays on the commit the
-first job checked, so a tag on it never names a tree no check passed on; the exception is a plugin's first release, which
-tags the older commit that added its manifest. When main moved, the push step merges the release commit onto the newest
-main, with the newest main as first parent, and pushes that merge with the tags: both land, or neither. Hosts install from
-main, so the new version there also holds the newer merges, each checked in its own pull request, and the next run checks
-them together, as after any merge that follows a release. The step checks out and runs nothing from the newest main.
-
-A failed fetch or push is tried again on the newest main, five tries in all. Neither ever rewrites main or a tag, and main
-takes the push only while it is still the commit the try fetched. The step fails,
-pushing nothing, when the release commit does not merge cleanly, when main was rewritten, or when the fifth try fails. The
-run that a newer merge queued then releases from the newest main by itself; start one by hand only when none is queued.
 
 The commit subjects pick the level. Main takes squash merges, so each subject is a pull request's title, and the
 `PR title` workflow fails a title that is not a Conventional Commit subject, such as `fix(hooks): let a hook pass`.
@@ -461,19 +336,6 @@ raise it after that release ships, in a later pull request: before the release, 
 To try a change in a local install, `npm run bump` raises aidrian's version in the working tree (`minor` or `major` as
 an argument; patch by default), so the host sees a new version. Set it back before you commit: `npm run check` fails
 until you do.
-
-A plugin's first release happens when no tag of its prefix exists anywhere in the repository. It takes the version in
-the plugin's manifest, with no bump, changes no file, and tags the commit that added the manifest, which is already on
-main. When a later commit changes the plugin's folder before that first tag exists, the first release is refused, since
-the tag would name a version whose installs got later content: the release log names the tag and the commit, the other
-plugins still release, and the run fails at its last step, `tag-check`, until a person pushes that tag by hand:
-`git tag -a aidrian-mod-vX.Y.Z <commit> -m "aidrian-mod vX.Y.Z" && git push origin refs/tags/aidrian-mod-vX.Y.Z`.
-The next run releases the later commits from it.
-
-The release fails, changing no file, when a plugin's tag exists but none is reachable from main, or its latest tag is
-not the version in its files. It fails the same way when a plugin has no tag of its prefix and the history cannot
-show a first release: the clone is shallow, or the commit that added the manifest holds another version than the files,
-as `aidrian`'s does in a clone with no tags. Tag the commit that set the version by hand, as the message says.
 
 ## Not included
 

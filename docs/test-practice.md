@@ -64,9 +64,9 @@ claims about `aidrian pr checks`.
   Use the smallest independent fixture. Vary inputs in memory rather than rebuilding the same repository
   for each row. Reuse an existing helper before adding setup, a wrapper or another layer of fixtures.
 - Prefer a direct function call, [cliCall](test-processes.md#commands-in-the-tests-process) or
-  [hookCall](contributing.md#hooks-in-the-tests-process). Keep real Git for history and trust decisions,
+  [hookCall](test-processes.md#hooks-in-the-tests-process). Keep real Git for history and trust decisions,
   real refusal and handover paths, and real processes for entry points, stdin, signals and exit behaviour.
-  Keep [deadline tests](contributing.md#load-independent-deadlines) on the clock they test.
+  Keep [deadline tests](test-processes.md#load-independent-deadlines) on the clock they test.
 - Compare like runs with the same cases and loop counts. Check Git calls **and** total direct starts in
   the [process table](test-processes.md#child-process-budget). Moving work to descendants hides it from
   the counter; it does not save work. Spare budget is not a reason to repeat setup.

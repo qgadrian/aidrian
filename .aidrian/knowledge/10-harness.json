@@ -8,15 +8,19 @@
       "tags": []
     },
     "contributing.md": {
-      "summary": "npm run build and check, CI jobs, machine load and waiting for a quiet machine, deadlines, the test clock, hooks in the test's process, skill evals, versions.",
+      "summary": "npm run build and check, CI jobs, pushing first, changed-test selection, machine load and a quiet machine, skill evals, the version rule a pull request keeps.",
       "tags": ["harness_engineering", "docs"]
+    },
+    "releases.md": {
+      "summary": "The release workflow: the plugins and version files it releases, its two jobs, a merge mid-run, a plugin's first release, failure modes, timing a run.",
+      "tags": []
     },
     "test-practice.md": {
       "summary": "Writing and reviewing tests: attributing a failure, assertion mutation, restores, run output, set membership, fixtures, hookCall, process-proof, checks-removed.",
       "tags": ["testing", "review", "harness_engineering"]
     },
     "test-processes.md": {
-      "summary": "The child-process budget of each test file and its rule, deriving a case's processor-time constant, and commands in the test's process (cliCall, runCli).",
+      "summary": "Child-process budget per test file, deriving a processor-time constant, load-independent deadlines and clock seams, hooks and commands in the test's process.",
       "tags": []
     },
     "architecture.md": {

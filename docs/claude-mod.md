@@ -3,7 +3,7 @@
 `aidrian-mod` is an optional Claude Code mod that shows the session snapshot of the `aidrian` plugin, and more,
 in a band above the prompt, an `/aidrian-mod` pane, and notifications.
 Its source is [`plugins/aidrian-claude-mod/`](../plugins/aidrian-claude-mod/), and it ships from the same
-marketplace with its own version and `aidrian-mod-v*` tags ([Versions](contributing.md#versions)).
+marketplace with its own version and `aidrian-mod-v*` tags ([Releases](releases.md#what-each-plugin-releases)).
 It is a Claude Code mod alone; Codex has no mod surface, and the [status line fallback](#the-status-line-fallback)
 gives the snapshot's line without it.
 

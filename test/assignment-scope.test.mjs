@@ -79,3 +79,22 @@ test('orchestration resumes after CI without bypassing waits or approvals', () =
   assert.ok(dispatch.includes('Stop only if done, paused, cancelled or blocked.'));
   assert.ok(workflow.includes('**The stop rule.** Stop rounds'));
 });
+
+// The `Handoff file:` line has one sense for the sender and had none for the receiver. The orchestrator's own text and
+// `references/briefs.md` both told the sender to name the path; nothing either side wrote said what the line is for. So
+// four agents in one day reported the named file absent from disk, having opened it as though context were waiting
+// there, and fell back to the prompt. The brief now has to carry the sense itself, because the receiving agent reads
+// neither this reference nor the orchestrator's role: the brief is the only text both sides share.
+test('the handoff marker is written as a destination, so the receiving agent cannot read it as an input', () => {
+  const section = readFileSync(new URL('../plugins/aidrian/skills/orchestration/references/briefs.md', import.meta.url), 'utf8')
+    .split('## The handoff file\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
+  assert.match(section, /a destination, never an input/u);
+  assert.match(section, /nothing is placed there for the agent/u);
+  assert.ok(section.includes('say `write your handoff to` rather than naming the file alone'));
+  assert.match(section, /put context the agent needs in the brief itself/u);
+  // The sense is stated here and not in the orchestrator's own role file, which sits a few bytes under the cap
+  // test/plugin.test.mjs holds it to; what that file must keep is the pointer to this reference, which it reads before
+  // its first brief, so the two together are what puts the sense in every brief.
+  const role = readFileSync(new URL('../plugins/aidrian/agents-src/coordination/orchestrator.md', import.meta.url), 'utf8');
+  assert.match(role, /`Handoff file: <path>` line,\n {2}as the `orchestration` skill's `references\/briefs\.md` says\./u);
+});

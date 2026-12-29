@@ -12,7 +12,7 @@ import { configAgents, translate } from '../plugins/aidrian/lib/agent-registrati
 import { definitionFields } from '../plugins/aidrian/lib/definition-fields.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import {
-  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER,
+  ATTENDED_CAVEAT, DISCOVERY_FOLDERS, EXTERNAL_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, mcpExclusion, GENERATED_MARKER,
   HOST_ACTIONS, MISSING_SERVER, MISSING_SERVER_FIX, TARGET_FOLDER, acceptDefinition, capabilitiesOf,
   carriedPermissions, declaredSkills, definitionBytes, grantsMoreThan, mcpAction, RuleRefusal, shownRule,
   WIDENED_SKILLS, deniedFirstAsks, generatedByUs, permissionsFor, renderDefinition, shownValue, systemPrompt, toolList,
@@ -390,6 +390,16 @@ test('the caveats state the guarantee, the precedence risk, and nothing more of 
   assert.doesNotMatch(PRECEDENCE_CAVEAT, /the only thing that distinguishes/u, 'no discriminator is offered');
   // R7-18: the summary says `mapped`, since a grant that carried nothing over gets no ask and its own warning instead.
   assert.match(PERMISSION_CAVEAT, /each mapped grant is asked for/u);
+  // What "everything is denied first" costs a role that no dropped tool shows, and which read as a missing file for a
+  // whole day of dispatches: `external_directory` is asked on top of read and edit for a path outside the session
+  // directory, so the leading deny takes the handoff file and an installed plugin's skill references with it. Pinned
+  // whole, because each clause is a separate claim a rewrite can lose: the action, what it rides on, the two things it
+  // costs, and the rule a person adds. The rule is named and not emitted -- that choice is the comparison's exemption.
+  assert.equal(EXTERNAL_CAVEAT, 'The first deny also covers external_directory, which OpenCode asks on top of read and edit for a path outside the session directory, so a generated role reaches neither the handoff file under `aidrian state` nor an installed plugin\'s skill references: add a reviewed { "action": "external_directory", "resource": "*", "effect": "ask" } by hand to a role that needs them.');
+  assert.ok(HOST_ACTIONS.includes('external_directory'), 'the caveat names an action this file already knows is the host\'s own');
+  assert.match(EXTERNAL_CAVEAT, /handoff file under `aidrian state`/u, 'the first thing the denial costs');
+  assert.match(EXTERNAL_CAVEAT, /installed plugin's skill references/u, 'and the second, which no project folder holds');
+  assert.match(EXTERNAL_CAVEAT, /add a reviewed \{ "action": "external_directory", "resource": "\*", "effect": "ask" \} by hand/u);
   const { permissions: partial, unmapped, warnings } = permissionsFor({ tools: ['Read', 'Bash'] });
   assert.deepEqual(asked(partial), ['read:*'], 'Bash without both Write and Edit carries no ask');
   assert.deepEqual(unmapped, ['Bash']);

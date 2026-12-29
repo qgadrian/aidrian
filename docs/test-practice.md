@@ -10,6 +10,13 @@ with its guard removed because something else refused the same thing — a write
 exchange and sent its reading within the same millisecond, so the rule that keeps the newer reading turned the
 write away and the case passed either way.
 
+Mutate a new assertion before reporting it: it counts once the thing it is about has been changed and the case
+watched to fail. One written from the text its author has just written inherits whatever that text got wrong and
+passes for the wrong reason — a phrase check satisfied by a negative list elsewhere in the same section, a guard
+that could not fire because slicing at a missing heading returns a truthy character — and writing it more
+carefully is not the fix. Key a check to a value read from source rather than to prose the author controls, which
+is what deriving a text's claim from the function does below.
+
 Assert the observable result: which paths changed, which operation was refused, what the next session
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,
 copies of the policy in the expected result and assertions that merely repeat the implementation.

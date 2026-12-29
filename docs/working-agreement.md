@@ -79,7 +79,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   An older or stripped-down platform, such as an old macOS or BusyBox, gets no fallback, version note, or gate.
   A review finding that only such a platform meets is out of scope: answer it with this rule, and change nothing.
 - Keep each mechanism small. When review keeps finding edge cases of one mechanism, simplify or remove it,
-  or state the residual in the pull request; never add a gate for every case.
+  or state the residual in the pull request; never add a gate for every case. A round whose findings all read
+  "reuse what X already does" or "X already records this" is that rule arriving: delete the second copy and defer
+  to the first, which closes them together, rather than patching the copy for another round.
 - A change to a surface updates that surface's doc in the same branch, and [agents-and-skills.md](agents-and-skills.md)
   when an agent or skill is added, renamed, or removed. Correcting a claim that went stale searches for what a reader
   would conclude from it, not only for the sentence that states it: the same claim also stands as a consequence, or as

@@ -4271,15 +4271,15 @@ before any of them is declared over this route:
 - Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
   200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
   wants every entry pages unordered after its first read. No run has followed a cursor across a session too long for
-  one page, live or in tests — the follows above ended on sessions one page held whole — and one read is not the
-  history: `limit` caps at 200 (`limit=201` answers
-  `400 InvalidRequestError: Expected a value less than or equal to 200`), and a page is expensive. Five full pages
-  measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB — about 4 to 24 KB a row, against the tail's own
-  5 to 20 KB — and a second reading of three full pages, at 353 KB, 535 KB and 629 KB, falls inside that spread. By
-  arithmetic on the largest, one page alone is roughly 30 per cent of the whole 8 MiB a projection may spend, against
-  the 20 pages and 8 MiB this route's own reader in the bridge allows one
-  (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is not the attendance
-  reader named below).
+  one page, live or in tests: the `limit=200` follows above ended on sessions one page held whole, and the three-row
+  hop just named went one page into a session it did not. One read is not the history either — `limit` caps at 200,
+  with `limit=201` answering `400 InvalidRequestError: Expected a value less than or equal to 200` — and a page is
+  expensive. Five full pages measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, about 4 to 24 KB a
+  row against the tail's own 5 to 20 KB, beside a second reading of three full pages at 353 KB, 535 KB and 629 KB,
+  which overlaps that spread and reaches a little below it. By arithmetic on the largest, one page alone is roughly
+  30 per cent of the whole 8 MiB a projection may spend, against the 20 pages and 8 MiB this route's own reader in
+  the bridge allows one (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is
+  not the attendance reader named below).
 - Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
   the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
   narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.

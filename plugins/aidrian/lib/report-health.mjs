@@ -340,7 +340,12 @@ function decisionsSignal(rows, sinceMs, { decisionMinSample, decisionOverridePer
   // The share as the view prints it: a whole number, or a tenth where rounding up would read as reaching the threshold.
   const percent = share === null ? null : !reached && Math.round(share) >= decisionOverridePercent ? Math.floor(share * 10) / 10 : Math.round(share);
   const sample = { n: reviewed.length, of: 'decisions the Human reviewed' };
-  const base = { sample, overridden: overridden.length, percent, made: latestRows(inWindow, 'decision_made', 'key').length, past_pause: latestRows(inWindow.filter((row) => row.past_pause === true), 'decision_made', 'key').length, escalated: latestRows(inWindow, 'decision_escalated', 'key').length };
+  const base = {
+    coverage: { source: 'dispatch-log', excludes: ['confined-issue-session-decisions'] },
+    sample, overridden: overridden.length, percent, made: latestRows(inWindow, 'decision_made', 'key').length,
+    past_pause: latestRows(inWindow.filter((row) => row.past_pause === true), 'decision_made', 'key').length,
+    escalated: latestRows(inWindow, 'decision_escalated', 'key').length,
+  };
   if (sample.n < decisionMinSample) return { status: NOT_ENOUGH, ...base };
   if (!reached) return { status: OK, ...base };
   const byClass = new Map();
@@ -521,6 +526,7 @@ export function formatHealth({ thresholds, problems, signals }, { file, since, s
   const past = decisions.past_pause ? ` (${decisions.past_pause} past a domain's pause, under full autonomy)` : '';
   lines.push(`${head('Decisions', decisions)} (${n(decisions.sample.n, thresholds.health.decisionMinSample)} reviewed); ${overrides}${decisions.made} made alone${past}, ` +
     `${decisions.escalated} escalated (${thresholds.health.decisionOverridePercent}% overridden or more is a problem)`);
+  lines.push('    Coverage: dispatch-log only; counts omit decisions made in confined project-run issue sessions, including decisions past a pause, because those sessions cannot write the dispatch log.');
   const trend = cost.change_percent === null ? '' : `; ${money(cost.newer.avg_usd)} a session in the newer half against ${money(cost.older.avg_usd)}, ` +
     `${cost.change_percent >= 0 ? 'up' : 'down'} ${Math.abs(cost.change_percent)}% (threshold ${thresholds.health.costRisePercent}%)`;
   const keptLogged = cost.kept_logged ? `, ${cost.kept_logged} of them at the price they logged and left out of the halves` : '';

@@ -87,6 +87,48 @@ test('a test run is read through wrappers and redirects, and keyed the same way 
   assert.ok(!isFullSuite(invocation('npm test -- test/a.test.mjs'), TESTING), 'one file is no full suite');
 });
 
+// Configured commands cannot turn xargs into evidence: its input, not these words, decides what it runs.
+const XARGS_COMMANDS = ['xargs npx jest && node --version', 'xargs npx jest', 'env CI=1 /usr/bin/xargs npx jest'];
+const XARGS_TESTING = { ...TESTING, fullSuite: ['xargs npx jest', 'make smoke'] };
+
+test('configured xargs records no test rows, without excluding a later ordinary runner', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of XARGS_COMMANDS) {
+    assert.deepEqual(testRuns(command, '/w', XARGS_TESTING), [], command);
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, testing: XARGS_TESTING, tree }), [], command);
+  }
+  assert.deepEqual(testRuns('xargs npx jest', '/w', { changedCommand: 'xargs npx jest' }), []);
+  const rows = checkRows({ command: 'xargs npx jest && make smoke', cwd: '/w', output: JEST_PASS, exitZero: true, testing: XARGS_TESTING, tree });
+  assert.deepEqual(rows.map(({ command, status, pass }) => [command, status, pass]), [['make smoke', 'passed', 5]]);
+});
+
+test('configured xargs is never a full suite, including normalized wrappers', () => {
+  for (const command of XARGS_COMMANDS) assert.equal(isFullSuite(invocation(command), XARGS_TESTING), false, command);
+  assert.equal(isFullSuite(invocation('make smoke'), XARGS_TESTING), true);
+  assert.equal(isFullSuite(invocation('make smoke file.test.js'), XARGS_TESTING), false);
+});
+
+test('configured xargs supplies no quoted claim key', () => {
+  for (const command of XARGS_COMMANDS) {
+    assert.deepEqual(passClaims(BODY([`- \`${command}\` passed.`]), { testing: XARGS_TESTING }), [], command);
+  }
+  assert.deepEqual(passClaims(BODY(['- `git status && make smoke` passed.']), { testing: XARGS_TESTING }), [],
+    'later-segment claim parsing remains outside this change');
+});
+
+test('configured xargs supplies no bare claim key, while ordinary configured claims keep their evidence', () => {
+  for (const suite of ['xargs npx jest', 'env CI=1 /usr/bin/xargs npx jest']) {
+    const testing = { fullSuite: [suite, 'make smoke'] };
+    for (const command of XARGS_COMMANDS) assert.deepEqual(passClaims(BODY([`- ${command} passed.`]), { testing }), [], command);
+    for (const line of ['- make smoke passed.', '- `make smoke` passed.']) {
+      const claims = passClaims(BODY([line]), { testing });
+      assert.deepEqual(claims.map(({ key }) => key), ['make smoke']);
+      assert.equal(unsupportedClaims(claims, []).length, 1);
+      assert.deepEqual(unsupportedClaims(claims, [{ command: 'make smoke', status: 'passed', pass: 5 }]), []);
+    }
+  }
+});
+
 // A jest run of named test files, as a body line quotes it (#548): the record and the claim read the quoted command the
 // same way, so only a run of those same files supports it.
 test('a jest run by test paths supports a body line that quotes it, and only a run of those files does', () => {
@@ -728,6 +770,45 @@ test('the PostToolUse hook records a finished run, and nothing for one stopped o
   await call(postPayload('W=/x; env -C "$W" npm run check', { cwd: dir, session: 'rec-3', stdout: 'ℹ pass 7\nℹ fail 0\n' }));
   assert.deepEqual(recorded('rec-3').map(({ command, status, pass, tree: at, trackedTree, folder }) => ({ command, status, pass, at, trackedTree, folder })),
     [{ command: 'npm run check', status: 'passed', pass: 7, at: null, trackedTree: null, folder: 'unknown' }]);
+});
+
+test('configured xargs gets no PostToolUse row, push-first classification, or claim-consumer credit', async () => {
+  // process-proof: the hook and both consumers read a real project's config and an unpushed commit.
+  const { dir, git } = repo({ config: { version: 1, testing: XARGS_TESTING } });
+  // process-proof: push-first needs a remote copy that lacks the next commit.
+  git('push', '-q', 'origin', 'feat/x');
+  writeFileSync(path.join(dir, 'fix.txt'), 'fix\n');
+  // process-proof: stage the only change so the next commit is genuinely ahead of the remote.
+  git('add', 'fix.txt');
+  // process-proof: a second real commit makes the ordinary full-suite control refuse.
+  git('commit', '-qm', 'fix');
+  const now = Date.now() + 3_600_000;
+  const session = 'configured-xargs';
+  let recordReads = 0;
+  const claim = (line) => prBody(`gh pr create --draft --title x --body-file - <<'EOF'\n${BODY([line])}EOF`, {
+    cwd: dir, env: ENV, input: { session_id: session }, listOpenPrs: () => [],
+    readRuns: () => { recordReads += 1; return recorded(session); },
+  });
+  for (const command of XARGS_COMMANDS.slice(0, 2)) {
+    // process-proof: real PostToolUse stdin and script entry must leave no persisted row for either xargs form.
+    const ran = runScript('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, stdout: JEST_PASS }));
+    assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', '']);
+    assert.deepEqual(recorded(session), [], command);
+    assert.equal(pushFirst(command, { cwd: dir, env: {}, now }), null, command);
+    assert.equal(claim(`- \`${command}\` passed.`), null);
+    assert.equal(claim(`- ${command} passed.`), null);
+    assert.equal(recordReads, 0, 'unrecognized xargs text consults no evidence and certifies no pass');
+  }
+  assert.match(pushFirst('xargs npx jest && make smoke', { cwd: dir, env: {}, now }), /^Blocked: `make smoke` runs the full suite/u);
+  assert.match(claim('- `make smoke` passed.') ?? '', /^Blocked: the `## Tests run` section says `make smoke` passed/u);
+  assert.ok(recordReads > 0, 'the ordinary claim reaches the evidence consumer');
+  const ran = await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), {
+    input: JSON.stringify(postPayload('xargs npx jest && make smoke', { cwd: dir, session, stdout: JEST_PASS })), env: ENV,
+  });
+  assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', '']);
+  assert.deepEqual(recorded(session).map(({ command, status, pass }) => [command, status, pass]), [['make smoke', 'passed', 5]]);
+  assert.equal(claim('- `make smoke` passed.'), null);
+  assert.equal(claim('- make smoke passed.'), null);
 });
 
 // Another session removed this session's starting worktree: the host sends the home folder as its cwd, and the session

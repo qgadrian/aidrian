@@ -3405,6 +3405,10 @@ A test run is a command of config.json [`testing.fullSuite`](config.md#testing) 
 and its pnpm, yarn, and bun forms, `node --test`, vitest, jest, pytest, `go test`, `cargo test`, `mix test`, rspec,
 `make test`, `make check`, or `aidrian test changed`, read through wrappers such as `rtk`, `timeout`, and `npx`, with
 redirects dropped. A project's own script, such as `npm run check`, counts once `testing.fullSuite` names it.
+Runs through `xargs` never count, even when `testing.fullSuite` or `testing.changedCommand` names them: they write
+no check-run row, count as no full suite for push first, and supply no quoted or bare pass-claim key.
+An unrecognized statement is not verified evidence. A later ordinary test command on the same line still records
+its own run; quoted claims still read only the first command that is not a directory change.
 A key past 300 characters keeps its first 300 and a digest of the whole, so a run of other files is never its run.
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.
 A call stopped, started in the background, or moved there at its timeout records nothing: no hook sees it end.

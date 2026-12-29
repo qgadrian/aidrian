@@ -127,6 +127,8 @@ export function isTestRun(invocation, testing = {}) {
   const words = aidrianArgs(invocation)?.map((token) => token.text);
   if (words) return words[0] === 'test' && words[1] === 'changed';
   const key = fullKey(invocation);
+  // xargs builds its runs from input the record cannot read; configuration cannot grant it test credit.
+  if (startsWith(key, 'xargs')) return false;
   if (key.startsWith('node ') && key.split(' ').includes('--test')) return true;
   const configured = [...(testing.fullSuite ?? []), ...(testing.changedCommand ? [testing.changedCommand] : [])].map(keyOfText);
   return [...TEST_PREFIXES, ...configured].some((prefix) => prefix && startsWith(key, prefix));
@@ -140,7 +142,11 @@ function keyOfText(text) {
 
 // Whether the readInvocation result runs one of `testing.fullSuite` as written, with no more arguments: `npm test -- f`
 // runs one file, and is no full suite.
-export const isFullSuite = (invocation, testing = {}) => !invocation.dynamic && (testing.fullSuite ?? []).map(keyOfText).includes(fullKey(invocation));
+export function isFullSuite(invocation, testing = {}) {
+  if (invocation.dynamic) return false;
+  const key = fullKey(invocation);
+  return !startsWith(key, 'xargs') && (testing.fullSuite ?? []).map(keyOfText).includes(key);
+}
 
 // The test runs on the top level of `command`, as { key, folder, carries }: `folder` the folder it runs in, `cwd` when
 // nothing on the line moves it, or null when the command does not tell it, as with a folder a variable holds, whose value
@@ -601,7 +607,7 @@ const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\
 // report quotes other agents and pull request bodies; a pull request body's `## Tests run` section is its author's own,
 // so that rule reads every line.
 export function passClaims(body, { section = 'Tests run', testing = {}, ownOnly = false } = {}) {
-  const suites = (testing.fullSuite ?? []).map(keyOfText).filter(Boolean);
+  const suites = (testing.fullSuite ?? []).map(keyOfText).filter((key) => key && !startsWith(key, 'xargs'));
   const own = { said: saidBefore(suites), ends: endsAtCommand(suites) };
   const texts = ownOnly && section === null ? reportTexts(String(body)) : [body];
   return texts.flatMap((text) => textClaims(text, { section, testing, ownOnly, suites, own }));

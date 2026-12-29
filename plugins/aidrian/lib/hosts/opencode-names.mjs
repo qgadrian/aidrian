@@ -1,14 +1,17 @@
 // The one table of OpenCode's tool names and the standard names they stand for, which the adapter (opencode.mjs) reads,
 // and the bridge (plugins/aidrian/opencode/bridge.mjs) too, to pick a call's routes by the standard name. It imports
-// nothing, not even another lib file, so the bridge loads it in OpenCode's Bun. The names come from the source of
-// OpenCode 2.4.1: each built-in tool's `name` constant, and the effective name its tool registry gives a tool,
-// `<namespace with "." as "_">_<name>` with each character outside [a-zA-Z0-9_-] as `_` (core/src/tool/runtime.ts).
+// nothing, not even another lib file, so the bridge loads it in OpenCode's Bun. The name a hook receives is the
+// effective name the tool registry gives a tool, `<namespace with "." as "_">_<name>` with each character outside
+// [a-zA-Z0-9_-] as `_` (core/src/tool/runtime.ts), where a built-in tool's own name is its `name` constant.
+// Which tools a host registers is a reading rather than a rule, so test/opencode-names.test.mjs records the reading it
+// was taken from, the version it was read on beside it, and re-reads the installed host against that record.
 
 // Each built-in tool, by the name a hook receives, and the standard tool of the same job. `patch` edits, adds, moves, and
 // deletes files, all of which Edit's permission rules govern on Claude Code. `subagent` reads as Agent, the name
 // Claude Code gives its subagent tool today; hooks.json matches its older name, Task, beside it. A built-in tool with
 // no standard tool of the same job is listed in docs/providers/opencode.md, and test/opencode-names.test.mjs holds the
-// two lists to the tools OpenCode 2.4.1 registers.
+// two lists to the tools the installed OpenCode registers. `webfetch` is kept for the releases that register it:
+// the reading on 2.7.0 found no such tool, since 2.7.0 replaced it with `fetch()` inside Code Mode.
 const TABLE = new Map([
   ['shell', 'Bash'], ['read', 'Read'], ['edit', 'Edit'], ['write', 'Write'], ['patch', 'Edit'], ['glob', 'Glob'],
   ['grep', 'Grep'], ['webfetch', 'WebFetch'], ['websearch', 'WebSearch'], ['skill', 'Skill'], ['subagent', 'Agent'],
@@ -16,10 +19,11 @@ const TABLE = new Map([
   ['opencode_list_mcp_resources', 'ListMcpResourcesTool'], ['opencode_read_mcp_resource', 'ReadMcpResourceTool'],
 ]);
 
-// The namespaces OpenCode's own tools register under: none of them is an MCP server's, though a server may be named
-// so. An MCP server's namespace is its name with each character outside [a-zA-Z0-9_-] as `_` (core/src/tool/mcp.ts),
-// so it holds no `.`, and a namespace past this list, a plugin's included, reads as a server.
-const OWN_NAMESPACES = new Set(['opencode', 'automation', 'machine', 'browser']);
+// The namespaces OpenCode's own tools register under, a tool of a plugin it ships included, such as `browser` and
+// `console_watch`: none of them is an MCP server's, though a server may be named so. An MCP server's namespace is its
+// name with each character outside [a-zA-Z0-9_-] as `_` (core/src/tool/mcp.ts), so it holds no `.`, and a namespace
+// past this list, one a plugin the project installs registers under included, reads as a server.
+const OWN_NAMESPACES = new Set(['opencode', 'automation', 'machine', 'browser', 'console_watch']);
 const SERVER = /^[A-Za-z0-9_-]+$/u;
 
 const normalized = (name) => name.replace(/[^a-zA-Z0-9_-]/gu, '_');

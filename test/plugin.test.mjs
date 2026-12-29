@@ -15,6 +15,7 @@ import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs'
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
@@ -799,6 +800,28 @@ test('the ownership rule obliges the review loop and the ready step on every hos
   for (const host of ['Claude Code', 'Codex', 'OpenCode']) assert.doesNotMatch(duty, new RegExp(host, 'u'), `the duty is not scoped to ${host}`);
   assert.match(rule.slice(merge), /where merging is barred outright, as on OpenCode, it reports the reviewed head for Adrian to merge\./u,
     'a session that cannot merge still owns the draft to ready, and hands the head over');
+});
+
+test('the turn-end rule forbids naming an undispatched action, and the check fires on every phrase it quotes', () => {
+  // Lesson dab49cc2: a session wrote "sending it for review next" and ended the turn with that call undispatched,
+  // repeatedly, on the turn that relayed several background results. The rule belongs in the always-loaded doc, and
+  // every phrase it quotes as the shape is one the Stop hook's announce check reads, so neither drifts from the other.
+  const lead = '- Never end a turn naming an action that is not dispatched.';
+  const agreement = readFileSync(path.join(ROOT, 'docs/working-agreement.md'), 'utf8');
+  const start = agreement.indexOf(lead);
+  assert.ok(start > 0, `the one always-loaded doc of this repository carries the rule, as "${lead}"`);
+  const bullet = agreement.slice(start).split(/\n- /u, 1)[0].replace(/\s+/gu, ' ');
+  assert.match(bullet, /either its call goes in the same turn or the sentence comes out/u, 'both ways out of the sentence');
+  assert.match(bullet, /The turn that relays several background results is where a named dispatch slides past/u,
+    'the turn the lesson found, which is the one the check exists for');
+  assert.match(bullet, /"tell the user what you launched and end the response" covers the turn that launched something, never the turn that only named it/u,
+    'the misread of the host\'s own guidance that reinforced the habit');
+  const quoted = [...bullet.matchAll(/"([^"]+)"/gu)].map(([, phrase]) => phrase).filter((phrase) => !phrase.startsWith('tell the user'));
+  assert.deepEqual(quoted, ['sending it for review next', 'HAL9K will report when the shards land'], 'the shapes the lesson recorded');
+  for (const phrase of quoted) {
+    assert.ok(announceReason({ message: `${phrase[0].toUpperCase()}${phrase.slice(1)}.`, ai: 'HAL9K', human: 'Adrian' }),
+      `the announce check sends back the turn that ends on "${phrase}"`);
+  }
 });
 
 test('github.reviewLoop follows a draft however it was opened, not pr-write having ended', () => {

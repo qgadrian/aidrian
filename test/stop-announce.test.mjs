@@ -1,12 +1,13 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { ANNOUNCE_LEAD, announcedWork, announceReason, lastParagraph, QUESTION_TOOL } from '../plugins/aidrian/lib/stop-announce.mjs';
+import { hookCall } from './hook-call.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const NAMES = { ai: 'HAL9K', human: 'Adrian' };
@@ -51,6 +52,46 @@ test('each announce phrase fires, in any case, in the last paragraph', () => {
     'Next up: HAL9K drafts the issue.',
     'Done with the first part.\n\nNEXT, HAL9K IMPLEMENTS THE SECOND.',
   ]) assert.ok(fires(message), message);
+});
+
+// Lesson dab49cc2: the turn relaying several background results is the one where a dispatch the same message names
+// slides past. These are the shapes that session wrote, each of which the check read as a finished report.
+test('an action named and not dispatched fires, in future tense or as the next thing', () => {
+  for (const [message, phrase] of [
+    ['Sending it for review next.', 'Sending it for review next.'],
+    ['The head is pushed and green. Sending it for review next.', 'Sending it for review next.'],
+    ['**Dispatching the reviewer next.**', 'Dispatching the reviewer next.'],
+    ['HAL9K will report when the shards land.', 'HAL9K will report'],
+    ['I will report when #1385 lands.', 'I will report'],
+    ['Three results landed, all green.\n\nHAL9K will send #1390 for review.', 'HAL9K will send'],
+    ["I'll push the branch.", "I'll push"],
+    ['HAL9K will then open the pull request.', 'HAL9K will then open'],
+    ["We're going to dispatch the reviewer.", "We're going to dispatch"],
+    ['HAL9K will hand the findings to the owners.', 'HAL9K will hand'],
+    ['Next: sending it for review.', 'Next: sending'],
+    ['Next up: pushing the branch.', 'Next up: pushing'],
+  ]) {
+    const reason = announceReason({ message, ...NAMES }) ?? '';
+    assert.ok(reason.startsWith(`${ANNOUNCE_LEAD} ("${phrase}").`), `${message} -> ${reason || 'silent'}`);
+    assert.doesNotMatch(reason, /\n/u, 'the quoted phrase stays on the reason`s one line');
+  }
+});
+
+test('a named action that waits, defers, or belongs to the Human does not fire', () => {
+  for (const message of [
+    'Sending it for review next?',
+    'HAL9K sends it for review once Adrian approves.',
+    'HAL9K will report the result once Adrian asks.',
+    'HAL9K will report on it tomorrow.',
+    'HAL9K will send it for review in the next session.',
+    "Merged.\n\nNext step: reviewing the release is Adrian's responsibility.",
+    'Merged.\n\nNext step: reviewing the release is assigned to Adrian.',
+    'The reviewed head is d8745035; Adrian merges it.',
+    'The next session writes the plan.',
+    'The review loop ran; the findings are in the manifest.',
+    'Review rounds: 3. The send-back names the file.',
+    'HAL9K will continue to use this format.',
+  ]) assert.ok(!fires(message), message);
 });
 
 test('a question, a wait on the Human, another actor, or an earlier paragraph does not fire', () => {
@@ -220,6 +261,27 @@ test('a chain of busy idles in one turn gets one send-back, not one each', (t) =
   // process-proof: a second busy idle of the same turn must stay quiet with that send-back on the transcript, which is
   // what keeps an unsuppressed check from firing on every result that lands.
   assert.deepEqual(stop({ ...busy, stop_hook_active: true }), QUIET, 'the next busy idle of the same turn');
+});
+
+// docs/hooks.md: this check needs no transcript, so it is blind on no host. What silences the review-loop check's draft
+// half on Codex and OpenCode is `draftReminder` needing the turn's tool actions, which only a transcript gives, and both
+// hosts declare `transcripts: false`. The turn's final text is a different field, and the payload below, captured from a
+// live OpenCode root idle, carries it with no transcript path at all.
+test('on OpenCode, whose transcripts the plugin cannot read, a named action is sent back from the recorded payload alone', async (t) => {
+  const { dir, temp } = setup(t);
+  const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/hosts/opencode/stop-refusal.json'), 'utf8'));
+  assert.equal(fixture.live, true, 'the payload was captured from the host, not written by hand');
+  assert.ok('last_assistant_message' in fixture.pre, 'OpenCode puts the turn`s last message in the Stop payload');
+  assert.ok(!('transcript_path' in fixture.pre), 'and names no transcript, which is why the draft check is silent there');
+  // The context sample is dropped: with it gone, only the announce check can answer this stop.
+  const { context_sample: sample, ...pre } = fixture.pre;
+  assert.ok(sample, 'the recorded payload measured the session instead of a transcript');
+  const run = (message) => hookCall(HOOK, { input: JSON.stringify({ ...pre, cwd: dir, last_assistant_message: message }), cwd: dir, env: { ...process.env, TMPDIR: temp } });
+  const sent = await run('The head is pushed and green. Sending it for review next.');
+  assert.equal(sent.status, 2, 'exit 2 is the send-back OpenCode delivers to the model as the next request');
+  assert.match(sent.stderr, /^The last message announces work and ends the turn without doing it \("Sending it for review next\."\)\./u);
+  const quiet = await run('The reviewed head is d8745035, and the round is clean.');
+  assert.deepEqual({ status: quiet.status, stderr: quiet.stderr }, QUIET, 'a report of work done ends the turn');
 });
 
 test('the Stop hook does nothing on another host, outside a project, on a finished turn, or on bad input', (t) => {

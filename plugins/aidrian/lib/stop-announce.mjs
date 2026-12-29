@@ -1,7 +1,10 @@
 // The announce check behind the Stop hook: a main-session turn that ends by announcing work the AI is about to start,
-// such as "Starting now unless the Human says otherwise", and then stops. Nothing wakes the session until the Human
+// such as "Starting now unless the Human says otherwise", or by naming one action it has not dispatched, such as
+// "sending it for review next", and then stops. Nothing wakes the session until the Human
 // writes again, so the announced work never starts. The hook sends the agent back once, to do it, or to ask the Human
 // with the question tool when it needs a decision first. docs/hooks.md#announced-work describes it.
+// It reads the turn's last message alone, which every host supplies in the Stop payload, so unlike the review-loop
+// check's draft half it is blind on no host (docs/hooks.md#announced-work).
 //
 // Only the last paragraph can announce work. A next priority also needs a merge report in the message.
 // A background task of its own still running does not hold the check: a wake-up that delivers one task's result starts
@@ -24,9 +27,30 @@ export const lastParagraph = (message) => message.trim().split(/\n[ \t]*\n/u).at
 // A paragraph that ends on a question to the Human, before any closing emphasis, code, bracket, or quote.
 const ENDS_ON_QUESTION = /[?？][\s*_`)\]"'”’]*$/u;
 
+// The future tense of the actor: "will", "shall", "'ll", "is going to".
+const WILL = `(?:\\s+will|\\s+shall|['’]ll|(?:\\s+(?:is|am|are)|['’](?:s|m|re))\\s+going\\s+to)`;
+
+// The verbs that name one action the session itself takes — a dispatch, a push, a report — rather than starting work in
+// general, and the gerund of each. A message that names one of these and ends the turn is the shape of lesson dab49cc2:
+// "sending it for review next", "HAL9K will report when the shards land". "continue" stays out of the list: it keeps the
+// qualifier announcePatterns gives it, because "will continue to use this format" announces no action at all.
+export const ACTIONS = 'send|dispatch|hand|report|push|open|file|post|publish|launch|run|write|draft|review|mark|merge';
+const GERUNDS = 'sending|dispatching|handing|reporting|pushing|opening|filing|posting|publishing|launching|running|writing|drafting|reviewing|marking|merging';
+
+// The phrases that name one such action, which, like "continue", can defer themselves (announceReason).
+function actionPatterns(actor) {
+  return [
+    // "HAL9K will send it for review", "I'll report when the shards land", "we're going to dispatch the reviewer".
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:then\\s+|also\\s+|now\\s+)?(?:${ACTIONS})(?![\\p{L}\\p{N}_])`, 'iu'),
+    // "Sending it for review next." — a sentence that names the action with no actor at all, and ends on "next".
+    new RegExp(`(?:^|[.!?;]\\s+|\\n)\\s*(?:\\*\\*|[*_\`])?(?:${GERUNDS})(?![\\p{L}\\p{N}_])[^.!?;\\n]*\\bnext\\b[\\s*_\`)\\]"'”’]*(?:[.!]|$)`, 'iu'),
+    // "Next: sending it for review", "Next up: pushing the branch".
+    new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]\\s*(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu'),
+  ];
+}
+
 // The phrases that announce imminent work, for the AI named `ai`. `actor` is the AI by name, "I", or "we".
 function announcePatterns(actor) {
-  const will = `(?:\\s+will|\\s+shall|['’]ll|(?:\\s+(?:is|am|are)|['’](?:s|m|re))\\s+going\\s+to)`;
   return [
     // "unless the Human says otherwise", "unless told otherwise", "unless the Human objects".
     /\bunless\s+(?:told|instructed)\s+otherwise\b/iu,
@@ -35,11 +59,11 @@ function announcePatterns(actor) {
     // "Starting now", "Proceeding now", "Starting on it now".
     /\b(?:starting|beginning|proceeding|continuing)\s+(?:(?:on|with)\s+(?:it|that|this)\s+)?now\b/iu,
     // "We will now", "I'll now".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+now\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+now\\b`, 'iu'),
     // "I'll start", "we will proceed", "we're going to begin".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${will}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
+    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:start|begin|proceed|continue\\s+(?:with|working|implementing|fixing)|get\\s+started|kick\\s+off|go\\s+ahead)\\b`, 'iu'),
     // "Next, <name> writes the plan", "Next up: we will".
-    new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${will}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
+    new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]?\\s+(?:${actor})(?:${WILL}|\\s+(?:writes|starts|begins|runs|opens|drafts|implements|builds|dispatches|creates|launches|pushes))\\b`, 'iu'),
   ];
 }
 
@@ -65,17 +89,20 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
   // The earliest phrase is the one quoted back.
-  const [match] = announcePatterns(actor).map((pattern) => pattern.exec(paragraph)).filter(Boolean).sort((a, b) => a.index - b.index);
+  const found = (patterns) => patterns.map((pattern) => pattern.exec(paragraph)).filter(Boolean);
+  const named = found(actionPatterns(actor));
+  const [match] = [...found(announcePatterns(actor)), ...named].sort((a, b) => a.index - b.index);
   if (!match && !priority) return null;
-  if (priority || /\bcontinue\b/iu.test(paragraph)) {
+  if (priority || /\bcontinue\b/iu.test(paragraph) || named.includes(match)) {
     // Only the first announced action can defer itself. Dates in a later sentence do not defer it.
     const [action] = paragraph.slice(priority ? 0 : match.index).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1);
     if (/\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu.test(action)) return null;
     const first = message.trim().split(/\n[ \t]*\n/u, 1)[0].replace(/[*_]/gu, '');
     if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)[.!]?$/iu.test(first)) return null;
   }
-  // The phrase may span lines; quoted on one, no line of the reason starts with message text.
-  const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ');
+  // The phrase may span lines, and may start at the end of the sentence before it; quoted on one line, trimmed of that
+  // punctuation and of any emphasis, so no line of the reason starts with message text.
+  const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ').replace(/^[.!?;\s*_`]+/u, '').trim();
   return `${ANNOUNCE_LEAD} ("${phrase}"). ` +
     `Nothing wakes this session until ${human} writes again, so the announced work would not start. ` +
     `Check the original request and later instructions. Continue only unfinished work already authorized by ${human}. ` +

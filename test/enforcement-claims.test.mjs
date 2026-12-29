@@ -46,6 +46,17 @@ test('the hosts the draft check is silent on are exactly the hosts that read no 
   assert.match(scope, /What obliges the session on those hosts is the project's own rule and the line \[`aidrian pr checks`\]/u);
 });
 
+test('the verbs the announce check reads as one named action are the verbs docs/hooks.md lists', async () => {
+  // The list is what tells a session which phrasings the machine catches and which only the rule covers, so a verb
+  // added to the check and not to the doc, or the other way, leaves that boundary wrong (lesson dab49cc2).
+  const { ACTIONS } = await import('../plugins/aidrian/lib/stop-announce.mjs');
+  const verbs = ACTIONS.split('|');
+  const hooks = flat('docs/hooks.md');
+  const listed = /where the verbs are ([^.;]+)[.;]/u.exec(hooks.slice(hooks.indexOf('## Announced work')));
+  assert.ok(listed, 'the section names the verbs');
+  assert.deepEqual(listed[1].replace(/,? and /u, ', ').split(', '), verbs, 'the doc lists exactly the check\'s verbs');
+});
+
 test('github.markReady names the OpenCode skill bodies that mark nothing ready, and no body it claims marks ready forbids it', () => {
   // The agreement sends "who marks a draft ready" to this key, so the key must answer for every host. On OpenCode the
   // merge skills run replaced bodies that neither merge nor mark ready, and `autopilot` is one of them, while

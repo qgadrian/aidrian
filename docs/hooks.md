@@ -2781,7 +2781,8 @@ so it costs no process of its own. It takes the cache's life as 5 minutes, even 
 
 ## Announced work
 
-When the main session ends a turn on a message whose last paragraph announces work the AI is about to start, and does
+When the main session ends a turn on a message whose last paragraph announces work the AI is about to start, or names
+one action it has not dispatched, and does
 not start it, the Stop hook sends it back once: nothing wakes the session until the Human writes, so the Human would wait
 on work that never begins. The agent does the work, asks the Human with the question tool when it needs a decision first,
 or ends the turn again when the message only reports work done or work that something else wakes it for.
@@ -2792,14 +2793,20 @@ These phrases count, in any case, where the AI is its name from [names](config.m
 - "unless the Human says otherwise", "unless told otherwise", "unless the Human objects";
 - "starting now", "proceeding now", "starting on it now";
 - "We will now", "I'll start", "we will proceed", "we're going to begin", "I'll continue working";
-- "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs.
+- "Next, we will", "Next up: we will", or the configured AI name followed by one of a short list of verbs;
+- the AI's future tense followed by one verb that names a single action it takes — "I'll push the branch",
+  "HAL9K will report when the shards land", "we're going to dispatch the reviewer" — where the verbs are
+  send, dispatch, hand, report, push, open, file, post, publish, launch, run, write, draft, review, mark, and merge;
+- that same action as the next thing, with no actor named at all: a sentence that ends on "next"
+  ("Sending it for review next."), or a "Next:" or "Next up:" lead followed by one ("Next up: pushing the branch").
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
 "Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
 assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
 or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
-requests no extra turn. Explicit deferrals such as “tomorrow” and assignments marked “responsibility”
-skip this check. These phrases cannot identify every handoff or every unfinished task.
+requests no extra turn. Explicit deferrals such as “tomorrow” or “in the next session”, and assignments marked
+“responsibility”, skip this check, for one named action as much as for “I'll continue working”.
+These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
 "waits for the Human"), or names another actor. A background task of the session's own still running does not hold it:
@@ -2808,7 +2815,13 @@ is the turn the check exists for, and the reason's last sentence asks the agent 
 only reports work that waits on something that wakes the session, such as a background task.
 A question tool call earlier in the turn exempts nothing: the call waits for the Human's
 answer, so a turn never stops on it, and an announcement written after the answer stalls the same.
-The message is the payload's `last_assistant_message`, else the last turn of the transcript.
+The message is the payload's `last_assistant_message`, else the last turn of the transcript. Every host supplies that
+field for a turn that ended on text — Claude Code and Codex in the payload, OpenCode from its idle read — so this check
+needs no transcript and is blind on no host, unlike the [draft half](#review-loop-check) of the review-loop check, which
+reads one. Its residual is the action named with no actor and no tense of its own, such as "the roadmap goes up once
+the quorum rules": a wait on a dispatched background result reads the same as a wait on one never dispatched, and only
+the turn itself knows which, so what covers that shape is the rule in
+[the working agreement](working-agreement.md#rules-for-every-change), not this check.
 It runs before the session-length reminder, which writes its marker only when it fires, so a reminder due on the same
 stop comes at the next one. A payload without `stop_hook_active` does nothing. `lib/stop-announce.mjs` holds the phrases.
 

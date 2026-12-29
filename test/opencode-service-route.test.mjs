@@ -229,8 +229,10 @@ test('a page short of what was asked still carries a cursor, and the report clai
   assert.ok(PAGE.data.length < ROWS, 'the fixture page is not short of what the read asks for');
   assert.equal(typeof (await readPage(route, 'ses_one')).cursor, 'string');
   const shape = await main(['ses_one'], env);
-  assert.deepEqual(shape, { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928 });
+  // Above the comparison below, not under it: that comparison fails on any extra own key, so this one could never
+  // fail where it passed, and the message written for the reader who hits this regression would never speak.
   assert.ok(!('more' in shape), 'the report claims the session holds more than it read');
+  assert.deepEqual(shape, { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928 });
 });
 
 test('a record whose service has stopped is a failed read, not an absence, and never a rejection', async t => {

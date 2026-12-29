@@ -33,12 +33,13 @@ const STOPPED = new Set(['round_limit', 'blocked_quota', 'incomplete']);
 // is the newest, and exactly one record is read however many pull requests the session's ledger names.
 const reviewedChange = (rows) => rows.find((row) => row.inherited !== true && row.state === 'open' && row.unsupported !== true) ?? null;
 
-// Whether the recorded outcome is for a commit that is no longer the pull request's head: true when both are commits
-// and they differ, false when they are the same commit (sameCommit, which allows a short prefix of 7 or more), and null
-// when either is missing — no outcome recorded yet, a row a cache an older plugin wrote with no `head`, or an
-// `unsupported` row, which nulls every key the forge would answer.
-// **Null is unknown, never false.** A missing head says nothing about whether the review is stale, and reviewStage
-// reads only `=== true`, so no surface ever reports a moved head from a head it did not read.
+// Whether the recorded outcome is for a commit that is no longer the pull request's **current** head: true when both
+// are commits and they differ, false when they are the same commit (sameCommit, which allows a short prefix of 7 or
+// more), and null when either is missing — no outcome recorded yet, a row a cache an older plugin wrote with no `head`,
+// an `unsupported` row, which nulls every key the forge would answer, and a row the forge refused to refresh, whose
+// head is the last answer's and no current head, so the caller passes none for it.
+// **Null is unknown, never false.** A head that was not read says nothing about whether the review is stale, in either
+// direction, and reviewStage reads only `=== true`, so no surface ever reports a moved head from a head it did not read.
 const headMovedOf = (recorded, head) => (typeof recorded === 'string' && typeof head === 'string' ? !sameCommit(recorded, head) : null);
 
 // Whether this pull request and the session's resolved plan are **the same task**: the pull request's head branch is
@@ -77,18 +78,22 @@ const tiedTo = ({ branch = null, origin = null } = {}, row) => {
 // else to say about it.
 //
 // **Every word but `owed` asserts something about the pull request's current head, so each needs the head it rests on
-// to have been read.** `fresh` says the `prs` row itself is this snapshot's own answer and not a cache the forge
-// refused to refresh (`row.stale`): a failed refresh keeps the previous head across refresh window after refresh
-// window, so without it `3 open` and `reviewed` would go on being reported for a commit a push replaced long ago.
+// to have been read — `head_moved` included, since it leads the ladder.** `fresh` says the `prs` row itself is this
+// snapshot's own answer and not a cache the forge refused to refresh (`row.stale`): a failed refresh keeps the previous
+// head across refresh window after refresh window, so without it `3 open` and `reviewed` would go on being reported for
+// a commit a push replaced long ago, and `head moved` would be reported for a commit that may be the current head —
+// where a push and a review moved the record on to B while the row still holds the cached A, the comparison is of B
+// against A, and that label outranks a valid `owed`. So the row's own head is no current head unless it is `fresh`, and
+// the section passes none where it is not, which makes `headMoved` the unknown it is (reviewSection).
 // `open` needs `fresh` alone, since openCount already matched the round against the row's head; `stopped` and
 // `reviewed` need `headMoved === false` with it, because the outcome word describes the commit the outcome names, and a
-// null there — a record with no outcome head, or a row from a cache an older plugin wrote with no `head` — is an
-// unknown that may never read as a match. `owed` rests on no head at all: a requested review is unanswered whatever
-// the branch carries. Where a word is withheld the row falls to `round N` alone, the ladder's own null, so a surface
-// reports a count it could not verify nowhere and a number it did not read nowhere.
+// null there — a record with no outcome head, a row from a cache an older plugin wrote with no `head`, or a row whose
+// head was not re-read — is an unknown that may never read as a match. `owed` rests on no head at all: a requested
+// review is unanswered whatever the branch carries. Where a word is withheld the row falls to `round N` alone, the
+// ladder's own null, so a surface reports a count it could not verify nowhere and a number it did not read nowhere.
 export function reviewStage({ headMoved, open, owed: owedCount, outcome, fresh }) {
   const current = fresh === true && headMoved === false;
-  if (headMoved === true) return 'head_moved';
+  if (fresh === true && headMoved === true) return 'head_moved';
   if (fresh === true && open > 0) return 'open';
   if (owedCount > 0) return 'owed';
   if (current && STOPPED.has(outcome)) return 'stopped';
@@ -127,12 +132,19 @@ export function reviewSection(ctx, rows, plan = {}) {
   // a fork and an upstream, an old origin record for #7 shown as upstream #7.
   const state = readLocalState(foreignRecords(ownState(ctx), null), row.number, row.repo, { strict: true, snapshot: false });
   if (state === null) return null;
+  // `fresh` is the whole of whether this row's `head` is the pull request's **current** head: a row the forge refused to
+  // refresh carries the head of the last answer, which a push may have replaced. So `headMoved` is the comparison of the
+  // recorded outcome's commit with the current head where there is one, and **null, the unknown, where there is none**:
+  // comparing the record against a cached commit reports `head moved` for a head that may be current, a word that leads
+  // the ladder and outranks a valid `owed`. `open` is openCount's own count, which that function matched against the
+  // row's head itself; it stays, since the count was read, and `fresh` is what withholds the word that calls it current.
+  const fresh = row.stale !== true;
   const facts = {
     pr: row.number, repo: row.repo, tied: tiedTo(plan, row),
     round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,
     open: openCount(state, row.head), owed: owed(state).length,
     outcome: typeof state.outcome?.status === 'string' ? state.outcome.status : null,
-    headMoved: headMovedOf(state.outcome?.head, row.head), fresh: row.stale !== true,
+    headMoved: headMovedOf(state.outcome?.head, fresh ? row.head : null), fresh,
   };
   const { pr, repo, tied, ...rest } = facts;
   return { pr, repo, tied, stage: reviewStage(facts), ...rest };

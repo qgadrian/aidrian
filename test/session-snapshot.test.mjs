@@ -1559,9 +1559,17 @@ test('review: a stale prs row withholds every stage word that asserts the curren
   const owedEntry = { kind: 'review', head: HEAD, at: AT, by: 'code-reviewer', id: 'r1' };
   const [owed, owedHeld] = both({ rounds: [{ head: HEAD, at: AT }], pending: [owedEntry] });
   assert.deepEqual([owed.stage, owedHeld.stage, owedHeld.owed], ['owed', 'owed', 1]);
-  // `head_moved` leads the ladder as a guard on the rest, and a stale row does not take the guard away.
+  // `head_moved` leads the ladder as a guard on the rest, and it asserts the **current** head like every word but
+  // `owed`, so a stale row withholds it too: the row's commit is the last answer's, which a push may have replaced, so
+  // the comparison is of a record against a cached commit and `--json` gets the unknown, never a verdict.
   const [moved, movedHeld] = both({ rounds, outcome: { status: 'fix_required', head: MOVED, at: AT } });
-  assert.deepEqual([moved.stage, movedHeld.stage], ['head_moved', 'head_moved']);
+  assert.deepEqual([moved.stage, moved.headMoved], ['head_moved', true]);
+  assert.deepEqual([movedHeld.stage, movedHeld.headMoved, movedHeld.round], [null, null, 1],
+    'the head was not re-read, so whether it moved is unknown, and no word rests on it');
+  // And where the record owes a review besides, the stale row falls to that word instead of outranking it with a
+  // `head moved` the snapshot cannot stand behind.
+  const [movedOwed, movedOwedHeld] = both({ rounds, pending: [{ kind: 'review', head: HEAD, at: AT, by: 'code-reviewer', id: 'r2' }], outcome: { status: 'fix_required', head: MOVED, at: AT } });
+  assert.deepEqual([movedOwed.stage, movedOwedHeld.stage, movedOwedHeld.owed], ['head_moved', 'owed', 1]);
   // A withheld word leaves the ladder's own null, so the compact row falls to `round N` and names no count.
   const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
   writeFileSync(plan, planText({ worktree: env.dir, branch: 'feat/x', slices: ['complete', 'complete'] }));
@@ -1915,7 +1923,10 @@ test('reviewStage returns the first row of the ladder that holds, and null for n
   }
   assert.equal(stage({ headMoved: false, open: 3, fresh: false }), null, 'a count for a head the forge did not answer for again');
   assert.equal(stage({ open: 3 }), 'open', 'openCount already matched the round against the row`s head');
-  assert.equal(stage({ headMoved: true, open: 3, fresh: false }), 'head_moved', 'the guard leads even where the row is stale');
+  // `head_moved` leads the ladder, and it asserts the current head as every word but `owed` does, so it needs `fresh`
+  // too: on a stale row the comparison behind it is of the record against a cached commit a push may have replaced.
+  assert.equal(stage({ headMoved: true, open: 3, fresh: false }), null, 'the guard rests on a head that was not re-read');
+  assert.equal(stage({ headMoved: true, open: 3, owed: 2, fresh: false }), 'owed', 'and it outranks no word that rests on no head');
   assert.equal(stage({ owed: 2, fresh: false }), 'owed');
   // Only `true` is fresh: a snapshot with no such key says the head was not verified, not that it was.
   for (const fresh of [undefined, null, 'yes', 1]) assert.equal(stage({ headMoved: false, outcome: 'received', fresh }), null, String(fresh));

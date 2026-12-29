@@ -2592,6 +2592,21 @@ temporary home. The loopback model and its connections close even on failure.
   `aidrian-knowledge` run in its shell tool, and the `aidrian` that reads the ledger is the copy whose hook wrote it.
   It adds nothing when that `PATH` already holds the folder, or when the folder's path is not absolute or holds the
   path delimiter. A shell with no `PATH` of its own, such as one on another machine, is left as it is.
+- **That folder is a cache directory, and it can vanish under a running session.** The `bin/` above is the installed
+  copy's own, so on a Git install it is a folder of OpenCode's package cache,
+  `$XDG_CACHE_HOME/opencode/npm/git-aidrian-<hash>/<timestamp>/node_modules/aidrian/bin`. The bridge resolves that exact
+  timestamped path once, at setup, and a session keeps it for the rest of its life. Anything that removes the folder —
+  a cache cleaner sweeping the cache, or the cache dropping an install of its own — therefore strands the session that
+  is running: every `aidrian` call in it fails with `command not found`, in a git hook and a subagent brief as much as
+  in the shell tool, and the full path a [start line](../hooks.md#start-lines) printed is dead for the same reason,
+  since it names the same folder. The cache refetches on demand, so a session **started after** the removal runs
+  normally; a session already open never resolves the path again, and no restart of the service reaches it.
+  Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
+  What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
+  `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
+  install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). A session with no such
+  checkout reports that it cannot run the plugin's commands, and reports whatever needed one as unverified, rather than
+  working around them.
 - In a terminal outside OpenCode, put the folder on the `PATH` first; from a checkout:
   `export PATH="/absolute/path/to/aidrian-harness/plugins/aidrian/bin:$PATH"`.
 - The hook scripts need Node 22, and OpenCode's own binary is Bun. Server plugins run in OpenCode's background
@@ -3685,6 +3700,11 @@ project folder it loaded the plugin for ([Install trial outside a checkout](#ins
   removed worktree's is, or could not be read, and no absolute `workdir` names the folder instead.
 - `run` with `0` and no row: the folder holds no project with `.aidrian/`, or the command made no pull request call
   the [session ledger](../hooks.md#session-ledger) records.
+- `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
+  the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
+  ([Running aidrian](#running-aidrian)). Nothing brings it back to that session, a service restart included; a session
+  started afterwards refetches the cache. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian`
+  for the rest of the task; with no such checkout, there is no copy to run, and the session says so.
 - `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
   already in use by PID <pid>`: a second OpenCode home on this machine, such as one with its own `XDG_CONFIG_HOME`,
   takes the same default managed port as the first. On Linux the same collision named no PID: `Managed service port

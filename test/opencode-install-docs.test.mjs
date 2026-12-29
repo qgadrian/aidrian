@@ -92,6 +92,28 @@ test('setting a service variable stops the service first', () => {
   }
 });
 
+test('the folder a session calls the command from is named as a cache folder that can vanish under it', () => {
+  // Nothing in the plugin can answer a call once that folder is gone, so the whole fix is what a session was told
+  // before it: where the folder is, that a removal strands the session that is running, and which copy still answers.
+  // test/bin-wrapper.test.mjs holds the behaviour this prose promises.
+  const running = section('## Running aidrian').replaceAll(/\s+/gu, ' ');
+  assert.match(running, /opencode\/npm\/git-aidrian-<hash>\/<timestamp>\/node_modules\/aidrian\/bin/u,
+    'the section does not place the folder on a PATH it gives inside the OpenCode package cache');
+  assert.match(running, /resolves that exact timestamped path once/u,
+    'the section does not say that a session resolves the path once and keeps it');
+  assert.match(running, /command not found/u,
+    'the section does not name the failure a session meets when the folder is removed under it');
+  assert.match(running, /started after/u,
+    'the section does not say that the refetch reaches only the sessions started after the removal');
+  assert.match(running, /\.\/plugins\/aidrian\/bin\/aidrian/u,
+    'the section names no copy a checkout that vendors the plugin can run instead');
+  // A reader meets the symptom, not the mechanism, so the symptom has to reach the same account.
+  const trouble = section('## Troubleshooting').replaceAll(/\s+/gu, ' ');
+  assert.match(trouble, /command not found/u, 'the symptom a removed install shows is in no troubleshooting entry');
+  assert.match(trouble, /\(#running-aidrian\)/u,
+    'the troubleshooting entry for that symptom does not reach the section that accounts for it');
+});
+
 // One bullet of a list, from its bold lead up to the next bullet's lead.
 function bullet(body, lead) {
   const start = body.indexOf(`- **${lead}`);

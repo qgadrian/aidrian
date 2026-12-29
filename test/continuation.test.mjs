@@ -670,12 +670,15 @@ test('the same owed row names the obligation on a host whose transcript the chec
 // a reminder that went out unrecorded would come back from that row at the next stop whose turn names no step.
 test('a step the turn itself named records its obligation, so the row behind it fires no second time', async (t) => {
   // Attribution first: with no row in the log at all, this turn still earns the send-back, so the step under test
-  // comes from the transcript and not from a row. Nothing is recorded there, because no store was opened.
+  // comes from the transcript and not from a row. The record holds it even there, and the same turn is silent next
+  // time: the record governs the obligation on every stop where a step can be named, whichever source names it.
   const bare = owedProject(t);
   const alone = await bare.stop({ transcript_path: bare.transcript(...RAN_REVIEW()) });
   assert.equal(alone.status, 2, 'the turn itself names the review step');
   assert.match(alone.stderr, /^The review workflow requested a reviewer for #42\./u);
-  assert.equal(readReviewNote(store(bare.state), 'ses_root'), null, 'no row and no payload step: no store, no record');
+  assert.deepEqual(readReviewNote(store(bare.state), 'ses_root').seen, OWES);
+  const twice = await bare.stop({ transcript_path: bare.transcript(...RAN_REVIEW()) });
+  assert.deepEqual([twice.status, twice.stderr], [0, ''], 'one send-back an obligation, with no row in the log at all');
   const { stop, state, log, transcript } = owedProject(t);
   log(owedRowOf());
   const first = await stop({ transcript_path: transcript(...RAN_REVIEW()) });
@@ -690,6 +693,29 @@ test('a step the turn itself named records its obligation, so the row behind it 
   const payload = await stop({ review_evidence: { kind: 'dispatch', pr: 42, head: HEAD } });
   assert.deepEqual([payload.status, payload.stderr], [0, '']);
   assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+// The reverse order of the case above, which it did not cover: the row is named first, and the turn names the same step
+// afterwards. The record holds the obligation either way, so the second source is silent either way — a record that
+// bound the supplied step alone would send a second reminder for the one obligation here (docs/hooks.md#the-continuation-object).
+test('an obligation named from the log is not named again by a later turn that holds the same step', async (t) => {
+  const { stop, state, log, transcript } = owedProject(t);
+  log(owedRowOf());
+  const first = await stop();
+  assert.equal(first.status, 2, 'the row names it first');
+  assert.match(first.stderr, /requested a reviewer for #42\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+  // The reviewer is still undispatched, so the row is still open and this turn runs the command again and ends on its
+  // step. Both sources now name the one obligation, and the session has already been told of it.
+  const again = await stop({ transcript_path: transcript(...RAN_REVIEW()) });
+  assert.deepEqual([again.status, again.stderr], [0, ''], 'the turn names what the record already holds');
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES, 'and nothing is recorded twice');
+  // A step of another pull request from the same turn is its own obligation and is still named, so what the record
+  // suppresses is the obligation and not the source.
+  const other = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /requested a reviewer for #43\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [42, 43]);
 });
 
 // With rows open for two pull requests, every stop but the first used to read the same newest row and suppress it, so

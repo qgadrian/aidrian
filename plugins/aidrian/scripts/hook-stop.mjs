@@ -201,7 +201,7 @@ if (isMain(import.meta.url)) await runHook(handle);
 // Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
 async function obligations(project, config, input, host) {
-  const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null };
+  const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null, told: null };
   if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto') return none;
   // With no step in the payload, the review step an open `dispatch_owed` row of this session names
   // (lib/dispatch-owed.mjs): the row `aidrian pr review` minted before it printed the step, which no later `dispatch`
@@ -217,7 +217,11 @@ async function obligations(project, config, input, host) {
   let opened;
   const store = () => (opened ??= projectStore(project, config));
   // The record is what the owed read selects against, so the row it answers is the newest obligation this session has
-  // not been told of, never one the record already holds (lib/dispatch-owed.mjs).
+  // not been told of, never one the record already holds (lib/dispatch-owed.mjs). The review-loop check asks the same
+  // predicate about the step it settles on, whichever source gave it, so an obligation the record holds is named no
+  // second time by a turn that names it again. It is handed over even where nothing is supplied and no row is owed,
+  // because that is exactly the stop where a turn's own step would otherwise repeat a reminder the record already
+  // holds; it reads nothing until the check calls it, so a stop with no step at all still opens no store.
   const told = (obligation) => pendingObligation(store(), input.session_id, obligation) === null;
   // The log is read only on a host that declares it records a `dispatch` row, since that row is the only thing that
   // closes an owed one: where none is ever written, every owed row would stay open and a session that did dispatch its
@@ -225,7 +229,11 @@ async function obligations(project, config, input, host) {
   // host adapter's own, never its name, so shared code branches on no host (test/host-coupling.test.mjs).
   const owedRead = host.capabilities.dispatchRows === true;
   const supplied = input.review_evidence ?? (owedRead ? await owedStep(project, config, input, told) : null);
-  if (!supplied) return none;
+  // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
+  // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
+  // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings
+  // and the issued briefs, which stay empty here.
+  if (!supplied) return { ...none, told, announced: (step) => recordObligation(store(), input.session_id, step) };
   // The synthesized step passes the same pending read the payload's does, so a second stop on an unchanged log is
   // silent: the record, not the log, is what bounds the reminder to one.
   const review_evidence = pendingObligation(store(), input.session_id, supplied);
@@ -245,6 +253,10 @@ async function obligations(project, config, input, host) {
     dispatches,
     earlier: earlierDispatches(store(), input.session_id, dispatches),
     announcedDispatch: (sent) => recordDispatches(store(), input.session_id, sent),
+    // The same read the owed selection uses, for the step the check settles on, whichever source gave it: the record
+    // bounds the reminder to one an obligation, and a step the turn named again after its send-back is that same
+    // obligation. It reads only; the write is `announced`, from the branch that names the step.
+    told: (step) => pendingObligation(store(), input.session_id, step) === null,
   };
 }
 
@@ -263,7 +275,7 @@ async function owedStep(project, config, input, told) {
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is a captured descriptor reader, or null on a host without a transcript.
-function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [] }) {
+function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [], told: null }) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
@@ -290,7 +302,8 @@ function checkReason(input, transcript, config, host, review = { announced: null
   const checks = [
     [ANNOUNCE_LEAD, () => announcedWork(input, null, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
     [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced,
-      siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch })],
+      siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch,
+      told: review.told })],
     [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, null, turn(), { human: names.human, unread })],
     [HAND_BACK_LEAD, () => handBack(input, null, { human: names.human }) ?? (unread() ? inboxOwed(input, null, { human: names.human }) : null)],
   ];

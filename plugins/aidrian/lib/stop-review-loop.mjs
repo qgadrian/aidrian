@@ -53,7 +53,7 @@ const reviewStep = (action) => pullOf(action) !== null && ['dispatch', 'running'
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
 export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null, siblings = [],
-  dispatches = [], earlier = [], announcedDispatch = null } = {}) {
+  dispatches = [], earlier = [], announcedDispatch = null, told = null } = {}) {
   if (reviewLoop !== 'auto') return null;
   const draft = draftReminder(actions, human);
   // The turn's own step, when the turn ends on one: turnActions appends it after the actions it folded, so a last
@@ -62,6 +62,12 @@ export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human'
   const fromTranscript = reviewStep(last) ? last : null;
   const step = fromTranscript ?? input.review_evidence;
   if (input.stop_hook_active !== false || !reviewStep(step)) return draft;
+  // The record governs the obligation and not the source that named it, for the message as well as for the write: a
+  // step the turn names again, after a send-back this session already heard for that pull request, stage and head,
+  // would otherwise be a second reminder for one obligation. `told` is the caller's read of the same record `announced`
+  // writes, so the two cannot disagree; a stop whose caller opened no store passes none, and records and suppresses
+  // nothing, as before (scripts/hook-stop.mjs obligations, docs/hooks.md#the-continuation-object).
+  if (told?.(step)) return draft;
   const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
   // The briefs the record names ride a supplied step alone, as the siblings do, so a step the transcript gave names
   // neither: what the record holds for either is the obligation itself, recorded below.

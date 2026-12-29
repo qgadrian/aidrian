@@ -2863,10 +2863,16 @@ off, where no send-back could follow. A write the disk refuses records nothing a
 
 Only the send-back that names the obligation records it, and it records it whichever source named the step: the turn, the
 payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row. The
-same obligation can reach one stop from the turn and the next from a row of the log, so a reminder that went out
-unrecorded because the turn named it would come back from that row, against the one send-back an obligation this page
-promises. Nothing is recorded on a stop whose checks opened no store, which is one with neither a step in the payload
-nor an owed row. What the source still decides is the wording the record adds, the blocked siblings and the issued
+record then governs the obligation and not the source, in both directions: an obligation it holds is named no second
+time, whichever source names that step next. The same obligation reaches one stop from the turn and the next from a row
+of the log, or the other way round, so a record that bound one source alone would send a second reminder for one
+obligation whenever the sources swapped places. The record is read and written on every stop where a step can be named,
+including one with neither a step in the payload nor an owed row, where the turn's own step is the only source:
+reading without writing would leave such a step repeatable, and writing without reading would suppress nothing.
+Neither happens
+on a stop a hook caused, or with the review loop off, where this check never names a step at all. The store itself is
+opened only once a check asks about a step, so a stop that names none opens none.
+What the source still decides is the wording the record adds, the blocked siblings and the issued
 briefs below, which ride a supplied step alone. The record is read before the checks run and written by the
 review-loop check itself, so a check before it in the order, such as the [announce check](#announced-work), which fires
 on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation: the

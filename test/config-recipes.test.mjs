@@ -218,7 +218,7 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   assert.match(turnOn, /extra model turn/u, 'the cost does not name the extra model turn a child correction costs');
   assert.match(turnOn, /no merge and no unattended work/u, 'the cost does not say the checks authorize neither');
   // A setup nobody attends answers nothing, so the question may never be one that blocks it.
-  assert.match(offer, /nobody there to answer[^.]*keep the default/u, 'the offer blocks a setup with nobody there');
+  assert.match(offer, /nobody there to answer[^.]*leave the entry unchanged/u, 'the offer blocks a setup with nobody there');
   assert.match(offer, /never blocks a setup/u, 'the offer does not say it never blocks a setup');
   assert.match(offer, /not asked/u, 'the offer does not have the report say the question went unasked');
   assert.doesNotMatch(offer, /guards are (?:live|running|active|registered)/u, 'the offer claims a live guard');
@@ -381,7 +381,10 @@ test('the step 4 check names each install state the question branches on, and th
   }
   // The two states that print no OpenCode warning are distinct, and the offer sends them down different branches: one
   // has a config it could not read, the other has no entry of this plugin at all.
-  assert.ok((await check(INSTALL_STATES['unread, install unnamed'].config())).includes('host.config:'), 'an unreadable config no longer warns by name');
+  const unnamed = await check(INSTALL_STATES['unread, install unnamed'].config());
+  assert.ok(unnamed.includes('host.config:'), 'an unreadable config no longer warns by name');
+  // Which is why no report line may call that state off: the check establishes neither answer for it.
+  assert.doesNotMatch(unnamed, /asks for (?:none of )?them/u, 'the check now says what an unreadable install asks for');
   assert.ok(!(await check(INSTALL_STATES['no install named'].config())).includes('host.config:'), 'a config naming another plugin warns as unreadable');
 });
 
@@ -447,6 +450,14 @@ test('the session-guard question still fires for a project with no project folde
     'the offer does not say which runs a step 1 gate and a host gate would each miss');
   assert.match(offer, /ask it: unread is not off/u, 'the offer does not read an unreadable state as the unknown it is');
   assert.match(offer, /a decision nobody made is not a setting that is off/u, 'the offer does not separate the decision from the state');
+  // A decline is neutral: it says the entry was left alone, never that the install is off, which for an unread row the
+  // check cannot establish. The states case above proves it cannot: that row prints neither clause.
+  assert.match(offer, /`left the entry unchanged` where the Human declined/u, 'the decline answer does not say what the run did');
+  assert.doesNotMatch(offer, /kept the default, off/u, 'the decline answer still writes a setting into the unread row');
+  assert.match(offer, /is unread, and no line may call it off/u, 'declining on an unread install is still described as leaving it off');
+  assert.match(offer, /carry its own recovery line into the report/u, 'the report drops the recovery the unread warning gives');
+  assert.match(offer, /except the recovery line the table gives a row whose\s+config could not be read/u,
+    'the skipped-state line still forbids the recovery another line requires');
   // A guarded main checkout stops at step 1, which is the reason it asks nothing. Its check does name the install,
   // since the guard key lives in a config file the project already has: this repository has the guard on and prints
   // the asks-for-none clause, so a reason resting on an absent warning would be false here.

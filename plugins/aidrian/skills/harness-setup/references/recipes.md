@@ -57,22 +57,27 @@ for the other.
 | A `host.config:` warning that a config could not be read whole, and no OpenCode warning | unread, install unnamed | skip it: no entry can be located in a file the check could not read | `session guards: not asked; install state unread, <the file>`, then that warning's own fix, to read or remove the file and run the check again |
 | Neither warning | no install named | skip it | `session guards: not asked; no OpenCode install named` |
 
-`<answer>` is `kept the default, off` where the Human kept it, `the Human adds the entry option` where they turned it
-on, and `not asked` where nobody was there to answer. A run that stops at step 1, as in a guarded main checkout,
+`<answer>` is `left the entry unchanged` where the Human declined, `the Human adds the entry option` where they turned
+it on, and `not asked` where nobody was there to answer. A decline says what the run did, never what the install is:
+only the `install` clause beside it says that, and for an unread row it stays unread. Where that row came from a config
+the check could not read, carry its own recovery line into the report, to read or remove the file it named and run the
+check again, since until then what the entry asks for is not known. A run that stops at step 1, as in a guarded main checkout,
 never reaches the step 4 check this question hangs off, whatever step 1's own check printed: that check does name the
 install there, since the guard key lives in a config file the project already has, but step 2 is where the question no
 longer is. Such a run asks nothing and the report names the choice unasked.
-With nobody there to answer, such as a run handed every other answer up front, keep the default, change nothing, and
-report the question as not asked. It never blocks a setup, and no answer to it is ever assumed.
+With nobody there to answer, such as a run handed every other answer up front, leave the entry unchanged and
+report the question as not asked, with the state the check named beside it. It never blocks a setup, and no answer to it is ever assumed.
 This question belongs to an onboarding run. A project that passes every readiness item goes straight to step 6, which
 asks nothing at all; there the choice stays in `aidrian check`'s own warning and in the plugin repository's
 `docs/config-recipes.md`, and the report says so rather than asking.
 
 Two choices, in this order:
 
-1. **Keep the default** (recommended): the entry stays as it is, and that install registers no blocking route, so no
-   Bash rule, write rule, GitHub or tracker check, agent gate, config guard, or child-Stop check runs on that host and
-   the recipe's own switches are all that hold a session there.
+1. **Keep the default** (recommended): the entry is left exactly as it is. Where the check named the install as off,
+   that leaves an install registering no blocking route, so no Bash rule, write rule, GitHub or tracker check, agent
+   gate, config guard, or child-Stop check runs on that host and the recipe's own switches are all that hold a session
+   there. Where it could not read the entry, declining says only that nothing was changed: what that install registers
+   is unread, and no line may call it off.
 2. **Turn the session guards on** (`"sessionGuards": true` on the plugin entry). Whatever the project configures, a
    session there then gets the **config guard**, which stops a subagent writing `.aidrian/config.json` or this
    machine's switches, and with it the handoff, project-run, confine and attempt-clone guards; the **Bash rules**
@@ -97,8 +102,9 @@ Two choices, in this order:
 
 What the report adds to the line the table above gives:
 
-- Kept the default, not asked, or any state that skips the question: nothing beyond that line, and no edit and no
-  command, since nothing is to be applied.
+- Left unchanged, not asked, or any state that skips the question: nothing about the entry, no edit and no command,
+  since nothing is to be applied, and nothing beyond that line except the recovery line the table gives a row whose
+  config could not be read.
 - Turn them on: after the line, the file that holds the entry, the
   entry and the restart below. The entry may be in any config OpenCode reads, so the report never assumes one: name the
   file this command prints, and say the option goes on the entry there, in place, keeping its package reference and

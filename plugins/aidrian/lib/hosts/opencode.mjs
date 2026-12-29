@@ -364,7 +364,13 @@ export default {
     // reading configuration alone, says nothing of whether one of them ran or changed a call.
     laterPlugins,
     // Setup detection cannot confirm which guards run in a session.
-    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup, and the subagent delivery check, which writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes; until it is on, a handoff file exists only where the agent wrote it. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
+    // The handoff clause says what the delivery check can do here and no more: `scripts/hook-subagent-stop.mjs` writes a
+    // marked handoff file only from the agent's transcript (lib/delivery-check.mjs deliverHandoffs, which answers with
+    // `written: []` for a payload that names none), and this host's Stop payload names none (opencode/bridge.mjs
+    // stopPayload) because `transcripts: false` above declares none. So the report-only branch is the only one reachable
+    // here: the hook asks the agent for its handoff in the final message and writes nothing
+    // (`reportOnlyReason` in that hook). test/opencode-capability-guide.test.mjs holds the two together.
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup, and the subagent delivery check, which sends an agent back for a `Handoff file:` its brief named and it has not written, to return the machine handoff in the final message; only an agent transcript lets that hook hand in the file for an agent, and this host has none, so here the file stays the agent\'s with the option on or off, and until it is on nothing asks a child for it at all. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
     // No handoff continue route runs here, so no start carries a model or an effort on, and session.handoff.models.opencode

@@ -1650,9 +1650,11 @@ reaches a wrapped server, and a consumer who never opted in never reads this sec
 
 What the default costs a dispatcher, which the two reasons above do not name: child Stop is in this option, and child Stop
 is the only route that runs `scripts/hook-subagent-stop.mjs`, the one caller of `deliverHandoffs`
-(`lib/delivery-check.mjs`). So on a default install the `Handoff file:` a brief named is written only where the agent
-wrote it itself: a path the agent missed, or derived its own name for, is neither filled from the agent's final report
-nor sent back for, and no `stop` row records that it was owed. A dispatcher reading
+(`lib/delivery-check.mjs`). What the option adds to a handoff here is the asking and not the writing: `deliverHandoffs`
+writes a marked file only from the agent's transcript, and this host's child Stop payload names none, so on this host
+the `Handoff file:` a brief named is written only where the agent wrote it itself, with the option on or off. What a
+default install costs on top of that is the asking: a path the agent missed, or derived its own name for, is never sent
+back for, and no `stop` row records that it was owed. A dispatcher reading
 [the dispatch record](../hooks.md#the-dispatch-record) sees `dispatch` rows with no `stop` rows beside them, which is
 this default and not a failure to write.
 

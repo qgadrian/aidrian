@@ -503,7 +503,7 @@ test('check reports an unreadable project-agent inventory as a warning, and stil
 // Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is
 // what the install itself asks for, read from the plugin entry's options alone (lib/hosts/opencode-setup.mjs
 // sessionGuardsOption), so this pattern matches every state and the assertions below read each state's own clause.
-const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup, and the subagent delivery check, which writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes; until it is on, a handoff file exists only where the agent wrote it\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended\. [^\n]+\. Work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
+const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup, and the subagent delivery check, which sends an agent back for a `Handoff file:` its brief named and it has not written, to return the machine handoff in the final message; only an agent transcript lets that hook hand in the file for an agent, and this host has none, so here the file stays the agent's with the option on or off, and until it is on nothing asks a child for it at all\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended\. [^\n]+\. Work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
 const unguardedCount = (stderr) => stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length ?? 0;
 
 // The three install states of this host's optional guards, each checked on its own, since one answer for all three is
@@ -537,6 +537,12 @@ test('check reports the default install, an opted-in install and a setup that re
     assert.equal(unguardedCount(stderr), 1, `${state}: once`);
     // No line of the report claims a guard ran, on any of the three.
     assert.doesNotMatch(`${stdout}${stderr}`, /guards? (?:is|are) (?:active|running|live)|registered the guard/u, state);
+    // Nor that the option makes a handoff file appear where the agent left none. On this host a child stop writes no
+    // such file at all -- the delivery check writes one only from an agent transcript, which this host's Stop payload
+    // never names (test/opencode-capability-guide.test.mjs runs that call; test/dispatch-log.test.mjs runs the hook) --
+    // so a line promising one would send a coordinator to wait for a file that never comes.
+    assert.doesNotMatch(stderr, /\b(?:writes|will write|would write|fills in|supplies|creates)\b(?:\s+[\w`,'-]+){0,4}?\s+`?handoff/iu, state);
+    assert.ok(stderr.includes('the file stays the agent\'s with the option on or off'), `${state}: ${stderr}`);
     reported[state] = stderr;
   }
   // The uncovered paths, named as uncovered in the one line every state prints, so a reader of the check learns them

@@ -28,6 +28,7 @@ import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { backgroundList, continueRoutes, mergePermission } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { deliverHandoffs } from '../plugins/aidrian/lib/delivery-check.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { anchorSection } from './doc-sections.mjs';
 
@@ -209,19 +210,61 @@ test('the merge-permission answer is claimed in neither the adapter nor the guid
 });
 
 // What `sessionGuards: false` costs the handoff file a brief names, held to the route table that decides it.
-// `hook-subagent-stop.mjs` is the only writer of a marked handoff file the agent did not write itself
-// (lib/delivery-check.mjs deliverHandoffs, called from scripts/hook-subagent-stop.mjs alone), and it sits in
-// `SESSION_GUARDS` and not in `GUARDS`, so on a default install no child Stop runs: a handoff exists only where the
-// agent put it, and a path a brief named and the agent missed is never filled and never sent back for. Two OpenCode-only
-// days in one project showed it -- 320 dispatches, zero `stop` rows -- while the warning a person reads named only
-// Bash, files, GitHub and tracker writes, so nothing told them handoffs were among what the default turns off.
+// `hook-subagent-stop.mjs` is the only caller of the handoff half of the delivery check (lib/delivery-check.mjs
+// deliverHandoffs), and it sits in `SESSION_GUARDS` and not in `GUARDS`, so on a default install no child Stop runs:
+// a path a brief named and the agent missed is never sent back for and no `stop` row records that it was owed. Two
+// OpenCode-only days in one project showed it -- 320 dispatches, zero `stop` rows -- while the warning a person reads
+// named only Bash, files, GitHub and tracker writes, so nothing told them handoffs were among what the default turns off.
 // The assertion reads the route table rather than restating the prose: whoever moves that route into `GUARDS` has to
 // come back here, because the warning would then be promising an option for something already on.
+// What the option does **not** add here is the write, which the test below holds: the clause says the file stays the
+// agent's either way, so this one checks the clause is there and names the cost, not that it promises delivery.
 test('the unguarded warning names the handoff delivery the optional guards carry', () => {
   const extra = SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.script);
   assert.ok(extra.includes('hook-subagent-stop.mjs'), extra.join(', '));
   assert.match(caps.unguarded.what, /`Handoff file:`/u);
-  assert.match(caps.unguarded.what, /a handoff file exists only where the agent wrote it/u);
+  assert.match(caps.unguarded.what, /until it is on nothing asks a child for it at all/u);
   // Red: the clause dropped, which is the state that left the default install's cost unnamed.
   assert.doesNotMatch(caps.unguarded.what.replace(/, and the subagent delivery check[^.]*\./u, '.'), /`Handoff file:`/u);
+});
+
+// Whether `text` tells its reader that something other than the agent produces the handoff file: a verb of producing
+// one, in the indicative a promise is written in, governing the handoff within four words of it. It is the claim and
+// not one phrasing of it, so the red cases below pass three wordings of the same promise through it. The window is
+// what keeps `tracker writes`, a noun phrase of the same sentence, from reading as a promise about the handoff.
+const promisesHandoff = (text) => /\b(?:writes|will write|would write|fills in|supplies|creates)\b(?:\s+[\w`,'-]+){0,4}?\s+`?handoff/iu.test(text);
+
+// The write the warning may not promise on this host, held to the check itself rather than to the sentence.
+// `deliverHandoffs` writes a marked handoff file only from the agent's transcript; this host's Stop payload for a child
+// names none (`stopPayload` in opencode/bridge.mjs builds `handoff_request` instead, and `transcripts: false` below is
+// why), so the call below is the one a child stop here makes, and it returns `written: []` with the file still owed.
+// The hook's own words for that state say the hook will not write it (`reportOnlyReason` in
+// scripts/hook-subagent-stop.mjs), and test/dispatch-log.test.mjs runs the hook on such a payload and finds no file on
+// disk. So the only thing the option adds to a handoff here is the asking, and the warning that a person reads out of
+// `aidrian check` must promise no more than that: a coordinator who read a write into it would wait for a file that
+// never comes. The equality is checked both ways, so a host that later supplies a transcript here must say so again.
+test('the unguarded warning promises only the handoff the delivery check can deliver here', () => {
+  assert.equal(caps.transcripts, false);
+  const owed = path.join(ROOT, 'state', 'dispatch', 'feat-12-S1-code-reviewer.json');
+  const input = { cwd: ROOT, agent_id: 'a1', agent_type: 'aidrian-code-reviewer',
+    last_assistant_message: '{"status":"done"}', handoff_request: { markers: [owed], started_at: 1 } };
+  assert.deepEqual(['agent_transcript_path', 'transcript_path'].filter((key) => Object.hasOwn(input, key)), []);
+  const delivery = { claims: [], missing: [], unwritten: [owed], since: 1 };
+  const delivered = deliverHandoffs(input, delivery, { write: true });
+  assert.deepEqual(delivered.written, [], 'nothing is written for a child stop of this host');
+  assert.deepEqual(delivered.unwritten, [owed], 'the file stays owed, so the check can only send the child back');
+  // The sentence and the behaviour, tied: no write happened, so the warning claims none, and it says whose the file is.
+  assert.equal(promisesHandoff(caps.unguarded.what), delivered.written.length > 0, caps.unguarded.what);
+  assert.match(caps.unguarded.what, /the file stays the agent's with the option on or off/u);
+  assert.match(caps.unguarded.what, /sends an agent back for a `Handoff file:`/u);
+  // Red: the promise restored, in the wording this correction removed and in two others of the same claim.
+  for (const restored of [
+    'the subagent delivery check, which writes the `Handoff file:` a brief named when the agent itself did not',
+    'the subagent delivery check, which fills in a handoff file the agent left out',
+    'with the option on, the hook will write the handoff for an agent that ended without one',
+  ]) assert.ok(promisesHandoff(restored), restored);
+  // And the counterfactual the clause attributes it to: with a transcript the same call reaches the writing branch,
+  // which is why the sentence names the transcript rather than calling the write impossible everywhere.
+  assert.notDeepEqual(deliverHandoffs({ ...input, agent_transcript_path: path.join(ROOT, 'no-such-transcript.jsonl') },
+    delivery, { write: false }).unwritten, [owed]);
 });

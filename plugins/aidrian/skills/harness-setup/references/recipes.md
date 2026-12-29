@@ -87,10 +87,10 @@ Two choices, in this order:
    what a subagent reports, each of which can send it back: the evidence check, on a test claim with no run; the
    delivery check, which has two triggers and a correction for each: for a file the subagent's own report names as
    written that is not there, it is told to write it now, correct the path, or say it removed it on purpose; for a
-   handoff its brief asked for and it did not write, it is told to return the handoff in its final message and name any
-   file still missing, and the hook writes no file, because this host gives its stop no transcript path to write from
-   (`transcripts: false` in the adapter), so that file stays the agent's to write and a session waiting for the hook to
-   create one waits for nothing; the marker check, on a brief marker naming a path the hook cannot fill; and the
+   handoff its brief named and it did not write, the subagent is sent back for that file. What the hook itself then
+   does with it, and so who a dispatcher waits on, is not stated here: it is in the plugin repository's
+   `docs/hooks.md`, under "Delivery check", which is the page that records it and the one kept current when it
+   changes; the marker check, on a brief marker naming a path the hook cannot fill; and the
    background check, on a background task of its own still running.
    Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked

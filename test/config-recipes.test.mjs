@@ -211,20 +211,19 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   for (const check of CHILD_STOP_CHECKS) {
     assert.ok(turnOn.includes(check), `the "turn them on" choice names no ${check}, which the child-Stop route runs`);
   }
-  // Naming the delivery check says nothing about what it does here. This host declares no transcripts, and the hook
-  // writes a handoff only from one (`input.agent_transcript_path ? handoffReason : reportOnlyReason`), so on OpenCode
-  // the check can send a child back and cannot write the file: the offer must say the agent owns it, or a coordinator
-  // waiting for the hook waits for nothing.
-  assert.equal(opencode.capabilities.transcripts, false, 'this host now declares transcripts, so what the offer says of the handoff changed');
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), 'utf8'),
-    /const reason = input\.agent_transcript_path \? handoffReason : reportOnlyReason;/u,
-    'the hook no longer picks the report-only reason from the transcript path');
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), 'utf8'),
-    /The hook will not write it\./u, 'the report-only reason no longer tells the child the hook writes nothing');
-  assert.match(turnOn, /the hook writes no file, because this host gives its stop no transcript path/u,
-    'the offer still promises the hook writes a handoff the agent omitted');
-  assert.match(turnOn, /that file stays the agent's to write/u, 'the offer does not say who owns the handoff file here');
+  // Who writes the brief's handoff file is the hook's behaviour, and it is recorded on the page that owns it, so the
+  // offer states only what the check does for a session reading it: the child is sent back for the file. Asserting
+  // either side here would tie this question to whatever that behaviour is on the day, and the offer would read false
+  // the moment it changed; enforcing the silence keeps it true under any of them.
   assert.match(turnOn, /two triggers and a correction for each/u, 'the offer gives the delivery check one correction for both triggers');
+  assert.match(turnOn, /the subagent is sent back for that file/u, 'the offer does not say what the check does for an unwritten handoff');
+  assert.match(turnOn, /What the hook itself then\s+does with it, and so who a dispatcher waits on, is not stated here/u,
+    'the offer does not defer what the hook does with the file');
+  assert.ok(turnOn.includes('`docs/hooks.md`') && turnOn.includes('"Delivery check"'), 'the offer points at no page for that behaviour');
+  assert.ok(HOOKS_DOC.includes('\n## Delivery check\n'), 'docs/hooks.md has no "Delivery check" section to point at');
+  for (const side of [/the hook writes no file/u, /stays the agent's to write/u, /the hook writes the/u, /writes the `Handoff file:`/u]) {
+    assert.doesNotMatch(turnOn, side, `the offer states a side of who writes the handoff file: ${side}`);
+  }
   assert.doesNotMatch(turnOn, /which writes the `Handoff file:`/u, 'the offer still claims the hook writes the brief`s handoff file');
   for (const rule of NAMED_RULES) {
     assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);
@@ -446,6 +445,7 @@ test('the step 4 check names each install state the question branches on, and th
 const CONFIG_READERS = ['opencode.json', 'opencode.jsonc', 'OPENCODE_CONFIG', 'jsoncValue', 'grep', 'plugin_root'];
 // The sections of the provider guide the offer defers to, by the words it points with and the heading each needs.
 const GUIDE = readFileSync(path.join(ROOT, 'docs/providers/opencode.md'), 'utf8');
+const HOOKS_DOC = readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
 const GUIDE_POINTERS = { "Rules for the other hosts' sessions": "Rules for the other hosts' sessions", Install: 'Install' };
 
 // Which configs the diagnostic opens, observed rather than argued: an unreadable config at each candidate, and the
@@ -557,16 +557,10 @@ test('the offer describes each delivery-check correction as the subagent receive
   assert.match(turnOn, /it is told to write it now, correct the path, or say it removed it on purpose/u,
     'the offer does not give the claimed file the correction the hook sends');
 
-  // An unwritten brief handoff, with no transcript, as this host stops: return it in the final message, and the hook
-  // writes nothing. Its correction names the file and promises no write.
+  // An unwritten brief handoff: the child is sent back for it and the correction names the file. What the correction
+  // then says about writing is the hook's to decide and that page's to record, so nothing here pins it.
   assert.equal(unwritten.status, 2, unwritten.stderr);
   assert.ok(unwritten.stderr.includes(owed), `the correction no longer names the handoff it owes:\n${unwritten.stderr}`);
-  assert.match(unwritten.stderr, /Return the machine handoff in the final message and identify any file still missing/u,
-    `the final-message correction changed:\n${unwritten.stderr}`);
-  assert.match(unwritten.stderr, /The hook will not write it\./u, `the correction no longer says the hook writes nothing:\n${unwritten.stderr}`);
-  assert.doesNotMatch(unwritten.stderr, /Write the handoff JSON there now/u, 'the transcript-free stop now tells the agent the hook writes it');
-  assert.match(turnOn, /it is told to return the handoff in its final message and name any\s+file still missing/u,
-    'the offer does not give the unwritten handoff the correction the hook sends');
 
   // And the two corrections are not interchangeable: neither trigger emits the other's instruction.
   assert.doesNotMatch(claimed.stderr, /Return the machine handoff in the final message/u, 'a claimed file now draws the handoff correction');

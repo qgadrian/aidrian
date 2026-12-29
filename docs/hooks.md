@@ -2055,6 +2055,30 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
   session ([The background route](handoff.md#the-background-route));
+  every host's credential store, as each adapter's `credentialStores` names it ([Adding a host](providers/adding-a-host.md)):
+  Codex's `auth.json` in `CODEX_HOME` and in `~/.codex`, and OpenCode's `opencode` folder of `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and their defaults under the home folder, and `OPENCODE_CONFIG_DIR`. Whatever the
+  session's places, since the next session of that host reads what lies there as its own login, provider key or service
+  password; Claude Code declares none of its own, so its `~/.claude` login is held by the home dot rule alone. A
+  `.json` or `.jsonc` name is a file, met through a hard link to it as well; any other is a folder, refused with all it
+  holds, and so is a glob that may reach one. A removal or move that the shared lexer reads as taking a folder which
+  holds a store along is refused too, the session's own worktree included, since a store the next session reads is as
+  lost deleted as rewritten; a command whose sweep that lexer does not read as naming the folder, such as `git clean
+  -xdf`, is not refused here, as it is not for the other entries refused wherever they lie. That refusal says the folder
+  *holds* a store and names the store, rather than calling the folder one. The rule matters where a host's own variables
+  put a store inside a place: `CODEX_HOME` or `OPENCODE_CONFIG_DIR` set to a folder of the checkout a session works in,
+  or an XDG folder under the temporary folder, which every other rule lets a write through. A store named through the
+  variable that places it, as `"$CODEX_HOME/auth.json"`, is refused as its literal path is: the guard writes out every
+  variable of the environment whose value is an absolute path that a store is at or inside, except one at or above the
+  account's home folder (`storeVariables` in `lib/unattended-write.mjs`), so no host's variable is listed in shared code.
+  A use that writer cannot write out, such as `${VAR%/*}` or one in a command that may set `VAR`, is judged by its names
+  alone and is not refused here. Where the home dot entry rule below would refuse the same path anyway — one under a dot
+  entry of the account's home folder that no place holds and that is no folder a host gave the session as its own
+  scratch folder — the store refusal speaks in that rule's words, whose message names how to read a file there, as a
+  session reading its own saved output beside a store needs. It never steps aside for it: that rule runs only after the
+  places are asked, so a store in a checkout under a dot entry of the home folder, as a dotfiles repository's worktree
+  is, would otherwise be left to the place that holds it and pass. Wherever the store's own words are used they carry the
+  same read and scratch routes;
   the review and attest records in `reviews`, by a write or a delete; any other path in `dispatch`, and the dispatch log
   and the judged store beside it, `<state>/dispatch-log.jsonl` and `<state>/judged`; the persona audits' triage record, `<state>/audits/triage.json`, its lock,
   and a temporary copy of either, by a write, a delete, a removal of a folder above them, or a hard link to the record,

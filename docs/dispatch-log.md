@@ -14,7 +14,9 @@ With `sessionGuards` enabled, OpenCode's `SubagentStop` hook also appends `stop`
 OpenCode writes no `session` row.
 The plugin's blocking hooks append a `hook_deny` row,
 the review commands append a `review_extension` row, `aidrian pr file-residuals --brief` a `judge_brief` row, or the hook before
-an Agent tool call does in a project run's issue session, and `aidrian decisions` appends the decision rows,
+an Agent tool call does in a project run's issue session, `aidrian pr review` a
+[`dispatch_owed`](#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row before it prints a dispatch step,
+and `aidrian decisions` appends the decision rows,
 only inside a project folder, and only while config.json `telemetry.enabled` is on:
 [config.md](config.md#telemetry) has the switches.
 
@@ -213,6 +215,59 @@ on fixtures, not in a live run.
 | `ts`, `session_id` | When the row was written, and the session that issued the brief, which must also dispatch the judge and record its verdict. |
 | `brief_mark` | The brief's mark, as on the judge's `dispatch` row: `residual-judge` or, for [the security floor](config.md#the-security-floor), `security-judge`, then the repository, the pull request, and the head. |
 | `prompt_sha256` | The sha256 of the brief, never the brief. |
+
+### `dispatch_owed`: when a review's dispatch step is printed
+
+`aidrian pr review <PR>` writes one when its step comes back `status: "dispatch"`, right before it prints that step:
+a row written after the work would record no work that never started, which is the whole point of this one.
+Its one effect is a reminder. **A `dispatch_owed` row can cause one Stop send-back, which holds a session in its turn,
+and any session that can write the state folder can mint one.** It gates, blocks and grants nothing:
+the [review-loop check](hooks.md#review-loop-check) reads an open row as the turn's review step when the Stop payload
+carries none, and the send-back asks the session to recheck scope, ownership and the head and to dispatch nothing twice.
+The [continuation object](hooks.md#the-continuation-object) bounds it to one reminder an obligation.
+
+| Field | Meaning |
+| --- | --- |
+| `ts`, `session_id` | When, and the session that ran the command, which must also be the session that dispatches. |
+| `main_thread` | `true` when the session's main thread ran the command, `false` inside a subagent: whether the host answered an agent name, never the name itself. A subagent's shell shares the root session's id, so a row with `false` is dropped rather than delivered to the root session's stop. |
+| `repo`, `pr`, `head` | The repository, pull request and head of the step the command printed, as the result carries them. A row whose `repo` is not the `owner/name` of the checkout's own origin is dropped, since the state folder is machine-local and shared by every worktree, and `--repo` names another repository. The match is by `owner/name` alone, never by forge host, which is the identity a hook can read without loading a forge: two repositories of that same name on different hosts are one repository to this filter, and a row of either closes or fires against the other. |
+
+**What closes it.** A `dispatch` row of the same `session_id`, later in the log than the owed row, whose `main_thread`
+is not `false` and whose `resumed` is not `true`. The fields are read that way, rather than as `true` and `false`,
+because a row written before they existed carries neither, and reading a missing field as "not the main thread" would
+send sessions back for dispatches they made. There is no brief and no `prompt_sha256` to join on, as
+[the residual floor](config.md#the-residual-floor) has: `aidrian pr review` does not author the reviewer's prompt. The
+dispatched agent's type is deliberately not matched either, because `agent_type` carries each host's own name for an
+agent. So the row shows that the session kept dispatching from its main thread after the command named work, never
+that the named reviewers ran: which passes actually ran is what the review record and `aidrian pr attest` hold, and
+`aidrian pr review` re-reads them on its next call. A session that dispatched something unrelated closes the row.
+
+**What it does not prove.** That the work is owed, or that it is undone. A row is evidence that a command computed and
+printed a dispatch step; no sentence, skill or agent mints one, and nothing here reads prose. The reader's whole answer
+is the three fields the continuation store validates, with no repository name and no text, so nothing a row carries
+reaches the model as words.
+
+**The read is bounded.** It falls on nearly every settled main-session stop, so the hook reads the last 512 KiB of
+`dispatch-log.jsonl` alone, never the rotated part, dropping a partial first line. An owed row of the last day, with the
+rows after it, is far inside that window; one pushed out of it, or into the rotated part at `telemetry.maxMb`, yields no
+obligation, which is a missed reminder and never a false one. The log is opened once, non-blocking, and read only as a
+regular file on that same descriptor, so a named pipe at its path makes no stop wait on it.
+
+**It fails open.** The reader answers no obligation when `telemetry.enabled` is `false`, which also means no closing row
+could have been written; when the log's path is no regular file; when a line of the window does not parse, or the window
+holds no whole line; when the row is older than a day, which is how long the reminder's own suppression entry lives;
+when the row is another session's, a subagent's, or another repository's; and whenever the read throws. It answers at
+most one obligation a stop, the newest open row overall, so a later row supersedes an earlier one whether or not it
+names the same pull request, and the earlier one waits for a later stop, which reads the log again.
+
+Two cases let one reminder through for work that was dispatched, both bounded to that one reminder: telemetry switched
+off and on again between the two rows, which hides the closing row, and a step printed into a closed pipe, as under
+`aidrian pr review 12 | head`, which the command catches after the row is written. The reminder asks for a recheck and
+says "Never repeat a dispatch", which is the only claim a machine-local row supports.
+
+A failed read is reported where it happens and goes no further: the reader answers which read failed beside the
+obligation, and the Stop hook ignores that reason knowingly, because the only channel a Stop hook has is the log the
+read could not read.
 
 ### `decision_made` and `decision_escalated`: when `resolve` answers
 

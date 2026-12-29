@@ -10,9 +10,14 @@
 // - The review-loop check (lib/stop-review-loop.mjs): under config.json `github.reviewLoop` "auto", the turn opened or
 //   updated a draft pull request and ran no review after it, as lib/transcript-actions.mjs turnActions reads the turn since the
 //   Human's last prompt. The agent is sent back to run the `pr-review-loop` skill. It comes third: work the run still
-//   owes comes before the wording of its report. It reads Claude Code transcripts only. A host with no transcript reader
-//   supplies the turn's review step as `review_evidence` instead, and the continuation object (lib/continuation.mjs)
-//   records each obligation this check names, so the same evidence after the host's process restarted sends the turn
+//   owes comes before the wording of its report. The draft half reads Claude Code transcripts only. The review step
+//   reaches it as the payload's `review_evidence`, which a host with no transcript reader supplies from the turn's own
+//   step, or, where the payload carries none, from an open `dispatch_owed` row of this session (lib/dispatch-owed.mjs):
+//   the row `aidrian pr review` minted before it printed a dispatch step, which no later `dispatch` row of the
+//   session's main thread closed, which is how an obligation from an earlier turn reaches a check that folds this turn
+//   alone. On every host, a turn that ends on its own review step uses that step instead. The continuation object
+//   (lib/continuation.mjs) records each obligation this check names, so the same evidence after the host's process
+//   restarted, or an unchanged log at the next stop, sends the turn
 //   back no second time. A check before this one in the order ends the turn without consuming the obligation.
 //   Such a host also supplies the dispatches it made as `dispatch_evidence`, each the child session and the handoff
 //   file its brief named, and the same send-back names them and the briefs issued before them, so a session whose
@@ -181,8 +186,9 @@ function transcriptRead(read) {
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The payload the checks read, the callback that records the obligation it names, and the obligations the session was
-// told of before that this one does not supersede, as `{ input, announced, siblings }`. On a
-// host that supplies the turn's review step as `review_evidence`, because it has no transcript to read it from, the
+// told of before that this one does not supersede, as `{ input, announced, siblings }`. The review step is the
+// payload's `review_evidence`, which a host with no transcript to read it from supplies, else the one an open
+// `dispatch_owed` row of this session names (owedStep). The
 // continuation object (lib/continuation.mjs) carries that obligation in the payload only while the session has not been
 // told about it: an obligation already recorded, including one a restarted host process supplied again, reaches the
 // checks as null. The record itself is written by `announced`, which only the branch of the review-loop check that
@@ -196,12 +202,22 @@ if (isMain(import.meta.url)) await runHook(handle);
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
 async function obligations(project, config, input) {
   const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null };
-  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto' || !input.review_evidence) return none;
+  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto') return none;
+  // With no step in the payload, the review step an open `dispatch_owed` row of this session names
+  // (lib/dispatch-owed.mjs): the row `aidrian pr review` minted before it printed the step, which no later `dispatch`
+  // row of the session's main thread closed. It is read before the record is, so a stop with nothing owed opens no
+  // store, and `unread`, which says which read failed, is ignored knowingly: the only channel this hook has is the log
+  // that read could not read. A row from an earlier turn is how this check sees an obligation at all, since the turn it
+  // folds holds the current one alone.
+  const supplied = input.review_evidence ?? await owedStep(project, config, input);
+  if (!supplied) return none;
   const { projectStore } = await import('../lib/handoff-continue.mjs');
   const { blockedSiblings, earlierDispatches, pendingDispatches, pendingObligation, recordDispatches, recordObligation } =
     await import('../lib/continuation.mjs');
   const store = projectStore(project, config);
-  const review_evidence = pendingObligation(store, input.session_id, input.review_evidence);
+  // The synthesized step passes the same pending read the payload's does, so a second stop on an unchanged log is
+  // silent: the record, not the log, is what bounds the reminder to one.
+  const review_evidence = pendingObligation(store, input.session_id, supplied);
   // The dispatch record of the same store: the briefs this session issued and has not been told of, which only the
   // send-back that names them records. They ride the same send-back, so a payload with no review step reads and
   // records nothing.
@@ -215,6 +231,18 @@ async function obligations(project, config, input) {
     earlier: earlierDispatches(store, input.session_id, dispatches),
     announcedDispatch: (sent) => recordDispatches(store, input.session_id, sent),
   };
+}
+
+// The review step an open `dispatch_owed` row of the stopping session names, or null: the obligation alone, which is
+// the three fields the record's own shape validates, with no repository name and no text, so nothing a row carries
+// reaches the model as words (lib/review-dispatch.mjs). A read it cannot stand behind yields null, and the stop goes on.
+async function owedStep(project, config, input) {
+  try {
+    const { owedObligation } = await import('../lib/dispatch-owed.mjs');
+    return owedObligation(project, config, input.session_id).obligation;
+  } catch {
+    return null;
+  }
 }
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs

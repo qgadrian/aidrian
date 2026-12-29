@@ -537,3 +537,118 @@ test('a store that cannot be written costs the reminder nothing', async (t) => {
   assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, [evidence]);
   assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT]);
 });
+
+// The stall this mechanism exists for: `aidrian pr review` named a reviewer in an earlier turn, the session wrote a
+// sentence about it and ended the turn, and the check that reads the current turn alone sees nothing. The obligation
+// reaches it as an open `dispatch_owed` row of the same session instead (lib/dispatch-owed.mjs). The checkout carries a
+// `.git` written by hand rather than by `git init`, because the reader joins on the repository the origin names and no
+// case here needs a commit.
+function owedProject(t, { repository = 'https://github.com/acme/notes.git' } = {}) {
+  const dir = base(t, 'aidrian-continuation-owed-');
+  const cwd = path.join(dir, 'project');
+  mkdirSync(path.join(cwd, '.aidrian'), { recursive: true });
+  mkdirSync(path.join(cwd, '.git', 'objects'), { recursive: true });
+  mkdirSync(path.join(cwd, '.git', 'refs', 'heads'), { recursive: true });
+  writeFileSync(path.join(cwd, '.git/HEAD'), 'ref: refs/heads/main\n');
+  writeFileSync(path.join(cwd, '.git/config'),
+    `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = ${repository}\n`);
+  const state = path.join(dir, 'state');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1,
+    names: { human: 'Adrian', ai: 'HAL9K' }, state: { dir: state }, github: { reviewLoop: 'auto' } }));
+  const env = { ...process.env, TMPDIR: path.join(dir, 'tmp') };
+  mkdirSync(env.TMPDIR);
+  delete env.AIDRIAN_SHELL_PID;
+  const log = (...rows) => writeFileSync(path.join(state, 'dispatch-log.jsonl'),
+    rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+  let turns = 0;
+  const transcript = (...entries) => {
+    turns += 1;
+    const file = path.join(dir, `session-${turns}.jsonl`);
+    writeFileSync(file, `${entries.map((each) => JSON.stringify(each)).join('\n')}\n`);
+    return file;
+  };
+  // A settled stop of the main session that carries no review step of its own, as every host sends one.
+  const stop = (fields = {}) => hookCall(HOOK, { cwd, env, input: JSON.stringify({ hook_event_name: 'Stop',
+    session_id: 'ses_root', cwd, stop_hook_active: false, background: [], ...fields }) });
+  return { stop, state, log, transcript };
+}
+
+const owedRowOf = (fields = {}) => ({ event: 'dispatch_owed', ts: new Date().toISOString(), session_id: 'ses_root',
+  main_thread: true, repo: 'acme/notes', pr: 42, head: HEAD, ...fields });
+const dispatchRowOf = (fields = {}) => ({ event: 'dispatch', ts: new Date().toISOString(), session_id: 'ses_root',
+  main_thread: true, resumed: false, agent_id: 'agent-1', agent_type: 'aidrian:code-reviewer', ...fields });
+const OWES = [{ kind: 'dispatch', pr: 42, head: HEAD }];
+// A folded turn of a host that reads a transcript: the Human's prompt and the reply the turn ended on, which is what
+// turnActions leaves as the last action when the turn holds no review step of its own.
+const REPLIED = [{ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'ship it' } },
+  { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'The reviewer is up next.' }] } }];
+
+test('an owed row of an earlier turn reaches the Stop hook as this turn\'s review step', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  const first = await stop();
+  assert.equal(first.status, 2, 'the turn-local check sees nothing; the row is what names the obligation');
+  assert.match(first.stderr, /^The review workflow requested a reviewer for #42\./u);
+  assert.match(first.stderr, new RegExp(`current head against ${HEAD}`, 'u'));
+  assert.match(first.stderr, /Never repeat a dispatch\./u);
+  // Nothing the row carries reaches the session as words: no repository name, and the row has no text field to leak.
+  assert.doesNotMatch(first.stderr, /acme|notes/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+  // Told once: the second stop on the unchanged log is silent, and the record still holds the one obligation.
+  const again = await stop();
+  assert.deepEqual([again.status, again.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+test('a dispatch of the session\'s main thread after the owed row discharges it', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf(), dispatchRowOf());
+  const quiet = await stop();
+  assert.deepEqual([quiet.status, quiet.stderr], [0, '']);
+  assert.equal(readReviewNote(store(state), 'ses_root'), null, 'nothing was named, so nothing was recorded');
+  // A dispatch that closes nothing leaves the session reminded: a subagent's, and a resumed agent's.
+  for (const fields of [{ main_thread: false }, { resumed: true }]) {
+    const { stop: next, log: rows } = owedProject(t);
+    rows(owedRowOf(), dispatchRowOf(fields));
+    assert.equal((await next()).status, 2, JSON.stringify(fields));
+  }
+  // The state folder is shared by every worktree on this machine, so a row of another repository names nothing here.
+  const elsewhere = owedProject(t, { repository: 'https://github.com/other/repo.git' });
+  elsewhere.log(owedRowOf());
+  const other = await elsewhere.stop();
+  assert.deepEqual([other.status, other.stderr], [0, '']);
+});
+
+test('a check before the review-loop one leaves the owed row for the next stop', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  // The announce check fires on the last message alone and comes first, so this send-back names no obligation, and
+  // an obligation the session never heard of must not be consumed.
+  const announced = await stop({ last_assistant_message: 'I will start the review loop now.' });
+  assert.equal(announced.status, 2);
+  assert.match(announced.stderr, /announces work/u);
+  assert.doesNotMatch(announced.stderr, /#42/u);
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  // The next stop reads the same row again, because nothing consumed it, and names it.
+  const owed = await stop();
+  assert.equal(owed.status, 2);
+  assert.match(owed.stderr, /requested a reviewer for #42/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+test('the same owed row names the obligation on a host whose transcript the check folds', async (t) => {
+  const { stop, state, log, transcript } = owedProject(t);
+  log(owedRowOf());
+  // The turn holds a Human prompt and one assistant reply, so turnActions folds a `reply` action and the turn's last
+  // action is that reply. A step taken from the turn's last action alone would never reach the check here.
+  const first = await stop({ transcript_path: transcript(...REPLIED) });
+  assert.equal(first.status, 2, 'the payload step is no longer shadowed by the turn\'s reply');
+  assert.match(first.stderr, /^The review workflow requested a reviewer for #42\./u);
+  // The record governs supplied evidence, so the obligation is recorded exactly when the reason named it, and the
+  // next settled stop on the unchanged state is silent.
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+  const again = await stop({ transcript_path: transcript(...REPLIED) });
+  assert.deepEqual([again.status, again.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});

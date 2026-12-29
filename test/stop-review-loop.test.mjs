@@ -415,6 +415,41 @@ test('the review-loop check runs while a background task runs, and is quiet on C
   assert.deepEqual(stop(owed, codex), QUIET, 'a Codex payload: its rollout is not read');
 });
 
+// The precedence between a folded turn and a payload step, which no case held either way before the Stop hook could
+// supply a step on a host whose transcript it reads (lib/dispatch-owed.mjs). The turn's own step still wins; a turn
+// that ends on anything else no longer shadows the payload's.
+test('a turn that ends on its own review step keeps it, and a turn that ends on a reply yields to the payload', () => {
+  const step = { kind: 'dispatch', pr: 40, head: 'a'.repeat(40) };
+  const payload = { kind: 'running', pr: 77, head: 'c'.repeat(40) };
+  const siblings = [{ kind: 'dispatch', pr: 9, head: 'd'.repeat(40) }];
+  const dispatches = [{ child: 'ses_child', marker: '/state/dispatch/one.json' }];
+  const calls = { announced: [], announcedDispatch: [] };
+  const owed = (actions, input = {}) => reviewLoopOwed({ stop_hook_active: false, ...input }, actions,
+    { reviewLoop: 'auto', siblings, dispatches,
+      announced: (each) => calls.announced.push(each), announcedDispatch: (each) => calls.announcedDispatch.push(each) });
+  // The turn ends on its own review step: turnActions appends it after the actions it folded, so it is the last one.
+  const transcript = owed([{ kind: 'reply', text: 'Dispatching now.' }, step], { review_evidence: payload });
+  assert.match(transcript, /requested a reviewer for #40\./u);
+  assert.doesNotMatch(transcript, /#77|#9/u, 'the turn it reads is the whole evidence: no sibling, and no payload step');
+  assert.doesNotMatch(transcript, /ses_child/u, 'and no brief, since the record governs supplied evidence alone');
+  assert.deepEqual(calls, { announced: [], announcedDispatch: [] }, 'nothing is recorded for a step the turn gave');
+  // The same turn without that step ends on the reply, which every settled turn normally does. The payload's step is
+  // read, named, and recorded, with the siblings and briefs the record adds.
+  const supplied = owed([{ kind: 'reply', text: 'The reviewer is up next.' }], { review_evidence: payload });
+  assert.match(supplied, /unfinished split review for #77\./u);
+  assert.match(supplied, /told of #9 earlier/u);
+  assert.match(supplied, /dispatched ses_child/u);
+  assert.deepEqual(calls, { announced: [payload], announcedDispatch: [dispatches] });
+  // A turn whose last action is no step and a payload with none leaves the check silent, as it did before.
+  assert.equal(owed([{ kind: 'reply', text: 'Done.' }]), null);
+  // An action that is no complete review step never passes as one, whichever side it comes from.
+  for (const partial of [{ kind: 'dispatch', pr: 40 }, { kind: 'dispatch', pr: 0, head: 'a'.repeat(40) },
+    { kind: 'received', pr: 40, head: 'a'.repeat(40) }, { kind: 'dispatch', pr: 40, head: 'short' }]) {
+    assert.equal(owed([partial]), null, JSON.stringify(partial));
+    assert.equal(owed(null, { review_evidence: partial }), null, JSON.stringify(partial));
+  }
+});
+
 test('reviewLoopOwed: a reason only under "auto", with a transcript, and for a draft no review follows', () => {
   const draft = { kind: 'draft' };
   const review = { kind: 'review' };

@@ -4129,18 +4129,24 @@ records what such a process can reach while the session it was spawned for is st
 field: `transcripts` stays `false` and no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript` is
 supplied.
 
-`node scripts/opencode-service-route-proof.mjs <sessionID>` reads one page of a live session from any process of the
+`node scripts/opencode-service-route-proof.mjs <sessionID>` reads the tail of a live session from any process of the
 account that runs OpenCode. It reaches the **background service**, which is where a default install keeps its sessions:
 the service records itself as `{ id, version, url, pid, password }` in `service.json` under the state folder, owner-read
 only, so the only thing the reader needs from its environment is a home folder. The request is a plain `fetch` of
-`GET /api/session/{sessionID}/message?limit=100&order=asc`, authorized as HTTP Basic with the user name `opencode` and
-that password, and paged by `cursor.next`.
+`GET /api/session/{sessionID}/message?limit=3&order=desc`, authorized as HTTP Basic with the user name `opencode` and
+that password, and it takes neither a cursor nor a size from its caller. **It never pages, because the route refuses
+the paged form of this request:** a cursor beside an order answers `400 InvalidCursorError: Cursor cannot be combined
+with order` on 2.7.0, so the proof reads one bounded tail and reports `cursor.next` as nothing more than whether the
+session holds more. The order is asked for rather than assumed, though on 2.7.0 `limit=3` with no order returned the
+same rows as `order=desc`, so the route's own default is descending: a default can change where an explicit parameter
+cannot. A tail is also the half a reader of this route would want, since `typedSince` asks what happened last.
 
 On OpenCode 2.6.7, run from a child process of a live terminal session with `HOME` and `PATH` alone in its
 environment, the route answered 200 with that session's own entries: `user` rows as `{ id, time, text, type }` and
 `assistant` rows as `{ id, time, type, agent, model, credentialID, content, snapshot, finish, rawFinish, cost, tokens,
-native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows on the first page carrying
-`tokens`. An unknown session answered 404, and the same read with no header, a Bearer header, or either password
+native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows carrying `tokens` — those counts
+read over a 100-entry page, which is what the proof asked for on that version, not the three-row tail it asks for now.
+An unknown session answered 404, and the same read with no header, a Bearer header, or either password
 header answered 401. The probe keeps the type, the id and the time of each entry and nothing else, because the route
 returns the Human's typed prompt and every tool result with it; `test/opencode-service-route.test.mjs` fails if that
 projection widens.
@@ -4227,10 +4233,11 @@ rows — but it is the composer's envelope, documented nowhere as a record of at
 `agents: []` mints a false positive. It also missed 304 root prompts, 235 of them injected programmatically into
 attended sessions. A candidate, not a separator.
 
-**A detached reader reaches ended sessions, and a page still caps.** On 2.7.0, 27 of 27 ended sessions answered over
-this route, up to 306 days old and three of them archived. Below 100 rows a page served what the store held; above it
-the read capped at 100. `node:sqlite` is present and the store is readable while the service holds it, but assistant
-content is not inline there: an entry's parts live in a separate table.
+**A detached reader reaches ended sessions, and one read is still one read.** On 2.7.0, 27 of 27 ended sessions
+answered over this route, up to 306 days old and three of them archived. That reading asked for 100 rows: below 100 it
+was served what the store held, and above it the read stopped at the 100 it asked for. `node:sqlite` is present and the
+store is readable while the service holds it, but assistant content is not inline there: an entry's parts live in a
+separate table.
 
 What this does **not** establish, and what the [transcript fields](adding-a-host.md#the-adapters-fields) would need
 before any of them is declared over this route:
@@ -4242,8 +4249,12 @@ before any of them is declared over this route:
 - **Which session id a reader would pass.** A hook payload carries the root as `session_id` and the subagent as
   `agent_id`, and the route answers for whichever id it is given. A reader that passed the wrong one would read the
   parent's history inside a subagent's Stop check and report it as that subagent's, with no error anywhere.
-- Whether paging works. Every reading here is one page, and above 100 rows one page is not the history. The probe
-  carries the ascending order onto a cursor request, but no run has followed one, live or in tests.
+- Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
+  200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
+  wants every entry pages unordered after its first read. No run has followed a cursor to the end of a session, live
+  or in tests, and one read is not the history: `limit` caps at 200 (`limit=201` answers
+  `400 InvalidRequestError: Expected a value less than or equal to 200`), and a page of 100 entries measured about
+  885 KB, which puts a long session's worth of pages past the shared reader's own 20 pages and 8 MB.
 - Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
   the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
   narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.

@@ -4232,7 +4232,7 @@ Four things this route is not, each of which a reader has to handle rather than 
   refused at once and so never reaches the bound; what holds the bound is a stub that accepts a connection and answers
   nothing, read against a short one.
 
-**A completed turn's final row is stored by the time the idle fires, with margin.** On OpenCode 2.7.0, 8 of 8 idles
+**A completed turn's final row is stored by the time the idle fires, with margin.** On OpenCode 2.7.0, 8 of 8 controlled idles
 had the turn's final assistant row already complete: the idle handler ran 1 to 3 ms after that row completed, and a
 child spawned as the hook scripts are read the same completed row 28 to 33 ms after the handler, on turns of 5 to
 20 ms. The live store agrees at scale — of 7,035 idle rows across 1,658 sessions every one had a preceding assistant
@@ -4271,8 +4271,8 @@ before any of them is declared over this route:
   or in tests, and one read is not the history: `limit` caps at 200 (`limit=201` answers
   `400 InvalidRequestError: Expected a value less than or equal to 200`), and a page of 100 entries measured about
   885 KB, which puts a long session's worth of pages past the 20 pages and 8 MiB that this route's own reader in the
-  bridge allows a projection (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` and `contextSample`
-  read through, and is not the attendance reader named below).
+  bridge allows a projection (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and
+  is not the attendance reader named below).
 - Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
   the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
   narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.

@@ -230,9 +230,16 @@ test('every relative link under docs/ names a tracked path, and its anchor a hea
 // Every decision record states its status where the status reader reads it. `supersededAdr` reads the first non-blank
 // line of a record's `## Status` section and nothing else, so a record whose status is a bullet beside Date and
 // Deciders reads as never superseded however it is worded, and a review that pairs residuals against the records would
-// weigh one the document itself calls dead. Held by mutation rather than by matching the heading: the supersede wording
-// the adr-writer skill writes must make the reader say so, and `Accepted.` in the same place must make it say the
-// opposite, so a heading the reader never reaches fails here.
+// weigh one the document itself calls dead. Position is held by mutation rather than by matching the heading: the
+// supersede wording the adr-writer skill writes must make the reader say so, and `Accepted.` in the same place must
+// make it say the opposite, so a heading the reader never reaches fails here. Content is held too, because the
+// mutations overwrite the real line and so prove nothing about what it holds: a record whose status line opens with
+// none of the states the skill defines has put its real status somewhere the reader never looks, which is the same
+// failure by content — a supersede pointer written into Context, narrative left under the heading, and a reader
+// answering "not superseded" for a record the document itself calls superseded. The set is the skill's, not a
+// wording snapshot: `supersededAdr` keys on the first word of this line, and the skill's supersede step writes
+// `Superseded by [NNNN](...)` and `Supersedes [MMMM](...)` while its status argument is `Proposed` or `Accepted`.
+const ADR_STATUSES = ['Accepted', 'Proposed', 'Superseded by', 'Supersedes'];
 test('every decision record states its status where the status reader reads it', () => {
   const folder = 'docs/adr';
   const records = tracked.filter((file) => path.dirname(file) === folder && /^\d{4}-.+\.md$/u.test(path.basename(file)));
@@ -249,6 +256,9 @@ test('every decision record states its status where the status reader reads it',
     if (status < 0 || lines[status].startsWith('#')) {
       unreadable.push(`${file}:${heading + 1}: its "## Status" section holds no status line`);
       continue;
+    }
+    if (!ADR_STATUSES.some((state) => lines[status].trim().startsWith(state))) {
+      unreadable.push(`${file}:${status + 1}: the line the status reader reads opens with none of ${ADR_STATUSES.join(', ')}`);
     }
     const worded = (text) => supersededAdr([...lines.slice(0, status), text, ...lines.slice(status + 1)].join('\n'));
     if (!worded('Superseded by [9999](9999-a-later-record.md).')) unreadable.push(`${file}:${status + 1}: the status reader does not reach this line`);

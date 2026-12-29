@@ -165,8 +165,10 @@ export function judgeProblem({ project, config, state, entry }) {
   } catch {
     return 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed';
   }
-  const dispatched = rows.some((row) => {
-    if (row?.event !== 'dispatch' || row.session_id !== entry.session || row.agent_id !== entry.judge_id || !JUDGE_TYPE.test(String(row.agent_type ?? ''))) return false;
+  // A code-reviewer this session dispatched between the cap and the verdict, by `key`: the agent id `--judge` takes, or,
+  // for the hint below, the agent type. Nothing but `key` differs, so the hint names a dispatch the match itself weighed.
+  const judging = (key) => rows.filter((row) => {
+    if (row?.event !== 'dispatch' || row.session_id !== entry.session || row[key] !== entry.judge_id || !JUDGE_TYPE.test(String(row.agent_type ?? ''))) return false;
     const at = Date.parse(row.ts ?? '');
     return !Number.isNaN(since) && !Number.isNaN(at) && at >= since && at <= until;
   });
@@ -175,7 +177,19 @@ export function judgeProblem({ project, config, state, entry }) {
   // prefixed one (OpenCode's `ses_…`) both print. A shape of this file's own refused the latter, so the refusal blamed
   // the session for a judge id that did not match, and the record could not be closed on that host (lesson fd3f8b86).
   const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
-  return dispatched ? null : `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
+  if (judging('agent_id').length) return null;
+  const why = `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
+  return `${why}${typedJudge(judging('agent_type'))}`;
+}
+
+// What to add to judgeProblem's refusal when `--judge` named the judge's agent type and not its agent id: the id the
+// host returned for the latest such dispatch, which is what `--judge` takes. A host whose ids are not the agent's name,
+// as OpenCode's are the child session's, makes the two easy to confuse, and a refusal that only says nothing matches
+// leaves no way to tell which of the two ids was wrong (lesson fd3f8b86). Empty when no dispatch of that type is
+// there, or when its id is not one `--judge` would take: then nothing is named, and the refusal stands as it was.
+function typedJudge(typed) {
+  const named = typed.map((row) => row.agent_id).filter((id) => typeof id === 'string' && JUDGE_ID.test(id)).at(-1);
+  return named === undefined ? '' : `, only one of that agent type: \`--judge\` takes the agent id the host returned for that dispatch, ${named}`;
 }
 
 // Why what stopped the review at the cap keeps a judge's verdict from standing for `head`, or null. It reads the cap's

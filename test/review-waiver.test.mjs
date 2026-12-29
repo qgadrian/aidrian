@@ -1631,16 +1631,23 @@ test('a verdict recorded on a host whose session ids carry a prefix: the refusal
   const session = 'ses_d4bd67d64ffebhtEJz49c6dL1Y';
   const child = 'ses_d3ea29fabffeLW7SEshIzRc2qd';
   const opencode = { OPENCODE: '1', OPENCODE_SESSION_ID: session };
+  // process-proof: the verdict is recorded through the real command, which reads this machine's waiver switch and the base branch's policy from a trusted repository.
   const r = repo(t, { local: ON });
   const log = logPath(r.project(), loadConfig(r.project()).config);
   writeFileSync(log, `${JSON.stringify({ ...JUDGE_ROW, session_id: session, agent_id: child, agent_type: 'aidrian-code-reviewer' })}\n`);
   r.record(5, roundLimit);
-  // The agent type in place of the agent id: the judge id is what does not match, and the message says so of both ids.
+  // The agent type in place of the agent id: the judge id is what does not match, the message says so of both ids, and
+  // it names the agent id the host returned for that very dispatch, which is what `--judge` takes.
   await assert.rejects(
     extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'aidrian-code-reviewer'], { env: opencode }),
-    new RegExp(`holds no dispatch of the code-reviewer aidrian-code-reviewer by session ${session} between the cap and the verdict`, 'u'),
+    new RegExp(`holds no dispatch of the code-reviewer aidrian-code-reviewer by session ${session} between the cap and the verdict, only one of that agent type: \`--judge\` takes the agent id the host returned for that dispatch, ${child}`, 'u'),
   );
   assert.equal(readLocalState(r.project(), 5).waivers, undefined, 'nothing written');
+  // An id that is neither: no dispatch of that agent type either, so there is no id to name and the refusal stands bare.
+  await assert.rejects(
+    extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'ses_d3ea29fabffeOTHERwROnG12'], { env: opencode }),
+    /between the cap and the verdict$/u,
+  );
   // The child session id the host returned, which the log shows: the verdict records, keeping the prefixed session.
   const stopped = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', child], { env: opencode });
   assert.deepEqual([stopped.code, stopped.out.waiver.verdict, stopped.out.waiver.session], [0, 'refuse', session]);

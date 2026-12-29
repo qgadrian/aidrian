@@ -479,11 +479,21 @@ test('a raw_tool_name in a Claude Code or Codex payload never changes how its fi
   }
 });
 
+// The selection written out by hand, against the generated file and the leaf: the one expectation here that comes from
+// somewhere other than `routes.mjs`, so a route added, dropped, or newly admitted fails it rather than passing unread.
+// It stays a literal for that reason; deriving it from `GUARDS` and `EVENTS` would re-derive the answer from the inputs
+// `bridgeRoutes` already read, and prove nothing.
 test('a bridge host`s routes are its generated routes of its events that fire on a name its leaf returns', () => {
   assert.deepEqual(ROUTES.get('opencode').map((route) => [route.event, route.script]),
     [['SessionStart', 'hook-session-start.mjs'], ['SubagentStart', 'hook-session-start.mjs'],
       ['PostToolUse', 'hook-markdown-wrap.mjs'], ['PostToolUse', 'hook-agent-post.mjs'], ['PostToolUse', 'hook-tracker-post.mjs'], ['PostToolUse', 'hook-bash-post.mjs'],
-      ['Stop', 'hook-stop.mjs'], ['SessionEnd', 'hook-session-end.mjs']]);
+      ['Stop', 'hook-stop.mjs'], ['SubagentStop', 'hook-subagent-stop.mjs'], ['SessionEnd', 'hook-session-end.mjs']]);
+  // What makes a default install's blocking routes free of a tool call, read off the generated matchers, which the
+  // guard registry does not set: a route that can refuse is reached by an idle and never by a call. A blocking route
+  // admitted here with a matcher would be one a tool call passes through, which is the cost the tool routes carry and
+  // these do not (docs/providers/opencode.md#optional-session-guards).
+  assert.deepEqual(ROUTES.get('opencode').filter((route) => canBlock(route.event)).map((route) => [route.event, route.matcher]),
+    [['Stop', null], ['SubagentStop', null]]);
   assert.equal(routeFires('^(?:Edit|Write)$', 'edit'), false, 'a matcher fires on the standard name alone, never on OpenCode`s own');
   assert.equal(routeFires(null, 'Bash'), false, 'a route of an event with no matcher fires on no tool');
   assert.equal(routeFires('*', 'Bash'), true);

@@ -1687,8 +1687,15 @@ test('the refusal names no judge id, whatever the log holds: a dispatch row name
     assert.doesNotMatch(why, /\b(?:once|twice|\d+ times)\b/u, name);
     assert.equal(readLocalState(r.project(), 5).waivers, undefined, `${name}: nothing written`);
   }
+  // Dispatches of that type the host returned no id for, which the writer records as null (dispatch-rows.mjs): no id can
+  // match them, so the rule would send the caller after one that was never returned. The refusal stands bare (R4-6).
+  writeFileSync(log, `${[dispatch(null), dispatch(undefined)].join('\n')}\n`);
+  r.record(5, roundLimit);
+  assert.ok((await refusal())?.endsWith('between the cap and the verdict'), 'no id was returned, so no id is asked for');
   // The caller picks, from its own dispatch result: the other pull request's judge is accepted by the exact-id match,
   // which is why the refusal must not have recommended any id.
+  writeFileSync(log, `${dispatch(elsewhere)}\n`);
+  r.record(5, roundLimit);
   const wrong = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', elsewhere], { env: opencode });
   assert.deepEqual([wrong.code, wrong.out.waiver.judge_id], [0, elsewhere]);
 });

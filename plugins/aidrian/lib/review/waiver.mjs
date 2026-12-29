@@ -179,7 +179,11 @@ export function judgeProblem({ project, config, state, entry }) {
   const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
   if (judging('agent_id').length) return null;
   const why = `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
-  return `${why}${judging('agent_type').length ? TYPED_JUDGE : ''}`;
+  // Only when some dispatch of that type carries an agent id `--judge` would take: a row the host returned no id for,
+  // which the writer records as null (dispatch-rows.mjs), is no evidence that an id to retry with exists, and the rule
+  // would then send the caller after one the log says it never got (R4-6).
+  const gave = judging('agent_type').some((row) => typeof row.agent_id === 'string' && JUDGE_ID.test(row.agent_id));
+  return `${why}${gave ? TYPED_JUDGE : ''}`;
 }
 
 // What judgeProblem's refusal adds when `--judge` named the judge's agent type and not its agent id: the rule, and
@@ -189,7 +193,8 @@ export function judgeProblem({ project, config, state, entry }) {
 // the project's, so a dispatch of that type may be another pull request's judge: the caller's own dispatch result is
 // the only place the right id is, and three review rounds of this one sentence each found another way for a list built
 // from the log to name the wrong id or drop the right one — ordering, rotation, a resume, a bound. The rule is the part
-// that was missing and the part that is always true, so it is the whole of it.
+// that was missing and the part that is always true, so it is the whole of it. Its one condition is `gave` above: that
+// the host returned an id for such a dispatch at all.
 const TYPED_JUDGE = ', though this session dispatched that agent type between the cap and the verdict:'
   + ' `--judge` takes the agent id the host returned for the dispatch that returned this verdict, not that agent type';
 

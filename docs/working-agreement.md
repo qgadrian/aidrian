@@ -39,7 +39,8 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   licence beside it and its attribution in `NOTICE`. One is carried today: the `yaml` parser that reads a project
   agent's frontmatter ([adr/0001](adr/0001-carry-the-pinned-yaml-parser.md)).
   Carry nothing else without the same proof that a dependency cannot serve all three hosts.
-- A fix ships with a `node --test` case in `test/` that fails without it. Never weaken a test, check, or hook to pass.
+- A fix ships with a `node --test` case in `test/` that fails without it, and fails for the guard under test
+  ([test practice](test-practice.md)). Never weaken a test, check, or hook to pass.
 - What a script can check becomes a test or a check, not a sentence in a skill or agent.
 - Treat recurring token cost as a design constraint. Before adding a prompt, model call or retry, check
   whether existing evidence or deterministic code can do the job. Keep required verification intact.

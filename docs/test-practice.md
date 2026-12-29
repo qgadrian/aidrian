@@ -4,6 +4,11 @@ Start with the failure a user would notice. Run the smallest case that reproduce
 then run the same case after it. Record the command, the wrong result and the corrected result.
 A setup error is not proof of the bug. A skipped case, an empty selection or a missing measurement
 is not a pass or a measured zero.
+Attribute the failure before it counts: read why the case failed, and shape the fixture so only the guard
+under test can decide it. A case can fail for a missing import rather than for the behaviour, and it can pass
+with its guard removed because something else refused the same thing — a write-boundary case seeded the limits
+exchange and sent its reading within the same millisecond, so the rule that keeps the newer reading turned the
+write away and the case passed either way.
 
 Assert the observable result: which paths changed, which operation was refused, what the next session
 received. For a refusal, also check that the forbidden effect did not happen. Avoid snapshots of wording,

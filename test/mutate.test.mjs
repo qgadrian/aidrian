@@ -1,10 +1,11 @@
 // scripts/mutate.mjs: a mutation that reports a verdict only when it really changed the file, and whose check is the
 // repository's own runner, which refuses a name filter that selected no case (test/run-tests.test.mjs holds that half).
-// Temporary repositories are made with `git init` under mkdtemp; no test sets GIT_DIR.
+// The script is a command line that reports by its exit status, so every case here runs it as one, and each case takes
+// one temporary repository, made with `git init` under mkdtemp; no test sets GIT_DIR.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -34,50 +35,46 @@ const CHECK = [
 function repo(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-mutate-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => {
-    const ran = spawnSync('git', ['-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' });
-    if (ran.status !== 0) throw new Error(ran.stderr);
-    return ran.stdout.trim();
-  };
   mkdirSync(path.join(dir, 'src'));
   writeFileSync(path.join(dir, 'src/app.mjs'), SOURCE);
   writeFileSync(path.join(dir, 'check.mjs'), CHECK);
-  git('init', '-q', '-b', 'main');
-  git('config', 'user.email', 't@example.com');
-  git('config', 'user.name', 'Tester');
-  git('add', '-A');
-  git('commit', '-q', '-m', 'base');
-  return { dir, git, source: () => readFileSync(path.join(dir, 'src/app.mjs'), 'utf8') };
+  // What the check writes is git-ignored, as a run's own log is: `git status --porcelain` lists no ignored file, so a
+  // check that wrote one leaves the tree as clean as it found it and the next mutation of the case can start.
+  writeFileSync(path.join(dir, '.gitignore'), 'seen.txt\n');
+  for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'base']]) {
+    // process-proof: the script asks git itself whether the tree is clean and restores the file from the commit, so the fixture is a real repository with a real commit; three calls a case build it.
+    const ran = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@example.com', '-c', 'user.name=Tester', ...args], { cwd: dir, encoding: 'utf8' });
+    if (ran.status !== 0) throw new Error(ran.stderr);
+  }
+  return { dir, source: () => readFileSync(path.join(dir, 'src/app.mjs'), 'utf8') };
 }
 
 // The script run in `dir`, with the check it is given after `--`.
+// process-proof: the script reports by its exit status, 0, 1 or 2, and restores the file as it ends, which no call inside this process can show.
 const mutate = (dir, args) => spawnSync(process.execPath, [SCRIPT, ...args], { cwd: dir, encoding: 'utf8' });
 const CHECKS_SOURCE = ['--', process.execPath, 'check.mjs'];
 
 test('a mutation that changed the file and a check that failed is the one result that proves the case', (t) => {
+  // process-proof: only a real repository shows the file coming back from its commit after the check ran on the mutation.
   const { dir, source } = repo(t);
   const before = source();
-  // process-proof: only a real run shows that the check ran on the mutated file and the file came back after it.
-  const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, ...CHECKS_SOURCE]);
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(ran.stderr, /^mutate: replaced 3 occurrences in src\/app\.mjs, none left$/mu, 'every occurrence goes, so none is left to keep the behaviour alive');
-  assert.match(ran.stderr, /^mutate: the check exited 1; the check failed with the mutation in place, so it holds the behaviour the mutation took away$/mu);
-  assert.equal(readFileSync(path.join(dir, 'seen.txt'), 'utf8'), '0', 'the check saw the file with every occurrence gone');
-  assert.equal(source(), before, 'the file is restored from the commit');
-});
-
-test('a mutation the check does not read leaves the case unproven, and says so rather than passing', (t) => {
-  const { dir, source } = repo(t);
-  const before = source();
-  // process-proof: the check's own exit status is what the verdict reads, which only running it can give.
-  const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', 'a run of its own', '--to', 'a run', ...CHECKS_SOURCE]);
-  assert.equal(ran.status, 1, ran.stdout + ran.stderr);
-  assert.match(ran.stderr, /^mutate: replaced 1 occurrence in src\/app\.mjs, none left$/mu);
-  assert.match(ran.stderr, /^mutate: the check exited 0; the check did not fail with the mutation in place, so it holds nothing the mutation took away$/mu);
-  assert.equal(source(), before);
+  for (const [args, status, verdict, seen] of [
+    // Every occurrence goes, so none is left behind to keep the behaviour alive, which is what the check reads.
+    [['--from', NEEDLE], 0, /^mutate: replaced 3 occurrences in src\/app\.mjs, none left\nmutate: the check exited 1; the check failed with the mutation in place, so it holds the behaviour the mutation took away$/mu, '0'],
+    // A mutation the check does not read: the check passes with the fix taken away, so the case pins nothing.
+    [['--from', 'a run of its own', '--to', 'a run'], 1, /^mutate: replaced 1 occurrence in src\/app\.mjs, none left\nmutate: the check exited 0; the check did not fail with the mutation in place, so it holds nothing the mutation took away$/mu, '3'],
+  ]) {
+    // process-proof: the verdict is the check's own exit status, which only running it as a command gives.
+    const ran = mutate(dir, ['--file', 'src/app.mjs', ...args, ...CHECKS_SOURCE]);
+    assert.equal(ran.status, status, `${args.join(' ')}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, verdict, args.join(' '));
+    assert.equal(readFileSync(path.join(dir, 'seen.txt'), 'utf8'), seen, 'what the check saw of the needle while it ran');
+    assert.equal(source(), before, 'the file is restored from the commit');
+  }
 });
 
 test('a mutation that changes nothing reports no verdict at all, and names which of the empty edits it was', (t) => {
+  // process-proof: only the script itself shows that it never got as far as starting the check.
   const { dir, source } = repo(t);
   const before = source();
   for (const [args, says] of [
@@ -92,44 +89,40 @@ test('a mutation that changes nothing reports no verdict at all, and names which
     [['--file', 'src/nothing.mjs', '--from', NEEDLE], /^mutate: src\/nothing\.mjs could not be read \(ENOENT\)\. Nothing was mutated and nothing ran$/mu],
     // An option given twice: which of the two files it would have mutated is no run's to rely on.
     [['--file', 'src/app.mjs', '--file', 'src/nothing.mjs', '--from', NEEDLE], /^mutate: --file given more than once, so which of them decides is this reader's to pick and no run's to rely on\. Nothing was mutated and nothing ran$/mu],
+    // No check at all: a mutation that reports on no run of anything is the same empty answer.
+    [['--file', 'src/app.mjs', '--from', NEEDLE, '--'], /^mutate: usage: node scripts\/mutate\.mjs --file <path> --from <literal> \[--to <text>\] -- <command> \[args\.\.\.\]\. Nothing was mutated and nothing ran$/mu],
   ]) {
-    // process-proof: only the whole script shows that the check never ran, which is what its own file not being there says.
-    const ran = mutate(dir, [...args, ...CHECKS_SOURCE]);
+    // process-proof: the refusal is an exit status of its own, 2, which tells a mutation that never happened from a check that failed.
+    const ran = mutate(dir, [...args, ...CHECKS_SOURCE.slice(0, args.at(-1) === '--' ? 0 : 3)]);
     assert.equal(ran.status, 2, `${args.join(' ')}: ${ran.stdout}${ran.stderr}`);
     assert.match(ran.stderr, says, args.join(' '));
     assert.doesNotMatch(ran.stderr, /the check (exited|was ended|could not start)/u, 'no verdict about a check that never ran');
     assert.equal(source(), before, args.join(' '));
-    assert.equal(spawnSync('test', ['-e', path.join(dir, 'seen.txt')]).status, 1, 'the check wrote nothing, because it never ran');
+    assert.equal(existsSync(path.join(dir, 'seen.txt')), false, 'the check wrote nothing, because it never ran');
   }
 });
 
-test('a working tree with uncommitted changes is refused before anything is mutated', (t) => {
-  const { dir, source } = repo(t);
-  writeFileSync(path.join(dir, 'src/other.mjs'), 'export const other = 1;\n');
-  const before = source();
-  // process-proof: the refusal reads git's own view of the tree, which only a real repository has.
-  const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, ...CHECKS_SOURCE]);
-  assert.equal(ran.status, 2, ran.stdout + ran.stderr);
-  assert.match(ran.stderr, /^mutate: the working tree holds uncommitted changes, which a restore would take along with the mutation: commit the fix first, by docs\/test-practice\.md, Keep the evidence of a run\. Nothing was mutated and nothing ran$/mu);
-  assert.equal(source(), before);
-});
-
-test('a check that is a bare filtered `node --test` is refused, since such a run reports a pass about no case', (t) => {
+test('an unclean tree, and a check that cannot tell an empty selection, are refused before anything is mutated', (t) => {
+  // process-proof: the clean-tree refusal reads git's own view of the tree, which only a real repository has.
   const { dir, source } = repo(t);
   const before = source();
-  const refused = /^mutate: the check is a bare `node --test` with a name filter, which reports a pass when the filter selected no test case: run it as `node scripts\/run-tests\.mjs --test-name-pattern \.\.\.`, which refuses an empty selection\. Nothing was mutated and nothing ran$/mu;
-  for (const [command, refuses] of [
-    [[process.execPath, '--test', '--test-name-pattern', 'a case', 'src/app.mjs'], true],
-    [[process.execPath, '--test', '--test_name_pattern=a case', 'src/app.mjs'], true],
+  const uncommitted = /^mutate: the working tree holds uncommitted changes, which a restore would take along with the mutation: commit the fix first, by docs\/test-practice\.md, Keep the evidence of a run\. Nothing was mutated and nothing ran$/mu;
+  const bare = /^mutate: the check is a bare `node --test` with a name filter, which reports a pass when the filter selected no test case: run it as `node scripts\/run-tests\.mjs --test-name-pattern \.\.\.`, which refuses an empty selection\. Nothing was mutated and nothing ran$/mu;
+  for (const [command, says, dirty] of [
+    [[process.execPath, '--test', '--test-name-pattern', 'a case', 'src/app.mjs'], bare, false],
+    [[process.execPath, '--test', '--test_name_pattern=a case', 'src/app.mjs'], bare, false],
     // A run with no filter reports every case of the file it ran, and the repository's own runner refuses an empty
     // selection itself, so whatever either of these two answers, neither is the hole this refuses.
-    [[process.execPath, '--test', 'src/app.mjs'], false],
-    [[process.execPath, 'scripts/run-tests.mjs', '--test-name-pattern', 'a case', 'src/app.mjs'], false],
+    [[process.execPath, '--test', 'src/app.mjs'], null, false],
+    [[process.execPath, 'scripts/run-tests.mjs', '--test-name-pattern', 'a case', 'src/app.mjs'], null, false],
+    // An uncommitted file anywhere in the tree, which a restore would take along with the mutation.
+    [[process.execPath, 'check.mjs'], uncommitted, true],
   ]) {
-    // process-proof: only the script shows which check it agrees to run at all.
+    if (dirty) writeFileSync(path.join(dir, 'src/other.mjs'), 'export const other = 1;\n');
+    // process-proof: which check the script agrees to run at all is a decision of the command, before any file moves.
     const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', ...command]);
-    assert.equal(refused.test(ran.stderr), refuses, `${command.join(' ')}: ${ran.stdout}${ran.stderr}`);
-    assert.equal(ran.status === 2, refuses, `${command.join(' ')}: ${ran.stdout}${ran.stderr}`);
+    assert.equal(ran.status === 2, Boolean(says), `${command.join(' ')}: ${ran.stdout}${ran.stderr}`);
+    if (says) assert.match(ran.stderr, says, command.join(' '));
     assert.equal(source(), before, command.join(' '));
   }
 });

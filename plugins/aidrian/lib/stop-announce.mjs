@@ -85,9 +85,11 @@ function announcePatterns(actor) {
 // is up to Adrian" beside "I will now open the PR" would take the reminder the second one earns. Nothing is added here.
 const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
 
-// What defers an action past this turn: a date, a later session, or work marked as someone's own.
+// What defers an action past this turn, read in that action's own clause, never paragraph-wide (waitsOn): a date, a
+// later session, work marked as someone's own, or the action handed to an owner, whoever that is. "up to date" and
+// "up to three times" hand nothing over, so an owner has to follow.
 // A date word inside a path or an identifier, as in a branch named `feature/later`, is none of that and defers nothing.
-const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:is|are)\s+up\s+to\s+(?!date\b|\d)|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
 // matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.

@@ -94,6 +94,11 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     // "then" belongs to the action's own words here, so the clause is read past the match, not from its start.
     'HAL9K will then file the issue tomorrow.',
     'HAL9K reviewed it. Sending it for review tomorrow next.',
+    // An action handed to an owner is that owner's, whoever it is, read in the action's own clause.
+    'Next step: reviewing the diff is up to Adrian.',
+    'Next step: reviewing the diff is up to you.',
+    'Next: pushing the branch is up to the release team.',
+    'Reviewing the diff is up to the release team next.',
     // "next" that ends no sentence names nothing: this reports a file that was opened.
     'Opening next.config.js succeeded.',
   ]) assert.ok(!fires(message), message);
@@ -103,9 +108,14 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     'I will now run the checks assigned to this PR.', 'I will open the pull request for `feature/later`.',
     // One owner named for one thing never answers for the action beside it: what the Human owns is read action by
     // action, not paragraph by paragraph, since the paragraph-wide wait would take this reminder with it.
-    'I will now open the pull request. Release approval is up to Adrian.']) {
+    'I will now open the pull request. Release approval is up to Adrian.',
+    // A status is no handoff: only an owner after "is up to" defers, never a date or a count.
+    'I will push the branch to confirm it is up to date.']) {
     assert.ok(fires(message), message);
   }
+  // A handoff in one sentence and a live action in the next: the action is what the turn is sent back for.
+  const mixed = announceReason({ message: 'Next: pushing the branch is up to Adrian. I will open the pull request now.', ...NAMES });
+  assert.ok(mixed?.startsWith(`${ANNOUNCE_LEAD} ("I will open").`), mixed ?? 'silent');
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.
   const second = announceReason({ message: 'I will send the notes tomorrow. I will open the pull request now.', ...NAMES });
   assert.ok(second?.startsWith(`${ANNOUNCE_LEAD} ("I will open").`), second ?? 'silent');

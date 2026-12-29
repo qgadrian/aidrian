@@ -229,6 +229,7 @@ const CONFIG_GATED = {
   '`git.mainCheckout.guard: true`': 'write rules',
   '`github.publicText.patterns`': '`public-text`',
   '`tracker.writeTools`': 'rest of the tracker check',
+  '`tracker.enabled` exactly `true`': 'waits on two things, not one',
 };
 // The half of the tracker check that binds whatever the key says, and so belongs in the unconditional list: the words
 // the offer promises it in, and the words it may not be promised in behind a key.
@@ -248,6 +249,10 @@ test('the offer promises no check a default project never gets, and the keys it 
     /if \(!config\.git\.mainCheckout\.guard\) return null;/u, 'the main-checkout write refusal no longer waits on the guard key');
   assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/lib/tracker-guard.mjs'), 'utf8'),
     /if \(!tracker\.writeTools\.some\(/u, 'the tracker judgement no longer reads tracker.writeTools');
+  // The hook returns before that judgement for any `enabled` but exactly true, so the key alone is not the whole
+  // prerequisite: a tracker half configured, or disabled, carries the list and gets none of the checks.
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-tracker-pre.mjs'), 'utf8'),
+    /if \(!project \|\| config\.tracker\.enabled !== true\) return;/u, 'the tracker hook no longer returns early on an enabled flag that is not true');
   const trackerHook = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-tracker-pre.mjs'), 'utf8').replace(/\s+/gu, ' ');
   assert.match(trackerHook, /First, whatever the working copy's `tracker\.enabled` says, the project run rule/u,
     'the tracker hook`s first rule now waits on tracker.enabled, so the offer may no longer promise it unconditionally');

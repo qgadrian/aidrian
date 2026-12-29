@@ -83,7 +83,9 @@ Two choices, in this order:
    file in the main checkout on `git.mainCheckout.guard: true`, which Q5 asks for in this same run; and the Bash rule
    `public-text`, which keeps a private word out of public GitHub text, on `github.publicText.patterns` or a word in
    the git-ignored `.banned-terms.local`. The rest of the tracker check, its judgement of a call against
-   `tracker.writeTools`, waits on `tracker` in config.json, which Q1 answers.
+   `tracker.writeTools`, waits on two things, not one: `tracker.enabled` exactly `true`, since the hook returns before
+   that judgement for any other value, and the called tool being in `tracker.writeTools`. A tracker half configured, or
+   set `"enabled": false`, carries the list and still gets none of it. Q1 answers both.
    What it costs: calls OpenCode makes through Code Mode, its own wrapper for MCP tools, are refused while the guards
    are on, so wrapped MCP tooling that works today stops working, and a server set `codemode: false` is judged like any
    other call. Every tool whose standard name the bridge cannot read is refused too, a **session move** among them,

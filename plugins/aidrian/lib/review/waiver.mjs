@@ -159,13 +159,12 @@ export function judgeProblem({ project, config, state, entry }) {
   }
   const since = Date.parse(state?.outcome?.at ?? '');
   const until = Date.parse(entry.at ?? '');
-  let log;
+  let rows;
   try {
-    log = readLog(project, config);
+    rows = readLog(project, config).rows;
   } catch {
     return 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed';
   }
-  const rows = log.rows;
   // A code-reviewer this session dispatched between the cap and the verdict, by `key`: the agent id `--judge` takes, or,
   // for the hint below, the agent type. Nothing but `key` differs, so the hint names a dispatch the match itself weighed.
   const judging = (key) => rows.filter((row) => {
@@ -180,37 +179,19 @@ export function judgeProblem({ project, config, state, entry }) {
   const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
   if (judging('agent_id').length) return null;
   const why = `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
-  return `${why}${typedJudge(judging('agent_type'), log.file)}`;
+  return `${why}${judging('agent_type').length ? TYPED_JUDGE : ''}`;
 }
 
-// The most agent ids typedJudge names: a session that dispatched the type all day would fill the refusal, and the
-// caller needs enough ids to recognise its own dispatch among them, not every one. The ones it names are the last,
-// since the dispatch that returned this verdict is the session's most recent of that type; the rest are left to the log
-// the refusal then names, so a bound never hides the very id the caller came for.
-const NAMED_JUDGES = 5;
-
-// What to add to judgeProblem's refusal when `--judge` named the judge's agent type and not its agent id: the agent ids
-// the host returned for this session's dispatches of that type, between the cap and the verdict, as candidates. A host
-// whose ids are not the agent's name, as OpenCode's are the child session's, makes the two easy to confuse, and a
-// refusal that only says nothing matches leaves no way to tell which of the two ids was wrong (lesson fd3f8b86).
-// It names no one id, however few there are: a `dispatch` row carries no pull request (dispatch-rows.mjs) and the log
-// is the project's, so a dispatch of that type may be another pull request's judge, and a verdict recorded under its id
-// would pass the exact-id match above and stand under a reviewer that never judged this one. So the caller is given the
-// rule it must apply itself, and the ids to apply it to. It counts nothing: a resumed dispatch repeats its child session
-// id and a row may carry no id `--judge` would take, so dispatches and ids do not agree, and a count of one read as the
-// other would be false of the log. The ids it lists are its whole claim. Empty when no dispatch of that type is there,
-// or when none of their ids is one `--judge` would take: then nothing is named, and the refusal stands as it was.
-// `file` is the dispatch log readLog read, named only when the bound left ids out of the list.
-function typedJudge(typed, file) {
-  const ids = [...new Set(typed.map((row) => row.agent_id).filter((id) => typeof id === 'string' && JUDGE_ID.test(id)))];
-  if (ids.length === 0) return '';
-  const named = ids.slice(-NAMED_JUDGES);
-  const earlier = ids.length - named.length;
-  const rest = earlier === 0 ? '' : `, after ${earlier} earlier ${earlier === 1 ? 'id' : 'ids'} of that type in ${file}`;
-  return `, though this session dispatched that agent type between the cap and the verdict, with the agent`
-    + ` id${named.length === 1 ? '' : 's'} ${named.join(', ')}${rest}: \`--judge\` takes the agent id the host returned`
-    + ' for the dispatch that returned this verdict, and the log does not say which dispatch that was';
-}
+// What judgeProblem's refusal adds when `--judge` named the judge's agent type and not its agent id: the rule, and
+// nothing else. A host whose ids are not the agent's name, as OpenCode's are the child session's, makes the two easy to
+// confuse, and a refusal that only says nothing matches leaves no way to tell which of the two ids was wrong
+// (lesson fd3f8b86). It names no id at all. A `dispatch` row carries no pull request (dispatch-rows.mjs) and the log is
+// the project's, so a dispatch of that type may be another pull request's judge: the caller's own dispatch result is
+// the only place the right id is, and three review rounds of this one sentence each found another way for a list built
+// from the log to name the wrong id or drop the right one — ordering, rotation, a resume, a bound. The rule is the part
+// that was missing and the part that is always true, so it is the whole of it.
+const TYPED_JUDGE = ', though this session dispatched that agent type between the cap and the verdict:'
+  + ' `--judge` takes the agent id the host returned for the dispatch that returned this verdict, not that agent type';
 
 // Why what stopped the review at the cap keeps a judge's verdict from standing for `head`, or null. It reads the cap's
 // cause, which the review step keeps on the outcome (review/run.mjs capCause): a verdict stands only when open findings

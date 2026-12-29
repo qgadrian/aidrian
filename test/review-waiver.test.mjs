@@ -1637,13 +1637,13 @@ test('a verdict recorded on a host whose session ids carry a prefix: the refusal
   writeFileSync(log, `${JSON.stringify({ ...JUDGE_ROW, session_id: session, agent_id: child, agent_type: 'aidrian-code-reviewer' })}\n`);
   r.record(5, roundLimit);
   // The agent type in place of the agent id: the judge id is what does not match, the message says so of both ids, and
-  // it offers the agent id the host returned for this session's one dispatch of that type, with the rule to apply to it.
+  // it says which of the two `--judge` takes, since this session did dispatch that agent type after the cap.
   await assert.rejects(
     extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'aidrian-code-reviewer'], { env: opencode }),
-    new RegExp(`holds no dispatch of the code-reviewer aidrian-code-reviewer by session ${session} between the cap and the verdict, though this session dispatched that agent type between the cap and the verdict, with the agent id ${child}: \`--judge\` takes the agent id the host returned for the dispatch that returned this verdict, and the log does not say which dispatch that was$`, 'u'),
+    new RegExp(`holds no dispatch of the code-reviewer aidrian-code-reviewer by session ${session} between the cap and the verdict, though this session dispatched that agent type between the cap and the verdict: \`--judge\` takes the agent id the host returned for the dispatch that returned this verdict, not that agent type$`, 'u'),
   );
   assert.equal(readLocalState(r.project(), 5).waivers, undefined, 'nothing written');
-  // An id that is neither: no dispatch of that agent type either, so there is no id to name and the refusal stands bare.
+  // An id that is neither: no dispatch of that agent type either, so nothing is added and the refusal stands bare.
   await assert.rejects(
     extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'ses_d3ea29fabffeOTHERwROnG12'], { env: opencode }),
     /between the cap and the verdict$/u,
@@ -1653,11 +1653,13 @@ test('a verdict recorded on a host whose session ids carry a prefix: the refusal
   assert.deepEqual([stopped.code, stopped.out.waiver.verdict, stopped.out.waiver.session], [0, 'refuse', session]);
 });
 
-test('the refusal offers every judge of that agent type as a candidate, and asserts none: a dispatch row names no pull request', async (t) => {
+test('the refusal names no judge id, whatever the log holds: a dispatch row names no pull request', async (t) => {
   // One session judges two pull requests after their caps, so its dispatch log holds two code-reviewers of the same type
-  // in the window, and a `dispatch` row carries no pull request to tell them apart (dispatch-rows.mjs). Naming the last
-  // one would send the caller to record this verdict under a reviewer that judged the other pull request, which the
-  // exact-id match above would accept (R1-1 of pull request 1376).
+  // in the window, and a `dispatch` row carries no pull request to tell them apart (dispatch-rows.mjs). Naming one would
+  // send the caller to record this verdict under a reviewer that judged the other pull request, which the exact-id match
+  // would accept (R1-1 of pull request 1376). Only the caller's own dispatch result holds the right id, so the refusal
+  // gives the rule and no id: that is also what keeps it the same sentence however the log is ordered, rotated, resumed
+  // or long (R2-2, R3-4), which three rounds of findings on a list built from the log is the evidence for.
   const session = 'ses_d4bd67d64ffebhtEJz49c6dL1Y';
   const mine = 'ses_d3ea29fabffeLW7SEshIzRc2qd';
   const elsewhere = 'ses_d43b7bd1dffeiReTUpQxDzpE6z';
@@ -1665,38 +1667,30 @@ test('the refusal offers every judge of that agent type as a candidate, and asse
   // process-proof: the refusal and the verdict that follows it must both come from the real command, which reads the machine switch and the base policy of a trusted repository.
   const r = repo(t, { local: ON });
   const log = logPath(r.project(), loadConfig(r.project()).config);
-  const dispatch = (agent_id, description, extra = {}) => JSON.stringify({ ...JUDGE_ROW, session_id: session, agent_id, agent_type: 'aidrian-code-reviewer', description, ...extra });
-  // The judge of this pull request, that judge resumed, which repeats its child session id, and the other's.
-  writeFileSync(log, `${[dispatch(mine, 'Extension judge for 5'), dispatch(mine, 'Extension judge for 5', { resumed: true }), dispatch(elsewhere, 'Extension judge for 7')].join('\n')}\n`);
-  r.record(5, roundLimit);
-  const why = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'aidrian-code-reviewer'], { env: opencode }).then(() => null, (error) => error.message);
-  // Both candidates, in the log's order, each once, and the rule the caller applies to them. Never one id as the answer.
-  assert.match(why ?? '', new RegExp(`dispatched that agent type between the cap and the verdict, with the agent ids ${mine}, ${elsewhere}: \`--judge\` takes the agent id the host returned for the dispatch that returned this verdict, and the log does not say which dispatch that was$`, 'u'));
-  assert.doesNotMatch(why ?? '', /the agent id the host returned for that dispatch|only one of that agent type/u, 'no id is asserted');
-  // No count of dispatches: three rows gave two ids, so any count would be false of one or the other.
-  assert.doesNotMatch(why ?? '', /\b(?:once|twice|\d+ times)\b/u, 'nothing is counted');
-  assert.equal(readLocalState(r.project(), 5).waivers, undefined, 'nothing written');
-  // The caller still has to pick: the id of the other pull request's judge is accepted by the exact-id match, which is
-  // why the refusal must not have recommended it.
+  const dispatch = (agent_id, extra = {}) => JSON.stringify({ ...JUDGE_ROW, session_id: session, agent_id, agent_type: 'aidrian-code-reviewer', ...extra });
+  // This pull request's judge, that judge resumed, which repeats its child session id, the other pull request's, and
+  // enough more to bury any one of them in a list: the sentence is the same for all of it.
+  const many = Array.from({ length: 7 }, (_, i) => dispatch(`ses_d3ea29fabffeLW7SEshIzRc2q${i}`));
+  const rule = 'though this session dispatched that agent type between the cap and the verdict: `--judge` takes the agent id the host returned for the dispatch that returned this verdict, not that agent type';
+  const refusal = () => extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'aidrian-code-reviewer'], { env: opencode }).then(() => null, (error) => error.message);
+  for (const [name, rows] of [
+    ['two judges of one session', [dispatch(mine), dispatch(elsewhere)]],
+    ['a resumed judge, so two rows carry one id', [dispatch(mine), dispatch(mine, { resumed: true }), dispatch(elsewhere)]],
+    ['more dispatches than any list would hold', [...many, dispatch(mine), dispatch(elsewhere)]],
+  ]) {
+    writeFileSync(log, `${rows.join('\n')}\n`);
+    r.record(5, roundLimit);
+    const why = await refusal();
+    assert.ok(why?.endsWith(`between the cap and the verdict, ${rule}`), `${name}: ${why}`);
+    // No id of the log, so none can be the wrong one; and no count, which rows and ids would disagree on.
+    for (const id of [mine, elsewhere, ...many.map((row) => JSON.parse(row).agent_id)]) assert.ok(!why.includes(id), `${name} names ${id}`);
+    assert.doesNotMatch(why, /\b(?:once|twice|\d+ times)\b/u, name);
+    assert.equal(readLocalState(r.project(), 5).waivers, undefined, `${name}: nothing written`);
+  }
+  // The caller picks, from its own dispatch result: the other pull request's judge is accepted by the exact-id match,
+  // which is why the refusal must not have recommended any id.
   const wrong = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', elsewhere], { env: opencode });
   assert.deepEqual([wrong.code, wrong.out.waiver.judge_id], [0, elsewhere]);
-});
-
-test('a session that dispatched the type many times is told the latest ids and where the earlier ones are', async (t) => {
-  // The list is bounded, so a long-running session's refusal stays readable. It keeps the end of the log, not its start:
-  // the dispatch that returned this verdict is the session's most recent of that type, and a bound taken off the front
-  // would leave it out, with nowhere to look it up (R2-2 of pull request 1376).
-  const session = 'ses_d4bd67d64ffebhtEJz49c6dL1Y';
-  const ids = Array.from({ length: 7 }, (_, i) => `ses_d3ea29fabffeLW7SEshIzRc2q${i}`);
-  // process-proof: the refusal comes from the real command, which reads the machine switch and the base policy of a trusted repository.
-  const r = repo(t, { local: ON });
-  const log = logPath(r.project(), loadConfig(r.project()).config);
-  writeFileSync(log, `${ids.map((agent_id) => JSON.stringify({ ...JUDGE_ROW, session_id: session, agent_id, agent_type: 'aidrian-code-reviewer' })).join('\n')}\n`);
-  r.record(5, roundLimit);
-  const why = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'aidrian-code-reviewer'], { env: { OPENCODE: '1', OPENCODE_SESSION_ID: session } }).then(() => null, (error) => error.message);
-  assert.match(why ?? '', new RegExp(`with the agent ids ${ids.slice(-5).join(', ')}, after 2 earlier ids of that type in ${log.replaceAll('.', '\\.')}:`, 'u'));
-  // The latest id is in the list, and the earliest is the one left to the log.
-  assert.ok(why.includes(ids.at(-1)) && !why.includes(ids[0]), why);
 });
 
 // ---- the config guard and aidrian check (AC12)

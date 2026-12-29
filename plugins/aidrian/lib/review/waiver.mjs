@@ -182,14 +182,27 @@ export function judgeProblem({ project, config, state, entry }) {
   return `${why}${typedJudge(judging('agent_type'))}`;
 }
 
-// What to add to judgeProblem's refusal when `--judge` named the judge's agent type and not its agent id: the id the
-// host returned for the latest such dispatch, which is what `--judge` takes. A host whose ids are not the agent's name,
-// as OpenCode's are the child session's, makes the two easy to confuse, and a refusal that only says nothing matches
-// leaves no way to tell which of the two ids was wrong (lesson fd3f8b86). Empty when no dispatch of that type is
-// there, or when its id is not one `--judge` would take: then nothing is named, and the refusal stands as it was.
+// The most agent ids typedJudge names: a session that dispatched the type all day would fill the refusal, and the
+// caller needs enough ids to recognise its own dispatch among them, not every one.
+const NAMED_JUDGES = 5;
+
+// What to add to judgeProblem's refusal when `--judge` named the judge's agent type and not its agent id: the agent ids
+// the host returned for this session's dispatches of that type, between the cap and the verdict, as candidates. A host
+// whose ids are not the agent's name, as OpenCode's are the child session's, makes the two easy to confuse, and a
+// refusal that only says nothing matches leaves no way to tell which of the two ids was wrong (lesson fd3f8b86).
+// It names no one id, however few there are: a `dispatch` row carries no pull request (dispatch-rows.mjs) and the log
+// is the project's, so a dispatch of that type may be another pull request's judge, and a verdict recorded under its id
+// would pass the exact-id match above and stand under a reviewer that never judged this one. So the caller is given the
+// rule it must apply itself, and the ids to apply it to. Empty when no dispatch of that type is there, or when none of
+// their ids is one `--judge` would take: then nothing is named, and the refusal stands as it was.
 function typedJudge(typed) {
-  const named = typed.map((row) => row.agent_id).filter((id) => typeof id === 'string' && JUDGE_ID.test(id)).at(-1);
-  return named === undefined ? '' : `, only one of that agent type: \`--judge\` takes the agent id the host returned for that dispatch, ${named}`;
+  const ids = [...new Set(typed.map((row) => row.agent_id).filter((id) => typeof id === 'string' && JUDGE_ID.test(id)))];
+  if (ids.length === 0) return '';
+  const more = ids.length > NAMED_JUDGES ? `, and ${ids.length - NAMED_JUDGES} more` : '';
+  const named = `${ids.slice(0, NAMED_JUDGES).join(', ')}${more}`;
+  return `, though this session dispatched that agent type ${ids.length === 1 ? 'once' : `${ids.length} times`} between the cap and`
+    + ` the verdict, with the agent id${ids.length === 1 ? '' : 's'} ${named}: \`--judge\` takes the agent id the host returned`
+    + ' for the dispatch that returned this verdict, and the log does not say which dispatch that was';
 }
 
 // Why what stopped the review at the cap keeps a judge's verdict from standing for `head`, or null. It reads the cap's

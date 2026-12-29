@@ -139,6 +139,58 @@ test('a host without a merge guard reserves merges for the Human even with a loc
   assert.ok(checkAssignment(stdout).includes(`${ASSIGNMENT}\n${FORMAT}`));
 });
 
+// The defect this replaced: the prohibition keyed on `capabilities.mergeGuard === false`, which is permanently false on
+// a receipt host by design, while the merge gate stopped reading that field as the answer and reads the receipt. So the
+// session was told never to merge in exactly the configuration where the gate permits it. The line now keys on
+// `mergeGuardDelivery`, the one place that vocabulary lives.
+const MERGE_SETUP = 'a'.repeat(32);
+const CONFIGURED_MERGE = (command) => `Merging a pull request here is the configuration's call, and \`${command} pr auto-merge\` ` +
+  'is the only thing that decides it: run it and follow the answer. Never merge by hand.';
+
+test('where a setup published its guards, the line names the gate as the decider instead of forbidding every merge', () => {
+  const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE, opencode: {} });
+  const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null, more: { AIDRIAN_GUARD_SETUP: MERGE_SETUP } });
+  assert.equal(status, 0);
+  assert.ok(stdout.includes(CONFIGURED_MERGE(BY_PATH('aidrian'))), stdout);
+  assert.doesNotMatch(stdout, /Never merge a pull request on this host/u, 'the prohibition is not also sent');
+  // The same two rules the prohibition is held to. It claims nothing about what the host can establish, because a
+  // session here can run `aidrian pr checks`, and it predicts nothing about what the gate will answer.
+  const line = stdout.split('\n').find((each) => each.startsWith('Merging a pull request here'));
+  assert.doesNotMatch(line, /establish|prove|proven|verified|attested|guarantee/iu, 'the line claims nothing about what the host can establish');
+  assert.doesNotMatch(line, /allow|permitted|will merge|may merge|eligible|green|approved/iu, 'the line predicts no answer of the gate');
+});
+
+// It must not read `github.autoMerge.allow`: this hook does load the project's config, but from the working copy, while
+// the value that decides is the base branch's committed one. A line keyed on it would be confidently wrong in a branch
+// that changed it, so the line says the gate decides and never what it will say.
+test('the merge line is the same whatever this checkout\'s committed auto-merge policy says', () => {
+  const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE, opencode: {} });
+  const config = path.join(EXAMPLE, '.aidrian/config.json');
+  const original = readFileSync(config, 'utf8');
+  const merged = (allow) => {
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(original), github: { autoMerge: { allow, strategy: 'squash' } } }, null, 2));
+    const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null, more: { AIDRIAN_GUARD_SETUP: MERGE_SETUP } });
+    assert.equal(status, 0);
+    return stdout.split('\n').filter((each) => /^(?:Merging a pull request|Never merge a pull request)/u.test(each));
+  };
+  try {
+    const allowed = merged(true);
+    assert.deepEqual(merged(false), allowed, 'the committed policy changed what the session was told about merging');
+    assert.deepEqual(allowed, [CONFIGURED_MERGE(BY_PATH('aidrian'))]);
+  } finally {
+    writeFileSync(config, original);
+  }
+});
+
+test('a host whose guards are unconditional is told nothing about merging, a published setup notwithstanding', async () => {
+  const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE });
+  for (const more of [{}, { AIDRIAN_GUARD_SETUP: MERGE_SETUP }]) {
+    const { status, stdout } = await hook({ input, CLAUDECODE: '1', more });
+    assert.equal(status, 0);
+    assert.doesNotMatch(stdout, /Never merge a pull request on this host|Merging a pull request here/u, JSON.stringify(more));
+  }
+});
+
 test('at session start, one plain line names the always docs and the commands, by full path when bin/ is not on PATH', () => {
   const { status, stdout, stderr } = hookProcess({ input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE }) });
   assert.deepEqual([status, checkAssignment(stdout), stderr], [0, `${LINE(BY_PATH('aidrian-knowledge'))}\n${MAIN('Codex')}`, '']);

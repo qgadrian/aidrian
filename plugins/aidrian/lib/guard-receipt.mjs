@@ -76,6 +76,15 @@
 // covers the state root at all, and the route that would enforce one is the very route whose registration this record
 // is evidence of, so a guard here would read as a protection that one shared uid cannot provide. The store discipline
 // below is for accidents and for other users, not for the model: see CONTAINMENT beside the write.
+//
+// HOW MERGE DELIVERY IS WORDED, beside that containment note because it is the same subject read the other way round.
+// `mergeGuardDelivery` below is THE ONE PLACE the vocabulary `unconditional` | `configured` | `none` lives, and every
+// text a session receives about merging on its host keys on it, so one host cannot be told two different things by two
+// surfaces. It SELECTS TEXT AND PERMITS NOTHING: it reads no record, no state and no digest, only whether this process
+// carries a setup identifier at all, which the paragraph above already calls not a secret and granting nothing. A
+// session that forges the identifier in its own environment changes which sentence it is shown and gains not one row of
+// the merge gate, which still asks the reader above for a state. Permission stays where it is: `pr-auto-merge.mjs`
+// reads a state from `hostGuardReceipt`, and no caller may take a word from here for one.
 
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -243,6 +252,22 @@ export function hostGuardReceipt(host, { env = process.env, session, now = Date.
 // in this module and nowhere else, and a caller that needs to know asks this and reads a state from the wrapper above.
 // `test/merge-receipt-row.test.mjs` holds the rule.
 export const writesGuardReceipt = (host) => host?.capabilities?.mergeGuardReceipt === true;
+
+// How `host` delivers the merge guard, as the one word every text a session receives about merging keys on
+// (HOW MERGE DELIVERY IS WORDED, at the head of this file):
+//   - `unconditional`: the host declares `capabilities.mergeGuard`, so every session of it runs the guard.
+//   - `configured`: a receipt host whose bridge published a setup to this process, so the merge gate's host row is
+//     answerable here and a configuration, not this function, decides what it answers.
+//   - `none`: everything else, which is the fail-closed answer and the one an unknown host gets.
+// The unconditional capability is checked first, so a host that declares it is never described by the weaker claim.
+// It reads no record, no state and no digest: a `configured` answer says a setup published an identifier to this
+// environment, nothing about any guard having judged anything, and it permits nothing at all. Whether a merge may
+// happen is `hostGuardReceipt`'s state, read at the gate and nowhere else.
+export function mergeGuardDelivery(host, { env = process.env } = {}) {
+  if (host?.capabilities?.mergeGuard === true) return 'unconditional';
+  if (writesGuardReceipt(host) && setupOf(env) !== null) return 'configured';
+  return 'none';
+}
 
 // The receipts folder, made the user's alone, swept of records past their age when `sweep`, or null when it is a
 // symlink, not a folder, or another user's, as lib/session-origins.mjs ownFolder makes the origins folder. Throws when

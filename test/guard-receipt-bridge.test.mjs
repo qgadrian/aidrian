@@ -87,9 +87,15 @@ async function bridge(name, { context = fakeContext(), guards = SESSION_GUARDS, 
   const trace = path.join(ROOT, `trace-${name}.jsonl`);
   const notices = [];
   const spawn = fakeSpawn();
-  assert.equal(await bridgeSetup(context, { spawn: spawn.spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
-    node: '/opt/node22/bin/node', bin: BIN, guards, events, notices, ...seams }), undefined);
-  return { context, calls: spawn.calls, notices, trace, receipt: () => receiptLine(trace) };
+  // The word setup hands back is the one the installer keys its delivered skill text on, and it is the same word the
+  // `receipt` trace line carries: two reporters of one fact, which must never disagree.
+  const answer = await bridgeSetup(context, { spawn: spawn.spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+    node: '/opt/node22/bin/node', bin: BIN, guards, events, notices, ...seams });
+  assert.ok(['registered', 'unregistered'].includes(answer), `setup answered ${JSON.stringify(answer)}`);
+  const traced = receiptLine(trace);
+  assert.deepEqual(traced.length ? [answer] : [], traced.map((status) => (status === 'registered' ? 'registered' : 'unregistered')),
+    'the returned registration and the traced one are the same fact');
+  return { context, calls: spawn.calls, notices, trace, registration: answer, receipt: () => receiptLine(trace) };
 }
 
 // The environment of a shell the bridge's create.before callback saw, or the event's own when it registered none.

@@ -93,11 +93,15 @@ async function register(call) {
 // The plugin's setup on OpenCode's `context`. The seams stand in for Node's spawn, the process environment, the
 // plugin's scripts/ and bin/ folders, the generated route file (`routes`), the Node program (null for none found), the
 // event map (`events`), and the list the session's notices go to; OpenCode passes none. It resolves whatever fails.
+// It answers `registered` only when this setup published its guards - the blocking tool hook and the shell callback both
+// took a callback - and `unregistered` otherwise, including from the catch, which is fail-closed: a setup that threw
+// before it knew published nothing, so the installer must deliver the text of a host with no guards.
 export async function setup(context, seams) {
   try {
-    await registerAll(context, seams);
+    return await registerAll(context, seams);
   } catch {
     // A plugin that cannot set up leaves OpenCode as it would be without it.
+    return 'unregistered';
   }
 }
 
@@ -105,6 +109,8 @@ export async function setup(context, seams) {
 // hooks on `context.tool` and the others on `context.session`, then the PATH hook, then the `context` and `compaction`
 // hooks when a start route, a PreCompact route, or a notice gives them something to deliver. The `setup` trace line
 // counts the hooks registered. With no Node it registers no hook of a route, and says so once, in the notices.
+// It returns this setup's guard registration, `registered` or `unregistered`, the same word the `receipt` trace line
+// carries, which is the only thing install.mjs may key a configured delivery on.
 async function registerAll(context, seams) {
   const { spawn = nodeSpawn, env = process.env, scripts = fileURLToPath(new URL('../scripts', import.meta.url)),
     bin = fileURLToPath(new URL('../bin', import.meta.url)), node = nodeOf(env),
@@ -191,6 +197,9 @@ async function registerAll(context, seams) {
     await add(context.session, 'compaction', noticeOnly, "aidrian's notices do not reach the compaction request");
   }
   trace('setup', { status: registered });
+  // The one fact only this process learns, handed back for the installer to key its delivered skill text on: an install
+  // that asked for guards whose hook was refused is `unregistered`, like an install that asked for none at all.
+  return receipt;
 }
 
 // The callback of the OpenCode hook `hook` other than `context` and `compaction`: the idle hook's Stop routes, the

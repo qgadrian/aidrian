@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { mergeGuardDelivery } from '../plugins/aidrian/lib/guard-receipt.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile, validProfileName } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -65,10 +66,14 @@ function agentStates(ids, data, catalog) {
 // What this host does not offer, read from the adapter's own declarations so the report cannot drift from the host.
 // Each line names the capability and nothing else: what a session would have been able to do with it is not a readiness
 // fact, and a report that guessed at one would be read as a plan.
-export function unsupportedCapabilities(capabilities = opencode.capabilities) {
+// The merge-guard line is keyed on the same vocabulary the delivered skill text and the session's start line are
+// (`mergeGuardDelivery`), so a report run from a shell of a setup that registered its guards stops naming a gap the
+// configuration closed. It reads the setup identifier's presence and no record, so it says which text this host
+// delivers and never that a merge would be permitted, which stays the gate's answer.
+export function unsupportedCapabilities(capabilities = opencode.capabilities, { env = process.env } = {}) {
   const lines = [];
   if (capabilities.transcripts === false) lines.push('capability transcripts');
-  if (capabilities.mergeGuard === false) lines.push('capability merge guard');
+  if (mergeGuardDelivery({ capabilities }, { env }) === 'none') lines.push('capability merge guard');
   if (!capabilities.handoffContinue?.routes?.length) lines.push('capability handoff continuation');
   if (capabilities.backgroundSessions?.unsupported) lines.push('capability background sessions');
   if (!capabilities.projectStart) lines.push('capability confined project start');

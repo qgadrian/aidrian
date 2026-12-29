@@ -4556,7 +4556,7 @@ that advice is shown nowhere; the probes ask for the refused thing on purpose.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act, and the bodies the catalog delivers for the merge skills describe no merge. The gate's host row refuses here except on the one evidence below, and every other row of it still decides. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act. On a default install the bodies the catalog delivers for the merge skills describe no merge; on a [configured install](#the-merge-gates-host-row) the three merge skills are delivered their shared steps instead, and the gate, not the text, is what decides. The gate's host row refuses here except on the one evidence below, and every other row of it still decides. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells, a plugin loaded after this one, or a setup that registered nothing. Those three paths stay uncovered in every install. `aidrian check` reads OpenCode's config files alone, so it reports what an install is configured for and never that a callback is live: the default install and an opt-in each report their own clause, read from the plugin entry's `options` (`sessionGuardsOption` in `lib/hosts/opencode-setup.mjs`), and an opt-in whose setup registered nothing reports as the opt-in it is written as, since no config file shows a registration took effect; that path is named uncovered rather than claimed about. A config file the check cannot parse is refused by name, not read as this host being absent, and leaves the option unknown rather than reported as asked for or not. Of those three paths, the plugin loaded after this one is the one those same files can show: the check names each plugin entry they order after this plugin's, in a `host.plugins:` warning (`laterPlugins`, [Limits](#limits)), and says nothing there either of whether one of them ran or changed a call. Turning them on authorizes no merge by itself; it is the precondition of the [guard receipt](#the-merge-gates-host-row), which is one row of the merge gate and no clearance for the rest. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -4572,10 +4572,12 @@ tested interfaces and versions.
 
 **Harness safeguards.** The harness keeps automatic continuation and project launch disabled on this host, and
 installing a merge skill, loading one of the two the catalog offers, or using `--standalone` enables none of them and
-authorizes no merge. The two the catalog offers are
+authorizes no merge: nothing a session loads or passes ever does, because the gate is what permits. On a default
+install the two the catalog offers are
 delivered as [replaced bodies](#attended-skills) whose command blocks only read, so what a session receives
-describes no merge. What a session can reach by itself is the gate, and the row below is the only one of its
-preconditions that this host's optional guards can satisfy.
+describes no merge; an install that asks for this host's guards, and whose setup registered them, is delivered their
+shared steps instead, which do merge ([the host row](#the-merge-gates-host-row)). Either way what a session can reach by
+itself is the gate, and the row below is the only one of its preconditions that this host's optional guards can satisfy.
 
 ### The merge gate's host row
 
@@ -4592,6 +4594,32 @@ may be exempted**: no record at all; a record of this setup outside the window; 
 cause says which of four it is — the asking process carries no identifier, another setup's identifier, another installed
 copy or plugin version, or a guard script whose bytes on disk are no longer the ones the setup read; and a record the
 reader refuses, which says nothing either way about whether the guards are running.
+
+**What a configured install is, and what it is not.** An install that carries `"sessionGuards": true` and whose setup
+registered both halves is what this page calls configured, and three surfaces key on that one word
+(`mergeGuardDelivery` in `lib/guard-receipt.mjs`, the only place it lives): the session's start line, which names
+`aidrian pr auto-merge` as the decider instead of forbidding every merge; the skills this host is delivered, where the
+three merge skills take their shared steps and shared one-line descriptions with a notice of their own in place of the
+replaced bodies below; and the readiness report, which stops naming the merge guard as a gap. None of the three permits
+anything: each reads whether this process carries a setup identifier at all, which is not a secret and grants nothing,
+and the gate still reads a state. A session that forged that identifier would change the sentences it is shown and gain
+not one row of the gate.
+
+> Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
+> machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row
+> is a discipline marker that a session could write for itself.
+
+So the consequence is worth naming out loud: on a configured install, a session no person attends will merge once every
+other row passes. That is what "the configuration decides" means. The committed consent that stands beside the host row
+is real and is also the session's to edit — measured on this branch, under session guards no write rule refuses a
+session's write to the git-ignored `.aidrian.local.json`, since the [main-checkout rule](../hooks.md#main-checkout)
+allows a git-ignored target by design and the write hook has no other rule naming it, so a configured install leaves
+that machine switch **writable by the session it authorizes** ([the three tiers](../review.md#merge-trust)).
+What stays refused whatever the configuration says: work here happens in a task worktree; the workflow and action
+folders at either root and the version script never merge; no host declares `capabilities.judgeDispatch` beside a
+receipt; no receipt state but `live` is exemptable; the `lesson-triage` body stays replaced in both configurations,
+because guards judge calls and do not sanitize text; the merge gate stays the only thing that permits; and no merge
+command is ever handed to a person to fill in.
 
 What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
 branches, this machine's own switch, [merge trust](../review.md#merge-trust), the review record, the checks gate, the
@@ -4953,6 +4981,15 @@ read and when, and hand over no merge command at all — not even as text.
 A person assembles the merge themselves, or re-checks from a host that delivers the guard unconditionally; that cost is
 deliberate, and smaller than a command printed without the checks that would justify it.
 
+**Which install receives which of these.** Everything below is what a **default** install receives, and what an install
+whose setup registered its guards receives for `lesson-triage`, whose replacement answers a different problem and is
+unconditional. For `pr-auto-merge`, `pr-merge-when-green` and `autopilot` a configured install receives the shared steps
+and the shared one-line description instead, headed by one notice of its own that says the gate's host row is answerable
+here, that `aidrian pr auto-merge --check --json` is the only thing that permits a merge, and what configured merge does
+and does not mean ([the host row](#the-merge-gates-host-row)). The installer keys that on the registration the bridge
+hands back and never on the plugin option, so an install that asks for guards whose blocking hook or shell callback
+OpenCode refused keeps every replacement below. `test/configured-merge.test.mjs` holds both deliveries.
+
 - `pr-auto-merge`: offering it grants no authority. `aidrian pr auto-merge --check --json` refuses on OpenCode
   in every state but one, because this host declares no unconditional delivery of the merge guard
   (`capabilities.mergeGuard`) and its row is answered by a [guard receipt](#the-merge-gates-host-row) instead, so the
@@ -5002,8 +5039,10 @@ deliberate, and smaller than a command printed without the checks that would jus
   **Adrian settled whether to offer it at all: it stays offered.** The reason is narrower than "the body is the
   only merge-time text on a guardless host", which is false — `scripts/hook-session-start.mjs` already puts
   "Never merge a pull request on this host, even if a local merge skill is installed" into the system part of
-  every OpenCode model step, named skill or not, and that prohibition reaches an improvising session a skill
-  body never can. The body's real contribution is narrower: it is the only person-facing text at the moment the
+  every OpenCode model step of a default install, named skill or not, and that prohibition reaches an improvising
+  session a skill body never can. On a configured install that line names the gate as the decider instead, and what
+  follows holds either way.
+  The body's real contribution is narrower: it is the only person-facing text at the moment the
   ID is named, and the only text anywhere saying this body establishes no check verdict of its own.
   A clause saying so rode that start line for three rounds and was reverted. A merge prohibition belongs there;
   a claim about what the host can establish does not, because a session *can* run `aidrian pr checks`, and a

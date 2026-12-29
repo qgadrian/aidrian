@@ -1157,6 +1157,15 @@ themselves never read one — a guard that read a receipt to decide whether to e
 switch — and neither does the merge guard's own rule, the unattended mark, merge trust, the review record, the checks
 gate, the paths gate, or `fromProjects`.
 
+The same two declarations also word what a session is **told** about merging, through `mergeGuardDelivery` in that
+module, which answers `unconditional`, `configured` or `none` and is the one place that vocabulary lives. It reads no
+record, no state and no digest: only whether the asking process carries a setup identifier at all, which is not a secret
+and grants nothing. Three surfaces key on it — a session's start line, the skills OpenCode is delivered, and the host's
+readiness report ([configured merge](providers/opencode.md#the-merge-gates-host-row)) — and not one of them permits
+anything, so a session that forged the identifier would change the sentences it is shown and gain no row of the gate.
+It fails closed: a host that declares neither reads as `none`, as does an environment that
+[isolation](contributing.md#build-and-check) stripped.
+
 - The claim, and no more: a guard of this installed copy, registered by the setup now running, judged a call of this
   session or of a descendant whose ancestry walk finished, within ten minutes. A descendant's judged call refreshes the
   root's record, since a bridge files a call under the root; a call whose walk did not finish files under the calling

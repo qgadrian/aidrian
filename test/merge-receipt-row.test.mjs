@@ -7,10 +7,11 @@
 //      like "a receipt exists" rather than "a receipt may be read here". That misreading is the one that kept
 //      `mergeGuard` from being flipped for a year, and it now lives one identifier away from its own cause, so the rule
 //      that only lib/guard-receipt.mjs reads it is pinned here rather than left to a comment;
-//   2. who may import the receipt module at all: the two guards that write one, and the one gate that reads one. Not
-//      merge trust, not the review record, not the checks gate, not the paths gate, not `fromProjects`, and not the
-//      guards' own decision - a guard that read a receipt to decide whether to enforce would be a self-referential off
-//      switch;
+//   2. who may import the receipt module at all, and which of its names each may take: the two guards that write one,
+//      the one gate that reads one, and the session's start line, which takes the delivery word alone and reads no
+//      record. Not merge trust, not the review record, not the checks gate, not the paths gate, not `fromProjects`, and
+//      not the guards' own decision - a guard that read a receipt to decide whether to enforce would be a
+//      self-referential off switch;
 //   3. that no sentence the row can give carries a word of the reader's state machine. A session quotes a verdict into
 //      a pull request body, and `stale`, `foreign` or `unreadable` published there reads as a finding about the host
 //      rather than as the one fact this row has;
@@ -80,19 +81,34 @@ test('`capabilities.mergeGuardReceipt` is read in lib/guard-receipt.mjs and in n
 
 const IMPORTS = /^import \{([^}]*)\} from '[^']*guard-receipt\.mjs';$/mu;
 
-test('only the two guards that write a receipt and the one gate that reads one import the receipt module', () => {
+// Who may import the receipt module, and exactly which of its names each may take. Every importer is here, so one with
+// no entry fails rather than passing on a list that only named the two roles someone thought of at the time.
+//   - the guards write and never read: one that read a receipt to decide whether to enforce would stand down for a
+//     planted record;
+//   - the gate takes a state and the predicate, never the record or the write;
+//   - the session's start line takes the delivery word alone, which selects text and reads no record at all
+//     (test/configured-merge.test.mjs holds that it reads none), so it is no second reader of a receipt.
+const IMPORTERS = {
+  'scripts/hook-bash.mjs': ['noteGuardFiring'],
+  'scripts/hook-mcp-github.mjs': ['noteGuardFiring'],
+  'lib/pr-auto-merge.mjs': ['hostGuardReceipt', 'writesGuardReceipt'],
+  'scripts/hook-session-start.mjs': ['mergeGuardDelivery'],
+};
+
+test('only the guards, the gate and the start line import the receipt module, each taking only its own names', () => {
   const imports = MODULES.filter((rel) => rel !== RECEIPT_MODULE && IMPORTS.test(text(rel)));
-  assert.deepEqual(imports.sort(), ['lib/pr-auto-merge.mjs', 'scripts/hook-bash.mjs', 'scripts/hook-mcp-github.mjs'],
-    'the guards write and the gate reads; nothing else in the plugin may read a receipt');
-  // The guards import the write and never the read: a guard that read a receipt to decide whether to enforce would
-  // stand down for a planted record.
-  for (const guard of ['scripts/hook-bash.mjs', 'scripts/hook-mcp-github.mjs']) {
-    const named = IMPORTS.exec(text(guard))?.[1] ?? '';
-    assert.deepEqual(named.split(',').map((name) => name.trim()).filter(Boolean), ['noteGuardFiring'], guard);
+  assert.deepEqual(imports.sort(), Object.keys(IMPORTERS).sort(),
+    'the guards write, the gate reads and the start line words the delivery; nothing else in the plugin may import it');
+  for (const [rel, allowed] of Object.entries(IMPORTERS)) {
+    const named = IMPORTS.exec(text(rel))?.[1] ?? '';
+    assert.deepEqual(named.split(',').map((name) => name.trim()).filter(Boolean).sort(), [...allowed].sort(), rel);
   }
-  // And the gate reads a state and the predicate, never the record or the write.
-  const gateNames = IMPORTS.exec(text('lib/pr-auto-merge.mjs'))?.[1] ?? '';
-  assert.deepEqual(gateNames.split(',').map((name) => name.trim()).sort(), ['hostGuardReceipt', 'writesGuardReceipt']);
+  // No importer may take the write and a read together, nor any name the reader's own state machine travels under.
+  for (const [rel, allowed] of Object.entries(IMPORTERS)) {
+    const reads = allowed.filter((name) => name !== 'noteGuardFiring');
+    assert.ok(!allowed.includes('noteGuardFiring') || reads.length === 0, `${rel} both writes and reads`);
+    assert.ok(!allowed.includes('readGuardReceipt'), `${rel} takes the raw reader, which only the module's own wrapper may`);
+  }
 });
 
 // --- 5: the capability the containment argument depends on ---

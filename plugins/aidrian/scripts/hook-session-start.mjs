@@ -1,6 +1,8 @@
 // SessionStart and SubagentStart hook: one line that tells the agent which knowledge docs to read now and how to find
 // the rest, one line with the names to call the human and the AI, one voice line (push back with a reason; ask the human
-// plain, one-decision questions), in Claude Code a line that settles the pull request footer its attribution instructions
+// plain, one-decision questions), a line about merging a pull request on this host for every host but one whose guards
+// are unconditional, which is the prohibition where no setup published its guards and names the gate as the decider
+// where one did (mergeLine), in Claude Code a line that settles the pull request footer its attribution instructions
 // ask for (footerLine), a line when another copy of the plugin's `aidrian` comes first on PATH (commandsLine), for a
 // subagent on a host that moves a long foreground command to the background, how long one may run and how to wait for it
 // (lib/wait-advice.mjs longCommandLine), for every subagent, where its logs go (logsLine), on a host that takes
@@ -44,6 +46,7 @@ import { binCommand, commandPath, firstOnPath } from '../lib/bin-command.mjs';
 import { loadConfig, versionFloorProblem } from '../lib/config.mjs';
 import { ageDays, parseDecisions } from '../lib/decisions.mjs';
 import { saveGateSnapshot } from '../lib/gate-snapshot.mjs';
+import { mergeGuardDelivery } from '../lib/guard-receipt.mjs';
 import { gitFolders } from '../lib/git.mjs';
 import { isMain, print, runHook } from '../lib/hook-io.mjs';
 import { attributionHint } from '../lib/attribution.mjs';
@@ -124,9 +127,7 @@ async function body(input) {
   const footer = footerLine(project.root, process.env, input);
   const commands = commandsLine();
   const host = detectHost({ input });
-  const manualMerge = host.capabilities.mergeGuard === false
-    ? 'Never merge a pull request on this host, even if a local merge skill is installed. Report the reviewed head for manual merge.'
-    : null;
+  const manualMerge = mergeLine(host, process.env);
   const lines = [line, filesLine(project, where), names, voiceLine(human), footer, commands, tokenLine, attributionHint(input, config), manualMerge].filter(Boolean).join('\n');
 
   if (subagent) {
@@ -175,6 +176,26 @@ function filesLine(project, where) {
   if (where.missing) parts.push(`the folder this session was started in no longer exists, so the project above is the nearest one that does, not this session's own`);
   if (!parts.length) return null;
   return `Project files: ${parts.join('; ')}. Say so before working, and run \`${binCommand('aidrian')} check\`.`;
+}
+
+// What this session is told about merging a pull request, or null, keyed on how `host` delivers the merge guard
+// (lib/guard-receipt.mjs mergeGuardDelivery, the one place that vocabulary lives):
+//   - `unconditional`: nothing. The host runs the guard on every session, and the gate is asked as it is anywhere.
+//   - `configured`: an install asked for this host's guards, so the gate's host row is answerable here and the
+//     configuration decides the merge. The line names the command as the decider and forbids a merge by hand.
+//   - `none`: the prohibition, word for word as it has always read.
+// Two things this line must not do. It never predicts what the gate will answer, and in particular it never reads
+// `github.autoMerge.allow`, although this hook has the config in hand: the value that decides is the base branch's
+// committed one and what is loaded here is the working copy's, so a line keyed on it would be confidently wrong in a
+// branch that changed it. And on the configured and unconditional branches it claims nothing about what the host can
+// establish - a clause of that kind rode the prohibition for three rounds and was reverted, because a session can run
+// `aidrian pr checks`, and one told in its system prompt that nothing here establishes the checks is being taught to
+// distrust an answer it can get. That point belongs in the merge skill bodies, where it is pinned.
+function mergeLine(host, env) {
+  const delivery = mergeGuardDelivery(host, { env });
+  if (delivery === 'unconditional') return null;
+  if (delivery === 'none') return 'Never merge a pull request on this host, even if a local merge skill is installed. Report the reviewed head for manual merge.';
+  return `Merging a pull request here is the configuration's call, and \`${binCommand('aidrian')} pr auto-merge\` is the only thing that decides it: run it and follow the answer. Never merge by hand.`;
 }
 
 // Where a subagent's logs go, as the orchestration skill's briefs say it, for one whose brief does not: two agents that

@@ -2170,6 +2170,27 @@ rather than trusted by declaration. What a forged record would buy is one row of
 branches, this machine's own switch, merge trust, the review record, the checks gate, the paths gate and `fromProjects`
 each still stand on their own.
 
+**Configured merge, and the sentence to read before switching it on.** A project turns this on with four keys it already
+has and no new one: `options.sessionGuards: true` on the plugin entry in the host's own config, `github.autoMerge.allow`
+with its `strategy` and `requiredChecks` in the project config, read from the base branch, `github.autoMerge: "on"` in
+the git-ignored machine file, and `github.autoMerge.unattendedGrant.until`. What a configured install rests on falls in
+three tiers. Proven against the forge, outside the session's reach: the head sha, the check conclusions, the review
+trail, the bot's pass, and the base branch's committed `allow`. Proven against files a person wrote: the strategy,
+`requiredChecks`, `includeGuardedPaths`, `fromProjects`, and the machine switch. And accepted, not proven: the host row.
+
+> Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
+> machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row
+> is a discipline marker that a session could write for itself.
+
+The second tier is consent and not a boundary: those files are writable by the session the configuration authorizes.
+The machine switch especially - measured, under session guards no write rule refuses a session's write to
+`.aidrian.local.json`, because the [main-checkout rule](hooks.md#main-checkout) allows a git-ignored target by design and
+the write hook has no other rule naming it, so a configured install leaves that switch **writable by the session it
+authorizes**. It is in the second tier for what a person put there, never as a control over what the session may change.
+What this design stops is accidents, drift, and a session whose guards silently went away. Against a session that is
+trying to merge something it should not, the host row stops nothing; the review record, the checks, the paths gate and
+the committed consent are what stop it.
+
 Two rules hold that containment, and neither may be relaxed without a fresh security pass. The receipt has one reader,
 the row above, and nothing else in the harness reads one - not the guards that write it, not the unattended mark, not
 merge trust, not the review record. And no host declares `capabilities.judgeDispatch` beside a receipt: all three

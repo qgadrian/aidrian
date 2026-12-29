@@ -22,7 +22,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -75,16 +75,18 @@ const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relat
 // through here, so the step is named on the line a run summary prints for the first failure (scripts/run-failures.mjs),
 // and `from` is the resolver so the case below can hand it one that resolves nothing.
 //
-// **Only a module that is not there is that step** (R1-3). A package that is installed resolves badly for its own
-// reasons -- an `exports` map that does not expose `package.json` raises ERR_PACKAGE_PATH_NOT_EXPORTED -- and
-// answering that with the install step states a cause nobody read and loses the one that was raised. So every other
-// error keeps its code, and the error it came from as `cause`.
+// **Only an absent package is that step, and the code does not say whether it is absent** (R1-3). `MODULE_NOT_FOUND`
+// comes back for a package that is right there whose export target is missing, as a half-finished install leaves it,
+// and `ERR_PACKAGE_PATH_NOT_EXPORTED` for one whose `exports` map hides the manifest; answering either with the
+// install step states a cause nobody read and loses the one raised. So absence is established from the folders the
+// failed lookup itself searched, and anything found there keeps its code and the error it came from as `cause`.
 function installedManifest(from = createRequire(import.meta.url)) {
   try {
     return from.resolve('yaml/package.json');
   } catch (error) {
-    if (error?.code !== 'MODULE_NOT_FOUND') {
-      throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, so the installed package could not be read`, { cause: error });
+    const where = (from.resolve.paths?.('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml')));
+    if (where) {
+      throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and yaml is installed, so it could not be read`, { cause: error });
     }
     throw new Error('the pinned yaml is not installed, so npm ci has not run in this checkout: run it, then this file again');
   }
@@ -433,6 +435,25 @@ function installedModules() {
   return folder;
 }
 
+// Whether `dir` has no `node_modules` on the way up to the filesystem root, which is what it takes for a fixture made
+// under it to resolve nothing: Node walks every ancestor of the file it resolves from, and no flag turns that off.
+const clearOf = (dir) => {
+  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+    if (existsSync(path.join(at, 'node_modules'))) return false;
+    if (path.dirname(at) === at) return true;
+  }
+};
+
+// Where to make a fixture that must resolve nothing (R1-2). `tmpdir()` is clear on a normal machine, and TMPDIR can be
+// set inside a checkout -- this repository's own task worktrees sit under one, and `scripts/test-state.mjs` makes its
+// folder there too -- where the walk above reaches that checkout's packages. The platform's own temporary root is the
+// second candidate, and when neither is clear the case fails rather than passing on what the machine answers.
+function clearBase() {
+  const base = [tmpdir(), path.sep === '/' ? '/tmp' : tmpdir()].find((dir) => existsSync(dir) && clearOf(dir));
+  assert.ok(base, `every temporary folder here has node_modules above it (TMPDIR is ${tmpdir()}), so no fixture here resolves nothing`);
+  return base;
+}
+
 // A repository root the script can run in: its own `package.json` pin, its own copy of the script, the real
 // `node_modules` so `yaml` resolves, and a copy of the carried tree for the fixture to spoil.
 // The path is realpathed: on macOS the temporary folder is reached through a symlink, and the script decides whether
@@ -443,14 +464,15 @@ function installedModules() {
 // `yaml` from a temporary folder, so the script there reads the state a fresh clone is in, at the cost of one process
 // rather than of a clone and an install.
 //
-// **That root carries the flags its launches need** (R1-2). Leaving the link out stops nothing but the local lookup:
-// Node still searches its global paths, so a `NODE_PATH` in the environment -- a reviewer's probe pointed one at the
-// main checkout's packages -- or a `.node_modules` in the home folder resolves `yaml` from the machine, the script
-// reports a copy it could compare after all, and the case asserting what a never-installed checkout is told fails
-// against correct code. A case whose verdict is the machine's answer holds nothing, so the flags travel with the root
-// rather than with the caller that remembers them.
+// **That root carries the flags its launches need, and sits where nothing resolves above it** (R1-2). Leaving the link
+// out stops the local lookup and nothing else, and a fixture that resolves `yaml` anyway reports a copy it could
+// compare after all, so the case asserting what a never-installed checkout is told fails against correct code -- a
+// verdict that is the machine's answer and holds nothing. Two searches have to be stopped, and one flag stops one of
+// them: `--no-global-search-paths` leaves out `NODE_PATH`, which a reviewer's probe pointed at the main checkout's
+// packages, and the home folders, while Node walks every ancestor directory whatever that flag says. So the flags
+// travel with the root rather than with the caller that remembers them, and `clearBase` is where the root is made.
 function fixtureRoot(t, pin = PINNED, { installed = true } = {}) {
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-vendor-yaml-')));
+  const root = realpathSync(mkdtempSync(path.join(installed ? tmpdir() : clearBase(), 'aidrian-vendor-yaml-')));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'fixture', devDependencies: { yaml: pin } }, null, 2)}\n`);
   mkdirSync(path.join(root, 'scripts'), { recursive: true });
@@ -679,24 +701,47 @@ test('--check names the install step and nothing about the copy when the pinned 
     'the write assured the maintainer that nothing is re-vendored or committed, which is what repeating it does');
 });
 
-// **A package that is installed and resolves badly keeps its own cause** (R1-3). Every failure of the lookup was read
-// as the missing install, so an `exports` map that does not expose `package.json` -- ERR_PACKAGE_PATH_NOT_EXPORTED,
-// from a package that is there and whose files could be compared -- was answered with "run npm ci", a cause nobody
-// read, while the one that was raised went unsaid. The fixture is such a package: a manifest with an `exports` map and
-// nothing else, which resolves as badly in the script as in any reader.
-test('--check reports a resolver error that is no missing module by its code, and not as the install step', (t) => {
-  const { root, node } = fixtureRoot(t, PINNED, { installed: false });
-  const stub = path.join(root, 'node_modules/yaml');
-  mkdirSync(stub, { recursive: true });
-  writeFileSync(path.join(stub, 'package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED, exports: { '.': './dist/index.js' } })}\n`);
+// **A package that is installed and resolves badly keeps its own cause, and is answered with no re-vendor** (R1-3,
+// R2-4). Every failure of the lookup was read as the missing install, so a package that is right there was answered
+// with "run npm ci", a cause nobody read, while the one raised went unsaid -- and the report then closed with the
+// drift remedy, which tells a maintainer to run the write and commit, after a check that compared no file at all.
+//
+// Both shapes are fixtures here, because the code tells them apart from nothing: a manifest whose `exports` map hides
+// `package.json` raises ERR_PACKAGE_PATH_NOT_EXPORTED, and one whose export target is absent, as a half-finished
+// install leaves it, raises the very MODULE_NOT_FOUND an absent package raises.
+test('--check reports a lookup that failed with the package installed by its code, with no install step and no re-vendor', (t) => {
+  const shapes = [
+    ['the manifest is not exported', { '.': './dist/index.js' }, 'ERR_PACKAGE_PATH_NOT_EXPORTED'],
+    ['its export target is absent', { './package.json': './missing.json' }, 'MODULE_NOT_FOUND'],
+  ];
+  for (const [shape, exports, code] of shapes) {
+    const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+    const stub = path.join(root, 'node_modules/yaml');
+    mkdirSync(stub, { recursive: true });
+    writeFileSync(path.join(stub, 'package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED, exports })}\n`);
 
-  const result = check(root, node);
-  assert.equal(result.status, 1, 'a package whose manifest cannot be resolved must fail the check');
-  assert.match(result.stderr, /resolving yaml\/package\.json failed with ERR_PACKAGE_PATH_NOT_EXPORTED/u,
-    'the report must name the lookup that failed and the code it failed with');
-  assert.doesNotMatch(result.stderr, /is not installed/u, 'a package that is installed must not be reported as one that is not');
-  assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'the install step is the answer to nothing being installed, and this package is');
-  assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the refusal must be reported, never thrown: no stack frame belongs in it');
+    const result = check(root, node);
+    assert.equal(result.status, 1, `${shape}: a package whose manifest cannot be resolved must fail the check`);
+    assert.match(result.stderr, new RegExp(`resolving yaml/package\\.json failed with ${code}`, 'u'),
+      `${shape}: the report must name the lookup that failed and the code it failed with`);
+    assert.match(result.stderr, /and yaml is installed in /u, `${shape}: the report must say that the package is there, which is what tells this from the install step`);
+    assert.doesNotMatch(result.stderr, /is not installed/u, `${shape}: a package that is installed must not be reported as one that is not`);
+    assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, `${shape}: the install step is the answer to nothing being installed, and this package is`);
+    assert.match(result.stderr, /Then run this check again/u, `${shape}: the report must close with the command that reads again`);
+
+    // **And never with the write**, which this state no more asks for than a checkout with nothing installed does: it
+    // removes the carried tree, writes it anew and stages it with `git add`, after a check that compared no file.
+    assert.doesNotMatch(result.stderr, /commit what changes/u, `${shape}: no file was compared, so there is no diff to commit`);
+    assert.doesNotMatch(result.stderr, /Run npm ci, then node scripts\/vendor-yaml\.mjs/u,
+      `${shape}: the report tells the maintainer to run the write, which replaces and stages the carried tree`);
+    assert.doesNotMatch(result.stderr, /^\s+at /mu, `${shape}: the refusal must be reported, never thrown: no stack frame belongs in it`);
+
+    // And the write refuses it with its own follow-up, which is the check and not itself.
+    const written = vendorWrite(root, node);
+    assert.equal(written.status, 1, `${shape}: the write must refuse a package it cannot read`);
+    assert.match(written.stderr, /Do not repeat this write to clear this/u, `${shape}: the write must say that repeating it is not what clears this`);
+    assert.doesNotMatch(written.stderr, /Then run this check again/u, `${shape}: the write told the maintainer to repeat the write`);
+  }
 });
 
 // **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases
@@ -710,14 +755,25 @@ test('--check reports a resolver error that is no missing module by its code, an
 test('a checkout with nothing installed is answered with the install step, on the line a run summary prints', async () => {
   const { failureOf, formatSummary } = await import('../scripts/run-failures.mjs');
   const loaderError = () => Object.assign(new Error("Cannot find module 'yaml/package.json'"), { code: 'MODULE_NOT_FOUND' });
-  let thrown = null;
-  try {
-    installedManifest({ resolve: () => {
-      throw loaderError();
-    } });
-  } catch (error) {
-    thrown = error;
-  }
+  // A resolver that fails, and the folders it says it searched: `holding` is the real `node_modules` the pinned
+  // package is in, so what the helper asks of those folders it asks of a package that is really there.
+  const resolver = (error, holding) => {
+    const resolve = () => {
+      throw error;
+    };
+    resolve.paths = () => (holding ? [installedModules()] : []);
+    return { resolve };
+  };
+  const refusedBy = (from) => {
+    try {
+      installedManifest(from);
+    } catch (error) {
+      return error;
+    }
+    return null;
+  };
+
+  const thrown = refusedBy(resolver(loaderError(), false));
   assert.ok(thrown, 'a resolver that resolves nothing was answered with a manifest, so nothing below is read');
   assert.notEqual(thrown.code, 'MODULE_NOT_FOUND', 'Node`s own loader error is passed on, and it names no step to run');
   assert.match(thrown.message, /npm ci has not run in this checkout/u, 'the error names neither the missing step nor the command for it');
@@ -727,20 +783,20 @@ test('a checkout with nothing installed is answered with the install step, on th
   assert.match(formatSummary({ status: 1, code: 1, ran: 1, failed: [failure] }), /npm ci/u,
     'the run summary a session reads does not carry the step, so the words are too long for its line or on the wrong one');
 
-  // **And a resolver error that is no missing module keeps its own cause** (R1-3): the install step is the answer to
-  // a package that is not there, and stating it for a package that is there loses what really failed.
-  const exported = Object.assign(new Error('No "exports" main defined'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' });
-  let other = null;
-  try {
-    installedManifest({ resolve: () => {
-      throw exported;
-    } });
-  } catch (error) {
-    other = error;
+  // **And a lookup that failed with the package right there keeps its own cause** (R1-3): the install step is the
+  // answer to a package that is not there, and stating it for one that is loses what really failed. The code decides
+  // nothing here, which is the point of the second row: `MODULE_NOT_FOUND` is what a package whose export target is
+  // absent raises, with every file of it on disk, so the folders the lookup searched are what absence is read from.
+  const shapes = [
+    ['an exports map that hides the manifest', Object.assign(new Error('No "exports" main defined'), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' })],
+    ['an export target that is absent', loaderError()],
+  ];
+  for (const [shape, raised] of shapes) {
+    const other = refusedBy(resolver(raised, true));
+    assert.match(other.message, new RegExp(`failed with ${raised.code}`, 'u'), `${shape}: the lookup must be reported by the code it failed with`);
+    assert.doesNotMatch(other.message, /npm ci/u, `${shape}: a package that is installed must not be answered with the install step`);
+    assert.equal(other.cause, raised, `${shape}: the error that was raised must be kept as the cause, or the only reading of it is gone`);
   }
-  assert.match(other.message, /failed with ERR_PACKAGE_PATH_NOT_EXPORTED/u, 'a resolver error that is no missing module must be reported by its code');
-  assert.doesNotMatch(other.message, /npm ci/u, 'a package that is installed must not be answered with the install step');
-  assert.equal(other.cause, exported, 'the error that was raised must be kept as the cause, or the only reading of it is gone');
 
   // And every read of the installed package here goes through that one place, or the traces come back for the rest.
   // The pattern matches the resolving call and not its own escaped source, so this counts the reads and never itself.

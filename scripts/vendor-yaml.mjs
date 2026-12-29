@@ -14,7 +14,7 @@
 // declares no `type`, so `.js` there is CommonJS and `createRequire` loads this tree as the package's own files do.
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
@@ -49,34 +49,45 @@ const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flat
 // resolves no packages above it. Under the drift headline that reads as a defect in this check rather than as the step
 // nobody ran, and the drift remedy then sends a maintainer to re-vendor and commit a diff that does not exist
 // (lesson d59611cb). So the kind is kept apart from the text, and `BOOTSTRAP` is what clears it.
+//
+// **A lookup that failed with the package right there is the same kind of problem and a different cause** (R1-3, R2-4):
+// nothing of the copy was read then either, so neither report may name the drift remedy, and neither is answered with
+// the install step, which states a cause nobody read.
 const NOT_INSTALLED = `the yaml ${PINNED} this repository pins is not installed, so not a byte of the copy was read`;
+const LOOKUP_FAILED = 'resolving yaml/package.json failed with';
+const unread = (problem) => problem.startsWith(NOT_INSTALLED) || problem.startsWith(LOOKUP_FAILED);
 const BOOTSTRAP = 'Run npm ci in this checkout: a clone where npm ci has not run, and a task worktree that resolves no packages above it, both start with nothing installed.';
+const REPAIR = 'The package is there and could not be read, so repair the install, with npm ci or by replacing it.';
 // **And then the command for what the reader was doing, which is not the same command on both paths** (R1-1). Telling
 // a maintainer to repeat *this* command is right for the check, which reads and reports; on the write it names the
 // destructive one, since the write removes the carried tree, writes it anew and stages it with `git add`, over any
-// local work in that tree. Nothing about a checkout with nothing installed asks for that, so the write sends a reader
-// who only wanted the copy verified to `--check`, and names the one case the write is for.
-const AFTER_CHECK = `${BOOTSTRAP} Then run this check again; nothing is to be re-vendored and nothing committed.`;
-const AFTER_WRITE = `${BOOTSTRAP} Then run node scripts/vendor-yaml.mjs --check to verify the copy. Do not repeat this write to clear this: `
-  + 'it removes the carried tree, writes it anew and stages it, over any local work there, and it is for a raised pin and not for a checkout nobody installed.';
+// local work in that tree. Nothing that left the copy unread asks for that, so the write sends a reader who only
+// wanted the copy verified to `--check`, and names the one case the write is for.
+const AFTER_CHECK = 'Then run this check again; nothing is to be re-vendored and nothing committed.';
+const AFTER_WRITE = 'Then run node scripts/vendor-yaml.mjs --check to verify the copy. Do not repeat this write to clear this: '
+  + 'it removes the carried tree, writes it anew and stages it, over any local work there, and it is for a raised pin and not for a copy nothing read.';
+const clears = (problem, next) => `${problem.startsWith(LOOKUP_FAILED) ? REPAIR : BOOTSTRAP} ${next}`;
 
 // Where the installed `yaml` package is, by Node's own resolution rather than a guessed path: { from } or the one line
 // saying which read failed. The pin itself is one of those reads -- a `package.json` raised without a re-vendor leaves
 // nothing to compare the copy against -- and it is **reported**, never raised: a reader that cannot read says which
 // read failed and names what clears it, and a stack trace from a check says neither (docs/working-agreement.md).
 function installed() {
+  const read = createRequire(import.meta.url);
   let manifest;
   try {
-    manifest = createRequire(import.meta.url).resolve('yaml/package.json');
+    manifest = read.resolve('yaml/package.json');
   } catch (error) {
-    // **Only a module that is not there is the missing install** (R1-3). A package that *is* installed can fail to
-    // resolve for its own reasons -- an `exports` map that does not expose `package.json` raises
-    // ERR_PACKAGE_PATH_NOT_EXPORTED -- and answering that with "run npm ci" states a cause that was never read and
-    // loses the one that was. So anything else is reported as the lookup it is, by its code: the message itself is
-    // never passed on, since it carries a path of this machine.
-    if (error?.code !== 'MODULE_NOT_FOUND') {
-      return { problem: `resolving yaml/package.json failed with ${error?.code ?? error?.name ?? 'no code'}, so the installed package could not be read` };
-    }
+    // **What failed is the lookup of the manifest, and only an absent package is the missing install** (R1-3). The
+    // code does not say which: `MODULE_NOT_FOUND` comes back for a package that is right there whose export target is
+    // absent, as a half-finished install leaves it, and `ERR_PACKAGE_PATH_NOT_EXPORTED` for one whose `exports` map
+    // hides the manifest. Answering either with "run npm ci" states a cause nobody read and loses the one raised. So
+    // absence is established from the folders this very lookup searched, and anything found there is reported as the
+    // lookup it was, by its code. The error's own message is never passed on: it carries a path of this machine.
+    const code = error?.code ?? error?.name ?? 'no code';
+    const where = (read.resolve.paths('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml')));
+    if (where) return { problem: `${LOOKUP_FAILED} ${code}, and yaml is installed in ${where}, so the install there is incomplete or its manifest is not exported` };
+    if (error?.code !== 'MODULE_NOT_FOUND') return { problem: `${NOT_INSTALLED} (the lookup failed with ${code}, and no yaml was found in the folders it searched)` };
     return { problem: NOT_INSTALLED };
   }
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version;
@@ -210,10 +221,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (process.argv.includes('--check')) {
     const problems = drift();
     if (problems.length) {
-      // Nothing installed is the whole report: no file of the copy was compared, so no line about one belongs under it.
-      if (problems[0] === NOT_INSTALLED) {
-        console.error(`${VENDOR_RELATIVE} was not checked: ${NOT_INSTALLED}.`);
-        console.error(AFTER_CHECK);
+      // A copy nothing read is the whole report: no file of it was compared, so no line about one belongs under it,
+      // and neither does `remedy()`, whose re-vendor and commit answer a copy that drifted (R2-4).
+      if (unread(problems[0])) {
+        console.error(`${VENDOR_RELATIVE} was not checked: ${problems[0]}.`);
+        console.error(clears(problems[0], AFTER_CHECK));
         process.exit(1);
       }
       console.error(`${VENDOR_RELATIVE} cannot be shown to be the yaml ${PINNED} this repository pins:`);
@@ -226,7 +238,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const { count, problem } = write();
     if (problem) {
       console.error(`${VENDOR_RELATIVE} was not written: ${problem}`);
-      if (problem === NOT_INSTALLED) console.error(AFTER_WRITE);
+      if (unread(problem)) console.error(clears(problem, AFTER_WRITE));
       process.exit(1);
     }
     console.log(`wrote ${count} files of yaml ${PINNED} to plugins/aidrian/lib/vendor/yaml`);

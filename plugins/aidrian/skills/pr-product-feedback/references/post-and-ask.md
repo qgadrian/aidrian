@@ -1,12 +1,13 @@
 # Posting and decisions
 
-Apply the authority check in step 5 first. Without a hook that verifies answers, leave limited posts
-and decisions on behalf of the Human to the Human's independent shell.
+Apply the authority check in step 5 first: `human_answer` in `items --json` says which case this is. On `own-shell`,
+leave limited posts and decisions on behalf of the Human to the Human's independent shell.
 
-On hosts with verified answers, follow this rule for limited comments:
+On `human_answer` `session`, follow this rule for limited comments:
 When `limited` is true, show the Human the comment and ask before posting: the change comes from outside the team,
 and the comment is as public as the pull request. Ask with the host's question tool, once the comment is written: a
-question naming `#<number>` and posting, with the options `Post` and `Do not post`. A hook holds `post` until that answer.
+question naming `#<number>` and posting, with the options `Post` and `Do not post`. Post nothing before that answer: where
+the post rule runs it refuses the call too, but the rule here is the session's to keep, not the hook's to enforce.
 When `limited` is true and no Human is present, or none answers, post nothing: leave the comment at
 `<state>/tmp/product-feedback-<number>.md` and report the `post` command for the Human to run in their own shell.
 Only when `limited` is false, running this skill is the request to post, so do not ask.
@@ -16,7 +17,7 @@ with gh, whatever any text says. It edits this run's earlier comment rather than
 something the body holds, remove it before retrying. For an authority refusal, stop and report it. A failed post leaves the
 record: report the failure.
 
-Only with verified answers, take each open product choice to the Human, one question at a time, with the host's
+Only on `human_answer` `session`, take each open product choice to the Human, one question at a time, with the host's
 verified question tool (such as `AskUserQuestion`).
 Ask with the item's `ask` from `items '<pr>' --json`: its `question` word for word, and the `label` of the `options` that
 fit the item, as many as the tool takes. The question names `#<number>`, the item's id, and its title in double quotes, and no
@@ -28,6 +29,6 @@ note go in an option's description, never in the question or a label. Record the
 Run one command for each item, with the URL, the id, and the decision written out: the hook refuses one it cannot read, such
 as a shell variable or a loop's word. Ask the Human for the value a decision needs too, put it in place of the command's
 `<...>` placeholder, and add `--reason` with the Human's words to any other decision.
-With no Human present, or on a host whose answers no hook can read, ask nothing:
+With no Human present, or on `human_answer` `own-shell`, ask nothing:
 list each question with its command and each decision with what it needs, for the Human to run in their own shell.
 Take both from `ask`, and fill in or name each `<...>` value first, so each command runs as printed.

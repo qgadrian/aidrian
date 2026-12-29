@@ -1491,7 +1491,12 @@ aidrian pr product-feedback diff <PR>
 ```
 
 In an [OpenCode shell](providers/opencode.md#limits), `answer --by human` and `audits record --by human`
-are refused. A post needs an unrestricted record at the current head and a fresh forge read that still
+are refused, in every session there, however the Human answered a question the session asked: that host writes no
+answer the [answer rule](hooks.md#bash-rules) can read, so no session can prove the word is the Human's. Each refusal
+names the host and says that asking again records nothing, and `answer`'s prints the command for the Human's own shell.
+`status --json` and `items --json` say the same before anything is asked, as `human_answer`: `session` where a verified
+question answer can be read here, and `own-shell` where it cannot. The text output of both prints one line on `own-shell`.
+A post needs an unrestricted record at the current head and a fresh forge read that still
 shows a team change. Run limited posts and Human decisions in an independent shell.
 After a fix is pushed, `recheck` updates the item's `rechecked.head` and leaves `recorded_head` at the
 original review. Even a confirmed fix therefore leaves the comment update to the Human when those heads
@@ -1502,7 +1507,7 @@ differ. Review the updated file and run the reported `post` command in an indepe
 `items` lists every item of the record and where it stands, whatever `auto` says, with `recorded: false` when there is no record.
 An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `stale_read`,
-whether `status` owes the read again, as its `stale_read` row says; `limited`; and each
+whether `status` owes the read again, as its `stale_read` row says; `limited`; `human_answer`, as above; and each
 item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
 No command joins the values it takes with `|`, which a shell runs as a pipeline.
 A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
@@ -1562,6 +1567,10 @@ version, or has an error under `review.productFeedback`, other than `auto` with 
 that does not parse, names no usable folder, or names a folder with no config, and, once on, on a branch whose `files` is null and
 whose `review.visual` its checks dropped, since that branch's file list is then unknown.
 `status` reads a record whose `report` is null like any other, once it holds items or names its read.
+`status --json` also gives `human_answer`, `session` or `own-shell`, as [The commands](#the-commands) above describes it:
+where a decision this pull request owes the Human can be recorded from. It is read from this process's host alone and says
+nothing about what is owed, so it is the same on every exit, and nothing about whether a hook is installed to hold a
+session that ignores the answer: [Where the ready hold is verified](hooks.md#where-the-ready-hold-is-verified) says where one runs.
 
 Before any gh call, `status` reads git alone, as the [ready hold](hooks.md#ready-hold) does: the main checkout's local `auto`,
 then `review.productFeedback.auto` committed at `origin/HEAD`, `origin/<git.defaultBranch>`, and `origin/main`, each found through

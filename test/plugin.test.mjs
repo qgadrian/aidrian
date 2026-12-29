@@ -2095,7 +2095,8 @@ test('each reviewer that runs tests checks it is on the named commit first, and 
 });
 
 test('each flow runs product feedback after its draft opens, and status and its re-check before each gh pr ready', () => {
-  // The hook holds a ready while feedback is owed (rules/github/ready-hold.mjs); without these steps a flow would only hit the deny.
+  // Without these steps a flow learns what is owed only from the ready hold's deny, where that hold runs at all
+  // (rules/github/ready-hold.mjs, docs/hooks.md § Where the ready hold is verified), and nowhere else.
   const skill = (file) => readFileSync(path.join(PLUGIN, 'skills', file), 'utf8').replace(/\s+/g, ' ');
   const between = (text, start, end) => {
     const from = text.indexOf(start);
@@ -2217,10 +2218,13 @@ test('pr-product-feedback walks before the product read, posts only through its 
   assert.match(skill, /When `limited` is true, show the Human the comment and ask before posting/u);
   // Unattended, a pull request from outside gets nothing posted: the Human runs post in their own shell.
   assert.match(skill, /When `limited` is true and no Human is present, or none answers, post nothing: leave the comment at `<state>\/tmp\/product-feedback-<number>\.md` and report the `post` command for the Human to run in their own shell\./u);
-  // The question the post rule reads: the pull request and posting, with Post alone as the option.
-  assert.match(skill, /a question naming `#<number>` and posting, with the options `Post` and `Do not post`\. A hook holds `post` until that answer\./u);
+  // The question the post rule reads: the pull request and posting, with Post alone as the option. The rule not to post
+  // before the answer is the session's, and the post rule's refusal is named as what it is: a hold where that rule runs.
+  assert.match(skill, /a question naming `#<number>` and posting, with the options `Post` and `Do not post`\. Post nothing before that answer: where the post rule runs it refuses the call too, but the rule here is the session's to keep, not the hook's to enforce\./u);
   assert.match(skill, /Only when `limited` is false, running this skill is the request to post, so do not ask\./u);
-  assert.match(skill, /Unless an active hook can verify the Human's exact answer, never run `--by human` or post a limited comment/u);
+  // Which case holds is read from `human_answer`, not guessed from the host: test/enforcement-claims.test.mjs pins why.
+  assert.match(skill, /`own-shell`: never run `--by human` or post a limited comment/u);
+  assert.match(skill, /`human_answer` in `items --json`, and in `status --json`, says which of the two holds here/u);
   assert.match(skill, /only an explicit verified `Post` permits a limited post/u);
   // The answer rule reads the question: the pull request, the item's id, and its title in double quotes.
   assert.match(skill, /The question names `#<number>`, the item's id, and its title in double quotes, and no other item/u);

@@ -1,6 +1,9 @@
 # Re-check fixes
 
 For each fix in `aidrian lesson stats` that has held for 14 days or more and has an `expect` line, run the command it names.
+A fix with `amended <date>` lines under its `expect` line has corrections: the newest of them is the line that governs,
+and the lines above it are what it used to say. Run that one's command and read that one's number; never run a command
+or record a recurrence from a line a later correction replaced.
 When the number did not move, record that as one more occurrence, with the numbers as evidence:
 
 ```bash

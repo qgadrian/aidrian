@@ -81,9 +81,9 @@ is that event observed again, and adds nothing.
 | `seen`, `occurrences` | How many times it happened, and the later times with their notes. `--json` shows the last five. |
 | `status`, `outcome`, `link`, `expect` | `open` or `resolved`; how it ended, where to, and for a fix, what number should move. |
 | `reopened`, `resolutions` | How many times a fix did not hold, and every resolution with the occurrences that came after it. |
-| `amendments` | The corrections to the note or the expect line, oldest first, each with its own `at`. The note and the expect line keep what they said, so a reader sees both. `list` marks such a lesson `amended`. |
+| `amendments` | The corrections to the note or the expect line, oldest first, each with its own `at` and `after`, the resolution it followed when the rows were replayed, or `null` before the first. The note and the expect line keep what they said, so a reader sees both. `list` marks such a lesson `amended`. |
 | `merged`, `mergedInto` | The lessons merged into this one, or the one this one was merged into. |
-| `triage` | What triage found, from `update --triage -`: `existing`, `proposed_end`, `owner`, `expect`, `verdict`, `reason`, and the `at`, `project`, and `target` the command stamps. `--json` shows it for 14 days, and only in the project that wrote it; `null` otherwise. A resolution, a new target, or an occurrence after its `at` clears it, including a lesson merged in, or its occurrences, from after that time. |
+| `triage` | What triage found, from `update --triage -`: `existing`, `proposed_end`, `owner`, `expect`, `verdict`, `reason`, and the `at`, `project`, and `target` the command stamps. `--json` shows it for 14 days, and only in the project that wrote it; `null` otherwise. A resolution, a new target, a corrected note, or an occurrence after its `at` clears it, including a lesson merged in, or its occurrences, from after that time. |
 
 ## Commands
 
@@ -121,7 +121,9 @@ the note is the rest.
   may. They take no `--tier`, `--kind`, `--target`, or `--triage`, and they write no outcome, link, or resolution row,
   so a resolved lesson's outcome can never be replaced by an amendment.
   `list <id>` prints each correction under `amended <date>`, below what it corrects, and `stats` prints the ones that
-  correct a fix's expect line under that line. See [Correcting the record](#correcting-the-record) for which command to reach for.
+  correct a fix's expect line under that line, where the newest of them is the line that governs a re-check.
+  A corrected note names another cause, so it clears the lesson's `triage` record; a corrected expect line is about the
+  fix and keeps it. See [Correcting the record](#correcting-the-record) for which command to reach for.
 - `update <id> --triage -` keeps what triage found on the lesson, so a later triage reuses it instead of searching again.
   It reads one JSON object on stdin with these keys. Three are required: `existing` (the docs, issues, or pull requests
   that already cover it, or for a rule the doc it goes into), `proposed_end` (`Fix now`, `Issue`, `Merge`, or `Reject`), and `owner`. `expect`, `verdict`

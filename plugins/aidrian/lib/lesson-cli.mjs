@@ -301,12 +301,14 @@ function update({ values, ids, ...ctx }) {
       // An amendment is its own event, so no reader of the raw rows can take it for a label change or a resolution.
       appendRow(held.file, { event: amendment ? 'amend' : 'update', id: held.lesson.id, at, ...fields, ...stampFor(held.file, ctx) });
       const moved = home ? moveLessons(held.file, home.file, [held.lesson.id], { project: home.project }).length > 0 : false;
-      return { held, moved, to: moved ? home.file : held.file };
+      const to = moved ? home.file : held.file;
+      // The answer is read here, under the locks this write holds, not after them: once they are released another
+      // session may move the lesson out of `to`, and a read then would find nothing to report for a row already written.
+      return { held, moved, to, now: fold(readRows(to).rows).find(held.lesson.id) };
     });
   });
   if (!result.held) return fail(`no lesson with id ${ids[0]}`);
-  const { held: { lesson }, moved, to } = result;
-  const now = fold(readRows(to).rows).find(lesson.id);
+  const { moved, to, now } = result;
   if (values.json) console.log(JSON.stringify(view(now, ctx)));
   // An amendment shows every correction the lesson now carries: what the record said is still in it, so the writer reads
   // the correction next to it and can tell that nothing was overwritten.
@@ -370,9 +372,11 @@ export function formatStats(summary, { file, since, refused = 0 }) {
   lines.push(`Fixes since ${since}: ${fixes.length}${fixes.length ? `; ${held} held, ${fixes.length - held} recurred` : ''}.`);
   for (const fix of fixes) {
     const verdict = fix.recurred ? `recurred ${fix.recurred === 1 ? 'once' : `${fix.recurred} times`}` : `held ${days(fix.held_days)}`;
-    lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${fix.title}`);
-    if (fix.expect) lines.push(`            expect: ${fix.expect}`);
-    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}: ${item.expect}`);
+    // One fix is one row, and a row is one line: the text each column holds is folded and made visible (oneLine), so no
+    // title or expect line can read as a row of its own or act on the terminal.
+    lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${oneLine(fix.title)}`);
+    if (fix.expect) lines.push(`            expect: ${oneLine(fix.expect)}`);
+    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}: ${oneLine(item.expect)}`);
   }
   const line = refusedLine(refused);
   if (line) lines.push(line);
@@ -469,6 +473,16 @@ function view(lesson, { here, project, now = Date.now() }) {
   return { ...lesson, occurrences: lesson.occurrences.slice(-SHOWN_OCCURRENCES), triage: fresh ? triage : null };
 }
 
+// Text from a row as a terminal may show it: every control character, which a terminal acts on rather than prints, as
+// its escape, with the newline and the tab kept, since the caller lays those out. Every row of these stores is written
+// by a session of some project, and the plugin's inbox holds the rows of every project on the machine, so the text a
+// listing prints is never this reader's own. The row keeps what was written; `--json` gives it whole.
+const visibleText = (text) => String(text).replace(/(?=\p{Cc})[^\n\t]/gu, (ch) => `\\x${ch.codePointAt(0).toString(16).padStart(2, '0')}`);
+
+// The same, folded to one line, for a field printed in a row of a table, where a line break of its own would read as
+// another row.
+const oneLine = (text) => visibleText(text).replace(/\s+/gu, ' ').trim();
+
 // `fromPlugin`: the lesson was read from the plugin's inbox, so it names the project it came from.
 function summary(lesson, fromPlugin = false) {
   const labels = [lesson.tier, lesson.status === 'open' ? (lesson.reopened ? 'reopened' : 'open') : `resolved: ${lesson.outcome}`];
@@ -479,21 +493,27 @@ function summary(lesson, fromPlugin = false) {
   // Last, where no count can be read into it: it tells a reader of the list that the note or the expect line of this
   // lesson has a correction, so a line it would otherwise follow is read in full first (`list <id>`).
   if (lesson.amendments?.length) labels.push('amended');
-  return `${lesson.id}  ${String(lesson.at).slice(0, 10)}  [${labels.join(' ')}]  ${lesson.title}`;
+  return `${lesson.id}  ${String(lesson.at).slice(0, 10)}  [${labels.join(' ')}]  ${oneLine(lesson.title)}`;
 }
 
 // The corrections a lesson carries, as `list <id>` and an amending `update` both print them: each under its own date,
 // beside what it corrects rather than over it.
 function amendmentLines(lesson) {
+  // A correction keeps its line breaks, and every line after the first is indented under its field, so a multi-line
+  // one reads as one correction and never as another entry (visibleText).
+  const field = (label, text) => `  ${label}: ${visibleText(text).split('\n').join('\n    ')}`;
   return (lesson.amendments ?? []).flatMap((item) => [
     `amended ${String(item.at).slice(0, 10)}`,
-    ...(item.expect ? [`  expect: ${item.expect}`] : []),
-    ...(item.note ? [`  note: ${item.note}`] : []),
+    ...(item.expect ? [field('expect', item.expect)] : []),
+    ...(item.note ? [field('note', item.note)] : []),
   ]);
 }
 
 function detail(lesson, similar = [], fromPlugin = false) {
-  const pad = (text) => text.split('\n').map((line) => `          ${line}`.trimEnd()).join('\n');
+  // Every line of the record goes through this, so each is indented to the record's column, continuation lines of a
+  // multi-line note or correction included, and no text another project wrote can act on the reader's terminal or start
+  // a line of its own (visibleText).
+  const pad = (text) => visibleText(text).split('\n').map((line) => `          ${line}`.trimEnd()).join('\n');
   const lines = [summary(lesson, fromPlugin)];
   const where = [lesson.agent, lesson.branch].filter(Boolean).join(' @ ');
   if (where || lesson.session) lines.push(pad([where, lesson.session && `session ${lesson.session}`].filter(Boolean).join(', ')));

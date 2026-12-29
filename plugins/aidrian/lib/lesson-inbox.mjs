@@ -273,8 +273,15 @@ export function fold(rows) {
       // date of each. An amendment on a lesson that was never resolved corrects its note alone; `expect` then has
       // nothing to correct yet, and the row still records what the writer found.
       const lesson = find(row.id);
-      const amendment = { at: row.at ?? null, expect: amendText(row.expect), note: amendText(row.note) };
-      if (lesson && (amendment.expect || amendment.note)) lesson.amendments.push(amendment);
+      // `after` is the resolution the correction follows, by replay order rather than by its date, so two rows written in
+      // the same millisecond still belong where they were written; null for a lesson not resolved yet.
+      const amendment = { at: row.at ?? null, expect: amendText(row.expect), note: amendText(row.note), after: lesson?.resolutions.length ? lesson.resolutions.length - 1 : null };
+      if (lesson && (amendment.expect || amendment.note)) {
+        lesson.amendments.push(amendment);
+        // A corrected note names another cause, so the triage made on the old one no longer holds: the next triage reads
+        // the lesson again, as it does after an occurrence later than the record (staleTriage).
+        if (amendment.note) lesson.triage = null;
+      }
     } else if (event === 'move') {
       const lesson = byId.get(row.id);
       if (lesson && !lesson.mergedInto) forget(lesson);
@@ -369,6 +376,9 @@ function applyResolution(lesson, row, find, alias) {
       alias.set(lesson.id, target.id);
       lesson.mergedInto = target.id;
       target.merged.push(lesson.id);
+      // Accepted residual: a merged lesson's own corrections stay on its record, as its updates and resolutions do, so
+      // the holder shows the note it was captured with and not the correction to it. Carrying them over would need each
+      // one to name the occurrence it belongs to, a mechanism for a case a correction answers better: amend the holder.
       // The merged lesson and its occurrences are occurrences of the target: any later than its triage record clears it.
       const items = [{ id: lesson.id, at: lesson.at, note: lesson.note, evidence: lesson.evidence, session: lesson.session, agent: lesson.agent, seen: 1 }];
       // Moved, not copied: each occurrence lives on one lesson, so totals over every lesson count it once.
@@ -487,14 +497,11 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
   };
 }
 
-// The expect lines that correct the resolution `item`, oldest first: an amendment belongs to the resolution it follows,
-// so one written after a later resolution corrects that one instead.
-function expectAmendments(item) {
-  const next = item.lesson.resolutions[item.index + 1]?.at ?? null;
-  return item.lesson.amendments
-    .filter((amendment) => amendment.expect && amendment.at && item.at && amendment.at > item.at && (!next || amendment.at <= next))
-    .map(({ at, expect }) => ({ at, expect }));
-}
+// The expect lines that correct the resolution `item`, oldest first: each amendment names the resolution it followed
+// when the rows were replayed (`after`), so no two rows of one millisecond, and no clock, decide which fix it belongs to.
+const expectAmendments = (item) => item.lesson.amendments
+  .filter((amendment) => amendment.expect && amendment.after === item.index)
+  .map(({ at, expect }) => ({ at, expect }));
 
 export const firstLine = (text) => String(text).split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 const cut = (text) => (text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text);

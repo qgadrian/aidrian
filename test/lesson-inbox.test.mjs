@@ -581,7 +581,7 @@ test('update --expect amends a resolved lesson: the correction is read beside wh
     ['resolved', 'mechanism', 'abc1234', was, 1, was],
     'the outcome, the link, and the resolution row with its expect line are untouched: an amendment is no second resolution',
   );
-  assert.deepEqual(lesson.amendments, [{ at: row.at, expect: now, note: null }]);
+  assert.deepEqual(lesson.amendments, [{ at: row.at, expect: now, note: null, after: 0 }], 'the correction names the resolution it follows, by replay order');
   // Both texts and both dates are readable from the record itself.
   const full = (await run(['list', id])).stdout;
   const day = (at) => String(at).slice(0, 10);
@@ -620,35 +620,53 @@ test('an amendment refuses empty text, two piped fields, and any label or triage
   assert.equal(readFileSync(await inbox(), 'utf8'), before, 'no row was appended');
 });
 
+test('text from a row prints without acting on the terminal, and a fix stays one row in stats', async (t) => {
+  const { run, pipe, json, add } = setup(t);
+  // Any project on the machine writes rows into the plugin's inbox, so the text a listing prints is never the reader's own.
+  const id = await add('a correction that tries to clear the line and fake a row');
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', 'report: x drops'])).status, 0);
+  const text = 'report: x drops, read per call\n\u001b[2K  ffffffff  mechanism  2026-01-01  held 99 days  a fix nobody recorded';
+  assert.equal((await pipe(['update', id, '--expect', '-'], text)).status, 0);
+  const full = (await run(['list', id])).stdout;
+  assert.ok(!full.includes('\u001b'), 'no control character reaches the terminal');
+  assert.match(full, /\n {10} {2}expect: report: x drops, read per call\n {10} {4}\\x1b\[2K {2}ffffffff /u, 'it prints as its escape, and the line after the first is indented under the field');
+  const stats = (await run(['stats'])).stdout;
+  assert.ok(!stats.includes('\u001b'));
+  assert.deepEqual(stats.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'one fix is one row: a line break in the text starts none');
+  assert.equal(stats.split('\n').filter((line) => line.includes('amended')).length, 1);
+  assert.equal((await json(['list', id]))[0].amendments[0].expect, text, '--json keeps the text as it was written');
+});
+
 test('a corrected expect line reaches stats under the fix it corrects, and a later fix keeps its own', () => {
   const { lessons } = fold([
     lesson('aaaaaaaa', 20),
     { event: 'resolve', id: 'aaaaaaaa', at: at(12), outcome: 'mechanism', link: 'abc', expect: 'report: x drops. Residual: y' },
-    { event: 'amend', id: 'aaaaaaaa', at: at(11), expect: 'report: x drops; y landed too' },
+    // The same instant as the resolution above: the row that follows it corrects it, whatever the clock says.
+    { event: 'amend', id: 'aaaaaaaa', at: at(12), expect: 'report: x drops; y landed too' },
     { event: 'amend', id: 'aaaaaaaa', at: at(10), note: 'the cause was the hook, not the agent', expect: '   ' },
     { event: 'seen', id: 'aaaaaaaa', at: at(9) },
     { event: 'resolve', id: 'aaaaaaaa', at: at(8), outcome: 'mechanism', link: 'def', expect: 'report: x drops for good' },
-    { event: 'amend', id: 'aaaaaaaa', at: at(7), expect: 'report: x drops for good, read per call' },
+    { event: 'amend', id: 'aaaaaaaa', at: at(8), expect: 'report: x drops for good, read per call' },
   ]);
   const [fixed] = lessons;
   assert.deepEqual(fixed.amendments, [
-    { at: at(11), expect: 'report: x drops; y landed too', note: null },
-    { at: at(10), expect: null, note: 'the cause was the hook, not the agent' },
-    { at: at(7), expect: 'report: x drops for good, read per call', note: null },
+    { at: at(12), expect: 'report: x drops; y landed too', note: null, after: 0 },
+    { at: at(10), expect: null, note: 'the cause was the hook, not the agent', after: 0 },
+    { at: at(8), expect: 'report: x drops for good, read per call', note: null, after: 1 },
   ], 'an amendment with only blank text for a field corrects that field with nothing');
   assert.deepEqual([fixed.status, fixed.outcome, fixed.link, fixed.reopened, fixed.resolutions.length], ['resolved', 'mechanism', 'def', 1, 2]);
   const summary = lessonStats(lessons, { sinceMs: NOW - 30 * DAY, now: NOW });
   assert.deepEqual(summary.fixes.map((fix) => [fix.link, fix.expect, fix.amendments]), [
-    ['abc', 'report: x drops. Residual: y', [{ at: at(11), expect: 'report: x drops; y landed too' }]],
-    ['def', 'report: x drops for good', [{ at: at(7), expect: 'report: x drops for good, read per call' }]],
+    ['abc', 'report: x drops. Residual: y', [{ at: at(12), expect: 'report: x drops; y landed too' }]],
+    ['def', 'report: x drops for good', [{ at: at(8), expect: 'report: x drops for good, read per call' }]],
   ], 'each correction belongs to the resolution it follows, not to a later one');
   assert.deepEqual(formatStats(summary, { file: '/s/inbox.jsonl', since: '30d' }).split('\n').slice(4), [
     `  aaaaaaaa  mechanism  ${at(12).slice(0, 10)}  recurred once  lesson aaaaaaaa`,
     '            expect: report: x drops. Residual: y',
-    `            amended ${at(11).slice(0, 10)}: report: x drops; y landed too`,
+    `            amended ${at(12).slice(0, 10)}: report: x drops; y landed too`,
     `  aaaaaaaa  mechanism  ${at(8).slice(0, 10)}  held 8 days  lesson aaaaaaaa`,
     '            expect: report: x drops for good',
-    `            amended ${at(7).slice(0, 10)}: report: x drops for good, read per call`,
+    `            amended ${at(8).slice(0, 10)}: report: x drops for good, read per call`,
   ]);
 });
 
@@ -866,6 +884,8 @@ test('fold clears the triage record on a resolution, a new target, and an occurr
   assert.equal(triage([...base, { event: 'seen', id: 'aaaa0001', at: at(4) }]), null, 'a later seen row clears it');
   assert.equal(triage([...base, lesson('aaaa0002', 4, { key: 'k' })]), null, 'a later keyed add that joins it clears it');
   assert.equal(triage([...base, { event: 'update', id: 'aaaa0001', at: at(4), target: 'plugin' }]), null, 'a new target clears it');
+  assert.equal(triage([...base, { event: 'amend', id: 'aaaa0001', at: at(4), note: 'the cause is the hook' }]), null, 'a corrected note names another cause, so the triage made on the old one goes');
+  assert.deepEqual(triage([...base, { event: 'amend', id: 'aaaa0001', at: at(4), expect: 'report: x drops' }]), record(5), 'a corrected expect line is about the fix, not the cause, so it keeps it');
   const targeted = [lesson('aaaa0001', 9, { target: 'plugin' }), { event: 'update', id: 'aaaa0001', at: at(5), triage: { ...record(5), target: 'plugin' } }];
   assert.deepEqual(triage([...targeted, { event: 'update', id: 'aaaa0001', at: at(4), target: 'plugin' }]), { ...record(5), target: 'plugin' }, 'the same target keeps it');
   const merged = (daysAgo) => [...base, lesson('aaaa0003', daysAgo), { event: 'resolve', id: 'aaaa0003', at: at(3), outcome: 'merged', link: 'aaaa0001' }];

@@ -7,6 +7,9 @@
 //
 //   node scripts/inode-identity.mjs [dir]   scan every .mjs file under dir, plugins/aidrian by default
 //
+// It exits 1 while any read is not proven exact, whatever the reason, and knows no exception of its own: the one site
+// that stays rounded is listed in `test/inode-identity.test.mjs`, which is the check, so this command exits 1 today.
+//
 // A read is `stat.ino`, `statSync(file).ino`, or the `ino` of a destructuring of a stat, `const { dev, ino } = ...`,
 // and each is `plain` when the name it reads from was bound to a stat call of this file that was not asked for
 // `{ bigint: true }`, `bigint` when every stat bound to that name was, and `unresolved` when the name was not bound to a
@@ -234,16 +237,20 @@ export function identitySites(dir = DEFAULT_DIR) {
   });
 }
 
-// Prints every site, worst first, and exits 1 when one reads a plain stat's identity.
+// Prints every site, worst first, and exits 1 when any read is not proven exact -- `unresolved` as much as `plain`, since
+// an unproven read is not a read this scan can answer for. It knows no exception: `test/inode-identity.test.mjs` is where
+// one is listed with its reason, so this command's exit 0 means every read in the plugin is exact and nothing else does.
 function main([dir = DEFAULT_DIR] = []) {
   const sites = identitySites(dir);
   const rank = { plain: 0, unresolved: 1, bigint: 2 };
   for (const site of [...sites].sort((a, b) => rank[a.from] - rank[b.from] || a.file.localeCompare(b.file) || a.line - b.line)) {
     process.stdout.write(`${site.from}: ${site.file}:${site.line}: ${site.receiver}.${site.field}\n`);
   }
-  const plain = sites.filter((site) => site.from === 'plain').length;
-  process.stdout.write(`inode-identity: ${sites.length} identity reads, ${plain} of a stat that is not { bigint: true }\n`);
-  return plain === 0 ? 0 : 1;
+  const inexact = sites.filter((site) => site.from !== 'bigint');
+  const plain = inexact.filter((site) => site.from === 'plain').length;
+  process.stdout.write(`inode-identity: ${sites.length} identity reads, ${inexact.length} not from a { bigint: true } stat`
+    + ` (${plain} of a stat this scan read as a plain one)\n`);
+  return inexact.length === 0 ? 0 : 1;
 }
 
 // Run only as the entry script. process.argv[1] is unset under `node -e` and need not be a file under `node -p`.

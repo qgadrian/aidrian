@@ -198,8 +198,10 @@ both.
 `node scripts/inode-identity.mjs` lists every read of a `dev` or an `ino` in `plugins/aidrian/`, each with the stat it
 came from: `bigint`, `plain`, or `unresolved`, a value it could not trace to a stat of that file. `test/inode-identity.test.mjs`
 fails for any read that is not `bigint` and not listed in that file's `ALLOWED`, with the reason it stays — one site is,
-the usage cache's, whose identity crosses a JSON file that holds no `BigInt`. A test drives such a pair of inodes with
-`test/rounding-inodes.mjs`, which reports them at the stat, since a volume a test can write to hands out small ones.
+the usage cache's, whose identity crosses a JSON file that holds no `BigInt`. The command knows no exception of its own
+and exits 1 while any read is not proven exact, that site included, so the test is the check and the command is the
+report. A test drives such a pair of inodes with `test/rounding-inodes.mjs`, which reports them at the stat, since a
+volume a test can write to hands out small ones.
 
 ## Load-independent deadlines
 

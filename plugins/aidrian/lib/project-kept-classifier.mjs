@@ -87,6 +87,7 @@ export function recoveryIndex(body, format, budget) {
   const entries = new Map();
   const spelling = uniquePaths(budget);
   let previous = null;
+  let emptyName = false;
   let at = 12;
   for (let n = 0; n < count; n += 1) {
     budget.entry();
@@ -108,13 +109,18 @@ export function recoveryIndex(body, format, budget) {
     const zero = body.indexOf(0, at);
     if (zero < at || zero >= end) throw new UnavailableIndex('unterminated recovery index path');
     if ((flags & 0xfff) !== Math.min(zero - at, 0xfff)) throw new UnavailableIndex('recovery index path length mismatch');
-    const file = recoveryPath(body.subarray(at, zero), budget);
     const name = body.subarray(at, zero);
-    if (previous && Buffer.compare(previous, name) >= 0) throw new Error('unordered or duplicate recovery index path');
-    previous = name;
-    spelling(file);
-    if (entries.has(file)) throw new Error('duplicate recovery index path');
-    entries.set(file, { oid, mode, flags, extended });
+    // Split replacements can omit names. Defer only that case until the framed extension boundary;
+    // nonempty unsafe names must still fail before any unsupported-format outcome.
+    if (name.length === 0) emptyName = true;
+    else {
+      const file = recoveryPath(name, budget);
+      if (previous && Buffer.compare(previous, name) >= 0) throw new Error('unordered or duplicate recovery index path');
+      previous = name;
+      spelling(file);
+      if (entries.has(file)) throw new Error('duplicate recovery index path');
+      entries.set(file, { oid, mode, flags, extended });
+    }
     at = start + Math.ceil((zero + 1 - start) / 8) * 8;
     if (at > end || body.subarray(zero, at).some((byte) => byte !== 0)) throw new UnavailableIndex('invalid recovery index padding');
   }
@@ -122,14 +128,24 @@ export function recoveryIndex(body, format, budget) {
   let tree = false;
   while (at < end) {
     budget.entry();
-    if (at + 8 > end || tree || body.toString('ascii', at, at + 4) !== 'TREE') throw new UnavailableIndex('unsupported recovery index extension');
+    if (at + 8 > end) throw new UnavailableIndex('truncated recovery index extension');
+    const extension = body.toString('ascii', at, at + 4);
     const size = body.readUInt32BE(at + 4);
     at += 8;
     if (size > end - at) throw new UnavailableIndex('truncated recovery cache tree');
+    if (extension === 'link') {
+      if (size < width) throw new UnavailableIndex('short recovery split-index link');
+      throw new UnavailableIndex('unsupported recovery split index');
+    }
+    if (tree || extension !== 'TREE') {
+      if (emptyName) throw new Error('unsafe recovery path');
+      throw new UnavailableIndex('unsupported recovery index extension');
+    }
     validateCacheTree(body.subarray(at, at + size), width, budget);
     tree = true;
     at += size;
   }
+  if (emptyName) throw new Error('unsafe recovery path');
   const prefix = body.subarray(0, entriesEnd);
   budget.bytes(prefix.length + width);
   return { entries, snapshot: Buffer.concat([prefix, digest(prefix, format)]) };

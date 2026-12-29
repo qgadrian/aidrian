@@ -874,8 +874,7 @@ export function appendToRun(state, run, build, { waitMs, lock = true, beforeAppe
     const adding = built.rows.reduce((sum, row) => sum + Buffer.byteLength(`${JSON.stringify(row)}\n`), 1) + (built.reserve ?? 0);
     if (size + adding > LEDGER_CAP) return { problem: `the ledger of run ${run} would pass ${LEDGER_CAP} bytes, the most a run reads, so nothing is written` };
     // One write for every row, so a transition's rows land together (an issue's result and its state).
-    beforeAppend(built.rows);
-    appendRowsAtOnce(file, built.rows);
+    appendRowsAtOnce(file, built.rows, beforeAppend);
     return built;
   };
   return lock ? withRunLock(state, run, append, { waitMs }) : append();

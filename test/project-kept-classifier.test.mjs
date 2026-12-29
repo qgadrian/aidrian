@@ -88,6 +88,36 @@ test('index framing refuses unsupported versions, stages, extensions, checksum a
   for (const file of ['/x', '../x', 'a/../x', 'a/.git/x', 'a\\x', Buffer.from([255])]) assert.throws(() => recoveryPath(file));
 });
 
+test('only framed split-index replacements defer empty paths; ordinary unsafe names stay hard refusals', () => {
+  const extend = (body, signature, payload, declared = payload.length) => {
+    const header = Buffer.alloc(8);
+    header.write(signature);
+    header.writeUInt32BE(declared, 4);
+    const prefix = Buffer.concat([body.subarray(0, -20), header, payload]);
+    return Buffer.concat([prefix, hash(prefix)]);
+  };
+  const link = Buffer.alloc(20); // Only recognize unsupported framing; never follow its shared-index identifier.
+  const unavailable = body => assert.throws(() => recoveryIndex(body, 'sha1', recoveryBudget()),
+    error => error.constructor.name === 'UnavailableIndex');
+  const unsafe = body => assert.throws(() => recoveryIndex(body, 'sha1', recoveryBudget()),
+    error => ['Error', 'TypeError'].includes(error.constructor.name) && /unsafe|utf-8|collision|duplicate/u.test(error.message));
+  const empty = indexBytes([{ file: '' }]);
+  unavailable(extend(empty, 'link', link));
+  unsafe(empty);
+  unsafe(extend(empty, 'UNTR', Buffer.from('link')));
+  for (const file of ['../escape', '/absolute', 'a\\b', Buffer.from([255])]) {
+    unsafe(extend(indexBytes([{ file: '' }, { file }]), 'link', link));
+  }
+  unsafe(extend(indexBytes([{ file: '' }, { file: 'a' }, { file: 'a' }]), 'link', link));
+  assert.ok(recoveryIndex(indexBytes([{ file: 'link' }]), 'sha1', recoveryBudget()).entries.has('link'));
+  unavailable(extend(empty, 'link', link, link.length + 1));
+  unavailable(extend(empty, 'link', Buffer.alloc(1)));
+  const exhausted = recoveryBudget(() => 0);
+  for (let n = 0; n < 2000; n += 1) exhausted.entry();
+  assert.throws(() => recoveryIndex(extend(empty, 'link', link), 'sha1', exhausted),
+    error => error.constructor.name === 'Error' && /budget exhausted/u.test(error.message));
+});
+
 test('path length, depth and cumulative representation refuse before expansive prefix work', () => {
   for (const file of ['x'.repeat(RECOVERY_PATH.bytes + 1), `${'a/'.repeat(RECOVERY_PATH.depth)}z`]) {
     assert.throws(() => recoveryPath(Buffer.from(file)), /path .* limit/u);

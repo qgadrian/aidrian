@@ -3109,12 +3109,18 @@ Otherwise a qualifying absent retry waits for an attended **recover** or **start
 failure never counts as absence. Failed pre-request inspection blocks that retry; it is not start-over consent.
 There is one narrow attendance path for a malformed or unsupported retained index: after safely reading and
 verifying its bytes and original parents, successful scratch and unused-target cleanup, and with the original
-budget still available, the absent unknown-history retry records an **unavailable-offer** request. Its version-2
+budget still available, the absent unknown-history retry records an **unavailable-offer** request. Split-index
+replacement entries may omit names: only a structurally located `link` extension identifies that unsupported
+representation, without reading its shared index. Ordinary empty or unsafe nonempty paths still refuse.
+Its version-2
 record permits only attended **start-over**, never recover or exclusion input. The first call still fails without
 a child, consuming start or published files. The retained source stays intact. A later authenticated start-over
 omits only the unfinished-file offer and consumes the exact request once; repairing the index never upgrades
 that request. Unsafe identity, authority, policy, cleanup and exhausted-budget failures remain blocked with no
 new request. Request construction, serialization and the final locked append share the original budget.
+The final deadline check follows ledger-tail inspection and complete serialization immediately before the
+single append write. Expiry during that preparation records nothing; synchronous writes cannot be interrupted
+after entry.
 The request names this repository/run, issue/branch, exact source start/end/kept
 rows and next attempt; another source or a consumed start cannot reuse it, even if that start later becomes void.
 Observed remote changes invalidate the request persistently; unseen forge creation/deletion history is not proved.

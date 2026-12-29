@@ -33,6 +33,12 @@ export const CHUNK_BYTES = 8 * 1024 * 1024;
 // save hashes the windows read again from the file, not the bytes it folded, so the cache can pair the old fold with the
 // new bytes. The way to close it: hash the tail from the bytes just folded, and the head from the first step.
 export const PREFIX_WINDOW = 64 * 1024;
+// SHORTCUT: `dev` and `inode` are the only identity the plugin compares as `Number`s, because this one crosses a JSON
+// file, which holds no `BigInt`: reading the transcript's stat as `{ bigint: true }` would mean writing the pair as text
+// and refusing every cache already on disk, a format change for a file that holds display data. An inode is a 64-bit
+// identifier and a `Number` holds 53 bits of one exactly, so two transcripts of one device can match here -- and a match
+// alone selects no fold: `prefix`, the SHA-256 of the transcript's own bytes at `offset`, has to match as well, and that
+// is what a rewritten or another file fails. scripts/inode-identity.mjs names this site; the rest are exact.
 
 // sessionUsage of the transcript at `transcript`, folding only what was written since the cache at `cacheFile`, a
 // usage.json in a folder sessionFolder gave (readSessionFile), was saved. With no cache file, or a cache that cannot be

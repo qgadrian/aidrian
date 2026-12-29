@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -21,6 +21,7 @@ import { originFolder, readOrigins } from '../plugins/aidrian/lib/session-origin
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
+import { roundingInodes } from './rounding-inodes.mjs';
 
 // The hooks this file runs record their blocks in the state folder; keep those rows out of the real one.
 process.env.XDG_STATE_HOME = mkdtempSync(path.join(tmpdir(), 'aidrian-state-'));
@@ -423,6 +424,31 @@ test('a link to a config file not made yet changes it: a write through the link 
   }
   assert.match(verdict(dir, subagent(dir, 'Write', { file_path: path.join(dir, 'out/alias') })) ?? '', /changes \.aidrian\.local\.json/);
   assert.equal(verdict(dir, subagent(dir, 'Bash', { command: 'echo x > out/other' })), null);
+});
+
+// The guard asks `sameFile` (lib/glob-links.mjs) whether a write reaches a guarded file by another path, as a hard link
+// gives one: the device and the inode are all that tell, since a hard link keeps its own path. An inode is a 64-bit
+// identifier and a `Number` holds 53 bits of one exactly, so on a filesystem that hands out large ones two different
+// files of a device round to the same `Number` (test/rounding-inodes.mjs) and the guard would refuse an ordinary source
+// file for the config file it is not, with no way for its author to tell why.
+test('a source file whose inode rounds to the config file`s is another file, and a hard link to it is not', (t) => {
+  const { dir } = project(t);
+  const config = path.join(dir, '.aidrian/config.json');
+  const app = path.join(dir, 'src/app.js');
+  const asked = (file) => verdict(dir, subagent(dir, 'Edit', { file_path: file }));
+  assert.equal(asked(app), null, 'the ordinary file is written with the real inodes of this disk');
+  const rounded = roundingInodes(() => ({
+    collide: statSync(app).ino === statSync(config).ino,
+    exact: statSync(app, { bigint: true }).ino !== statSync(config, { bigint: true }).ino,
+    refusal: asked(app),
+  }), { first: [config, app] });
+  assert.deepEqual([rounded.collide, rounded.exact], [true, true], 'inside the window the two files are one Number and two 64-bit identifiers');
+  assert.equal(rounded.refusal, null, 'the source file is still another file than the config file');
+  // The other half: a hard link really is the file, with the fault and without it, since both paths are one inode.
+  const linked = path.join(dir, 'src/linked.json');
+  linkSync(config, linked);
+  assert.match(asked(linked) ?? '', /changes \.aidrian\/config\.json/, 'a hard link to the config file changes it');
+  assert.match(roundingInodes(() => asked(linked), { first: [config, linked] }) ?? '', /changes \.aidrian\/config\.json/);
 });
 
 test('ln, truncate, install, dd, git checkout --, git restore, and a glob that may name a guarded file change it', async (t) => {

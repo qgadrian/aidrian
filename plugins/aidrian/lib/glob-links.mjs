@@ -242,10 +242,14 @@ export function partMatcher(part) {
 
 export const partMatches = (part, name) => partMatcher(part)(name);
 
-// Whether two paths are one file on disk: a hard link keeps its own path, so only the device and inode tell.
+// Whether two paths are one file on disk: a hard link keeps its own path, so only the device and inode tell. Both stats
+// are asked for `{ bigint: true }`, because an inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly:
+// on a filesystem that hands out large inode numbers two different files of one device round to the same `Number`, and
+// the guards this answers -- a config file reached by a glob, a write a session no Human attends asks for -- would then
+// take one file for the other.
 export function sameFile(a, b) {
   try {
-    const [x, y] = [statSync(a), statSync(b)];
+    const [x, y] = [statSync(a, { bigint: true }), statSync(b, { bigint: true })];
     return x.dev === y.dev && x.ino === y.ino;
   } catch {
     return false;

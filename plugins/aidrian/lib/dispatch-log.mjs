@@ -70,9 +70,10 @@ export function readLog(project, config, read) {
 }
 
 // What tells one rotated part from the next: its inode, size, and times, since a filesystem may give an inode again. Null
-// when there is none.
+// when there is none. The stat is asked for `{ bigint: true }`, so the inode is the whole 64-bit identifier: a `Number`
+// holds 53 bits of one exactly, and two parts whose identifiers round to the same `Number` would read as one part.
 function partId(file) {
-  const stat = statSync(file, { throwIfNoEntry: false });
+  const stat = statSync(file, { bigint: true, throwIfNoEntry: false });
   return stat ? [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join(' ') : null;
 }
 

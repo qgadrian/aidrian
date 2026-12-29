@@ -60,9 +60,10 @@ test('github.markReady names the OpenCode skill bodies that mark nothing ready, 
   const marks = { 'pr-review-loop': 'skills/pr-review-loop/SKILL.md', orchestration: 'skills/orchestration/SKILL.md' };
   for (const [skill, file] of Object.entries(marks)) {
     assert.ok(!replaced.includes(skill), `${skill} keeps its shared steps there, so it is one of the routes that mark a draft ready`);
-    const body = flat(path.join('plugins/aidrian', file));
-    assert.match(body, /`github\.markReady`/u, `${skill} reads the key`);
-    assert.match(body, /on exit 0, mark it ready with `gh pr ready <n>`/iu, `${skill} tells the session to mark it ready, not to leave it`);
+    // One match, so the condition governs the instruction: the key at `"auto"`, then the step that marks it ready.
+    assert.match(flat(path.join('plugins/aidrian', file)),
+      /`github\.markReady` is `"auto"`, the default,.{0,600}?on exit 0, mark it ready with `gh pr ready <n>`/iu,
+      `${skill} marks a draft ready under the key's default, rather than leaving it`);
   }
   const row = read('docs/config.md').split('\n').find((line) => line.startsWith('| `github.markReady` |'));
   assert.ok(row, 'the key still has its row');

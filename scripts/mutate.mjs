@@ -4,11 +4,13 @@
 //
 //   node scripts/mutate.mjs --file <path> --from <literal> [--to <text>] -- <command> [args...]
 //
-// It replaces every occurrence of `--from` in `--file` with `--to`, empty by default, which strips it. Then it runs the
-// words after `--` as an argument list, with no shell, and restores the file from HEAD whatever the run did.
+// It runs the words after `--` as an argument list, with no shell, on the file as it stands, where the check has to
+// pass. Then it replaces every occurrence of `--from` in `--file` with `--to`, empty by default, which strips it, runs
+// the check again, and restores the file from HEAD whatever that run did.
 //
-// Exit: 0 when the mutation changed the file and the check failed, which is the case pinning the fix; 1 when the check
-// passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated and nothing ran.
+// Exit: 0 when the mutation changed the file and the check went from passing to failing, which is the case pinning the
+// fix; 1 when the check passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated,
+// including when the check did not pass before the mutation, where whatever it says afterwards is not about it.
 //
 // It refuses to start unless `git status --porcelain` prints nothing, by the rule in docs/test-practice.md, Keep the
 // evidence of a run: a restore from the index would take the session's own uncommitted work with the mutation, and a
@@ -23,7 +25,7 @@
 // hole in the same proof, so one command refuses both rather than two that each cover half.
 
 import { spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { nameFilters } from './run-failures.mjs';
@@ -35,25 +37,32 @@ const argv = process.argv.slice(2);
 const split = argv.indexOf('--');
 const own = split === -1 ? argv : argv.slice(0, split);
 const command = split === -1 ? [] : argv.slice(split + 1);
-// An option's value, or null where the run gave it none. A repeated option is no option: only one of the two would
-// decide, and a run that mutated the file it was not asked about would report on it with the same confidence.
-const repeated = [];
-const option = (name) => {
-  const at = own.indexOf(name);
-  if (at !== -1 && own.indexOf(name, at + 1) !== -1) repeated.push(name);
-  return at === -1 ? null : own[at + 1] ?? null;
-};
+// The options, read strictly as name and value in turn, so a literal that is itself an option name, `--from --file`,
+// is the value it was given as and no second option. A name this does not know, a name with no value, and a name given
+// twice each refuse: which of two values decides is this reader's to pick and no run's to rely on, and a run that
+// mutated the file it was not asked about would report on it with the same confidence.
+const KNOWN = ['--file', '--from', '--to'];
+const given = new Map();
+let misread = null;
+for (let at = 0; at < own.length && !misread; at += 2) {
+  const name = own[at];
+  if (!KNOWN.includes(name)) misread = `${name} is no option of this command, which takes ${KNOWN.join(', ')}, each with its value after it`;
+  else if (at + 1 >= own.length) misread = `${name} was given no value`;
+  else if (given.has(name)) misread = `${name} given more than once, so which of them decides is this reader's to pick and no run's to rely on`;
+  else given.set(name, own[at + 1]);
+}
+const option = (name) => given.get(name) ?? null;
 
-// Nothing was mutated and nothing ran: the one status that says so.
-function refuse(problem) {
-  process.stderr.write(`mutate: ${problem}. Nothing was mutated and nothing ran\n`);
+// Nothing was mutated: the one status that says so, with `ran` for a refusal the check had already run for.
+function refuse(problem, { ran = false } = {}) {
+  process.stderr.write(`mutate: ${problem}. Nothing was mutated${ran ? '' : ' and nothing ran'}\n`);
   process.exit(2);
 }
 
+if (misread) refuse(misread);
 const file = option('--file');
 const from = option('--from');
 const to = option('--to') ?? '';
-if (repeated.length) refuse(`${repeated.join(' and ')} given more than once, so which of them decides is this reader's to pick and no run's to rely on`);
 if (!file || !from || !command.length) refuse(USAGE);
 
 const git = (...args) => spawnSync('git', args, { encoding: 'utf8' });
@@ -64,12 +73,28 @@ if (status.status !== 0) refuse(`git could not read the working tree (${(status.
 if (status.stdout.trim()) refuse('the working tree holds uncommitted changes, which a restore would take along with the mutation: commit the fix first, by docs/test-practice.md, Keep the evidence of a run');
 
 // A bare `node --test` with a name filter cannot tell an empty selection from a real one, so a case it calls passed may
-// have run no case at all: the repository's own runner refuses that, and this defers to it.
+// have run no case at all: the repository's own runner refuses that, and this defers to it. The check inherits
+// NODE_OPTIONS from here, so a filter set there is one of its own, and only this repository's runner, by its own path,
+// counts as the runner that reads it.
 const program = path.basename(command[0]);
-const runner = command.some((word) => word.endsWith('run-tests.mjs'));
-if (/^node(?:\.exe)?$/u.test(program) && command.includes('--test') && !runner && nameFilters(command.slice(1)).length) {
+const runner = command.some((word) => /(?:^|\/)run-tests\.mjs$/u.test(word));
+if (/^node(?:\.exe)?$/u.test(program) && command.includes('--test') && !runner && nameFilters(command.slice(1), process.env.NODE_OPTIONS ?? '').length) {
   refuse('the check is a bare `node --test` with a name filter, which reports a pass when the filter selected no test case: run it as `node scripts/run-tests.mjs --test-name-pattern ...`, which refuses an empty selection');
 }
+
+// One tracked regular file of this worktree, read before anything is written to it: a path git does not track is not
+// brought back by a checkout of HEAD, and a symlink would take the write to wherever it points and give back the link
+// rather than the text, so neither can be restored at all.
+let kind;
+try {
+  kind = lstatSync(file);
+} catch (error) {
+  refuse(`${file} could not be read (${error.code ?? error.message})`);
+}
+if (!kind.isFile()) refuse(`${file} is no regular file, so what is written to it is not what a restore from HEAD brings back`);
+const listed = git('ls-files', '--error-unmatch', '-z', '--', file);
+const paths = listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : [];
+if (paths.length !== 1) refuse(`${file} names ${paths.length === 0 ? 'no file git tracks in this worktree, so a restore from HEAD would not bring it back' : `${paths.length} tracked files, and a mutation is of one`}`);
 
 let before;
 try {
@@ -93,18 +118,27 @@ if (!found) {
 const after = before.split(from).join(to);
 if (after === before) refuse(`replacing the literal in ${file} leaves the file as it was, so nothing would be mutated`);
 
-writeFileSync(file, after);
-// Read back what was written, by the rule in docs/test-practice.md: a verdict stands on the file as it is now.
-const written = readFileSync(file, 'utf8');
-if (written !== after) refuse(`${file} does not hold what was written to it`);
-const left = written.split(from).length - 1;
-process.stderr.write(`mutate: replaced ${found === 1 ? '1 occurrence' : `${found} occurrences`} in ${file}, ${left ? `${left} left in the text the replacement put there` : 'none left'}\n`);
+// The check on the file as it stands, before anything is mutated: one that does not pass here says nothing about the
+// mutation later, because it is already failing or already refusing to judge. A runner refuses a name filter that
+// selected no case by failing, which is how a stale case name would otherwise read as a case that fails without the
+// fix; a setup error and a budget over its limit read the same way. This is the green half of the same proof, and it
+// is why the check runs twice.
+const green = spawnSync(command[0], command.slice(1), { stdio: 'inherit' });
+if (green.error) refuse(`the check could not start (${green.error.code ?? green.error.message})`);
+if (green.signal) refuse(`the check was ended by ${green.signal} on the file as it stands, so it judged nothing`, { ran: true });
+if (green.status !== 0) refuse(`the check exited ${green.status} on the file as it stands, with nothing mutated yet, so what it says is not about the mutation: a case that fails already, or a run that refused to judge itself, such as one whose name filter selected no case`, { ran: true });
 
-// The file as it was, from the commit and never the index, whatever the check did. Says so when the restore failed:
-// a mutation left behind is worse than one never made.
+// The file as it was, from the commit and never the index, whatever happened after the write. Says so when the restore
+// failed: a mutation left behind is worse than one never made. Defined, and armed for a signal, before the first write,
+// so every path from here on puts the file back.
 function restore() {
   const done = git('checkout', 'HEAD', '--', file);
-  const back = done.status === 0 && readFileSync(file, 'utf8') === before;
+  let back = done.status === 0;
+  try {
+    back = back && readFileSync(file, 'utf8') === before;
+  } catch {
+    back = false;
+  }
   if (!back) process.stderr.write(`mutate: ${file} could not be restored from HEAD (${(done.stderr || '').trim() || 'the file still differs'}): restore it by hand before anything else\n`);
   return back;
 }
@@ -116,12 +150,34 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
+// A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
+try {
+  writeFileSync(file, after);
+} catch (error) {
+  restore();
+  refuse(`${file} could not be written (${error.code ?? error.message}), and was restored from HEAD`, { ran: true });
+}
+// Read back what was written, by the rule in docs/test-practice.md: a verdict stands on the file as it is now.
+let written;
+try {
+  written = readFileSync(file, 'utf8');
+} catch (error) {
+  restore();
+  refuse(`${file} could not be read back after the write (${error.code ?? error.message}), and was restored from HEAD`, { ran: true });
+}
+if (written !== after) {
+  restore();
+  refuse(`${file} does not hold what was written to it, and was restored from HEAD`, { ran: true });
+}
+const left = written.split(from).length - 1;
+process.stderr.write(`mutate: replaced ${found === 1 ? '1 occurrence' : `${found} occurrences`} in ${file}, ${left ? `${left} left in the text the replacement put there` : 'none left'}\n`);
+
 const ran = spawnSync(command[0], command.slice(1), { stdio: 'inherit' });
 const restored = restore();
 const ended = ran.error ? `could not start (${ran.error.code ?? ran.error.message})` : ran.signal ? `was ended by ${ran.signal}` : `exited ${ran.status}`;
 const red = !ran.error && !ran.signal && ran.status !== 0;
 const verdict = red
-  ? 'the check failed with the mutation in place, so it holds the behaviour the mutation took away'
+  ? 'the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away'
   : 'the check did not fail with the mutation in place, so it holds nothing the mutation took away';
 process.stderr.write(`mutate: the check ${ended}; ${verdict}\n`);
 process.exit(restored && red ? 0 : 1);

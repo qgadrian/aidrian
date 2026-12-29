@@ -47,14 +47,18 @@ claims about `aidrian pr checks`.
   along with the mutation, and a case that then fails because the fix is gone reads exactly like one that
   fails for the reason under test: what such a restore costs is the evidence, not the work, which is why the
   clean tree comes first.
-- Make the mutation with `node scripts/mutate.mjs --file <path> --from '<literal>' [--to '<text>'] -- <check>`, which
-  replaces every occurrence of the literal, reads the file back, runs the check, and restores the file from HEAD. It
-  refuses the clean-tree rule above for you, and exits 0 only when the file really changed **and** the check failed; 1
-  when the check passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated, so
-  nothing ran. A mutation is itself an untested claim, and a mutation that edited nothing reports a verdict all the
-  same: on one branch three did, two because the sentence they targeted wraps across lines, which the helper names as
-  such, and one because it stripped a single mention and left nine others, which replacing every occurrence prevents.
-  The case then passed and read as a weak assertion, and a correct assertion was nearly rewritten on that reading.
+- Make the mutation with `node scripts/mutate.mjs --file <path> --from '<literal>' [--to '<text>'] -- <check>`. It runs
+  the check on the file as it stands, where it has to pass; replaces every occurrence of the literal; reads the file
+  back; runs the check again; and restores the file from HEAD. It holds the clean-tree rule above for you, and the file
+  must be one tracked regular path, since nothing else comes back from a checkout of HEAD. It exits 0 only when the file
+  really changed **and** the check went from passing to failing; 1 when the check passed with the fix taken away, which
+  is a case that pins nothing; 2 when nothing was mutated, including when the check did not pass beforehand, where a
+  case that fails already and a run that refused to judge itself — one whose name filter selected no case, a setup
+  error, a budget over its limit — are told from the mutation's own doing.
+  A mutation is itself an untested claim, and one that edited nothing reports a verdict all the same: on one branch
+  three did, two because the sentence they targeted wraps across lines, which the helper names as such, and one because
+  it stripped a single mention and left nine others, which replacing every occurrence prevents. The case then passed and
+  read as a weak assertion, and a correct assertion was nearly rewritten on that reading.
 - Run one case by name as `node scripts/run-tests.mjs --test-name-pattern '<words>' test/<file>.test.mjs`, or the same
   words after `npm test --`, never as `node --test --test-name-pattern '<words>' <file>`. Node has no mode that fails
   on an empty selection: a pattern that matches no case leaves it running every file it was given, counting each file

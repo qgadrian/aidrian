@@ -32,6 +32,7 @@ import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state
 import { canBlock, OVERFLOW_REASON, REWRITE_CONFLICT } from '../plugins/aidrian/lib/hook-result.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
+import { reviewStepTold } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
 import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDispatch } from '../plugins/aidrian/opencode/call.mjs';
@@ -1271,7 +1272,10 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // no other lib file: the name table, usage reader, the hook-result reader, which output.mjs reads each script's answer with, and
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
 const LIB_LEAVES = ['lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
-  'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs'];
+  'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs',
+  // The bridge reads `reviewStepTold` from the review-loop check itself, so one module owns the leads a send-back is
+  // known by. It qualifies because the check is pure and imports nothing; the next test holds it to that.
+  'lib/stop-review-loop.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -1301,7 +1305,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
   const translator = readFileSync(path.join(dir, '../lib/hosts/opencode-move.mjs'), 'utf8');
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
@@ -2786,16 +2790,19 @@ test('only an uninterrupted root review ending on a pending step supplies eviden
   const context = fakeContext({ sessions: { ses_root: { location: { directory: SESSION_DIR } } }, messages: { ses_root: turn } });
   const spawn = fakeSpawn(child => answers(child, { status: 0 }));
   await setup(context, { spawn: spawn.spawn, env: ENV, node: process.execPath });
-  const idle = async (background, expected) => {
+  const idle = async (background, expected, note) => {
     await context.hooks['experimental.idle']({ sessionID: 'ses_root', background });
     const payload = sent(spawn.calls.at(-1));
-    assert.deepEqual(payload.review_evidence, expected);
+    assert.deepEqual(payload.review_evidence, expected, note);
     assert.doesNotMatch(JSON.stringify(payload), /private brief|private\/repo/);
   };
-  await idle([{ kind: 'shell', shellID: 'active' }]);
+  // A busy idle is the one the review-loop check exists for, so the step rides it. This hook answers 0 on every call,
+  // so it never tells the session, and the step stays owed and rides each settled idle: the map is committed only by a
+  // send-back the review-loop check made. The test above holds that commit, and the continuation record, not this map,
+  // is what keeps a session from hearing one step twice.
+  await idle([{ kind: 'shell', sessionID: 'ses_root', shellID: 'sh_1' }], request);
   await idle([], request);
-  await idle([]);
-  await idle([]);
+  await idle([], request);
   const progress = { ...identity, status: 'running', stage: 'local', done: 1, total: 2 };
   const load = (id, status = 'completed') => {
     const message = tool('skill', { input: { id }, status });
@@ -2822,13 +2829,14 @@ test('only an uninterrupted root review ending on a pending step supplies eviden
   }
   turn.splice(2, 1, load('knowledge'), load('pr-product-feedback'),
     shell({ input: { command: 'aidrian pr review 42 --with-bot' }, content: [{ type: 'text', text: JSON.stringify(progress) }] }));
-  await idle([]);
+  const running = { ...request, kind: 'running' };
+  await idle([], running);
   user.id = 'msg_next';
-  await idle([], { ...request, kind: 'running' });
-  await idle([]);
+  await idle([], running);
+  await idle([], running);
   user.id = 'msg_exit';
   turn.at(-2).content[0].state.metadata = { ...metadata, exit: 2 };
-  await idle([]);
+  await idle([], undefined, 'a step that no longer qualifies is not supplied at all');
 });
 
 test('child evidence needs an unambiguous user message and the exact assistant tool call', () => {
@@ -3280,6 +3288,57 @@ test('an idle whose last message announces work sends the session back with the 
   assert.deepEqual(context.synthetics[0], { sessionID: 'ses_main', text: results[0].stderr.trim() });
   await idle('ses_main');
   assert.deepEqual([sent(calls[1]).stop_hook_active, results[1].status, context.synthetics.length], [true, 0, 1]);
+});
+
+test('reviewStepTold reads the send-back that told the session, in any line of a joined verdict', () => {
+  const head = 'a'.repeat(40);
+  assert.ok(reviewStepTold(`The review workflow requested a reviewer for #42. Recheck scope against ${head}.`));
+  assert.ok(reviewStepTold('The review workflow has an unfinished split review for #42.'));
+  assert.ok(reviewStepTold('This turn opened or updated a draft pull request and ran no review after it. The draft owed a review: #42.'),
+    'a combined draft-and-step reason leads with the review-loop lead');
+  assert.ok(reviewStepTold(`${ANNOUNCE_LEAD} ("Starting now").\n\nThe review workflow requested a reviewer for #42.`),
+    'several hooks` reasons reach one verdict joined by blank lines');
+  for (const other of [`${ANNOUNCE_LEAD} ("Starting now").`, '', null, undefined, 42,
+    'A report said: The review workflow requested a reviewer for #42.']) {
+    assert.ok(!reviewStepTold(other), String(other));
+  }
+});
+
+test('an idle the announce check wins leaves the review step owed, and a later idle of the same turn carries it again', { skip: WITHOUT_POSIX }, async () => {
+  const identity = { repo: 'private/repo', head: 'a'.repeat(40), pr: 42 };
+  const stalled = 'The reviewer is dispatched.\n\nNext, OpenCode writes the plan file. Starting now unless the Human says otherwise.';
+  const tool = (id, name, state) => ({ id, type: 'assistant', finish: 'tool-calls', content: [{ type: 'tool', name, state: { status: 'completed', ...state } }] });
+  const done = { id: 'msg_done', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: stalled }] };
+  const messages = [{ type: 'user', id: 'msg_user' },
+    tool('msg_skill', 'skill', { input: { id: 'pr-review-loop' } }),
+    tool('msg_shell', 'shell', { metadata: { status: 'completed', exit: 0, truncated: false }, input: { command: 'aidrian pr review 42' },
+      content: [{ type: 'text', text: JSON.stringify({ ...identity, status: 'dispatch', dispatch: [{ ...identity, agent: 'critic', pass: 'local' }] }) }] }),
+    done];
+  const context = fakeContext({ sessions: { ses_main: { location: { directory: GUARDED } } }, messages: { ses_main: messages } });
+  const results = [];
+  const spawn = fakeSpawn((child, call) => {
+    hookCall(path.join(PLUGIN, 'scripts/hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })
+      .then((result) => { results.push(result); answers(child, result); });
+  });
+  const { calls, idle } = await stopBridge('stop-owed', { context, spawn, env: HOOK_ENV, scripts: path.join(PLUGIN, 'scripts') });
+  // An entry of the idle session's own: only then does the mapping give it an id, and only an entry with an id counts
+  // as a running task for the checks (lib/hosts/opencode.mjs backgroundTasks).
+  const busy = [{ kind: 'shell', sessionID: 'ses_main', shellID: 'sh_1' }];
+  const step = { kind: 'dispatch', pr: 42, head: identity.head };
+  await idle('ses_main', busy);
+  assert.deepEqual(sent(calls[0]).review_evidence, step, 'the busy idle carries the step');
+  assert.ok(context.synthetics[0]?.text.startsWith(ANNOUNCE_LEAD), context.synthetics[0]?.text);
+  await idle('ses_main', busy);
+  assert.equal(sent(calls[1]).stop_hook_active, true, 'the idle after a send-back is muted');
+  // The session answered the send-back, so its closing text no longer announces and the announce check goes quiet.
+  done.content[0].text = 'The reviewer is dispatched. Waiting on its report.';
+  await idle('ses_main', busy);
+  assert.deepEqual(sent(calls[2]).review_evidence, step, 'the step was owed, not consumed by the idle the announce check won');
+  assert.match(context.synthetics[1]?.text ?? '', /The review workflow requested a reviewer for #42\./u);
+  await idle('ses_main', busy);
+  await idle('ses_main', busy);
+  assert.equal(sent(calls[4]).review_evidence, undefined, 'once told, the step is not carried again in the same turn');
+  assert.equal(context.synthetics.length, 2, 'two send-backs, one each from the two checks that had something to say');
 });
 
 test('embedded entry limits the reader to root usage and keeps the ordinary entry context-only', async t => {

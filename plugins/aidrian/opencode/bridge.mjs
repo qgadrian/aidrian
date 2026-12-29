@@ -54,6 +54,7 @@ import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
+import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
 import { absolute, addBin, addGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
@@ -360,13 +361,17 @@ function idleSteps(runner, hook) {
       const usage = measure && runner.historyClient && await readClientUsage(runner.historyClient, sessionID);
       const message = lastAssistantText(messages);
       const sample = measure && !runner.historyClient && contextSample(messages);
-      const dispatch = measure && Array.isArray(background) && !background.length && reviewDispatch(messages);
+      // A background task of this root's own is no reason to withhold the step: the idle where several task results land
+      // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
+      // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.
+      const dispatch = measure && reviewDispatch(messages);
       // Repeated idle events can outlive the one-shot stop_hook_active flag.
       const review = {};
-      if (dispatch && runner.reviewTurns.get(sessionID) !== dispatch.turn) {
-        runner.reviewTurns.set(sessionID, dispatch.turn);
-        review.review_evidence = dispatch.evidence;
-      }
+      // The map is committed in apply, once the review-loop check's own send-back told the session, never on supply
+      // alone: another check may win the stop, and nothing here re-derives the step from the turn, so committing on
+      // supply dropped the obligation for the rest of the turn. The continuation record still bounds it either way.
+      const reviewTurn = dispatch && runner.reviewTurns.get(sessionID) !== dispatch.turn ? dispatch.turn : null;
+      if (reviewTurn !== null) review.review_evidence = dispatch.evidence;
       // The briefs this root issued, oldest first, for the Stop hook to record in the continuation store, which
       // outlives this process. Every one the bridge still holds is supplied on every settled root idle, because two
       // dispatches may fall before a single idle and the later one does not retire the earlier one's work: the record,
@@ -376,13 +381,15 @@ function idleSteps(runner, hook) {
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher, childTokens: who.childTokens };
       const brief = who.agent ? briefFor(runner, who) : {};
-      return { ...call, turn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }),
+      return { ...call, turn, reviewTurn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }),
         ...review, ...brief }) };
     },
     run: (route, call) => run(runner, route, call, route.timeoutMs),
     async apply(event, verdict, call) {
       if (!verdict.block) return;
       await runner.context.session.synthetic({ sessionID: event.sessionID, text: verdict.reason });
+      // Only now is the step told: before the synthetic message landed, nothing reached the session.
+      if (call.reviewTurn !== null && reviewStepTold(verdict.reason)) runner.reviewTurns.set(event.sessionID, call.reviewTurn);
       runner.stops.set(event.sessionID, call.turn ?? true);
       runner.trace('send-back', { status: 'stop' });
     },

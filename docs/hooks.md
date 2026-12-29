@@ -2722,8 +2722,11 @@ requests no extra turn. Explicit deferrals such as “tomorrow” and assignment
 skip this check. These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
-"waits for the Human"), or names another actor, or when the payload lists a background task still running, whose end
-wakes the session on its own. A question tool call earlier in the turn exempts nothing: the call waits for the Human's
+"waits for the Human"), or names another actor. A background task of the session's own still running does not hold it:
+the turn where several task results land at once is the one where a dispatch the same message names slides past, so it
+is the turn the check exists for, and the reason's last sentence asks the agent to end the turn again when the message
+only reports work that waits on something that wakes the session, such as a background task.
+A question tool call earlier in the turn exempts nothing: the call waits for the Human's
 answer, so a turn never stops on it, and an announcement written after the answer stalls the same.
 The message is the payload's `last_assistant_message`, else the last turn of the transcript.
 It runs before the session-length reminder, which writes its marker only when it fires, so a reminder due on the same
@@ -2778,8 +2781,10 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
   A draft or a review whose pull request the transcript does not show matches any, since
   a false send-back costs more than a missed one: a loop run with no argument counts for every draft before it.
   The one send-back names each draft still owed, by its number, or as a draft with no number shown.
-- `"ask"` turns it off, and the transcript is then not parsed for it. A background task still running holds it, as it
-  holds the announce check: its end wakes the session.
+- `"ask"` turns it off, and the transcript is then not parsed for it. A background task of the session's own still
+  running does not hold it: a task's end discharges no review the turn still owes, and the turn that relays several
+  task results at once is where a draft or a dispatch the same message names slides past. The reminder names a
+  background task already running the review among the reasons to end the turn again instead.
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
 The draft check reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`).
@@ -2814,8 +2819,10 @@ and any explicit pull request number agrees with the result. Successful `knowled
 start one or carry it across a delegation, question or unrelated skill. For `dispatch`, every requested
 pass must match the result's repository, pull request and commit. For `running`, the result must
 name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
-and progress counts does not qualify. A later tool, new prompt, compaction,
-running background task or another status such as `checks_pending` leaves this reminder silent.
+and progress counts does not qualify. A later tool, new prompt, compaction
+or another status such as `checks_pending` leaves this reminder silent. A background task of the session's own still
+running does not: the reminder is for work the turn still owes, which a task's end does not discharge, and on OpenCode
+the bridge supplies the step on a busy idle too.
 If another draft still needs review, the same send-back names both pull requests.
 The check uses the current turn only. It never scans saved plans or review records, polls a forge,
 starts reviewers or approves work. The session must recheck scope, ownership and the current head
@@ -3001,7 +3008,8 @@ earlier in the turn, is read there as well.
   one item per pull request: after it the check is spent for each of them.
 - The path is branch text. The reason quotes it as one JSON string that holds printable ASCII alone, every other
   character and `<`, `>`, and the backtick written `\uXXXX`, cut at 200 characters, and calls it data.
-- A background task still running holds it, as it holds the announce check, and so does a stop with no final message.
+- A background task still running holds it, and so does a stop with no final message. The announce and review-loop
+  checks are not held that way: this one is about the report the Human reads, which a later stop can still carry.
 - It has no switch and follows no `github.reviewLoop` setting. The transcript is parsed for it only when it holds a
   refusal as the gate prints it.
 - A subagent's calls are not read, so a gate an `orchestrator` runs is its own report's to hand over.

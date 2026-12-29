@@ -356,9 +356,9 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   lookup matches on, so it costs no further call). It is read like `headBranch`: text of any other shape is unknown and
   no reason to lose the row, and `headRepoOf` answers only a path with no hidden character. **Both halves are the tie**:
   a branch name alone names a branch in every repository, so the snapshot ties a change request to a plan only where its
-  branch is the plan's checkout's and this repository is the one that checkout fetches from
-  ([The tie](../handoff.md#the-tie)). A forge whose change requests carry no branch or no source repository answers null
-  for it, and the snapshot then ties that change request to no plan; and
+  branch is the plan's checkout's and this repository is the one **that checkout** fetches from, as origin read in that
+  very checkout names it ([The tie](../handoff.md#the-tie)). A forge whose change requests carry no branch or no source
+  repository answers null for it, and the snapshot then ties that change request to no plan; and
   `closes` the issue references the change request says it closes, at most 10 distinct, `[]` when none: first `#<n>`
   for each issue of the change request's own repository the forge itself links as closed by it, whoever wrote the
   change request (GitHub's `closingIssuesReferences`, which a token that may not read issues answers as null, giving

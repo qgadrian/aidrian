@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { scanDecisions } from './decisions-cli.mjs';
 import { forgeFor, servedRepository } from './forges/index.mjs';
-import { isDirectory } from './fs.mjs';
+import { isDirectory, samePlace } from './fs.mjs';
 import { GIT_TIMEOUT_MS, killingGit, mainRoot } from './git.mjs';
 import { latestBrief, MARKER_CAP, readArmed, readFrom, readOwnFile, SESSION_ID } from './handoff-markers.mjs';
 import { HIDDEN } from './hidden-text.mjs';
@@ -161,37 +161,39 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('lessons', () => lessonsSection(ctx));
   // The worktree list, read once a snapshot for the worktrees and links sections; a failed read fails each that asks.
   const worktrees = once(() => listWorktrees(needed(mainRoot(project.root, KILL)), { timeoutMs: GIT_TIMEOUT_MS, ...KILL }));
-  // Origin's repository, read at most once a snapshot and shared by the worktrees and review sections (sharedOrigin).
-  const home = sharedOrigin(project.root);
+  // Origin's repository, read at most once a snapshot, in the checkout `project.top` names, and shared by the worktrees and review sections (sharedOrigin).
+  const home = sharedOrigin(project.root, project.top);
   section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors, home.of));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  planSections(ctx, { section, errors, changes, origin: home.repo, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
+  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
   return { ...out, ticket: out.tickets?.[0] ?? null, errors: SECTIONS.filter((name) => errors.has(name)) };
 }
 
-// The `progress` and `review` sections, which run in that order and share one value: the branch of the checkout the
-// plan resolved to, which `review` ties its pull request to that plan by (session-snapshot-review.mjs tiedTo). It is no
-// key of the `progress` section itself, and it is read only here, so the two sections stay independent reads of
-// independent sources — a plan of a checkout, the newest pull request of the ledger — with the one thing that says
-// whether they are the same task passed between them.
+// The `progress` and `review` sections, which run in that order and share one thing: the checkout the plan resolved
+// through, its branch and its path, which `review` ties its pull request to that plan by (session-snapshot-review.mjs
+// tiedTo). Neither is a key of the `progress` section itself, and both are read only here, so the two sections stay
+// independent reads of independent sources — a plan of a checkout, the newest pull request of the ledger — with the one
+// thing that says whether they are the same task passed between them.
 // A progress read that failed, or a plan resolved through a checkout on no branch, leaves it null, and `tied` is then
 // false: no review is ever tied to a plan the section could not finish reading.
-// The tie's other half is the repository that checkout fetches from, `origin()`, since a branch name alone names a
-// branch in every repository; it is the answer the worktrees section's own read left (sharedOrigin), null where that
-// read did not happen or found no origin, and `tied` is false for a repository the snapshot could not establish.
+// The tie's other half is the repository **that checkout** fetches from, since a branch name alone names a branch in
+// every repository. So the second value the sections share is the checkout the plan resolved through, and the origin
+// the review section gets is `origin(checkout)`: the answer the worktrees section's own read left, for the one checkout
+// that read was made in, and null for every other, for a checkout with no origin, and where that read did not happen
+// (sharedOrigin). `tied` is false for a repository the snapshot could not establish.
 function planSections(ctx, { section, errors, changes, origin, groups }) {
-  let branch = null;
+  let plan = null;
   section('progress', () => {
     const found = progressSection(ctx, groups(), errors);
-    branch = found?.branch ?? null;
+    plan = found;
     return shownProgress(found);
   });
-  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), { branch, origin: origin() })));
+  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), { branch: plan?.branch ?? null, origin: origin(plan?.checkout ?? null) })));
 }
 
 // The tickets ticketsOf gives (lib/session-links.mjs), each key through displayText, from the change requests the prs
@@ -211,9 +213,9 @@ function ticketsSection(cwd, prefixes, { links, changes }, errors) {
 
 const shownLink = (link) => link && { branch: displayText(link.branch), worktree: displayText(link.worktree, DISPLAY_CAPS.path), source: link.source };
 
-// A plan's progress as shown: its file name through displayText, as every name from a file is. The branch the plan
-// resolved through is not among them: the `review` section reads it to tie a pull request to this plan, and the
-// `links` section already reports the session's own branch.
+// A plan's progress as shown: its file name through displayText, as every name from a file is. The checkout the plan
+// resolved through, its branch and its path, is not among them: the `review` section reads the pair to tie a pull
+// request to this plan, and the `links` section already reports the session's own worktree and branch.
 const shownProgress = (progress) => progress && { plan: displayText(progress.plan), phase: progress.phase, slices: progress.slices };
 
 // The review record as shown: its documented keys in order, with `outcome`, the one string a record file supplies,
@@ -313,14 +315,23 @@ const SHOWN = Object.entries({ forge: capped(DISPLAY_CAPS.name), host: capped(DI
   head: capped(DISPLAY_CAPS.name), headBranch: capped(DISPLAY_CAPS.name), stale: flag, unsupported: flag, inherited: flag });
 const shownChange = (row) => Object.fromEntries(SHOWN.filter(([key]) => Object.hasOwn(row, key)).map(([key, shape]) => [key, shape(row[key])]));
 
-// Origin's repository as one snapshot's two readers share it: `of()` reads it once (originOf) and answers every later
-// caller with that same read, and `repo()` gives the `{ host, path }` of a read that **has happened**, null before it
-// and for a checkout with no origin. The worktrees section asks for it, and the review section takes `repo()` alone, so
-// it starts no git call of its own and the snapshot's processes are the one read they always were; a snapshot where
-// that read never happened establishes no repository, which is a tie that cannot be established, and so no tie.
-function sharedOrigin(root) {
+// Origin's repository as one snapshot's two readers share it: `of()` reads it once (originOf), in the project folder
+// `root`, and answers every later caller with that same read; `repoIn(place)` gives the `{ host, path }` of a read that
+// **has happened** for the folder `place`, and null before that read, for a checkout with no origin, and for any folder
+// but `checkout`. The worktrees section asks for the read, and the review section takes `repoIn` alone, so it starts no
+// git call of its own and the snapshot's processes are the one read they always were; a snapshot where that read never
+// happened establishes no repository, which is a tie that cannot be established, and so no tie.
+// **One read answers for one checkout.** Git resolves origin per checkout — a worktree's own config, a
+// `url.<base>.insteadOf` rewrite in it, an `includeIf "onbranch:"` — so a main checkout that fetches from `acme/notes`
+// and a linked worktree that fetches from `acme/fork` give one branch name two source repositories. `checkout` is the
+// checkout this read was made in, `project.top`, git's own answer for the folder the project was opened from, which
+// holds `root`. An orchestrating session runs in the main checkout while its plan resolves to a linked worktree, and
+// the snapshot reads origin once and starts no call per candidate checkout, so the repository of any other checkout is
+// **unknown**: the review is left untied, which costs the review measure alone and keeps the plan's own fraction
+// (docs/handoff.md#the-tie).
+function sharedOrigin(root, checkout) {
   let answer = null;
-  return { of: () => (answer ??= originOf(root)), repo: () => answer?.repo ?? null };
+  return { of: () => (answer ??= originOf(root)), repoIn: (place) => (samePlace(place, checkout) ? answer?.repo ?? null : null) };
 }
 
 // { owned, mergedNotCleaned }, and `stale: true` when the merged count is a cached value past its window. `owned` counts

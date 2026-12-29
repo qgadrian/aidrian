@@ -461,6 +461,10 @@ test('a branch pushed again more than a minute later is the newest for the ticke
   assert.deepEqual(env.run(['--session', ID]).tickets, [{ key: '#1', source: 'ledger' }, { key: '#2', source: 'ledger' }]);
 });
 
+// The head commit a pull request node answers for, and the time a review record's round carries.
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const AT = '2026-11-18T10:05:00Z';
+
 // A local plan of the worktree `worktree` on the branch `branch`, with one slice marked complete and one pending.
 const planOf = (worktree, branch) => `---\nstatus: "ready"\nworkspace_decision:\n  mode: "worktree"\n  branch_name: ${JSON.stringify(branch)}\n`
   + `  worktree_path: ${JSON.stringify(worktree)}\n  rationale: "short"\n---\n\n# A plan\n\n`
@@ -495,6 +499,50 @@ test('the progress section resolves through the session`s own worktree rows with
   const here = reads('links.jsonl', planOf(env.dir, 'main'));
   assert.deepEqual(here.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { ...slices, pending: 1 } }, 'and resolved through the checkout the session runs in');
   assert.deepEqual([through.reads, here.reads], [1, 1], 'one read of the session`s links.jsonl either way: the sections share the one memoized reader');
+});
+
+// The tie's other half is the repository the plan's checkout fetches from, and the snapshot reads origin **in one
+// checkout**: the one git named for the folder the project was opened from (docs/handoff.md#the-tie). Git resolves
+// origin per checkout — a worktree's own config, an `insteadOf` rewrite in it — so a main checkout that fetches from
+// acme/notes and a worktree that fetches from acme/fork give one branch name two source repositories. An orchestrating
+// session runs in the main checkout while its plan resolves to the worktree it created, so that worktree's own origin
+// is unknown to this snapshot, and a tie that cannot be established is no tie: the row keeps the plan's own fraction
+// rather than another task's review numbers.
+test('a plan resolved through a worktree whose origin the snapshot did not read ties its review to nothing', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ remotes: ORIGIN });
+  const listed = withWorktree(env, 'feat/x');
+  // process-proof: only the repository's real extension lets a linked worktree carry a config of its own, the layout under test
+  git(env.dir, 'config', 'extensions.worktreeConfig', 'true');
+  // process-proof: only a real per-worktree config makes git resolve origin differently in the two checkouts, which is this case's premise
+  git(listed, 'config', '--worktree', `url.https://github.com/acme/fork.git.insteadOf`, ORIGIN.origin);
+  // process-proof: git itself must say the worktree fetches from acme/fork, since no fixture decides what a rewrite resolves to
+  assert.equal(git(listed, 'remote', 'get-url', 'origin'), 'https://github.com/acme/fork.git');
+  // process-proof: and that the main checkout, the one folder this snapshot reads origin in, still fetches from acme/notes
+  assert.equal(git(env.dir, 'remote', 'get-url', 'origin'), ORIGIN.origin);
+  links(env, ID, [linkRow({ branch: 'feat/x', cwd: listed }, 1)]);
+  env.ledger(ID, [row({ number: 7 }, 2)]);
+  env.answer({ data: { r0: { pullRequest: node(7, { headRefOid: HEAD }) } } });
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  // Every slice marked complete, so the plan is at `in review`, the one phase whose row a review measure may replace.
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(listed, 'feat/x').replaceAll('status: "pending"', 'status: "complete"'));
+  const reviews = path.join(env.projectState, 'reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(reviews, 'pr-7-review-acme--notes.json'), JSON.stringify({
+    version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds: [{ head: HEAD, at: AT, open: 3 }], passes: {}, signoffs: {},
+    overrides: [], failures: {}, outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [],
+  }), { mode: 0o600 });
+  const json = env.run(['--session', ID]);
+  assert.deepEqual([json.progress.plan, json.progress.phase], ['task-plan.md', 'in review'], 'the orchestrating session resolves the plan of the worktree its own rows name');
+  assert.deepEqual([json.review.pr, json.review.repo, json.review.stage, json.review.open], [7, 'acme/notes', 'open', 3],
+    'and this machine`s record is read and reported, named by its own repository and number');
+  assert.equal(json.review.tied, false, 'a pull request of acme/notes is no proven work of a plan whose checkout fetches from acme/fork');
+  assert.deepEqual(json.errors, []);
+  // So the compact row keeps the fraction the plan's own slices give, and shows no round or finding count beside it.
+  const line = commandCall(['session', 'snapshot', '--session', ID, '--line'], { cwd: env.dir, env: env.env });
+  assert.equal(line.status, 0, line.stderr);
+  assert.match(line.stdout, /📋 in review · 2\/2 complete\n$/u);
+  assert.doesNotMatch(line.stdout, /round|open/u);
 });
 
 test('a worktree recorded under a rewritten origin is inherited across a handoff: writer and reader read the raw URL', { skip: WITHOUT_POSIX }, () => {

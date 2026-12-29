@@ -7,6 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
+import { supersededAdr } from '../plugins/aidrian/lib/decisions.mjs';
 import { bannedPatterns } from '../scripts/banned-terms.mjs';
 import { pageAnchors, relativeLinks } from './doc-sections.mjs';
 
@@ -224,6 +225,36 @@ test('every relative link under docs/ names a tracked path, and its anchor a hea
   assert.ok(docs.length >= 20, `docs pages read: ${docs.length}`);
   assert.ok(links >= 1000, `relative links read: ${links}`);
   assert.deepEqual(dangling, []);
+});
+
+// Every decision record states its status where the status reader reads it. `supersededAdr` reads the first non-blank
+// line of a record's `## Status` section and nothing else, so a record whose status is a bullet beside Date and
+// Deciders reads as never superseded however it is worded, and a review that pairs residuals against the records would
+// weigh one the document itself calls dead. Held by mutation rather than by matching the heading: the supersede wording
+// the adr-writer skill writes must make the reader say so, and `Accepted.` in the same place must make it say the
+// opposite, so a heading the reader never reaches fails here.
+test('every decision record states its status where the status reader reads it', () => {
+  const folder = 'docs/adr';
+  const records = tracked.filter((file) => path.dirname(file) === folder && /^\d{4}-.+\.md$/u.test(path.basename(file)));
+  assert.ok(records.length >= 1, `decision records read: ${records.length}`);
+  const unreadable = [];
+  for (const file of records) {
+    const lines = readFileSync(path.join(ROOT, file), 'utf8').split('\n');
+    const heading = lines.findIndex((line) => line.trim() === '## Status');
+    if (heading < 0) {
+      unreadable.push(`${file}: no "## Status" section, so supersededAdr reads no status at all`);
+      continue;
+    }
+    const status = lines.findIndex((line, at) => at > heading && line.trim() !== '');
+    if (status < 0 || lines[status].startsWith('#')) {
+      unreadable.push(`${file}:${heading + 1}: its "## Status" section holds no status line`);
+      continue;
+    }
+    const worded = (text) => supersededAdr([...lines.slice(0, status), text, ...lines.slice(status + 1)].join('\n'));
+    if (!worded('Superseded by [9999](9999-a-later-record.md).')) unreadable.push(`${file}:${status + 1}: the status reader does not reach this line`);
+    if (worded('Accepted.')) unreadable.push(`${file}:${status + 1}: the status reader answers superseded for an accepted record`);
+  }
+  assert.deepEqual(unreadable, []);
 });
 
 test('only the repository root and the example name a file AGENTS.md or CLAUDE.md, in any case', () => {

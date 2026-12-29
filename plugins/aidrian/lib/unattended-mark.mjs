@@ -171,7 +171,7 @@ export function readDriverMark(session, options = {}) {
 }
 
 // readDriverMark's answer as { mark, copy }, with `copy` the file it read the mark from, { folder, file, dev, ino,
-// mtimeMs, hash }, by the identity of the file it read and the sha256 of its bytes, or null when it read no whole mark.
+// mtimeNs, hash }, by the identity of the file it read and the sha256 of its bytes, or null when it read no whole mark.
 // releaseDriverMark rewrites that copy alone. Null when no mark is there.
 export function readDriverMarkCopy(session, { env = process.env, home } = {}) {
   if (typeof session !== 'string' || !SESSION_ID.test(session)) return null;
@@ -257,9 +257,11 @@ function ownCopy(folder, name) {
   }
 }
 
-// Whether the identity `read`, as readIdentified gives it, is the file `expected` names by the same four.
+// Whether the identity `read`, as readIdentified gives it, is the file `expected` names by the same four. Each of the
+// four is exact: the device and the inode are 64-bit identifiers a `Number` cannot hold whole (readIdentified), and the
+// modification time is the nanosecond the file carries, not the millisecond it rounds to.
 function sameIdentity(read, expected) {
-  return ['dev', 'ino', 'mtimeMs', 'hash'].every((key) => read[key] === expected[key]);
+  return ['dev', 'ino', 'mtimeNs', 'hash'].every((key) => read[key] === expected[key]);
 }
 
 // writeMark of `value` as the mark `name` in `folder`, when the file there, read again (ownCopy) after the new bytes are
@@ -500,17 +502,22 @@ const tailEntries = (file) => transcriptTail(file)?.entries ?? [];
 // JSON object, as a damaged row or a last row the host is still writing is, which may be a prompt the entries leave out;
 // or null when the file the descriptor opened is not the one the path names now, so a swap between the check and the
 // read reads nothing. Throws when it cannot open the file.
+// Both stats are asked for `{ bigint: true }`, because an inode is a 64-bit identifier and a `Number` holds 53 bits of
+// one exactly: on a filesystem that hands out large inode numbers two different files of one device round to the same
+// `Number`, and a rounded match would hand the unattended path another file's rows as this transcript's. The size comes
+// back a `BigInt` with them and becomes a `Number` where the buffer and the read need one.
 export function transcriptTail(file) {
   const fd = openSync(file, NO_FOLLOW);
   try {
-    const stat = fstatSync(fd);
-    const named = lstatSync(file);
+    const stat = fstatSync(fd, { bigint: true });
+    const named = lstatSync(file, { bigint: true });
     if (!stat.isFile() || stat.dev !== named.dev || stat.ino !== named.ino) return null;
-    const length = Math.min(stat.size, PROMPT_TAIL);
+    const size = Number(stat.size);
+    const length = Math.min(size, PROMPT_TAIL);
     const buffer = Buffer.alloc(length);
-    readSync(fd, buffer, 0, length, stat.size - length);
+    readSync(fd, buffer, 0, length, size - length);
     const lines = buffer.toString('utf8').split('\n');
-    const cut = length < stat.size;
+    const cut = length < size;
     if (cut) lines.shift();
     let damaged = false;
     const entries = lines.flatMap((line) => {
@@ -718,13 +725,18 @@ function markOf(value) {
 }
 
 // The mark file `file`, read through one descriptor that follows no link: { value, identity }, with `value` its JSON, or
-// null when it does not parse, and `identity`, { dev, ino, mtimeMs, hash }, the file read and the sha256 of its bytes.
+// null when it does not parse, and `identity`, { dev, ino, mtimeNs, hash }, the file read and the sha256 of its bytes.
 // Null when it is no file or cannot be read.
+// The stat is asked for `{ bigint: true }`, because an inode is a 64-bit identifier and a `Number` holds 53 bits of one
+// exactly: on a filesystem that hands out large inode numbers two different files of one device round to the same
+// `Number`, and this identity is what holds a rewrite of a driver mark to the copy that was checked (releaseDriverMark).
+// The modification time comes with it as `mtimeNs`, the nanosecond the file carries, which a `BigInt` stat has in place
+// of the sub-millisecond part of `mtimeMs`.
 function readIdentified(file) {
   let fd;
   try {
     fd = openSync(file, NO_FOLLOW);
-    const stat = fstatSync(fd);
+    const stat = fstatSync(fd, { bigint: true });
     if (!stat.isFile()) return null;
     const bytes = readFileSync(fd);
     let value = null;
@@ -733,7 +745,7 @@ function readIdentified(file) {
     } catch {
       // Not a mark: its identity still says which file was read.
     }
-    return { value, identity: { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs, hash: createHash('sha256').update(bytes).digest('hex') } };
+    return { value, identity: { dev: stat.dev, ino: stat.ino, mtimeNs: stat.mtimeNs, hash: createHash('sha256').update(bytes).digest('hex') } };
   } catch {
     return null;
   } finally {

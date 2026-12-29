@@ -136,9 +136,12 @@ function folderIn(text, base) {
   return realpathSync.native(path.isAbsolute(named) ? named : `${base}/${named}`);
 }
 
+// Every stat here is asked for `{ bigint: true }`, as folderMark's is: placeOf builds a folder's identity from one, and
+// an inode is a 64-bit identifier a `Number` holds only 53 bits of, so two folders of one device whose identifiers round
+// to the same `Number` would stand for each other in a kept answer.
 function entry(file) {
   try {
-    return lstatSync(file);
+    return lstatSync(file, { bigint: true });
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
     throw error;
@@ -198,7 +201,7 @@ function evidence(cwd, question, configs) {
       return outer.some((each) => each !== ABSENT && UNPLAIN.test(each)) ? null : { seen: outer, marks, outside: true };
     }
   }
-  const seen = [top, placeOf(lstatSync(top)), placeOf(dot)];
+  const seen = [top, placeOf(lstatSync(top, { bigint: true })), placeOf(dot)];
   let own = path.join(top, '.git');
   if (dot.isFile()) {
     const pointer = text(own);

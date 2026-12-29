@@ -12,6 +12,7 @@ import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { setup } from '../plugins/aidrian/scripts/opencode-agent-setup.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config-defaults.mjs';
 import { quorumRoles } from '../plugins/aidrian/lib/quorum.mjs';
+import { roundingInodes } from './rounding-inodes.mjs';
 
 test('only an unambiguous global config directory is eligible', () => {
   assert.equal(setupRoot({ XDG_CONFIG_HOME: '/fixture' }), '/fixture/opencode');
@@ -274,6 +275,36 @@ test('managed sync recovers interrupted writes only for eligible installed roles
   assert.equal(readFileSync(join(folder, `${stale}.md`), 'utf8'), original);
   const retained = ([name]) => name !== `${stale}.md` && !/ab[456]\.tmp$/u.test(name);
   assert.deepEqual(snapshot().filter(retained), before.filter(retained));
+});
+
+// An interrupted install leaves the staging name linked to the published file, and only the device and inode say which
+// staging file that is: a hard link keeps its own path. An inode is a 64-bit identifier and a `Number` holds 53 bits of
+// one exactly, so on a filesystem that hands out large ones two files of a device round to the same `Number`
+// (test/rounding-inodes.mjs), and recovery would take another program's link for its own and unlink it.
+test('a staging file whose inode rounds to the published file`s is not its link, and is not unlinked', t => {
+  const { root, file } = fixture(t);
+  const folder = join(root, 'agents');
+  const staged = join(folder, '.agent-stage-99999999-12345678-1234-1234-1234-123456789abc.tmp');
+  setup(root, 'install', [id], true);
+  // The published file has a second link, which is no staging name: the folder holds no link of its own to reclaim.
+  fs.linkSync(file, join(root, 'external'));
+  // Another program's file, at a staging name, by a hard link that keeps its own path, as the real case does.
+  writeFileSync(join(root, 'unrelated'), 'another program\n');
+  fs.linkSync(join(root, 'unrelated'), staged);
+  t.mock.method(process, 'kill', (pid, signal) => {
+    assert.deepEqual([pid, signal], [99999999, 0]);
+    throw Object.assign(new Error(), { code: 'ESRCH' });
+  });
+  // The two files exist at once, so every filesystem gives them two inodes and only the fault makes them one `Number`:
+  // `files` is that pair, and a disk that answered with one file would fail here rather than pass.
+  const run = roundingInodes((fault) => ({ plan: setup(root, 'sync', ['--managed'], true), files: fault.files() }), { first: [file, staged] });
+  const plan = run.plan;
+  assert.ok(run.files >= 2, `the published file and the staging file are two files, and the window saw ${run.files}`);
+  assert.equal(fs.existsSync(staged), true, 'a staging file that is another file is never unlinked');
+  assert.equal(readFileSync(staged, 'utf8'), 'another program\n');
+  assert.equal(fs.statSync(staged).nlink, 2, 'and its other name still holds it');
+  assert.deepEqual(plan, [{ id, action: 'preserve', reason: 'edited', path: file }],
+    'a published file with a second link that no staging name holds is not this plugin\'s own');
 });
 
 test('coordinator keeps orchestrator instructions and restrictions as a separate primary', t => {

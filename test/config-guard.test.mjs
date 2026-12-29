@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after } from 'node:test';
@@ -10,6 +10,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS } from '../plugins/aidrian/lib/config-guard.mjs';
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
+import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
 import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
@@ -21,6 +22,7 @@ import { originFolder, readOrigins } from '../plugins/aidrian/lib/session-origin
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 import { hookCall } from './hook-call.mjs';
+import { roundingInodes } from './rounding-inodes.mjs';
 
 // The hooks this file runs record their blocks in the state folder; keep those rows out of the real one.
 process.env.XDG_STATE_HOME = mkdtempSync(path.join(tmpdir(), 'aidrian-state-'));
@@ -423,6 +425,61 @@ test('a link to a config file not made yet changes it: a write through the link 
   }
   assert.match(verdict(dir, subagent(dir, 'Write', { file_path: path.join(dir, 'out/alias') })) ?? '', /changes \.aidrian\.local\.json/);
   assert.equal(verdict(dir, subagent(dir, 'Bash', { command: 'echo x > out/other' })), null);
+});
+
+// The guard asks `sameFile` (lib/glob-links.mjs) whether a write reaches a guarded file by another path, as a hard link
+// gives one: the device and the inode are all that tell, since a hard link keeps its own path. An inode is a 64-bit
+// identifier and a `Number` holds 53 bits of one exactly, so on a filesystem that hands out large ones two different
+// files of a device round to the same `Number` (test/rounding-inodes.mjs) and the guard would refuse an ordinary source
+// file for the config file it is not, with no way for its author to tell why.
+test('a source file whose inode rounds to the config file`s is another file, and a hard link to it is not', (t) => {
+  const { dir } = project(t);
+  const config = path.join(dir, '.aidrian/config.json');
+  const app = path.join(dir, 'src/app.js');
+  const asked = (file) => verdict(dir, subagent(dir, 'Edit', { file_path: file }));
+  assert.equal(asked(app), null, 'the ordinary file is written with the real inodes of this disk');
+  const rounded = roundingInodes(() => ({
+    collide: statSync(app).ino === statSync(config).ino,
+    exact: statSync(app, { bigint: true }).ino !== statSync(config, { bigint: true }).ino,
+    refusal: asked(app),
+  }), { first: [config, app] });
+  assert.deepEqual([rounded.collide, rounded.exact], [true, true], 'inside the window the two files are one Number and two 64-bit identifiers');
+  assert.equal(rounded.refusal, null, 'the source file is still another file than the config file');
+  // The other half: a hard link really is the file, with the fault and without it, since both paths are one inode.
+  const linked = path.join(dir, 'src/linked.json');
+  linkSync(config, linked);
+  assert.match(asked(linked) ?? '', /changes \.aidrian\/config\.json/, 'a hard link to the config file changes it');
+  assert.match(roundingInodes(() => asked(linked), { first: [config, linked] }) ?? '', /changes \.aidrian\/config\.json/);
+});
+
+// The link walk reads each folder once a call, cached by the folder's own device and inode (`folderKey`), and inside a
+// `**` it passes over a folder it has already visited. Two folders of one device whose identifiers round to the same
+// `Number` (test/rounding-inodes.mjs) are one folder to it: the second's entries read as the first's, or the second is
+// never walked, so a link there to a guarded file is never seen and the write that reaches it passes.
+test('a glob walks two folders whose inodes round to one Number as two folders', (t) => {
+  const { dir } = project(t);
+  const config = path.join(dir, '.aidrian/config.json');
+  const [first, second] = ['one', 'two'].map((name) => path.join(dir, name));
+  for (const folder of [first, second]) mkdirSync(folder);
+  symlinkSync(config, path.join(second, 'alias'));
+  // A fresh walk each time, so no answer rides on a cache another call filled.
+  const reaches = (text) => globLinksTo({ text, dirs: [dir] }, config, linkWalk({}));
+  // The two folders exist at once, so every filesystem gives them two inodes and only the fault makes them one `Number`,
+  // which the window checks for itself: a disk that answered with one folder would fail here rather than pass.
+  const rounded = (text) => roundingInodes(() => ({
+    collide: statSync(first).ino === statSync(second).ino,
+    exact: statSync(first, { bigint: true }).ino !== statSync(second, { bigint: true }).ino,
+    answer: reaches(text),
+  }), { first: [first, second] });
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) {
+    assert.equal(reaches(text), true, `${text}: the link in the second folder, on the inodes this disk hands out`);
+    const walked = rounded(text);
+    assert.deepEqual([walked.collide, walked.exact], [true, true], `${text}: one Number, two 64-bit identifiers`);
+    assert.equal(walked.answer, true, `${text}: the second folder is not the first, so the link it holds is still found`);
+  }
+  // And a folder that holds no such link still answers no, so the walk is reading entries rather than failing closed.
+  rmSync(path.join(second, 'alias'));
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) assert.equal(rounded(text).answer, false, `${text}: no link to the config file`);
 });
 
 test('ln, truncate, install, dd, git checkout --, git restore, and a glob that may name a guarded file change it', async (t) => {

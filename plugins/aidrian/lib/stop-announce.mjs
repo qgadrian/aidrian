@@ -121,7 +121,8 @@ const candidatesOf = (patterns, paragraph, named) => patterns
 function actionClause(paragraph, candidate) {
   // A period inside a file name or a version ends no clause, as it ends no sentence for the patterns above, while one
   // before closing emphasis or a closing quote ends both.
-  const tail = (text) => text.split(/[.!?;](?=[\s*_`)\]"'”’]*(?:\s|$))|\b(?:and|but|then)\b/iu, 1)[0];
+  // A semicolon ends one wherever it stands: it sits in no file name, so it needs no space after it.
+  const tail = (text) => text.split(/;|[.!?](?=[\s*_`)\]"'”’]*(?:\s|$))|\b(?:and|but|then)\b/iu, 1)[0];
   if (candidate === null) return tail(paragraph);
   if (/[.!?;][\s*_`)\]"'”’]*$/u.test(candidate.text)) return candidate.text;
   return candidate.text + tail(paragraph.slice(candidate.at + candidate.text.length));

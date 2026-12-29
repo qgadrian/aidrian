@@ -126,7 +126,9 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     'I will write the agenda for the next session.',
     'I will open later.md.',
     // A full stop before closing emphasis ends the clause, so no date of the sentence after it is read into the action.
-    "**I'll continue working on the migration.** The release is tomorrow."]) {
+    "**I'll continue working on the migration.** The release is tomorrow.",
+    // A semicolon ends a clause wherever it stands, with no space after it, since no file name holds one.
+    "I'll continue working on the migration;release goes out tomorrow."]) {
     assert.ok(fires(message), message);
   }
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.

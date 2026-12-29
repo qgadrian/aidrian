@@ -465,6 +465,16 @@ A role whose source lists Bash but not both Edit and Write gets no shell from th
 sandbox shell, so a person decides: add a reviewed rule by hand, such as
 `{ "action": "shell", "resource": "git diff *", "effect": "ask" }`. The comparison refuses an `allow` or `ask`
 rule for a tool the source does not grant. It leaves `external_directory` to review.
+
+**What that one leaves to review, since no dropped tool shows it.** `external_directory` is not a tool: OpenCode asks
+for it on top of `read` or `edit` whenever the path leaves the session directory, and an unmatched action here defaults
+to `ask`, so the leading `*`/`*` deny turns that default into a deny. A source whose `Read` reaches any path therefore
+becomes a role that reads inside the workspace alone. Two things every such role is told to reach sit outside it: the
+`Handoff file:` its brief names, under the folder `aidrian state` prints, and an installed plugin's own skill
+`references/`, which lives in the host's package cache and whose path rotates on each re-clone. Both read fine from a
+shell, so the denial reads as a missing file rather than as a rule — an agent reports the handoff path absent from disk
+and falls back to the prompt. `aidrian agents` and `aidrian check` say this in `EXTERNAL_CAVEAT`
+(`lib/hosts/opencode-agent-files.mjs`); the rule stays a person's to add, as above.
 An MCP tool a source grants carries as the `ask` rule for that one tool, written under the action OpenCode asks that
 tool by: `{ "action": "<server>_<tool>", "resource": "*", "effect": "ask" }`, the server's name and the tool's own, each
 with every character outside `[A-Za-z0-9_-]` as `_`, which is the same name the hooks already read a call by
@@ -1631,6 +1641,14 @@ would lose wrapped MCP tooling that worked, while native tools keep working and 
 to attended work in a task worktree, which is neither merging nor unattended work. The `codemode: false` remedy below
 reaches a wrapped server, and a consumer who never opted in never reads this section, so
 [the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
+
+What the default costs a dispatcher, which the two reasons above do not name: child Stop is in this option, and child Stop
+is the only route that runs `scripts/hook-subagent-stop.mjs`, the one caller of `deliverHandoffs`
+(`lib/delivery-check.mjs`). So on a default install the `Handoff file:` a brief named is written only where the agent
+wrote it itself: a path the agent missed, or derived its own name for, is neither filled from the agent's final report
+nor sent back for, and no `stop` row records that it was owed. A dispatcher reading
+[the dispatch record](../hooks.md#the-dispatch-record) sees `dispatch` rows with no `stop` rows beside them, which is
+this default and not a failure to write.
 
 For attended work in a task worktree, replace the existing plugin entry with the object form below.
 Keep the existing package reference if it differs. Only the boolean `true` enables the extra checks.

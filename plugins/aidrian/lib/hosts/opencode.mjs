@@ -358,7 +358,7 @@ export default {
     // reading configuration alone, says nothing of whether one of them ran or changed a call.
     laterPlugins,
     // Setup detection cannot confirm which guards run in a session.
-    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup, and the subagent delivery check, which writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes; until it is on, a handoff file exists only where the agent wrote it. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
     // No handoff continue route runs here, so no start carries a model or an effort on, and session.handoff.models.opencode

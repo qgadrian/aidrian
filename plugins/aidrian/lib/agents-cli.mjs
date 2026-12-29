@@ -26,7 +26,7 @@ import { checkDirectory, checkout, stat, writeText } from './checkout-writes.mjs
 import { readRegularFile } from './fs.mjs';
 import { DEFINITION_CAP, fileDigest } from './hosts/claude-code-agents.mjs';
 import {
-  ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine,
+  ATTENDED_CAVEAT, EXTERNAL_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, SHELL_CAVEAT, TARGET_FOLDER, grantsMoreThan, shownLine,
 } from './hosts/opencode-agent-files.mjs';
 import { withLocks } from './jsonl.mjs';
 
@@ -92,7 +92,7 @@ function preview(root) {
 // say the same thing about the same state. The person who runs the sync is the one who will dispatch the role, so the
 // precedence risk is said here and not only in the docs; the shell line is said only where a role got that rule.
 function caveats(roles) {
-  const said = [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT];
+  const said = [PERMISSION_CAVEAT, EXTERNAL_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT];
   if (roles.some((role) => (role.actions ?? []).includes('shell'))) said.push(SHELL_CAVEAT);
   return said;
 }

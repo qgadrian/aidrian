@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { PREFIX } from '../scripts/build.mjs';
 import { PROJECT_AGENTS } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, EXTERNAL_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { nativeRoles } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSpecialists } from '../scripts/opencode-project-specialists.mjs';
@@ -15,7 +15,7 @@ import { declaredServers } from '../scripts/opencode-specialist-source.mjs';
 import { verifyOffer, verifyResume } from '../scripts/opencode-project-specialists-proof.mjs';
 
 const script = join(import.meta.dirname, '../scripts/opencode-project-specialists.mjs');
-const review = [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT].join('\n');
+const review = [PERMISSION_CAVEAT, EXTERNAL_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT].join('\n');
 
 const releases = ['2.6.4', '2.6.6', '2.12.34'];
 const invalidVersions = ['2.06.4', '2.6', '2.6.6-beta', '1.9.9', '3.0.0'];

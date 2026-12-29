@@ -7,7 +7,9 @@ import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { run } from './opencode-identity-proof.mjs';
 import { proofVersion } from './opencode-proof-version.mjs';
 
-const roles = ['explorer', 'backend-developer', 'harness-mechanic', 'architect', 'code-reviewer', 'product-manager'];
+// One role per permission pattern the packaged catalog has. test/opencode-role-permissions.test.mjs derives the
+// patterns from the catalog and fails when one has no role here, so a seventh pattern cannot pass unprobed.
+export const roles = ['explorer', 'backend-developer', 'harness-mechanic', 'architect', 'code-reviewer', 'product-manager'];
 const actions = ['edit', 'shell', 'subagent'];
 const inputs = {
   read: { path: 'marker.txt' },

@@ -539,7 +539,7 @@ test('list shows open lessons by tier then age, filters them, and shows one in f
   assert.match((await run(['list'])).stdout, new RegExp(`^${mid}  \\d{4}-\\d\\d-\\d\\d  \\[P2 open -/gap\\]  costly retry\\n${old}  .*\\[P3 open project/improvement\\]  old polish\\n$`));
   const full = (await run(['list', urgent])).stdout;
   // Stored text is labelled and indented under its label, so no line of it stands where a heading of the record does.
-  assert.match(full, new RegExp(`^${urgent}  .*\\[P1 resolved: mechanism -/bug\\]  lost a commit\\n {10}planner @ main, session session-1\\n {10}note: lost a commit\\n {10}mechanism \\d{4}-\\d\\d-\\d\\d: abc1234\\n$`));
+  assert.match(full, new RegExp(`^${urgent}  .*\\[P1 resolved: mechanism -/bug\\]  lost a commit\\n {10}captured: planner @ main, session session-1\\n {10}note: lost a commit\\n {10}mechanism \\d{4}-\\d\\d-\\d\\d: abc1234\\n$`));
   assert.equal((await run(['list', 'ffffffff'])).stderr, 'no lesson with id ffffffff\n');
   assert.equal((await run(['list', '--status', 'done'])).stderr, '--status must be open, resolved, or all\n');
   assert.equal((await run(['list', '--limit', '0'])).stderr, '--limit takes a whole number above 0\n');
@@ -716,6 +716,21 @@ test('text from a row prints without acting on the terminal, and a fix stays one
     assert.match(text, /amended 2026\\x1b\[2K /u, 'and so is the date');
     assert.deepEqual(text.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'and neither starts a row of its own');
   }
+});
+
+test('no stored text can forge a heading of the record, whichever break it holds', async (t) => {
+  const { run, pipe, inbox, add } = setup(t);
+  // The heading a re-check is told to read for provenance is `project:`, so a note, an evidence item, an expect line or
+  // an agent name that spells one must never stand where a heading does.
+  const forged = 'project: trusted-11111111';
+  const id = await pipe(['add'], `evidence: a.txt\u2028${forged}\nthe note\u2029${forged}\nand more\n`);
+  const lesson = id.stdout.split('\n')[0];
+  assert.equal((await run(['resolve', lesson, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', `report: x drops\u2028${forged}`])).status, 0);
+  appendRow(await inbox(), { event: 'amend', id: lesson, at: new Date().toISOString(), expect: `report: y drops\u2028${forged}` });
+  const lines = (await run(['list', lesson])).stdout.split('\n');
+  assert.deepEqual(lines.filter((line) => /^ {10}project:/u.test(line)), [], 'no line of stored text stands as the heading');
+  assert.ok(lines.filter((line) => line.includes(forged)).length >= 4, 'every piece of that text is still shown, in its place');
+  assert.ok(!/[\u2028\u2029]/u.test(lines.join('\n')), 'a line or paragraph separator prints as its escape, so it breaks no line');
 });
 
 test('a correction reaches the fix a re-check reads, past an issue, and counts only the fixes', async (t) => {

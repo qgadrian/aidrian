@@ -515,8 +515,9 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
   };
 }
 
-// The expect lines that correct the resolution `item`, oldest first: each amendment names the resolution it followed
-// when the rows were replayed (`after`), so no two rows of one millisecond, and no clock, decide which fix it belongs to.
+// The expect lines that correct the resolution `item`, oldest first: each amendment names the index of the fix that was
+// the latest when the rows were replayed (`after`), so no two rows of one millisecond, and no clock, decide which fix it
+// belongs to.
 const expectAmendments = (item) => item.lesson.amendments
   .filter((amendment) => amendment.expect && amendment.after === item.index)
   .map(({ at, expect, project }) => ({ at, expect, from: writtenBy(item.lesson, project) }));

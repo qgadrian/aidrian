@@ -493,12 +493,13 @@ function view(lesson, { here, project, now = Date.now() }) {
   return { ...lesson, occurrences: lesson.occurrences.slice(-SHOWN_OCCURRENCES), triage: fresh ? triage : null };
 }
 
-// Text from a row as a terminal may show it: every control character, which a terminal acts on rather than prints, as
-// its escape, with the newline and the tab kept, since the caller lays those out. Every row of these stores is written
+// Text from a row as a terminal may show it: every character a reader treats as more than a character - a control
+// character, a format character such as a direction mark, and the line and paragraph separators - as its escape, with
+// the newline and the tab kept, since the caller lays those out. Every row of these stores is written
 // by a session of some project, and the plugin's inbox holds the rows of every project on the machine, so the text a
 // listing prints is never this reader's own. The row keeps what was written; `--json` gives it whole.
 const visibleText = (text) => String(text)
-  .replace(/(?=[\p{Cc}\p{Cf}])[^\n\t]/gu, (ch) => `\\x${ch.codePointAt(0).toString(16).padStart(2, '0')}`);
+  .replace(/(?=[\p{Cc}\p{Cf}\p{Zl}\p{Zp}])[^\n\t]/gu, (ch) => `\\x${ch.codePointAt(0).toString(16).padStart(2, '0')}`);
 
 // The same, folded to one line, for a field printed in a row of a table, where a line break of its own would read as
 // another row.
@@ -555,11 +556,12 @@ function detail(lesson, similar = [], fromPlugin = false) {
   // A header is one line, so every field it holds is one too (oneLine). Only the note, the evidence and the corrections
   // below keep their own line breaks, under the indent `pad` gives them.
   const where = [lesson.agent, lesson.branch].filter(Boolean).map(oneLine).join(' @ ');
-  if (where || lesson.session) lines.push(pad([where, lesson.session && `session ${oneLine(lesson.session)}`].filter(Boolean).join(', ')));
+  // Labelled, like every other heading of the record, so no stored value can read as one.
+  if (where || lesson.session) lines.push(pad(`captured: ${[where, lesson.session && `session ${oneLine(lesson.session)}`].filter(Boolean).join(', ')}`));
   // In the plugin's inbox a lesson that names no project is the plugin repository's own, as every writer there reads it
-  // (homeInbox, update's move); with no repository in the manifest there is nothing to read, and the line says so,
-  // because the re-check step is told to name the project of a line that names none.
-  if (fromPlugin) lines.push(pad(`project: ${oneLine(lesson.project ?? pluginProjectId() ?? 'unknown')}`));
+  // (homeInbox, update's move). With no repository in the manifest there is no plugin inbox at all, so there is nothing
+  // to read and nothing to print: such a lesson is its own project's, the one the command runs in.
+  if (fromPlugin && (lesson.project || pluginProjectId())) lines.push(pad(`project: ${oneLine(lesson.project ?? pluginProjectId())}`));
   if (lesson.key) lines.push(pad(`key: ${oneLine(lesson.key)}`));
   // Stored text goes under a label, with every line of it indented below that label: a line of a note or an expect line
   // is then never at the column of a heading of this record, so none can read as one.

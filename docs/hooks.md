@@ -2857,7 +2857,13 @@ name each suppress nothing: the obligation is owed again, since a missed reminde
 Nothing is recorded on a stop a hook caused, where the check never reads the evidence, or with `github.reviewLoop`
 off, where no send-back could follow. A write the disk refuses records nothing and costs no check its send-back.
 
-Only the send-back that names the obligation records it. The record is read before the checks run and written by the
+Only the send-back that names the obligation records it, and it records it whichever source named the step: the turn, the
+payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row. The
+same obligation can reach one stop from the turn and the next from a row of the log, so a reminder that went out
+unrecorded because the turn named it would come back from that row, against the one send-back an obligation this page
+promises. Nothing is recorded on a stop whose checks opened no store, which is one with neither a step in the payload
+nor an owed row. What the source still decides is the wording the record adds, the blocked siblings and the issued
+briefs below, which ride a supplied step alone. The record is read before the checks run and written by the
 review-loop check itself, so a check before it in the order, such as the [announce check](#announced-work), which fires
 on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation: the
 next idle still names it. The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold

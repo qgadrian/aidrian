@@ -209,37 +209,48 @@ async function obligations(project, config, input) {
   // store, and `unread`, which says which read failed, is ignored knowingly: the only channel this hook has is the log
   // that read could not read. A row from an earlier turn is how this check sees an obligation at all, since the turn it
   // folds holds the current one alone.
-  const supplied = input.review_evidence ?? await owedStep(project, config, input);
-  if (!supplied) return none;
   const { projectStore } = await import('../lib/handoff-continue.mjs');
   const { blockedSiblings, earlierDispatches, pendingDispatches, pendingObligation, recordDispatches, recordObligation } =
     await import('../lib/continuation.mjs');
-  const store = projectStore(project, config);
+  // Opened on first use alone: projectStore asks git which checkouts the project has, so a stop with nothing supplied
+  // and nothing owed pays for no git call. Every read and write below shares this one store.
+  let opened;
+  const store = () => (opened ??= projectStore(project, config));
+  // The record is what the owed read selects against, so the row it answers is the newest obligation this session has
+  // not been told of, never one the record already holds (lib/dispatch-owed.mjs).
+  const told = (obligation) => pendingObligation(store(), input.session_id, obligation) === null;
+  const supplied = input.review_evidence ?? await owedStep(project, config, input, told);
+  if (!supplied) return none;
   // The synthesized step passes the same pending read the payload's does, so a second stop on an unchanged log is
   // silent: the record, not the log, is what bounds the reminder to one.
-  const review_evidence = pendingObligation(store, input.session_id, supplied);
+  const review_evidence = pendingObligation(store(), input.session_id, supplied);
   // The dispatch record of the same store: the briefs this session issued and has not been told of, which only the
   // send-back that names them records. They ride the same send-back, so a payload with no review step reads and
   // records nothing.
-  const dispatches = pendingDispatches(store, input.session_id, input.dispatch_evidence);
+  const dispatches = pendingDispatches(store(), input.session_id, input.dispatch_evidence);
   return {
     input: review_evidence === input.review_evidence ? input : { ...input, review_evidence },
-    announced: (step) => recordObligation(store, input.session_id, step),
+    // Called for the step the reason names, whichever source gave it: a step the turn itself named may be the very
+    // obligation an open row holds, and a reminder that went out unrecorded would come back from that row at the next
+    // stop with no transcript step (docs/hooks.md#review-loop-check promises one send-back an obligation). Nothing is
+    // recorded where no store was opened, which is a stop with neither a supplied step nor an owed row, exactly as before.
+    announced: (step) => recordObligation(store(), input.session_id, step),
     // Read before the check runs, as the record is, so the reason names what the record held before this obligation.
-    siblings: blockedSiblings(store, input.session_id, review_evidence),
+    siblings: blockedSiblings(store(), input.session_id, review_evidence),
     dispatches,
-    earlier: earlierDispatches(store, input.session_id, dispatches),
-    announcedDispatch: (sent) => recordDispatches(store, input.session_id, sent),
+    earlier: earlierDispatches(store(), input.session_id, dispatches),
+    announcedDispatch: (sent) => recordDispatches(store(), input.session_id, sent),
   };
 }
 
 // The review step an open `dispatch_owed` row of the stopping session names, or null: the obligation alone, which is
 // the three fields the record's own shape validates, with no repository name and no text, so nothing a row carries
-// reaches the model as words (lib/review-dispatch.mjs). A read it cannot stand behind yields null, and the stop goes on.
-async function owedStep(project, config, input) {
+// reaches the model as words (lib/review-dispatch.mjs). `told` says the session already heard an obligation, so the
+// answer is the newest one it has not. A read it cannot stand behind yields null, and the stop goes on.
+async function owedStep(project, config, input, told) {
   try {
     const { owedObligation } = await import('../lib/dispatch-owed.mjs');
-    return owedObligation(project, config, input.session_id).obligation;
+    return owedObligation(project, config, input.session_id, { seen: told }).obligation;
   } catch {
     return null;
   }

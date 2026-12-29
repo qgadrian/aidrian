@@ -257,8 +257,10 @@ regular file on that same descriptor, so a named pipe at its path makes no stop 
 could have been written; when the log's path is no regular file; when a line of the window does not parse, or the window
 holds no whole line; when the row is older than a day, which is how long the reminder's own suppression entry lives;
 when the row is another session's, a subagent's, or another repository's; and whenever the read throws. It answers at
-most one obligation a stop, the newest open row overall, so a later row supersedes an earlier one whether or not it
-names the same pull request, and the earlier one waits for a later stop, which reads the log again.
+most one obligation a stop: the newest row still owed that the session has not already been told of, which is what
+defers an earlier one to a later stop rather than hiding it behind the newest row for as long as that row is in the
+window. Within one pull request the newest row wins outright, told or not, since an earlier row of it is an earlier head
+or stage that the newer superseded.
 
 Two cases let one reminder through for work that was dispatched, both bounded to that one reminder: telemetry switched
 off and on again between the two rows, which hides the closing row, and a step printed into a closed pipe, as under

@@ -77,14 +77,22 @@ const closes = (row, session) => row?.event === 'dispatch' && row.session_id ===
 // fallback knowing the read failed; the Stop hook reads `obligation` and ignores `unread` knowingly, because the only
 // channel it has is the log this read could not read (docs/working-agreement.md).
 //
-// At most one obligation an answer: the newest open row overall, so a later row supersedes an earlier one whether or
-// not it names the same pull request. A row yields none when telemetry is off, when the log is no regular file, when a
+// At most one obligation an answer: the newest row still owed, walking back from the end of the window. `seen` says the
+// session was already told of an obligation, so the answer is the newest one it has **not** heard, never the newest row
+// outright: with rows open for two pull requests, an answer that stopped at the newest would name the obligation the
+// record already holds at every later stop, and the older one would stay hidden until the newer left the window, while
+// docs/dispatch-log.md promises it is deferred to a later stop. A pull request a later row of the window already named
+// supersedes its earlier rows, told or not, so an older head of that pull request is never named behind its newer one.
+//
+// A row yields none when telemetry is off, when the log is no regular file, when a
 // line of the window does not parse, when it is older than OWED_WINDOW_MS, when it is another session's, when its own
 // `main_thread` is false, when its `repo` is not this project's, when it fell outside the tail window, or when a
 // `dispatch` row after it closes it. `repo` is a thunk, asked at most once and only when a row needs it, so a stop with
 // nothing owed costs no git call; it answers null where git cannot say, or did not answer in time, and every row is
-// then dropped. Both its read and the state folder's run under GIT_READ, this hook's own bound.
-export function owedObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES, repo = () => originRepo(project, GIT_READ) } = {}) {
+// then dropped. Both its read and the state folder's run under GIT_READ, this hook's own bound. `seen` is asked only
+// about a row that is otherwise owed, so a caller whose record lives behind a git read pays for it no sooner.
+export function owedObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES, seen = () => false,
+  repo = () => originRepo(project, GIT_READ) } = {}) {
   try {
     // The same test appendEvent writes by, so a switch that stopped the writers stops the reader with them.
     if (!config?.telemetry?.enabled) return { obligation: null, unread: 'telemetry' };
@@ -95,13 +103,21 @@ export function owedObligation(project, config, session, { now = Date.now(), tai
     if (rows === null) return { obligation: null, unread: 'unparsable' };
     let named;
     const here = () => (named === undefined ? (named = repoName(repo()) ?? null) : named);
+    // The pull requests a later row of the window already named: an earlier row of one is that row's own earlier head
+    // or stage, which the later row superseded, so it is never named behind it.
+    const superseded = new Set();
     for (let at = rows.length - 1; at >= 0; at -= 1) {
       const row = rows[at];
       if (row.event !== 'dispatch_owed' || row.session_id !== session || row.main_thread === false) continue;
       const obligation = obligationOf({ kind: 'dispatch', pr: row.pr, head: row.head });
       if (!obligation || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) continue;
       if (typeof row.repo !== 'string' || here() === null || repoName(row.repo) !== here()) continue;
+      if (superseded.has(obligation.pr)) continue;
+      superseded.add(obligation.pr);
       if (rows.slice(at + 1).some((later) => closes(later, session))) continue;
+      // Already told: this stop names the next obligation still owed instead, which is what defers an older one to a
+      // later stop rather than hiding it behind the newest row for as long as that row is in the window.
+      if (seen(obligation)) continue;
       return { obligation, unread: null };
     }
     return { obligation: null, unread: null };

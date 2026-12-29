@@ -431,10 +431,13 @@ test('a turn that ends on its own review step keeps it, and a turn that ends on 
   const transcript = owed([{ kind: 'reply', text: 'Dispatching now.' }, step], { review_evidence: payload });
   assert.match(transcript, /requested a reviewer for #40\./u);
   assert.doesNotMatch(transcript, /#77|#9/u, 'the turn it reads is the whole evidence: no sibling, and no payload step');
-  assert.doesNotMatch(transcript, /ses_child/u, 'and no brief, since the record governs supplied evidence alone');
-  assert.deepEqual(calls, { announced: [], announcedDispatch: [] }, 'nothing is recorded for a step the turn gave');
+  assert.doesNotMatch(transcript, /ses_child/u, 'and no brief: the record names those for a supplied step alone');
+  // The obligation it named is recorded all the same, because the same obligation can reach the next stop from a
+  // `dispatch_owed` row of the log instead of from the turn, and that stop must not repeat this reminder.
+  assert.deepEqual(calls, { announced: [step], announcedDispatch: [] });
   // The same turn without that step ends on the reply, which every settled turn normally does. The payload's step is
   // read, named, and recorded, with the siblings and briefs the record adds.
+  calls.announced.length = 0;
   const supplied = owed([{ kind: 'reply', text: 'The reviewer is up next.' }], { review_evidence: payload });
   assert.match(supplied, /unfinished split review for #77\./u);
   assert.match(supplied, /told of #9 earlier/u);

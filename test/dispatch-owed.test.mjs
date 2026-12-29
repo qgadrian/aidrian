@@ -18,6 +18,7 @@ import { clean, repo } from './review-run-fixture.mjs';
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
+const THIRD = 'c'.repeat(40);
 const REPO = 'acme/notes';
 const NOW = Date.parse('2026-12-29T12:00:00.000Z');
 const SESSION = 'ses_root';
@@ -168,8 +169,7 @@ test('one obligation a stop: the newest open row overall, whatever it names', (t
   // Two rows for one pull request at different heads: the newer head is the one still owed.
   s.write(older, owed({ head: OTHER }));
   assert.deepEqual(s.read(), { obligation: { kind: 'dispatch', pr: 42, head: OTHER }, unread: null });
-  // Two pull requests: the newer row alone, so a later row supersedes an earlier one whether or not it names the same
-  // pull request. The earlier one is deferred to a later stop, which reads the log again.
+  // Two pull requests: the newer row is named first, and the older one waits for a later stop.
   s.write(older, owed({ pr: 43, head: OTHER }));
   assert.deepEqual(s.read(), { obligation: { kind: 'dispatch', pr: 43, head: OTHER }, unread: null });
   // More open rows than the record can hold still yield one: the record keeps its last OBLIGATION_CAP entries, and a
@@ -181,6 +181,40 @@ test('one obligation a stop: the newest open row overall, whatever it names', (t
   assert.deepEqual(s.read(), NOTHING);
   s.write(owed({ pr: 7 }), dispatched({ ts: new Date(NOW - 40_000).toISOString() }), owed({ pr: 8 }));
   assert.deepEqual(s.read(), { obligation: { kind: 'dispatch', pr: 8, head: HEAD }, unread: null });
+});
+
+// What the deferral docs/dispatch-log.md promises rests on: the answer is the newest obligation the session has not
+// heard, never the newest row outright. An answer that stopped at the newest row would name the obligation the record
+// already holds at every later stop, and the older one would stay hidden for as long as that row sat in the window.
+test('an obligation the session was already told of steps aside for the next one still owed', (t) => {
+  const s = owedState(t);
+  const told = [];
+  const seen = (obligation) => told.some((each) => each.pr === obligation.pr && each.head === obligation.head);
+  const next = () => s.read({ seen });
+  s.write(owed({ pr: 42, ts: new Date(NOW - 600_000).toISOString() }), owed({ pr: 43 }), owed({ pr: 44 }));
+  // Each stop names the newest obligation still unheard, so three stops name all three, newest first, and the fourth
+  // has nothing left to name. Without the step-aside the first answer would repeat for as long as #44's row lived.
+  for (const pr of [44, 43, 42]) {
+    const answer = next();
+    assert.deepEqual(answer, { obligation: { kind: 'dispatch', pr, head: HEAD }, unread: null });
+    told.push(answer.obligation);
+  }
+  assert.deepEqual(next(), NOTHING);
+  // Supersession still wins inside one pull request: an earlier head of #42 is that row's own earlier head, so being
+  // told of the newer one leaves the older unnamed rather than naming it next.
+  told.length = 0;
+  s.write(owed({ pr: 42, head: HEAD, ts: new Date(NOW - 600_000).toISOString() }), owed({ pr: 42, head: OTHER }));
+  const newest = next();
+  assert.deepEqual(newest.obligation, { kind: 'dispatch', pr: 42, head: OTHER });
+  told.push(newest.obligation);
+  assert.deepEqual(next(), NOTHING, 'the earlier head of #42 is superseded, not deferred');
+  // A told pull request does not hide a newer row of itself: a fresh head is its own obligation.
+  s.write(owed({ pr: 42, head: OTHER, ts: new Date(NOW - 600_000).toISOString() }), owed({ pr: 42, head: THIRD }));
+  assert.deepEqual(next().obligation, { kind: 'dispatch', pr: 42, head: THIRD });
+  // A closed row is closed whether or not it was told of, and closing the newest leaves no older one to fall back on.
+  told.length = 0;
+  s.write(owed({ pr: 7 }), owed({ pr: 8 }), dispatched({ ts: new Date(NOW - 20_000).toISOString() }));
+  assert.deepEqual(next(), NOTHING);
 });
 
 // The reader's window and the continuation record's age are two constants in two files, and `AGES` is not exported, so

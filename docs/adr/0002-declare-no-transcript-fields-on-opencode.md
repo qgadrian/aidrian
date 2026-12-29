@@ -63,17 +63,22 @@ Three further grounds stood unanswered across the whole quorum:
   guarantee `ownTranscript` makes. A metadata-only file writes less to disk and resolves neither requirement.
 - **Declare the fields over the route directly, with no file at all.** Rejected for the same reason in its plainest
   form: `humanPrompt` over this route would be wrong in the direction that marks an unattended session attended.
-- **Leave the question open.** Rejected: it is not a missing measurement. Both measurements it waited on were taken,
-  and what remains is the vouch, which no measurement answers. An open frame invites every later slice to re-reason a
-  security question on its own.
+- **Leave the question open.** Rejected: it is not a missing measurement. The two this question waited on are both
+  taken — whether a turn's last row is stored when the idle fires, and whether anything on an entry separates a typed
+  prompt from a dispatched one — and what remains is the vouch, which no measurement answers. What is still unread,
+  whether a whole history can be paged and at what cost, is an input the transcript **fields** wait on and not one
+  this question waited on. An open frame invites every later slice to re-reason a security question on its own.
 
-**Two arguments the ruling does not rest on, so nothing here should reuse them:**
+**Two arguments for this decision that do not hold, written as the claims they are so nothing reuses them:**
 
-- The working agreement's reader rule — a reader "never passes off an empty value, a default, or the next layer's" —
-  governs a reader whose read **failed**. It does not forbid a record built from successful reads.
-- Naming a folder in `transcriptFolders` is **not** merely a label while OpenCode's own guards are off, because
-  `transcriptFolders` in `lib/hosts/index.mjs` collects folders from every adapter and the other hosts' hooks run the
-  write guard over all of them.
+- **That the working agreement's reader rule forbids a derived record.** It does not. "Never passes off an empty
+  value, a default, or the next layer's" governs a reader whose read **failed**, and a record built from successful
+  reads is none of those three.
+- **That naming a folder in `transcriptFolders` would be a mere label while OpenCode's own guards are off.** It would
+  not. `transcriptFolders` in `lib/hosts/index.mjs` collects folders from every adapter, and the other hosts' hooks
+  run the write guard over all of them, so a folder named here would be refused to an unattended session on those
+  hosts. That part is live and verified, and a later host author adding a folder should rely on it; what fails is
+  using it as a reason for **this** decision, which rests on the reader and the vouch instead.
 
 ## Consequences
 

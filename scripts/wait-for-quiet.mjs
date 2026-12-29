@@ -87,10 +87,11 @@ function parseArgs(argv) {
 
 // The deadline and the sleep are milliseconds of the monotonic clock, which no clock change moves, and seconds are
 // rounded for the reader alone: a whole-second deadline gave `--timeout 0.4` no wait at all and could cut a longer one
-// short by most of a second.
-export function handle(argv = process.argv.slice(2), { read = readProcesses } = {}) {
+// short by most of a second. `now` and `wait` are that clock's seam, so a case reads the sleep it asked for rather than
+// the wall time it happened to take.
+export function handle(argv = process.argv.slice(2), { read = readProcesses, now = () => performance.now(), wait = sleep } = {}) {
   const { once, interval, timeout } = parseArgs(argv);
-  const until = performance.now() + timeout * 1000;
+  const until = now() + timeout * 1000;
   for (;;) {
     const runs = testRuns(read());
     if (runs.length === 0) {
@@ -98,14 +99,14 @@ export function handle(argv = process.argv.slice(2), { read = readProcesses } = 
       return 0;
     }
     process.stdout.write(`${runs.map((row) => `${row.pid} ${runnerOf(row)}`).join('\n')}\n`);
-    const left = until - performance.now();
+    const left = until - now();
     if (once || left <= 0) {
       process.stderr.write(`${runs.length} node test run(s) under way${once ? '' : `, still there after ${timeout}s`}: wait, or run on a loaded machine knowingly.\n`);
       return 1;
     }
     const nap = Math.min(interval * 1000, left);
     process.stderr.write(`${runs.length} node test run(s) under way; looking again in ${seconds(nap)}, giving up in ${seconds(left)}.\n`);
-    sleep(nap);
+    wait(nap);
   }
 }
 

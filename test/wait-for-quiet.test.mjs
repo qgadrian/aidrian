@@ -56,6 +56,17 @@ test('a run of the tests is counted by the program it runs, in this checkout or 
   assert.deepEqual(testRuns(running.join('\n')).map((row) => row.pid), [5001, 5002, 5003, 5004, 5005, 5006]);
 });
 
+test('a wrapped suite counts through the run it starts, never through its wrapper', () => {
+  // Each row is judged on its own, so a named script or another package manager is seen by what it started, not by itself.
+  const wrapped = [
+    '  8001 npm run test:unit',
+    '  8002 /opt/homebrew/bin/pnpm test',
+    '  8003 make test',
+    '  8004 /usr/bin/node --test test/a.test.mjs',
+  ];
+  assert.deepEqual(testRuns(wrapped.join('\n')).map((row) => row.pid), [8004]);
+});
+
 test('a run is named by its runner and its pid, never by its arguments', () => {
   assert.equal(runnerOf(parseRow('  5001 npm test test/private.test.mjs')), 'npm test');
   assert.equal(runnerOf(parseRow('  5002 /usr/bin/node --test /elsewhere/private-checkout/test/a.test.mjs')), 'node --test');
@@ -127,7 +138,7 @@ test('a real decoy is not counted, a real test run is, and the waiter counts nei
   assert.ok(lines.includes(`${running.pid} node --test`), `the run is named by its runner: ${waited.stdout}`);
 });
 
-test('a timeout under a second is waited out, not rounded away', () => {
+test('a timeout under a second schedules the wait it names, not none at all', () => {
   const said = [];
   const quiet = (stream) => {
     const wrote = stream.write;
@@ -137,14 +148,22 @@ test('a timeout under a second is waited out, not rounded away', () => {
     };
   };
   const loud = [quiet(process.stdout), quiet(process.stderr)];
-  const started = performance.now();
-  const status = handle(['--timeout', '0.4', '--interval', '5'], { read: () => '  5001 npm test\n' });
-  const waited = performance.now() - started;
+  // The clock is the case's own, so what it reads is the sleep the code asked for, never the wall time a loaded machine gave it.
+  const naps = [];
+  let clock = 1000;
+  const status = handle(['--timeout', '0.4', '--interval', '5'], {
+    read: () => '  5001 npm test\n',
+    now: () => clock,
+    wait: (ms) => {
+      naps.push(ms);
+      clock += ms;
+    },
+  });
   for (const back of loud) back();
   assert.equal(status, 1);
-  // A whole-second deadline rounds 0.4 to zero and gives up at once; a wait is no wait if it never happened.
-  assert.ok(waited >= 400, `gave up after ${Math.round(waited)} ms of a 400 ms timeout: the wait was rounded away`);
-  assert.ok(said.some((text) => text.includes('0.4s')), `the time it names is the time it waited: ${said.join('')}`);
+  // A whole-second deadline rounds 0.4 to zero and asks for no sleep at all; a wait is no wait if it never happened.
+  assert.deepEqual(naps, [400], 'the whole timeout is slept once, then the deadline ends the wait');
+  assert.ok(said.some((text) => text.includes('looking again in 0.4s')), `it names the wait it asked for: ${said.join('')}`);
 });
 
 test('every run it found reaches a pipe, however long the list', t => {

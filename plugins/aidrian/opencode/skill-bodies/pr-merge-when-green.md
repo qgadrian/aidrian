@@ -16,12 +16,16 @@ Report this first, because it is what the person asked for:
 2. **What is still unknown here.** Nothing in this body establishes whether the checks pass, and this report
    claims nothing about them. Say so rather than leaving it to be assumed.
 3. **What a person can run, and what it will not tell them.** `aidrian pr checks` reports the check verdict, and
-   `aidrian pr checks --wait` waits for the checks and reports it once they are final. It names the pull request
+   `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a
+   failure elsewhere ends the wait at once, and reports `pending`, exit 2, once its budget has no more than
+   one further interval left, which is a budget of one interval taking no poll at all. It names the pull request
    and the head its verdict is about, in the line it prints and in its JSON, and refuses rather than answer for a
    head it could not read. A draft whose proving checks a workflow holds back is **`unproven`, exit 4**, not `ready`:
    it lists them as draft skips, nothing failed there and nothing was proven either, so that verdict is no pass and
-   may not be reported as one. A `ready` verdict says every row the forge reported passed, which in a project whose
-   `requiredChecks` names no check is not evidence that any test, lint, type check or build ran at all.
+   may not be reported as one. A `ready` verdict says every row it weighed passed, apart from the ones it
+   names as skipped or as held back on the draft, and it weighs only the rows that still speak for the head,
+   so a row a later run of the same workflow replaced is not among them. In a project whose
+   `requiredChecks` names no check that is not evidence that any test, lint, type check or build ran at all.
    What a skip means is the project's own `github` configuration, which
    this body does not read and must not assert: every `requiredChecks` entry must succeed, and whether any
    other skip counts as unexpected depends on that project's `conditionalChecks`. Whoever runs it reads those

@@ -13,8 +13,16 @@ aidrian test changed  # before a push: the test files closest to the change
 npm run check    # npm run check:static && npm test, what CI runs on a pull request and on main
 ```
 
-`npm run check:static` is everything but the tests: the generated-files check, `aidrian check` on the example and on
-this repository, `npm run lint`, the version check, and the code-shape scan. For each of Node 22, 24, and 26, CI runs it
+In a checkout where `npm ci` has not run there is nothing to run the rest against, and `npm run check` says so in its
+first command: the [vendored-parser](working-agreement.md#rules-for-every-change) check names that step and reports
+nothing about the copy, since not a byte of it was read. It runs first for that reason — `scripts/build.mjs` reads a
+devDependency at module scope, so with it ahead the run ends on Node's own loader trace instead, which names no step.
+A task worktree under `.worktrees/` resolves the main checkout's packages, which serve it only while they match its own
+pins: a branch that moves a dependency needs `npm ci` of its own, as do a clone and a worktree that resolves none above it.
+
+`npm run check:static` is everything but the tests: the vendored-parser check, the generated-files check,
+`aidrian check` on the example and on this repository, `npm run lint`, the version check, and the code-shape scan.
+For each of Node 22, 24, and 26, CI runs it
 as `Static checks (Node N)` and the tests as `Tests (Node N, 1/6)` to `Tests (Node N, 6/6)`, a sixth of the test files
 each, every file whole in one shard and held to its [budget](test-processes.md#child-process-budget) there. Each of those jobs
 that passes uploads a record of it, `passed-tests-nodeN-shardS` or `passed-static-nodeN`. `Check (Node N)`, the required

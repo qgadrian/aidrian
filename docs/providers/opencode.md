@@ -538,7 +538,7 @@ config declares a server is a role that is wrong for everyone else, and a person
 project's generated output is what the linked-folder refusal exists to prevent.
 
 The residual that leaves, in full. A second tool can bear the same action as the rule, and the rule then covers it:
-where an approval for that action is saved — OpenCode 2.6.7 keys a saved approval by the action, and whether a given
+where an approval for that action is saved — OpenCode keys a saved approval by the action, and whether a given
 call prompts, saves or resolves at all is its resolution and not this table's — **that one approval covers the colliding
 tool as well as the granted one**. What bounds it is the host's own naming: a tool's effective name is
 `<namespace>_<normalized name>`, so the two tools collapse in the **registry**, not only in the permission action. The
@@ -1188,7 +1188,7 @@ label names the profile last applied, so it stays after a manual model switch or
 cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
 OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
-Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
+Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode has no
 plugin slot in the row that shows the agent and model.
 
 `openai` uses GPT-6.3 Astra, with low effort for coordination, exploration, testing
@@ -2447,9 +2447,9 @@ temporary home. The loopback model and its connections close even on failure.
 - `AIDRIAN_NODE` reaches only the bridge's hook scripts. The `aidrian` and `aidrian-knowledge` commands run `node`
   from the shell's `PATH`, so a shell where only `AIDRIAN_NODE` names Node records the ledger through its hooks while
   `aidrian session snapshot` in that shell fails: put Node 22 on the shell's `PATH` as well.
-- A `--standalone` command of OpenCode 2.4.0 does not load a project's `.env` into the private server its plugins run
+- On OpenCode 2.4.0 a `--standalone` command did not load a project's `.env` into the private server its plugins run
   in: a dummy variable in a `.env` at the start folder and at its parent reached no plugin. Whether the background
-  service loads one has not been checked.
+  service loads one was not checked, and neither has been read again since.
 
 ### How OpenCode's server listens
 

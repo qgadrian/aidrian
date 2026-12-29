@@ -96,7 +96,10 @@ test('the folder a session calls the command from is named as a cache folder tha
   // Nothing in the plugin can answer a call once that folder is gone, so the whole fix is what a session was told
   // before it: where the folder is, that a removal strands the session that is running, and which copy still answers.
   // test/bin-wrapper.test.mjs holds the behaviour this prose promises.
-  const running = section('## Running aidrian').replaceAll(/\s+/gu, ' ');
+  // The one bullet, not the whole section: another bullet of it must not satisfy a claim about the eviction.
+  const running = section('## Running aidrian').split(/^- /mu).map((text) => text.replaceAll(/\s+/gu, ' '))
+    .find((text) => text.startsWith('**That folder is a cache directory'));
+  assert.ok(running, 'Running aidrian holds no bullet for the folder vanishing under a running session');
   assert.match(running, /opencode\/npm\/git-aidrian-<hash>\/<timestamp>\/node_modules\/aidrian\/bin/u,
     'the section does not place the folder on a PATH it gives inside the OpenCode package cache');
   assert.match(running, /resolves that exact timestamped path once/u,
@@ -107,11 +110,8 @@ test('the folder a session calls the command from is named as a cache folder tha
   // one as the recovery would send a reader to a session holding the same dead path.
   assert.match(running, /reuses the copy the service already loaded/u,
     'the section offers no account of what a session started after the removal gets');
-  assert.match(running, /opencode service restart/u, 'the section names nothing that loads the plugin again');
   assert.match(running, /has not been read here/u,
     'the section states the refetch as read, where no trial here has read it');
-  assert.match(running, /fresh session/u,
-    'the section lets the restart stand as the proof, where only a session that loaded the plugin again is one');
   assert.match(running, /at that exact\s*path/u,
     'the section does not say that only the files back at the same path reach the session that is running');
   assert.match(running, /the switch is silent/u,
@@ -129,6 +129,17 @@ test('the folder a session calls the command from is named as a cache folder tha
   assert.ok(entry, 'the symptom a removed install shows is in no troubleshooting entry');
   assert.match(entry, /\(#running-aidrian\)/u,
     'the troubleshooting entry for that symptom does not reach the section that accounts for it');
+  // Both passages tell a reader how to get out, so each carries the same three distinctions, and reverting either one
+  // fails here: a restart is not itself the load, the executable has to be inside the package meant, and a `run` line
+  // is no proof that a check came back, since the trace writes one for a missing script, a timeout and a failed exit
+  // alike and names no session.
+  for (const [where, text] of [['Running aidrian', running], ['Troubleshooting', entry]]) {
+    assert.match(text, /drops the copy/u, `${where} reads the restart as the load itself`);
+    assert.match(text, /loads the plugin again/u, `${where} does not say what loads the plugin after a restart`);
+    assert.match(text, /fresh session/u, `${where} does not send the reader to a session that loaded the plugin again`);
+    assert.match(text, /inside the intended package/u, `${where} takes any lookup of the command for the copy returning`);
+    assert.match(text, /names no session/u, `${where} lets a trace line stand as proof that a check came back`);
+  }
 });
 
 // One bullet of a list, from its bold lead up to the next bullet's lead.

@@ -47,9 +47,16 @@ export function serviceRoute(file) {
   return { origin: origin.origin, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` };
 }
 
-// One page of a session's messages, oldest first, or the page after `cursor`.
-export function messageRoute(origin, sessionID, { limit = PAGE, cursor } = {}) {
+// The entry types the route filters by, as `@opencode/client` declares them in `MessageListInput`. Asking for `user`
+// alone is what a reader of the Human's typed prompts wants: no other entry's text is in the response at all.
+export const TYPES = Object.freeze(['agent-switched', 'model-switched', 'location-switched', 'user', 'synthetic',
+  'system', 'skill', 'shell', 'assistant', 'compaction', 'idle']);
+
+// One page of a session's messages, oldest first, or the page after `cursor`, of one entry type when `type` names one.
+// A type the route does not know is refused with 400 rather than ignored, so an unknown one is left out here.
+export function messageRoute(origin, sessionID, { limit = PAGE, cursor, type } = {}) {
   const query = new URLSearchParams(cursor === undefined ? { limit: String(limit), order: 'asc' } : { limit: String(limit), cursor });
+  if (TYPES.includes(type)) query.set('type', type);
   return `${origin}/api/session/${encodeURIComponent(sessionID)}/message?${query}`;
 }
 
@@ -82,15 +89,16 @@ export async function readPage(route, sessionID, options = {}, call = fetch) {
   return { status: response.status, rows: projectRows(page), cursor: page?.cursor?.next };
 }
 
-// `node scripts/opencode-service-route-proof.mjs <sessionID>` from any process of the account that runs OpenCode.
-// It reads one page of that session and prints the shape alone.
+// `node scripts/opencode-service-route-proof.mjs <sessionID> [type]` from any process of the account that runs
+// OpenCode. It reads one page of that session, of one entry type when a known one is named, and prints the shape alone.
 export async function main(argv = process.argv.slice(2), env = process.env) {
-  const sessionID = argv[0];
+  const [sessionID, type] = argv;
   if (!text(sessionID)) return { status: 'no session id given' };
+  if (type !== undefined && !TYPES.includes(type)) return { status: 'no such entry type' };
   const file = serviceFile(env);
   const route = serviceRoute(file);
   if (!route) return { status: 'no service records itself where this command can read it' };
-  const page = await readPage(route, sessionID);
+  const page = await readPage(route, sessionID, { type });
   return describe(page.rows, { status: page.status, cursor: page.cursor });
 }
 

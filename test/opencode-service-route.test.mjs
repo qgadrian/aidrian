@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { describe as shapeOf, main, messageRoute, projectRows, readPage, serviceFile, serviceRoute }
+import { describe as shapeOf, main, messageRoute, projectRows, readPage, serviceFile, serviceRoute, TYPES }
   from '../scripts/opencode-service-route-proof.mjs';
 
 const PASSWORD = 'service-password-not-a-real-one';
@@ -76,6 +76,21 @@ test('the route asks for one ascending page, then follows the cursor', () => {
   assert.ok(messageRoute('http://127.0.0.1:49374', 'a/b').includes('a%2Fb'));
 });
 
+test('one entry type can be asked for alone, and only a type the route knows', () => {
+  assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { type: 'user' }),
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc&type=user');
+  assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { cursor: 'c', type: 'synthetic' }),
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&cursor=c&type=synthetic');
+  // The route refuses an unknown type with 400 rather than ignoring it, so one never reaches it from here.
+  for (const type of ['notatype', '', null, 'USER', 'user; drop']) {
+    assert.ok(!messageRoute('http://127.0.0.1:49374', 'ses_one', { type }).includes('type='), `${type} reached the route`);
+  }
+  // The declared union, which is what makes `user` askable apart from `synthetic`.
+  for (const type of ['user', 'synthetic', 'assistant', 'compaction', 'system', 'idle', 'skill', 'shell']) {
+    assert.ok(TYPES.includes(type), `${type} is not in the declared union`);
+  }
+});
+
 test('the probe starts no process: a read is a request, never a command that could start a service', () => {
   const source = readFileSync(new URL('../scripts/opencode-service-route-proof.mjs', import.meta.url), 'utf8');
   // The import, however it is written, and a call to any of the launchers. `opencode api` is the command whose bare
@@ -111,13 +126,19 @@ test('a page reaches the probe only with the service header, and a refusal reads
   assert.deepEqual(await main(['ses_one'], { XDG_STATE_HOME: state }),
     { status: 200, count: 2, types: { user: 1, assistant: 1 }, first: 1798539937834, last: 1798539941928, more: true });
 
+  // The Human's own prompts asked for apart, which is the read that leaves every other entry's text unrequested.
+  assert.equal((await main(['ses_one', 'user'], { XDG_STATE_HOME: state })).status, 200);
+
   const wrong = { origin: `http://127.0.0.1:${port}`, authorization: 'Basic wrong' };
   assert.deepEqual(await readPage(wrong, 'ses_one'), { status: 401, rows: null, cursor: undefined });
   assert.deepEqual(asked.map(call => call.url), ['/api/session/ses_one/message?limit=100&order=asc',
+    '/api/session/ses_one/message?limit=100&order=asc&type=user',
     '/api/session/ses_one/message?limit=100&order=asc']);
 
-  // No session id, and no service record where the command can read it, each report the absence rather than reading.
+  // No session id, an entry type the route does not know, and no service record where the command can read it each
+  // report the absence rather than reading.
   assert.deepEqual(await main([], { XDG_STATE_HOME: state }), { status: 'no session id given' });
+  assert.deepEqual(await main(['ses_one', 'notatype'], { XDG_STATE_HOME: state }), { status: 'no such entry type' });
   assert.deepEqual(await main(['ses_one'], { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-empty-')) }),
     { status: 'no service records itself where this command can read it' });
 });

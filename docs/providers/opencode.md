@@ -4110,6 +4110,22 @@ header answered 401. The probe keeps the type, the id and the time of each entry
 returns the Human's typed prompt and every tool result with it; `test/opencode-service-route.test.mjs` fails if that
 projection widens, and fails on a probe that imports a process launcher.
 
+**One entry type can be asked for alone**, and this is what makes a reader of typed prompts cheap and narrow rather
+than a reader of everything. `@opencode/client@2.6.6` declares the filter in `MessageListInput` as
+`agent-switched | model-switched | location-switched | user | synthetic | system | skill | shell | assistant |
+compaction | idle`, and on 2.6.7 the route honours it live: one root answered 62 entries unfiltered
+(`user: 1, assistant: 58, idle: 1, system: 1, synthetic: 1`, 409,971 bytes), the same read with `type=user` answered
+that one prompt alone in 4,953 bytes, `type=synthetic` the one synthetic entry, and `type=notatype` was refused with
+400 rather than ignored. A reader of the Human's prompts therefore never receives an assistant reply or a tool result
+at all.
+
+**A send-back is not a prompt on this route, and that is a live reading, not a declaration.** `SessionMessageSynthetic`
+is its own entry with `type: "synthetic"`, and the root read above contained one: OpenCode delivers a dispatched
+child's background result as a synthetic message, and the bridge's own send-back is synthetic too
+(`opencode/call.mjs` `WOKEN`, `bridge.mjs` `session.synthetic`). Neither arrives labelled `user`. What a `user` row
+does not carry is how its text was submitted — a typed prompt and one an application submitted through the API are
+one shape, here as on the other hosts.
+
 Three things this route is not, each of which a reader has to handle rather than assume away:
 
 - **`opencode api` is not the way in.** Its bare form makes a request to the running server, but when the state folder
@@ -4128,12 +4144,7 @@ What this does **not** establish, and what the [transcript fields](adding-a-host
 before any of them is declared over this route:
 
 - That the final assistant row of a turn is stored by the time `experimental.idle` fires. Every reading here was taken
-  from a shell during a turn, not from a Stop script at the idle the bridge routes.
-- That a send-back is distinguishable from a typed prompt on this route. The host does distinguish the two as message
-  types in session context — `opencode/call.mjs` `WOKEN` reads `user` and `synthetic` apart, and the bridge's own
-  send-back is `synthetic` — but no reading here contained one, so that a `synthetic` row never arrives labelled `user`
-  is unverified. `humanPrompt` is wrong in the direction that matters if it is not: it would mark a session attended
-  on the plugin's own text.
+  from a shell during a turn, not from a Stop script at the idle the bridge routes. This is the one measurement left.
 - Where a derived file would live. The shared reader takes `ownTranscript` as a real path read as JSON Lines, and
   vouches for it by location: the host keeps it where an unattended session cannot write. Nothing the host keeps here
   is such a file, so one would be derived from this route and written by the bridge or the hook, which makes the
@@ -4141,6 +4152,8 @@ before any of them is declared over this route:
   refuse. That is a decision, not a missing measurement.
 - Whether the Human's prompt text may be written to such a file at all. `humanPrompt` and `entryTime` read a typed
   prompt and its time; the projection above keeps neither text nor any part, and widening it is a privacy surface.
+  The `type=user` filter narrows the question to the prompts alone, which is the smallest form it can take; it does
+  not answer it.
 
 ## Historical price estimates
 
@@ -4322,7 +4335,7 @@ input it waits for, never "unsupported":
 
 | Part | On this host | The input it waits for |
 |---|---|---|
-| A complete installed history reader | Not declared, and no longer unreachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell" — but the rows themselves do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives ([the service's message route](#the-running-services-message-route)). | Not the source any more: the four checks that section ends on, which are a provenance reading, an idle-timing reading, and two decisions about a derived file and the prompt text in it. Until they are answered the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
+| A complete installed history reader | Not declared, and no longer unreachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell" — but the rows themselves do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives, with the Human's own prompts askable apart from a send-back ([the service's message route](#the-running-services-message-route)). | Not the source any more: one measurement, whether a turn's last row is stored at the idle the bridge routes, and two decisions, where a derived file lives and whether the prompt text goes in it. Until they are answered the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
 | Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
 | A trusted fresh destination | Not reachable, and the adapter is the only thing in the way: with no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. The host half is measured and present — a parentless create starts a session in a directory it names, a linked worktree included ([the trial](#named-model-profiles)). | An adapter that names a folder for a new session, and verifies it first, since the host accepts a path that does not exist. |
 | Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |

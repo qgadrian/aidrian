@@ -25,6 +25,13 @@ another source, or, where extra rows are allowed, assert each required member an
 A pinned count breaks when another branch adds an unrelated row, after both branches passed their checks alone.
 The [child-process budgets](test-processes.md#child-process-budget) cap cost and hold no set, so they stay counts.
 
+A digest or a required phrase over text proves that the text did not change, never that it is still true.
+Where text a session receives states what a function does, derive the claim from the function: run it over the rows
+the claim is about and assert its answer, so a change to the function fails the case that quotes the text and names
+the text to re-read. Keep the digest beside it — one catches a changed text, the other a changed meaning, and dropping
+either trades one blind spot for another. `test/opencode-merge-bodies.test.mjs` holds both over the OpenCode bodies'
+claims about `aidrian pr checks`.
+
 ## Keep the evidence of a run
 
 - Keep a run's whole output in a file and filter the file, never the stream: a filter on the stream loses the

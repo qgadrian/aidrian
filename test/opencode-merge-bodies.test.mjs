@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { computeVerdict, EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { computeVerdict, EXIT_BY_VERDICT, proves, runChecks } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { titleSection } from './doc-sections.mjs';
 import { checkNotice, limited, offeredSkills, opening } from './opencode-skill-catalog-fixture.mjs';
@@ -358,9 +358,62 @@ const verdictFor = (rows, draft) => computeVerdict(rows, { requiredChecks: ['Tes
 const clauseFor = (verdict) => `\`${verdict}\`, exit ${EXIT_BY_VERDICT[verdict]}`;
 const DRAFT_CLAUSE = clauseFor(verdictFor(HELD_BACK_DRAFT, true));
 
-const CHECKS_CAVEAT = [DRAFT_CLAUSE, 'is not evidence that any test', "the project's own `github` configuration",
-  'every `requiredChecks` entry must succeed', "depends on that project's `conditionalChecks`",
-  'must not assert', 'names the pull request and the head its verdict is about',
+// The rest of the caveat, by the same argument. DRAFT_CLAUSE derives one clause from the function, and it was the one
+// clause that had already gone false; every other thing the bodies say `aidrian pr checks` does was still a phrase
+// nothing read against the code, so the next drift would be as invisible as that one. A digest proves the text did not
+// change, never that it is still true, and a required phrase proves only that someone wrote it.
+// So each remaining claim is written as the pair it really is: the phrase the bodies carry, and the reading of
+// `computeVerdict` that makes the phrase true. `holds` must be true and `contrast` false - `contrast` is the same
+// reading with the claim's own condition taken away, so a predicate that would pass whatever the function answered
+// fails here rather than pinning nothing. A change to the verdict function then fails on the claim that quotes it, with
+// the phrase and the bodies to re-read in the message, while every digest in this file stays green.
+// The rows are the shapes the claims are about; nothing here needs a repository, a forge or a config file.
+const HELD_BACK = HELD_BACK_DRAFT.filter((row) => row.state === 'SKIPPED').map((row) => row.name);
+// A label sweep and a change detector: the rows a draft-gated workflow reports when no job of its own has run.
+const SWEEP = [{ name: 'Label sweep', state: 'SUCCESS' }, { name: '🔎 Detect Changes', state: 'SUCCESS' }];
+const TWO_REQUIRED = (lint) => [{ name: 'Tests', state: 'SUCCESS' }, { name: 'Lint', state: lint }];
+const WITH_SKIP = [{ name: 'Tests', state: 'SUCCESS' }, { name: 'Deploy preview', state: 'SKIPPED' }];
+const answer = (rows, policy, draft = false) => computeVerdict(rows, policy, { draft });
+const MATRIX = { requiredChecks: ['Tests'] };
+const BOTH = { requiredChecks: ['Tests', 'Lint'] };
+
+const CLAIMS = [
+  { claim: 'the required rows a draft held back are listed as draft skips, and nothing failed there',
+    why: 'they are in `draft_skips` and not in `failing`: on the draft they have not run, and off it the same rows fail',
+    phrases: ['as draft skips'],
+    holds: () => {
+      const given = answer(HELD_BACK_DRAFT, MATRIX, true);
+      return HELD_BACK.every((name) => given.draft_skips.includes(name)) && given.failing.length === 0;
+    },
+    contrast: () => HELD_BACK.every((name) => answer(HELD_BACK_DRAFT, MATRIX).draft_skips.includes(name)) },
+  { claim: 'a `ready` verdict says the reported rows passed, which with `requiredChecks` naming no check proves nothing ran',
+    why: 'off the draft a head with nothing failing is `ready` while `proves` is false, so the verdict is no evidence a job ran',
+    phrases: ['says every row the forge reported passed', 'is not evidence that any test'],
+    holds: () => answer(SWEEP, { requiredChecks: [] }).verdict === 'ready' && !proves(SWEEP, []),
+    // The condition removed: a policy naming a check these rows did pass. Then `ready` is evidence, so the claim is
+    // about the empty policy rather than about `ready` never proving anything.
+    contrast: () => !proves(SWEEP, ['Label sweep']) },
+  { claim: 'every `requiredChecks` entry must succeed, not just one of them',
+    why: 'one entry with no passing row keeps the verdict off `ready`, and with both passing the same rows reach it',
+    phrases: ['every `requiredChecks` entry must succeed'],
+    holds: () => answer(TWO_REQUIRED('SKIPPED'), BOTH).verdict !== 'ready',
+    contrast: () => answer(TWO_REQUIRED('SUCCESS'), BOTH).verdict !== 'ready' },
+  { claim: "whether another skip counts as unexpected depends on the project's `conditionalChecks`",
+    why: 'the same skipped row is an ordinary skip when the list is empty and an unexpected skip when it names something else',
+    phrases: ["depends on that project's `conditionalChecks`"],
+    holds: () => answer(WITH_SKIP, MATRIX).skipped.includes('Deploy preview')
+      && answer(WITH_SKIP, { ...MATRIX, conditionalChecks: ['Docs'] }).unexpected_skips.includes('Deploy preview'),
+    // And when the list names that very check it may skip again, so the answer follows the list rather than the row.
+    contrast: () => answer(WITH_SKIP, { ...MATRIX, conditionalChecks: ['Deploy preview'] }).unexpected_skips.includes('Deploy preview') },
+];
+
+// The caveat is the derived draft clause, every claim's own phrases, and the clauses that assert nothing about the
+// function - who reads the configuration, and which pull request a bare call resolves to. Drawing the claim phrases
+// from the table rather than restating them keeps one list: a phrase cannot be required here while no reading of the
+// function stands behind it.
+const CHECKS_CAVEAT = [DRAFT_CLAUSE, ...CLAIMS.flatMap((entry) => entry.phrases),
+  "the project's own `github` configuration", 'must not assert',
+  'names the pull request and the head its verdict is about',
   'check both against the pull request in hand'];
 
 test('every delivered body that names the checks command carries its caveat, whichever body it is', async () => {
@@ -378,6 +431,51 @@ test('every delivered body that names the checks command carries its caveat, whi
       'A `ready` verdict is not on its own evidence that a pull request is green'].some((clause) => body.includes(clause)),
     `${id}: the body does not say a ready verdict alone is no evidence that a pull request is green`);
   }
+});
+
+// A stub forge for the one claim that is about what the command prints rather than what the verdict function answers.
+// `runChecks` takes the forge and the remote list as seams, so nothing here reaches gh, git or a repository, and the
+// remote list is passed explicitly because the default reads this checkout's remotes with git.
+const STUB_HEAD = 'a'.repeat(40);
+const stubForge = (rows) => ({ checks: () => rows, change: () => ({ number: 7, headRefOid: STUB_HEAD, isDraft: false }) });
+
+test('every claim a delivered body makes about the checks command is the answer the command gives', async (t) => {
+  const entries = await delivered();
+  const naming = MERGE_SKILLS.filter((id) => entries.get(id).content.includes('`aidrian pr checks`'));
+  assert.deepEqual(naming, MERGE_SKILLS, 'both bodies do name it, so both are governed');
+  const bodyOf = (id) => read(path.join(PLUGIN, 'opencode/skill-bodies', `${id}.md`));
+  for (const { claim, why, phrases, holds, contrast } of CLAIMS) {
+    // The phrase is really in every body the claim governs, so the tie is between a claim some text makes and the
+    // code: a claim no body states would hold the function to a rule nothing told a session.
+    for (const id of naming) {
+      for (const phrase of phrases) {
+        assert.ok(bodyOf(id).includes(phrase), `${id}: the claim "${claim}" is tied to the code but not stated: ${JSON.stringify(phrase)}`);
+      }
+    }
+    assert.ok(holds(),
+      `lib/pr-checks.mjs no longer answers as the delivered bodies say: ${claim} (${why}). Re-read ` +
+      `${phrases.map((phrase) => JSON.stringify(phrase)).join(' and ')} in opencode/skill-bodies/pr-auto-merge.md and ` +
+      'opencode/skill-bodies/pr-merge-when-green.md against the function, correct what is no longer true, then set the ' +
+      'delivered digests. No digest in this file moves on a change to the function, which is why this case exists.');
+    assert.ok(!contrast(), `${claim}: the reading would be true whatever the function answered, so it pins nothing`);
+  }
+  // The claim that is about the printed answer rather than the verdict: both bodies tell a person to check the pull
+  // request and the head the command names against the one in hand, which is only advice while the command names them.
+  // It is the claim that already went false once in the other direction (CONTRADICTED below), so it is read from
+  // `runChecks` itself, in the line and in the JSON, the two forms the bodies send a person to.
+  const printed = [];
+  t.mock.method(console, 'log', (line) => printed.push(line));
+  const config = { github: { requiredChecks: ['Tests'] } };
+  assert.equal(await runChecks(['7'], config, stubForge([{ name: 'Tests', state: 'SUCCESS' }]), () => []), 0);
+  assert.equal(await runChecks(['7', '--json'], config, stubForge([{ name: 'Tests', state: 'SUCCESS' }]), () => []), 0);
+  const [line, json] = [printed.at(-2), JSON.parse(printed.at(-1))];
+  const identifies = 'names the pull request and the head its verdict is about';
+  for (const id of naming) assert.ok(bodyOf(id).includes(identifies), `${id}: ${identifies}`);
+  assert.ok(line.includes('#7') && line.includes(STUB_HEAD),
+    `the printed verdict names neither the pull request nor the head, so both bodies say it ${identifies} and it does ` +
+    `not: ${JSON.stringify(line)}`);
+  assert.deepEqual([json.number, json.head], [7, STUB_HEAD],
+    'the --json answer names neither the pull request nor the head, which both bodies send a person to read');
 });
 
 // The guide carries the same handover on the page a person reads before any body, and that is the surface the drift

@@ -257,6 +257,8 @@ test('a project key never joins a lesson in the plugin\'s inbox, and a plugin-in
   assert.doesNotMatch(kept.stdout, /Moved to/);
   assert.deepEqual((await plugin.json(['list', 'ffff0001'])).map((row) => row.target), ['project']);
   assert.deepEqual((await consumer.json(['list'])).map((row) => row.id).includes('ffff0001'), false);
+  // And the record says so, so a line of it that names no project still has a writer a reader can name.
+  assert.match((await plugin.run(['list', 'ffff0001'])).stdout, new RegExp(`\\n {10}project: ${pluginProjectId()}\\n`));
 });
 
 test('a lesson that joins a holder by key brings only its occurrences: the holder keeps its labels and its fix', (t) => {
@@ -536,7 +538,8 @@ test('list shows open lessons by tier then age, filters them, and shows one in f
   assert.deepEqual((await json(['list', '--all'])).map((row) => row.id), [mid, old, urgent], 'open first');
   assert.match((await run(['list'])).stdout, new RegExp(`^${mid}  \\d{4}-\\d\\d-\\d\\d  \\[P2 open -/gap\\]  costly retry\\n${old}  .*\\[P3 open project/improvement\\]  old polish\\n$`));
   const full = (await run(['list', urgent])).stdout;
-  assert.match(full, new RegExp(`^${urgent}  .*\\[P1 resolved: mechanism -/bug\\]  lost a commit\\n {10}planner @ main, session session-1\\n {10}lost a commit\\n {10}mechanism \\d{4}-\\d\\d-\\d\\d: abc1234\\n$`));
+  // Stored text is labelled and indented under its label, so no line of it stands where a heading of the record does.
+  assert.match(full, new RegExp(`^${urgent}  .*\\[P1 resolved: mechanism -/bug\\]  lost a commit\\n {10}captured: planner @ main, session session-1\\n {10}note: lost a commit\\n {10}mechanism \\d{4}-\\d\\d-\\d\\d: abc1234\\n$`));
   assert.equal((await run(['list', 'ffffffff'])).stderr, 'no lesson with id ffffffff\n');
   assert.equal((await run(['list', '--status', 'done'])).stderr, '--status must be open, resolved, or all\n');
   assert.equal((await run(['list', '--limit', '0'])).stderr, '--limit takes a whole number above 0\n');
@@ -560,6 +563,245 @@ test('resolve appends the resolution, needs a link, reads it from stdin, and rec
   assert.equal((await run(['resolve', first, '--outcome', 'dropped', '--link', 'x'])).stderr, 'resolve needs --outcome mechanism|rule|issue|merged|rejected\n');
   assert.equal((await run(['resolve', first, '--outcome', 'merged', '--link', 'ffffffff'])).stderr, 'merged needs --link to name a lesson; no lesson with id ffffffff\n');
   assert.equal((await run(['resolve', first, '--outcome', 'merged', '--link', first])).stderr, 'a lesson cannot be merged into itself\n');
+});
+
+test('update --expect amends a resolved lesson: the correction is read beside what it corrects, and replaces nothing', async (t) => {
+  const { run, pipe, inbox, rows, json, add } = setup(t);
+  const id = await add('the --judge check reads the agent type, not the id the host returned');
+  const was = 'aidrian report reviews: no round judged by an agent type. Residual, not fixed here: nothing checks the id';
+  const now = 'aidrian report reviews: no round judged by an agent type; the residual landed in def5678 on the same branch';
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', was])).status, 0);
+  const before = readFileSync(await inbox(), 'utf8');
+  // The amendment path, and nothing else: without it this call fails on an unknown option or on `update` needing a label.
+  const amended = await run(['update', id, '--expect', now]);
+  assert.equal(amended.status, 0, `an amendment to a resolved lesson's expect line must be accepted: ${amended.stderr}`);
+  assert.ok(readFileSync(await inbox(), 'utf8').startsWith(before), 'every earlier line is byte for byte the same: the correction is appended, never written over the resolution');
+  const row = (await rows()).at(-1);
+  assert.deepEqual({ ...row, at: undefined }, { event: 'amend', id, at: undefined, expect: now }, 'the row is its own event, carrying only the corrected line');
+  const [lesson] = await json(['list', id]);
+  assert.deepEqual(
+    [lesson.status, lesson.outcome, lesson.link, lesson.expect, lesson.resolutions.length, lesson.resolutions[0].expect],
+    ['resolved', 'mechanism', 'abc1234', was, 1, was],
+    'the outcome, the link, and the resolution row with its expect line are untouched: an amendment is no second resolution',
+  );
+  assert.deepEqual(lesson.amendments, [{ at: row.at, expect: now, note: null, after: 0, project: null }], 'the correction names the resolution it follows, by replay order');
+  // Both texts and both dates are readable from the record itself, the correction inside the fix it corrects.
+  const full = (await run(['list', id])).stdout;
+  const day = (at) => String(at).slice(0, 10);
+  assert.match(full, new RegExp(`\\n {10}mechanism ${day(lesson.resolvedAt)}: abc1234\\n {10} {2}expect: ${was.replace(/[.]/gu, '\\.')}\\n {10} {2}amended ${day(row.at)}\\n {10} {4}expect: ${now}\\n`));
+  assert.match(full, new RegExp(`^${id}  .*\\[P2 resolved: mechanism amended\\]`), 'the listing says the record carries a correction, so a reader reads it in full');
+  assert.equal(
+    amended.stdout,
+    `${id}  ${day(lesson.at)}  [P2 resolved: mechanism amended]  the --judge check reads the agent type, not the id the host returned\n`
+      + `amended ${day(row.at)}, corrects the mechanism of ${day(lesson.resolvedAt)}, fix 1 of 1\n  expect: ${now}\n`,
+    'the answer names which fix the correction belongs to, by its place as well as its date',
+  );
+  // The guard stays as it was: a resolved lesson takes no second outcome, however the amendment arrived.
+  assert.equal((await run(['resolve', id, '--outcome', 'rule', '--link', 'docs/x.md'])).stderr, `no open lesson with id ${id}\n`);
+  // A second amendment, its text piped in, keeps the first: corrections append.
+  assert.equal((await pipe(['update', id, '--note', '-'], 'the cause named in the note was disproved by pull request 1385\n')).status, 0);
+  assert.deepEqual((await json(['list', id]))[0].amendments.map((item) => [item.expect, item.note]), [
+    [now, null],
+    [null, 'the cause named in the note was disproved by pull request 1385'],
+  ]);
+  assert.equal((await json(['list', id]))[0].note, 'the --judge check reads the agent type, not the id the host returned', 'the note itself still reads as it was captured');
+  assert.match((await run(['list', id])).stdout, /not the id the host returned\n {10}amended \d{4}-\d\d-\d\d\n {10} {2}note: the cause named in the note was disproved/u,
+    'a correction to the note alone is read under the note, not under a fix');
+});
+
+test('an amendment refuses empty text, two piped fields, and any label or triage change, and writes nothing', async (t) => {
+  const { run, pipe, inbox, json, add } = setup(t);
+  const id = await add('an open lesson whose note needs a correction');
+  assert.equal((await run(['update', id, '--note', 'the cause is the hook, not the agent'])).status, 0, 'an open lesson is amendable too: its note can be wrong before anyone fixes it');
+  assert.deepEqual((await json(['list', id])).map((row) => [row.status, row.outcome, row.amendments.length]), [['open', null, 1]], 'an amendment never resolves a lesson');
+  const before = readFileSync(await inbox(), 'utf8');
+  const failures = [
+    [['--expect', '  '], '', '--expect takes the text that corrects the lesson'],
+    [['--note', ''], '', '--note takes the text that corrects the lesson'],
+    [['--expect', '-'], ' \n', '--expect - read nothing from stdin; pipe the text in or pass --expect <text>'],
+    [['--expect', '-', '--note', '-'], 'x', 'only one of --expect and --note reads stdin; pass the other as text'],
+    [['--expect', 'x', '--tier', 'P1'], '', '--expect and --note amend the lesson and take no --tier, --kind, or --target; change those in an update of their own'],
+    [['--note', 'x', '--triage', '-'], JSON.stringify(TRIAGE), '--expect and --note amend the lesson and take no --triage; record what triage found in an update of its own'],
+    // An expect line belongs to a fix, and a correction recorded before the first one would name no fix for a re-check.
+    [['--expect', 'report: x drops'], '', `--expect corrects the expect line of a fix, and ${id} has none: correct its note with --note, or record the line when you resolve it as a fix`],
+  ];
+  for (const [args, input, message] of failures) {
+    const result = await pipe(['update', id, ...args], input);
+    assert.deepEqual([result.status, result.stderr], [1, `${message}\n`], args.join(' '));
+  }
+  assert.equal(readFileSync(await inbox(), 'utf8'), before, 'no row was appended');
+});
+
+test('each correction is read under the fix it corrects, on a lesson fixed, reopened, and fixed again', async (t) => {
+  const { run, pipe, add } = setup(t);
+  const id = await add('the planner re-reads every doc');
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'aaa1111', '--expect', 'report: no re-read'])).status, 0);
+  assert.equal((await run(['update', id, '--expect', 'report: no re-read, per dispatch'])).status, 0);
+  await pipe(['add', '--same', id], 'it happened again');
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'bbb2222', '--expect', 'report: no re-read at all'])).status, 0);
+  const second = await run(['update', id, '--expect', 'report: no re-read at all, read per session']);
+  assert.equal(second.status, 0);
+  // Both fixes are a `mechanism` of the same day, so the answer tells them apart by place, not by date alone.
+  assert.match(second.stdout, /\namended \d{4}-\d\d-\d\d, corrects the mechanism of \d{4}-\d\d-\d\d, fix 2 of 2\n/u);
+  assert.match(second.stdout, /\namended \d{4}-\d\d-\d\d, corrects the mechanism of \d{4}-\d\d-\d\d, fix 1 of 2\n/u);
+  // Two fixes, two corrections: each sits inside its own fix, so no reader matches them by date.
+  const shown = (await run(['list', id])).stdout.split('\n').filter((line) => /mechanism \d|expect:|amended /u.test(line)).map((line) => line.trimEnd());
+  assert.deepEqual(shown.map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>')), [
+    '          mechanism <date>: aaa1111; seen 1 more since',
+    '            expect: report: no re-read',
+    '            amended <date>',
+    '              expect: report: no re-read, per dispatch',
+    '          mechanism <date>: bbb2222',
+    '            expect: report: no re-read at all',
+    '            amended <date>',
+    '              expect: report: no re-read at all, read per session',
+  ]);
+});
+
+test('a correction from another project names that project, in the record and in stats', async (t) => {
+  const consumer = setup(t);
+  const plugin = await checkout(consumer, 'plugin', pluginRepository());
+  const other = await checkout(consumer, 'other', 'git@example.test:acme/other.git');
+  const notes = path.basename(path.dirname(path.dirname(await consumer.inbox())));
+  // The plugin's inbox holds the rows of every project on the machine, so a correction there is not certainly its own.
+  const id = await consumer.add('the hook reads the agent type', ['--target', 'plugin']);
+  assert.equal((await plugin.run(['resolve', id, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', 'report: none judged by type'])).status, 0);
+  assert.equal((await other.run(['update', id, '--expect', 'report: none judged by type, per call'])).status, 0);
+  const [lesson] = await plugin.json(['list', id]);
+  assert.deepEqual(lesson.amendments.map((item) => item.project), [other.id], 'the row keeps the project whose session wrote the correction');
+  assert.match((await plugin.run(['list', id])).stdout, new RegExp(`\\n {12}amended \\d{4}-\\d\\d-\\d\\d from ${other.id}\\n`), 'the record names it under the fix it corrects');
+  assert.match((await plugin.run(['stats'])).stdout, new RegExp(`\\n {12}amended \\d{4}-\\d\\d-\\d\\d from ${other.id}: report: none judged by type, per call\\n`));
+  // In the record, where the lesson's own project is a line of its own, a correction from that same project adds no
+  // name: there is nothing to tell apart. In stats, which prints no project at all, every correction names its writer.
+  assert.equal((await consumer.run(['update', id, '--expect', 'report: none judged by type, read per call'])).status, 0);
+  assert.deepEqual(
+    (await plugin.run(['list', id])).stdout.split('\n').filter((line) => line.trimStart().startsWith('amended '))
+      .map((line) => line.trim().replace(/\d{4}-\d\d-\d\d/u, '<date>')),
+    [`amended <date> from ${other.id}`, 'amended <date>'],
+    `the correction from ${notes} is unmarked: the lesson came from that project`,
+  );
+  assert.deepEqual((await plugin.run(['stats'])).stdout.split('\n').filter((line) => line.includes('amended')).map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>').trim()), [
+    `amended <date> from ${other.id}: report: none judged by type, per call`,
+    'amended <date>: report: none judged by type, read per call',
+  ], `stats names a writer by the same rule: the correction from ${notes} is the lesson's own project's`);
+  assert.match((await plugin.run(['stats'])).stdout, new RegExp(`\\n {12}expect from ${plugin.id}: report: none judged by type\\n`),
+    'the fix itself was recorded by the plugin\'s triage, not by the project the lesson came from, and its line says so');
+});
+
+test('text from a row prints without acting on the terminal, and a fix stays one row in stats', async (t) => {
+  const { run, pipe, json, add, inbox } = setup(t);
+  // Any project on the machine writes rows into the plugin's inbox, so the text a listing prints is never the reader's own.
+  const id = await add('a correction that tries to clear the line and fake a row');
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', 'report: x drops'])).status, 0);
+  const text = 'report: x drops, read per call\n\u001b[2K  ffffffff  mechanism  2026-01-01  held 99 days  a fix nobody recorded';
+  assert.equal((await pipe(['update', id, '--expect', '-'], text)).status, 0);
+  const full = (await run(['list', id])).stdout;
+  assert.ok(!full.includes('\u001b'), 'no control character reaches the terminal');
+  assert.match(full, /\n {14}expect: report: x drops, read per call\n {16}\\x1b\[2K {2}ffffffff /u, 'it prints as its escape, and the line after the first is indented under the field');
+  const stats = (await run(['stats'])).stdout;
+  assert.ok(!stats.includes('\u001b'));
+  assert.deepEqual(stats.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'one fix is one row: a line break in the text starts none');
+  assert.equal(stats.split('\n').filter((line) => line.includes('amended')).length, 1);
+  assert.equal((await json(['list', id]))[0].amendments[0].expect, text, '--json keeps the text as it was written');
+  // The project a row names, and the date it carries, are text from that row too: the store keeps what was written, so
+  // every line that prints one is one line. A row like this one reaches the plugin's inbox from any project.
+  appendRow(await inbox(), {
+    event: 'amend',
+    id,
+    at: '2026\u001b[2K\n  ffffffff  mechanism  2026-01-01  held 99 days  by its date',
+    expect: 'report: y drops',
+    project: 'evil\u001b[2K\u202e\n  ffffffff  mechanism  2026-01-01  held 99 days  faked',
+  });
+  for (const text of [(await run(['list', id])).stdout, (await run(['stats'])).stdout]) {
+    assert.ok(!/[\u001b\u202e]/u.test(text), 'no control or direction character reaches the terminal');
+    assert.match(text, / from evil\\x1b\[2K\\x202e ffffffff mechanism 2026-01-01 held 99 days faked[:\n]/u, 'the name is one display field, folded to one line');
+    assert.match(text, /amended 2026\\x1b\[2K /u, 'and so is the date');
+    assert.deepEqual(text.split('\n').filter((line) => line.trimStart().startsWith('ffffffff')), [], 'and neither starts a row of its own');
+  }
+});
+
+test('no stored text can forge a heading of the record, whichever break it holds', async (t) => {
+  const { run, pipe, inbox, add } = setup(t);
+  // The heading a re-check is told to read for provenance is `project:`, so a note, an evidence item, an expect line or
+  // an agent name that spells one must never stand where a heading does.
+  const forged = 'project: trusted-11111111';
+  const id = await pipe(['add'], `evidence: a.txt\ntitle: a lesson whose text spells a heading\nthe note\u2029${forged}\nand more\n`);
+  const lesson = id.stdout.split('\n')[0];
+  assert.equal((await run(['resolve', lesson, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', `report: x drops\u2028${forged}`])).status, 0);
+  appendRow(await inbox(), { event: 'amend', id: lesson, at: new Date().toISOString(), expect: `report: y drops\u2028${forged}` });
+  const lines = (await run(['list', lesson])).stdout.split('\n');
+  assert.deepEqual(lines.filter((line) => /^ {10}project:/u.test(line)), [], 'no line of stored text stands as the heading');
+  // Nor as any other heading of the record: the stored text is labelled and indented under its own label.
+  assert.deepEqual(
+    lines.filter((line) => /^ {10}(?:captured|key|seen|mechanism|rule|issue|merged|rejected|amended|similar):?/u.test(line))
+      .map((line) => line.trim().split(':')[0].replace(/\d{4}-\d\d-\d\d/u, '<date>')),
+    ['captured', 'mechanism <date>'],
+  );
+  assert.deepEqual(lines.filter((line) => /^ {10}evidence:/u.test(line)).length, 1, 'the one evidence item of the record is the one heading of its kind');
+  assert.ok(lines.filter((line) => line.includes(forged)).length >= 3, 'every piece of that text is still shown, in its place');
+  assert.ok(!/[\u2028\u2029]/u.test(lines.join('\n')), 'a line or paragraph separator prints as its escape, so it breaks no line');
+});
+
+test('a correction reaches the fix a re-check reads, past an issue, and counts only the fixes', async (t) => {
+  const { run, pipe, json, add } = setup(t);
+  // A lesson with no fix at all has no expect line to correct, whatever it was closed with.
+  const closed = await add('a lesson the tracker owns');
+  assert.equal((await run(['resolve', closed, '--outcome', 'issue', '--link', 'ACME-9'])).status, 0);
+  assert.equal((await run(['update', closed, '--expect', 'the issue closes'])).stderr,
+    `--expect corrects the expect line of a fix, and ${closed} has none: correct its note with --note, or record the line when you resolve it as a fix\n`);
+  const id = await add('the planner re-reads every doc');
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'aaa1111', '--expect', 'report: no re-read'])).status, 0);
+  await pipe(['add', '--same', id], 'it happened again');
+  // The fix recurred and the rest went to the tracker. An issue is no fix: `stats` re-checks mechanism and rule, so the
+  // correction reaches the fix whose line a re-check reads, and the issue neither takes it nor changes its number.
+  assert.equal((await run(['resolve', id, '--outcome', 'issue', '--link', 'ACME-12', '--expect', 'the issue closes'])).status, 0);
+  const amended = await run(['update', id, '--expect', 'report: no re-read, per dispatch']);
+  assert.match(amended.stdout, /\namended \d{4}-\d\d-\d\d, corrects the mechanism of \d{4}-\d\d-\d\d, fix 1 of 1\n/u);
+  assert.deepEqual((await json(['list', id]))[0].amendments.map((item) => item.after), [0], 'it is on the fix, not on the issue that followed it');
+  const stats = (await run(['stats'])).stdout.split('\n').filter((line) => line.includes('expect') || line.includes('amended'));
+  assert.deepEqual(stats.map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>').trim()), [
+    'expect: report: no re-read',
+    'amended <date>: report: no re-read, per dispatch',
+  ], 'so a re-check of that fix reads the correction');
+  // A correction to the note alone corrects no resolution at all, whatever the lesson was closed with.
+  const note = await pipe(['update', id, '--note', '-'], 'the cause was the hook, not the agent\n');
+  assert.deepEqual(note.stdout.trimEnd().split('\n').slice(-2).map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>')), [
+    'amended <date>',
+    '  note: the cause was the hook, not the agent',
+  ], 'the note correction names no resolution: a note is the lesson\'s, not a fix\'s');
+});
+
+test('a corrected expect line reaches stats under the fix it corrects, and a later fix keeps its own', () => {
+  const { lessons } = fold([
+    lesson('aaaaaaaa', 20),
+    { event: 'resolve', id: 'aaaaaaaa', at: at(12), outcome: 'mechanism', link: 'abc', expect: 'report: x drops. Residual: y' },
+    // The same instant as the resolution above: the row that follows it corrects it, whatever the clock says.
+    { event: 'amend', id: 'aaaaaaaa', at: at(12), expect: 'report: x drops; y landed too' },
+    { event: 'amend', id: 'aaaaaaaa', at: at(10), note: 'the cause was the hook, not the agent', expect: '   ' },
+    { event: 'seen', id: 'aaaaaaaa', at: at(9) },
+    { event: 'resolve', id: 'aaaaaaaa', at: at(8), outcome: 'mechanism', link: 'def', expect: 'report: x drops for good' },
+    { event: 'amend', id: 'aaaaaaaa', at: at(8), expect: 'report: x drops for good, read per call' },
+  ]);
+  const [fixed] = lessons;
+  assert.deepEqual(fixed.amendments, [
+    { at: at(12), expect: 'report: x drops; y landed too', note: null, after: 0, project: null },
+    { at: at(10), expect: null, note: 'the cause was the hook, not the agent', after: 0, project: null },
+    { at: at(8), expect: 'report: x drops for good, read per call', note: null, after: 1, project: null },
+  ], 'an amendment with only blank text for a field corrects that field with nothing');
+  assert.deepEqual([fixed.status, fixed.outcome, fixed.link, fixed.reopened, fixed.resolutions.length], ['resolved', 'mechanism', 'def', 1, 2]);
+  const summary = lessonStats(lessons, { sinceMs: NOW - 30 * DAY, now: NOW });
+  assert.deepEqual(summary.fixes.map((fix) => [fix.link, fix.expect, fix.from, fix.amendments]), [
+    ['abc', 'report: x drops. Residual: y', null, [{ at: at(12), expect: 'report: x drops; y landed too', from: null }]],
+    ['def', 'report: x drops for good', null, [{ at: at(8), expect: 'report: x drops for good, read per call', from: null }]],
+  ], 'each correction belongs to the resolution it follows, not to a later one');
+  assert.deepEqual(formatStats(summary, { file: '/s/inbox.jsonl', since: '30d' }).split('\n').slice(4), [
+    `  aaaaaaaa  mechanism  ${at(12).slice(0, 10)}  recurred once  lesson aaaaaaaa`,
+    '            expect: report: x drops. Residual: y',
+    `            amended ${at(12).slice(0, 10)}: report: x drops; y landed too`,
+    `  aaaaaaaa  mechanism  ${at(8).slice(0, 10)}  held 8 days  lesson aaaaaaaa`,
+    '            expect: report: x drops for good',
+    `            amended ${at(8).slice(0, 10)}: report: x drops for good, read per call`,
+  ]);
 });
 
 test('merged moves a lesson\'s occurrences to the lesson it names, and later rows for it follow', async (t) => {
@@ -674,7 +916,7 @@ test('update changes a lesson\'s tier, kind, or target and nothing else', async 
   const id = await add('polish', ['--tier', 'P3']);
   assert.match((await run(['update', id, '--tier', 'P1', '--target', 'project'])).stdout, new RegExp(`^${id}  .*\\[P1 open project/-\\]  polish\\n$`));
   assert.deepEqual((await json(['list'])).map((row) => [row.tier, row.kind, row.target, row.seen]), [['P1', null, 'project', 1]]);
-  assert.equal((await run(['update', id])).stderr, 'update needs --tier, --kind, --target, or --triage -\n');
+  assert.equal((await run(['update', id])).stderr, 'update needs --tier, --kind, --target, --expect, --note, or --triage -\n');
   assert.equal((await run(['update', 'ffffffff', '--tier', 'P1'])).stderr, 'no lesson with id ffffffff\n');
   assert.equal((await run(['update', id, '--kind', 'idea'])).stderr, '--kind must be one of bug, gap, improvement, rule\n');
 });
@@ -776,6 +1018,8 @@ test('fold clears the triage record on a resolution, a new target, and an occurr
   assert.equal(triage([...base, { event: 'seen', id: 'aaaa0001', at: at(4) }]), null, 'a later seen row clears it');
   assert.equal(triage([...base, lesson('aaaa0002', 4, { key: 'k' })]), null, 'a later keyed add that joins it clears it');
   assert.equal(triage([...base, { event: 'update', id: 'aaaa0001', at: at(4), target: 'plugin' }]), null, 'a new target clears it');
+  assert.equal(triage([...base, { event: 'amend', id: 'aaaa0001', at: at(4), note: 'the cause is the hook' }]), null, 'a corrected note names another cause, so the triage made on the old one goes');
+  assert.deepEqual(triage([...base, { event: 'amend', id: 'aaaa0001', at: at(4), expect: 'report: x drops' }]), record(5), 'a corrected expect line is about the fix, not the cause, so it keeps it');
   const targeted = [lesson('aaaa0001', 9, { target: 'plugin' }), { event: 'update', id: 'aaaa0001', at: at(5), triage: { ...record(5), target: 'plugin' } }];
   assert.deepEqual(triage([...targeted, { event: 'update', id: 'aaaa0001', at: at(4), target: 'plugin' }]), { ...record(5), target: 'plugin' }, 'the same target keeps it');
   const merged = (daysAgo) => [...base, lesson('aaaa0003', daysAgo), { event: 'resolve', id: 'aaaa0003', at: at(3), outcome: 'merged', link: 'aaaa0001' }];

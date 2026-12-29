@@ -107,14 +107,16 @@ export function describe(rows, { status, cursor } = {}) {
 }
 
 // One authenticated read of one page, with no child process and no retry. A service that recorded itself and then
-// stopped, a read that outruns READ_MS, and a body that is not a page each answer `status: 'unreachable'` with no
+// stopped, a read that outruns its bound, and a body that is not a page each answer `status: 'unreachable'` with no
 // rows, which is a failed read and not an absence of entries. Nothing here throws, so no caller is left with a
-// rejection in place of the shape it branches on.
-export async function readPage(route, sessionID, options = {}, call = fetch) {
+// rejection in place of the shape it branches on. The bound is `ms`, READ_MS unless a caller shortens it, which is
+// what lets a test hold it against a service that accepts a connection and then answers nothing: a stopped service is
+// refused at once and never reaches the bound, so that case alone leaves it unexercised.
+export async function readPage(route, sessionID, { ms = READ_MS, ...query } = {}, call = fetch) {
   let response;
   try {
-    response = await call(messageRoute(route.origin, sessionID, options),
-      { headers: { authorization: route.authorization }, signal: AbortSignal.timeout(READ_MS) });
+    response = await call(messageRoute(route.origin, sessionID, query),
+      { headers: { authorization: route.authorization }, signal: AbortSignal.timeout(ms) });
   } catch {
     // The reason is the host's, and its message can name the address and the session. The status says which read
     // failed; it carries nothing the caller did not already pass in.

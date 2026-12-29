@@ -4108,8 +4108,17 @@ native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistan
 `tokens`. An unknown session answered 404, and the same read with no header, a Bearer header, or either password
 header answered 401. The probe keeps the type, the id and the time of each entry and nothing else, because the route
 returns the Human's typed prompt and every tool result with it; `test/opencode-service-route.test.mjs` fails if that
-projection widens, and fails on a probe whose imports are not exactly the three built-ins a read needs, which is how
-a launcher is kept out whether it is named, moved behind a sibling module, or assembled from pieces.
+projection widens.
+
+That it starts no process is held by what a run **does**, not by how its source reads. `test/launch-spy.mjs` wraps every
+`node:child_process` function and republishes it with `syncBuiltinESMExports`, as `scripts/test-state.mjs` does for the
+[per-file budget](../test-processes.md#child-process-budget), and is imported **above** the probe so that a module
+imported for its effects is caught launching while the probe itself is still being imported. A source check could not
+do this job: a bare `import './sibling.mjs'` carries no `from` clause, `export * from './sibling.mjs'` carries no
+`import` keyword, and a double-quoted specifier matches no single-quoted pattern, so each of those reads clean while a
+launcher stays in — all three were run, and each started a real process with an earlier source-only check green. What
+being called cannot reveal is a launch that never passes through that module, so one source assertion stands beside the
+spy for `process.binding` and `require`, and one for the name `opencode api`.
 
 **One entry type can be asked for alone**, and this is what makes a reader of prompts cheap and narrow rather
 than a reader of everything. `@opencode/client@2.6.6` declares the filter in `MessageListInput` as
@@ -4156,7 +4165,9 @@ Four things this route is not, each of which a reader has to handle rather than 
 - **A record outlives the service that wrote it.** A service that recorded itself and then stopped leaves the file
   behind, so a read of it reaches a port with nothing on it. The probe answers `unreachable` for that, and for a read
   that outruns its ten seconds or a body that is not a page: a failed read, kept distinct both from a record that is
-  missing and from a 404, and never a rejection in place of the shape a caller branches on.
+  missing and from a 404, and never a rejection in place of the shape a caller branches on. A stopped service is
+  refused at once and so never reaches the bound; what holds the bound is a stub that accepts a connection and answers
+  nothing, read against a short one.
 
 What this does **not** establish, and what the [transcript fields](adding-a-host.md#the-adapters-fields) would need
 before any of them is declared over this route:

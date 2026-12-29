@@ -1,12 +1,21 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { execFile as execFileCallback } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { describe as shapeOf, main, messageRoute, projectRows, readPage, serviceFile, serviceRoute, TYPES }
+import { promisify } from 'node:util';
+// Above the probe on purpose: a module that launches for its effects does so while the probe is imported, which is
+// before any test body runs. `atImport` is what the probe's own import started, and must be nothing.
+import { launches, resetLaunches } from './launch-spy.mjs';
+import { describe as shapeOf, main, messageRoute, projectRows, readPage, READ_MS, serviceFile, serviceRoute, TYPES }
   from '../scripts/opencode-service-route-proof.mjs';
+
+const atImport = launches.slice();
+const PROBE = new URL('../scripts/opencode-service-route-proof.mjs', import.meta.url);
+const execFile = promisify(execFileCallback);
 
 const PASSWORD = 'service-password-not-a-real-one';
 // One page as OpenCode 2.6.7 returns it: a Human prompt as `text`, an assistant reply as `content` parts.
@@ -102,15 +111,25 @@ test('one entry type can be asked for alone, and only a type the route knows', (
   }
 });
 
-test('the probe starts no process: it imports exactly the three built-ins a read needs and nothing else', () => {
-  const source = readFileSync(new URL('../scripts/opencode-service-route-proof.mjs', import.meta.url), 'utf8');
+test('the probe starts no process, as every launcher records being called rather than being spelled', async t => {
+  // What the probe's own import started: nothing. This is the half a source check kept missing — a bare
+  // `import './sibling.mjs'`, a re-export of one, or a double-quoted specifier all read clean and launch here.
+  assert.deepEqual(atImport, []);
+  const { env } = await stub(t);
+  resetLaunches();
+  await main(['ses_one'], env);
+  await main(['ses_one', 'user'], env);
+  await main(['ses_unknown'], env);
+  await main(['ses_one'], { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-nolaunch-')) });
+  assert.deepEqual(launches, []);
+});
+
+test('the probe reaches no launcher a spy cannot see, and names no command that starts a service', () => {
+  const source = readFileSync(PROBE, 'utf8');
   const code = source.split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n');
-  // The import set, not a list of spellings. A launcher moved behind a sibling module adds that module here, and a
-  // specifier built by concatenation needs a dynamic import or a require, which the next two assertions refuse.
-  // A blocklist of names let both of those through while naming every launcher it knew.
-  const imported = [...code.matchAll(/^\s*import\s[^;]*?from\s*'([^']+)'/gmu)].map(match => match[1]);
-  assert.deepEqual(new Set(imported), new Set(['node:fs', 'node:os', 'node:path']));
-  assert.ok(!/\bimport\s*\(/u.test(code), 'the probe imports a computed specifier');
+  // Only what being called cannot reveal. `process.binding` reaches the binding directly, so no wrapper of
+  // node:child_process is in its way and the spy above would record nothing; the same holds for a require of it.
+  assert.ok(!/process\s*\.\s*binding\b/u.test(code), 'the probe reaches process.binding');
   assert.ok(!/\brequire\b/u.test(code), 'the probe reaches for require');
   // `opencode api` is the command whose bare form starts a background service when none records itself, which is why
   // a read here is a request. Its name never belongs in this script, in code or in a command it builds.
@@ -206,28 +225,88 @@ test('a record whose service has stopped is a failed read, not an absence, and n
   assert.equal(new Set(statuses).size, 4);
 });
 
-test('nothing the probe prints carries the password or the header it becomes', async t => {
+const BASE64 = Buffer.from(`opencode:${PASSWORD}`).toString('base64');
+const HEADER = `Basic ${BASE64}`;
+const carriesNothing = (output, where) => {
+  for (const secret of [PASSWORD, BASE64, HEADER]) {
+    assert.ok(!output.includes(secret), `${where} carried the credential`);
+  }
+};
+
+test('nothing the probe writes carries the password or the header it becomes', async t => {
   const { env, state } = await stub(t);
-  const header = `Basic ${Buffer.from(`opencode:${PASSWORD}`).toString('base64')}`;
-  const base64 = Buffer.from(`opencode:${PASSWORD}`).toString('base64');
-  const printed = [];
+  const written = [];
   const real = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug };
-  for (const name of Object.keys(real)) console[name] = (...args) => printed.push(args.map(String).join(' '));
-  t.after(() => Object.assign(console, real));
+  const streams = { stdout: process.stdout.write, stderr: process.stderr.write };
+  const restore = () => {
+    Object.assign(console, real);
+    process.stdout.write = streams.stdout;
+    process.stderr.write = streams.stderr;
+  };
+  for (const name of Object.keys(real)) console[name] = (...args) => written.push(args.map(String).join(' '));
+  // The console methods are not every way out. A direct stream write bypasses all five of them, and the reader is
+  // where one would be added, so both writers are captured beside them.
+  for (const name of Object.keys(streams)) {
+    process[name].write = (chunk, ...rest) => {
+      written.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      const callback = rest.at(-1);
+      if (typeof callback === 'function') callback();
+      return true;
+    };
+  }
+  t.after(restore);
   try {
-    // Every path a run can take, so a log added anywhere in the call graph is captured, not only one on success.
+    // Every path a run can take, so a write added anywhere in the call graph is captured, not only one on success.
     await main(['ses_one'], env);
     await main(['ses_one', 'user'], env);
     await main(['ses_unknown'], env);
     await main([], env);
     await main(['ses_one'], { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-none-')) });
     serviceRoute(join(state, 'opencode', 'service.json'));
-    await readPage({ origin: 'http://127.0.0.1:1', authorization: header }, 'ses_one');
+    await readPage({ origin: 'http://127.0.0.1:1', authorization: HEADER }, 'ses_one');
   } finally {
-    Object.assign(console, real);
+    restore();
   }
-  const output = printed.join('\n');
-  for (const secret of [PASSWORD, base64, header]) {
-    assert.ok(!output.includes(secret), 'the probe printed the credential');
-  }
+  carriesNothing(written.join('\n'), 'an in-process run');
+});
+
+test('the entry point writes no credential either, on the read it prints and on a failed one', async t => {
+  const { env } = await stub(t);
+  // The stub answers from this process, so the child must not be waited for synchronously: execFileSync would hold
+  // this event loop and the request would reach nobody until the read gave up at its bound.
+  const run = async (id) => {
+    // The entry-point block never runs while a test imports the module, and it is exactly where a debug line gets
+    // added, so only the script as its own process reads what that path writes to standard output and error.
+    // process-proof: only the script as its own process writes the entry point's standard output and error.
+    const { stdout, stderr } = await execFile(process.execPath, [PROBE.pathname, id],
+      { env: { ...process.env, ...env }, encoding: 'utf8' });
+    return { stdout, both: `${stdout}\n${stderr}` };
+  };
+  const read = await run('ses_one');
+  assert.equal(JSON.parse(read.stdout).status, 200);
+  carriesNothing(read.both, 'the entry point');
+  const missing = await run('ses_unknown');
+  assert.deepEqual(JSON.parse(missing.stdout), { status: 404, rows: null });
+  carriesNothing(missing.both, 'the entry point on a 404');
+});
+
+// The case's own timeout, well clear of the 60 ms bound it asserts: without it, a read whose bound was removed waits
+// on the held response until something else closes the socket, so the guard answered in minutes instead of failing.
+test('the read is bounded: a service that answers nothing is a failed read at its bound', { timeout: 5000 }, async t => {
+  const held = [];
+  const server = createServer((request, response) => {
+    // Accepted and never answered: the one shape a refused connection cannot produce, and the only one that reaches
+    // the bound. A stopped service is refused at once, which is why that case leaves the bound unexercised.
+    held.push(response);
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const response of held) response.destroy();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const route = { origin: `http://127.0.0.1:${server.address().port}`, authorization: HEADER };
+  const started = Date.now();
+  assert.deepEqual(await readPage(route, 'ses_slow', { ms: 60 }), { status: 'unreachable', rows: null, cursor: undefined });
+  assert.ok(Date.now() - started < 5000, 'the read waited past its bound');
+  assert.equal(READ_MS, 10000);
 });

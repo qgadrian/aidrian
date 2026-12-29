@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -171,14 +171,17 @@ test('no tracked file states that this host lacks a tool guard', () => {
 // ./doc-sections.mjs names the links it cannot see, each of which loses a link rather than inventing a failure.
 //
 // `pages` maps every tracked path to the anchors it answers for, and to null where it is no markdown page. A path it
-// does not hold is untracked: a directory, which nine pages link to on purpose and git's index never lists, or a file
-// no reader but this machine has. So a directory passes on existence, and only a file is held to the index.
+// does not hold is one git's index never lists: a directory, which nine pages link to on purpose, or a file only this
+// machine has. Only the directory passes, by `isDirectory`: `existsSync` alone cannot tell the two apart, and an
+// untracked file passing would be a link that resolves here and 404s for every other reader. Today every one of the
+// nine is a directory, so this held nothing back; it is the claim that is worth having, not the count.
 const resolveLink = (pages, file, target) => {
   const cut = target.indexOf('#');
   const rel = cut === -1 ? target : target.slice(0, cut);
   const anchor = cut === -1 ? '' : target.slice(cut + 1);
   const to = path.posix.normalize(rel === '' ? file : path.posix.join(path.posix.dirname(file), rel));
-  if (!pages.has(to)) return existsSync(path.join(ROOT, to)) ? '' : `no such path: ${to}`;
+  const abs = path.join(ROOT, to);
+  if (!pages.has(to)) return existsSync(abs) && statSync(abs).isDirectory() ? '' : `no such path: ${to}`;
   if (anchor === '') return '';
   if (pages.get(to) === null) return `an anchor on a file that is no markdown page: ${to}`;
   return pages.get(to).has(anchor) ? '' : `no heading and no <a id> for #${anchor} in ${to}`;
@@ -199,6 +202,10 @@ test('every relative link under docs/ names a tracked path, and its anchor a hea
   assert.equal(resolveLink(probe, 'docs/a.md', '#not-a-heading'), 'no heading and no <a id> for #not-a-heading in docs/a.md');
   assert.equal(resolveLink(probe, 'docs/b.md', 'gone.md'), 'no such path: docs/gone.md');
   assert.equal(resolveLink(probe, 'docs/b.md', '../package.json#x'), 'an anchor on a file that is no markdown page: package.json');
+  // The fallback for a path git's index never lists. `docs/providers` is a real directory, and README.md a real file
+  // this probe map leaves out, which is what an untracked file looks like from here: it exists, and it still fails.
+  assert.equal(resolveLink(probe, 'docs/b.md', 'providers'), '', 'a directory is a legitimate target');
+  assert.equal(resolveLink(probe, 'docs/b.md', '../README.md'), 'no such path: README.md', 'an existing file outside the index fails');
   assert.deepEqual([...relativeLinks('[a](a.md)\n```\n[b](b.md)\n```\n[c](https://x/c.md)\n')], [{ at: 0, target: 'a.md' }]);
 
   const docs = tracked.filter((file) => file.startsWith('docs/') && file.endsWith('.md'));
@@ -213,7 +220,7 @@ test('every relative link under docs/ names a tracked path, and its anchor a hea
     }
   }
   // Derived from the tree, not pinned: a selection that read no page, or a page whose links it never found, would
-  // otherwise pass as a clean sweep. docs/ holds 25 pages and over two thousand relative links today.
+  // otherwise pass as a clean sweep. docs/ holds 26 pages and over two thousand relative links today.
   assert.ok(docs.length >= 20, `docs pages read: ${docs.length}`);
   assert.ok(links >= 1000, `relative links read: ${links}`);
   assert.deepEqual(dangling, []);

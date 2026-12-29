@@ -22,6 +22,19 @@ import { fencedLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 // is issued as `judgebrief-when-...`. Six headings of docs/dispatch-log.md carry an underscore and the links naming
 // them resolve on github.com, so borrowing `slug` reported all six as dangling. `slug` itself is left alone: the
 // plugin's decisions.mjs normalises both sides of a decision marker's anchor with it, so its key answers to itself.
+// Checked against github.com's own render of five pages: of 199 heading anchors it emits, every one equals this key,
+// and `slug` differs on those six headings and nowhere else. GitHub prefixes what it emits, `id="user-content-..."`,
+// and writes the unprefixed fragment in its own heading permalinks, so a plain `#anchor` is what a link carries.
+//
+// This is the ASCII head of github-slugger, and stops short of it twice. Both are latent here, each measured over the
+// 473 headings of the 26 pages under docs/, which is all the link case reads:
+//   - non-ASCII punctuation, which GitHub strips and this keeps, so a heading carrying an em dash or a curly quote
+//     would be reported dangling though the link resolves. Zero such headings under docs/. One exists outside it,
+//     `Generated plan — slice requirements` in plugins/aidrian/skills/design-import/references/plan-requirements.md,
+//     so this is the boundary a doc would meet first, not a hypothetical.
+//   - duplicate headings, where GitHub appends `-1` to the second: this would accept `#foo` for both and reject the
+//     correct `#foo-1`. Zero repeated anchors within any page under docs/.
+// A heading of either kind is diagnosed here rather than hunted at the link that names it.
 const anchorKey = (title) => title.toLowerCase().replace(/[\0-\x1F!-,.\/:-@\[-\^`{-~]/gu, '').replace(/ /gu, '-');
 
 // An ATX heading of any level: up to three spaces, its hashes, then its title.
@@ -65,7 +78,7 @@ function explicitAnchors(page) {
 }
 
 // Every anchor `page` answers for: one per heading, from the same `headings` reader `anchorSection` is built on, plus
-// each explicit tag. It is a set rather than a call per anchor because the link case asks 2,065 times over 25 pages,
+// each explicit tag. It is a set rather than a call per anchor because the link case asks 2,065 times over 26 pages,
 // and `anchorSection` reparses the whole page each time: asking it per link ran the case in 13 seconds, and
 // repository-contracts.test.mjs is added to every change. A caller that needs the section's lines still calls
 // `anchorSection`; an explicit tag governs no lines, so it is in this set and in no section.

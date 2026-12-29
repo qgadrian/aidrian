@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { processUid } from '../plugins/aidrian/lib/fs.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
@@ -1227,6 +1228,25 @@ test('many planted record files, or too many bytes of them, refuse an unattended
   }
   assert.match(merge(r, MERGE) ?? '', /hold more than 8388608 bytes/u);
   assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }) ?? '', /hold more than/u);
+});
+
+// A record file another local account owns is one an unattended merge must refuse rather than read, so recordProblem
+// asks for this process's own user, where the record reader's own default asks for none: a reader that reports what it
+// finds need not, and every caller of this one decides from the record. It is the precondition both merge routes share
+// (test/merge-precondition-parity.test.mjs, `record-readable`), so what it refuses, the guard and auto-merge refuse.
+// No test can own a file as another user, so the user it compares against is injected, and both directions are asserted
+// of one and the same record file; the owner is judged on the descriptor the file is read from, so no entry swapped
+// after a check by name can get past it.
+test('a review record file of another user refuses an unattended merge, and the same file of this user does not', (t) => {
+  // process-proof: the walk is over the records folders this checkout's remotes name, which is the guard's own input and not the one folder a hand-made recordsAt project would give.
+  const r = repo(t);
+  r.record(forged());
+  const file = recordFile(r.project, 7, 'acme/notes');
+  assert.equal(recordProblem(r.project, 7), null, 'the record this test wrote is this user`s own, and no caller changed');
+  // The reason names the file and ends in the clause, in the vocabulary recordText's other refusals use.
+  assert.match(recordProblem(r.project, 7, { uid: processUid() + 1 }) ?? '',
+    new RegExp(`^the review record file ${file.replaceAll('.', String.raw`\.`)} it is owned by another user \\(uid \\d+\\)$`, 'u'),
+    'and the very same file, for a user it is not owned by, is a record the merge may not read');
 });
 
 test('a records folder a confined session filled with planted entries refuses an unattended merge inside the hook`s time', (t) => {

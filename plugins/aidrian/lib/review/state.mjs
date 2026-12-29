@@ -28,7 +28,7 @@ import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 
 import { older, pluginVersion } from '../config-version.mjs';
 import { isTrustedCommenter } from '../forges/index.mjs';
-import { foreignFile, isObject } from '../fs.mjs';
+import { foreignFile, isObject, processUid } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { realFile, withLocks } from '../jsonl.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -399,7 +399,10 @@ function readFile(target, pr, observed = undefined) {
 // (recordNames). Nothing is parsed. A reader that holds a session no Human attends to the record, such as the merge
 // guard, refuses the merge on it, before it reads the record: a record it cannot read may be one planted to read as no
 // record, or to spend the hook's time. `pastDeadline()` stops the walk.
-export function recordProblem(project, pr, { pastDeadline = () => false } = {}) {
+// **A file of another user is such a record**, so `uid` is this process's own user here, where readLocalState's is
+// null: every caller of this function decides from the record rather than reporting it, and a record file another
+// local account owns is one it must refuse rather than read. A test injects another user id.
+export function recordProblem(project, pr, { pastDeadline = () => false, uid = processUid() } = {}) {
   let count = 0;
   let total = 0;
   for (const dir of recordFolders(project)) {
@@ -409,7 +412,7 @@ export function recordProblem(project, pr, { pastDeadline = () => false } = {}) 
       if (pastDeadline()) return `the review record files of #${pr} could not all be checked in time`;
       count += 1;
       if (count > RECORD_FILES_CAP) return `this machine holds more than ${RECORD_FILES_CAP} review record files of #${pr}, more than any review writes`;
-      const read = recordText(path.join(dir, name), { stat: true });
+      const read = recordText(path.join(dir, name), { stat: true, uid });
       if (read.problem) return `the review record file ${path.join(dir, name)} ${read.problem}`;
       total += read.size ?? 0;
       if (total > RECORD_TOTAL_CAP) return `the review record files of #${pr} hold more than ${RECORD_TOTAL_CAP} bytes, more than any review writes`;

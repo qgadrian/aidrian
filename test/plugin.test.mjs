@@ -811,7 +811,8 @@ test('the turn-end rule forbids naming an undispatched action, and the check fir
   const start = agreement.indexOf(lead);
   assert.ok(start > 0, `the one always-loaded doc of this repository carries the rule, as "${lead}"`);
   const bullet = agreement.slice(start).split(/\n- /u, 1)[0].replace(/\s+/gu, ' ');
-  assert.match(bullet, /either its call goes in the same turn or the sentence comes out/u, 'both ways out of the sentence');
+  assert.match(bullet, /either its call goes in the same turn, or it is already running and the sentence says so rather than naming it as what comes next, or the sentence comes out/u,
+    'the three ways out of the sentence: dispatch it, report the wait, or drop it');
   assert.match(bullet, /The turn that relays several background results is where a named dispatch slides past/u,
     'the turn the lesson found, which is the one the check exists for');
   assert.match(bullet, /"tell the user what you launched and end the response" covers the turn that launched something, never the turn that only named it/u,

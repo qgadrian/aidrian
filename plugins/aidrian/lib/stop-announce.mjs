@@ -3,8 +3,8 @@
 // "sending it for review next", and then stops. Nothing wakes the session until the Human
 // writes again, so the announced work never starts. The hook sends the agent back once, to do it, or to ask the Human
 // with the question tool when it needs a decision first. docs/hooks.md#announced-work describes it.
-// It reads the turn's last message alone, which every host supplies in the Stop payload, so unlike the review-loop
-// check's draft half it is blind on no host (docs/hooks.md#announced-work).
+// It reads the turn's last message alone, which every host puts in the Stop payload when its own read of the turn gave
+// one, so unlike the review-loop check's draft half it is blind on no host (docs/hooks.md#announced-work).
 //
 // Only the last paragraph can announce work. A next priority also needs a merge report in the message.
 // A background task of its own still running does not hold the check: a wake-up that delivers one task's result starts
@@ -37,15 +37,23 @@ const WILL = `(?:\\s+will|\\s+shall|['’]ll|(?:\\s+(?:is|am|are)|['’](?:s|m|r
 export const ACTIONS = 'send|dispatch|hand|report|push|open|file|post|publish|launch|run|write|draft|review|mark|merge';
 const GERUNDS = 'sending|dispatching|handing|reporting|pushing|opening|filing|posting|publishing|launching|running|writing|drafting|reviewing|marking|merging';
 
+// What the reason quotes for a pattern that spans the message's own words to its end: the words between the action and
+// "next" are the message's, and the reason is delivered to the model as its next prompt, so they are named, not quoted.
+// The patterns that quote only the few words of the action prefix carry no label.
+export const NEXT_THING = 'an action named as the next step';
+
 // The phrases that name one such action, which, like "continue", can defer themselves (announceReason).
+// A sentence of the message may hold a version number or a file name, whose period ends no sentence, so a period
+// followed by a non-space stays inside the one sentence read.
 function actionPatterns(actor) {
+  const emphasis = '(?:\\*\\*|[*_`])?';
   return [
     // "HAL9K will send it for review", "I'll report when the shards land", "we're going to dispatch the reviewer".
-    new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:then\\s+|also\\s+|now\\s+)?(?:${ACTIONS})(?![\\p{L}\\p{N}_])`, 'iu'),
-    // "Sending it for review next." — a sentence that names the action with no actor at all, and ends on "next".
-    new RegExp(`(?:^|[.!?;]\\s+|\\n)\\s*(?:\\*\\*|[*_\`])?(?:${GERUNDS})(?![\\p{L}\\p{N}_])[^.!?;\\n]*\\bnext\\b[\\s*_\`)\\]"'”’]*(?:[.!]|$)`, 'iu'),
-    // "Next: sending it for review", "Next up: pushing the branch".
-    new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]\\s*(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu'),
+    { pattern: new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:then\\s+|also\\s+|now\\s+)?(?:${ACTIONS})(?![\\p{L}\\p{N}_])`, 'iu') },
+    // "Sending it for review next.", "Sending parser.mjs for review next." — the action with no actor, ending on "next".
+    { pattern: new RegExp(`(?:^|[.!?;]\\s+|\\n)\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])(?:[^.!?;\\n]|[.!?;](?=\\S))*\\bnext\\b[\\s*_\`)\\]"'”’]*(?:[.!]|$)`, 'iu'), label: NEXT_THING },
+    // "Next: sending it for review", "Next up: **pushing the branch**".
+    { pattern: new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu') },
   ];
 }
 
@@ -67,8 +75,28 @@ function announcePatterns(actor) {
   ];
 }
 
-// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human".
-const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
+// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human",
+// "reviewing the diff is up to the Human".
+const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting|(?:is|are)\\s+up\\s+to)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
+
+// What defers an action past this turn: a date, a later session, or an owner who is not the AI.
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu;
+
+// The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
+// matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.
+// Every occurrence counts, not the first alone: a paragraph that puts one action off to tomorrow can name a second for
+// this turn, and that second one is what the turn is sent back for.
+const candidatesOf = (patterns, paragraph, named) => patterns
+  .map((entry) => (entry instanceof RegExp ? { pattern: entry } : entry))
+  .flatMap(({ pattern, label = null }) => [...paragraph.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
+    .map((match) => ({ at: match.index, text: match[0], label, named })));
+
+// The clause the deferral check reads for `candidate`: the action it names, to the next sentence end or conjunction.
+// Read from the end of the match, never from its start, so a conjunction inside the action's own words, as in "will
+// then file the issue tomorrow", cannot cut the clause short of the deferral that follows.
+const actionClause = (paragraph, candidate) => (candidate === null
+  ? paragraph.split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]
+  : candidate.text + paragraph.slice(candidate.at + candidate.text.length).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]);
 
 // The start of announceReason's reason, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const ANNOUNCE_LEAD = 'The last message announces work and ends the turn without doing it';
@@ -88,21 +116,23 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   const actor = alternatives([ai, 'I', 'we']);
   // A merge can finish one part of a larger assignment. A roadmap alone grants no permission.
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
-  // The earliest phrase is the one quoted back.
-  const found = (patterns) => patterns.map((pattern) => pattern.exec(paragraph)).filter(Boolean);
-  const named = found(actionPatterns(actor));
-  const [match] = [...found(announcePatterns(actor)), ...named].sort((a, b) => a.index - b.index);
+  // The earliest phrase that has not deferred itself is the one quoted back: each candidate is judged on its own clause,
+  // so one action put off to tomorrow neither fires nor silences another the same paragraph names.
+  const continues = /\bcontinue\b/iu.test(paragraph);
+  const candidates = [...candidatesOf(announcePatterns(actor), paragraph, false), ...candidatesOf(actionPatterns(actor), paragraph, true)]
+    .sort((a, b) => a.at - b.at);
+  const match = priority ? null : candidates.find((each) => !((continues || each.named) && DEFERS.test(actionClause(paragraph, each)))) ?? null;
   if (!match && !priority) return null;
-  if (priority || /\bcontinue\b/iu.test(paragraph) || named.includes(match)) {
-    // Only the first announced action can defer itself. Dates in a later sentence do not defer it.
-    const [action] = paragraph.slice(priority ? 0 : match.index).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1);
-    if (/\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu.test(action)) return null;
+  if (priority || continues || match.named) {
+    if (priority && DEFERS.test(actionClause(paragraph, null))) return null;
     const first = message.trim().split(/\n[ \t]*\n/u, 1)[0].replace(/[*_]/gu, '');
     if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)[.!]?$/iu.test(first)) return null;
   }
   // The phrase may span lines, and may start at the end of the sentence before it; quoted on one line, trimmed of that
-  // punctuation and of any emphasis, so no line of the reason starts with message text.
-  const phrase = priority ? 'next action after a merge' : match[0].replace(/\s+/gu, ' ').replace(/^[.!?;\s*_`]+/u, '').trim();
+  // punctuation and of any emphasis, so no line of the reason starts with message text, and a pattern that spans the
+  // message's own words to the end of its sentence is named by its label instead of quoted (NEXT_THING).
+  const phrase = priority ? 'next action after a merge'
+    : match.label ?? match.text.replace(/\s+/gu, ' ').replace(/^[.!?;\s*_`]+/u, '').trim();
   return `${ANNOUNCE_LEAD} ("${phrase}"). ` +
     `Nothing wakes this session until ${human} writes again, so the announced work would not start. ` +
     `Check the original request and later instructions. Continue only unfinished work already authorized by ${human}. ` +

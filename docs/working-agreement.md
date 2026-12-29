@@ -30,7 +30,8 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   or blocked, including when all remaining work needs approval.
 - Never end a turn naming an action that is not dispatched. Before ending one, read the message back for an action in
   future tense — "sending it for review next", "HAL9K will report when the shards land" — and either its call goes in
-  the same turn or the sentence comes out. The turn that relays several background results is where a named dispatch
+  the same turn, or it is already running and the sentence says so rather than naming it as what comes next, or the
+  sentence comes out. The turn that relays several background results is where a named dispatch
   slides past, because relaying them reads as the deliverable; and "tell the user what you launched and end the
   response" covers the turn that launched something, never the turn that only named it.
   The [announce check](hooks.md#announced-work) catches the phrasings it can, on every host; the sentence is the rule.

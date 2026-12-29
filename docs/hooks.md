@@ -2799,6 +2799,8 @@ These phrases count, in any case, where the AI is its name from [names](config.m
   send, dispatch, hand, report, push, open, file, post, publish, launch, run, write, draft, review, mark, and merge;
 - that same action as the next thing, with no actor named at all: a sentence that ends on "next"
   ("Sending it for review next."), or a "Next:" or "Next up:" lead followed by one ("Next up: pushing the branch").
+  The reason names that first shape instead of quoting it, since the words between the action and "next" are the
+  message's own and the reason reaches the model as its next request.
 
 When a message mentions a merge using "merged" and its last paragraph starts with "Next priority:" or
 "Next step:" followed by an English word ending in "ing", the reminder asks the agent to check the original
@@ -2818,7 +2820,9 @@ answer, so a turn never stops on it, and an announcement written after the answe
 The message is the payload's `last_assistant_message`, else the last turn of the transcript. Every host supplies that
 field for a turn that ended on text — Claude Code and Codex in the payload, OpenCode from its idle read — so this check
 needs no transcript and is blind on no host, unlike the [draft half](#review-loop-check) of the review-loop check, which
-reads one. Its residual is the action named with no actor and no tense of its own, such as "the roadmap goes up once
+reads one. Where a host's own read of that text fails, as OpenCode's idle read can, the field is absent, and on a host
+with no transcript to fall back to that one stop is silent.
+Its residual is the action named with no actor and no tense of its own, such as "the roadmap goes up once
 the quorum rules": a wait on a dispatched background result reads the same as a wait on one never dispatched, and only
 the turn itself knows which, so what covers that shape is the rule in
 [the working agreement](working-agreement.md#rules-for-every-change), not this check.

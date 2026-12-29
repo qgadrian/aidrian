@@ -332,12 +332,35 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   `MEMBER`, or `COLLABORATOR`; any other is an outsider's), then an open one, then the newest, never one from a fork
   with a branch of the same name. The read names no field of the signed-in user at the query's root, which a token
   that cannot resolve it, such as an app's installation token, would turn into no answer at all. The row is
-  `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, closes }`:
+  `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, headBranch, headRepo, closes }`:
   `forge` the adapter's `id`; `host` and `repo` the repository as `repoIdentity` reads it, `repo` its path; `state`
   `open`, `closed`, or `merged`; `isDraft` a boolean; `mergeable` true, false, or null while the forge has not worked it
   out; `reviewDecision` `approved`, `changes_requested`, `review_required`, or null; `unresolvedThreads` a count;
   `checks` `{ passed, failed, pending, skipped }`, counts of every check of the head, with no check-name rule; and `url`
-  the change request's link, built by the adapter from the owner, name, and number the forge answered, or null; and
+  the change request's link, built by the adapter from the owner, name, and number the forge answered, or null;
+  `head` the change request's head commit, 40 hex characters, or null when the forge gives no string for it (GitHub's
+  `headRefOid`), and `headBranch` the branch that commit sits on, or null on the same terms (GitHub's `headRefName`,
+  the same field a branch ref resolves by) — both fields on the fragment the one batched read already sends, so they
+  cost no further call. A row with neither key, as a cache an older plugin wrote, reads as having none, and one whose
+  `head` is neither null nor a full commit is no row (`isChangeRow` in `lib/session-prs.mjs`): a reader that compares
+  that commit with the one a review was recorded against never takes text of an unknown shape for it, and a row whose
+  head cannot be read cannot be trusted at all. A `headBranch` of any other spelling, though, is **unknown, not a
+  dropped row**: it carries text within the row's own bound, and `headBranchOf` answers the branch only where git would
+  take it with no hidden character, so a name no reader may compare — git takes `feat/👩‍💻`, whose zero-width joiner is
+  hidden — establishes no tie and keeps everything else the row holds, since a numbered change request resolves by its
+  number and dropping it would take its state, its checks, and its ticket references with the name. The snapshot's
+  `prs` entry shows such a name as **null** rather than spelled out or cut: it is the one shown field a consumer can look
+  a ref up by, and `feat/👩💻`, or a name cut at the display cap, is a ref git resolves to another branch or to nothing
+  ([the `prs` key](../handoff.md#the-snapshot)).
+  `headRepo` is the repository that branch lives in, as `owner/name` lower-cased exactly as `repo` is — the change
+  request's own repository unless its head comes from a fork — or null when the forge names no repository for it, as
+  GitHub does for a fork since deleted (GitHub's `headRepository`, on the same fragment and already what a branch ref's
+  lookup matches on, so it costs no further call). It is read like `headBranch`: text of any other shape is unknown and
+  no reason to lose the row, and `headRepoOf` answers only a path with no hidden character. **Both halves are the tie**:
+  a branch name alone names a branch in every repository, so the snapshot ties a change request to a plan only where its
+  branch is the plan's checkout's and this repository is the one **that checkout** fetches from, as origin read in that
+  very checkout names it ([The tie](../handoff.md#the-tie)). A forge whose change requests carry no branch or no source
+  repository answers null for it, and the snapshot then ties that change request to no plan; and
   `closes` the issue references the change request says it closes, at most 10 distinct, `[]` when none: first `#<n>`
   for each issue of the change request's own repository the forge itself links as closed by it, whoever wrote the
   change request (GitHub's `closingIssuesReferences`, which a token that may not read issues answers as null, giving

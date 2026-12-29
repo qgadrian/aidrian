@@ -2168,15 +2168,44 @@ settings clears them, as does losing local access. A mounted view refreshes ever
 Partial and stale results are marked. Remove the entry to uninstall.
 
 One row shows the session's own [local plan](../handoff.md#plan-progress): the phase word the plan's own fields give,
-then how its slices are marked, as `📋 Plan: implementing · 50% (2 of 4 slices marked complete)`. It counts the slices
+then the measure that phase calls for, as `📋 Plan: implementing · 2/4 complete`
+([What the row shows behind the phase word](../handoff.md#the-plan-row)). It counts the slices
 **marked** complete, never work left or an estimate of it, since what a slice holds is what the session that marked it
-declared. The percentage never shows without the phase word, and a plan whose own status is already `complete` shows
-`📋 Plan: done · 4 of 4 slices marked complete`, with no percentage anywhere: finished plans are kept as the durable
-record, so a `100%` of one would read as a live task that has just finished. A plan with no slice shows the phase word
-alone, and a phase the snapshot could not name shows no row at all, so no fraction ever stands by itself. The panel
-adds the plan's own file name below the row. No row appears when no plan resolved, which is most sessions, and that is
+declared. Where the phase forces the fraction the measure is something else: `📋 Plan: not started · 4 slices` and
+`📋 Plan: done · 4 slices` show the task's size — though a `done` plan whose completed count is below its total keeps
+`📋 Plan: done · 1/2 complete`, since there the phase forces nothing and the fraction is the one place the discrepancy
+shows — and `📋 Plan: in review · round 2 · 3 open` shows this machine's
+[review record](../review.md) for the newest open pull request the session's ledger names, its round and the one fact of
+its stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. That measure shows only where the snapshot
+proved that pull request is this plan's own work: its head branch is the branch of the checkout the plan resolved to,
+in the repository that checkout fetches from ([The tie](../handoff.md#the-tie)).
+A session working on one plan can have touched another task's pull request, and another task's review is no measure of
+this one; a branch name alone is no proof either, since another repository, or a fork, can carry a branch of that name.
+Where no round was read, or nothing tied the two, the row falls back
+to `📋 Plan: in review · 4/4 complete` and shows no round and no finding count.
+The measure never shows without the phase word. A plan with no slice shows the phase word
+alone, and a phase the snapshot could not name shows no row at all, so no measure ever stands by itself.
+The panel adds, under the row, the full sentence the compact row has no room for,
+`2 of 4 slices marked complete (50%)` — the one place any surface shows a percentage, and none for a plan whose own
+status is already `complete`, which shows `4 of 4 slices marked complete`: finished plans are kept as the durable
+record, so a `100%` of one would read as a live task that has just finished. Under it, where a record was read,
+`acme/notes#1348 · round 2 · this working copy's cap 10 · fix_required · 1 owed · this machine's record`: which pull
+request the round belongs to, **by repository and number**, since a number alone names a different pull request in
+every repository; the round on its own; the cap named for where it was read; the exact outcome word the stage folds;
+the owed count; and whose record it is, since under `review.record: "comment"` the authoritative copy lives in a
+comment the snapshot does not read. Where nothing tied that pull request to this plan, so the compact row kept its
+fraction, this line is the whole of what the panel says about the review, which is why it names what it belongs to.
+Where the forge refused to answer for that pull request again, `head not re-read` comes before the numbers: every one
+of them was read against the last answer's head, and the compact row answers the same uncertainty by going quiet
+([Review stage](../handoff.md#review-stage)). The cap is **never** written as a denominator of the round: it is this working
+copy's `github.maxReviewRounds`, while the review engine takes the cap from the base branch and can lift it with
+`github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3, and
+`round 4 of 3` would read as a broken count rather than as the two independent numbers it is.
+The plan's own file name follows, as today.
+No row appears when no plan resolved, which is most sessions, and that is
 no failure; a plan that is there but could not be read names `progress` in `Unavailable or partial` instead. Turn the
-row off with **Plan progress** in **Aidrian: Configure cockpit**, where it is on until a person turns it off.
+row off with **Plan progress** in **Aidrian: Configure cockpit**, where it is on until a person turns it off: the
+review data has no row of its own, so that one key turns the whole row off.
 
 Use only with local servers in trusted projects. CLI plugins also run on remote connections and the cockpit
 cannot distinguish a remote directory without a workspace ID from a local one with the same path.

@@ -18,6 +18,7 @@ import { isRefName, runGit } from './git.mjs';
 import { changesGitTarget, isPush, pushedRefs } from './git-push.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { hasHidden } from './hidden-text.mjs';
+import { SHA_FULL } from './review/state.mjs';
 import { appendRows, readRows } from './session-rows.mjs';
 import { changesVariable, commandLines, lexCommand, readGit, readInvocation, shellRedirections, walkCommands } from './shell-lex.mjs';
 
@@ -415,7 +416,7 @@ function groupRefs(rows, forge) {
 }
 
 // What a row on a host no adapter declares cannot know.
-const UNKNOWN = Object.freeze({ title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null });
+const UNKNOWN = Object.freeze({ title: null, url: null, isDraft: null, state: null, mergeable: null, reviewDecision: null, unresolvedThreads: null, checks: null, head: null, headBranch: null });
 
 // A ref's key in the change requests' cache: every field the forge's answer for it depends on.
 const refKey = ({ host, path: repoPath, number, branch, rank = null }) => JSON.stringify([host, repoPath, number, branch, rank]);
@@ -477,10 +478,47 @@ const MAX_CLOSES = 10;
 const CLOSES_ENTRY = /^(?:#[1-9][0-9]{0,9}|[A-Za-z][A-Za-z0-9]{0,15}-[0-9]{1,9})$/u;
 const isCloses = (row) => !Object.hasOwn(row, 'closes')
   || (Array.isArray(row.closes) && row.closes.length <= MAX_CLOSES && row.closes.every((entry) => typeof entry === 'string' && CLOSES_ENTRY.test(entry)));
+// A row's `head`, the change request's head commit: absent, as a cache an older plugin wrote holds it; null, which the
+// adapter writes when the forge gives no string for it; or the commit, in the one full-commit shape the review record
+// is read by (SHA_FULL in lib/review/state.mjs). The shape is the whole of what this gives, and not one spelling:
+// SHA_FULL folds letter case and the comparison does not (sameCommit, `===` and `startsWith`), so an uppercase head
+// beside a record's lowercase one reads as a head that moved. No forge adapter writes one — GitHub's `headRefOid` is a
+// `GitObjectID!`, always lowercase — and that reading is the safe direction, a review called stale rather than current.
+// Any other value is no head, and makes the row no row: a reader that tells a stale review from a current one by this
+// commit must never take text of an unknown shape for the head, nor a null it cannot tell from a commit it could not read.
+const isHead = (row) => !Object.hasOwn(row, 'head') || row.head === null || (typeof row.head === 'string' && SHA_FULL.test(row.head));
+// A row's `headBranch`, the branch that head commit sits on: absent, as a cache an older plugin wrote holds it; null,
+// which the adapter writes when the forge gives no string for it; or text within the row's own bound. Unlike `head`, an
+// unreadable value here makes the row **no worse than a row with no branch**, never no row: a pull request resolves by
+// its number, so dropping the whole row would take its state, its checks, and its ticket references with it because a
+// branch name is unusual — git accepts `feat/👩‍💻`, whose zero-width joiner headBranchOf refuses. An unreadable `head`
+// means the row itself cannot be trusted; an unreadable `headBranch` means only that no tie can be established, which
+// is a `false` tie already.
+const isHeadBranch = (row) => !Object.hasOwn(row, 'headBranch') || row.headBranch === null || isText(row.headBranch);
+
+// The branch of `row` a reader may compare, or null where there is none to read: the branch in the one shape every
+// reader of a branch here takes (isRefName) and with no hidden character, exactly as the ledger holds a worktree row's
+// own branch (isWorktreeRow), so no spelling of a name git would refuse, and none that reads as another branch, ever
+// reaches a comparison. Null — unknown, never a match — for an absent key, the adapter's null, and text of any other
+// shape: this is the one field a plan and a pull request are tied by (lib/session-snapshot-review.mjs), so a reader
+// comparing it with the branch a checkout is on takes no text of an unknown shape for a branch.
+export const headBranchOf = (row) => (typeof row?.headBranch === 'string' && isRefName(row.headBranch) && !hasHidden(row.headBranch) ? row.headBranch : null);
+
+// A row's `headRepo`, the repository that head branch lives in — the change request's own unless its head comes from a
+// fork: absent, as a cache an older plugin wrote holds it; null, which the adapter writes when the forge names no
+// repository for it; or text within the row's own bound. An unreadable value is unknown here too, never no row.
+const isHeadRepo = (row) => !Object.hasOwn(row, 'headRepo') || row.headRepo === null || isText(row.headRepo);
+
+// The repository of `row`'s head branch a reader may compare, or null where there is none to read: the path in the one
+// shape a repository path is held in here (isRepoPath), so no spelling with a hidden character, which reads as another
+// repository, reaches a comparison. Null — unknown, never a match — for an absent key, the adapter's null, and text of
+// any other shape: a branch name alone names a branch in every repository, so this is the second half of the tie a plan
+// and a pull request are established by (lib/session-snapshot-review.mjs), and the snapshot has no tie without it.
+export const headRepoOf = (row) => (isRepoPath(row?.headRepo) ? row.headRepo : null);
 
 // Whether `row` has the forge-neutral shape of a change request (docs/providers/adding-a-host.md#adding-a-forge), as a
 // row the forge answers, or a cached one, must before it is shown.
-export const isChangeRow = (row) => row !== null && typeof row === 'object' && isCloses(row) && isText(row.forge) && isText(row.host) && isText(row.repo)
+export const isChangeRow = (row) => row !== null && typeof row === 'object' && isCloses(row) && isHead(row) && isHeadBranch(row) && isHeadRepo(row) && isText(row.forge) && isText(row.host) && isText(row.repo)
   && Number.isSafeInteger(row.number) && row.number > 0 && isText(row.title) && (row.url === null || isText(row.url))
   && typeof row.isDraft === 'boolean' && STATES.has(row.state) && [true, false, null].includes(row.mergeable)
   && (row.reviewDecision === null || DECISIONS.has(row.reviewDecision)) && isCount(row.unresolvedThreads)

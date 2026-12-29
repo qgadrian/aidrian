@@ -97,7 +97,10 @@ export const MAX_BODY_NODES = 30;
 // closingIssuesReferences, and bodyText where MAX_BODY_NODES allows it (BODY), give the row's `closes` (closesOf), with
 // viewerDidAuthor and authorAssociation, which say whose body it is; bodyText holds no HTML comment, so a pull request
 // template's commented placeholder never matches, and the body itself never leaves the adapter.
-const CHANGE_FIELDS = 'fragment change on PullRequest { number title url isDraft state mergeable reviewDecision createdAt headRefName viewerDidAuthor authorAssociation '
+// headRefName names the branch a ref resolves by (answeredChange) and the row's `headBranch`, and headRefOid the row's
+// `head`, the head commit itself (changeRow): fields on the fragment this one batched read already sends, and no
+// further call.
+const CHANGE_FIELDS = 'fragment change on PullRequest { number title url isDraft state mergeable reviewDecision createdAt headRefName headRefOid viewerDidAuthor authorAssociation '
   + `closingIssuesReferences(first: ${MAX_CLOSES}) { nodes { number repository { name owner { login } } } } `
   + 'headRepository { name owner { login } } repository { name owner { login } } reviewThreads(first: 100) { nodes { isResolved } } '
   + 'commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 30) { checkRunCountsByState { state count } statusContextCountsByState { state count } '
@@ -262,6 +265,12 @@ function closesOf(node, owner, name) {
 // One pull request as the forge-neutral row (docs/providers/adding-a-host.md#adding-a-forge), or null when its owner,
 // name, number, or state has no GitHub shape. `url` is built from the owner, name, and number GitHub answered, and kept
 // only when GitHub's own url equals it. `closes` is closesOf's, `[]` when the pull request names none.
+// `head` is the head commit as GitHub wrote it (headRefOid, a GitObjectID of 40 hex), or null when GitHub gives no
+// string for it, as an answer that resolved the pull request without the field would, and `headBranch` is the branch
+// that commit sits on (headRefName), the same field a branch ref resolves by, or null on the same terms. Any other text
+// is passed on, not nulled: the shape checks are shared code's (lib/session-prs.mjs), which makes an unknown head no
+// row, and an unknown branch or source repository a field no reader compares.
+// `headRepo` is the repository that branch lives in (sourceRepoOf).
 function changeRow(node) {
   const owner = node?.repository?.owner?.login;
   const name = node?.repository?.name;
@@ -274,9 +283,24 @@ function changeRow(node) {
     forge: FORGE_ID, host: CHANGES_HOST, repo: `${owner}/${name}`.toLowerCase(), number, title: typeof node.title === 'string' ? node.title : '',
     url: node.url === url ? url : null, isDraft: node.isDraft === true, state: pick(STATES, node.state), mergeable: pick(MERGEABLE, node.mergeable),
     reviewDecision: pick(DECISIONS, node.reviewDecision), unresolvedThreads: threads.filter((thread) => thread?.isResolved === false).length,
-    checks: checkCounts(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts), closes: closesOf(node, owner, name),
+    checks: checkCounts(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
+    head: typeof node.headRefOid === 'string' ? node.headRefOid : null,
+    headBranch: typeof node.headRefName === 'string' ? node.headRefName : null, headRepo: sourceRepoOf(node),
+    closes: closesOf(node, owner, name),
   };
 }
+
+// The repository the pull request's head branch lives in, as `owner/name` lower-cased exactly as the row's own `repo`
+// is, or null when GitHub gives no login and name for it, as it does for a fork since deleted. It is the pull request's
+// own repository unless the head comes from a fork, and it is GitHub's `headRepository`, already on the fragment the
+// one batched read sends and already what a branch lookup matches on (answeredChange), so it costs no further call.
+// A branch name alone names a branch in every repository, so the snapshot ties a pull request to a plan only where this
+// repository is the one the session's own checkout fetches from (docs/handoff.md#the-tie).
+const sourceRepoOf = (node) => {
+  const owner = node?.headRepository?.owner?.login;
+  const name = node?.headRepository?.name;
+  return typeof owner === 'string' && typeof name === 'string' ? `${owner}/${name}`.toLowerCase() : null;
+};
 
 // The REST media type `aidrian pr await-review` has always named: index.mjs passes it as `mediaType` for `strictJson`.
 export const GITHUB_JSON = 'application/vnd.github+json';

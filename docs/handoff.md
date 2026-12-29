@@ -1297,7 +1297,7 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | --- | --- |
 | `session` | `{ id, transcript, cwd }`: the id when it passes `SESSION_ID`, else null, and the two paths. |
 | `handoff` | `{ ratio, breakEven, level, nextRatio, context, ceiling, resume, chain, maxChain, continueArmed, lastBrief }`, below. |
-| `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
+| `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, headBranch, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
 | `lessons` | `{ open, byTier: { P1, P2, P3 } }`: the open [lessons](lessons.md) of the project's inbox; null, and in `errors`, when the state folder is inside a checkout, or is not the user's own. |
 | `worktrees` | `{ owned, mergedNotCleaned }`, and `stale: true` when the merged count is a cached value past its minute. |
 | `decisions` | `{ provisional }`: the decision markers with status `unconfirmed` in the indexed docs, as `aidrian decisions list` reads them. |
@@ -1305,7 +1305,8 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | `tickets` | A list of `{ key, source }`, 10 at most, `[]` when none: each key of `--ticket-prefixes`, such as `ABC-123`, or `#42`, that the current branch, a branch the session's ledger or an earlier session's recorded, or a pull request `prs` shows names; `source` is `branch`, `ledger`, or `pr` ([The tickets](#the-tickets)). Null, and in `errors`, for a bad prefix list; when the session's own ledger or `links.jsonl` cannot be read, the keys of the other rules, with `tickets` in `errors`. |
 | `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |
 | `links` | `{ branch, worktree, source }` or null: the worktree the session created with `aidrian worktree new`, while git still lists it, `source` `own`, else the one an earlier session created, `inherited` ([The worktree](#the-worktree)). |
-| `progress` | `{ plan, phase, slices }` or null: the one local plan that resolves to the session's own checkout ([Plan progress](#plan-progress)), `plan` its file name, `phase` how far it stands, and `slices` `{ total, complete, inProgress, blocked, pending, other }`, counting the slices it *marks* complete. Null, with `errors` not naming it, when no plan resolves, as for most sessions; null, or what it could read, with `progress` in `errors`, when a read failed. |
+| `progress` | `{ plan, phase, slices }` or null: the one local plan that resolves to the session's own checkout, or to a worktree the session's own ledger says it created ([Plan progress](#plan-progress)), `plan` its file name, `phase` how far it stands, and `slices` `{ total, complete, inProgress, blocked, pending, other }`, counting the slices it *marks* complete. Null, with `errors` not naming it, when no plan resolves, as for most sessions; null, or what it could read, with `progress` in `errors`, when a read failed. |
+| `review` | `{ pr, stage, round, maxRounds, open, owed, outcome, headMoved }` or null: this machine's [review record](review.md) for the session's newest own open supported pull request ([Review stage](#review-stage)), `stage` the one word for how that review stands. Null, with `errors` not naming it, when there is no such pull request or this machine keeps no record for it; null, with `review` in `errors`, when the record file cannot be read, when `prs` failed, and when the state folder is inside a checkout or is not the user's own. |
 | `errors` | The names of the sections that failed, never their error text. |
 <!-- aidrian:decision id=snapshot-legacy-ticket status=confirmed class=product-behaviour domain=product date=2026-11-20 pr=439 -->
 <!-- aidrian:decision-new id=snapshot-legacy-ticket text="| `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |" -->
@@ -1322,15 +1323,18 @@ the project chose, which may name another state folder and so another ledger ([L
 every section;
 when `.aidrian.local.json` is there but could not be read, `decisions` alone, the one section it feeds, through the
 knowledge sources it adds ([Local knowledge sources](project-folder.md#local-knowledge-sources)) and the classes it sets
-([Decisions](config.md#decisions)); it can move neither the state folder nor the project folder, so the other seven
-are what they are.
+([Decisions](config.md#decisions)); it can move neither the state folder nor the project folder, so every other
+section is what it is.
 A location change refreshes what the folder answers for, or shows it as unavailable; it never reports the layer below
 as the folder's own.
-Without `--session`, `handoff`, `prs`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does not name
-them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
-`progress` needs no session: a plan belongs to a checkout and its branch, not to whoever reads it, so a call without
-`--session` reads it as a call with one does.
-A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `worktrees`, and `links` in `errors`.
+Without `--session`, `handoff`, `prs`, `review`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does
+not name them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
+`progress` reads its first candidate, the checkout the session runs in, without a session: a plan belongs to a checkout
+and its branch, not to whoever reads it, so a call without `--session` resolves exactly what the checkout resolves. Its
+other candidates are the worktrees a session's own ledger says it created, so they are there only when a session is
+given, and without one the checkout answers alone ([Plan progress](#plan-progress)).
+A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `review`, `worktrees`, and `links` in
+`errors`.
 More than 32 ticket prefixes, or one that is not a letter and up to 15 letters or digits, make `tickets` null.
 
 **The shared decision.** `handoffStatus` in `lib/session-length.mjs` decides the level, and the Stop hook's reminder
@@ -1354,11 +1358,11 @@ Like the reminder, the handoff section is verified on Claude Code transcripts on
 It needs the session's folder in the state folder, so when the state folder is inside a checkout of
 the repository, the main checkout or any linked worktree, as with `state.dir` set to a folder in the repository, or a
 relative `state.dir` of a project below the repository root, which resolves against that root,
-or when git cannot list the checkouts in time, the snapshot gives no handoff, lessons, or audits section, and
+or when git cannot list the checkouts in time, the snapshot gives no handoff, lessons, audits, or review section, and
 names those with `prs` and `worktrees` in `errors`. A disk whose modes cannot keep the session folder to its user alone
-gives no handoff section either, and names `handoff`, `prs`, and `worktrees`. A state folder that fails the session folder's
+gives no handoff section either, and names `handoff`, `prs`, `review`, and `worktrees`. A state folder that fails the session folder's
 rule for it and every folder above it ([Local state](project-folder.md#local-state)), such as one another user owns, or
-one below a folder every user may write, gives no lessons, audits, or pull requests section, as it gives no session folder.
+one below a folder every user may write, gives no lessons, audits, review, or pull requests section, as it gives no session folder.
 A state folder outside every checkout can still hold one: with `state.dir` set to `..` in a repository whose folder is
 named `lessons`, `audits`, or `sessions`, that folder below the state folder is the checkout itself. So each folder the
 snapshot reads or makes below the state folder, the lesson inbox, the audits folder, the sessions folder, and the
@@ -1427,7 +1431,45 @@ boolean, `mergeable` true, false, or null while the forge has not worked it out,
 `changes_requested`, `review_required`, or null, `unresolvedThreads` the unresolved among the first 100 review threads,
 `checks` `{ passed, failed, pending, skipped }` counted over every check of the head commit with no check-name rule, and `url` the pull request's link on
 github.com, or null when the forge answered any other; a cached `url` shows only when it is the link the adapter's
-`changeUrl` builds for the entry's forge, repository, and number, else null. A row on a host no adapter declares, such as gitlab.com, passes
+`changeUrl` builds for the entry's forge, repository, and number, else null.
+`head` is the pull request's head commit, 40 hex characters, and `headBranch` the branch that commit sits on, both read
+in the same call and null when the forge gives no string for either. An entry a cache an older plugin wrote has neither
+key at all, and so shows none; one whose cached `head` is neither null nor a full commit is no entry, as a cached
+`closes` of another shape is: a reader tells a stale review from a current one by that commit, so an entry whose head
+cannot be read cannot be trusted at all.
+A `headBranch` of any other spelling is **unknown, not a dropped entry**. It is what ties a pull request to the session's
+own plan ([The tie](#the-tie)), and a branch git would refuse, or one that reads as another branch — git takes
+`feat/👩‍💻`, whose zero-width joiner is a hidden character — ties nothing and is never compared; but a numbered pull
+request resolves by its number, so its state, its checks, and its ticket references stay rather than go with the name.
+Such a name shows as **null**: `headBranch` is the one key of the entry a reader can look a ref up by, and the hidden
+character spelled out, `feat/👩💻`, is a ref git resolves to another branch or to nothing. So the entry says the branch
+is unknown rather than a name that reads as another branch's, and the tie reads it as unknown too: both readers refuse
+that spelling.
+
+A name longer than the **100 code points a displayed name keeps** shows as null as well, and there the two readers
+part: the cap is on this displayed field alone, while [the tie](#the-tie) compares the ref the forge reported, whole. A
+cut name is another distinct ref again, so the field carries none of it; comparing a cut name would tie a plan to
+another branch, so the comparison takes the whole one. A branch git takes that is longer than the cap therefore gives
+`headBranch: null` and `review.tied: true` in one snapshot **where the tie itself holds**: the name has to fit the
+comparison's own 255-byte cap as well, which a longer one, such as two 140-byte parts, does not, and the entry's
+repository has to be the checkout's own. Where either of those fails the snapshot reports `headBranch: null` with
+`review.tied: false`. Where both hold, the pair is **no contradiction**: null in this field says the entry reports no
+name, not that the snapshot could not read one, and `tied` is itself what says the snapshot matched this entry's
+branch against the plan's own.
+The two caps are separate limits from separate places, and **neither is git's**. The comparison is held to the 255
+UTF-8 bytes `isRefName` takes, which is the plugin's own cap (`REF_NAME_MAX_BYTES`, `lib/git.mjs`: it keeps a ledger
+row a fixed size), and the displayed field to 100 code points. Git's own ref-format check names no length at all — it
+takes a branch of two 140-byte parts — so a name past either cap can be a branch git takes and a checkout really sits
+on, and what this cap costs is the real branches between the two. It is kept on the field all the same, as the one gate
+every string either output passes, which this key would otherwise be the single exception to.
+What settles it is that the cap never **cuts** a ref — it nulls it — so no name that resolves to another branch leaves
+either output, whichever reader asked for it, and a ref past the comparison's own cap is compared with nothing rather
+than compared in part.
+
+The same call also names the repository that branch lives in, the entry's `headRepo`, which [the tie](#the-tie) reads
+and `prs` never shows, as `closes` is read and never shown: a branch name alone names a branch in every repository.
+Like every other number the section reads, both are as fresh as the cache's own minute, so they can be one push behind.
+A row on a host no adapter declares, such as gitlab.com, passes
 the snapshot's own checks (a host name, an absolute folder, a positive number, a branch git takes) and shows with
 `unsupported: true`, no `forge`, and null for what the forge would answer; it starts no forge call. The ledger hook
 records rows only on a declared host, so such a row appears only from a ledger written another way, such as by a later
@@ -1555,7 +1597,49 @@ The snapshot reads no host variable, so a host that gives its shell calls no ses
 
 <a id="plan-progress"></a>**Plan progress.** `progress` counts how far the session's own [local plan](project-folder.md#marking-a-plan) is
 marked. It reads what the snapshot already holds, so it starts no process: the current folder, the top folder git
-reported for it when the project was opened, and the worktree list the `worktrees` section reads once a run.
+reported for it when the project was opened, the worktree list the `worktrees` section reads once a run, and the
+`links.jsonl` rows the [`links`](#the-worktree) section reads through the same reader.
+
+**Which checkouts a plan may be found by.** A plan names a folder, and the session is in one — but the session a person
+watches is often not the folder the work is in. An **orchestrating** session writes the plan, creates its worktree with
+`aidrian worktree new`, marks its slices and dispatches the work, all from the main checkout, while the session in the
+worktree is a dispatched subagent with no status line at all. So the section tries **candidate groups**, in this order,
+and the first group with any match decides, a refusal included; the groups after it are never built:
+
+| Order | Group | Why |
+| --- | --- | --- |
+| 1 | The checkout the session runs in | Where its edits land and its guards apply. First, so every session that resolves a plan today resolves the same plan, from the same reads. |
+| 2 | Each worktree the session's **own** `links.jsonl` rows say it created, while git still lists it | The session's own record of what it made. A plan naming such a worktree is this session's plan, by the session's own ledger. |
+| 3 | Each earlier session's rows in turn, nearest first, as that session hands them down | A handoff hands the task over with the worktree, the same lineage `links` reports as `inherited`. |
+
+A links-derived candidate takes its **path** from the row's `cwd`, which must be, string for string, the path of an
+entry of the worktree list that git does not mark prunable, and its **branch from that entry**, never from the row's
+own `branch`. The row's branch is the one the worktree was created with, while the entry carries the one it is on now,
+so trusting the row's would let a worktree since switched to another task's branch, or recreated at that path for
+another task, match the plan it was made for. The row says one thing alone: this session created this folder.
+So a worktree git no longer lists — removed, pruned, or moved — is no candidate, exactly as it shows no `links` row.
+
+**And where those two branches disagree the row is no candidate at all.** A folder on a branch other than the one the
+row created it for was switched, or cleaned up and recreated, for another task, and that task can have a plan of its
+own naming this very path: keeping the candidate on the live branch would drop the plan the row was made for and then
+resolve *the other task's* plan in its place, reporting another task's progress as this session's. The ownership the
+row records has lapsed, so the folder leaves the group, and the next group answers. Only the entry's side can be
+missing — a row carries a ref name by its own shape, while a worktree can sit on no branch, as a detached `HEAD`
+mid-rebase — and nothing there says the folder changed task, so the claim stands and the path decides with the plan's
+own `branch_name`.
+A row the ledger's own check refuses is no row at all, as for `links`: it is dropped before this section sees it, and
+that is no failed read, the same line `plans/` draws between a file that is no plan of this shape and a plan that could
+not be read.
+Never by time: not a plan's modification time, and not a row's either, though a row's `at` is a real record of when the
+session created that worktree. The newest worktree a session created is not the task in flight — an orchestrator that
+creates S1's worktree and then S2's would show S2's plan while S1's slice is the one being implemented — so the group
+order above is the only ordering, and within a group the newest row of each key decides, as it does for `links`.
+Within a group the rules below are the shipped ones, unchanged: the `complete` plans are dropped where two or more
+match, two still live refuse, and one plan matched through two candidates of one group is one plan, since the scan
+holds each entry of `plans/` once. One scan of `plans/` serves every group, so a second group costs no listing and no
+second head read.
+A session with no `links.jsonl`, and a call with no `--session`, leave group 1 to answer alone, which is today's
+behaviour in full.
 
 The session's checkout is the **innermost** entry of that list whose resolved path holds the resolved current folder,
 entries git marks prunable skipped: a task worktree under `.worktrees/` lies inside the main checkout, so both hold the
@@ -1578,18 +1662,18 @@ nothing but the spelling git would have listed. Both that folder and an entry th
 same fold aside, so the longer path is the inner, and the inner is the checkout; where git named the entry's own folder,
 one above it, or a folded spelling of either, the entry decides and its path is the spelling git lists.
 
-A plan **matches** the session when its frontmatter `workspace_decision` holds an absolute `worktree_path` that is a
-spelling of that path, and its `branch_name`, where it holds one, is not another branch than the one git listed for
-this checkout. The path is the one identifier a plan is **found** by: a plan names a folder, and the session is in a
+A plan **matches** a candidate when its frontmatter `workspace_decision` holds an absolute `worktree_path` that is a
+spelling of that candidate's path, and its `branch_name`, where it holds one, is not another branch than the one git
+listed for it. The path is the one identifier a plan is **found** by: a plan names a folder, and every candidate is a
 folder. No branch ever earns a match, since a branch never says which checkout of it a session is in — a worktree-bound
 plan of a clone that shares this one's origin, and so its state folder, carries this branch beside another checkout's
 path, and counting it would show another task's progress as this session's — so a plan carrying a branch and no
 `worktree_path` resolves to no session.
-`branch_name` only ever takes a match **away**: where the worktree list carried a branch for this checkout and the plan
+`branch_name` only ever takes a match **away**: where the worktree list carried a branch for that candidate and the plan
 names a different one, the plan was written for another task, as switching an existing worktree to another task's
 branch, or recreating a cleaned-up worktree at the same `--slug`, leaves behind, and its percentage or `done` marker is
 not this session's. The branch costs nothing to read: `git worktree list` already carries it for the entry that decided
-the checkout. Where either side names no branch — a detached checkout, as during a rebase; a checkout the folder git
+the candidate. Where either side names no branch — a detached checkout, as during a rebase; a checkout the folder git
 reported for this one named, which names a folder and no branch; a plan with no `branch_name` — the path's verdict
 stands alone.
 A **spelling** of that path is the very same path, or one the filesystem answers for with the same existing folder:
@@ -1616,11 +1700,12 @@ folder, and reads the plan that resolved whole, under a 1 MiB cap.
 The phase and the counts both come from that whole read, and the match is checked against it again: `aidrian plan`
 writes a plan by replacing the file, so a plan selected from its head and replaced in the moment before the whole read
 would otherwise give a phase from the revision that matched beside counts from the one that followed. A plan whose
-whole text no longer names this checkout is a read that could not finish, and the section says so.
-When two or more plans match, the ones whose own `status:` is `complete` are dropped: a finished plan is no longer the
-session's work, so a live plan of the same checkout is. Never by modification time, neither as the rule nor as a
-tie-break: a plan's mtime records when any session on the machine last marked a slice or added a note, which says
-nothing about whose work it is.
+whole text no longer names a candidate of the group that matched it is a read that could not finish, and the section
+says so.
+When two or more plans match within a group, the ones whose own `status:` is `complete` are dropped: a finished plan is
+no longer the session's work, so a live plan of the same candidates is. Never by modification time, neither as the rule
+nor as a tie-break: a plan's mtime records when any session on the machine last marked a slice or added a note, which
+says nothing about whose work it is.
 Where that rule selected the plan, its own `status:` is checked against the whole read too: a plan that crossed the
 `complete` boundary between the two reads was selected by a status it no longer carries, and dropping the finished ones
 would now leave none live, so it is a read that could not finish rather than a plan to count. Where one plan matched,
@@ -1630,15 +1715,17 @@ What a failure does. The two shapes the sections share decide it, and which one 
 
 | Case | What `progress` is |
 | --- | --- |
-| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names this checkout, every plan that names it is already `complete`, or neither an entry of the worktree list nor the folder git reported for this one holds the current folder | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another checkout has answered the question: it is not this session's. A plan whose path names this folder while its `branch_name` names another branch than the one this checkout is on is such a plan too: it was written for another task at this path, and refusing it shows nothing rather than a stale plan's progress. A plan of the `current_branch` or `new_branch` mode carries no `worktree_path`, so it names no checkout and lands here too, with nothing shown and nothing refused: a plan with no path is the shape this reader does not support, and it is the rare one, since task work is planned in a worktree and [issue-plan](agents-and-skills.md) records the path `aidrian worktree new --plan` printed. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a checkout with one finished plan and no other still counts it. |
-| A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, whose slices or `status:` lines the parser refuses, or whose whole text no longer names this checkout, or whose own `status:` crossed the `complete` boundary where that status selected it among two or more matching plans, as a file replaced between the head read and the whole one does | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
-| Two or more plans still match once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. |
+| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names a candidate of any group, every plan that names one is already `complete`, or no group holds a candidate at all — neither an entry of the worktree list nor the folder git reported for this one holds the current folder, and no row of the session's ledger names a worktree git still lists | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another checkout has answered the question: it is not this session's. A plan whose path names this folder while its `branch_name` names another branch than the one this checkout is on is such a plan too: it was written for another task at this path, and refusing it shows nothing rather than a stale plan's progress. A plan of the `current_branch` or `new_branch` mode carries no `worktree_path`, so it names no checkout and lands here too, with nothing shown and nothing refused: a plan with no path is the shape this reader does not support, and it is the rare one, since task work is planned in a worktree and [issue-plan](agents-and-skills.md) records the path `aidrian worktree new --plan` printed. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a checkout with one finished plan and no other still counts it. |
+| A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, whose slices or `status:` lines the parser refuses, or whose whole text no longer names a candidate of the group that matched it, or whose own `status:` crossed the `complete` boundary where that status selected it among two or more matching plans, as a file replaced between the head read and the whole one does | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
+| Two or more plans still match within one group once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. The refusal decides as a match does, so no later group is tried. |
+| The session's own `links.jsonl` cannot be read, so the candidates it names cannot be built, and no earlier group has decided | Null, and **`progress` in `errors`**, beside the `links` the same failure names: the file is a source of the answer, so a failure to read it is one this section says too. Where an earlier group has already decided, the file is never read and only `links` names it, since no row could have changed the answer. An earlier session's rows that cannot be read end the walk without a word, as they do for `links`: a refused ancestor and no further ancestor read the same. |
 | `plans/` cannot be listed, it holds more than 512 `.md` entries, or the state folder is inside a checkout or not the user's own | Null, and **`progress` in `errors`**: above the cap the scan would have to stop early, and answering "no plan" from a listing it never finished would stand in for a read that never happened. |
 
 A worktree list that could not be read is not one of these cases: the folder git named for this one still names this
 checkout by path, which is the whole identifier, so the section answers as it would have and only `worktrees` names
 the failure. The list is the same one read the `worktrees` section asks for, so a failed list is one failure, and no
-git call is added.
+git call is added. Without it no row can be confirmed, so the link groups hold no candidate and group 1 answers alone:
+a row names a worktree by being the very path git listed, and a list that is not there lists nothing.
 
 A file whose head does not open a frontmatter block at all is no plan of this shape: it carries no `workspace_decision`,
 so it is no candidate, and that is no failed read. That is the one line between a plan that cannot be read and a file
@@ -1658,11 +1745,62 @@ and never from `prs`, so a `prs` that is null or stale cannot make it wrong. The
 | `null` | None holds: a plan with no slice whose own status names none of the first three rows, and one whose slices carry only words no command writes. |
 
 What `slices` counts is what the caller declared, since `aidrian plan` asks nothing about who marks a slice
-([Marking a plan](project-folder.md#marking-a-plan)), so every surface says it counts the slices **marked** complete,
-never work left or an estimate of it. `total` counts every `### Slice <id>` section the parser finds, the
+([Marking a plan](project-folder.md#marking-a-plan)): a slice status is a **marker a caller writes**, and no gate
+checks it, so the count is of the slices **marked** complete, never work left or an estimate of it. A slice is marked
+`complete` just before that slice's own commit, so the fraction saturates before review and merge, and the phase word
+beside it is what reports that window. The cockpit's detail panel says it in the row itself,
+`2 of 4 slices marked complete (50%)`.
+The compact surfaces have no room for that sentence and drop the word: they say `2/4 complete`, and what carries the
+guarantee there is the pairing, since a measure never draws without the phase word that reports the window.
+`total` counts every `### Slice <id>` section the parser finds, the
 `INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is marked like one. A slice whose `status:` is
 none of the four `aidrian plan` writes counts in `total` and in `other`, never in `complete`: reading `done` as complete
 would be a guess about a word no command writes.
+<!-- aidrian:decision id=plan-row-drop-marked status=unconfirmed class=product-behaviour domain=product date=2026-12-28 pr=1361 -->
+<!-- aidrian:decision-old id=plan-row-drop-marked text="The compact surfaces say the word too, as `2/4 marked complete`: every surface says that the fraction counts the\nslices marked complete." -->
+<!-- aidrian:decision-new id=plan-row-drop-marked text="The compact surfaces have no room for that sentence and drop the word: they say `2/4 complete`, and what carries the\nguarantee there is the pairing, since a measure never draws without the phase word that reports the window." -->
+
+<a id="the-plan-row"></a>**What the row shows behind the phase word.** Three of the phases force the fraction: `not started` holds only while
+every slice is `pending`, so it is always 0/N; `done` comes only from a frontmatter `complete`, which
+`aidrian plan set --plan complete` writes once every slice is complete; and `in review` is the window where every slice
+is marked complete and the plan itself is not. There the fraction restates the phase word and carries nothing, so the
+row shows the most informative measured fact the stage has instead. Every surface draws the same measure, the plugin
+derives none of it from another section, and the row is **not** a completion estimate: review rounds have no
+denominator, so there is no single number for how much of a task is left.
+
+| `phase` | Measure | Why |
+| --- | --- | --- |
+| `not started` | `4 slices` | The fraction is forced to 0/N, so the number left to report is the task's size. |
+| `implementing` | `2/4 complete` | Free, and the measure. |
+| `blocked` | `1/4 complete` | Free: a plan can be blocked at any point. |
+| `planning` | `0/4 complete` | Free: `open-questions` fixes no slice's status, so a planning plan may hold complete slices. |
+| `in review`, tied to a pull request | `round 2 · 3 open` | Forced to N/N; the review loop's own numbers are what is left ([Review stage](#review-stage)). |
+| `in review`, tied to none | `4/4 complete` | Forced, and nothing proves the review is this task's ([The tie](#the-tie)). |
+| `done` | `4 slices` | Forced to N/N, so the task's size again. |
+| `done`, with `complete` below `total` | `1/2 complete` | **Not** forced: the fraction is the one place the discrepancy shows. |
+| any, with no slice | nothing | The phase word stands alone. |
+
+A `done` plan whose completed count differs from its total is the one case where that phase word does not force the
+fraction: the frontmatter `status:` can stay `complete` after `aidrian plan set` reopens a slice
+([Marking a plan](project-folder.md#marking-a-plan)), `phase` is still `done`, and the row keeps `1/2 complete` on
+every surface, since `done · 2 slices` would hide the slice that is not complete. The ruling that dropped the count
+where the phase forces it reaches no count the phase does not force.
+
+At `in review` the review measure draws only when `review.tied` is true and `review.round` is above 0. Where `review`
+is null, its read failed, the record holds no round yet, or nothing proves that pull request is this plan's own work
+([The tie](#the-tie)), the row falls back to `4/4 complete`, which is true though uninformative, and the failure, where
+there was one, is reported through `errors` alone: **no surface ever prints a round or a finding count it did not
+read, nor one measured on another task.** Behind `round N` comes the one fact of the record's `stage`, `3 open`, `1 owed`, `head moved`,
+`stopped`, or `reviewed`, and nothing at all for a `null` stage. The round's cap is on no surface behind the round:
+the engine's cap is the base branch's and `github.extraRounds` can lift it, so `round 2 of 10` would read as a
+denominator it is not, and `round 4 of 3` as a broken count.
+`N owed` carries no noun, which parallels `N open` and needs no plural agreement.
+
+**No compact surface draws a percentage.** A percentage and the fraction encode the same number twice, and at the
+three to six slices a real plan holds it moves in 25% jumps while reading as continuous. The one place it is drawn is
+the cockpit's detail panel ([Optional terminal cockpit](providers/opencode.md#optional-terminal-cockpit)), which has
+room for the full sentence, `2 of 4 slices marked complete (50%)`, and omits the percentage for a `done` plan:
+finished plans are kept as the durable record, so a `100%` of one would read as a live task that has just finished.
 
 **Run time.** Every git call the snapshot starts, those of finding the project and its state folder included, is
 killed outright at git's 2 s limit, even one that ignores SIGTERM, and once one is, the later ones of the
@@ -1672,8 +1810,26 @@ the snapshot's whole process group, since a forge command it started may outlive
 waits: a named pipe, or any other entry that is no regular file, at the lesson inbox or the audits triage file fails
 that section at once, as at a cache file or the ledger of the session's folder, and so does one in `plans/`.
 The progress section starts no process of any kind, so it moves neither arithmetic: it reads one directory listing, at
-most 512 heads of 4 KiB, and the one plan that resolved, and takes the session's checkout from the worktree list the
-`worktrees` section already read.
+most 512 heads of 4 KiB, and the one plan that resolved, whatever its candidate groups, and takes the session's checkout
+from the worktree list the `worktrees` section already read and the worktrees it created from the rows the `links`
+section reads, each file of them read once a snapshot however many sections ask for it.
+Matching those plans against those candidates asks the filesystem where a spelling lands **once a spelling a snapshot**,
+over every group and the whole-text recheck of the plan that matched, and a plan whose path is a candidate's own
+spelling asks nothing at all: a folder of retained plans against the worktrees a session created costs plans plus
+checkouts, never plans times checkouts.
+The review section lists no folder at all, and the record itself costs no process: it reads one record file pair, named
+from the `prs` row the snapshot already read ([Review stage](#review-stage)). It starts **one** process, and only in
+one case: where the plan resolved through a checkout other than the one origin was already read in, the section spends
+one more `git remote get-url origin`, in that checkout, for the tie's other half ([The tie](#the-tie)). Where the plan
+resolved through the checkout origin was read in, where no plan resolved, and with no pull request to read a record
+for, it starts none. The read is **deferred to the point the tie needs it**, past every half of the tie that costs
+nothing — a plan branch, an entry whose head branch and repository a reader may compare, and those two branch names
+being one name — so a session whose ledger names no pull request, whose pull request has no record here, or whose pull
+request is on another branch pays for it on no refresh, however its plan resolved. That also keeps a lookup no tie
+would use from stopping this run's later git calls, the `tickets` section's branch read among them.
+That second read is for the one checkout a plan resolved through, never one per candidate
+checkout, and it adds nothing to the run's bound above: it names no limit of its own, so once a git call of this run
+has been stopped it gives up at once with the rest.
 
 **The line.** `--line` prints one line of plain text, its segments that hold something joined by ` · `, or an empty
 line: first the sections `errors` names, `⚠️ unavailable: decisions`, or `⚠️ unavailable: every section` when it names
@@ -1691,18 +1847,180 @@ come from more than one repository, each carries its repository's letter, `PRs �
 when their hosts and paths are sorted, and a pull request with no number takes none; the segment is at most 58
 characters, and lists fewer numbers and a larger `+N` rather than cut one), then
 `📥 1 P1 · ⚖️ 2 decisions · 🧹 1 worktree · 🔎 3 findings`, each part only above 0, and last the resolved plan's
-progress, `📋 implementing · 50% (2/4 marked complete)`: the phase word, then the whole-number floor of the slices
-marked complete with the fraction behind it, so a plan one slice short of finished never reads `100%`. It goes last, so
-the check counts still come first and a narrow terminal still cuts numbers and never a failure. A plan whose
-frontmatter is already `complete` reads `📋 done · 4/4 marked complete`, with no percentage anywhere: finished plans are
-kept as the durable record, so `100%` of one would read as a live task that has just finished. The fraction never shows
+progress, `📋 implementing · 2/4 complete`: the phase word, then the measure that phase calls for
+([What the row shows behind the phase word](#the-plan-row)). It goes last, so
+the check counts still come first and a narrow terminal still cuts numbers and never a failure. Where the phase forces
+the fraction the measure is something else: `📋 not started · 4 slices` and `📋 done · 4 slices` show the task's size,
+and `📋 in review · round 2 · 3 open` shows the review loop's own numbers, falling back to `📋 in review · 4/4 complete`
+where no round was read. No percentage shows on this line at all. The measure never shows
 without the phase word; with no slice the word stands alone, `📋 planning`, and with no phase word the segment is gone,
-so no surface shows a fraction by itself. The pull request summary counts pull
+so no surface shows a measure by itself. The pull request summary counts pull
 requests, not checks: `✗` one with a failed check, `⏳` one with a pending check and none failed, `✓` one whose checks
 all passed or were skipped; one with no check counts in none. A merged or closed pull request is in no count, number,
 or `+N`, and the segment is gone once none is left; `--json` still lists it, and the letters still count its repository.
 Every string from a file name, a cache, the ledger, or a forge loses its control, format, separator, and surrogate characters and is
 cut by code point, and neither output writes an escape sequence or any C0, C1, or DEL character but the final line feed.
+
+### Review stage
+
+`review` reports **this machine's** [review record](review.md) for one pull request. Under the default
+`review.record: "comment"` the authoritative copy of that record lives in a summary comment on the pull request, which
+the snapshot does not read: reading it would need a forge call, and this section makes none. Under `"local"` the file
+on this machine is the only copy. So under either setting the section answers for this machine alone, and a pull
+request another machine reviewed shows here as no record rather than as somebody else's review.
+
+The pull request is the **newest own open supported** entry of `prs`: not an earlier session's (`inherited` is not
+true, since an inherited pull request's review belongs to the session that opened it), `state` `open`, since a review
+is owed only on an open pull request, and not `unsupported`, since such a row names no forge the review engine serves.
+The entries come newest first, so that is the newest, and exactly one record is read however many pull requests the
+session's ledger names: the row has room for one, and reading more would multiply the only read this section makes.
+The record file is named from that entry's repository and number, `pr-<N>-review-<owner>--<name>.json`, with the old
+name `pr-<N>-review.json` read beside it, so **no folder is listed**: the records folder holds every pull request this
+machine ever reviewed, plus its lock and backup entries, and a listing of it per status-line render is the cost this
+section is shaped to avoid. Each file is read no-follow and non-blocking, and only as a regular file **this user
+owns**, with one hard link and at most 2 MiB, the review engine's own per-file bound. The owner is this section's own
+requirement, which it passes to that reader: the reader asks for none by default, since a state folder written under
+another user id, as a container run or a differently owned checkout leaves, would otherwise read as no record for every
+one of its callers at once, and this section, which decides what three surfaces show, asks for this user's.
+**Every one of those conditions is judged on the descriptor the record is read from**, through one `fstat` of it. A
+check by name and a read by name would be two calls, and an entry created or replaced between them hands the reader a
+file the check never saw; on one descriptor there is no such window, so a `reviews/` folder another local account may
+write can supply this section no record at all — neither one that sits there, nor one planted while the snapshot runs.
+That name needs the entry's own repository, so **an entry whose `repo` is no repository has no record here**: the
+entries hold bounded text for it, and a cached one can carry a name such as `notes`. The engine's reader answers a name
+like that with the newest record of that *number* from **any** repository, which it finds by listing the folder, and
+the tie reads the entry's `headRepo` rather than this field, so such an entry can tie and put another repository's
+stage and round under this plan's phase word. The section refuses the entry instead, as unknown is no tie on the origin
+side: that keeps the listing out of the one path that had it, and this field as the only thing the record is named by.
+
+A record under that old name counts here only where it **names the entry's repository itself**. One that names no
+repository belongs to whichever repository that folder's origin was, and the engine's own reader serves such a record
+to a reader of origin's repository; this section may start no git call, so it can establish no origin and passes none,
+and such a record is then read for nobody rather than for whichever repository the entry happened to name. Without
+that, in a checkout with a fork and an upstream, an old origin record for #7 would show as upstream #7.
+
+| Key | What it holds |
+| --- | --- |
+| `pr` | The pull request's number. |
+| `repo` | Its repository, as the entry of `prs` carries it, `owner/name`: the number alone names a different pull request in every repository, so every surface that shows the record names both ([The tie](#the-tie)). |
+| `tied` | Whether the record's pull request is proven to be the resolved plan's own work: its head branch is the branch of the checkout that plan resolved to, in the repository that checkout fetches from. False where no tie could be established ([The tie](#the-tie)). |
+| `stage` | The one word for how the review stands, from the ladder below, or null. |
+| `round` | How many rounds the record holds. `github.extraRounds` can grant rounds past the cap, so this can be above `maxRounds`. |
+| `maxRounds` | The working copy's `github.maxReviewRounds`. It is a mutable upper bound, **not a denominator**: the review engine takes the cap from the base branch and can lift it with `github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3. No surface writes it behind the round; the cockpit's panel names it `this working copy's cap 10`. |
+| `open` | The open finding count of the last round, when that round is for the pull request's current head and left some; else null. |
+| `owed` | How many requested reviews are neither answered nor moved to another repository's record. |
+| `outcome` | The recorded `outcome.status`, such as `fix_required` or `received`, or null when no step recorded one. |
+| `headMoved` | Whether the recorded outcome is for a commit that is no longer the pull request's **current** head: true, false, or **null** when either head is missing, which includes an entry that is not `fresh`, whose head is the last answer's and no current head. |
+| `fresh` | Whether the pull request's own `prs` entry is this snapshot's own answer, so the head below was read in this window: false where that entry carries `stale`, which a forge refresh the budget or the forge itself refused leaves behind. |
+
+`stage` is derived in the plugin, so every surface agrees on the word, exactly as `progress.phase` is. The first row
+that holds wins:
+
+| `stage` | When |
+| --- | --- |
+| `head_moved` | `fresh`, and `headMoved` is true: the recorded outcome is for a commit the pull request no longer carries. It leads because it is a guard on the rows below it, not an extra: there the open count and the outcome word both describe a commit a reviewer would no longer see. |
+| `open` | `fresh`, and `open` is above 0: findings are open on the current head. |
+| `owed` | `owed` is above 0: a requested review is unanswered. |
+| `stopped` | `fresh`, `headMoved` is false, and `outcome` is `round_limit`, `blocked_quota`, or `incomplete`: the loop stopped on that head without a verdict. |
+| `reviewed` | `fresh`, `headMoved` is false, and `outcome` is `received` or `none_needed`: nothing is left to review on that head. |
+| `null` | None holds. |
+
+**Every word but `owed` asserts something about the pull request's current head, so each needs the head it rests on to
+have been read — `head_moved` included, though it leads the ladder.** `owed` rests on no head at all: a requested review
+is unanswered whatever the branch carries.
+
+`open` needs `fresh` alone, since the count is already matched against the entry's own head. `stopped` and `reviewed`
+need `headMoved` false besides, because the outcome word describes the commit the outcome names.
+**`headMoved` is null, never false, when either head is missing**, and no `head_moved` is ever derived from a null: a
+head that was not read is an unknown, not a match, in either direction. Either side can be missing — a record with no
+outcome yet, an entry a cache an older plugin wrote with no `head`, an `unsupported` entry, which nulls every key the
+forge would answer, and an entry that is not `fresh`: there the entry's `head` is the head of the last answer the forge
+gave, which a push may have replaced, so there is no current head to compare the record against. Without that, a push
+and a review that moved the record on to commit B, with the entry still holding the cached commit A, would report
+`head moved` for a head that may be current — and that word leads the ladder, so it would outrank a valid `owed`.
+An unknown never reads as a match in either direction, so such a record reports neither `head_moved` nor `reviewed`.
+The two commits are compared allowing a short prefix of 7 or more, the review engine's own rule.
+The pull request's `head` is as fresh as the `prs` cache's own minute, like every other number this section and the
+`prs` section read, so within that window `headMoved` can be one push behind: a `head_moved` can arrive a minute after
+the push that moved the head, and until it does the open count and the outcome word are shown for the older commit.
+A refresh that **failed**, though, keeps the previous head across window after window, and that is what `fresh` closes:
+there the entry is `stale`, `headMoved` is the unknown rather than a comparison against a cached commit, every word that
+calls the record current is withheld, `head_moved` among them, and the row falls to `round N` alone or to `owed`, which
+rests on no head. The compact surfaces have no room to say why, which is what going quiet says; the cockpit's
+detail panel adds `head not re-read` before the numbers.
+Where `fresh` holds, the cache's own window is the only thing left open, and the section adds no read to shorten it.
+
+What a failure does. The two shapes the sections share decide it, and which one each case gets:
+
+| Case | What `review` is |
+| --- | --- |
+| No own open supported entry in `prs`, or `prs` is null because the call passed no `--session` | Null, and **`errors` does not name it**: that is unsupported, not failed. Most sessions have no pull request, and a call with no session read nothing that could fail. |
+| The entry's own `repo` is a name no reader may compare, as a cached entry's bounded text may be | Null, and **`errors` does not name it**: the record is named by that repository, so an entry that names none has none here, and the reader is never asked for the newest record of that number from any repository. |
+| This machine keeps no record file for that pull request | Null, and **`errors` does not name it**: the pull request has no review record here, which is an answer. A record another machine holds under `review.record: "comment"` lands here too, since the snapshot reads no comment. A file that parses but carries no record of that pull request — another `version`, another number, a missing `rounds` — lands here as well: that is the review engine's own verdict on the file, the one every reader of a record gives it, and the snapshot does not overrule it. |
+| The record file is there and cannot be read at all: owned by another user; not a regular file, such as a named pipe or a symlink; more than one hard link; past 2 MiB; or not JSON | Null, and **`review` in `errors`**: the read failed, and a reader that cannot read says which read failed rather than passing an absent record off as the answer. |
+| `prs` failed, so the section cannot name a pull request, including a session id that fails `SESSION_ID` | Null, and **`review` in `errors`**. Unlike `tickets`, which keeps the keys of its other rules, this section has one source, so a bare null would read as "no pull request". |
+| The state folder is inside a checkout, or is not the user's own, or its `reviews/` resolves inside one | Null, and **`review` in `errors`**, as `lessons`, `audits`, and `progress` are. |
+
+<a id="the-tie"></a>**The tie.** The two halves of the plan row come from two independent sections: the phase from the plan that resolved
+to a checkout, the review from the newest own open pull request the session's ledger names. A session working on plan A
+can touch pull request B — the ledger records every pull request a session touches — so **a measure may replace the
+fraction only where the record proves the two are the same task**, and `tied` is that proof:
+
+| `tied` | When |
+| --- | --- |
+| `true` | The pull request's `headBranch` is the branch of the checkout the `progress` section resolved its plan to, **and** its `headRepo`, the repository that branch lives in, is the repository **that checkout** fetches from: three values the snapshot read, a branch each side and origin's own. |
+| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch` or no `headRepo`, an entry whose `headBranch` or `headRepo` is a name no reader may compare, a checkout with no origin or an origin read that failed, and a `progress` read that failed. |
+
+The branch is the tie because it is what both sides are keyed by: a plan is resolved to a checkout and refused by the
+branch that checkout is on ([Plan progress](#plan-progress)), and the entry names the branch its head sits on, so where
+those are one branch of one repository the review is a review of this plan's own work. The branches are compared case
+for case, as git spells both: refs differing in case are distinct refs.
+
+**A branch name alone is no tie.** A session on `feat/x` can touch a pull request of another repository whose source
+branch is also `feat/x`, or one whose head is a fork's `feat/x`, and either would match this plan's branch though the
+two share nothing. So the entry's `headRepo` — GitHub's `headRepository`, already on the fragment the one batched read
+sends and already what a branch lookup matches on, so it costs no further call — must be the repository origin names
+for the checkout. That is the half of the tie that says *whose* `feat/x` the pull request is on. Its path is compared
+ignoring letter case, as GitHub's paths ignore it, and its host as each side spells it. Origin is read once a snapshot
+in the checkout git named for the folder it runs in: [the worktrees](#the-snapshot) section reads it there for the
+repository whose merged heads it asks for, and where the plan resolved through that same checkout this section takes
+the answer that read left rather than starting one, so the tie costs no call of its own.
+The repository is the **last** half read, after the branches have already matched, so on any refresh a tie that fails
+on an earlier half — no record read, no plan resolved, a name no reader may compare, two names that differ — asks
+nothing of git. Two matching names are no proof of one repository, so where they do match the read runs, and the tie
+can still fail on what it answers: a plan whose checkout fetches from `acme/fork` and a pull request of `acme/notes`,
+both on `feat/x`, end at `tied: false` after that read (`test/session-snapshot-links.test.mjs`)
+([The snapshot](#the-snapshot) states what the section costs).
+
+**One origin read answers for one checkout.** Git resolves origin per checkout — a worktree's own config, an
+`url.<base>.insteadOf` rewrite in it, an `includeIf "onbranch:"` — so a main checkout that fetches from `acme/notes`
+and a linked worktree that fetches from `acme/fork` give one branch name two source repositories.
+So a plan resolved through **another** checkout costs one more `git remote get-url origin`, in that checkout itself:
+one read, for the one checkout a plan actually resolved through, never one per candidate checkout, and none at all
+where the plan resolved through the checkout origin was already read in. Without it an orchestrating session in the
+main checkout, whose plan resolves to a worktree it created ([Plan progress](#plan-progress)), ties that plan to
+nothing **however ordinary its setup** — both checkouts fetching from the one repository, the pull request on the very
+branch the plan names — and the row falls back to `4/4 complete` throughout review, for the one session the plan row
+exists for. The read is bounded and its failure is safe: a read that failed, and a checkout with no origin, leave the
+repository unknown, which is a tie that cannot be established, and so no tie.
+<!-- aidrian:decision id=tie-origin-second-read status=unconfirmed class=product-behaviour domain=product date=2026-12-29 pr=1361 -->
+<!-- aidrian:decision-old id=tie-origin-second-read text="The snapshot reads origin in the checkout git named for the folder it runs in, and starts no call per candidate\ncheckout, so the repository of any other checkout is **unknown**: an orchestrating session in the main checkout whose\nplan resolves to a worktree it created ([Plan progress](#plan-progress)) ties that plan to nothing, and the row keeps\nthe plan's own fraction. That costs the review measure alone, and it is the only safe direction: a pull request of the\ncheckout's repository on a same-named branch would otherwise put another task's round and finding counts under this\nplan's phase word." -->
+<!-- aidrian:decision-new id=tie-origin-second-read text="So a plan resolved through **another** checkout costs one more `git remote get-url origin`, in that checkout itself:\none read, for the one checkout a plan actually resolved through, never one per candidate checkout, and none at all\nwhere the plan resolved through the checkout origin was already read in. Without it an orchestrating session in the\nmain checkout, whose plan resolves to a worktree it created ([Plan progress](#plan-progress)), ties that plan to\nnothing **however ordinary its setup** — both checkouts fetching from the one repository, the pull request on the very\nbranch the plan names — and the row falls back to `4/4 complete` throughout review, for the one session the plan row\nexists for. The read is bounded and its failure is safe: a read that failed, and a checkout with no origin, leave the\nrepository unknown, which is a tie that cannot be established, and so no tie." -->
+
+**A tie that cannot be established is no tie**, never a tie assumed from an ordinary session: that is the one reading
+that puts another task's numbers under this task's phase word. A pull request of the checkout's repository on a
+same-named branch is exactly what the repository half rules out, which is why it is read for the checkout the plan
+resolved through and not for the one the session happens to run in.
+
+Where `tied` holds, every surface draws this section as part of the one plan row, at the `in review` phase alone, where
+it replaces a fraction that phase has already forced to N/N
+([What the row shows behind the phase word](#the-plan-row)): `stage` and `round` are what the compact row shows.
+Where it does not, the compact row keeps that fraction and says nothing of the review at all.
+`maxRounds`, the exact `outcome`, and `owed` show in the cockpit's detail panel either way, under the pull request's own
+**repository and number**, `acme/notes#1348`: the panel is the whole of what an untied record shows, and a number alone
+names a different pull request in every repository.
+`review` itself is reported in `--json` whatever `tied` says: the record was read, and which task it belongs to decides
+where it may be drawn, not whether it was read.
 
 ## The cost model
 

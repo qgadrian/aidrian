@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { processUid } from '../plugins/aidrian/lib/fs.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { stubGitSpawn, withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { prEnvDenial, signoffWriteDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
@@ -21,7 +22,7 @@ import { runSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
 import { driverSource } from '../plugins/aidrian/lib/review/from-projects.mjs';
 import { botProblem, flowsFloor, NO_BOT, readHumanSignoffs, recordHumanSignoff, signoffFile, signoffFolder, signoffFolders, unsignedFlows } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { recordSignoff } from '../plugins/aidrian/lib/review/run.mjs';
-import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, readLocalState, RECORD_LIST_CAP, recordFile, recordNames, recordProblem, withOwnRecords, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check as checkAt, checkMcp as checkMcpAt, endpointOf, MERGE_MUTATIONS, pinnedFor, trailView, unattendedProblem } from '../plugins/aidrian/lib/rules/github/merge-review.mjs';
 import { markDriver, markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { check as signoffCheck, SUBAGENT_REASON, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
@@ -1227,6 +1228,50 @@ test('many planted record files, or too many bytes of them, refuse an unattended
   }
   assert.match(merge(r, MERGE) ?? '', /hold more than 8388608 bytes/u);
   assert.match(mcp(r, { owner: 'acme', repo: 'notes', pullNumber: 7, sha: HEAD }) ?? '', /hold more than/u);
+});
+
+// The decision's own reads, not the precheck's. `recordProblem` checks the folder as it stands before the merge is
+// judged; a file another local account puts there or swaps in after it is one no check by name can see, and the guard,
+// the trust check and the auto-merge gate all reopen those names to decide. Requiring a user that owns nothing is what
+// such a file looks like to those reads: the precheck still asks for this process's own user and passes, and every read
+// the decision makes then refuses. A refused record is not an absent one — the account that may write that folder could
+// have replaced the record the merge would have rested on — so both routes wait rather than deciding from what is left.
+test('a record file of another user that the decision reads refuses the merge and the auto-merge gate, though the precheck passed', (t) => {
+  // process-proof: only a real checkout and its records folder let the guard and the gate judge one merge end to end, which is where the decision's own reads are.
+  const r = repo(t);
+  r.record(forged());
+  assert.equal(merge(r, MERGE), null, 'this user`s own record: the merge is judged and passes');
+  assert.equal(autoMerge(t, r).code, 0, 'and the gate passes it too');
+  const other = { uid: processUid() + 1 };
+  const [hook] = withOwnRecords(() => merge(r, MERGE), other);
+  assert.match(hook ?? '', /^Blocked: this merges pull request #7, but the review record file .+ belongs to another user, so what it holds is no review record of this machine's\./u,
+    'the guard names the file and waits');
+  const [gate] = withOwnRecords(() => autoMerge(t, r), other);
+  assert.equal(gate.code, 1, 'and the gate refuses rather than merging on a record it may not read');
+  assert.match(gate.result.why ?? '', /belongs to another user/u);
+  assert.equal(recordProblem(r.project, 7), null, 'while the precheck, which asks for this process`s own user, passed throughout');
+});
+
+// A record file another local account owns is one an unattended merge must refuse rather than read, so recordProblem
+// asks for this process's own user, where the record reader's own default asks for none: a reader that reports what it
+// finds need not, and every caller of this one decides from the record. It is the precondition both merge routes share
+// (test/merge-precondition-parity.test.mjs, `record-readable`), so what it refuses, the guard and auto-merge refuse.
+// No test can own a file as another user, so the user it compares against is injected, and both directions are asserted
+// of one and the same record file; the owner is judged on the descriptor the file is read from, so no entry swapped
+// after a check by name can get past it.
+test('a review record file of another user refuses an unattended merge, and the same file of this user does not', (t) => {
+  // process-proof: the walk is over the records folders this checkout's remotes name, which is the guard's own input and not the one folder a hand-made recordsAt project would give.
+  const r = repo(t);
+  r.record(forged());
+  const file = recordFile(r.project, 7, 'acme/notes');
+  assert.equal(recordProblem(r.project, 7), null, 'the record this test wrote is this user`s own, and no caller changed');
+  // The reason names the file and ends in the clause, in the vocabulary recordText's other refusals use. The path is
+  // compared as text and the uid matched on its own: built into a pattern, a fixture folder holding `(` or `[` would
+  // reject the right refusal or leave the expression uncompilable.
+  const refusal = recordProblem(r.project, 7, { uid: processUid() + 1 }) ?? '';
+  assert.ok(refusal.startsWith(`the review record file ${file} it is owned by another user (uid `),
+    `and the very same file, for a user it is not owned by, is a record the merge may not read: ${refusal}`);
+  assert.match(refusal, /\(uid \d+\)$/u);
 });
 
 test('a records folder a confined session filled with planted entries refuses an unattended merge inside the hook`s time', (t) => {

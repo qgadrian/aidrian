@@ -182,7 +182,7 @@ export function changesHeading(prs) {
 
 // How many sections a snapshot holds: the length of the plugin's `SECTIONS` in its lib/session-snapshot.mjs. A mod
 // cannot import across plugins, so this is its copy, and test/claude-mod-format.test.mjs holds it to that list.
-export const SECTION_COUNT = 9;
+export const SECTION_COUNT = 10;
 
 // The sections `errors` names, as the band's first segment, in the words of the line's own first segment
 // (session-snapshot.mjs, unavailableSegment). Without it a section whose read was refused draws the same as one that
@@ -211,22 +211,63 @@ export function harnessParts({ lessons, decisions, worktrees, audits }) {
   return shown.flatMap(([n, words, color], index) => [...(index ? [part(SEPARATOR, COLORS.muted)] : []), part(words(n), color)]);
 }
 
-// The resolved plan's progress: the phase word, then the whole-number floor of its slices marked complete with the
-// fraction behind it, `📋 implementing · 50% (2/4 marked complete)`. A plan whose frontmatter is already complete draws
-// `📋 done · 4/4 marked complete`, with no percentage: finished plans are kept as the durable record, so a `100%` of one
-// would draw as a live task that has just finished. The fraction never draws without the phase word, and with no slice
-// the word stands alone; nothing draws for a phase the snapshot could not name, so no fraction draws by itself.
-// The count is multiplied before it is divided: `29 / 50 * 100` is the double just below 58, which would floor to 57
-// beside a fraction every reader sees as 58%.
-export function progressParts(progress) {
+// What each review stage adds behind `round N`, the one trailing fact the band draws at `in review`, as the snapshot's
+// own line words it (its lib/session-snapshot.mjs STAGE_WORDS). A stage word the table does not name, and a count that
+// is no count, add nothing: the round was read and the fact was not, which is the ladder's own `null` row.
+const STAGE_WORDS = Object.freeze({
+  head_moved: () => 'head moved',
+  open: ({ open }) => (isCount(open) ? `${open} open` : ''),
+  owed: ({ owed }) => (isCount(owed) ? `${owed} owed` : ''),
+  stopped: () => 'stopped',
+  reviewed: () => 'reviewed',
+});
+
+// The review loop's own measure, `round 2 · 3 open`, for the `in review` phase alone. [] where no round was read —
+// `review` null, its read failed, or a record with no round yet — so the row falls back to the fraction, and the band
+// never draws a round or a finding count the snapshot did not read.
+// [] too where `tied` is not true: the snapshot could not prove that pull request is this plan's own work, and a
+// measure of another task is no measure of this one (docs/handoff.md#review-stage). A snapshot an older plugin printed
+// carries no such key, and so draws the fraction.
+function reviewMeasure(review) {
+  const round = isObject(review) ? review.round : null;
+  if (!isObject(review) || review.tied !== true) return [];
+  if (!isCount(round) || round < 1) return [];
+  const stage = typeof review.stage === 'string' && Object.hasOwn(STAGE_WORDS, review.stage) ? STAGE_WORDS[review.stage](review) : '';
+  return stage === '' ? [`round ${round}`] : [`round ${round}`, stage];
+}
+
+// Whether the phase word itself fixes the fraction, as the snapshot's line reads it (its lib/session-snapshot.mjs
+// forcesFraction): `not started` is always 0/N, and `done` is N/N only where the plan's own `complete` agrees with its
+// slices. A `done` plan whose completed count differs from its total keeps the fraction: the frontmatter can stay
+// `complete` after a slice is reopened, and the fraction is then the one place that shows.
+const forcesFraction = (phase, total, complete) => phase === 'not started' || (phase === 'done' && complete === total);
+
+// The measure behind the phase word, as the snapshot's line draws it: where the phase forces the fraction the row
+// shows something else — `not started` is always 0/N and `done` N/N, so both show the task's size, and
+// `in review` is always N/N, so it shows the review loop's own numbers — and where it is free, at `implementing`,
+// `blocked`, and `planning`, the fraction is the measure. The band draws no percentage: it encodes the fraction's own
+// number a second time, and at the slice counts a real plan holds it moves in 25% jumps while reading as continuous.
+// [] with no countable slice, so the phase word stands alone.
+function planMeasure(phase, slices, review) {
+  const { total, complete } = isObject(slices) ? slices : {};
+  if (!isCount(total) || !isCount(complete) || total === 0) return [];
+  if (forcesFraction(phase, total, complete)) return [plural(total, 'slice')];
+  if (phase === 'in review') {
+    const measure = reviewMeasure(review);
+    if (measure.length > 0) return measure;
+  }
+  return [`${complete}/${total} complete`];
+}
+
+// The resolved plan's progress: the phase word, then the measure that phase calls for,
+// `📋 implementing · 2/4 complete`, `📋 in review · round 2 · 3 open`, `📋 done · 4 slices`. The measure never draws
+// without the phase word, and with no slice the word stands alone; nothing draws for a phase the snapshot could not
+// name, so no measure draws by itself.
+export function progressParts(progress, review) {
   if (!isObject(progress)) return [];
   const phase = textOf(progress.phase, DISPLAY_CAPS.name);
   if (phase === '') return [];
-  const { total, complete } = isObject(progress.slices) ? progress.slices : {};
-  if (!isCount(total) || !isCount(complete) || total === 0) return [part(`📋 ${phase}`)];
-  const marked = `${complete}/${total} marked complete`;
-  const words = phase === 'done' ? `done · ${marked}` : `${phase} · ${Math.floor((complete * 100) / total)}% (${marked})`;
-  return [part(`📋 ${words}`)];
+  return [part(`📋 ${[phase, ...planMeasure(phase, progress.slices, review)].join(SEPARATOR)}`)];
 }
 
 // The band's segments, in the line's order, each `{ id, parts }`, only those that hold something.
@@ -237,7 +278,7 @@ export function bandSegments(snapshot) {
     { id: 'handoff', parts: handoffParts(snap.handoff) },
     { id: 'changes', parts: changesParts(snap.prs) },
     { id: 'harness', parts: harnessParts(snap) },
-    { id: 'progress', parts: progressParts(snap.progress) },
+    { id: 'progress', parts: progressParts(snap.progress, snap.review) },
   ].filter((segment) => segment.parts.length > 0);
 }
 

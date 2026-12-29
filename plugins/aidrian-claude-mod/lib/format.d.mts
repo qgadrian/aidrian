@@ -16,7 +16,7 @@ export const LISTED_CHANGES: number
 export function changesParts(prs: unknown): Part[]
 export function changesHeading(prs: unknown): Part[]
 export function harnessParts(snapshot: { lessons?: unknown; decisions?: unknown; worktrees?: unknown; audits?: unknown }): Part[]
-export function progressParts(progress: unknown): Part[]
+export function progressParts(progress: unknown, review?: unknown): Part[]
 export function bandSegments(snapshot: unknown): Segment[]
 export function plainText(segments: Segment[]): string
 export function changeRows(prs: unknown): Row[]

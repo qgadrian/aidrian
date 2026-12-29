@@ -461,6 +461,160 @@ test('a branch pushed again more than a minute later is the newest for the ticke
   assert.deepEqual(env.run(['--session', ID]).tickets, [{ key: '#1', source: 'ledger' }, { key: '#2', source: 'ledger' }]);
 });
 
+// The head commit a pull request node answers for, and the time a review record's round carries.
+const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+const AT = '2026-11-18T10:05:00Z';
+
+// A local plan of the worktree `worktree` on the branch `branch`, with one slice marked complete and one pending.
+const planOf = (worktree, branch) => `---\nstatus: "ready"\nworkspace_decision:\n  mode: "worktree"\n  branch_name: ${JSON.stringify(branch)}\n`
+  + `  worktree_path: ${JSON.stringify(worktree)}\n  rationale: "short"\n---\n\n# A plan\n\n`
+  + ['complete', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n\`\`\`yaml\nslice_id: "S${index + 1}"\nstatus: ${JSON.stringify(status)}\n\`\`\`\n`).join('\n');
+
+test('the progress section resolves through the session`s own worktree rows without reading links.jsonl a second time', { skip: WITHOUT_POSIX }, () => {
+  const env = setup();
+  const listed = withWorktree(env, 'feat/task');
+  links(env, ID, [linkRow({ branch: 'feat/task', cwd: listed }, 1)]);
+  env.ledger(ID, []);
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  // Both snapshots read the same rows: one resolves its plan through them, the other through the checkout it runs in.
+  const reads = (file, text) => {
+    writeFileSync(path.join(plans, 'task-plan.md'), text);
+    const counted = new Map();
+    const snap = inProcess(env, {
+      io: {
+        readRows: (folder, name, options) => {
+          const key = `${path.basename(folder)}/${name}`;
+          counted.set(key, (counted.get(key) ?? 0) + 1);
+          return readRows(folder, name, options);
+        },
+      },
+    });
+    return { progress: snap.progress, links: snap.links, reads: counted.get(`${ID}/${file}`) ?? 0 };
+  };
+  const slices = { total: 2, complete: 1, inProgress: 0, blocked: 0, pending: 0, other: 0 };
+  const through = reads('links.jsonl', planOf(listed, 'feat/task'));
+  assert.deepEqual(through.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { ...slices, pending: 1 } }, 'resolved through the worktree the rows name');
+  assert.deepEqual(through.links, { branch: 'feat/task', worktree: listed, source: 'own' });
+  const here = reads('links.jsonl', planOf(env.dir, 'main'));
+  assert.deepEqual(here.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { ...slices, pending: 1 } }, 'and resolved through the checkout the session runs in');
+  assert.deepEqual([through.reads, here.reads], [1, 1], 'one read of the session`s links.jsonl either way: the sections share the one memoized reader');
+});
+
+// The tie's other half is the repository the plan's checkout fetches from, and **one origin read answers for one
+// checkout** (docs/handoff.md#the-tie). Git resolves origin per checkout — a worktree's own config, an `insteadOf`
+// rewrite in it — so a main checkout that fetches from acme/notes and a worktree that fetches from acme/fork give one
+// branch name two source repositories. An orchestrating session runs in the main checkout while its plan resolves to
+// the worktree it created, so the repository the tie reads is that worktree's own, read in it: here it is acme/fork
+// while the pull request is acme/notes, so the two share nothing, and the row keeps the plan's own fraction rather
+// than another task's review numbers.
+test('a plan resolved through a worktree that fetches from another repository ties its review to nothing', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ remotes: ORIGIN });
+  const listed = withWorktree(env, 'feat/x');
+  // process-proof: only the repository's real extension lets a linked worktree carry a config of its own, the layout under test
+  git(env.dir, 'config', 'extensions.worktreeConfig', 'true');
+  // process-proof: only a real per-worktree config makes git resolve origin differently in the two checkouts, which is this case's premise
+  git(listed, 'config', '--worktree', `url.https://github.com/acme/fork.git.insteadOf`, ORIGIN.origin);
+  // process-proof: git itself must say the worktree fetches from acme/fork, since no fixture decides what a rewrite resolves to
+  assert.equal(git(listed, 'remote', 'get-url', 'origin'), 'https://github.com/acme/fork.git');
+  // process-proof: and that the main checkout, the one folder this snapshot reads origin in, still fetches from acme/notes
+  assert.equal(git(env.dir, 'remote', 'get-url', 'origin'), ORIGIN.origin);
+  links(env, ID, [linkRow({ branch: 'feat/x', cwd: listed }, 1)]);
+  env.ledger(ID, [row({ number: 7 }, 2)]);
+  env.answer({ data: { r0: { pullRequest: node(7, { headRefOid: HEAD }) } } });
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  // Every slice marked complete, so the plan is at `in review`, the one phase whose row a review measure may replace.
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(listed, 'feat/x').replaceAll('status: "pending"', 'status: "complete"'));
+  const reviews = path.join(env.projectState, 'reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(reviews, 'pr-7-review-acme--notes.json'), JSON.stringify({
+    version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds: [{ head: HEAD, at: AT, open: 3 }], passes: {}, signoffs: {},
+    overrides: [], failures: {}, outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [],
+  }), { mode: 0o600 });
+  const json = env.run(['--session', ID]);
+  assert.deepEqual([json.progress.plan, json.progress.phase], ['task-plan.md', 'in review'], 'the orchestrating session resolves the plan of the worktree its own rows name');
+  assert.deepEqual([json.review.pr, json.review.repo, json.review.stage, json.review.open], [7, 'acme/notes', 'open', 3],
+    'and this machine`s record is read and reported, named by its own repository and number');
+  // acme/fork is established by the one further read, in that checkout itself: the main checkout's own answer would
+  // have tied this plan to a pull request of a repository its own checkout fetches nothing from.
+  assert.equal(json.review.tied, false, 'a pull request of acme/notes is no proven work of a plan whose checkout fetches from acme/fork');
+  assert.deepEqual(json.errors, []);
+  // So the compact row keeps the fraction the plan's own slices give, and shows no round or finding count beside it.
+  const line = commandCall(['session', 'snapshot', '--session', ID, '--line'], { cwd: env.dir, env: env.env });
+  assert.equal(line.status, 0, line.stderr);
+  assert.match(line.stdout, /📋 in review · 2\/2 complete\n$/u);
+  assert.doesNotMatch(line.stdout, /round|open/u);
+});
+
+// The ordinary case of the same layout: the orchestrating session runs in the main checkout, its plan resolves through
+// the worktree it created, and **both checkouts fetch from the one repository**. One origin read answers for one
+// checkout, so the snapshot spends one more `git remote get-url origin` in the checkout the plan resolved through
+// (docs/handoff.md#the-tie); without it the tie would never hold for the session the plan row exists for, and the row
+// would fall back to the fraction throughout review. It is one read, for that one checkout, never one per candidate:
+// the second worktree below is a candidate nothing resolves to, so a read per candidate would show up as a third.
+test('a plan resolved through a linked worktree of the same origin ties its review, at one further origin read', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ remotes: ORIGIN, recordGit: true });
+  const listed = withWorktree(env, 'feat/x');
+  const spare = withWorktree(env, 'feat/spare');
+  // process-proof: git itself must say the main checkout fetches from acme/notes, since no fixture decides what origin resolves to here
+  assert.equal(git(env.dir, 'remote', 'get-url', 'origin'), ORIGIN.origin);
+  // process-proof: and that the worktree fetches from the same repository, which is this case's premise against the one below
+  assert.equal(git(listed, 'remote', 'get-url', 'origin'), ORIGIN.origin);
+  links(env, ID, [linkRow({ branch: 'feat/x', cwd: listed }, 1), linkRow({ branch: 'feat/spare', cwd: spare }, 2)]);
+  env.ledger(ID, [row({ number: 7 }, 2)]);
+  env.answer({ data: { r0: { pullRequest: node(7, { headRefOid: HEAD }) } } });
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  // Every slice marked complete, so the plan is at `in review`, the one phase whose row a review measure may replace.
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(listed, 'feat/x').replaceAll('status: "pending"', 'status: "complete"'));
+  const reviews = path.join(env.projectState, 'reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(reviews, 'pr-7-review-acme--notes.json'), JSON.stringify({
+    version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds: [{ head: HEAD, at: AT, open: 3 }], passes: {}, signoffs: {},
+    overrides: [], failures: {}, outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [],
+  }), { mode: 0o600 });
+  const from = env.gitCalls().length;
+  const json = env.run(['--session', ID]);
+  assert.deepEqual([json.progress.plan, json.progress.phase], ['task-plan.md', 'in review'], 'the orchestrating session resolves the plan of the worktree its own rows name');
+  assert.deepEqual([json.review.pr, json.review.repo, json.review.stage, json.review.open], [7, 'acme/notes', 'open', 3]);
+  assert.equal(json.review.tied, true, 'the pull request is on the branch of that checkout, in the repository that checkout fetches from');
+  assert.deepEqual(json.errors, []);
+  // Two reads for the whole snapshot: the worktrees section's own, in the main checkout, and the review section's one
+  // further read, in the checkout the plan resolved through. The count is asserted so no later change can quietly make
+  // it one read per candidate checkout.
+  const origins = env.gitCalls().slice(from).filter(({ args }) => args.join(' ') === 'remote get-url origin');
+  assert.deepEqual(origins.map(({ cwd }) => cwd), [env.dir, listed], `the main checkout, then the plan's own, and no third: ${origins.length}`);
+  // So the compact row shows the review loop's own numbers in place of the fraction the phase has forced to N/N.
+  const line = commandCall(['session', 'snapshot', '--session', ID, '--line'], { cwd: env.dir, env: env.env });
+  assert.equal(line.status, 0, line.stderr);
+  assert.match(line.stdout, /📋 in review · round 1 · 3 open\n$/u);
+});
+
+// The same layout with **nothing to tie**: the plan resolves through the linked worktree exactly as above, and the
+// session's ledger names no pull request. The read is the review section's to spend, and it spends it only where the
+// tie needs it (docs/handoff.md#the-snapshot), so this snapshot makes the one read the worktrees section always makes
+// and none in the plan's own checkout. Read before the record, it would be paid on every refresh of an empty ledger by
+// every orchestrating session, and a timeout of it would stop the run's later git reads — the branch read the `tickets`
+// section makes among them — for an answer no tie would have used.
+// It is its own fixture because a question git answered once in this process is answered again without git
+// (lib/git-answers.mjs), so only the first snapshot of a repository shows what its origin reads cost.
+test('a plan resolved through a linked worktree spends no origin read where the ledger names no pull request', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ remotes: ORIGIN, recordGit: true });
+  const listed = withWorktree(env, 'feat/x');
+  links(env, ID, [linkRow({ branch: 'feat/x', cwd: listed }, 1)]);
+  env.ledger(ID, []);
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(listed, 'feat/x').replaceAll('status: "pending"', 'status: "complete"'));
+  const from = env.gitCalls().length;
+  const json = env.run(['--session', ID]);
+  assert.deepEqual([json.progress.plan, json.progress.phase], ['task-plan.md', 'in review'], 'the plan resolved through that worktree, as in the case above');
+  assert.deepEqual([json.prs, json.review, json.errors], [[], null, []], 'and the ledger named no pull request, so there is no record to read and no tie to establish');
+  const origins = env.gitCalls().slice(from).filter(({ args }) => args.join(' ') === 'remote get-url origin');
+  assert.deepEqual(origins.map(({ cwd }) => cwd), [env.dir], `the worktrees section's own read alone, and none in the plan's checkout: ${origins.length}`);
+});
+
 test('a worktree recorded under a rewritten origin is inherited across a handoff: writer and reader read the raw URL', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: { origin: 'gh:acme/notes' } });
   git(env.dir, 'config', 'url.https://github.com/.insteadOf', 'gh:');

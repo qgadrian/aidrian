@@ -28,7 +28,7 @@ import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 
 import { older, pluginVersion } from '../config-version.mjs';
 import { isTrustedCommenter } from '../forges/index.mjs';
-import { isObject } from '../fs.mjs';
+import { foreignFile, isObject, processUid } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { realFile, withLocks } from '../jsonl.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -265,6 +265,12 @@ const folder = (project) => recordsFolder(project.recordsAt ? project.recordsAt.
 // The records of repository `repo` kept in the state folder `state`, as a reader takes a project: no checkout behind it,
 // so no git read, and that one folder alone (recordFolders). A merge from another project reads that repository's
 // records this way (review/from-projects.mjs), never the merging session's own folder.
+// `repo` is what a record that names none counts as here (recordsOrigin), so it must be a repository the caller knows
+// this folder's origin to be, never one it merely selected. A caller that cannot establish origin — one that may not
+// read git at all, as lib/session-snapshot-review.mjs may not — passes **null**, and then no record naming no
+// repository is anybody's here: `legacyFor` serves such a record to a reader of origin's own repository, and a `repo`
+// chosen by the reader would make that check pass for whichever repository it asked about, so in a checkout with a
+// fork and an upstream an old origin record for #7 could be served as upstream #7.
 export const foreignRecords = (state, repo) => Object.freeze({ recordsAt: Object.freeze({ state, repo: repoName(repo) }) });
 
 // The repository a record that names none is for: origin's, or a foreign folder's own (foreignRecords).
@@ -301,8 +307,12 @@ export const RECORD_TOTAL_CAP = 8 * 1024 * 1024;
 // read only when it is a regular file with one link and at most RECORD_FILE_CAP bytes, so a planted link, FIFO, hard
 // link, or huge file never stalls a reader, such as the merge guard, past its hook's time, nor leads it to a file
 // elsewhere. `key` names the file's version, for the memo.
+// With `uid`, the file must belong to that user as well. **Every one of these is judged on the descriptor this function
+// read from**, through one `fstat` of it, never on a name: a check by name and a read by name are two calls, and an
+// entry created or replaced between them would hand the reader a file the check never saw. So a caller that asks for an
+// owner gets a record from a file of that user or no record at all, with no window in between.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-function recordText(target, { stat: only = false } = {}) {
+function recordText(target, { stat: only = false, uid = ownerUid } = {}) {
   let fd;
   try {
     fd = openSync(target, NO_FOLLOW);
@@ -312,6 +322,10 @@ function recordText(target, { stat: only = false } = {}) {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { problem: 'it is not a regular file' };
+    if (foreignFile(stat, uid)) {
+      refusedOwner ??= target;
+      return { problem: `it is owned by another user (uid ${stat.uid})` };
+    }
     if (stat.nlink !== 1) return { problem: `it has ${stat.nlink} hard links` };
     if (stat.size > RECORD_FILE_CAP) return { problem: `it is larger than ${RECORD_FILE_CAP} bytes` };
     const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -344,6 +358,37 @@ export function withRecordMemo(fn) {
 let texts = null;
 // Only known review-request decisions opt in; other readers keep their existing fallback contract.
 let strictReads = false;
+// The user a record file must belong to while a reader that asked for one runs (readLocalState's `uid`), or null, which
+// is **the default every caller keeps**: a state folder written under another user id, as a container run or a
+// differently owned checkout leaves, would otherwise start reading as no record for every reader at once. A reader that
+// decides from the record asks for its own user; one that reports what it finds does not have to.
+let ownerUid = null;
+// The first record file a read inside withOwnRecords refused for its owner, or null: what that read would have taken
+// and did not.
+let refusedOwner = null;
+
+// [what `read()` gave, the first record file it would have taken that belongs to another user]. Every record file read
+// inside `read` must belong to `uid`: the user already required, else this process's own. **A record refused is not a
+// record absent**, so a caller that decides from the record — the merge guard, the auto-merge gate, the sign-off check —
+// takes the second value as its own refusal and waits, rather than deciding from what is left: an account that may
+// write a records folder can replace the real record as easily as plant one, and the two look the same to a reader
+// that only asks whether a record is there.
+export function withOwnRecords(read, { uid = ownerUid ?? processUid() } = {}) {
+  const previousUid = ownerUid;
+  const previousRefused = refusedOwner;
+  if (uid !== null) ownerUid = uid;
+  refusedOwner = null;
+  try {
+    return [read(), refusedOwner];
+  } finally {
+    const found = refusedOwner;
+    ownerUid = previousUid;
+    refusedOwner = previousRefused ?? found;
+  }
+}
+
+// What a caller tells a person when it refuses such a file. The file is named because it is the one thing to act on.
+export const foreignRecordWhy = (file) => `the review record file ${file} belongs to another user, so what it holds is no review record of this machine's`;
 function withTexts(fn) {
   const previous = texts;
   const seen = texts = new Map();
@@ -383,7 +428,10 @@ function readFile(target, pr, observed = undefined) {
 // (recordNames). Nothing is parsed. A reader that holds a session no Human attends to the record, such as the merge
 // guard, refuses the merge on it, before it reads the record: a record it cannot read may be one planted to read as no
 // record, or to spend the hook's time. `pastDeadline()` stops the walk.
-export function recordProblem(project, pr, { pastDeadline = () => false } = {}) {
+// **A file of another user is such a record**, so `uid` is this process's own user here, where readLocalState's is
+// null: every caller of this function decides from the record rather than reporting it, and a record file another
+// local account owns is one it must refuse rather than read. A test injects another user id.
+export function recordProblem(project, pr, { pastDeadline = () => false, uid = processUid() } = {}) {
   let count = 0;
   let total = 0;
   for (const dir of recordFolders(project)) {
@@ -393,7 +441,7 @@ export function recordProblem(project, pr, { pastDeadline = () => false } = {}) 
       if (pastDeadline()) return `the review record files of #${pr} could not all be checked in time`;
       count += 1;
       if (count > RECORD_FILES_CAP) return `this machine holds more than ${RECORD_FILES_CAP} review record files of #${pr}, more than any review writes`;
-      const read = recordText(path.join(dir, name), { stat: true });
+      const read = recordText(path.join(dir, name), { stat: true, uid });
       if (read.problem) return `the review record file ${path.join(dir, name)} ${read.problem}`;
       total += read.size ?? 0;
       if (total > RECORD_TOTAL_CAP) return `the review record files of #${pr} hold more than ${RECORD_TOTAL_CAP} bytes, more than any review writes`;
@@ -520,13 +568,20 @@ export function owedElsewhere(project, pr, repo) {
 // plugin kept writing the old name, the record is their merge (mergeRecords), so neither's Human entries are lost.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
 // Evidence-only readers do not prepare a future write's adoption baseline; normal readers keep exact source snapshots.
-export function readLocalState(project, pr, repo, { strict = false, snapshot = true } = {}) {
-  const previous = strictReads;
+// `uid` is the user every record file this call reads must belong to, checked on the descriptor it reads from
+// (recordText), and null, no check at all, for every caller that asks for none. A nested read inside one that asked
+// never relaxes it. With `strict` a file of another user throws, as every other unreadable file does; without it, such
+// a file reads as no record, which is this reader's own fallback contract.
+export function readLocalState(project, pr, repo, { strict = false, snapshot = true, uid = null } = {}) {
+  const previousStrict = strictReads;
+  const previousUid = ownerUid;
   strictReads ||= strict;
+  if (uid !== null) ownerUid = uid;
   try {
     return withGitFacts(() => snapshot ? localSnapshot(project, pr, repo).state : localState(project, pr, repo));
   } finally {
-    strictReads = previous;
+    strictReads = previousStrict;
+    ownerUid = previousUid;
   }
 }
 

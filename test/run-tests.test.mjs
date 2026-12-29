@@ -485,26 +485,25 @@ test('node --test counts a file as one passing test when the name filter selecte
 test('a name filter that selected no test case fails a run whose runner passed, naming the filter and the way out', (t) => {
   const where = folder(t);
   const refused = /^The name filter selected no test case, so this run proves nothing about one: node counts each test file it ran as one passing test of its own\. Read the case name from the test file and filter on words it holds, or run the file with no filter \(docs\/test-practice\.md, Keep the evidence of a run\)\.$/mu;
-  const unread = /^The test cases the name filter selected could not be counted, because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter\.$/mu;
+  const replaced = /^The test cases the name filter selected could not be counted, because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter\.$/mu;
+  const unfiled = /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check the file still holds the case, and run it with isolation on\.$/mu;
   for (const [args, more, status, says] of [
     [['--test-name-pattern=zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
     [['--test-name-pattern', 'zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
     [['--test_name_pattern=zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
     [['quiet.test.mjs'], { NODE_OPTIONS: '--test-name-pattern=zzz-no-such-case-zzz' }, 1, refused],
-    // A filter and a file selection that between them run nothing: the proof is as empty either way.
-    [['--test-name-pattern=zzz-no-such-case-zzz', 'none/*.test.mjs'], {}, 1, refused],
-    // A file that registered no case leaves no count of its own, and node counts the file as one passing test: the
-    // selection is as empty as a pattern matching nothing, which is what a dropped test block looks like.
-    [['--test-name-pattern=does nothing', 'blank.test.mjs'], {}, 1, refused],
-    // One file of the run holding the case is enough, whatever the others held.
+    // A filter and a file selection that between them ran nothing: no file left a count, so none of them says what ran.
+    [['--test-name-pattern=zzz-no-such-case-zzz', 'none/*.test.mjs'], {}, 1, unfiled],
+    // A file that registered no case leaves no count of its own, while node counts the file as one passing test: the
+    // run says so rather than read that one as a case, which is what a dropped test block would hide behind.
+    [['--test-name-pattern=does nothing', 'blank.test.mjs'], {}, 1, unfiled],
+    // One file of the run leaving a count that holds the case is enough, whatever the others left.
     [['--test-name-pattern=does nothing', 'blank.test.mjs', 'quiet.test.mjs'], {}, 0, null],
-    // With isolation off node leaves no count a file, and the root's own count is the cases.
-    [['--experimental-test-isolation=none', '--test-name-pattern=zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
-    [['--experimental-test-isolation=none', '--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 0, null],
+    // With isolation off node counts no file apart, so the run says which read it has no count from rather than take
+    // the root's count, which with isolation on would be the files themselves.
+    [['--experimental-test-isolation=none', '--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 1, unfiled],
     // A run that names its own reporter writes no count, so an empty selection cannot be told from a real one.
-    [['--test-reporter=dot', '--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 1, unread],
-    // Node reads a word after the first test file as that file's own argument, so it filters nothing and is no filter.
-    [['--test-reporter=dot', 'quiet.test.mjs', '--test-name-pattern=zzz-no-such-case-zzz'], {}, 0, null],
+    [['--test-reporter=dot', '--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 1, replaced],
     // A filter that selected a case, and a run that asked for none, pass.
     [['--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 0, null],
     [['quiet.test.mjs'], {}, 0, null],

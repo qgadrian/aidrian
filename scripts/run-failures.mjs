@@ -150,12 +150,13 @@ const casesOf = (data) => (Number.isInteger(data?.counts?.tests) ? data.counts.t
 export default async function* failures(events) {
   const root = process.cwd();
   const printed = new Map();
-  // Each file's own count, and the root's, kept apart: in a run with a file per process the root counts the files.
-  const counted = { files: [], all: null };
+  // Each file's own count: the root's is the count of those files, not of their cases, so it is counted but never read
+  // as cases. A run that wrote no summary at all is told from one that counted zero by writing no count line.
+  const counted = { files: [], summaries: 0 };
   for await (const { type, data } of events) {
     const cases = type === 'test:summary' ? casesOf(data) : null;
+    if (cases !== null) counted.summaries += 1;
     if (cases !== null && data.file) counted.files.push(cases);
-    if (cases !== null && !data.file) counted.all = cases;
     const skipped = type === 'test:pass' ? skipOf(data, { root }) : null;
     if (skipped) yield `${JSON.stringify(skipped)}\n`;
     // The error class alone of what a file printed, such as `SyntaxError` or `Error ERR_MODULE_NOT_FOUND`.
@@ -165,20 +166,20 @@ export default async function* failures(events) {
     const failure = type === 'test:fail' ? failureOf(data, { root, printed: printed.get(path.resolve(root, data.file ?? '')) }) : null;
     if (failure) yield `${JSON.stringify(failure)}\n`;
   }
-  // Last, once every summary is in: the files' own counts, how many files left one, and the root's own count. What they
-  // make of the cases is casesRan's, which the run tells whether its files had a process each.
+  // Last, once every summary is in: the files' own counts summed, and how many files left one. What they make of the
+  // cases is casesRan's.
   const cases = counted.files.reduce((total, own) => total + own, 0);
-  if (counted.files.length || counted.all !== null) yield `${JSON.stringify({ cases, files: counted.files.length, all: counted.all })}\n`;
+  if (counted.summaries) yield `${JSON.stringify({ cases, files: counted.files.length })}\n`;
 }
 
-// The test cases a run really ran, from the counts the reporter wrote, or null where they say nothing of them. A file
-// node ran in a process of its own leaves its own count, and the root counts those files rather than their cases, so the
-// files' counts are the cases: a file that registered none, as one a change left without its test block does, leaves no
-// count at all, and the zero that is left is the zero it ran. Only a run that turned process isolation off has no file
-// count to read, and the root's own count is then the cases.
-export function casesRan({ cases, files, all }, { isolated = true } = {}) {
-  if (files) return cases;
-  return isolated ? 0 : all;
+// The test cases a run really ran, from the counts the reporter wrote, or null where they say nothing of them: a file
+// node ran in a process of its own leaves its own count, so the files' counts are the cases, and a file whose filter
+// selected nothing still leaves a count of zero. The root's own count is never read as cases, because with a process a
+// file it counts those files; a run that left no file count at all is read as no count rather than as the root's, since
+// a run with no isolation and one whose every file registered no case, as a file left without its test block has, both
+// look that way, and one of those two is the very thing being refused.
+export function casesRan({ cases, files }) {
+  return files ? cases : null;
 }
 
 // The arguments that add this reporter, writing to `file`, and the default one, which node takes away once any is named;
@@ -196,49 +197,26 @@ export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
 // double quotes.
 const optionWords = (args, env = '') => [...args, ...(env.match(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/gu) ?? []).map((word) => word.replaceAll('"', ''))];
 
-// Node's options that take the next word as their value, of the ones a test run is given.
-const VALUE_OPTIONS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '--conditions', '-C', '--env-file',
-  '--inspect-port', '--input-type', '--title', '--watch-path', '--test-reporter', '--test-reporter-destination', '--test-name-pattern',
-  '--test-skip-pattern', '--test-concurrency', '--test-shard', '--test-timeout', '--test-isolation', '--experimental-test-isolation']);
-
-// The words node's own option reader takes, each with the word after it: the arguments up to the first test file or
-// `--`, since node reads every word after one as that file's own argument and no option of its own, and then every word
-// of `env`, the NODE_OPTIONS text, which holds options alone. An option that takes the next word swallows it, so a value
-// that looks like a file ends nothing.
-function runnerOptions(args, env = '') {
-  const own = [];
-  for (let at = 0; at < args.length; at += 1) {
-    const word = args[at];
-    if (word === '--' || !word.startsWith('-')) break;
-    own.push([word, args[at + 1]]);
-    if (VALUE_OPTIONS.has(word)) at += 1;
-  }
-  const words = optionWords([], env);
-  return [...own, ...words.map((word, at) => [word, words[at + 1]])];
-}
-
-// A word that names an option, whatever follows it: node takes `--test-name-pattern` in either spelling, with the
-// pattern after `=` or as the next word, so what is matched is the name alone and the value is read off the word. A
-// pattern of any length is a filter; only what a message carries of it is bounded.
+// A word that names the filter option, whatever follows it: node takes it in either spelling, with the pattern after `=`
+// or as the next word, so the name alone is matched and the pattern is read off the word. A pattern of any length is a
+// filter; only what a message carries of it is bounded.
 const FILTER_OPTION = /^--test[-_]name[-_]pattern(?:=|$)/u;
-const ISOLATION_OPTION = /^--(?:experimental-)?test[-_]isolation(?:=none)?$/u;
-
-// The value a word carries after `=`, or the word after it.
-const valueOf = ([word, next]) => {
-  const at = word.indexOf('=');
-  return at === -1 ? next : word.slice(at + 1);
-};
 
 // The test-name filters a run was given, each as the pattern's own text, short and with no control character in it, or
 // the option's name where the pattern is a word this never sees, as the last word of NODE_OPTIONS is. None means the run
 // asked for no filter, so every case its files hold ran and nothing had to select one.
+// Every word is read, as reporterArgs reads them, and no option boundary of node's own is worked out here. After the
+// first test file node reads a word as that file's argument and filters nothing by it, so reading one as a filter
+// over-reads: the run then answers for cases that all ran, which only costs a refusal where its count is unreadable
+// anyway. Stopping where node stops needs its argument reader, and a gap in that reader goes the other way, missing a
+// real filter and passing the empty run this exists to refuse. Over-reading is the side to be wrong on.
 export function nameFilters(args, env = '') {
-  return runnerOptions(args, env).flatMap((given) => (FILTER_OPTION.test(given[0]) ? [clip(valueOf(given) ?? given[0], MAX_FILTER)] : []));
-}
-
-// Whether the run turned process isolation off, so node runs every file in one process and leaves no file count.
-export function isolationOff(args, env = '') {
-  return runnerOptions(args, env).some((given) => ISOLATION_OPTION.test(given[0]) && valueOf(given) === 'none');
+  const words = optionWords(args, env);
+  return words.flatMap((word, at) => {
+    if (!FILTER_OPTION.test(word)) return [];
+    const equals = word.indexOf('=');
+    return [clip(equals === -1 ? words[at + 1] ?? word : word.slice(equals + 1), MAX_FILTER)];
+  });
 }
 
 // What a run whose `filters` selected no test case says, and what to do about it, or nothing when the filter selected a
@@ -248,19 +226,21 @@ export function isolationOff(args, env = '') {
 // passing without the fix, and renaming or rewording the case empties the filter with no sign of it, so what such a run
 // writes into a pull request or a lesson is a proof about nothing.
 // `cases` is what the reporter counted, or null where nothing counted them, which is no count of zero and no pass
-// either: the run says which read failed instead, and `counting` tells a run that replaced the counting reporter from
-// one that installed it and read no count all the same.
+// either: the run says which of the three reads failed, `why`, rather than one it guessed at.
 // The filters' own words stay out of these lines: they are the run's arguments, and the summary that repeats them
 // carries none of those (docs/contributing.md, Build and check). `filterGiven` names them on stderr instead.
-export function emptyFilter(filters, cases, { counting = true } = {}) {
+export function emptyFilter(filters, cases, { why = 'unwritten' } = {}) {
   if (!filters.length) return [];
-  if (cases === null) {
-    return [counting
-      ? 'The test cases the name filter selected could not be counted: this run wrote no count of them, so an empty selection cannot be told from a real one. Run it again, or with no filter.'
-      : 'The test cases the name filter selected could not be counted, because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter.'];
-  }
+  if (cases === null) return [`The test cases the name filter selected could not be counted, ${UNCOUNTED[why] ?? UNCOUNTED.unwritten}`];
   return cases === 0 ? [`The name filter selected no test case, so this run proves nothing about one: node counts each test file it ran as one passing test of its own. ${FILTER_WAY_OUT}`] : [];
 }
+
+// Why a filtered run has no count of its cases, each read saying what failed rather than what it is taken for.
+const UNCOUNTED = {
+  reporter: 'because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter.',
+  unwritten: 'because this run wrote no count of them: run it again, or with no filter.',
+  files: 'because no test file of this run left a count of its own. Either every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart. Check the file still holds the case, and run it with isolation on.',
+};
 
 const FILTER_WAY_OUT = 'Read the case name from the test file and filter on words it holds, or run the file with no filter (docs/test-practice.md, Keep the evidence of a run).';
 

@@ -55,9 +55,9 @@ claims about `aidrian pr checks`.
   that takes the fix away then reads that as the case passing without the fix, which is how renaming or rewording a case
   turns the proof a pull request body and a lesson's expect line carry into a claim about nothing. The script reads the
   cases the run really ran, from each file's own count rather than the root's, and exits 1 when a filter selected none,
-  naming the filter above the summary, so the command cannot answer `pass` about nothing. A file left without its test
-  block registers no case and counts the same way, which is the other half of the same blindness. A filtered run that
-  names its own `--test-reporter` is refused too, since that reporter is where the count comes from
+  naming the filter above the summary, so the command cannot answer `pass` about nothing. A filtered run it can read no
+  count from is refused as well, saying which read it has none from: a file left without its test block registers no
+  case and leaves no count, which is the other half of the same blindness
   ([the run summary](contributing.md#build-and-check)).
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.

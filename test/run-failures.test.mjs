@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import failures, { SKIP_OFF, SKIP_REQUIRES, SKIP_UNAVAILABLE, casesRan, emptyFilter, failureOf, filterGiven, formatSummary, isolationOff, nameFilters, reporterArgs, skipOf } from '../scripts/run-failures.mjs';
+import failures, { SKIP_OFF, SKIP_REQUIRES, SKIP_UNAVAILABLE, casesRan, emptyFilter, failureOf, filterGiven, formatSummary, nameFilters, reporterArgs, skipOf } from '../scripts/run-failures.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const HERE = import.meta.filename;
@@ -156,46 +156,41 @@ test('the reporter counts the test cases that ran, apart from the files node cou
     return lines.filter((line) => line.cases !== undefined);
   };
   // A file of its own a process leaves its own count, and the root counts those files rather than their cases.
-  assert.deepEqual(await count([summary(2, HERE), summary(0, `${HERE}.other`), summary(2)]), [{ cases: 2, files: 2, all: 2 }]);
+  assert.deepEqual(await count([summary(2, HERE), summary(0, `${HERE}.other`), summary(2)]), [{ cases: 2, files: 2 }]);
   // A filter that selected nothing still leaves the root counting each file it ran as one passing test.
-  assert.deepEqual(await count([summary(0, HERE), summary(1)]), [{ cases: 0, files: 1, all: 1 }]);
+  assert.deepEqual(await count([summary(0, HERE), summary(1)]), [{ cases: 0, files: 1 }]);
   // A file that registered no case at all leaves no count of its own, and the root counts it as one test all the same.
-  assert.deepEqual(await count([summary(1)]), [{ cases: 0, files: 0, all: 1 }]);
+  assert.deepEqual(await count([summary(1)]), [{ cases: 0, files: 0 }]);
   // A run that wrote no summary, and one whose summary carries no count, say nothing rather than zero.
   assert.deepEqual(await count([{ type: 'test:pass', data: { file: HERE, name: 'ran' } }]), []);
   assert.deepEqual(await count([{ type: 'test:summary', data: { counts: { tests: 'many' } } }]), []);
 });
 
-test('the cases a run ran are its files` own counts, and the root`s only where its files shared one process', () => {
-  // With a process a file, the files' counts are the cases, and a file that registered none leaves the zero it ran:
-  // the root's count is the files themselves, which is why it is never read here.
-  assert.equal(casesRan({ cases: 3, files: 2, all: 2 }, { isolated: true }), 3);
-  assert.equal(casesRan({ cases: 0, files: 1, all: 1 }, { isolated: true }), 0);
-  assert.equal(casesRan({ cases: 0, files: 0, all: 1 }, { isolated: true }), 0, 'a file that registered no case ran none');
-  // With isolation off there is no file count at all, and the root counts the cases themselves.
-  assert.equal(casesRan({ cases: 0, files: 0, all: 3 }, { isolated: false }), 3);
-  assert.equal(casesRan({ cases: 0, files: 0, all: 0 }, { isolated: false }), 0);
-  assert.equal(casesRan({ cases: 0, files: 0, all: null }, { isolated: false }), null, 'no count at all is no zero');
+test('the cases a run ran are its files` own counts, and a run that left none of those is read as no count', () => {
+  // Every file node ran in a process of its own leaves a count, zero included, so the files' counts are the cases.
+  assert.equal(casesRan({ cases: 3, files: 2 }), 3);
+  assert.equal(casesRan({ cases: 0, files: 1 }), 0);
+  // No file count at all is no count, never the root's: a run with no isolation and one whose every file registered no
+  // case look the same from here, and the second is what this exists to refuse.
+  assert.equal(casesRan({ cases: 0, files: 0 }), null);
 });
 
-test('the test-name filters of a run are read where node reads its options, in either spelling it takes', () => {
+test('the test-name filters of a run are read from every word it was given, in either spelling node takes', () => {
   assert.deepEqual(nameFilters(['--test-name-pattern=a case', 'a.test.mjs']), ['a case']);
   assert.deepEqual(nameFilters(['--test-name-pattern', 'a case']), ['a case']);
   assert.deepEqual(nameFilters(['--test_name_pattern=a case']), ['a case']);
   assert.deepEqual(nameFilters([], '--no-warnings --test-name-pattern="a case"'), ['a case']);
   assert.deepEqual(nameFilters(['--test-name-pattern=one', '--test-name-pattern', 'two']), ['one', 'two']);
-  // An option that takes the next word swallows it, so a value that looks like a file ends no scan.
-  assert.deepEqual(nameFilters(['--test-concurrency', '2', '--import', 'a.mjs', '--test-name-pattern=a case']), ['a case']);
+  // No option boundary of node's own is worked out: a word after a value option, a file, or `--` is read the same way,
+  // because a reader of node's own boundaries would miss a real filter wherever it had a gap, and pass the empty run.
+  assert.deepEqual(nameFilters(['--test-concurrency', '2', '--test-name-pattern=a case']), ['a case']);
+  assert.deepEqual(nameFilters(['a.test.mjs', '--test-name-pattern=a case']), ['a case']);
+  assert.deepEqual(nameFilters(['--', '--test_name_pattern=a case']), ['a case']);
   // A pattern of any length is a filter: only what a message carries of it is bounded.
-  assert.deepEqual(nameFilters([`--test-name-pattern=${'a'.repeat(3000)}`]).length, 1);
+  assert.equal(nameFilters([`--test-name-pattern=${'a'.repeat(3000)}`]).length, 1);
   // A run with no filter at all: every case of every file it named ran, so nothing had to be selected.
   for (const [args, env] of [[[]], [['a.test.mjs']], [['--test-only', 'a.test.mjs']], [['--test-skip-pattern=a case']], [[], '--no-warnings']]) {
     assert.deepEqual(nameFilters(args, env), [], `${args.join(' ')} ${env ?? ''}`);
-  }
-  // Node reads every word after the first test file, and after `--`, as that file's own argument and no option of its
-  // own, so a word that looks like a filter there filters nothing and is read as nothing.
-  for (const args of [['a.test.mjs', '--test-name-pattern=a case'], ['--', '--test-name-pattern=a case'], ['--test-reporter=dot', 'a.test.mjs', '--test-name-pattern=a case']]) {
-    assert.deepEqual(nameFilters(args), [], args.join(' '));
   }
   // The last word of NODE_OPTIONS holds no pattern this can see, so the option names itself.
   assert.deepEqual(nameFilters([], '--test-name-pattern'), ['--test-name-pattern']);
@@ -206,30 +201,25 @@ test('the test-name filters of a run are read where node reads its options, in e
   assert.doesNotMatch(long[0], /\p{C}/u);
 });
 
-test('a run that turned process isolation off is read as one, in either spelling and neither value', () => {
-  for (const [args, env] of [[['--experimental-test-isolation=none']], [['--test-isolation=none']], [['--test-isolation', 'none']], [['--test_isolation=none']], [[], '--test-isolation=none']]) {
-    assert.equal(isolationOff(args, env), true, `${args.join(' ')} ${env ?? ''}`);
-  }
-  for (const [args, env] of [[[]], [['--test-isolation=process']], [['--test-isolation', 'process']], [['a.test.mjs', '--test-isolation=none']], [['--test-only']], [[], '--no-warnings']]) {
-    assert.equal(isolationOff(args, env), false, `${args.join(' ')} ${env ?? ''}`);
-  }
-});
-
 test('a name filter that selected no case refuses the run, and one that selected a case does not', () => {
   // The whole point: node has no mode that fails on an empty selection, so a run that filtered has to read the count.
   const [empty] = emptyFilter(['a case'], 0);
   assert.match(empty, /^The name filter selected no test case, so this run proves nothing about one: node counts each test file it ran as one passing test of its own\. /u);
   assert.match(empty, /Read the case name from the test file and filter on words it holds, or run the file with no filter \(docs\/test-practice\.md, Keep the evidence of a run\)\.$/u);
-  // A count that could not be read is no count of zero, and no pass either: it says which read failed, and a run that
-  // replaced the counting reporter is told from one that installed it and still read no count.
-  const [replaced] = emptyFilter(['a case'], null, { counting: false });
+  // A count that could not be read is no count of zero, and no pass either: it says which of the three reads failed,
+  // rather than one it guessed at.
+  const [replaced] = emptyFilter(['a case'], null, { why: 'reporter' });
   assert.match(replaced, /^The test cases the name filter selected could not be counted, because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter\.$/u);
-  const [unwritten] = emptyFilter(['a case'], null);
-  assert.match(unwritten, /^The test cases the name filter selected could not be counted: this run wrote no count of them, so an empty selection cannot be told from a real one\. Run it again, or with no filter\.$/u);
+  const [unwritten] = emptyFilter(['a case'], null, { why: 'unwritten' });
+  assert.match(unwritten, /^The test cases the name filter selected could not be counted, because this run wrote no count of them: run it again, or with no filter\.$/u);
+  const [unfiled] = emptyFilter(['a case'], null, { why: 'files' });
+  assert.match(unfiled, /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check the file still holds the case, and run it with isolation on\.$/u);
+  // A reason this never heard of still says the count could not be read, never that the filter passed.
+  assert.equal(emptyFilter(['a case'], null, { why: 'nothing of the sort' }).length, 1);
   // The pattern's own words are an argument of the run, which the summary these lines reach carries none of.
   const secret = [`token-1234 ${path.join(ROOT, 'private')}`];
-  for (const lines of [emptyFilter(secret, 0), emptyFilter(secret, null), emptyFilter(secret, null, { counting: false })]) {
-    assert.doesNotMatch(lines.join('\n'), /token|private/u);
+  for (const why of ['reporter', 'unwritten', 'files']) {
+    assert.doesNotMatch([...emptyFilter(secret, 0), ...emptyFilter(secret, null, { why })].join('\n'), /token|private/u, why);
   }
   // Named on stderr instead, where a run's arguments may be read.
   assert.equal(filterGiven(['one', 'two']), 'The name filter it was given: `one`, `two`.');

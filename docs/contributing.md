@@ -105,15 +105,18 @@ run's own checks and the exit status.
 A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table or summary.
 
 Besides the budget, the script judges the name filter it was given. A run with `--test-name-pattern`, in its arguments
-or `NODE_OPTIONS`, in either spelling node takes and wherever node itself reads its options, exits 1 when no test case
-ran at all: `node --test` has no mode that fails on an empty selection, and counts each file it ran as one passing test
-of its own, so a filtered run that selected nothing would otherwise answer `pass` about nothing. The cases are each
-file's own count, from the per-file summary node gives a file it ran in a process of its own; the root's own count is
-those files, and a file that registered no case leaves no count at all, which is the zero it ran. Only a run with
-`--test-isolation=none` has no file count to read, and the root's count is then the cases. A filtered run that names its
-own `--test-reporter` exits 1 too, since that reporter is where the count comes from, and an unread count is no count of
-zero. The filter itself is named on stderr above the summary, never in it, because it is an argument of the run. This is
-what makes the script, rather than bare `node --test`, the way to run one case by name
+or `NODE_OPTIONS`, in either spelling node takes, exits 1 when no test case ran at all: `node --test` has no mode that
+fails on an empty selection, and counts each file it ran as one passing test of its own, so a filtered run that selected
+nothing would otherwise answer `pass` about nothing. The cases are each file's own count, from the per-file summary node
+gives a file it ran in a process of its own, and the root's own count is never read as cases, because with a process a
+file it counts those files. A filtered run the count cannot be read from exits 1 as well, saying which read it has none
+from: a run that named its own `--test-reporter` in place of the one that counts, a run that wrote no count, and a run
+no file of which left a count, which is a file registering no case, as one left without its test block does, or
+`--test-isolation=none`. An unread count is no count of zero. The filter itself is named on stderr above the summary,
+never in it, because it is an argument of the run. Every word the run was given is read for a filter, including after a
+file, where node reads it as that file's own argument and filters by nothing: such a run answers for cases that all ran,
+and over-reading only ever costs a refusal, where a reader of node's own option boundaries would miss a real filter
+wherever it had a gap. This is what makes the script, rather than bare `node --test`, the way to run one case by name
 ([the mutation rule](test-practice.md#keep-the-evidence-of-a-run)).
 
 The runner inherits standard input and output and retains no output file: follow the

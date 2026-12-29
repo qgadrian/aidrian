@@ -36,7 +36,7 @@ import { availableParallelism, loadavg, platform, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { casesRan, emptyFilter, filterGiven, formatSummary, isolationOff, nameFilters, reporterArgs } from './run-failures.mjs';
+import { casesRan, emptyFilter, filterGiven, formatSummary, nameFilters, reporterArgs } from './run-failures.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
 const SHOWN = 10;
@@ -163,11 +163,9 @@ if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg ===
   args.unshift('--test-concurrency=2');
 }
 const reporters = reporterArgs(args, report, { env: process.env.NODE_OPTIONS, tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
-// What this run asked for, read before it starts: with a name filter, a run that ran no case at all has to say so, and
-// how its cases are counted depends on whether its files had a process each. COUNTING is false for a run that named its
-// own reporter in place of the one that counts them.
+// The name filters this run was given, read before it starts: with one, a run that ran no case at all has to say so.
+// COUNTING is false for a run that named its own reporter in place of the one that counts the cases.
 const FILTERS = nameFilters(args, process.env.NODE_OPTIONS ?? '');
-const ISOLATED = !isolationOff(args, process.env.NODE_OPTIONS ?? '');
 const COUNTING = reporters.length > 0;
 // Sample during the run: the final load alone can miss earlier contention.
 let maxLoad = loadavg()[0];
@@ -198,8 +196,8 @@ function attempt(what, step) {
 // budget, a file that left no row, a log that cannot be read, or a budget that cannot be read fails the run. Gives the
 // problems the summary repeats, or none. The filter is judged first and in every exit: a run whose filter selected
 // nothing proves nothing, whatever its processes cost.
-function judge(lines, unreadable, cases) {
-  const empty = emptyFilter(FILTERS, cases, { counting: COUNTING });
+function judge(lines, unreadable, { cases, why }) {
+  const empty = emptyFilter(FILTERS, cases, { why });
   if (empty.length) attempt('name what the name filter selected', () => process.stderr.write(['', ...empty, filterGiven(FILTERS), ''].join('\n')));
   if (unreadable) {
     attempt('name the log it could not read', () => process.stderr.write(`Could not read the test log ${log}: ${unreadable.message}\n`));
@@ -231,10 +229,14 @@ function readReport() {
   }
   const named = lines.filter((line) => typeof line?.file === 'string');
   const counts = lines.findLast((line) => Number.isInteger(line?.cases) && Number.isInteger(line?.files));
+  const cases = counts ? casesRan(counts) : null;
   return {
     failed: named.filter((line) => typeof line.kind === 'string'),
     skipped: named.filter((line) => typeof line.why === 'string'),
-    cases: counts ? casesRan(counts, { isolated: ISOLATED }) : null,
+    cases,
+    // Which read left no count, for the run to say rather than guess: no counting reporter, no count line, or no file
+    // that left a count of its own.
+    why: COUNTING ? (counts ? 'files' : 'unwritten') : 'reporter',
   };
 }
 
@@ -252,8 +254,8 @@ runner.on('exit', (code, signal) => {
     }
     const rows = lines.filter((line) => !isStart(line));
     attempt('print the table of test files', () => process.stderr.write(formatTable(rows)));
-    const { failed, skipped, cases } = readReport();
-    const problems = status === 0 ? judge(lines, unreadable, cases) : [];
+    const { failed, skipped, ...counted } = readReport();
+    const problems = status === 0 ? judge(lines, unreadable, counted) : [];
     if (problems.length) status = 1;
     attempt('close the test log', () => closeSync(held));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));

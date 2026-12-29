@@ -588,10 +588,50 @@ replace where that file grants something its source no longer yields, by the rul
 from a shell to a read-only one must not keep asking for a shell because the run could not write its replacement.
 Before a definition is removed it is read again and matched against the file the scan read, byte for byte, so a
 definition changed before this run reached it is never the one a run takes away, and the lock in the git folder keeps
-two runs of this command apart. **Neither closes the window between the comparison and the removal.** There is no
+two runs of this command apart. That match is a read of **a file this checkout holds**, and nothing else counts as
+one: every directory from the checkout root down to it is asked for with `lstat` and must be a real directory, the
+file itself is opened with `O_NOFOLLOW`, and a read that does not cover the whole file is no match. The scan's own
+reader follows a link to a regular file, because it answers what the host would load; this one answers whether a
+file is the very one already scanned, and a link anywhere on the path reads through to a file this checkout does not
+hold, whose bytes may match and whose removal is then someone else's loss. A folder below `.opencode/agents`, and
+every component once discovery has run, is covered by nothing else: discovery refuses a `.md` link by name and the
+run refuses a linked `.opencode` or `.opencode/agents` before it reads anything, and both of those happen earlier.
+The read runs to the end of a buffer one byte longer than the file is said to hold, or to end of file, and only a file
+of exactly the stat's size is accepted: a writer appending between the stat that sizes the read and the read itself
+would otherwise leave the digest covering a matching **prefix**, and a prefix was leave to unlink a file that already
+held more. One read was not enough to establish that, because a read may return fewer bytes than asked for without
+having reached the end. The bytes hashed are also checked to be the bytes of the file whose own metadata was checked,
+by device and inode, both read as exact 64-bit values: an inode does not fit a `Number`, and two files of one device
+whose identifiers round to the same `Number` are two files.
+
+**The directories are checked twice, once before the read and once after it**, each of them asked for with `lstat`
+and required to be there: the walk a write is checked with passes a component that is absent, because a writer may
+create what is not there yet, and a verifier may not — a descriptor goes on returning the right bytes after the file
+and its folder are gone. A match is accepted only when both looks agree. The identity check above cannot answer a
+redirect that keeps the file's identity — a folder **moved** out of this checkout with a link left at its old path
+holds the same file, by device and inode alike — nor one put in place after the open, which a descriptor reads past.
+Both of those stay, and the second look is what sees them.
+
+**What is left, and it is wider than a swap and a restore.** A walk checks the components in order, by pathname, one
+`lstat` each, so every component stands unguarded **from its own last check onward**: the first one checked is
+unguarded for the rest of that walk, the read, the second walk, and the unlink or the line that follows it. A link
+put at any component after its last check, with the components below it still resolving, is not refused, and nothing
+has to be put back for that to hold. The residual is therefore the window **from each component's last check through
+the unlink or the report**. What the two looks do refuse is a redirect in place when a look reaches that component,
+which is every redirect that was there before the run and every one that stays while the second look comes round. A
+third look would move the window rather than close it, since the window is what a walk by pathname leaves behind:
+closing it needs an open resolved against a directory already verified, and the Node 22 built-ins this plugin is held
+to expose no `openat`, no `O_PATH`, and no descriptor-relative open, while the one built-in that would, `process.chdir`,
+is process-global state a library inside a host's process may not take. What remains is therefore the same class of
+window as the one below, which this command has always stated rather than closed.
+**None of that closes the window between the comparison and the removal.** There is no
 compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
 descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its
 replacement removed. No ordering of those calls prevents it, and the guarantee stops there.
+That path is also the parity the refusal above does not carry: `Nothing is read through a link, wherever one stands`
+is a promise about what the run **reads**, while the removal resolves by pathname for the reason just given, so the
+window stated above runs through the unlink and a component redirected after its own last check takes the removal to
+whatever that path names then.
 The writes that free room run before the ones that take it, so a run that stops part way never leaves the folders
 larger than the finished run would. Such a run still retires the generated file of a
 role whose grants narrowed, since the rules in that file are wider than the ones its source now yields and the run
@@ -625,9 +665,18 @@ dry run that says it would rewrite is a statement about the plan.
 Where a run may not leave the installed file carrying rules its source no longer yields, a writing sync **attempts**
 to remove it — the table above is which refusals select a definition for retirement and which leave it where it
 stands. The attempt re-reads the file and unlinks it only where the re-read matched the digest the scan read; either
-step can fail, and then the old grants are still installed. **What a path holds after a removal that did not happen is
-settled by looking at it, not by the message**: the run reports that it did not take the file away, never what stands
-there now.
+step can fail, and then this run took nothing away at that path, so whatever stands there stands there unchanged by it.
+**What a path holds after a removal that did not happen is read off the path, never taken from the failure**: the run
+looks once more, and says `still there` only where the file it finds is, byte for byte, the one the scan read, since
+that is the only state in which the old definition and every rule it carries are installed as they were. Where it is
+not — the match found the file gone, replaced, read through a link, or too large for this reader to identify, or the
+unlink found nothing to remove, and an errno proves neither way, because `unlink` may answer `EACCES` for a path that
+holds no file at all — the line says that this run took nothing away there and leaves what stands there now to a look
+at the path.
+A retirement attempted after a rewrite that was refused or failed reports the same way, beside the role's own lines:
+that role's state line is about its **source**, `out of sync` because the source narrowed the grant, and the errnos
+are about the two calls, so neither of those answers whether the wider grants are still installed, and a reader was
+left to infer it. Both failures of that attempt are reported, as both of a removal's are.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

@@ -3,16 +3,18 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 
 import { SOURCE_FOLDER, registration, removalChange } from '../plugins/aidrian/lib/agent-registration.mjs';
-import { remove } from '../plugins/aidrian/lib/agents-cli.mjs';
+import { failedRemovalLine, remove } from '../plugins/aidrian/lib/agents-cli.mjs';
 import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { faultEnv } from './agents-sync-fault.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const target = (id) => `${TARGET_FOLDER}/${id}.md`;
@@ -1112,7 +1114,10 @@ test('a removal that failed does not credit the budget it would have freed', asy
     chmodSync(locked, 0o700);
   }
   assert.equal(result.status, 1);
+  // `still there` is the claim this case, and only this case, leaves the run: the unlink was refused, and the file is
+  // the very one the scan read, so the definition and every rule it carries are installed as they were.
   assert.match(result.stdout, /locked\/orphan-0: still there \(\.opencode\/agents\/locked\/orphan-0\.md\)/);
+  assert.equal(get(`${TARGET_FOLDER}/locked/orphan-0.md`), stale, 'the file the run says is still there is still there');
   assert.match(result.stderr, new RegExp(`\\.opencode/agents/local-reviewer\\.md: not written \\(it would leave the folders OpenCode reads at ${SCAN_BUDGET.files + 1} definitions, over the ${SCAN_BUDGET.files} a scan reads, which the next run could not read whole\\); rerun sync after resolving it`, 'u'));
   assert.throws(() => get(target('local-reviewer')), { code: 'ENOENT' });
   // What the refusal is for: the folders the host reads are still ones the next run can read whole.
@@ -1199,6 +1204,41 @@ test('a rewrite that fails attempts the same retirement, and says so when it can
   assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: not written \(EACCES\)/);
   assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: not removed \(EACCES\); rerun sync after resolving it/);
   assert.equal(get(target('narrowed-reviewer')), installed, 'the file is still there, which is why the run reports it');
+  // And it says so on stdout, as a removal that failed in the loop above does. The role's own state line is about its
+  // **source** -- `out of sync`, because the source narrowed the grant -- and the errnos are about the two calls, so a
+  // reader was left to infer from those three whether the wider grants are still installed. Now the run states it.
+  assert.match(result.stdout, /^narrowed-reviewer: out of sync \(\.opencode\/agents\/narrowed-reviewer\.md\)$/mu, result.stdout);
+  assert.match(result.stdout, /^narrowed-reviewer: still there \(\.opencode\/agents\/narrowed-reviewer\.md\)$/mu, result.stdout);
+});
+
+// The same report where the retirement cannot even identify the file: the shell rule its source revoked may be gone,
+// replaced, or standing exactly where it was, and the run says which of those it established rather than leaving
+// `out of sync` and an errno to carry a claim neither makes.
+test('a retirement that cannot identify the file says that, beside the role`s own state', async (t) => {
+  const { cwd, get, run, source } = fixture(t);
+  source('narrowed-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  assert.equal((await run('sync', '--opencode')).status, 0);
+  assert.match(get(target('narrowed-reviewer')), /"action":"shell"/);
+  source('narrowed-reviewer', { extra: ['tools: Read'] });
+
+  // The folder takes no write, so the rewrite fails and the retirement is attempted; and the installed definition
+  // grows inside the comparison, so the retirement cannot identify it either. Both calls fail, over a file the run
+  // cannot see, which is the state `out of sync` and two errnos were left to carry between them.
+  const at = realpathSync(path.join(cwd, target('narrowed-reviewer')));
+  chmodSync(path.join(cwd, TARGET_FOLDER), 0o500);
+  let result;
+  try {
+    // process-proof: the role's own state line and the line of its failed retirement must come out of one run, in order.
+    result = faulted(cwd, faultEnv({ at, kind: 'append-pinned', modules: FAULTED, append: '\nHand edited.\n' }));
+  } finally {
+    chmodSync(path.join(cwd, TARGET_FOLDER), 0o700);
+  }
+  assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
+  assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: not written \(EACCES\)/u, result.stderr);
+  assert.match(result.stderr, /\.opencode\/agents\/narrowed-reviewer\.md: file changed during sync/u, result.stderr);
+  assert.match(result.stdout, /^narrowed-reviewer: this run took nothing away at \.opencode\/agents\/narrowed-reviewer\.md/mu, `${result.stdout}${result.stderr}`);
+  assert.doesNotMatch(result.stdout, /narrowed-reviewer: still there/u);
+  assert.match(get(target('narrowed-reviewer')), /Hand edited\./u, 'the file it could not identify is the one left alone');
 });
 
 // A generated definition keeps the allowance of the checkout that reads it widest, whether this run writes it or keeps
@@ -1414,6 +1454,80 @@ test('a definition replaced after the scan is left where it is, however its byte
   assert.throws(() => readFileSync(file), { code: 'ENOENT' });
 });
 
+// What a removal that did not happen says about the file it was for. `still there` claims the definition this run
+// scanned, and every rule it carries, is installed exactly as it was, so it is read off the path and never taken from
+// the failure: a removal that stopped at the byte-for-byte match saw a file gone, replaced, or too large for this
+// reader to identify, and `unlink` may answer EACCES for a path that holds no file at all, so neither failure
+// establishes what stands there. Saying `still there` for every failure asserted the old definition and its rules in
+// the cases the run cannot see them at all. Both lines are asserted on stdout, of a run of the command itself, by the
+// cases further down that stage the window with a faulted `node:fs` (test/agents-sync-fault.mjs).
+test('what a failed removal claims is read off the path, not taken from the failure', (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\n`;
+  put(target('legacy-reviewer'), `${head}Old.\n`);
+  const file = path.join(cwd, target('legacy-reviewer'));
+  const [recorded] = registration(cwd).removals;
+  const unseen = `this run took nothing away at ${target('legacy-reviewer')};`
+    + ' what that path holds now is settled by looking at it, not by this line';
+
+  // The file the scan read, still at its path: whatever stopped the removal, the old grants are where they were.
+  assert.equal(failedRemovalLine(cwd, recorded), `still there (${target('legacy-reviewer')})`);
+
+  for (const [what, replace] of [
+    ['the file is gone', () => undefined],
+    ['another definition stands there', () => writeFileSync(file, `${head}New.\n`)],
+    ['the path is no readable definition of its size', () => writeFileSync(file, head + 'x'.repeat(DEFINITION_CAP))],
+  ]) {
+    rmSync(file, { force: true });
+    replace();
+    assert.throws(() => remove(cwd, recorded), /legacy-reviewer\.md: file changed during sync/u, what);
+    assert.equal(failedRemovalLine(cwd, recorded), unseen, what);
+  }
+});
+
+// The identity read answers a question about a file **this checkout holds**, so it follows no link, at any component
+// of the path. Discovery refuses a `.md` link by name and stops the whole run, and the run refuses a `.opencode` or
+// `.opencode/agents` that is a link before it reads anything -- but none of that holds for a folder below those two,
+// and none of it holds any more once discovery has run. A link that replaces any component then reads through to a
+// file this checkout does not hold: a copy whose bytes match the scan answered for the definition itself, as
+// `still there` and as leave to unlink, and the unlink took that copy. Each component is its own case, because this
+// defect has now been found at a carried file, a tree's own root and an intermediate directory of another path
+// (scripts/vendor-yaml.mjs linkedAbove), and a case per component is what leaves none to miss.
+test('no component of the path may be a link when a definition is identified', (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\nOld.\n`;
+  const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'aidrian-outside-'));
+  t.after(() => rmSync(elsewhere, { force: true, recursive: true }));
+
+  // Each row replaces one component of `.opencode/agents/sub/orphan.md`, after the scan has read the real definition,
+  // with a link to a tree outside this checkout that holds an identical copy under the rest of that path -- so the
+  // target still resolves to bytes that are, byte for byte, the ones the scan read.
+  for (const [component, replaced, rest] of [
+    ['the definition itself', `${TARGET_FOLDER}/sub/orphan.md`, ''],
+    ['a folder below the target folder', `${TARGET_FOLDER}/sub`, 'orphan.md'],
+    ['the target folder', TARGET_FOLDER, 'sub/orphan.md'],
+    ['the folder the host reads', '.opencode', 'agents/sub/orphan.md'],
+  ]) {
+    const outside = mkdtempSync(path.join(elsewhere, 'tree-'));
+    const copy = path.join(outside, rest || 'orphan.md');
+    mkdirSync(path.dirname(copy), { recursive: true });
+    writeFileSync(copy, head);
+    put(`${TARGET_FOLDER}/sub/orphan.md`, head);
+    const [recorded] = registration(cwd).removals;
+    assert.equal(recorded.target, `${TARGET_FOLDER}/sub/orphan.md`, component);
+
+    const at = path.join(cwd, replaced);
+    rmSync(at, { force: true, recursive: true });
+    symlinkSync(rest ? outside : copy, at);
+
+    assert.throws(() => remove(cwd, recorded), /orphan\.md: file changed during sync/u, component);
+    assert.equal(readFileSync(copy, 'utf8'), head, `${component}: the file outside this checkout is still there`);
+    assert.match(failedRemovalLine(cwd, recorded), /^this run took nothing away at/u, component);
+    rmSync(at, { force: true, recursive: true });
+    rmSync(path.join(cwd, '.opencode'), { force: true, recursive: true });
+  }
+});
+
 // A path replaced by something a plain read would block on, or by more bytes than a definition may hold: the retirement
 // reads with the scan's own reader, so it turns such a path away instead of hanging with the sync lock in its hand or
 // reading a replacement of any size before looking at it.
@@ -1447,6 +1561,188 @@ test('a retirement turns away a path that is no readable definition of its size'
   assert.equal(read.signal, null, `the read blocked on a FIFO and the child had to be killed: ${read.signal}`);
   assert.match(read.stdout, /legacy-reviewer\.md: file changed during sync/u, `${read.stdout}${read.stderr}`);
   rmSync(file, { force: true });
+});
+
+// What the command itself prints, on stdout, with the window staged. Both cases run the real entry point over a real
+// checkout, and only `node:fs` for the module doing the reading is faulted, for one path (test/agents-sync-fault.mjs):
+// the race is otherwise unreachable in a test, and a case that asserted the line through the function alone would have
+// passed with the old unconditional message still wired into the run.
+// The identity read under test, the reader it replaced -- so a case can fail against that one too -- and the module
+// that writes a generated definition, whose write is what a case puts after a failed retirement.
+const FAULTED = ['lib/agents-cli.mjs', 'lib/hosts/claude-code-agents.mjs', 'lib/checkout-writes.mjs']
+  .map((each) => pathToFileURL(path.resolve('plugins/aidrian', each)).href);
+
+// A sourceless generated definition, as it stands after discovery, and the absolute path the command spells it by.
+function orphan(t) {
+  const { cwd, put, ...rest } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\nOld.\n`;
+  put(target('orphan'), head);
+  return { cwd, put, ...rest, head, at: realpathSync(path.join(cwd, target('orphan'))) };
+}
+
+// process-proof: the fault is a module graph of its own, which only a child can be given.
+const faulted = (cwd, env) => spawnSync(
+  process.execPath,
+  ['--import', path.resolve('test/agents-sync-fault.mjs'), path.resolve('plugins/aidrian/lib/cli.mjs'), 'agents', 'sync', '--opencode'],
+  { cwd, encoding: 'utf8', timeout: 60_000, env: { ...process.env, ...env } },
+);
+
+// The deletion that lands between the match and the unlink: the unlink then answers ENOENT over a path that holds
+// nothing, and `still there` would have claimed the definition and every rule it carries over a file that is gone.
+test('a definition deleted inside the window is not reported as still there', (t) => {
+  const { cwd, at } = orphan(t);
+  // process-proof: what the command puts on stdout for a deletion inside the window, and the status it exits with.
+  const run = faulted(cwd, faultEnv({ at, kind: 'unlink-enoent', modules: FAULTED }));
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stdout, /^orphan: this run took nothing away at \.opencode\/agents\/orphan\.md; what that path holds now is settled by looking at it, not by this line$/mu, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: still there/u);
+  assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: not removed \(ENOENT\); rerun sync after resolving it/u);
+  assert.equal(existsSync(path.join(cwd, target('orphan'))), false, 'the file the run did not take away is gone all the same');
+});
+
+// The other window, inside the comparison itself: a writer appends after the stat that sizes the read, so the bytes
+// read are a **prefix** of what the file now holds. A digest taken over that prefix matched the scan's, and matching
+// was leave to unlink -- so the run removed a file that was no longer the one it scanned. The read now runs to the end
+// of a buffer one byte longer than the stat said, or to end of file, and only a file of exactly that size is accepted.
+// The short read is its own case: `readSync` may return fewer bytes than asked for without having reached the end, so
+// one read that returned exactly the stat's size proved a prefix and not a whole file, and a buffer sized to catch the
+// extra byte established nothing while nothing went looking for it.
+for (const [what, kind] of [['grew', 'append-pinned'], ['grew, and was read short', 'append-short']]) {
+  test(`a definition that ${what} inside the comparison is neither matched nor removed`, (t) => {
+    const { cwd, at } = orphan(t);
+    // process-proof: whether a file that grew inside the comparison survives the run, which only the run itself answers.
+    const run = faulted(cwd, faultEnv({ at, kind, modules: FAULTED, append: 'tools: Bash\n' }));
+    assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+    assert.equal(existsSync(path.join(cwd, target('orphan'))), true, 'a file that is not the scanned one is never removed');
+    assert.match(readFileSync(path.join(cwd, target('orphan')), 'utf8'), /tools: Bash/u, 'the appended bytes are the ones that were there to lose');
+    assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
+    assert.match(run.stdout, /^orphan: this run took nothing away at \.opencode\/agents\/orphan\.md/mu, `${run.stdout}${run.stderr}`);
+  });
+}
+
+// The control for both rows above, and the reason it is here: a refusal and a reader that failed over the fault's own
+// stat look the same from outside the process, so a case that only ever sees a refusal cannot say which it measured.
+// This runs the same fault with nothing appended, where the file **is** the one the scan read: it must be removed. A
+// pinned stat the reader chokes on would refuse here too, and the row above would have been green for the wrong reason.
+test('the pinned stat alone is not what refuses a definition', (t) => {
+  const { cwd, at } = orphan(t);
+  // process-proof: the control has to be the same command under the same fault, which is this child.
+  const run = faulted(cwd, faultEnv({ at, kind: 'append-pinned', modules: FAULTED, append: '' }));
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.match(run.stdout, /^orphan: removed \.opencode\/agents\/orphan\.md$/mu, `${run.stdout}${run.stderr}`);
+  assert.equal(existsSync(path.join(cwd, target('orphan'))), false, 'the file the run did identify is the one it took away');
+});
+
+// A retirement that failed is reported with the role's own lines, which this run prints only after it has written
+// every other role: a line rendered at the failure and replayed then claims a state from before those writes. Here the
+// unlink is refused with the file still in place, and the file goes with the next role's write -- so the rendered line
+// would say `still there` about a file that is gone by the time it is read. The record is kept and the line read when
+// it is printed, as the removals loop does.
+test('a failed retirement`s line is read when it is printed, not when it failed', (t) => {
+  const { cwd, get, put, source } = fixture(t);
+  // `a-reviewer` is narrowed and is written first, smallest change first, so the write of `z-reviewer` comes after its
+  // failed retirement and before any of these lines is printed.
+  source('a-reviewer', { extra: ['tools: Read, Write, Edit, Bash'] });
+  source('z-reviewer');
+  put(target('a-reviewer'), `---\n${GENERATED_MARKER}\ndescription: "Reviews a change against the project rules."\nmode: subagent\npermissions: [{"action":"shell","resource":"*","effect":"ask"}]\n---\n\nReview the change.\n`);
+  source('a-reviewer', { extra: ['tools: Read'] });
+  const at = realpathSync(path.join(cwd, target('a-reviewer')));
+
+  // process-proof: the write that loses the file has to land between the failed retirement and the print of one run.
+  const run = faulted(cwd, faultEnv({ at, kind: 'keep-then-lose', modules: FAULTED }));
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /\.opencode\/agents\/a-reviewer\.md: not written \(EACCES\)/u, run.stderr);
+  assert.match(run.stderr, /\.opencode\/agents\/a-reviewer\.md: not removed \(EACCES\); rerun sync after resolving it/u, run.stderr);
+  assert.equal(existsSync(path.join(cwd, target('a-reviewer'))), false, 'the file is gone by the time the line is printed');
+  assert.match(run.stdout, /^a-reviewer: this run took nothing away at \.opencode\/agents\/a-reviewer\.md/mu, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /a-reviewer: still there/u, `${run.stdout}${run.stderr}`);
+  assert.equal(typeof get(target('z-reviewer')), 'string', 'the role whose write came after it is written');
+});
+
+// A verifier has to prove the directories are **there**, not merely that nothing wrong stands in their place. The
+// walk a write is checked with passes an absent component, because a writer may create what is not there yet, and
+// reusing it here inherited that: the descriptor goes on returning the right bytes after the file and its own folder
+// are gone, and an absent parent was taken for a verified one, so the run went on to attempt an unlink through a path
+// it could no longer establish. It now refuses at the match instead, which is the difference on stderr.
+test('a parent gone while the descriptor is open is no verified directory', (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\nOld.\n`;
+  put(`${TARGET_FOLDER}/sub/orphan.md`, head);
+  const at = realpathSync(path.join(cwd, `${TARGET_FOLDER}/sub/orphan.md`));
+
+  // process-proof: the folder has to go while the run holds the descriptor, which is the run's own fs and no other.
+  const run = faulted(cwd, faultEnv({
+    at, kind: 'drop-parent', modules: FAULTED, after: 1, swap: realpathSync(path.join(cwd, `${TARGET_FOLDER}/sub`)),
+  }));
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /\.opencode\/agents\/sub\/orphan\.md: file changed during sync/u,
+    `the match is what refuses, before any unlink is attempted: ${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stderr, /not removed \(ENOENT\)/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
+});
+
+// An inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly, so on a filesystem that hands out
+// large ones two different files of a device round to the same `Number`: 2^53 and 2^53 + 1 are such a pair. An
+// identity check that compares the rounded values accepts the wrong file, and this one answers a removal with.
+test('two inodes that round to one Number are not the same file', (t) => {
+  const { cwd, at } = orphan(t);
+  // process-proof: the stats are the run's own, and only the run's own fs can report inodes a disk will not.
+  const run = faulted(cwd, faultEnv({ at, kind: 'rounding-inodes', modules: FAULTED }));
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.equal(existsSync(path.join(cwd, target('orphan'))), true, 'a file the run cannot identify is never removed');
+  assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
+});
+
+// The dynamic half of the confinement: a parent replaced by a link **after** its own check, as the file is opened.
+// `O_NOFOLLOW` governs the final component alone, so the open resolves through the link to an identical copy outside
+// this checkout, which would answer for the definition and be unlinked in its place -- measured: without the identity
+// check below, that copy is deleted. The file opened is not the one the path's own `lstat` saw, by device and inode,
+// and the read is refused, which is the part of this window the built-ins can close. The part they cannot, a parent
+// replaced before that `lstat`, is stated at `matchesScan` and in docs/project-folder.md: there is no `openat` to bind
+// an open to a directory already verified, and the one built-in that would, `process.chdir`, is process-global.
+test('a parent replaced as the file is opened does not pass for the definition', (t) => {
+  const { cwd, at } = orphan(t);
+  const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'aidrian-outside-'));
+  t.after(() => rmSync(elsewhere, { force: true, recursive: true }));
+  writeFileSync(path.join(elsewhere, 'orphan.md'), readFileSync(path.join(cwd, target('orphan'))));
+
+  // The scan opens the definition first, and a swap by then is the layout the walk itself refuses -- the static case,
+  // above. `after: 1` lets that open through and swaps at the next, which is the identity read's own.
+  // process-proof: the swap has to land between the walk and the open of one run, which only that run's own fs can do.
+  const run = faulted(cwd, faultEnv({
+    at, kind: 'swap-parent', modules: FAULTED, after: 1, swap: realpathSync(path.join(cwd, TARGET_FOLDER)), to: elsewhere,
+  }));
+  assert.equal(readFileSync(path.join(elsewhere, 'orphan.md'), 'utf8').includes(GENERATED_MARKER), true,
+    'the identical copy outside this checkout is still there');
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
+});
+
+// The redirect no identity check can see: the folder is **moved** out of this checkout and a link is left at its old
+// path, so the file the open reaches is the very same file -- same device, same inode, same bytes -- and only looking
+// at the path's own directories again says that it is no longer in this checkout. It is also the shape a mistake
+// takes, a folder moved to another tree with a link left behind, and not only an attack. The walk runs again after
+// the read for this, and because a parent replaced after the open is invisible to a descriptor that keeps returning
+// the bytes it already holds.
+test('a parent moved out of the checkout and left redirected does not pass for the definition', (t) => {
+  const { cwd, at } = orphan(t);
+  const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'aidrian-outside-'));
+  t.after(() => rmSync(elsewhere, { force: true, recursive: true }));
+  const moved = path.join(elsewhere, 'agents');
+  const inode = (file) => `${statSync(file, { bigint: true }).dev}:${statSync(file, { bigint: true }).ino}`;
+  const before = inode(path.join(cwd, target('orphan')));
+
+  // process-proof: the move has to land between the walk and the open of one run, which only that run's own fs can do.
+  const run = faulted(cwd, faultEnv({
+    at, kind: 'move-parent', modules: FAULTED, after: 1, swap: realpathSync(path.join(cwd, TARGET_FOLDER)), to: moved,
+  }));
+  assert.equal(existsSync(path.join(moved, 'orphan.md')), true, 'the definition moved out of this checkout is still there');
+  assert.equal(inode(path.join(moved, 'orphan.md')), before, 'and it is the same file the scan read, which is the whole case');
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
 });
 
 // The other half of the same rule: a write that makes room runs before one that takes it, so no moment of a run that

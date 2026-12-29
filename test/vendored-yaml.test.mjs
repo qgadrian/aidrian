@@ -77,27 +77,31 @@ const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relat
 // through here, so the step is named on the line a run summary prints for the first failure (scripts/run-failures.mjs),
 // and `from` is the resolver so the case below can hand it one that resolves nothing.
 //
-// Where the package itself is among the folders a lookup searched: `{ where }`, `{}` for none, or `{ unknown: true }`
-// when a folder could not be read at all. Written out here rather than imported from the script, for the reason this
-// file's walk and byte comparison are: one edit to the script's own probe would otherwise silence both witnesses.
+// Where the package itself is among the folders a lookup searched: `{ where }` for a folder that holds it, `{}` when
+// every one of them is readable and holds none, and `{ unknown: code }` for the first read that failed, in Node's own
+// search order -- a folder nobody could read may hold the copy the lookup would have used, so a readable one further
+// up settles nothing (R4-8), and the code says which read failed rather than that one did (R5-9).
+// Written out here rather than imported from the script, for the reason this file's walk and byte comparison are: one
+// edit to the script's own probe would otherwise silence both witnesses at once.
 const probe = (from) => {
   let folders;
   try {
     folders = from.resolve.paths?.('yaml') ?? [];
-  } catch {
-    return { unknown: true };
+  } catch (error) {
+    return { unknown: error?.code ?? error?.name ?? 'no code' };
   }
-  const answers = folders.map((dir) => {
+  const answer = (dir) => {
     try {
       statSync(path.join(dir, 'yaml'));
-      return [dir, 'there'];
+      return 'there';
     } catch (error) {
-      return [dir, error?.code === 'ENOENT' || error?.code === 'ENOTDIR' ? 'absent' : 'unknown'];
+      const code = error?.code ?? error?.name ?? 'no code';
+      return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : code;
     }
-  });
-  const found = answers.find(([, answer]) => answer === 'there');
-  if (found) return { where: found[0] };
-  return answers.some(([, answer]) => answer === 'unknown') ? { unknown: true } : {};
+  };
+  const decided = folders.map((dir) => [dir, answer(dir)]).find(([, read]) => read !== 'absent');
+  if (!decided) return {};
+  return decided[1] === 'there' ? { where: decided[0] } : { unknown: decided[1] };
 };
 
 // **Only an absent package is that step, and the code does not say whether it is absent** (R1-3). `MODULE_NOT_FOUND`
@@ -118,7 +122,7 @@ function installedManifest(from = createRequire(import.meta.url)) {
       throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and yaml is installed, so it could not be read`, { cause: error });
     }
     if (unknown) {
-      throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and whether yaml is installed could not be read`, { cause: error });
+      throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and reading whether yaml is installed answered ${unknown}`, { cause: error });
     }
     throw new Error('the pinned yaml is not installed, so npm ci has not run in this checkout: run it, then this file again');
   }
@@ -851,7 +855,8 @@ test('--check reports a lookup whose package probe could not read, and no probe 
   assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the probe ended the script with a stack trace raised inside the handler of the lookup it was asked about');
   assert.match(result.stderr, /resolving yaml\/package\.json failed with ERR_ACCESS_DENIED/u,
     'the lookup that failed must be reported by its own code, which is what the reader was asking about');
-  assert.match(result.stderr, /whether yaml is installed is unknown here/u, 'a probe that read nothing must say so, and claim neither that the package is there nor that it is not');
+  assert.match(result.stderr, /reading whether yaml is installed answered ERR_ACCESS_DENIED, so that is unknown here/u,
+    'a probe that read nothing must say so by the code of the read that failed, and claim neither that the package is there nor that it is not');
   assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'a probe that read nothing established no absence, so the install step is a claim it cannot make');
   assert.match(result.stderr, /Then run this check again/u, 'the report must close with the command that reads again, and never with the write');
   assert.doesNotMatch(result.stderr, /commit what changes/u, 'no file was compared, so there is no diff to commit');
@@ -880,27 +885,48 @@ test('--check tells a folder it may not read from one with no package in it', { 
   const modules = path.join(root, 'node_modules');
   mkdirSync(path.join(modules, 'yaml'), { recursive: true });
   writeFileSync(path.join(modules, 'yaml/package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED })}\n`);
-  chmodSync(modules, 0o000);
+  // **The mode goes back in a `finally`, before the fixture's own cleanup runs** (R5-10). `fixtureRoot` registered the
+  // recursive removal of this root first and Node runs its `after` hooks in that order, so a row that failed while the
+  // folder was still mode 000 ended the run on an ENOTEMPTY from the cleanup -- a second error, over the one that
+  // matters, and a fixture left on the disk. Nothing between the mode change and the restore may assert.
+  const denied = (run) => {
+    chmodSync(modules, 0o000);
+    try {
+      return run();
+    } finally {
+      chmodSync(modules, 0o700);
+    }
+  };
   t.after(() => existsSync(modules) && chmodSync(modules, 0o700));
-  assert.throws(() => statSync(path.join(modules, 'yaml')), { code: 'EACCES' }, 'this user can read the folder, so nothing below is denied');
 
-  const result = check(root, node);
-  // The mode goes back before anything is asserted: the fixture's own folder is removed after this case, and a folder
-  // nobody may enter cannot be removed, so a failing row would otherwise end the run on an ENOTEMPTY of its own.
-  chmodSync(modules, 0o700);
+  const { reads, result } = denied(() => ({
+    reads: (() => {
+      try {
+        return statSync(path.join(modules, 'yaml')) && 'read it';
+      } catch (error) {
+        return error.code;
+      }
+    })(),
+    result: check(root, node),
+  }));
+  assert.equal(reads, 'EACCES', 'this user is not bound by the folder`s mode, so nothing below was denied');
   assert.equal(result.status, 1, 'a lookup into a folder that cannot be read must fail the check');
   assert.doesNotMatch(result.stderr, /is not installed/u, 'a folder that could not be read was reported as a machine with nothing installed');
   assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'the install step answers an absence this read never established');
-  assert.match(result.stderr, /whether yaml is installed could not be read|is unknown here/u, 'the report must say that whether the package is there could not be read');
+  assert.match(result.stderr, /reading whether yaml is installed answered EACCES/u, 'the report must name the read that failed and the code it failed with');
   assert.match(result.stderr, /Give this command read access/u, 'the report must name the read that was refused as what clears this');
   assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the refusal must be reported, never thrown: no stack frame belongs in it');
 
   // And this file's own probe answers the same way, since it is the same read written out twice and the readers of it
-  // here would otherwise fall through to the install step for a folder nobody could read.
-  chmodSync(modules, 0o000);
-  const answer = probe({ resolve: Object.assign(() => '', { paths: () => [modules] }) });
-  chmodSync(modules, 0o700);
-  assert.deepEqual(answer, { unknown: true }, 'a folder that could not be read answered as a folder with no package in it');
+  // here would otherwise fall through to the install step for a folder nobody could read. Its own code comes back with
+  // it, so a reader of a failure here is told which read failed and not merely that one did.
+  const answer = denied(() => probe({ resolve: Object.assign(() => '', { paths: () => [modules] }) }));
+  assert.deepEqual(answer, { unknown: 'EACCES' }, 'a folder that could not be read answered as a folder with no package in it');
+
+  // **And a folder nobody could read is never settled by a readable copy further up** (R4-8): Node would have resolved
+  // the nearer one, so the denial is the answer and a report built on the later folder names the wrong install.
+  const masked = denied(() => probe({ resolve: Object.assign(() => '', { paths: () => [modules, installedModules()] }) }));
+  assert.deepEqual(masked, { unknown: 'EACCES' }, 'a readable copy further up masked a folder the lookup would have read first');
 });
 
 // **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases

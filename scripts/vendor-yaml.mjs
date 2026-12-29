@@ -60,7 +60,7 @@ const REPAIR = 'Repair the install the code above names, with npm ci or by repla
 // **And a read that was refused is cleared by neither of those** (R4-8). An install repairs a package that was read;
 // nothing npm does gives this command a read it is not allowed, so saying that the state is unknown and then naming an
 // install names a step that clears nothing.
-const ACCESS = 'Give this command read access to the folders the lookup searched, since no install changes what a refused read answers.';
+const ACCESS = 'Give this command read access to the folders the lookup searched, or clear whatever the code above names there, since no install changes what a failed read answers.';
 
 // Every problem that left the copy unread, with the sentence that clears that one: the kind is recorded where the
 // problem is made, so no line of a report is read back out of the words of another, and a problem that is not here is a
@@ -71,8 +71,9 @@ const unread = (problem, clears) => {
   return { problem };
 };
 
-// What the folder `dir` says about the package: `there`, `absent` for a path that is not there, and `unknown` for a
-// read that failed any other way.
+// What the folder `dir` says about the package: `there`, `absent` for a path that is not there, and otherwise the code
+// of the read that failed -- EACCES for a folder this user may not read, ERR_ACCESS_DENIED under Node's permission
+// model, ELOOP for a link cycle (R5-9), each of which is a different thing to clear and none of which is an absence.
 //
 // **Asked with `statSync` and never `existsSync`** (R4-7). `existsSync` answers `false` for a folder it may not read
 // as readily as for one that is not there -- it swallows EACCES -- and absence is the one answer that sends a reader
@@ -82,7 +83,8 @@ const holdsPackage = (dir) => {
     statSync(path.join(dir, 'yaml'));
     return 'there';
   } catch (error) {
-    return error?.code === 'ENOENT' || error?.code === 'ENOTDIR' ? 'absent' : 'unknown';
+    const code = error?.code ?? error?.name ?? 'no code';
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : code;
   }
 };
 // **And then the command for what the reader was doing, which is not the same command on both paths** (R1-1). Telling
@@ -94,25 +96,29 @@ const AFTER_CHECK = 'Then run this check again; nothing is to be re-vendored and
 const AFTER_WRITE = 'Then run node scripts/vendor-yaml.mjs --check to verify the copy. Do not repeat this write to clear this: '
   + 'it removes the carried tree, writes it anew and stages it, over any local work there, and it is for a raised pin and not for a copy nothing read.';
 
-// Where the package itself is among the folders a lookup searched, as `{ where }` for the first folder that holds it,
-// `{}` for none, and `{ unknown: true }` when those folders could not be read at all.
+// Where the package itself is among the folders a lookup searched, as `{ where }` for a folder that holds it, `{}` when
+// every one of them is readable and holds none, and `{ unknown: code }` for the first read that failed.
 //
 // **The probe is a read, and a read can fail** (R3-5). `statSync` throws ERR_ACCESS_DENIED under Node's permission
 // model, and this probe runs inside the `catch` of the lookup: unguarded it ended the whole script with a stack trace
 // from within the handler, losing the lookup error it was asked about and every line that tells a reader what to do.
 // A probe that read nothing establishes no absence either, so it never answers with the install step
 // (docs/working-agreement.md: a reader that cannot read says which read failed).
+//
+// **The folders are searched in Node's own order, and the first answer that is not an absence is the whole of it**
+// (R4-8). A folder that could not be read may hold the package the lookup would have used, so a readable copy further
+// up never settles what an earlier denial left open: the nearer folder is the one that would have won.
 export function packageFolder(read) {
   let folders;
   try {
     folders = read.resolve.paths('yaml') ?? [];
-  } catch {
-    return { unknown: true };
+  } catch (error) {
+    return { unknown: error?.code ?? error?.name ?? 'no code' };
   }
-  const answers = folders.map((dir) => [dir, holdsPackage(dir)]);
-  const found = answers.find(([, answer]) => answer === 'there');
-  if (found) return { where: found[0] };
-  return answers.some(([, answer]) => answer === 'unknown') ? { unknown: true } : {};
+  const decided = folders.map((dir) => [dir, holdsPackage(dir)]).find(([, answer]) => answer !== 'absent');
+  if (!decided) return {};
+  const [dir, answer] = decided;
+  return answer === 'there' ? { where: dir } : { unknown: answer };
 }
 
 // Where the installed `yaml` package is, by Node's own resolution rather than a guessed path: { from } or the one line
@@ -134,7 +140,7 @@ function installed() {
     const code = error?.code ?? error?.name ?? 'no code';
     const { where, unknown } = packageFolder(read);
     if (where) return unread(`${LOOKUP_FAILED} ${code}, and yaml is installed in ${where}, so the install there is incomplete or its manifest is not exported`, REPAIR);
-    if (unknown) return unread(`${LOOKUP_FAILED} ${code}, and the folders it searched could not be read, so whether yaml is installed is unknown here`, ACCESS);
+    if (unknown) return unread(`${LOOKUP_FAILED} ${code}, and reading whether yaml is installed answered ${unknown}, so that is unknown here`, ACCESS);
     if (error?.code !== 'MODULE_NOT_FOUND') return unread(`${NOT_INSTALLED} (the lookup failed with ${code}, and no yaml was found in the folders it searched)`, BOOTSTRAP);
     return unread(NOT_INSTALLED, BOOTSTRAP);
   }

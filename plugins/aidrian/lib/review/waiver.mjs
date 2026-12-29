@@ -159,12 +159,13 @@ export function judgeProblem({ project, config, state, entry }) {
   }
   const since = Date.parse(state?.outcome?.at ?? '');
   const until = Date.parse(entry.at ?? '');
-  let rows;
+  let log;
   try {
-    rows = readLog(project, config).rows;
+    log = readLog(project, config);
   } catch {
     return 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed';
   }
+  const rows = log.rows;
   // A code-reviewer this session dispatched between the cap and the verdict, by `key`: the agent id `--judge` takes, or,
   // for the hint below, the agent type. Nothing but `key` differs, so the hint names a dispatch the match itself weighed.
   const judging = (key) => rows.filter((row) => {
@@ -179,11 +180,13 @@ export function judgeProblem({ project, config, state, entry }) {
   const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
   if (judging('agent_id').length) return null;
   const why = `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
-  return `${why}${typedJudge(judging('agent_type'))}`;
+  return `${why}${typedJudge(judging('agent_type'), log.file)}`;
 }
 
 // The most agent ids typedJudge names: a session that dispatched the type all day would fill the refusal, and the
-// caller needs enough ids to recognise its own dispatch among them, not every one.
+// caller needs enough ids to recognise its own dispatch among them, not every one. The ones it names are the last,
+// since the dispatch that returned this verdict is the session's most recent of that type; the rest are left to the log
+// the refusal then names, so a bound never hides the very id the caller came for.
 const NAMED_JUDGES = 5;
 
 // What to add to judgeProblem's refusal when `--judge` named the judge's agent type and not its agent id: the agent ids
@@ -193,15 +196,19 @@ const NAMED_JUDGES = 5;
 // It names no one id, however few there are: a `dispatch` row carries no pull request (dispatch-rows.mjs) and the log
 // is the project's, so a dispatch of that type may be another pull request's judge, and a verdict recorded under its id
 // would pass the exact-id match above and stand under a reviewer that never judged this one. So the caller is given the
-// rule it must apply itself, and the ids to apply it to. Empty when no dispatch of that type is there, or when none of
-// their ids is one `--judge` would take: then nothing is named, and the refusal stands as it was.
-function typedJudge(typed) {
+// rule it must apply itself, and the ids to apply it to. It counts nothing: a resumed dispatch repeats its child session
+// id and a row may carry no id `--judge` would take, so dispatches and ids do not agree, and a count of one read as the
+// other would be false of the log. The ids it lists are its whole claim. Empty when no dispatch of that type is there,
+// or when none of their ids is one `--judge` would take: then nothing is named, and the refusal stands as it was.
+// `file` is the dispatch log readLog read, named only when the bound left ids out of the list.
+function typedJudge(typed, file) {
   const ids = [...new Set(typed.map((row) => row.agent_id).filter((id) => typeof id === 'string' && JUDGE_ID.test(id)))];
   if (ids.length === 0) return '';
-  const more = ids.length > NAMED_JUDGES ? `, and ${ids.length - NAMED_JUDGES} more` : '';
-  const named = `${ids.slice(0, NAMED_JUDGES).join(', ')}${more}`;
-  return `, though this session dispatched that agent type ${ids.length === 1 ? 'once' : `${ids.length} times`} between the cap and`
-    + ` the verdict, with the agent id${ids.length === 1 ? '' : 's'} ${named}: \`--judge\` takes the agent id the host returned`
+  const named = ids.slice(-NAMED_JUDGES);
+  const earlier = ids.length - named.length;
+  const rest = earlier === 0 ? '' : `, after ${earlier} earlier ${earlier === 1 ? 'id' : 'ids'} of that type in ${file}`;
+  return `, though this session dispatched that agent type between the cap and the verdict, with the agent`
+    + ` id${named.length === 1 ? '' : 's'} ${named.join(', ')}${rest}: \`--judge\` takes the agent id the host returned`
     + ' for the dispatch that returned this verdict, and the log does not say which dispatch that was';
 }
 

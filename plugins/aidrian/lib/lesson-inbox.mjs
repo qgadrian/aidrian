@@ -506,8 +506,8 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
       // The project whose session wrote this line, when that is not the one the lesson came from; null otherwise, which
       // a reader reads as the lesson's own project (`writtenBy`).
       from: writtenBy(item.lesson, item.project),
-      // The corrections to this fix's expect line: the amendments written after it and before the next resolution, if
-      // any. The line itself stays as it was recorded, so a reader sees what was expected and what it became.
+      // The corrections to this fix's expect line: the amendments recorded while this fix was the lesson's latest one.
+      // The line itself stays as it was recorded, so a reader sees what was expected and what it became.
       amendments: expectAmendments(item),
       recurred: item.recurred,
       held_days: item.recurred ? null : ageDays(item.at, now),

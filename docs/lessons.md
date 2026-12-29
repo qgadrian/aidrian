@@ -131,8 +131,7 @@ the note is the rest.
   Every line that holds an expect line, a fix's own and a correction alike, shows `from <project>` when the session that
   wrote it belonged to another project than the lesson came from. A line with no such name was written for the project
   whose inbox holds the lesson: the project of the checkout the command runs in, or, for a lesson in the plugin's inbox,
-  the project `list <id>` prints as `project:`, which is the plugin's own repository for a lesson that names none, and
-  `unknown` when the manifest names no repository to read.
+  the project `list <id>` prints as `project:`, which is the plugin's own repository for a lesson that names none.
   A corrected note names another cause, so it clears the lesson's `triage` record; a corrected expect line is about the
   fix and keeps it. See [Correcting the record](#correcting-the-record) for which command to reach for.
 - `update <id> --triage -` keeps what triage found on the lesson, so a later triage reuses it instead of searching again.

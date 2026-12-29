@@ -675,7 +675,14 @@ function allowlisted(state, post, counter) {
   // The field is read as it stands, never by whether the entry still carries the judge's agent id: no copy keeps that
   // id, so a machine that adopted a copy and posts it again has none, and an absent id would read every judge's verdict
   // there as one the session recorded itself (R3-5 of pull request 1407). The writer settles which it is, at the one
-  // place a verdict is written (waiver.mjs appendVerdict).
+  // place a verdict is written (waiver.mjs appendVerdict), which is what lets every reader here trust two values and
+  // nothing else.
+  // Two residuals, stated rather than gated (pull request 1407, R3-6 and R2-4). A verdict an older plugin recorded holds
+  // the recording agent's name or `"unknown"`, which in a copy cannot be told from a name a judge's dispatch gave, so
+  // its line may credit a judge that never ruled; nothing here can name the judge of another machine's old entry, and no
+  // verdict recorded from now on holds either value. And a text check a project configures over the words below drops
+  // them, leaving the line naming nobody, which claims nothing: restoring them would repost the text the project asked
+  // to keep off the forge, and carrying the same fact in a second key is a gate for one contrived configuration.
   const judgeName = (value) => {
     if (value === NO_JUDGE) return value;
     if (typeof value !== 'string') return drop();

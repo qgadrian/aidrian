@@ -538,7 +538,7 @@ config declares a server is a role that is wrong for everyone else, and a person
 project's generated output is what the linked-folder refusal exists to prevent.
 
 The residual that leaves, in full. A second tool can bear the same action as the rule, and the rule then covers it:
-where an approval for that action is saved — OpenCode 2.6.7 keys a saved approval by the action, and whether a given
+where an approval for that action is saved — OpenCode keys a saved approval by the action, and whether a given
 call prompts, saves or resolves at all is its resolution and not this table's — **that one approval covers the colliding
 tool as well as the granted one**. What bounds it is the host's own naming: a tool's effective name is
 `<namespace>_<normalized name>`, so the two tools collapse in the **registry**, not only in the permission action. The
@@ -1188,7 +1188,7 @@ label names the profile last applied, so it stays after a manual model switch or
 cockpit cannot read the root or its profile name. The picker also marks unavailable sessions.
 OpenCode hides the row with the other prompt details and in shell mode, so a missing label alone does
 not prove that a session has no profile. The saved default never sets it.
-Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode 2.6.6 has no
+Turn it off with **Session model profile** in **Aidrian: Settings → Cockpit**. OpenCode has no
 plugin slot in the row that shows the agent and model.
 
 `openai` uses GPT-6.3 Astra, with low effort for coordination, exploration, testing
@@ -2447,9 +2447,9 @@ temporary home. The loopback model and its connections close even on failure.
 - `AIDRIAN_NODE` reaches only the bridge's hook scripts. The `aidrian` and `aidrian-knowledge` commands run `node`
   from the shell's `PATH`, so a shell where only `AIDRIAN_NODE` names Node records the ledger through its hooks while
   `aidrian session snapshot` in that shell fails: put Node 22 on the shell's `PATH` as well.
-- A `--standalone` command of OpenCode 2.4.0 does not load a project's `.env` into the private server its plugins run
+- On OpenCode 2.4.0 a `--standalone` command did not load a project's `.env` into the private server its plugins run
   in: a dummy variable in a `.env` at the start folder and at its parent reached no plugin. Whether the background
-  service loads one has not been checked.
+  service loads one was not checked, and neither has been read again since.
 
 ### How OpenCode's server listens
 
@@ -3033,7 +3033,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-session-start.mjs` | `SessionStart` on `context`, `SubagentStart` on `context` | yes | — | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | no | native prompt context | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
-| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. OpenCode 2.6.7 does move a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
+| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. OpenCode moves a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
 | `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
 | `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
 | `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
@@ -3042,7 +3042,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
 | `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
 | `hook-agent-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
-| `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode 2.6.7 has Plan as a primary agent beside Build, but a session leaves it by switching agents, `session.switchAgent`, which is no tool call and carries an agent id alone, so no call carries an approved plan to record. |
+| `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode has Plan as a primary agent beside Build, but a session leaves it by switching agents, `session.switchAgent`, which is no tool call and carries an agent id alone, so no call carries an approved plan to record. |
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
@@ -3290,7 +3290,7 @@ its reason.
 `test/opencode-bridge.test.mjs` holds each name to a `hooks.json` matcher and to no name the leaf returns, and fails
 when a plain tool name of a matcher is none the leaf maps, no other host's own name, and not on this list.
 
-- `EnterWorktree`: OpenCode has no such tool. `opencode_session_move` does its job on 2.6.7, under a name the leaf maps to no standard one.
+- `EnterWorktree`: OpenCode has no such tool. `opencode_session_move` does its job, under a name the leaf maps to no standard one.
 - `ExitPlanMode`: OpenCode has no such tool.
 - `NotebookEdit`: OpenCode has no such tool.
 - `Task`: Claude Code's older name of `Agent`, which OpenCode's `subagent` tool reads as.

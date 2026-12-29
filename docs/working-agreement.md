@@ -60,6 +60,10 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   `test/host-coupling.test.mjs` fails on shared code that reads a host's variable or branches on its tool,
   and `test/forge-coupling.test.mjs` on shared code that imports a forge adapter, runs gh, or builds a GitHub route.
   A doc states which hosts a feature is verified on, as the Host column of [hooks.md](hooks.md) and `docs/providers/` do.
+  A claim about what a host does carries no version at all, a minor line as much as a patch: unscoped it is falsifiable
+  against the host of the day, where one scoped to a release is true forever and so goes stale unread rather than false.
+  A record of what was observed keeps the version it was read on, as the Verified column and the trial sections of
+  `docs/providers/opencode.md` do.
 - Support what shipped in about the last five years: current macOS, Linux distributions, shells, Node, and git.
   An older or stripped-down platform, such as an old macOS or BusyBox, gets no fallback, version note, or gate.
   A review finding that only such a platform meets is out of scope: answer it with this rule, and change nothing.

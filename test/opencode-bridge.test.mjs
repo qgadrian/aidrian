@@ -1851,19 +1851,38 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
 const tableVersions = (cell) => [...cell.matchAll(/\d+\.\d+\.\d+/gu)].map(([found]) => found);
 
 // What the Outstanding cells say about the host version they were read on, which is all this reads: never whether the
-// sentence around a version is true. `unread` is every version a cell names that no Verified cell of the table names,
-// so a reason justified against a version the page has moved off fails instead of going unread. The allowed set is
-// every version the table was verified on, not the newest alone: two rows cite an older one as history on purpose, and
-// the newest alone would ask for that history to be deleted rather than for a claim to be re-read. `noVersion` catches
-// the edit that would otherwise defeat `unread` — dropping the version from a reason that still names the host — for
-// the rows whose script never runs and that have nothing in its place, whose whole cell is such a claim.
-function staleReasons(rows) {
+// sentence around a version is true. The two halves split the cells by what a version in one would mean.
+// `unread` is every version a cell names that no Verified cell of the table names, so a reading taken on a version the
+// page has moved off fails instead of going unread. The allowed set is every version the table was verified on, not the
+// newest alone: two rows cite an older one as history on purpose, and the newest alone would ask for that history to be
+// deleted rather than for a reading to be re-taken.
+// `dated` holds the page's claims about what the host is, as against records of what was observed: the reason cells of
+// the rows whose script never runs and that have nothing in its place, whose whole cell is such a claim, and the
+// no-equivalent list, which restates those claims a tool at a time. Such a claim carries no version at all. A claim
+// scoped to a release is true forever and so can never go stale — it can only go irrelevant, which is why the 2.4.1
+// pair sat unread for eleven minor releases and which `unread` cannot catch, since the release it names may well be one
+// the table was verified on. Unscoped, the same sentence is falsifiable against the host of the day. A reading belongs
+// in the Verified column or a trial section, which keep their versions as the dated observations they are.
+// The boundary this stops at: `tableVersions` reads a three-part version, so `2.6`, `2.6.x` and prose such as "since
+// the 2.6 line" pass. A minor-scoped claim is the same defect — the 2.4.1 pair rotted across eleven minor releases —
+// but broadening the reader would corrupt `unread`, whose allowed set is the three-part versions the Verified cells
+// name, so it would take a predicate of its own. The working agreement's rule carries the whole of it in words.
+function staleReasons(page) {
+  const rows = hookRows(page);
   const readOn = new Set(rows.flatMap((row) => tableVersions(row.verified)));
   return {
     unread: rows.flatMap((row) => tableVersions(row.why).filter((found) => !readOn.has(found))
       .map((found) => `${row.script}: ${found}`)),
-    noVersion: rows.filter((row) => row.runs === 'no' && row.native === 'none'
-      && /OpenCode/u.test(row.why) && tableVersions(row.why).length === 0).map((row) => row.script),
+    dated: [
+      ...rows.filter((row) => row.runs === 'no' && row.native === 'none'
+        && tableVersions(row.why).length > 0).map((row) => row.script),
+      // No check reads this list otherwise, so the entry restating a hook row's claim can re-rot on its own. The
+      // entries alone, by the shape `noEquivalentNames` reads them in: the subsection runs on to the next heading, and
+      // the prose below the list records readings ("On OpenCode 2.6.4, both `node --test` calls reported one pass")
+      // that keep their versions. Each offender is named by its tool.
+      ...subsectionLines(page, NO_EQUIVALENT).filter((line) => NO_EQUIVALENT_ENTRY.test(line) && tableVersions(line).length > 0)
+        .map((line) => NO_EQUIVALENT_ENTRY.exec(line)[1]),
+    ],
   };
 }
 
@@ -1886,23 +1905,29 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
       assert.match(row.why, /`[^`]+`/u, `${row.script} names the missing input exactly`);
     }
   }
-  assert.deepEqual(staleReasons(rows), { unread: [], noVersion: [] },
-    'each reason is read on a version the table was verified on, and names one where it names the host');
+  assert.deepEqual(staleReasons(PAGE), { unread: [], dated: [] },
+    'each reading in a reason was taken on a version the table was verified on, and no claim is scoped to a release');
   assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
     ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
   assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
     ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
 });
 
-test('the reason check is red for a version the table was not verified on, and for a reason that drops the version it named', () => {
-  const stale = PAGE.replace('OpenCode 2.6.7 does move', 'OpenCode 2.4.1 does move')
-    .replace('OpenCode 2.6.7 has Plan', 'OpenCode 2.4.1 has Plan');
-  assert.deepEqual(staleReasons(hookRows(stale)).unread,
-    ['hook-enter-worktree.mjs: 2.4.1', 'hook-plan-exit.mjs: 2.4.1'], 'a version no row of the table was verified on');
-  // Deleting the version is what defeats `unread` alone, so the same two rows stay red through `noVersion`.
-  const dropped = stale.replaceAll('OpenCode 2.4.1 ', 'OpenCode ');
-  assert.deepEqual(staleReasons(hookRows(dropped)), { unread: [], noVersion: ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs'] },
-    'a reason that still names the host and no version');
+test('the reason check is red for a claim scoped to a release, and for a reading taken on a version the table was not verified on', () => {
+  // The two cells as 596c5332e wrote them, each re-derived from the release it was re-read on. `unread` is blind to
+  // them, because 2.6.7 is a version the table was verified on, which is the whole reason this half exists.
+  const dated = PAGE.replace('OpenCode moves a session into a registered worktree', 'OpenCode 2.6.7 moves a session into a registered worktree')
+    .replace('OpenCode has Plan as a primary agent', 'OpenCode 2.6.7 has Plan as a primary agent');
+  assert.deepEqual(staleReasons(dated), { unread: [], dated: ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs'] },
+    'a claim about the host dated to a release');
+  // The same claim restated in the no-equivalent list, which no other check reads: the entry is named by its tool.
+  const entry = PAGE.replace('`opencode_session_move` does its job,', '`opencode_session_move` does its job on 2.6.7,');
+  assert.deepEqual(staleReasons(entry), { unread: [], dated: ['EnterWorktree'] }, 'a list entry dated to a release');
+  // `unread` still governs the reason cells that do record a reading: the rows with a native equivalent, which say
+  // which version delivered it. Those keep their versions, so a reading moved off the table's own is still caught.
+  const stale = PAGE.replace('shared names reminder on 2.6.6', 'shared names reminder on 2.4.1');
+  assert.deepEqual(staleReasons(stale), { unread: ['hook-prompt.mjs: 2.4.1'], dated: [] },
+    'a reading on a version no row of the table was verified on');
 });
 
 test('the installed route cell is red for a route added, dropped, or moved to another callback', () => {
@@ -1945,7 +1970,10 @@ const subsectionLines = (page, title) => {
   const end = lines.findIndex((line, at) => at > start && /^#{1,6} /u.test(line));
   return lines.slice(start + 1, end === -1 ? undefined : end);
 };
-const noEquivalentNames = (page) => subsectionLines(page, NO_EQUIVALENT).map((line) => /^- `([^`]+)`: \S/u.exec(line)?.[1]).filter(Boolean)
+// One entry of that list: `- \`Name\`: <reason>`. `staleReasons` reads the same shape, to hold the reason it carries
+// to the same rule as the hook row it restates, and to leave the subsection's later prose, which records readings.
+const NO_EQUIVALENT_ENTRY = /^- `([^`]+)`: \S/u;
+const noEquivalentNames = (page) => subsectionLines(page, NO_EQUIVALENT).map((line) => NO_EQUIVALENT_ENTRY.exec(line)?.[1]).filter(Boolean)
   .flatMap((entry) => entry.split('|'));
 const matcherAlternatives = new Set(Object.values(HOOKS).flat().flatMap((group) => (typeof group.matcher === 'string' ? group.matcher.split('|') : [])));
 

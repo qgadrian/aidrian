@@ -275,15 +275,17 @@ export function fold(rows) {
       // date of each. An amendment on a lesson that was never resolved corrects its note alone; `expect` then has
       // nothing to correct yet, and the row still records what the writer found.
       const lesson = find(row.id);
-      // `after` is the resolution the correction follows, by replay order rather than by its date, so two rows written in
-      // the same millisecond still belong where they were written; null for a lesson not resolved yet.
+      // `after` is the fix the correction belongs to, by replay order rather than by its date, so two rows written in
+      // the same millisecond still belong where they were written; null for a lesson with no fix yet. It is the latest
+      // fix, not the latest resolution: an expect line is read by a re-check, and `stats` re-checks the fixes, so a
+      // correction recorded while an `issue` or a rejection stands corrects the fix that line came from.
       // `project` is the project whose session wrote the correction, kept because the plugin's inbox holds the rows of
       // every project on the machine: a reader of a correction sees whose it is, as it does for the lesson itself.
       const amendment = {
         at: row.at ?? null,
         expect: amendText(row.expect),
         note: amendText(row.note),
-        after: lesson?.resolutions.length ? lesson.resolutions.length - 1 : null,
+        after: lesson ? lastFix(lesson) : null,
         project: typeof row.project === 'string' && row.project ? row.project : null,
       };
       if (lesson && (amendment.expect || amendment.note)) {
@@ -518,6 +520,12 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
 const expectAmendments = (item) => item.lesson.amendments
   .filter((amendment) => amendment.expect && amendment.after === item.index)
   .map(({ at, expect, project }) => ({ at, expect, from: writtenBy(item.lesson, project) }));
+
+// The index of the lesson's latest fix among its resolutions, or null when it has none: what an expect line corrects.
+export const lastFix = (lesson) => {
+  for (let index = lesson.resolutions.length - 1; index >= 0; index -= 1) if (FIX_OUTCOMES.has(lesson.resolutions[index].outcome)) return index;
+  return null;
+};
 
 // The project to name on a line of the record: the one whose session wrote it, when that is not the project the lesson
 // came from; null when it is, or when the row names none, which is the same thing. A project's own inbox is written by

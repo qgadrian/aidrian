@@ -10,7 +10,7 @@ import { parseArgs } from 'node:util';
 import { commandConfig } from './config.mjs';
 import { appendRow, readRows, realFile, withLocks } from './jsonl.mjs';
 import {
-  addRow, ageDays, days, firstLine, FIX_OUTCOMES, fold, homeInbox, inboxPath, KINDS, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
+  addRow, ageDays, days, firstLine, FIX_OUTCOMES, fold, homeInbox, inboxPath, KINDS, lastFix, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
   pluginInboxPath, projectInboxPath, safeId, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder, writtenBy,
 } from './lesson-inbox.mjs';
 import { pluginProjectId, projectAt, projectId, stateRoot } from './project.mjs';
@@ -295,10 +295,11 @@ function update({ values, ids, ...ctx }) {
     if (!held) return { held };
     const home = destination(held);
     return withLocks([home?.file], () => {
-      // An expect line belongs to a fix: with no resolution yet there is none to correct, and a correction recorded here
-      // would name no fix for a re-check to read. The note is correctable whatever the lesson's status.
-      if (amendment?.expect && !held.lesson.resolutions.length) {
-        return { held, problem: `--expect corrects the expect line of a fix, and ${held.lesson.id} has none yet: correct its note with --note, or record the line when you resolve it` };
+      // An expect line belongs to a fix, the resolution a re-check reads: a lesson with none, whether it was never
+      // resolved or ended in an issue or a rejection, has nothing for this correction to reach. The note is correctable
+      // whatever the lesson's status.
+      if (amendment?.expect && lastFix(held.lesson) === null) {
+        return { held, problem: `--expect corrects the expect line of a fix, and ${held.lesson.id} has none: correct its note with --note, or record the line when you resolve it as a fix` };
       }
       const at = new Date().toISOString();
       // Stamps the target the triage saw, for the raw rows; fold() drops the record when the target changes.
@@ -533,14 +534,11 @@ function amendmentLines(lesson, item, { corrects = null, indent = '' } = {}) {
   // Whose correction it is, when the plugin's inbox collected it from another project than the lesson came from. The
   // name comes off a row another project wrote, so it is one display field like any other (oneLine).
   const from = writtenBy(lesson, item.project) ? ` from ${oneLine(item.project)}` : '';
-  // Which resolution it corrects, by its place in the record as well as its outcome and date: two fixes of one day are
-  // told apart by nothing else, and the link is free text. The place is counted among the fixes alone, the resolutions
-  // `stats` re-checks, so it matches what a re-check reads; a correction to the expect line of a resolution that is no
-  // fix names no number at all.
-  const place = corrects && FIX_OUTCOMES.has(corrects.outcome)
-    ? `, fix ${fixesUpTo(lesson, item.after)} of ${lesson.resolutions.filter((each) => FIX_OUTCOMES.has(each.outcome)).length}`
-    : '';
-  const about = corrects ? `, corrects the ${corrects.outcome} of ${day(corrects.at)}${place}` : '';
+  // Which fix it corrects, by its place among the lesson's fixes as well as its outcome and date: two fixes of one day
+  // are told apart by nothing else, and the link is free text. The count is of fixes alone, the resolutions `stats`
+  // re-checks, so an issue or a rejection between two fixes renumbers neither.
+  const fixes = lesson.resolutions.filter((each) => FIX_OUTCOMES.has(each.outcome)).length;
+  const about = corrects ? `, corrects the ${corrects.outcome} of ${day(corrects.at)}, fix ${fixesUpTo(lesson, item.after)} of ${fixes}` : '';
   return [
     `amended ${day(item.at)}${from}${about}`,
     ...(item.expect ? [field('expect', item.expect)] : []),
@@ -558,24 +556,30 @@ function detail(lesson, similar = [], fromPlugin = false) {
   // below keep their own line breaks, under the indent `pad` gives them.
   const where = [lesson.agent, lesson.branch].filter(Boolean).map(oneLine).join(' @ ');
   if (where || lesson.session) lines.push(pad([where, lesson.session && `session ${oneLine(lesson.session)}`].filter(Boolean).join(', ')));
-  if (fromPlugin && lesson.project) lines.push(pad(`project: ${oneLine(lesson.project)}`));
+  // In the plugin's inbox a lesson that names no project is the plugin repository's own, as every writer there reads it
+  // (homeInbox, update's move); with no repository in the manifest there is nothing to read, and the line says so,
+  // because the re-check step is told to name the project of a line that names none.
+  if (fromPlugin) lines.push(pad(`project: ${oneLine(lesson.project ?? pluginProjectId() ?? 'unknown')}`));
   if (lesson.key) lines.push(pad(`key: ${oneLine(lesson.key)}`));
-  lines.push(pad(lesson.note));
+  // Stored text goes under a label, with every line of it indented below that label: a line of a note or an expect line
+  // is then never at the column of a heading of this record, so none can read as one.
+  const field = (label, text, indent = '') => pad(`${indent}${label}: ${visibleText(text).split('\n').join(`\n${indent}  `)}`);
+  lines.push(field('note', lesson.note));
   // A correction to the note alone goes under the note it corrects; one that carries an expect line goes under the
   // resolution it corrects, below, with both its fields, so no reader has to match a correction to a fix by its date.
   const corrections = (keep, indent = '') => lesson.amendments.filter(keep).flatMap((item) => amendmentLines(lesson, item, { indent })).map(pad);
   lines.push(...corrections((item) => !item.expect));
-  for (const item of lesson.evidence) lines.push(pad(`evidence: ${item}`));
+  for (const item of lesson.evidence) lines.push(field('evidence', item));
   for (const item of lesson.occurrences.slice(-SHOWN_OCCURRENCES)) {
     const head = `seen ${day(item.at)}${item.session ? `, session ${oneLine(item.session)}` : ''}${item.note ? `: ${oneLine(firstLine(item.note))}` : ''}`;
-    lines.push(pad(head), ...item.evidence.map((ref) => pad(`  evidence: ${ref}`)));
+    lines.push(pad(head), ...item.evidence.map((ref) => field('evidence', ref, '  ')));
   }
   for (const [index, item] of lesson.resolutions.entries()) {
     // The project that recorded the fix, when another one did: its expect line is a line a re-check reads, so whose it
     // is belongs beside it.
     const by = writtenBy(lesson, item.project) ? ` from ${oneLine(item.project)}` : '';
     lines.push(pad(`${item.outcome} ${day(item.at)}${by}: ${oneLine(item.link)}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
-    if (item.expect) lines.push(pad(`  expect: ${item.expect}`));
+    if (item.expect) lines.push(field('expect', item.expect, '  '));
     lines.push(...corrections((each) => each.expect && each.after === index, '  '));
   }
   // A correction an older version of the record left with no resolution to sit under is still shown, last.

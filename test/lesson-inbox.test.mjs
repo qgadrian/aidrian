@@ -257,6 +257,8 @@ test('a project key never joins a lesson in the plugin\'s inbox, and a plugin-in
   assert.doesNotMatch(kept.stdout, /Moved to/);
   assert.deepEqual((await plugin.json(['list', 'ffff0001'])).map((row) => row.target), ['project']);
   assert.deepEqual((await consumer.json(['list'])).map((row) => row.id).includes('ffff0001'), false);
+  // And the record says so, so a line of it that names no project still has a writer a reader can name.
+  assert.match((await plugin.run(['list', 'ffff0001'])).stdout, new RegExp(`\\n {10}project: ${pluginProjectId()}\\n`));
 });
 
 test('a lesson that joins a holder by key brings only its occurrences: the holder keeps its labels and its fix', (t) => {
@@ -536,7 +538,8 @@ test('list shows open lessons by tier then age, filters them, and shows one in f
   assert.deepEqual((await json(['list', '--all'])).map((row) => row.id), [mid, old, urgent], 'open first');
   assert.match((await run(['list'])).stdout, new RegExp(`^${mid}  \\d{4}-\\d\\d-\\d\\d  \\[P2 open -/gap\\]  costly retry\\n${old}  .*\\[P3 open project/improvement\\]  old polish\\n$`));
   const full = (await run(['list', urgent])).stdout;
-  assert.match(full, new RegExp(`^${urgent}  .*\\[P1 resolved: mechanism -/bug\\]  lost a commit\\n {10}planner @ main, session session-1\\n {10}lost a commit\\n {10}mechanism \\d{4}-\\d\\d-\\d\\d: abc1234\\n$`));
+  // Stored text is labelled and indented under its label, so no line of it stands where a heading of the record does.
+  assert.match(full, new RegExp(`^${urgent}  .*\\[P1 resolved: mechanism -/bug\\]  lost a commit\\n {10}planner @ main, session session-1\\n {10}note: lost a commit\\n {10}mechanism \\d{4}-\\d\\d-\\d\\d: abc1234\\n$`));
   assert.equal((await run(['list', 'ffffffff'])).stderr, 'no lesson with id ffffffff\n');
   assert.equal((await run(['list', '--status', 'done'])).stderr, '--status must be open, resolved, or all\n');
   assert.equal((await run(['list', '--limit', '0'])).stderr, '--limit takes a whole number above 0\n');
@@ -620,7 +623,7 @@ test('an amendment refuses empty text, two piped fields, and any label or triage
     [['--expect', 'x', '--tier', 'P1'], '', '--expect and --note amend the lesson and take no --tier, --kind, or --target; change those in an update of their own'],
     [['--note', 'x', '--triage', '-'], JSON.stringify(TRIAGE), '--expect and --note amend the lesson and take no --triage; record what triage found in an update of its own'],
     // An expect line belongs to a fix, and a correction recorded before the first one would name no fix for a re-check.
-    [['--expect', 'report: x drops'], '', `--expect corrects the expect line of a fix, and ${id} has none yet: correct its note with --note, or record the line when you resolve it`],
+    [['--expect', 'report: x drops'], '', `--expect corrects the expect line of a fix, and ${id} has none: correct its note with --note, or record the line when you resolve it as a fix`],
   ];
   for (const [args, input, message] of failures) {
     const result = await pipe(['update', id, ...args], input);
@@ -715,16 +718,27 @@ test('text from a row prints without acting on the terminal, and a fix stays one
   }
 });
 
-test('a correction names a fix by its place among the fixes, and names no fix for a resolution that is none', async (t) => {
-  const { run, pipe, add } = setup(t);
+test('a correction reaches the fix a re-check reads, past an issue, and counts only the fixes', async (t) => {
+  const { run, pipe, json, add } = setup(t);
+  // A lesson with no fix at all has no expect line to correct, whatever it was closed with.
+  const closed = await add('a lesson the tracker owns');
+  assert.equal((await run(['resolve', closed, '--outcome', 'issue', '--link', 'ACME-9'])).status, 0);
+  assert.equal((await run(['update', closed, '--expect', 'the issue closes'])).stderr,
+    `--expect corrects the expect line of a fix, and ${closed} has none: correct its note with --note, or record the line when you resolve it as a fix\n`);
   const id = await add('the planner re-reads every doc');
   assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'aaa1111', '--expect', 'report: no re-read'])).status, 0);
   await pipe(['add', '--same', id], 'it happened again');
-  // An issue is no fix: `stats` re-checks mechanism and rule, so the count a correction names follows those.
+  // The fix recurred and the rest went to the tracker. An issue is no fix: `stats` re-checks mechanism and rule, so the
+  // correction reaches the fix whose line a re-check reads, and the issue neither takes it nor changes its number.
   assert.equal((await run(['resolve', id, '--outcome', 'issue', '--link', 'ACME-12', '--expect', 'the issue closes'])).status, 0);
   const amended = await run(['update', id, '--expect', 'report: no re-read, per dispatch']);
-  assert.match(amended.stdout, /\namended \d{4}-\d\d-\d\d, corrects the issue of \d{4}-\d\d-\d\d\n/u, 'the issue is named, with no fix number');
-  assert.doesNotMatch(amended.stdout, /fix \d+ of/u);
+  assert.match(amended.stdout, /\namended \d{4}-\d\d-\d\d, corrects the mechanism of \d{4}-\d\d-\d\d, fix 1 of 1\n/u);
+  assert.deepEqual((await json(['list', id]))[0].amendments.map((item) => item.after), [0], 'it is on the fix, not on the issue that followed it');
+  const stats = (await run(['stats'])).stdout.split('\n').filter((line) => line.includes('expect') || line.includes('amended'));
+  assert.deepEqual(stats.map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>').trim()), [
+    'expect: report: no re-read',
+    'amended <date>: report: no re-read, per dispatch',
+  ], 'so a re-check of that fix reads the correction');
   // A correction to the note alone corrects no resolution at all, whatever the lesson was closed with.
   const note = await pipe(['update', id, '--note', '-'], 'the cause was the hook, not the agent\n');
   assert.deepEqual(note.stdout.trimEnd().split('\n').slice(-2).map((line) => line.replace(/\d{4}-\d\d-\d\d/u, '<date>')), [

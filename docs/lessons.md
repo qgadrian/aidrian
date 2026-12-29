@@ -118,7 +118,9 @@ the note is the rest.
 - `update <id> --expect '<text>'` and `update <id> --note '<text>'` amend what the record says: the correction is
   appended with its own date, and the note and the expect line keep every word they had.
   `--note` corrects a note whatever the lesson's status. `--expect` corrects the expect line of the lesson's latest fix,
-  so it needs one: on a lesson never resolved it fails, naming `--note` and `resolve --expect` instead.
+  the `mechanism` or `rule` resolution a re-check reads, so it needs one: on a lesson with none, never resolved or ended
+  in an issue or a rejection, it fails, naming `--note` and `resolve --expect` instead. An issue or a rejection recorded
+  after a fix takes no correction and changes no fix's number.
   `--expect -` or `--note -` reads the text from stdin, for a correction with newlines in it; only one of the two
   may. They take no `--tier`, `--kind`, `--target`, or `--triage`, and they write no outcome, link, or resolution row,
   so a resolved lesson's outcome can never be replaced by an amendment.
@@ -129,7 +131,8 @@ the note is the rest.
   Every line that holds an expect line, a fix's own and a correction alike, shows `from <project>` when the session that
   wrote it belonged to another project than the lesson came from. A line with no such name was written for the project
   whose inbox holds the lesson: the project of the checkout the command runs in, or, for a lesson in the plugin's inbox,
-  the project `list <id>` prints as `project:`.
+  the project `list <id>` prints as `project:`, which is the plugin's own repository for a lesson that names none, and
+  `unknown` when the manifest names no repository to read.
   A corrected note names another cause, so it clears the lesson's `triage` record; a corrected expect line is about the
   fix and keeps it. See [Correcting the record](#correcting-the-record) for which command to reach for.
 - `update <id> --triage -` keeps what triage found on the lesson, so a later triage reuses it instead of searching again.

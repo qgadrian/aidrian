@@ -117,10 +117,18 @@ the [dispatch log](../dispatch-log.md) holds no `dispatch` row of a Codex sessio
 `aidrian pr review` writes is closed by exactly such a row, so on Codex an owed row could never be closed and a session
 that did dispatch its reviewer would be reminded all the same. That is a false reminder, which costs more than a missed
 one, so the [review-loop check](../hooks.md#review-loop-check) reads the log only on a host whose adapter declares
-`dispatchRows` (`lib/hosts/codex.mjs` declares it `false`). On Codex the review step still reaches that check from the
-turn or from the payload, which is how it reached it before the row existed; what Codex does not get is the reminder for
-an obligation from an earlier turn. The command still writes the row, since it records what the command printed and
-`aidrian report` reads it, and a row carries the session that wrote it, so no other host's session reads it.
+`dispatchRows` (`lib/hosts/codex.mjs` declares it `false`). The command still writes the row, since it records what the
+command printed and `aidrian report` reads it, and a row carries the session that wrote it, so no other host's session
+reads it.
+
+What a native Codex session gets from this check is nothing. The other two sources do not reach it either: this adapter
+declares `transcripts: false`, so no turn is folded here and no step is read from one, and the only thing that fills a
+Stop payload's `review_evidence` in production is OpenCode's bridge (`opencode/bridge.mjs`), which does not run under
+Codex. A payload carrying that field is handled here — `test/continuation.test.mjs` injects one and the check names it
+— but nothing supplies it on this host, so that case proves the handling and not the delivery. A Codex session that
+leaves a reviewer undispatched is therefore reminded by this check at no stop at all, and what stands in for it is the
+[announce check](../hooks.md#announced-work), which reads the turn's last message and whose phrase list is closed. That
+is the limit to lift first if Codex gains a transcript reader or a bridge of its own.
 
 The same holds for any host that dispatches agents without recording the row: the gate is the declared capability, never
 the host's name, so a host that gains the row declares it and is reminded with no change to shared code.

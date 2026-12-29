@@ -2833,7 +2833,9 @@ An earlier request to pause or only report still governs, even if a reminder app
 
 Where the turn does not end on its own review step, the step reaches the hook as the payload's `review_evidence`,
 which carries the stage, the pull request and the commit and nothing else. A host with no transcript to read supplies
-it from the turn it saw. Where the payload carries none, the hook reads it from an open
+it from the turn it saw, where its adapter has something that watches the turn: OpenCode's bridge fills that field, and
+nothing fills it on Codex, which also reads no transcript, so this check reaches a native Codex session from no source
+at all ([its limits](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder)). Where the payload carries none, the hook reads it from an open
 [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the stopping session
 instead: the row `aidrian pr review` minted before it printed a dispatch step, which no later `dispatch` row of the
 session's main thread closed. It is the only way an obligation from an earlier turn reaches a check that reads this turn

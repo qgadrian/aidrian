@@ -802,8 +802,10 @@ test('a host that records no dispatch row is never reminded from the log', async
   const claude = await stop();
   assert.equal(claude.status, 2);
   assert.match(claude.stderr, /requested a reviewer for #42/u);
-  // A payload step still reaches a host that records no dispatch row: what such a host loses is only the reminder for
-  // an obligation of an earlier turn, which is the reminder its log could never discharge.
+  // A payload that carries a step is still handled on such a host, so the gate takes nothing away from a host that
+  // supplies one. This proves the handling and not the delivery: the field is injected here, and on Codex nothing
+  // fills it, since only OpenCode's bridge does and that adapter reads no transcript either
+  // (docs/providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder).
   const { stop: other } = owedProject(t);
   const supplied = await other({ turn_id: 'turn-8', review_evidence: { kind: 'dispatch', pr: 42, head: HEAD } });
   assert.equal(supplied.status, 2);

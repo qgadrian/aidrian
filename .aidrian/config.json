@@ -98,7 +98,7 @@
           ".aidrian/knowledge/**"
         ],
         "tests": [
-          "test/knowledge-search.test.mjs"
+          "test/knowledge-terms.test.mjs"
         ]
       },
       {

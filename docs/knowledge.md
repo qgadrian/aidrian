@@ -87,10 +87,12 @@ Splitting a long doc rewrites summaries, and a summary is the only surface `sear
 path, and its summary, never the page's own text. A term dropped while rewording therefore retires the page for anyone
 who looks for it by that name, while the doc stays indexed, within budget, and valid. So when a split moves content,
 check that the queries a session asks still reach the page that now owns the answer, and hold the ones that matter in a
-test: `test/knowledge-search.test.mjs` does that for this repository, and `aidrian test changed` runs it for every edit
+test: `test/knowledge-terms.test.mjs` does that for this repository, and `aidrian test changed` runs it for every edit
 under `.aidrian/knowledge/`.
 
-`aidrian check` warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets).
+`aidrian check` warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets),
+and under `knowledge.budgets.enforce` `"fail"`, as here, that warning is an error unless the doc is pinned in
+`knowledge.budgets.baseline` and still at or under its pin.
 To find a leak, run `aidrian report docs --since 30d`, described in [the dispatch log](dispatch-log.md#doc-reads).
 The docs at the top of its list cost the most context, and a doc that every reader opens costs as much as an `always` doc.
 
@@ -208,8 +210,10 @@ It also fails when a `.md` file in a bucket has no entry in `docs`, because no a
 when a summary is empty, longer than 160 characters, or more than one line, and when an `always` doc has no entry in `docs`.
 It warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets),
 and fails when the `always` docs pass twice theirs. Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each
-of those warnings is an error instead, and a doc pinned in `knowledge.budgets.baseline` fails once it grows past its pin
-([enforcing the budgets](config.md#enforcing-the-budgets)).
+of those warnings is an error instead, with one exception: a doc pinned in `knowledge.budgets.baseline` stays a warning
+while it is at or under its pin, and is an error once it grows past it, so a pinned doc may only shrink
+([enforcing the budgets](config.md#enforcing-the-budgets)). So an over-budget doc can still pass, as
+`docs/contributing.md` does here at its pin.
 The 160-character summary limit is no budget and `enforce` does not reach it: it is an index error either way, so
 `aidrian check` fails on a 161-character summary even with no `knowledge` block at all.
 

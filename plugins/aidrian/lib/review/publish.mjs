@@ -456,7 +456,7 @@ function withoutLocal(state) {
     // Who ruled, as every copy says it: the judge's own name, which this copy may post, else the marker of what the
     // entry holds, and nothing where it marks nothing (judgeMarker). So this copy carries no word of the record's own
     // text for it either, and a text check a project configured over those words cannot leave the line naming nobody.
-    if (typeof entry.judge !== 'string' || JUDGE_AGENT.test(entry.judge)) continue;
+    if (typeof entry.judge === 'string' && JUDGE_AGENT.test(entry.judge)) continue;
     const marked = judgeMarker(entry.judge);
     if (marked) entry.judge = marked;
     else delete entry.judge;
@@ -548,9 +548,12 @@ function judgeKept(source, out) {
 // agent type, or either marker read back from a copy) or the session's own record. A value that is neither, which only a
 // record an older plugin wrote holds, marks nothing: in a copy its name cannot be told from one a judge's dispatch gave,
 // and a line that credited a judge for it would claim what no reader can check.
+// A value that is no string marks nothing, and is never coerced to one: a record a reader accepted with an array in the
+// field would otherwise spell a reviewer's name through `String`, and credit a judge no dispatch ever gave.
 const judgeMarker = (value) => {
+  if (typeof value !== 'string') return null;
   if (value === NO_JUDGE || value === SESSION_VERDICT) return SESSION_VERDICT;
-  return value === JUDGE_RULING || JUDGE_AGENT.test(String(value)) ? JUDGE_RULING : null;
+  return value === JUDGE_RULING || JUDGE_AGENT.test(value) ? JUDGE_RULING : null;
 };
 
 // The allowlisted copy, every string and every data-bearing key of it through every text check, as a backstop (G1): a

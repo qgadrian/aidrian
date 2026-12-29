@@ -2017,7 +2017,9 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   posted copy keeps no `judge_id` or `session`. Of `judge` it keeps the judge's name, where the plan or the config
   defines that reviewer, else a mark of what the entry says: `judge:`, which the line shows as "by a judge", or
   `session:`, which it shows as the words of a verdict no judge ruled. The words themselves are the line's, not the
-  copy's, so a `github.publicText` rule over them leaves the line saying who ruled. A verdict an older plugin recorded
+  copy's, so no copy carries them and a `github.publicText` rule over them withholds nothing from the record; the line
+  is still one the comment's own text check drops whole where a rule matches its wording, as it drops any line it
+  matches. A verdict an older plugin recorded
   holds neither, and no copy keeps it: its line says nothing of who ruled, rather than crediting a judge that may never
   have.
   A record without the list has none. The [merge guard](hooks.md#merge-guard) and `aidrian pr auto-merge` read them only

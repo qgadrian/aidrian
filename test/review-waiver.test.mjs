@@ -1853,6 +1853,10 @@ test('the posted copy says who ruled a verdict: the judge, the marker where its 
     const filtered = postedCopy(state, { ...post, checker: { allows: (value) => !String(value).includes('session itself') } }).copy;
     assert.equal(line(filtered, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(filtered, 'refuse')}`);
     assert.ok(JSON.stringify(filtered.waivers).includes(SESSION_VERDICT) && !JSON.stringify(filtered.waivers).includes('session itself'), `${visibility}: the mark, not the words`);
+    // A field holding no string marks nothing: coercing one would spell a reviewer's name out of a list and credit a
+    // judge no dispatch gave.
+    const malformed = postedCopy({ ...state, waivers: [{ ...state.waivers[0], judge: ['code-reviewer'] }] }, post).copy;
+    assert.equal(malformed.waivers[0].judge, undefined, `${visibility}: a judge of no readable name is nobody`);
     // A copy holds no judge's agent id, so a machine that adopts one and posts it again has only the field itself to go
     // by: a judge's verdict stays a judge's, and the session's stays the session's. Reading it by that id instead
     // turned an adopted judge's waive into a verdict no judge ruled (R3-5 of pull request 1407).

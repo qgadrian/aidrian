@@ -1873,13 +1873,15 @@ session's ledger names: the row has room for one, and reading more would multipl
 The record file is named from that entry's repository and number, `pr-<N>-review-<owner>--<name>.json`, with the old
 name `pr-<N>-review.json` read beside it, so **no folder is listed**: the records folder holds every pull request this
 machine ever reviewed, plus its lock and backup entries, and a listing of it per status-line render is the cost this
-section is shaped to avoid. Each file is read no-follow, non-blocking, and only as a regular file with one hard link
-and at most 2 MiB, the review engine's own per-file bound. **Its owner the section checks itself**, over those same
-two names and before that read: the engine's reader judges a record file's type, link count, and size and not its
-owner, since each of its readers decides for itself whose records it serves, and this one serves this user's alone. So
-a record file another local account planted in a `reviews/` folder it may write is refused here rather than presented
-as this machine's own review state. The check reads the entry at the name and no byte of the file, so the pair is
-still read once.
+section is shaped to avoid. Each file is read no-follow and non-blocking, and only as a regular file **this user
+owns**, with one hard link and at most 2 MiB, the review engine's own per-file bound. The owner is this section's own
+requirement, which it passes to that reader: the reader asks for none by default, since a state folder written under
+another user id, as a container run or a differently owned checkout leaves, would otherwise read as no record for every
+one of its callers at once, and this section, which decides what three surfaces show, asks for this user's.
+**Every one of those conditions is judged on the descriptor the record is read from**, through one `fstat` of it. A
+check by name and a read by name would be two calls, and an entry created or replaced between them hands the reader a
+file the check never saw; on one descriptor there is no such window, so a `reviews/` folder another local account may
+write can supply this section no record at all — neither one that sits there, nor one planted while the snapshot runs.
 That name needs the entry's own repository, so **an entry whose `repo` is no repository has no record here**: the
 entries hold bounded text for it, and a cached one can carry a name such as `notes`. The engine's reader answers a name
 like that with the newest record of that *number* from **any** repository, which it finds by listing the folder, and

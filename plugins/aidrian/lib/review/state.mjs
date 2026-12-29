@@ -28,7 +28,7 @@ import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 
 import { older, pluginVersion } from '../config-version.mjs';
 import { isTrustedCommenter } from '../forges/index.mjs';
-import { isObject } from '../fs.mjs';
+import { foreignFile, isObject } from '../fs.mjs';
 import { withGitFacts } from '../git.mjs';
 import { realFile, withLocks } from '../jsonl.mjs';
 import { isDeepStrictEqual } from 'node:util';
@@ -307,8 +307,12 @@ export const RECORD_TOTAL_CAP = 8 * 1024 * 1024;
 // read only when it is a regular file with one link and at most RECORD_FILE_CAP bytes, so a planted link, FIFO, hard
 // link, or huge file never stalls a reader, such as the merge guard, past its hook's time, nor leads it to a file
 // elsewhere. `key` names the file's version, for the memo.
+// With `uid`, the file must belong to that user as well. **Every one of these is judged on the descriptor this function
+// read from**, through one `fstat` of it, never on a name: a check by name and a read by name are two calls, and an
+// entry created or replaced between them would hand the reader a file the check never saw. So a caller that asks for an
+// owner gets a record from a file of that user or no record at all, with no window in between.
 const NO_FOLLOW = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
-function recordText(target, { stat: only = false } = {}) {
+function recordText(target, { stat: only = false, uid = ownerUid } = {}) {
   let fd;
   try {
     fd = openSync(target, NO_FOLLOW);
@@ -318,6 +322,7 @@ function recordText(target, { stat: only = false } = {}) {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { problem: 'it is not a regular file' };
+    if (foreignFile(stat, uid)) return { problem: `it is owned by another user (uid ${stat.uid})` };
     if (stat.nlink !== 1) return { problem: `it has ${stat.nlink} hard links` };
     if (stat.size > RECORD_FILE_CAP) return { problem: `it is larger than ${RECORD_FILE_CAP} bytes` };
     const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -350,6 +355,11 @@ export function withRecordMemo(fn) {
 let texts = null;
 // Only known review-request decisions opt in; other readers keep their existing fallback contract.
 let strictReads = false;
+// The user a record file must belong to while a reader that asked for one runs (readLocalState's `uid`), or null, which
+// is **the default every caller keeps**: a state folder written under another user id, as a container run or a
+// differently owned checkout leaves, would otherwise start reading as no record for every reader at once. A reader that
+// decides from the record asks for its own user; one that reports what it finds does not have to.
+let ownerUid = null;
 function withTexts(fn) {
   const previous = texts;
   const seen = texts = new Map();
@@ -526,13 +536,20 @@ export function owedElsewhere(project, pr, repo) {
 // plugin kept writing the old name, the record is their merge (mergeRecords), so neither's Human entries are lost.
 // One call reads each folder's roots, prefix, and remote URLs once (lib/git.mjs withGitFacts), or as the open call does.
 // Evidence-only readers do not prepare a future write's adoption baseline; normal readers keep exact source snapshots.
-export function readLocalState(project, pr, repo, { strict = false, snapshot = true } = {}) {
-  const previous = strictReads;
+// `uid` is the user every record file this call reads must belong to, checked on the descriptor it reads from
+// (recordText), and null, no check at all, for every caller that asks for none. A nested read inside one that asked
+// never relaxes it. With `strict` a file of another user throws, as every other unreadable file does; without it, such
+// a file reads as no record, which is this reader's own fallback contract.
+export function readLocalState(project, pr, repo, { strict = false, snapshot = true, uid = null } = {}) {
+  const previousStrict = strictReads;
+  const previousUid = ownerUid;
   strictReads ||= strict;
+  if (uid !== null) ownerUid = uid;
   try {
     return withGitFacts(() => snapshot ? localSnapshot(project, pr, repo).state : localState(project, pr, repo));
   } finally {
-    strictReads = previous;
+    strictReads = previousStrict;
+    ownerUid = previousUid;
   }
 }
 

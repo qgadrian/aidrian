@@ -22,30 +22,12 @@
 // whose own repository no reader may compare: the reader answers such a name by listing the folder, so the section
 // refuses the row instead of asking (docs/handoff.md#review-stage).
 
-import { lstatSync } from 'node:fs';
-
-import { foreignFile, processUid } from './fs.mjs';
+import { processUid } from './fs.mjs';
 import { recordsFolder } from './project.mjs';
 import { repoName } from './remotes.mjs';
-import { FINISHED, foreignRecords, openCount, owed, readLocalState, recordFile, sameCommit } from './review/state.mjs';
+import { FINISHED, foreignRecords, openCount, owed, readLocalState, sameCommit } from './review/state.mjs';
 import { headBranchOf, headRepoOf } from './session-prs.mjs';
 import { ownPath, ownState } from './session-snapshot-state.mjs';
-
-// Throws when the entry at `file` belongs to another user than `uid`; returns for one this user owns and for a name
-// nothing is there under, which is a record this machine does not keep. It reads the entry with lstat alone: the entry
-// at that name is what is judged, never a link's target, and no byte of it is read, since the record read below is the
-// one read of the file this section makes.
-// Where the system has no user ids, as on Windows, nothing is refused (foreignFile).
-function ownRecordFile(file, uid) {
-  let stat;
-  try {
-    stat = lstatSync(file);
-  } catch {
-    // Nothing there, or no folder above it: this machine keeps no record under that name, which the read below answers.
-    return;
-  }
-  if (foreignFile(stat, uid)) throw new Error(`the review record file ${file} is owned by another user (uid ${stat.uid})`);
-}
 
 // The review step's statuses that stop the loop on a head without a verdict: the round limit stands, a reviewer is out
 // of quota, or the step did not finish (lib/review/run.mjs). FINISHED is the engine's own set for the other two, the
@@ -147,11 +129,11 @@ export function reviewStage({ headMoved, open, owed: owedCount, outcome, fresh }
 // Null, with nothing named in `errors`, when no such row is there and when this machine keeps no record for it: most
 // sessions have no pull request, and a pull request with no record here is an answer, not a failed read.
 // It throws, so the section is null with `review` in `errors`, when the record file is there and cannot be read at all
-// — it belongs to another user (ownRecordFile), or `strict: true` makes the reader throw on a file it cannot open as a
-// plain file, one with more than one hard link, one past RECORD_FILE_CAP, and one that is not JSON — and when the state
-// folder is inside a checkout or is not the user's own (ownState and ownPath). Without `strict` an unreadable record
-// would read as an absent one, and the section would report "no review" for a read that failed.
-// `uid` is the user id a record file's owner is compared against, this process's own by default; a test injects another,
+// — `strict: true` makes the reader throw on a file it cannot open as a plain file, one that belongs to another user,
+// one with more than one hard link, one past RECORD_FILE_CAP, and one that is not JSON — and when the state folder is
+// inside a checkout or is not the user's own (ownState and ownPath). Without `strict` an unreadable record would read
+// as an absent one, and the section would report "no review" for a read that failed.
+// `uid` is the user every record file read here must belong to, this process's own by default; a test injects another,
 // since no test can own a file as another user.
 // A file that parses and carries no record of that pull request (wellFormed) is no record, not a failed read: that is
 // the review engine's own verdict on the file, which every reader of a record takes, and this one does not overrule it.
@@ -179,16 +161,15 @@ export function reviewSection(ctx, rows, plan = {}, { uid = processUid() } = {})
   // would make legacyFor's ownership check pass for whichever repository the row happened to name — in a checkout with
   // a fork and an upstream, an old origin record for #7 shown as upstream #7.
   const records = foreignRecords(ownState(ctx), null);
-  // **Each file the reader may open must be this user's own** (ownRecordFile). The reader checks a record file's type,
-  // link count, and size and never its owner, so without this a `reviews` folder another local account may write could
-  // hand the section a planted record, which the compact row, the band, and the cockpit would then present as this
-  // machine's own review state. The guard is here rather than in that reader because every reader of a record goes
-  // through it, the merge guard among them, and each decides for itself whose records it serves; this one serves this
-  // user's alone.
-  // The two names come from the reader's own namer, so what is judged is what it opens, and a file it refuses is a
-  // **failed read**, `review` in `errors`, never an absent record (docs/handoff.md#review-stage).
-  for (const each of [recordFile(records, row.number, row.repo), recordFile(records, row.number)]) ownRecordFile(each, uid);
-  const state = readLocalState(records, row.number, row.repo, { strict: true, snapshot: false });
+  // **`uid` is what makes the record this user's own.** The reader checks it on the very descriptor it reads the record
+  // from, beside the file's type, link count, and size (lib/review/state.mjs recordText), so a `reviews` folder another
+  // local account may write can hand this section no planted record at all: not one that sits there, and not one
+  // created or replaced while the section runs, which a check of its own by name would have left a window for. Without
+  // it the compact row, the band, and the cockpit would present another account's file as this machine's own review
+  // state. The reader asks for no owner by default, since a reader that reports what it finds need not, and this one
+  // decides what three surfaces show; a file it refuses is a **failed read**, `review` in `errors`, never an absent
+  // record (docs/handoff.md#review-stage).
+  const state = readLocalState(records, row.number, row.repo, { strict: true, snapshot: false, uid });
   if (state === null) return null;
   // `fresh` is the whole of whether this row's `head` is the pull request's **current** head: a row the forge refused to
   // refresh carries the head of the last answer, which a push may have replaced. So `headMoved` is the comparison of the

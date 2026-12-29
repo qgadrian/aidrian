@@ -14,7 +14,7 @@ import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugin
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
-import { RECORD_FILE_CAP } from '../plugins/aidrian/lib/review/state.mjs';
+import { foreignRecords, RECORD_FILE_CAP, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
 import { planCheckouts, sessionCheckout } from '../plugins/aidrian/lib/session-plan-checkouts.mjs';
 import { reviewSection, reviewStage } from '../plugins/aidrian/lib/session-snapshot-review.mjs';
@@ -1519,26 +1519,34 @@ test('review: a record file that cannot be read names review in errors; one that
   assert.equal(env.calls().length, 1, 'no read above started a forge call');
 });
 
-// A record file this user does not own is **no record of this machine's**, and a failed read. The review engine's own
-// reader judges a record file's type, link count, and size and never its owner (lib/review/state.mjs recordText), and
-// every reader of a record shares it, so the section checks the owner itself, over each of the two names that reader may
-// open under `reviews/`: without it a folder another local account may write could hand the section a planted record.
-// No test can own a file as another user, so the uid the check compares against is injected, and both directions are
+// A record file this user does not own is **no record of this machine's**, and a failed read. The section passes the user
+// it requires to the review engine's own reader, which judges the owner on the very descriptor it reads the record from,
+// beside the file's type, link count, and size (lib/review/state.mjs recordText). A check of its own by name would have
+// left the window this closes: between a check by name and a read by name, an entry another local account may create in
+// `reviews/` can be put there or swapped, and the read would take a file the check never saw. One descriptor has no such
+// window, and this case asserts the check where that leaves it — in the reader, reached through the section, over both
+// the repository-keyed name and the old name beside it.
+// No test can own a file as another user, so the uid the reader compares against is injected, and both directions are
 // asserted of one and the same file: under this process's own uid the record is read, and under any other the read
 // fails, which the snapshot reports as `review` in `errors` (docs/handoff.md#review-stage).
-test('review: a record file whose owner is not the user the check compares against is refused, under either name', { skip: WITHOUT_POSIX }, (t) => {
+test('review: a record file whose owner is not the user the reader was given is refused, under either name', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t, { config: { github: { maxReviewRounds: 7 } } });
   const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
   const dir = path.join(ctx.state, 'reviews');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const mine = processUid();
   const read = (uid) => reviewSection(ctx, [PR_ROW], {}, { uid });
+  // The reader on its own, as the section calls it: the refusal is the reader's, not a check the section keeps beside it.
+  const records = foreignRecords(ctx.state, null);
+  const reader = (options) => readLocalState(records, 7, 'acme/notes', { strict: true, snapshot: false, ...options });
   // Both names: the row's own repository keys one, and the old name beside it names that repository itself (legacyFor).
   for (const name of ['pr-7-review-acme--notes.json', 'pr-7-review.json']) {
     const file = path.join(dir, name);
     writeFileSync(file, JSON.stringify(record({ rounds: [{ head: HEAD, at: AT, open: 3 }] })), { mode: 0o600 });
     assert.equal(read(mine)?.stage, 'open', `${name}: the record in a file of this user is read`);
     assert.throws(() => read(mine + 1), /is owned by another user/u, `${name}: and the same file is refused for a user it is not owned by`);
+    assert.throws(() => reader({ uid: mine + 1 }), /is owned by another user \(uid \d+\)/u, `${name}: the reader itself refuses it, on the descriptor it reads from`);
+    assert.equal(reader({})?.rounds.length, 1, `${name}: and it asks for no owner unless one is given, as its other callers rely on`);
     rmSync(file);
   }
   assert.equal(read(mine + 1), null, 'with neither name there nothing is refused: no record, and no failed read');

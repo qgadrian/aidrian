@@ -488,14 +488,21 @@ const isCloses = (row) => !Object.hasOwn(row, 'closes')
 // commit must never take text of an unknown shape for the head, nor a null it cannot tell from a commit it could not read.
 const isHead = (row) => !Object.hasOwn(row, 'head') || row.head === null || (typeof row.head === 'string' && SHA_FULL.test(row.head));
 // A row's `headBranch`, the branch that head commit sits on: absent, as a cache an older plugin wrote holds it; null,
-// which the adapter writes when the forge gives no string for it; or a branch, in the one shape every reader of a
-// branch here takes (isRefName) and with no hidden character, exactly as the ledger holds a worktree row's own branch
-// (isWorktreeRow): no spelling of a name git would refuse, and none that reads as another branch, ever passes.
-// Any other value is no branch, and makes the row no row: this is the one field a plan and a pull request are tied by
-// (lib/session-snapshot-review.mjs), so a reader comparing it with the branch a checkout is on must never take text of
-// an unknown shape for a branch, nor a null it cannot tell from a branch it could not read.
-const isHeadBranch = (row) => !Object.hasOwn(row, 'headBranch') || row.headBranch === null
-  || (isRefName(row.headBranch) && !hasHidden(row.headBranch));
+// which the adapter writes when the forge gives no string for it; or text within the row's own bound. Unlike `head`, an
+// unreadable value here makes the row **no worse than a row with no branch**, never no row: a pull request resolves by
+// its number, so dropping the whole row would take its state, its checks, and its ticket references with it because a
+// branch name is unusual — git accepts `feat/👩‍💻`, whose zero-width joiner headBranchOf refuses. An unreadable `head`
+// means the row itself cannot be trusted; an unreadable `headBranch` means only that no tie can be established, which
+// is a `false` tie already.
+const isHeadBranch = (row) => !Object.hasOwn(row, 'headBranch') || row.headBranch === null || isText(row.headBranch);
+
+// The branch of `row` a reader may compare, or null where there is none to read: the branch in the one shape every
+// reader of a branch here takes (isRefName) and with no hidden character, exactly as the ledger holds a worktree row's
+// own branch (isWorktreeRow), so no spelling of a name git would refuse, and none that reads as another branch, ever
+// reaches a comparison. Null — unknown, never a match — for an absent key, the adapter's null, and text of any other
+// shape: this is the one field a plan and a pull request are tied by (lib/session-snapshot-review.mjs), so a reader
+// comparing it with the branch a checkout is on takes no text of an unknown shape for a branch.
+export const headBranchOf = (row) => (typeof row?.headBranch === 'string' && isRefName(row.headBranch) && !hasHidden(row.headBranch) ? row.headBranch : null);
 
 // Whether `row` has the forge-neutral shape of a change request (docs/providers/adding-a-host.md#adding-a-forge), as a
 // row the forge answers, or a cached one, must before it is shown.

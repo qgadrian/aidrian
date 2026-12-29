@@ -17,6 +17,7 @@
 
 import { recordsFolder } from './project.mjs';
 import { FINISHED, foreignRecords, openCount, owed, readLocalState, sameCommit } from './review/state.mjs';
+import { headBranchOf } from './session-prs.mjs';
 import { ownPath, ownState } from './session-snapshot-state.mjs';
 
 // The review step's statuses that stop the loop on a head without a verdict: the round limit stands, a reviewer is out
@@ -49,12 +50,16 @@ const headMovedOf = (recorded, head) => (typeof recorded === 'string' && typeof 
 // checkout and refused by the branch that checkout is on (namesCheckout), and the pull request names the branch its
 // head sits on, so where those are one branch the review is a review of this plan's work.
 // False, never null, where either side is missing — no plan resolved, a plan resolved through a detached checkout or
-// a checkout git named by folder alone, an `unsupported` row or a cache an older plugin wrote with no `headBranch` —
-// because a tie that cannot be established is no tie: the compact row keeps the fraction and the review shows in the
-// detail panel alone, named by its own repository and number.
+// a checkout git named by folder alone, an `unsupported` row, a cache an older plugin wrote with no `headBranch`, and a
+// row whose branch no reader may compare (headBranchOf, which answers null for text of any other shape) — because a tie
+// that cannot be established is no tie: the compact row keeps the fraction and the review shows in the detail panel
+// alone, named by its own repository and number.
 // Case for case as git spells both: refs differing in case are distinct refs, and a branch is compared with a branch
 // git itself reported for the checkout, so folding here would tie a plan to another branch's pull request.
-const tiedTo = (planBranch, headBranch) => typeof planBranch === 'string' && typeof headBranch === 'string' && planBranch === headBranch;
+const tiedTo = (planBranch, row) => {
+  const headBranch = headBranchOf(row);
+  return typeof planBranch === 'string' && headBranch !== null && planBranch === headBranch;
+};
 
 // The one word for how the review stands, the first row of the ladder that holds (docs/handoff.md#review-stage),
 // derived in the plugin so all three surfaces agree, exactly as phaseOf derives `progress.phase`. `head_moved` leads
@@ -112,7 +117,7 @@ export function reviewSection(ctx, rows, planBranch = null) {
   const state = readLocalState(foreignRecords(ownState(ctx), null), row.number, row.repo, { strict: true, snapshot: false });
   if (state === null) return null;
   const facts = {
-    pr: row.number, repo: row.repo, tied: tiedTo(planBranch, row.headBranch),
+    pr: row.number, repo: row.repo, tied: tiedTo(planBranch, row),
     round: state.rounds.length, maxRounds: ctx.config.github.maxReviewRounds,
     open: openCount(state, row.head), owed: owed(state).length,
     outcome: typeof state.outcome?.status === 'string' ? state.outcome.status : null,

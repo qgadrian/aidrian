@@ -1683,6 +1683,27 @@ test('review: the measure replaces the fraction only for a pull request tied to 
   assert.deepEqual([planless.progress, planless.review.tied, planless.review.stage], [null, false, 'open']);
 });
 
+// A numbered pull request resolves by its number and not by its branch, so a branch name no reader may compare leaves
+// the **tie** unestablished and nothing else: the row keeps its state, its checks, and the ticket references the same
+// call read, and the record is still read for it. Git takes `feat/👩‍💻`, whose zero-width joiner is a hidden character.
+test('review: a head branch no reader may compare ties nothing, and keeps the pull request, its checks, and its tickets', { skip: WITHOUT_POSIX }, (t) => {
+  const joined = 'feat/\u{1F469}\u200D\u{1F4BB}';
+  const env = withLedger(t, { config: { github: { maxReviewRounds: 7 } }, branch: joined });
+  env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
+  env.answer({ data: { r0: { pullRequest: prNode(7, { headRefName: joined, authorAssociation: 'MEMBER', bodyText: 'Fixes ABC-12' }) } } });
+  const { json } = env.run(['--session', ID, '--ticket-prefixes', 'ABC']);
+  assert.deepEqual(json.prs, [{ ...PR_ROW, headBranch: 'feat/\u{1F469}\u{1F4BB}' }], 'the whole row, its branch as displayText spells a hidden character out');
+  assert.deepEqual([json.tickets, json.errors], [[{ key: 'ABC-12', source: 'pr' }], []], 'the references of the same call are still there');
+  // The checkout is on that very branch and the plan resolves to it, so the two sides are one string and the tie still
+  // does not hold: a branch no reader may compare is no branch to tie by.
+  const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
+  writeFileSync(plan, planText({ worktree: env.dir, branch: joined, slices: ['complete', 'complete'] }));
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }] }));
+  const read = env.run(['--session', ID]).json;
+  assert.deepEqual([read.review.pr, read.review.stage, read.review.open, read.review.tied, read.errors], [7, 'open', 3, false, []]);
+  assert.equal(env.run(['--session', ID, '--line']).stdout, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · 2/2 complete\n', 'the row keeps the fraction, and names no round');
+});
+
 // Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The
 // distinction is `inherited !== true`: `rank` is set on a *ref* (lib/session-prs.mjs) and reaches no row, so a row
 // carrying one anyway must change nothing.

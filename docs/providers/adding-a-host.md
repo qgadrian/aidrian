@@ -343,10 +343,14 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   `headRefOid`), and `headBranch` the branch that commit sits on, or null on the same terms (GitHub's `headRefName`,
   the same field a branch ref resolves by) — both fields on the fragment the one batched read already sends, so they
   cost no further call. A row with neither key, as a cache an older plugin wrote, reads as having none, and one whose
-  `head` is neither null nor a full commit, or whose `headBranch` is neither null nor a branch git would take with no
-  hidden character, is no row (`isChangeRow` in `lib/session-prs.mjs`): a reader that compares the commit with the one a
-  review was recorded against, or the branch with the branch a checkout is on, never takes text of an unknown shape for
-  either. A forge whose change requests carry no branch answers null, and the snapshot then ties that change request to
+  `head` is neither null nor a full commit is no row (`isChangeRow` in `lib/session-prs.mjs`): a reader that compares
+  that commit with the one a review was recorded against never takes text of an unknown shape for it, and a row whose
+  head cannot be read cannot be trusted at all. A `headBranch` of any other spelling, though, is **unknown, not a
+  dropped row**: it carries text within the row's own bound, and `headBranchOf` answers the branch only where git would
+  take it with no hidden character, so a name no reader may compare — git takes `feat/👩‍💻`, whose zero-width joiner is
+  hidden — establishes no tie and keeps everything else the row holds, since a numbered change request resolves by its
+  number and dropping it would take its state, its checks, and its ticket references with the name.
+  A forge whose change requests carry no branch answers null, and the snapshot then ties that change request to
   no plan ([The tie](../handoff.md#the-tie)); and
   `closes` the issue references the change request says it closes, at most 10 distinct, `[]` when none: first `#<n>`
   for each issue of the change request's own repository the forge itself links as closed by it, whoever wrote the

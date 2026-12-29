@@ -1662,7 +1662,7 @@ test('changesState reads the head commit from headRefOid, and nulls only what Gi
   assert.equal(branch('feat/y'), 'feat/y');
   assert.equal(branch('Feat/Y'), 'Feat/Y', 'the branch as GitHub wrote it: refs differing in case are distinct refs');
   for (const given of [null, undefined, 7, true, { name: 'feat/y' }, ['feat/y']]) assert.equal(branch(given), null, `${JSON.stringify(given) ?? 'undefined'} is no string`);
-  for (const given of ['-no', 'a..b', 'has space']) assert.equal(branch(given), given, 'text of another shape is passed on; isChangeRow makes such a row no row');
+  for (const given of ['-no', 'a..b', 'has space']) assert.equal(branch(given), given, 'text of another shape is passed on; headBranchOf is what refuses to compare it');
 });
 
 test('changesState omits a cancellation replaced by a later success of the same Actions job', () => {

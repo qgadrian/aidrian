@@ -1434,11 +1434,14 @@ github.com, or null when the forge answered any other; a cached `url` shows only
 `changeUrl` builds for the entry's forge, repository, and number, else null.
 `head` is the pull request's head commit, 40 hex characters, and `headBranch` the branch that commit sits on, both read
 in the same call and null when the forge gives no string for either. An entry a cache an older plugin wrote has neither
-key at all, and so shows none; one whose cached `head` is neither null nor a full commit, or whose `headBranch` is
-neither null nor a branch git would take with no hidden character, is no entry, as a cached `closes` of another shape
-is. `headBranch` is what ties a pull request to the session's own plan ([The tie](#the-tie)), so an entry carrying text
-of an unknown shape there is dropped rather than compared. Like every other number the section reads, both are as fresh
-as the cache's own minute, so they can be one push behind.
+key at all, and so shows none; one whose cached `head` is neither null nor a full commit is no entry, as a cached
+`closes` of another shape is: a reader tells a stale review from a current one by that commit, so an entry whose head
+cannot be read cannot be trusted at all.
+A `headBranch` of any other spelling is **unknown, not a dropped entry**. It is what ties a pull request to the session's
+own plan ([The tie](#the-tie)), and a branch git would refuse, or one that reads as another branch — git takes
+`feat/👩‍💻`, whose zero-width joiner is a hidden character — ties nothing and is never compared; but a numbered pull
+request resolves by its number, so its state, its checks, and its ticket references stay rather than go with the name.
+Like every other number the section reads, both are as fresh as the cache's own minute, so they can be one push behind.
 A row on a host no adapter declares, such as gitlab.com, passes
 the snapshot's own checks (a host name, an absolute folder, a positive number, a branch git takes) and shows with
 `unsupported: true`, no `forge`, and null for what the forge would answer; it starts no forge call. The ledger hook
@@ -1904,7 +1907,7 @@ fraction only where the record proves the two are the same task**, and `tied` is
 | `tied` | When |
 | --- | --- |
 | `true` | The pull request's `headBranch` is the branch of the checkout the `progress` section resolved its plan to, each of them a branch the snapshot read. |
-| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch`, and a `progress` read that failed. |
+| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch`, an entry whose `headBranch` is a name no reader may compare, and a `progress` read that failed. |
 
 The branch is the tie because it is what both sides are keyed by: a plan is resolved to a checkout and refused by the
 branch that checkout is on ([Plan progress](#plan-progress)), and the entry names the branch its head sits on, so where

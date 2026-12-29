@@ -248,7 +248,7 @@ test('buckets load in file-name order, the file name is the id, and a README in 
 test('a project with no knowledge folder has no buckets and no errors', (t) => {
   const project = validProject(t);
   rmSync(path.join(project, '.aidrian/knowledge'), { recursive: true });
-  assert.deepEqual(loadKnowledge(project), { config: loadKnowledge(project).config, buckets: [], errors: [], warnings: [] });
+  assert.deepEqual(loadKnowledge(project), { config: loadKnowledge(project).config, buckets: [], errors: [], indexErrors: [], warnings: [] });
 });
 
 test('the folder named by .aidrian.json holds config.json and the indexes', (t) => {

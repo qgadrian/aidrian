@@ -10,6 +10,7 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS } from '../plugins/aidrian/lib/config-guard.mjs';
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
+import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
 import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
@@ -449,6 +450,28 @@ test('a source file whose inode rounds to the config file`s is another file, and
   linkSync(config, linked);
   assert.match(asked(linked) ?? '', /changes \.aidrian\/config\.json/, 'a hard link to the config file changes it');
   assert.match(roundingInodes(() => asked(linked), { first: [config, linked] }) ?? '', /changes \.aidrian\/config\.json/);
+});
+
+// The link walk reads each folder once a call, cached by the folder's own device and inode (`folderKey`), and inside a
+// `**` it passes over a folder it has already visited. Two folders of one device whose identifiers round to the same
+// `Number` (test/rounding-inodes.mjs) are one folder to it: the second's entries read as the first's, or the second is
+// never walked, so a link there to a guarded file is never seen and the write that reaches it passes.
+test('a glob walks two folders whose inodes round to one Number as two folders', (t) => {
+  const { dir } = project(t);
+  const config = path.join(dir, '.aidrian/config.json');
+  const [first, second] = ['one', 'two'].map((name) => path.join(dir, name));
+  for (const folder of [first, second]) mkdirSync(folder);
+  symlinkSync(config, path.join(second, 'alias'));
+  // A fresh walk each time, so no answer rides on a cache another call filled.
+  const reaches = (text) => globLinksTo({ text, dirs: [dir] }, config, linkWalk({}));
+  const rounded = (text) => roundingInodes(() => reaches(text), { first: [first, second] });
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) {
+    assert.equal(reaches(text), true, `${text}: the link in the second folder, on the inodes this disk hands out`);
+    assert.equal(rounded(text), true, `${text}: the second folder is not the first, so the link it holds is still found`);
+  }
+  // And a folder that holds no such link still answers no, so the walk is reading entries rather than failing closed.
+  rmSync(path.join(second, 'alias'));
+  for (const text of [`${dir}/*/*`, `${dir}/**`]) assert.equal(rounded(text), false, `${text}: no link to the config file`);
 });
 
 test('ln, truncate, install, dd, git checkout --, git restore, and a glob that may name a guarded file change it', async (t) => {

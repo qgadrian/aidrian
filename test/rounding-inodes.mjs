@@ -1,9 +1,12 @@
 // A filesystem that hands out inodes a `Number` cannot tell apart, so a test can drive an identity comparison with two
 // files that really are two. An inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly: 2^53 and
-// 2^53 + 1 are two inodes one disk may hand out and one `Number`, 9007199254740992, stands for both. No disk a test can
-// make reports such a pair -- APFS and ext4 count up from small numbers -- so the only way to put a reader in front of
-// one is to say so at the stat, which is what this does. The files, their contents and their real identities stay real:
-// each `dev` is the disk's own, and only the inode each stat reports is replaced.
+// 2^53 + 1 are two inodes one disk may hand out and one `Number`, 9007199254740992, stands for both. A volume a test
+// writes to hands out small identifiers -- a temporary folder on this machine's data volume gets about 3 * 10^9 -- while
+// a real volume does not: on macOS the sealed system volume is past 2^53, where `/bin/cat` and `/bin/ls` are 34 apart and
+// one `Number` stands for both (lib/confine-guard.mjs says the same of an APFS inode). A test cannot make such a volume,
+// so the only way to put a reader in front of such a pair is to say so at the stat, which is what this does. The files,
+// their contents and their real identities stay real: each `dev` is the disk's own, and only the inode each stat reports
+// is replaced.
 //
 // Every stat inside the window answers for the file it was asked about, in the type the caller asked for: a `BigInt`
 // where the call passed `{ bigint: true }`, a `Number` where it did not, since a reader that fails over an impossible

@@ -216,10 +216,13 @@ function isFolder(file) {
   }
 }
 
-// A folder's device and inode, or its path when it cannot be read.
+// A folder's device and inode, or its path when it cannot be read. Read as exact 64-bit values: an inode does not fit a
+// `Number`, and two folders of one device whose identifiers round to the same `Number` would be one folder to the walk --
+// the second's entries would be the first's (entriesOf), and inside a `**` the second would be passed over as one already
+// visited (linkBelow), so a link there to a guarded file would never be seen and the write reaching it would pass.
 function folderKey(folder) {
   try {
-    const { dev, ino } = statSync(folder);
+    const { dev, ino } = statSync(folder, { bigint: true });
     return `${dev}:${ino}`;
   } catch {
     return folder;

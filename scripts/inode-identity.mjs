@@ -7,18 +7,25 @@
 //
 //   node scripts/inode-identity.mjs [dir]   scan every .mjs file under dir, plugins/aidrian by default
 //
-// Each site is `plain` when the name it reads from was bound to a stat call of this file that was not asked for
+// A read is `stat.ino`, `statSync(file).ino`, or the `ino` of a destructuring of a stat, `const { dev, ino } = ...`,
+// and each is `plain` when the name it reads from was bound to a stat call of this file that was not asked for
 // `{ bigint: true }`, `bigint` when every stat bound to that name was, and `unresolved` when the name was not bound to a
 // stat here -- a parameter, a field, a value from another module. An unresolved site counts as `bigint` only where every
-// stat call in the file asks for it, so the value cannot have come from a plain stat of this file.
+// stat call in the file asks for it, so the value cannot have come from a plain stat of this file. A pair bound in one
+// array literal, `const [one, other] = [statSync(a), statSync(b)]`, takes the weaker of the two calls for both names,
+// since which call fills which name is more than the scan reads.
 // SHORTCUT: it resolves one step. A stat a helper of this file returns, or one handed in from another module, is read
-// through the file-wide rule above, not followed; `test/inode-identity.test.mjs` holds the sites either way.
+// through the file-wide rule above, not followed; `test/inode-identity.test.mjs` holds the sites either way. What it does
+// not see at all: an identity read by a computed name, `stat['ino']`, which the tokenizer offers as a string of unknown
+// text, and a stat reached under a name this file never writes, as a property of an imported object (`fs.statSync`) or
+// an alias made by anything but `import { statSync as other }`. Each would be a way around the check, and each is as far
+// from how this plugin reads a stat as a reviewer can tell at a glance.
 
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { lex, matchBrackets } from './code-shape-lex.mjs';
+import { CLOSERS, lex, matchBrackets, OPENERS } from './code-shape-lex.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DEFAULT_DIR = path.join(ROOT, 'plugins/aidrian');
@@ -27,8 +34,6 @@ const STATS = new Set(['statSync', 'lstatSync', 'fstatSync']);
 // The fields that name a file on disk: the two a stat answers with, and the `inode` a store of one spells out. `rdev` is
 // another word, so the tokenizer never offers it here.
 const IDENTITY = new Set(['dev', 'ino', 'inode']);
-// Where a walk back through an array literal gives up: a token no array literal of one statement holds before its `[`.
-const STOPS = new Set([';', '{', '}', '(', ')']);
 // A file that holds none of these words as a word holds no identity read, whatever its stats: the scan skips it unlexed.
 const MENTIONS = /\b(?:dev|ino|inode)\b/u;
 
@@ -56,22 +61,56 @@ function discarded(tokens, match, index) {
   return (before === undefined || before === ';' || before === '{' || before === '}') && after === ';';
 }
 
-// The names the stat call at `index` is bound to in `const NAME =`, `const { ... } =`, or an array of stat calls bound to
-// an array pattern. Empty for a call whose answer is used on the spot.
+// What the stat call at `index` is bound to: { names, fields, group }. `names` are the names it binds, in `const NAME =`,
+// `const { ... } =`, or an array of stat calls bound to an array pattern; `fields` are the identity fields an object
+// pattern takes off the stat itself, which are reads of their own; `group` is the array literal a pair shares, so the two
+// calls answer for both names together. Empty for a call whose answer is used on the spot.
 function boundNames(tokens, match, index) {
   let at = index - 1;
+  let group;
   // A call inside an array literal: `const [one, other] = [statSync(a), statSync(b)]`. The walk back to the `[` stops at
   // the statement it would leave, so a call that merely follows a comma, as an argument does, costs a step or two.
   if (tokens[at]?.value === ',' || tokens[at]?.value === '[') {
-    while (at >= 0 && tokens[at].value !== '[' && !STOPS.has(tokens[at].value)) at -= 1;
-    if (at < 0 || tokens[at].value !== '[' || tokens[at - 1]?.value !== '=') return [];
+    // Back to the literal's own `[`, over whatever the call before it holds: a bracket group is jumped by its partner,
+    // so the arguments of the first call are passed in one step, and a token no array literal holds before its `[` --
+    // the end of the statement, or a bracket this walk never opened -- gives up.
+    for (; at >= 0; at -= 1) {
+      const { value } = tokens[at];
+      if (value === '[') break;
+      if (CLOSERS.has(value)) {
+        const opened = match.get(at);
+        if (opened === undefined) return { names: [], fields: [] };
+        at = opened;
+        continue;
+      }
+      if (value === ';' || OPENERS.has(value)) return { names: [], fields: [] };
+    }
+    if (at < 0 || tokens[at].value !== '[' || tokens[at - 1]?.value !== '=') return { names: [], fields: [] };
+    group = at;
     at -= 1;
   }
-  if (tokens[at]?.value !== '=') return [];
+  if (tokens[at]?.value !== '=') return { names: [], fields: [] };
   const before = tokens[at - 1];
-  if (before?.type === 'word') return [before.value];
-  if (before?.value === '}' || before?.value === ']') return patternNames(tokens, match.get(at - 1), at - 1);
-  return [];
+  if (before?.type === 'word') return { names: [before.value], fields: [], group };
+  if (before?.value === '}' || before?.value === ']') {
+    const names = patternNames(tokens, match.get(at - 1), at - 1);
+    // `const { dev, ino } = statSync(file)` reads the identity here, by the field the pattern names, which an array
+    // pattern never does: its names are positions, not fields.
+    const fields = before.value === '}' ? names.filter((name) => IDENTITY.has(name)) : [];
+    return { names, fields, group };
+  }
+  return { names: [], fields: [] };
+}
+
+// The names a stat is called by in one file: Node's own, and any `import { statSync as other }` alias of one.
+function statNames(tokens) {
+  const names = new Set(STATS);
+  tokens.forEach((token, index) => {
+    if (token.type !== 'word' || !STATS.has(token.value) || tokens[index + 1]?.value !== 'as') return;
+    const alias = tokens[index + 2];
+    if (alias?.type === 'word') names.add(alias.value);
+  });
+  return names;
 }
 
 // Every identity read of one source: { line, receiver, field, from }, in line order. `from` is `bigint`, `plain`, or
@@ -79,19 +118,33 @@ function boundNames(tokens, match, index) {
 export function scanSource(source) {
   const tokens = lex(source);
   const match = matchBrackets(tokens);
+  const stats = statNames(tokens);
   // Each binding in order, since one file names a stat `stat` in function after function: a read takes the nearest
   // binding of its name above it, which is that function's own.
   const bindings = [];
+  const sites = [];
   let plainCalls = 0;
   tokens.forEach((token, index) => {
-    if (token.type !== 'word' || !STATS.has(token.value) || tokens[index + 1]?.value !== '(') return;
+    if (token.type !== 'word' || !stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
     const open = index + 1;
     const big = asksBigint(tokens, open, match.get(open) ?? tokens.length);
     if (!big && !discarded(tokens, match, index)) plainCalls += 1;
-    for (const name of boundNames(tokens, match, index)) bindings.push({ name, index, big });
+    const { names, fields, group } = boundNames(tokens, match, index);
+    for (const name of names) bindings.push({ name, index, big, group });
+    for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from: big ? 'bigint' : 'plain' });
   });
+  // `const { dev, ino } = stat(file, { bigint: true })`, where `stat` is a stat this file was handed, as a test's: the
+  // call is no stat call the scan knows, so the file-wide rule below decides it.
+  tokens.forEach((token, index) => {
+    if (token.type !== 'word' || stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
+    const { fields } = boundNames(tokens, match, index);
+    for (const field of fields) {
+      sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from: plainCalls === 0 ? 'bigint' : 'unresolved' });
+    }
+  });
+  // The weaker of a pair bound in one array literal answers for both its names.
+  const paired = (known) => (known.group === undefined ? known.big : bindings.every((each) => each.group !== known.group || each.big));
   const nearest = (name, index) => bindings.filter((each) => each.name === name && each.index < index).at(-1);
-  const sites = [];
   tokens.forEach((token, index) => {
     if (token.type !== 'word' || !IDENTITY.has(token.value)) return;
     const dot = tokens[index - 1];
@@ -100,17 +153,17 @@ export function scanSource(source) {
     // `statSync(file).ino`, read straight off the call: the stat is the one whose closing parenthesis this is.
     if (receiver?.value === ')') {
       const name = tokens[(match.get(index - 2) ?? 1) - 1];
-      if (name?.type !== 'word' || !STATS.has(name.value)) return;
+      if (name?.type !== 'word' || !stats.has(name.value)) return;
       const big = asksBigint(tokens, match.get(index - 2), index - 2);
       sites.push({ line: token.line, receiver: `${name.value}()`, field: token.value, from: big ? 'bigint' : 'plain' });
       return;
     }
     if (receiver?.type !== 'word') return;
     const known = nearest(receiver.value, index);
-    const from = known === undefined ? (plainCalls === 0 ? 'bigint' : 'unresolved') : (known.big ? 'bigint' : 'plain');
+    const from = known === undefined ? (plainCalls === 0 ? 'bigint' : 'unresolved') : (paired(known) ? 'bigint' : 'plain');
     sites.push({ line: token.line, receiver: receiver.value, field: token.value, from });
   });
-  return sites;
+  return sites.sort((a, b) => a.line - b.line);
 }
 
 export function sourceFiles(dir) {

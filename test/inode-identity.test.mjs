@@ -18,7 +18,8 @@ const ALLOWED = [
   {
     file: 'plugins/aidrian/lib/session-usage-cache.mjs',
     reads: ['stat.dev', 'stat.ino', 'cache.dev', 'cache.inode'],
-    why: 'the identity crosses usage.json, which holds no BigInt, and a match selects no fold without the SHA-256 of the transcript\'s own bytes',
+    why: 'the identity crosses usage.json, which holds no BigInt; a match there takes another transcript\'s fold only when '
+      + 'it also agrees in the hashed windows at the cache\'s offset, and that fold is display data (its SHORTCUT states the residual)',
   },
 ];
 
@@ -63,9 +64,25 @@ test('the scan tells a bigint stat from a plain one through each way the plugin 
   };
   assert.deepEqual(scanSource(cases.plain).map((site) => site.from), ['plain']);
   assert.deepEqual(scanSource(cases.bigint).map((site) => site.from), ['bigint']);
-  assert.deepEqual(scanSource(cases.pattern).map((site) => [site.receiver, site.from]), [['s', 'bigint']]);
+  assert.deepEqual(scanSource(cases.pattern).map((site) => [site.receiver, site.from]),
+    [['{ } = fstatSync()', 'bigint'], ['{ } = fstatSync()', 'bigint'], ['s', 'bigint']], 'the pattern`s own reads, and the name held against them');
   assert.deepEqual(scanSource(cases.pair).map((site) => [site.receiver, site.from]), [['x', 'bigint'], ['y', 'bigint']]);
   assert.deepEqual(scanSource(cases.inline).map((site) => [site.receiver, site.from]), [['statSync()', 'bigint']]);
+  // The identity a pattern takes off the stat itself is a read of its own, wherever the names go afterwards.
+  const destructured = 'const { dev, ino } = statSync(f);\nreturn `${dev}:${ino}`;\n';
+  assert.deepEqual(scanSource(destructured).map((site) => [site.receiver, site.field, site.from]),
+    [['{ } = statSync()', 'dev', 'plain'], ['{ } = statSync()', 'ino', 'plain']]);
+  assert.deepEqual(scanSource(destructured.replace('(f)', '(f, { bigint: true })')).map((site) => site.from), ['bigint', 'bigint']);
+  // Which call of a pair fills which name is more than the scan reads, so the weaker of the two answers for both.
+  const mixedPair = 'const [x, y] = [statSync(a, { bigint: true }), statSync(b)];\nreturn x.dev === y.dev && x.ino === y.ino;\n';
+  assert.deepEqual(scanSource(mixedPair).map((site) => [site.receiver, site.from]),
+    [['x', 'plain'], ['y', 'plain'], ['x', 'plain'], ['y', 'plain']], 'one plain call in the pair');
+  // A stat called under an `import { statSync as … }` name is a stat.
+  assert.deepEqual(scanSource('import { lstatSync as peek } from \'node:fs\';\nconst s = peek(f);\nreturn s.ino;\n')
+    .map((site) => [site.receiver, site.from]), [['s', 'plain']]);
+  // A call of the file's own name is no stat call: the arguments of one never bind the name beside it.
+  assert.deepEqual(scanSource('same(entry.stat, lstatSync(entry.target, { bigint: true }));\nconst s = lstatSync(f, { bigint: true });\nreturn s.ino;\n')
+    .map((site) => [site.receiver, site.from]), [['s', 'bigint']]);
   // One plain binding among bigint ones answers for the name below it alone, since a file names a stat `stat` in
   // function after function.
   const mixed = 'const stat = lstatSync(a, { bigint: true });\nconst one = stat.ino;\nconst stat2 = statSync(b);\nconst two = stat2.ino;\n';
@@ -77,6 +94,11 @@ test('a read the scan cannot bind is exact only where the file stats nothing pla
   assert.deepEqual(scanSource(handed).map((site) => site.from), ['bigint', 'bigint'], 'every stat of the file is bigint');
   const plain = `${handed}const probe = (f) => lstatSync(f);\n`;
   assert.deepEqual(scanSource(plain).map((site) => site.from), ['unresolved', 'unresolved'], 'a plain stat here could be the one handed in');
+  // A stat the file was handed and calls, as lib/confine-guard.mjs takes a test's: the call is no stat call it knows.
+  const injected = 'export function identity(file, stat = statSync) {\n  const { dev, ino } = stat(file, { bigint: true });\n  return `${dev}:${ino}`;\n}\n';
+  assert.deepEqual(scanSource(injected).map((site) => [site.receiver, site.from]),
+    [['{ } = stat()', 'bigint'], ['{ } = stat()', 'bigint']], 'the file itself stats nothing plainly');
+  assert.deepEqual(scanSource(`${injected}const probe = (f) => lstatSync(f);\n`).map((site) => site.from), ['unresolved', 'unresolved']);
   // An existence probe throws its answer away, so it can reach no identity read and counts as no plain stat.
   const probed = `${handed}function seen(f) {\n  try {\n    lstatSync(f);\n  } catch {\n    return false;\n  }\n  return true;\n}\n`;
   assert.deepEqual(scanSource(probed).map((site) => site.from), ['bigint', 'bigint']);

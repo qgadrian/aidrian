@@ -4145,22 +4145,31 @@ checks stable history, not the synthetic edit between pages.
 Every proof above reads the message route through a client a plugin was handed, or through a private server of a
 disposable home. Neither is what a hook script has: the bridge spawns each script as a child process with the server
 process's own environment (`opencode/output.mjs` `run`, `env: runner.env`) and no plugin context at all. This section
-records what such a process can reach while the session it was spawned for is still alive, and declares no adapter
-field: `transcripts` stays `false` and no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript` is
+records what such a process can reach, while the session it was spawned for is alive and after it has ended, and
+declares no adapter field: `transcripts` stays `false` and no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript` is
 supplied.
 
-`node scripts/opencode-service-route-proof.mjs <sessionID>` reads one page of a live session from any process of the
+`node scripts/opencode-service-route-proof.mjs <sessionID>` reads the tail of a live session from any process of the
 account that runs OpenCode. It reaches the **background service**, which is where a default install keeps its sessions:
 the service records itself as `{ id, version, url, pid, password }` in `service.json` under the state folder, owner-read
 only, so the only thing the reader needs from its environment is a home folder. The request is a plain `fetch` of
-`GET /api/session/{sessionID}/message?limit=100&order=asc`, authorized as HTTP Basic with the user name `opencode` and
-that password, and paged by `cursor.next`.
+`GET /api/session/{sessionID}/message?limit=3&order=desc`, authorized as HTTP Basic with the user name `opencode` and
+that password, and it takes neither a cursor nor a size from its caller. **It never pages, because the route refuses
+the paged form of this request:** a cursor beside an order answers `400 InvalidCursorError: Cursor cannot be combined
+with order` on 2.7.0, so the proof reads one bounded tail. It carries the cursor out of that read **unread** and
+reports nothing from it, because **a cursor comes back for any non-empty page** and so says nothing the row count has
+not already said: on 2.7.0 `limit=200&order=desc` answered 87, 93 and 109 rows on three sessions — every entry each of
+them held — and each answer still carried a cursor, a follow of one of which answered 200 with no rows.
+The order is asked for rather than assumed, though on 2.7.0 `limit=3` with no order returned the
+same rows as `order=desc`, so the route's own default is descending: a default can change where an explicit parameter
+cannot. A tail is also the half a reader of this route would want, since `typedSince` asks what happened last.
 
 On OpenCode 2.6.7, run from a child process of a live terminal session with `HOME` and `PATH` alone in its
 environment, the route answered 200 with that session's own entries: `user` rows as `{ id, time, text, type }` and
 `assistant` rows as `{ id, time, type, agent, model, credentialID, content, snapshot, finish, rawFinish, cost, tokens,
-native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows on the first page carrying
-`tokens`. An unknown session answered 404, and the same read with no header, a Bearer header, or either password
+native }`, each with `time.created` in epoch milliseconds, and 12 of 14 assistant rows carrying `tokens` — those counts
+read over a 100-entry page, which is what the proof asked for on that version, not the three-row tail it asks for now.
+An unknown session answered 404, and the same read with no header, a Bearer header, or either password
 header answered 401. The probe keeps the type, the id and the time of each entry and nothing else, because the route
 returns the Human's typed prompt and every tool result with it; `test/opencode-service-route.test.mjs` fails if that
 projection widens.
@@ -4232,34 +4241,70 @@ Four things this route is not, each of which a reader has to handle rather than 
   refused at once and so never reaches the bound; what holds the bound is a stub that accepts a connection and answers
   nothing, read against a short one.
 
+**A completed turn's final row is stored by the time the idle fires, with margin.** On OpenCode 2.7.0, 8 of 8 controlled idles
+had the turn's final assistant row already complete: the idle handler ran 1 to 3 ms after that row completed, and a
+child spawned as the hook scripts are read the same completed row 28 to 33 ms after the handler, on turns of 5 to
+20 ms. The live store agrees at scale — of 7,035 idle rows across 1,658 sessions every one had a preceding assistant
+row and 7,002 had it complete, and the 33 exceptions are exactly the failed and interrupted outcomes, which have no
+completed final row to store. No lag was negative. A script reading at the idle the bridge routes therefore reads a
+**completed** turn's last row — and reads none for a failed or interrupted turn, which is what those 33 are, so a
+reader built on this cannot treat a missing final row as a read that came too early. The readings further above are
+taken from a shell during a turn and say nothing about that moment.
+
+**One field comes close to separating a typed prompt from a dispatched one, and it is a trap.** Over 5,327 `user` rows
+in 2,295 sessions on 2.7.0, `type === 'user'` alone gives 4,355 false positives, which is the measured negative above
+counted. The one field that parts them in that corpus is `agents`, present on **none** of those 4,355 dispatched
+rows — but it is the composer's envelope, documented nowhere as a record of attendance, and any caller passing
+`agents: []` mints a false positive. It also missed 304 root prompts, 235 of them injected programmatically into
+attended sessions. A candidate, not a separator.
+
+**A detached reader reaches ended sessions, and one read is still one read.** On 2.7.0, 27 of 27 ended sessions
+answered over this route, up to 306 days old and three of them archived. That reading asked for 100 rows: below 100 it
+was served what the store held, and above it the read stopped at the 100 it asked for. `node:sqlite` is present and the
+store is readable while the service holds it, but assistant content is not inline there: an entry's parts live in a
+separate table.
+
 What this does **not** establish, and what the [transcript fields](adding-a-host.md#the-adapters-fields) would need
 before any of them is declared over this route:
 
-- That the final assistant row of a turn is stored by the time `experimental.idle` fires. Every reading here was taken
-  from a shell during a turn, not from a Stop script at the idle the bridge routes.
 - **That a reader could tell an attended session from a dispatched one at all.** This is not an open measurement but a
-  measured negative, above: a dispatch prompt is a `user` entry, and nothing on the entry separates it from a typed
-  one. `humanPrompt` over this route would be wrong, in the direction that marks an unattended session attended,
-  until something other than the entry type carries that distinction.
+  measured negative, above: a dispatch prompt is a `user` entry, nothing on the entry separates it from a typed one,
+  and `agents` is a candidate that cannot be relied on. `humanPrompt` over this route would be wrong, in the direction
+  that marks an unattended session attended, until something other than the entry type carries that distinction.
 - **Which session id a reader would pass.** A hook payload carries the root as `session_id` and the subagent as
   `agent_id`, and the route answers for whichever id it is given. A reader that passed the wrong one would read the
   parent's history inside a subagent's Stop check and report it as that subagent's, with no error anywhere.
-- Whether a path can be vouched for here the way `ownTranscript` vouches on the other hosts. There it is a location
-  the host confines: `claude-code.mjs` `ownTranscript` checks the shape of a path and nothing else, because the host
-  keeps a session's transcript where that session cannot write. This service confines nothing — one credential reads
-  every session it holds — so "own" would be the plugin passing the right id rather than the host answering only for
-  the caller, and `trustedTranscript`'s vouching-by-location does not translate as written.
-- Whether paging works. Every reading here is one page. The probe carries the ascending order onto a cursor request,
-  but no run has followed one, live or in tests, so the single page is the whole reading.
-- Where a derived file would live. The shared reader takes `ownTranscript` as a real path read as JSON Lines, and
-  vouches for it by location: the host keeps it where an unattended session cannot write. Nothing the host keeps here
-  is such a file, so one would be derived from this route and written by the bridge or the hook, which makes the
-  plugin the thing vouching for its own write, and asks what `transcriptFolders` then names for the write guard to
-  refuse. That is a decision, not a missing measurement.
-- Whether the Human's prompt text may be written to such a file at all. `humanPrompt` and `entryTime` read a typed
-  prompt and its time; the projection above keeps neither text nor any part, and widening it is a privacy surface.
-  The `type=user` filter narrows the question to the prompts alone, which is the smallest form it can take; it does
-  not answer it.
+- Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
+  200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
+  wants every entry pages unordered after its first read. No run has followed a cursor across a session too long for
+  one page, live or in tests: the `limit=200` follows above ended on sessions one page held whole, and the three-row
+  hop just named went one page into a session it did not. One read is not the history either — `limit` caps at 200,
+  with `limit=201` answering `400 InvalidRequestError: Expected a value less than or equal to 200` — and a page is
+  expensive. Five full pages measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, about 4 to 24 KB a
+  row against the tail's own 5 to 20 KB, beside a second reading of three full pages at 353 KB, 535 KB and 629 KB,
+  which overlaps that spread and reaches a little below it. By arithmetic on the largest, one page alone is roughly
+  30 per cent of the whole 8 MiB a projection may spend, against the 20 pages and 8 MiB this route's own reader in
+  the bridge allows one (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is
+  not the attendance reader named below).
+- Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
+  the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
+  narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.
+
+**The one question here that was never a measurement is settled: the bridge derives no transcript file, and the
+adapter declares none of the transcript fields** ([adr/0002](../adr/0002-declare-no-transcript-fields-on-opencode.md),
+a quorum whose losing side conceded). The shared reader takes `ownTranscript` as a real path read as JSON Lines and
+vouches for it by location, which on the other hosts is a location the host confines: `claude-code.mjs`
+`ownTranscript` checks the shape of a path and nothing else, because the host keeps a session's transcript where that
+session cannot write. This service confines nothing — one credential reads every session it holds — so a file here
+would be derived from this route and written by the bridge or a hook, making the plugin the thing that vouches for its
+own write. What decides it is `promptReader` in `lib/hosts/index.mjs`: it answers `null` unless the adapter supplies
+**both** `humanPrompt` and `ownTranscript`, so a file named in `transcriptFolders` and passed as `transcript_path`
+reaches no reader at all, and declaring the pair means declaring the vouch that cannot be made honestly here.
+`transcriptFolders` is defined for the folders under the account's home folder where a host keeps its own transcripts,
+which `lib/unattended-write.mjs` enumerates from the account home and the environment alone, and a folder under the
+plugin's state folder is not one of those. **One residual, named rather than closed:** `hook-session-end.mjs` gates
+the telemetry worker on `transcript_path` and the project's telemetry switch alone, so a derived record carrying usage
+is the one consumer this leaves unserved, and no session row is written here for a deleted session.
 
 ## Historical price estimates
 
@@ -4441,7 +4486,7 @@ input it waits for, never "unsupported":
 
 | Part | On this host | The input it waits for |
 |---|---|---|
-| A complete installed history reader | Not declared. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". The rows do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives — but a `user` entry there is **not** a person: a dispatch prompt is one too, so attendance is measured and negative, not pending ([the service's message route](#the-running-services-message-route)). | Not reachability. Something other than the entry type that separates a typed prompt from a dispatched one; a reading of whether a turn's last row is stored at the idle the bridge routes; and the decisions that section ends on, including which id a reader passes and what vouches for a derived path on a service that confines nothing. Until then the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
+| A complete installed history reader | Not declared. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". The rows do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives and after it has ended — but a `user` entry there is **not** a person: a dispatch prompt is one too, so attendance is measured and negative, not pending ([the service's message route](#the-running-services-message-route)). | Not reachability. Every open item that section still carries: something other than the entry type that separates a typed prompt from a dispatched one, a location the host confines, which id a reader would pass, whether a whole history can be paged and at what cost, and whether the Human's prompt text may be read at all. A **completed** turn's last row **is** stored at the idle the bridge routes, measured on 2.7.0, and a failed or interrupted turn has none to store; what vouches for a derived path needs no reading, because the bridge derives no transcript file and the adapter declares none of the fields ([adr/0002](../adr/0002-declare-no-transcript-fields-on-opencode.md)). Until the rest is answered the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
 | Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
 | A trusted fresh destination | Not reachable, and the adapter is the only thing in the way: with no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. The host half is measured and present — a parentless create starts a session in a directory it names, a linked worktree included ([the trial](#named-model-profiles)). | An adapter that names a folder for a new session, and verifies it first, since the host accepts a path that does not exist. |
 | Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |

@@ -226,10 +226,14 @@ export default {
   },
   // A marked call reads under its standard name, as the shell tool reads as Bash and the file tools as Edit and Write.
   hookInput: (input) => (payloadMark(input) ? standardPayload(input) : input),
-  // Its file tools and their inputs, from the tool schemas of OpenCode 2.4.1's source (core/src/tool/plugin/), not from a
-  // recorded live payload: `write` { path, content }, `edit` { path, oldString, newString, replaceAll }, and `patch`
-  // { patchText } in the `*** Begin Patch` format. A call reaches a hook as Edit or Write with its input as OpenCode
-  // gave it, and lib/hosts/index.mjs fileEditOf reads it by `raw_tool_name`, the name this list holds.
+  // Its file tools and their inputs, read on 2026-12-29 from the installed OpenCode 2.7.0's own tool schemas and not
+  // from a recorded live payload: `write` { path, content }, `edit` { path, oldString, newString, replaceAll }, and
+  // `patch` { patchText }, whose `*** Begin Patch` format that same bundle carries. `write`'s schema declares those
+  // two keys and no others — `path`, "Path to the file to write to", and `content` — so `filePath` is none of its
+  // input: where that bundle reads `path ?? filePath` it is a consumer mapping a call to file locations, and what the
+  // adapter owes that spelling belongs to a reader of these schemas rather than to this list. A call reaches a hook as
+  // Edit or Write with its input as OpenCode gave it, and lib/hosts/index.mjs fileEditOf reads it by `raw_tool_name`,
+  // the name this list holds.
   fileEditTools: ['edit', 'write', 'patch'],
   fileEdit(tool, given) {
     if (tool === 'write') return { shape: 'write', file: given.path, content: given.content, targets: [given.path] };

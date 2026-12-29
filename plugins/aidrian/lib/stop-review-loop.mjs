@@ -58,15 +58,20 @@ export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human'
   const draft = draftReminder(actions, human);
   // The turn's own step, when the turn ends on one: turnActions appends it after the actions it folded, so a last
   // action that is no review step means the turn holds none, and the payload's step is read instead.
-  const last = actions?.at(-1);
-  const fromTranscript = reviewStep(last) ? last : null;
-  const step = fromTranscript ?? input.review_evidence;
-  if (input.stop_hook_active !== false || !reviewStep(step)) return draft;
   // The record governs the obligation and not the source that named it, for the message as well as for the write: a
   // step the turn names again, after a send-back this session already heard for that pull request, stage and head,
   // would otherwise be a second reminder for one obligation. `told` is the caller's read of the same record `announced`
   // writes, so the two cannot disagree; a stop whose caller opened no store passes none, and records and suppresses
   // nothing, as before (scripts/hook-stop.mjs obligations, docs/hooks.md#the-continuation-object).
+  //
+  // It is asked of each candidate before that candidate may exclude the next source, never after. A step the turn named
+  // that the session has already heard of used to win the stop and then end it, so a step the payload carried for
+  // another pull request, unseen, went unreported behind it. The turn's step still wins where it is still pending.
+  const last = actions?.at(-1);
+  const named = reviewStep(last) ? last : null;
+  const fromTranscript = named && !told?.(named) ? named : null;
+  const step = fromTranscript ?? input.review_evidence;
+  if (input.stop_hook_active !== false || !reviewStep(step)) return draft;
   if (told?.(step)) return draft;
   const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
   // The briefs the record names ride a supplied step alone, as the siblings do, so a step the transcript gave names

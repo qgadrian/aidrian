@@ -244,7 +244,13 @@ async function obligations(project, config, input, host) {
   // this log decides them.
   const owedTold = (obligation) =>
     obligationsHeld(store(), input.session_id) >= OBLIGATION_CAP || told(obligation);
-  const supplied = input.review_evidence ?? (owedRead ? await owedStep(project, config, input, owedTold) : null);
+  // A candidate is asked whether it is still pending before it may exclude the next source, never after. A supplied
+  // step the session has already been told of used to stop the log from being read and was then cleared below, so a row
+  // naming another pull request, which nothing had told the session of, went unreported for as long as the host kept
+  // supplying that step. The order is the whole fix: the same reads, asked in the order that lets an unseen obligation
+  // through.
+  const pendingPayload = input.review_evidence && !told(input.review_evidence) ? input.review_evidence : null;
+  const supplied = pendingPayload ?? (owedRead ? await owedStep(project, config, input, owedTold) : null);
   // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
   // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
   // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings

@@ -788,6 +788,49 @@ test('a record at capacity is read as owing nothing more from the log, so no ann
   assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), named);
 });
 
+// Two sources naming different pull requests, where the one the check prefers was already announced. Each candidate is
+// asked whether it is still pending before it may exclude the next source, so the obligation nothing has told the
+// session of is the one that reaches it; before that order, the announced candidate won the stop and was then cleared,
+// and the unseen one went unreported for as long as its rival kept being supplied.
+test('an announced payload step does not hide an unseen owed row of another pull request', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  const step = { kind: 'dispatch', pr: 77, head: OTHER };
+  // The session was told of #77 at an earlier stop, and that is the step the host keeps supplying.
+  const first = await stop({ review_evidence: step });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /requested a reviewer for #77\./u);
+  // Now a command of a later turn leaves an owed row for #42, which nothing has told the session of.
+  log(owedRowOf());
+  const next = await stop({ review_evidence: step });
+  assert.equal(next.status, 2, 'the unseen obligation reaches the session, not the announced one');
+  assert.match(next.stderr, /requested a reviewer for #42\./u);
+  assert.doesNotMatch(next.stderr, /reviewer for #77/u);
+  // #77 was told of first, so it rides along as a blocked sibling, by number, and both are now recorded once each.
+  assert.match(next.stderr, /told of #77 earlier/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [77, 42]);
+  // With both told of, the same pair of sources is silent again.
+  const quiet = await stop({ review_evidence: step });
+  assert.deepEqual([quiet.status, quiet.stderr], [0, '']);
+});
+
+test('an announced step the turn named does not hide an unseen owed row of another pull request', async (t) => {
+  const { stop, state, log, transcript } = owedProject(t);
+  // The session was told of #43 from its own turn at an earlier stop.
+  const first = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /requested a reviewer for #43\./u);
+  // A later turn runs the command for #43 again, so the turn still ends on that step, while an owed row for #42 waits.
+  log(owedRowOf());
+  const next = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.equal(next.status, 2, 'the told step of the turn no longer ends the check before the row is read');
+  assert.match(next.stderr, /requested a reviewer for #42\./u);
+  assert.doesNotMatch(next.stderr, /reviewer for #43/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [43, 42]);
+  // And once both are told of, the same turn and the same row are silent.
+  const quiet = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.deepEqual([quiet.status, quiet.stderr], [0, '']);
+});
+
 // A host that records no `dispatch` row can never close an owed one, so reading the log there would remind a session
 // that had dispatched its reviewer: a false reminder, which costs more than a missed one. The gate is the capability
 // the host adapter declares, never the host's name (docs/providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder).

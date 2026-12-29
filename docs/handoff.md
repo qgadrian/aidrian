@@ -1873,8 +1873,13 @@ session's ledger names: the row has room for one, and reading more would multipl
 The record file is named from that entry's repository and number, `pr-<N>-review-<owner>--<name>.json`, with the old
 name `pr-<N>-review.json` read beside it, so **no folder is listed**: the records folder holds every pull request this
 machine ever reviewed, plus its lock and backup entries, and a listing of it per status-line render is the cost this
-section is shaped to avoid. Each file is read no-follow, non-blocking, and only as a regular file this user owns with
-one hard link and at most 2 MiB, the review engine's own per-file bound.
+section is shaped to avoid. Each file is read no-follow, non-blocking, and only as a regular file with one hard link
+and at most 2 MiB, the review engine's own per-file bound. **Its owner the section checks itself**, over those same
+two names and before that read: the engine's reader judges a record file's type, link count, and size and not its
+owner, since each of its readers decides for itself whose records it serves, and this one serves this user's alone. So
+a record file another local account planted in a `reviews/` folder it may write is refused here rather than presented
+as this machine's own review state. The check reads the entry at the name and no byte of the file, so the pair is
+still read once.
 That name needs the entry's own repository, so **an entry whose `repo` is no repository has no record here**: the
 entries hold bounded text for it, and a cached one can carry a name such as `notes`. The engine's reader answers a name
 like that with the newest record of that *number* from **any** repository, which it finds by listing the folder, and
@@ -1946,7 +1951,7 @@ What a failure does. The two shapes the sections share decide it, and which one 
 | No own open supported entry in `prs`, or `prs` is null because the call passed no `--session` | Null, and **`errors` does not name it**: that is unsupported, not failed. Most sessions have no pull request, and a call with no session read nothing that could fail. |
 | The entry's own `repo` is a name no reader may compare, as a cached entry's bounded text may be | Null, and **`errors` does not name it**: the record is named by that repository, so an entry that names none has none here, and the reader is never asked for the newest record of that number from any repository. |
 | This machine keeps no record file for that pull request | Null, and **`errors` does not name it**: the pull request has no review record here, which is an answer. A record another machine holds under `review.record: "comment"` lands here too, since the snapshot reads no comment. A file that parses but carries no record of that pull request — another `version`, another number, a missing `rounds` — lands here as well: that is the review engine's own verdict on the file, the one every reader of a record gives it, and the snapshot does not overrule it. |
-| The record file is there and cannot be read at all: not a regular file this user owns, such as a named pipe or a symlink; more than one hard link; past 2 MiB; or not JSON | Null, and **`review` in `errors`**: the read failed, and a reader that cannot read says which read failed rather than passing an absent record off as the answer. |
+| The record file is there and cannot be read at all: owned by another user; not a regular file, such as a named pipe or a symlink; more than one hard link; past 2 MiB; or not JSON | Null, and **`review` in `errors`**: the read failed, and a reader that cannot read says which read failed rather than passing an absent record off as the answer. |
 | `prs` failed, so the section cannot name a pull request, including a session id that fails `SESSION_ID` | Null, and **`review` in `errors`**. Unlike `tickets`, which keeps the keys of its other rules, this section has one source, so a bare null would read as "no pull request". |
 | The state folder is inside a checkout, or is not the user's own, or its `reviews/` resolves inside one | Null, and **`review` in `errors`**, as `lessons`, `audits`, and `progress` are. |
 

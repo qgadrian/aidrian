@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { isDirectory, placeIndex, samePlace } from '../plugins/aidrian/lib/fs.mjs';
+import { isDirectory, placeIndex, processUid, samePlace } from '../plugins/aidrian/lib/fs.mjs';
 import { isRefName, REF_NAME_MAX_BYTES, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
@@ -1517,6 +1517,31 @@ test('review: a record file that cannot be read names review in errors; one that
   }
   assert.deepEqual(reviewOf(env), quiet, 'with the planted file gone the section reads no record again, and names nothing');
   assert.equal(env.calls().length, 1, 'no read above started a forge call');
+});
+
+// A record file this user does not own is **no record of this machine's**, and a failed read. The review engine's own
+// reader judges a record file's type, link count, and size and never its owner (lib/review/state.mjs recordText), and
+// every reader of a record shares it, so the section checks the owner itself, over each of the two names that reader may
+// open under `reviews/`: without it a folder another local account may write could hand the section a planted record.
+// No test can own a file as another user, so the uid the check compares against is injected, and both directions are
+// asserted of one and the same file: under this process's own uid the record is read, and under any other the read
+// fails, which the snapshot reports as `review` in `errors` (docs/handoff.md#review-stage).
+test('review: a record file whose owner is not the user the check compares against is refused, under either name', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t, { config: { github: { maxReviewRounds: 7 } } });
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = path.join(ctx.state, 'reviews');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const mine = processUid();
+  const read = (uid) => reviewSection(ctx, [PR_ROW], {}, { uid });
+  // Both names: the row's own repository keys one, and the old name beside it names that repository itself (legacyFor).
+  for (const name of ['pr-7-review-acme--notes.json', 'pr-7-review.json']) {
+    const file = path.join(dir, name);
+    writeFileSync(file, JSON.stringify(record({ rounds: [{ head: HEAD, at: AT, open: 3 }] })), { mode: 0o600 });
+    assert.equal(read(mine)?.stage, 'open', `${name}: the record in a file of this user is read`);
+    assert.throws(() => read(mine + 1), /is owned by another user/u, `${name}: and the same file is refused for a user it is not owned by`);
+    rmSync(file);
+  }
+  assert.equal(read(mine + 1), null, 'with neither name there nothing is refused: no record, and no failed read');
 });
 
 // Every stage word but `owed` asserts something about the pull request's **current** head, so each needs the head it

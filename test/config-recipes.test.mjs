@@ -228,10 +228,15 @@ test('the setup flow offers the session guards on OpenCode, names each check the
     'the offer points at no page for that behaviour');
   const guards = anchorOf(GUIDE, 'Optional session guards');
   assert.ok(guards, 'docs/providers/opencode.md has no "Optional session guards" section to point at');
-  assert.match(guards, /handoff/iu, 'that section no longer speaks to the handoff at all, so the pointer lands nowhere');
-  const delivery = HOOKS_DOC.slice(HOOKS_DOC.indexOf('\n## Delivery check\n'));
-  assert.match(delivery.slice(0, delivery.indexOf('\n## ', 1)), /the hook writes the agent's final report there/u,
-    'docs/hooks.md`s delivery section no longer promises the write, so the reason for not pointing there changed');
+  // The section must answer the question for each install state, not merely contain the word: it also holds a skill
+  // name, a cockpit command and a cost comparison that all carry `handoff`, so a looser pattern passed with both
+  // answers deleted. A passage counts only where it says something about that file being written or not, which is the
+  // question, and stays true of a rewrite in either direction.
+  const answers = handoffAnswers(guards);
+  const forDefault = answers.filter((passage) => /default install/iu.test(passage));
+  assert.ok(forDefault.length > 0, `that section answers nothing about the handoff for a default install:\n${answers.join('\n')}`);
+  assert.ok(answers.some((passage) => !forDefault.includes(passage)),
+    `that section answers for a default install alone, and the question is asked of an opted-in one too:\n${answers.join('\n')}`);
   for (const side of [/the hook writes no file/u, /stays the agent's to write/u, /the hook writes the/u, /writes the `Handoff file:`/u]) {
     assert.doesNotMatch(turnOn, side, `the offer states a side of who writes the handoff file: ${side}`);
   }
@@ -456,7 +461,12 @@ test('the step 4 check names each install state the question branches on, and th
 const CONFIG_READERS = ['opencode.json', 'opencode.jsonc', 'OPENCODE_CONFIG', 'jsoncValue', 'grep', 'plugin_root'];
 // The sections of the provider guide the offer defers to, by the words it points with and the heading each needs.
 const GUIDE = readFileSync(path.join(ROOT, 'docs/providers/opencode.md'), 'utf8');
-const HOOKS_DOC = readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+// The passages of a section that answer what becomes of a brief's handoff file: a sentence naming the handoff and
+// saying it is written, filled or not. A mention that says nothing of the file, such as a skill's name or a cockpit
+// command, is no answer, which is what let a bare `handoff` pattern pass with every answer deleted.
+const handoffAnswers = (section) => (section.replace(/\s+/gu, ' ').match(/[^.]*handoff[^.]*\./giu) ?? [])
+  .filter((passage) => /\b(?:write|writes|written|writing|fill|fills|filled)\b/iu.test(passage));
+
 // A `### ` or `## ` section of a page, by its heading, as written.
 const anchorOf = (doc, heading) => {
   const at = doc.search(new RegExp(`^#{2,4} ${heading}$`, 'mu'));

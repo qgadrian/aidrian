@@ -803,6 +803,18 @@ test('a created result is recorded when other commands share its line: one after
   assert.deepEqual(await linkRows(`aidrian worktree new feat/first; echo '${createdLine('feat/first', tree)}'`, dir, { stdout: `${createdLine('feat/first', tree)}\n` }), []);
 });
 
+test('a create whose output went through a filter records its link, and one the filter dropped records none', { skip: WITHOUT_POSIX }, async () => {
+  const { dir, tree, listed } = worktreeRepo('feat/filtered');
+  const branches = (rows) => rows.map(({ branch, cwd }) => [branch, cwd]);
+  // The shape an orchestrating session writes to keep a long bootstrap out of its context, and the one this fix is for.
+  assert.deepEqual(branches(await linkRows(`cd ${dir} && aidrian worktree new feat/filtered --base origin/main 2>&1 | tail -15`, dir,
+    { stdout: `${createdLine('feat/filtered', tree)}\n` })), [['feat/filtered', listed]], 'tail kept the one line the command prints');
+  assert.deepEqual(await linkRows('aidrian worktree new feat/filtered | grep -v status', dir, { stdout: 'nothing of it\n' }), [],
+    'a filter that dropped the result records nothing, as a redirection does');
+  assert.deepEqual(await linkRows('aidrian worktree new feat/filtered > out.json', dir, { stdout: `${createdLine('feat/filtered', tree)}\n` }), [],
+    'its own output redirected elsewhere: the result reaches no output this hook reads');
+});
+
 test('two calls on one line in two projects: each row lands in its own project`s session folder', { skip: WITHOUT_POSIX }, async () => {
   const here = worktreeRepo('feat/here-call');
   const there = worktreeRepo('feat/there-call', { origin: 'git@github.com:acme/there.git' });

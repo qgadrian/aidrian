@@ -1588,10 +1588,13 @@ in `errors` whenever the snapshot cannot read the session's links: with an id th
 folder, as for a state folder inside a checkout, with a file the session folder's rules refuse, such as a named pipe
 or a symlink, and when the worktree list cannot be read. It is null with `errors` not naming it without `--session`,
 as `prs` is, when the session has no `links.jsonl`, and when none of its rows names a worktree git still lists. A call
-whose own output was piped or redirected elsewhere wrote no row for the worktree it created, so a session that piped its
-`aidrian worktree new` never shows that worktree here, however long git lists it: `links` is null, or it shows the newest
-older worktree the session or a session before it still links, which is the same stale answer as before the call. Only
-another call whose output was kept records the new one.
+that sent its own output through a filter still wrote its row, as the `| tail -20` a session writes to keep a long
+bootstrap out of its context does: the command prints its result as one line, so a filter has the whole result or
+nothing of it, and the branch it names is what pairs it with the call ([Session ledger](hooks.md#session-ledger)). A
+call whose own output was redirected elsewhere, to a file or to `/dev/null`, wrote no row for the worktree it created,
+so a session that redirected its `aidrian worktree new` never shows that worktree here, however long git lists it:
+`links` is null, or it shows the newest older worktree the session or a session before it still links, which is the
+same stale answer as before the call. Only another call whose output was kept records the new one.
 The snapshot reads no host variable, so a host that gives its shell calls no session id shows the same as a call without
 `--session`.
 

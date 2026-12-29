@@ -3218,20 +3218,28 @@ shell call created. It reads the command with `lib/shell-lex.mjs` (`lib/session-
 shell fills in, a branch or an option it does not know that starts with `-`, or `--plan`, records nothing. A row also
 needs the command's own result in the call's output: the one JSON line `aidrian worktree new` prints, whatever happens,
 here with `status: "created"`, that branch, and an absolute `worktree_path`, read from the output's first 64 KB. Each
-result is matched to its own call by its place (`worktreeCalls` and `createdWorktrees`): the line must open with bare
-assignments and `cd`s the walk leaves out, joined by `&&`, `;`, or a newline, then one or more calls joined by `&&`, so
-nothing prints before the first call, each call runs only once the one before it succeeded, and the nth JSON line with a
-`status` is the nth call's.
+result is matched to its own call **by the branch that call asked for** (`worktreeCalls` and `createdWorktrees`): the
+line must open with bare assignments and `cd`s the walk leaves out, joined by `&&`, `;`, or a newline, then one or more
+calls joined by `&&`, so nothing prints before the first call and each call runs only once the one before it succeeded.
+Which result answers for which call is then the branch's to settle, not the order the two were read in: a result that
+never reached the output leaves its call with none, and no arrangement of the line makes one call's result answer for
+another's.
 From the first call to the end of the line, every command is joined to the next by `&&`, a pipe allowed inside a
 command after the calls, and only a `;` or a newline may end the line, so no command after a call runs unless that
 call succeeded.
+A pipe may also end the calls, sending the last call's own output through a filter, as in
+`aidrian worktree new <branch> 2>&1 | tail -20`, which a session writes to keep a long bootstrap out of its context.
+The command prints its result as one line and captures its bootstrap's output, so a filter has the whole result or
+nothing of it: `| tail -20` keeps it and records the worktree, and a filter that drops it records nothing. What the
+filter cannot do is hand the result to another call, which is why the branch decides the pairing.
 What follows the last call may print anything, so `aidrian worktree new <branch> && npm test` records its worktree, and
 `aidrian worktree new <a> && aidrian worktree new <b>` records both, in order.
 A line with `;`, `||`, a newline, or a `&` after its first call records nothing, as
 `aidrian worktree new <branch> && npm test || cat <saved result>` would let a saved result take the place of a call
 that failed and printed nothing.
-Pairing stops at the first result that is neither created nor planned: that call failed, and no call after it ran.
-A call piped elsewhere or whose output is redirected records nothing, with any call after it, and so do a negated
+Pairing reads only the results above the first that is neither created nor planned: that call failed, and no call after
+it ran, so a result printed below it belongs to no call of the line.
+A call whose output is redirected elsewhere records nothing, with any call after it, and so do a negated
 call and every call after a substitution other than a plain `cat`, whose error output the shell does not capture.
 So a call that was skipped, as after `false &&`, refused, as for a branch already checked out, or printed nothing
 records nothing, and neither does an echoed or replayed result, such as

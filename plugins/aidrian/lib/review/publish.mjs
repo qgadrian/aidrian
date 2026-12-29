@@ -462,16 +462,11 @@ function withoutLocal(state) {
 // only that a head's one brief of a kind was reserved, and when, so no other machine issues a second one. A newer copy read back here
 // takes the rest from this machine's record (record-merge.mjs keepStandIns).
 function withoutEvidence(state) {
-  const { substitutes, residualBriefs, waivers } = state;
+  const { substitutes, residualBriefs } = state;
   const view = { ...state };
   delete view.residualVerdicts;
   if (Array.isArray(residualBriefs)) view.residualBriefs = residualBriefs.filter(isObject).map(({ kind, head, at }) => ({ ...(kind === undefined ? {} : { kind }), head, at }));
   if (Array.isArray(substitutes)) view.substitutes = substitutes.map((entry) => (isObject(entry) ? Object.fromEntries(Object.entries(entry).filter(([key]) => !EVIDENCE_KEYS.has(key))) : entry));
-  // A merge-guard verdict named a judge exactly when it carries that judge's agent id (waiver.mjs appendVerdict), the
-  // id the copies below both drop: so an entry with none was recorded by the session itself, whatever its `judge`
-  // holds, which for a record an older plugin wrote is the recording agent's name or `"unknown"`. Settled here, before
-  // either copy reads the field, since neither sees the two keys together.
-  if (Array.isArray(waivers)) view.waivers = waivers.map((entry) => (isObject(entry) && typeof entry.judge_id !== 'string' ? { ...entry, judge: NO_JUDGE } : entry));
   return view;
 }
 const EVIDENCE_KEYS = new Set(['verdict', 'verdict_sha256', 'judge', 'session']);
@@ -677,6 +672,10 @@ function allowlisted(state, post, counter) {
   // A merge-guard verdict's judge (waivers above): the agent type of the dispatch it came from, kept for a name the
   // plan or config defines, else reduced to the marker alone, as a ruling's `by` is (judgeBy), so the line still says a
   // judge ruled where the name may not be posted. NO_JUDGE is kept as it is: it names no agent.
+  // The field is read as it stands, never by whether the entry still carries the judge's agent id: no copy keeps that
+  // id, so a machine that adopted a copy and posts it again has none, and an absent id would read every judge's verdict
+  // there as one the session recorded itself (R3-5 of pull request 1407). The writer settles which it is, at the one
+  // place a verdict is written (waiver.mjs appendVerdict).
   const judgeName = (value) => {
     if (value === NO_JUDGE) return value;
     if (typeof value !== 'string') return drop();

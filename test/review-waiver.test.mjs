@@ -1828,9 +1828,10 @@ test('the posted copy keeps no judge id, session, or cap cause, on a private rep
 test('the posted copy says who ruled a verdict: the judge, the marker where its name may not be posted, and no judge where none was named', () => {
   const state = emptyState(5, 'acme/notes');
   roundLimit(state);
-  // A verdict an older plugin wrote: no judge was ever named, and it kept the recording agent's name, or "unknown".
+  // The two verdicts appendVerdict writes: one a dispatched judge ruled, named by its dispatch row, and one the
+  // session recorded itself, which only a refuse may be.
   waiver(state, { verdict: 'refuse', judged: false });
-  Object.assign(state.waivers.at(-1), { judge: 'unknown' });
+  Object.assign(state.waivers.at(-1), { judge: NO_JUDGE });
   waiver(state);
   const line = (copy, verdict) => waiverLines(copy).find((each) => each.includes(`: ${verdict}`)) ?? '';
   // A private repository posts the judge's name; a public one posts no name this record's plan does not define, so the
@@ -1839,16 +1840,20 @@ test('the posted copy says who ruled a verdict: the judge, the marker where its 
     const post = { reading: { visibility, inside: true }, names: [], checker: { allows: () => true } };
     const { copy } = postedCopy(state, post);
     assert.equal(line(copy, 'waive').includes(`: waive by ${named}`), true, `${visibility}: ${line(copy, 'waive')}`);
-    // The refusal names no judge, whatever the old field held: the line says so, and never that a judge ruled it.
+    // The refusal no judge ruled says so, and never that a judge ruled it.
     assert.equal(line(copy, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(copy, 'refuse')}`);
-    assert.doesNotMatch(line(copy, 'refuse'), /unknown|by a judge/u, `${visibility}: no judge ruled it`);
+    assert.doesNotMatch(line(copy, 'refuse'), /by a judge/u, `${visibility}: no judge ruled it`);
     // A text check a project configured over the judge's own name: the name goes, the marker stands for it, so the line
     // never drops to naming nobody for a verdict a judge did rule.
     const hidden = postedCopy(state, { ...post, checker: { allows: (value) => !String(value).includes('code-reviewer') } }).copy;
     assert.equal(line(hidden, 'waive').includes(': waive by a judge'), true, `${visibility}: ${line(hidden, 'waive')}`);
     assert.equal(line(hidden, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(hidden, 'refuse')}`);
+    // A copy holds no judge's agent id, so a machine that adopts one and posts it again has only the field itself to go
+    // by: a judge's verdict stays a judge's, and the session's stays the session's. Reading it by that id instead
+    // turned an adopted judge's waive into a verdict no judge ruled (R3-5 of pull request 1407).
+    const again = postedCopy(copy, post).copy;
+    assert.deepEqual(again.waivers.map((entry) => entry.judge), copy.waivers.map((entry) => entry.judge), `${visibility}: a round trip changes nobody`);
   }
-  assert.equal(state.waivers.at(-2).judge, 'unknown', 'this machine\'s own record is left as it is');
 });
 
 test('parallel issues of a run that each count the budget below its most: the merge guard takes the last waived merge for one, under the ledger lock, and refuses the other', async (t) => {

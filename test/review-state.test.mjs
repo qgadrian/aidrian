@@ -885,8 +885,8 @@ function sentinelRecord(head, { index = false } = {}) {
     invariants: { head, items: [{ flow: 'booking', invariant: 'no-double', state: 'unverified' }] },
     visual: { head, status: 'failed', mode: 'none', visibility: 'PRIVATE', reason: `${S} visual`, error: `${S} error`, captured: 0, of: 1 },
     quotaStops: [{ head, stage: 'independent', reviewer: 'codex-local', passes: [pass], reason: `${S} quota`, at: ISO, choice: 'human', chosen_at: ISO, signoff: { by: `${S} signer`, at: ISO } }],
-    // A verdict that named a judge carries that judge's agent id, which is what the copies read it by (publish.mjs
-    // withoutEvidence): an entry with none named no judge, and its `judge` is replaced by the words that say so.
+    // A verdict that named a judge carries that judge's agent id beside the name; no copy keeps the id, so the copies
+    // below are what a machine adopting this record would have of who ruled it.
     waivers: [{ head, kind: 'round_cap', verdict: 'waive', reason: `${S} waiver`, judge: 'code-reviewer', judge_id: `${S} judge`, at: ISO }],
     delegations: [{ head, kind: 'round_cap', answer: 'delegate', issue: 'o/r#9', url: 'https://github.com/o/r/issues/9', by: `${S} person`, session: `${S} session`, at: ISO }],
     extensions: [{

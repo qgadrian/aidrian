@@ -12,7 +12,7 @@ import path from 'node:path';
 import { listAudits } from './audits.mjs';
 import { loadConfig } from './config.mjs';
 import { remoteIdentity } from './forges/index.mjs';
-import { checkoutHolding, headText, processUid, readOwnFile, resolvedPath, samePlace } from './fs.mjs';
+import { checkoutHolding, headText, placeIndex, processUid, readOwnFile, resolvedPath } from './fs.mjs';
 import { runGit } from './git.mjs';
 import { lessons, lessonStats, stateInbox } from './lesson-inbox.mjs';
 import { outline, planFacts, planStatus, workspaceDecision } from './plan-file.mjs';
@@ -119,11 +119,15 @@ export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 102
 // named for this one when the project was opened, and the rows the `links` section reads through the same reader.
 export function progressSection(ctx, groups, errors) {
   let scan = null;
+  // One place reader a snapshot: every spelling a plan or a candidate carries is resolved at most once, over every
+  // group, every plan of the scan, and the whole-text recheck of the one that matched (lib/fs.mjs placeIndex).
+  const places = placeIndex();
   for (const group of groups) {
     if (group.length === 0) continue;
     scan ??= planScan(ownPath(ctx, path.join(ownState(ctx), 'plans')));
     if (scan.unread) errors.add('progress');
-    const matched = scan.heads.filter(({ head }) => group.some((checkout) => namesCheckout(head, checkout)));
+    const named = checkoutIndex(group, places);
+    const matched = scan.heads.filter(({ head }) => named(head) !== null);
     // Of two or more matching plans the `complete` ones are finished, so a live plan of the same candidates is the
     // session's. Two still left is the reader not knowing which plan is in force, which it says rather than counting the
     // wrong one's slices; never a tie-break by modification time, which records when any session last marked a slice,
@@ -133,7 +137,7 @@ export function progressSection(ctx, groups, errors) {
       errors.add('progress');
       return null;
     }
-    if (live.length === 1) return countedPlan(scan.dir, live[0], matched.length > 1, group, errors);
+    if (live.length === 1) return countedPlan(scan.dir, live[0], matched.length > 1, named, errors);
   }
   return null;
 }
@@ -147,11 +151,11 @@ export function progressSection(ctx, groups, errors) {
 // With `selected`, two or more plans matched and this one was selected by its own `complete`, so the same holds for
 // that status: one that crossed the boundary between the reads was selected by a status it no longer carries, and
 // dropping the finished ones would now leave none live at all, so neither plan may be counted.
-function countedPlan(dir, { name, head }, selected, group, errors) {
+function countedPlan(dir, { name, head }, selected, named, errors) {
   const read = readOwnFile(path.join(dir, name), { cap: PLANS_SCAN.cap });
   const facts = read === null ? null : factsOf(read.text);
   const reselected = selected && facts !== null && (facts.status === 'complete') !== (head.status === 'complete');
-  if (facts === null || reselected || !group.some((checkout) => namesCheckout(facts, checkout))) {
+  if (facts === null || reselected || named(facts) === null) {
     errors.add('progress');
     return { plan: name, phase: null, slices: null };
   }
@@ -213,7 +217,8 @@ function planHead(file, uid) {
   }
 }
 
-// Whether the plan `plan`, as a head or a whole text was read, names the checkout `checkout`, { path, branch }.
+// Which checkout of `group` a plan names, as `(plan) => checkout | null`, over the place reader `places`.
+//
 // The path is the one identifier a plan is *found* by: a plan names a folder, and this folder is the one the session is
 // in, so a plan whose `worktree_path` names another folder, or no folder at all, is no plan of this session whatever
 // branch it carries. A branch never says which checkout of it a session is in, so none ever earns a match: a plan
@@ -222,15 +227,43 @@ function planHead(file, uid) {
 // at the same path for another task, leaves a plan whose path still names this folder, and counting it would show a
 // stale plan's progress as this session's. Where either side carries no branch — a detached checkout, a checkout git's
 // own folder named, a plan with no `branch_name` — the path's verdict stands alone.
-// The path names this checkout where it is a spelling of the path git lists (samePlace): git lists a worktree by its
+// The path names a checkout where it is a spelling of the path git lists (samePlace): git lists a worktree by its
 // resolved path, while a plan carries the spelling its planner was given — `git.worktrees.dir` may point through a
 // symlink, and `aidrian worktree new --plan` prints the configured spelling for the plan to record — so two spellings
 // of one checkout are one checkout, and a spelling that reaches another folder, or that no folder answers for, is
 // another checkout. A relative `worktree_path`, such as the prose real plans hold, is no path to compare, and a key
 // that is absent, empty, or one the readers refuse is null: the `current_branch` and `new_branch` modes carry no
 // `worktree_path` at all, so such a plan names no checkout and resolves to no session.
-const namesCheckout = (plan, checkout) => plan.worktreePath !== null && path.isAbsolute(plan.worktreePath)
-  && samePlace(plan.worktreePath, checkout.path) && !otherBranch(plan.branchName, checkout.branch);
+//
+// **That verdict, by lookup rather than by a pass over the group.** The candidates a plan's path could name are those
+// whose own path is the plan's very spelling and those whose folder is the plan's folder — together exactly the
+// checkouts samePlace answers true for — so the first of them the branches do not refuse is the match that asking every
+// pair in group order would find. The spelling is tried first and the disk only once it leaves no match, so a plan
+// whose path is a candidate's own spelling asks nothing, exactly as the pairwise form's `one === other` did; of two
+// candidates of one group that both match one plan, which cannot arise from a list git answered, the spelling decides.
+// The group is indexed once and `places` resolves each spelling once, over every plan of the scan and the whole-text
+// recheck of the one that matched, so hundreds of retained plans against dozens of linked worktrees cost hundreds plus
+// dozens of filesystem calls rather than one for each side of every differing pair.
+function checkoutIndex(group, places) {
+  const spelled = new Map();
+  for (const checkout of group) spelled.set(checkout.path, [...(spelled.get(checkout.path) ?? []), checkout]);
+  let folders = null;
+  const byFolder = () => {
+    folders ??= group.reduce((found, checkout) => {
+      const real = places.folderOf(checkout.path);
+      return real === null ? found : found.set(real, [...(found.get(real) ?? []), checkout]);
+    }, new Map());
+    return folders;
+  };
+  return (plan) => {
+    if (plan.worktreePath === null || !path.isAbsolute(plan.worktreePath)) return null;
+    const allowed = (checkout) => !otherBranch(plan.branchName, checkout.branch);
+    const spelling = (spelled.get(plan.worktreePath) ?? []).find(allowed);
+    if (spelling !== undefined) return spelling;
+    const real = places.folderOf(plan.worktreePath);
+    return real === null ? null : byFolder().get(real)?.find(allowed) ?? null;
+  };
+}
 
 // Whether the plan and the checkout name different branches, each of them naming one.
 const otherBranch = (named, branch) => typeof named === 'string' && typeof branch === 'string' && named !== branch;

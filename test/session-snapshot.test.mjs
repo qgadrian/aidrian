@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { isDirectory, samePlace } from '../plugins/aidrian/lib/fs.mjs';
+import { isDirectory, placeIndex, samePlace } from '../plugins/aidrian/lib/fs.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
@@ -2148,6 +2148,16 @@ test('two spellings name one place only where the filesystem answers for both, n
   assert.equal(samePlace(path.join(base, 'Gone'), path.join(base, 'gone')), false, 'a path no folder answers for names no place, in any spelling');
   assert.equal(samePlace(task, path.join(base, 'other')), false, 'and two names the disk keeps apart are two places');
   assert.equal(samePlace(task, null), false, 'a value that is no string is no path at all');
+  // A reader comparing many pairs resolves each spelling once and decides the same thing, pair for pair: one definition
+  // of the verdict answers both, and `folderOf` is the folder it compares, for a caller that indexes by it.
+  const pairs = [[task, task], [task, folded], [task, path.join(base, 'other')], [path.join(base, 'Gone'), path.join(base, 'gone')],
+    [task, null], [null, task], [task, `${task}${path.sep}`], [task, path.join(task, 'inner', '..')]];
+  const places = placeIndex();
+  for (const [one, other] of pairs) {
+    assert.equal(places.same(one, other), samePlace(one, other), `${String(one)} against ${String(other)}`);
+  }
+  assert.equal(places.folderOf(task), realpathSync.native(task), 'the folder it compares is the filesystem`s own answer');
+  assert.equal(places.folderOf(path.join(base, 'Gone')), null, 'and null where no folder answers for the spelling');
 });
 
 test('a plan naming this checkout in another spelling of its path matches; one naming another checkout still does not', { skip: WITHOUT_POSIX }, (t) => {
@@ -2445,6 +2455,49 @@ test('the candidate groups decide in order, and the shipped rules run unchanged 
     { progress: null, errors: ['progress'], ancestors: 0 }, 'a links.jsonl that cannot be read names progress in errors and ends the walk');
   assert.deepEqual(read({ 'main-plan.md': 'main-plan.md' }, { own: null }), { progress: { plan: 'main-plan.md', phase: 'implementing', slices: marked }, errors: [], ancestors: 0 },
     'and the section keeps the plan an earlier group resolved, which it never had to read a row for');
+});
+
+// What the matching costs, which is what a status line pays every refresh: the pairwise form asked the filesystem for
+// both sides of every differing pair, so a folder of retained plans against the worktrees a session created was plans
+// times checkouts times two. One place reader a snapshot (lib/fs.mjs placeIndex) makes it plans plus checkouts, and the
+// whole-text recheck of the plan that matched asks nothing again.
+test('plan matching resolves each spelling once a snapshot, however many plans and candidates there are', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const trees = ['a', 'b', 'c'].map((name) => path.join(env.base, 'trees', name));
+  for (const tree of trees) mkdirSync(tree, { recursive: true });
+  // Each plan names a folder of its own, spelled differently from every candidate, so every pair would be resolved.
+  const probes = Array.from({ length: 40 }, (_, index) => path.join(env.base, 'probes', `p${index}`));
+  for (const probe of probes) mkdirSync(probe, { recursive: true });
+  probes.forEach((probe, index) => writeFileSync(path.join(dir, `p${index}.md`), planText({ worktree: `${probe}${path.sep}`, slices: ['complete', 'pending'] })));
+  // And one whose own spelling, with a trailing separator, the filesystem answers for with the candidate's folder.
+  writeFileSync(path.join(dir, 'mine.md'), planText({ worktree: `${trees[2]}${path.sep}`, branch: 'feat/c', slices: ['complete', 'pending'] }));
+  const group = trees.map((tree, index) => ({ path: tree, branch: `feat/${'abc'[index]}` }));
+  // Every realpath the match itself asks for, counted in this process: realDir is the one caller of the native form.
+  const asked = [];
+  const realRealpath = fs.realpathSync;
+  t.after(() => {
+    fs.realpathSync = realRealpath;
+    syncBuiltinESMExports();
+  });
+  const wrapper = (...args) => realRealpath(...args);
+  wrapper.native = (target, ...rest) => {
+    asked.push(String(target));
+    return realRealpath.native(target, ...rest);
+  };
+  fs.realpathSync = wrapper;
+  syncBuiltinESMExports();
+  const errors = new Set();
+  const found = progressSection(ctx, [group], errors);
+  assert.deepEqual([found.plan, found.phase, [...errors]], ['mine.md', 'implementing', []], 'the spelling the filesystem answers for still matches');
+  // process-proof: the wrapper counts the real calls this snapshot made, and every path below is a real folder on disk
+  assert.ok(asked.length > 0, 'the counter saw the match ask the filesystem at all, so the bound below is of real numbers');
+  const bound = probes.length + 1 + group.length;
+  assert.ok(asked.length <= bound, `${asked.length} realpath calls for ${probes.length + 1} plans and ${group.length} candidates, over ${bound}`);
+  assert.equal(asked.length, new Set(asked).size, `each spelling was resolved once: ${asked.length} calls, ${new Set(asked).size} distinct`);
+  // The pairwise form asked for both sides of every differing pair, which this stays far below.
+  assert.ok(asked.length * 4 < (probes.length + 1) * group.length * 2, `${asked.length} against ${(probes.length + 1) * group.length * 2}`);
 });
 
 test('a checkout whose git folder is separate resolves its own plan, though git lists that folder as the main worktree', (t) => {

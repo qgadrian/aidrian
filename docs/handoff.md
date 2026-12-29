@@ -1774,6 +1774,10 @@ The progress section starts no process of any kind, so it moves neither arithmet
 most 512 heads of 4 KiB, and the one plan that resolved, whatever its candidate groups, and takes the session's checkout
 from the worktree list the `worktrees` section already read and the worktrees it created from the rows the `links`
 section reads, each file of them read once a snapshot however many sections ask for it.
+Matching those plans against those candidates asks the filesystem where a spelling lands **once a spelling a snapshot**,
+over every group and the whole-text recheck of the plan that matched, and a plan whose path is a candidate's own
+spelling asks nothing at all: a folder of retained plans against the worktrees a session created costs plans plus
+checkouts, never plans times checkouts.
 The review section starts no process either, and lists no folder at all: it reads one record file pair, named from the
 `prs` row the snapshot already read ([Review stage](#review-stage)).
 

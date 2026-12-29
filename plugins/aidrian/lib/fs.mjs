@@ -145,11 +145,34 @@ export function isWithin(dir, file) {
 // `Task` and `task` through before either was resolved. The volume itself answers instead, once per differing
 // spelling: realpathSync.native gives the path as the filesystem holds it, so one folder a case-folding volume answers
 // for under both spellings resolves to one path, while a volume that keeps them apart answers for at most one of them.
-export function samePlace(one, other) {
-  if (typeof one !== 'string' || typeof other !== 'string') return false;
-  if (one === other) return true;
-  const [first, second] = [realDir(one), realDir(other)];
-  return first !== null && second !== null && first === second;
+export const samePlace = placeEquality(realDir);
+
+// That verdict over the folder reader `folder`: the one definition both samePlace and placeIndex answer by, so a
+// caller that resolves each spelling once decides exactly what a caller that resolves every pair decides.
+function placeEquality(folder) {
+  return (one, other) => {
+    if (typeof one !== 'string' || typeof other !== 'string') return false;
+    if (one === other) return true;
+    const [first, second] = [folder(one), folder(other)];
+    return first !== null && second !== null && first === second;
+  };
+}
+
+// samePlace and the folder each spelling names, over one reader's own comparisons: { same, folderOf }, each spelling
+// resolved at most once however many pairs are compared. For a caller comparing many paths against many others within
+// one read, such as one snapshot matching every plan against every candidate checkout, where the pairwise form asks
+// the disk for both sides of each differing pair: hundreds of plans against dozens of worktrees is tens of thousands of
+// synchronous calls, and this is hundreds plus dozens.
+// `folderOf` is realDir's own answer, so a caller may key an index by it and get what `same` compares. **It is a
+// reader's own, never shared or kept:** every answer is the disk as it was at the first ask, so a long-lived one would
+// decide by a layout that has since changed. samePlace stays unmemoized for every caller that compares one pair.
+export function placeIndex() {
+  const folders = new Map();
+  const folderOf = (file) => {
+    if (!folders.has(file)) folders.set(file, realDir(file));
+    return folders.get(file);
+  };
+  return { same: placeEquality(folderOf), folderOf };
 }
 
 // The existing folder `file` names, as the system takes the path as written: realpathSync.native follows each link in

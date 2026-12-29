@@ -64,8 +64,9 @@ session that has already removed a flagged call, or has not yet committed one it
 another tree. Locally it compares HEAD with the merge base with
 `refs/remotes/origin/main`. GitHub Actions compares the checked-out commit with its first parent; a pull
 request needs a merge commit. Push and release check the latest commit only, not the event SHA or dirty
-version files. Missing history or unreadable inputs fail the check before it reads any module, so such a
-run opens with the failing read, as a shallow checkout or an absent `origin/main` does, and names no commit. Run the focused test explicitly when
+version files. Missing history or an unreadable input fails the check, and such a run opens with that
+failing read and names no commit: it never gets as far as the report. A shallow checkout or an absent
+`origin/main` fails before it reads any module; a module's own read can fail after it has read others. Run the focused test explicitly when
 the changed-test selection omits it.
 
 The guard checks added lines where a token starts, from the callee through the closing parenthesis,

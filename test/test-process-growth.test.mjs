@@ -143,9 +143,15 @@ function statement(head, problems) {
   ].join('\n');
 }
 
-test('new process-heavy calls in committed tests have a reason at each site', () => {
-  const { head, problems } = inspect(path.resolve(import.meta.dirname, '..'), process.env);
+// Fails with the report, or returns when the commit holds no flagged site. The check below and the fixture of the
+// committed-history case both fail through this, so neither reads a report the check itself would not raise.
+function report(root, env) {
+  const { head, problems } = inspect(root, env);
   if (problems.length) assert.fail(statement(head, problems));
+}
+
+test('new process-heavy calls in committed tests have a reason at each site', () => {
+  report(path.resolve(import.meta.dirname, '..'), process.env);
 });
 
 test('a failing verdict names the committed head it judged, and how to read it again', () => {
@@ -340,7 +346,8 @@ test('one committed history distinguishes push, release, pull request and local 
   expectGrowth(onDisk.problems);
   assert.notEqual(tip, base, 'the tip and the commit the change is read against are two commits');
   assert.equal(onDisk.head, tip, 'the commit it judged, not the base it read the change against');
-  assert.match(statement(onDisk.head, onDisk.problems), new RegExp(`^Committed tests at ${tip}, not the working tree: 3 sites\\.`, 'u'));
+  assert.throws(() => report(r.dir, {}), (error) => error.message.startsWith(`Committed tests at ${tip}, not the working tree: 3 sites.`)
+    && error.message.includes('test/old.test.mjs:2 runProcess'), 'the failure the check raises carries the report');
   r.commit('remove the launches and explain the Git call');
   assert.deepEqual(guard(r.dir, {}), []);
   assert.throws(() => guard(path.join(r.dir, 'absent'), {}), readFailure(/HEAD/u));

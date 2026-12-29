@@ -588,7 +588,18 @@ replace where that file grants something its source no longer yields, by the rul
 from a shell to a read-only one must not keep asking for a shell because the run could not write its replacement.
 Before a definition is removed it is read again and matched against the file the scan read, byte for byte, so a
 definition changed before this run reached it is never the one a run takes away, and the lock in the git folder keeps
-two runs of this command apart. **Neither closes the window between the comparison and the removal.** There is no
+two runs of this command apart. That match is a read of **a file this checkout holds**, and nothing else counts as
+one: every directory from the checkout root down to it is asked for with `lstat` and must be a real directory, the
+file itself is opened with `O_NOFOLLOW`, and a read that does not cover the whole file is no match. The scan's own
+reader follows a link to a regular file, because it answers what the host would load; this one answers whether a
+file is the very one already scanned, and a link anywhere on the path reads through to a file this checkout does not
+hold, whose bytes may match and whose removal is then someone else's loss. A folder below `.opencode/agents`, and
+every component once discovery has run, is covered by nothing else: discovery refuses a `.md` link by name and the
+run refuses a linked `.opencode` or `.opencode/agents` before it reads anything, and both of those happen earlier.
+Asking for one byte more than the file is said to hold is what makes the read whole: a writer appending between the
+stat that sizes it and the read itself would otherwise leave the digest covering a matching **prefix**, and a prefix
+was leave to unlink a file that already held more.
+**None of that closes the window between the comparison and the removal.** There is no
 compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
 descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its
 replacement removed. No ordering of those calls prevents it, and the guarantee stops there.
@@ -629,9 +640,14 @@ step can fail, and then this run took nothing away at that path, so whatever sta
 **What a path holds after a removal that did not happen is read off the path, never taken from the failure**: the run
 looks once more, and says `still there` only where the file it finds is, byte for byte, the one the scan read, since
 that is the only state in which the old definition and every rule it carries are installed as they were. Where it is
-not — the match found the file gone, replaced, or too large for this reader to identify, or the unlink found nothing to
-remove, and an errno proves neither way, because `unlink` may answer `EACCES` for a path that holds no file at all —
-the line says that this run took nothing away there and leaves what stands there now to a look at the path.
+not — the match found the file gone, replaced, read through a link, or too large for this reader to identify, or the
+unlink found nothing to remove, and an errno proves neither way, because `unlink` may answer `EACCES` for a path that
+holds no file at all — the line says that this run took nothing away there and leaves what stands there now to a look
+at the path.
+A retirement attempted after a rewrite that was refused or failed reports the same way, beside the role's own lines:
+that role's state line is about its **source**, `out of sync` because the source narrowed the grant, and the errnos
+are about the two calls, so neither of those answers whether the wider grants are still installed, and a reader was
+left to infer it. Both failures of that attempt are reported, as both of a removal's are.
 
 `aidrian check` names the gap where OpenCode is set up in the project and sources are unregistered, so a session learns
 about it at check time instead of mid-task. It ends with the one command that fixes it, naming the checkout those

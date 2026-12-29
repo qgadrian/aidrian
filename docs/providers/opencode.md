@@ -2592,6 +2592,43 @@ temporary home. The loopback model and its connections close even on failure.
   `aidrian-knowledge` run in its shell tool, and the `aidrian` that reads the ledger is the copy whose hook wrote it.
   It adds nothing when that `PATH` already holds the folder, or when the folder's path is not absolute or holds the
   path delimiter. A shell with no `PATH` of its own, such as one on another machine, is left as it is.
+- **That folder is a cache directory, and it can vanish under a running session.** The `bin/` above is the installed
+  copy's own, so on a Git install it is a folder of OpenCode's package cache,
+  `$XDG_CACHE_HOME/opencode/npm/git-aidrian-<hash>/<timestamp>/node_modules/aidrian/bin`. The bridge resolves that exact
+  timestamped path once, at setup, and a session keeps it for the rest of its life. Anything that removes the folder —
+  a cache cleaner sweeping the cache, or the cache dropping an install of its own — therefore strands the session that
+  is running: every `aidrian` call in it fails with `command not found`, in a git hook and a subagent brief as much as
+  in the shell tool, and the full path a [start line](../hooks.md#start-lines) printed is dead for the same reason,
+  since it names the same folder. Where another copy of the plugin sits further along that same `PATH`, such as a
+  global install beside a project entry, the bare name runs **that** copy instead of failing, and nothing says so: the
+  start line's `Commands:` check read the `PATH` at setup, when this copy still came first, so the switch is silent,
+  and the copy that answers may be another version than the one whose hooks wrote this session's records, or the same
+  version from another install. The session that was running recovers only if the files come back **at that exact
+  path**: a route checks its script on each call and runs it again on the first call after it is restored (the `run`
+  row under [Troubleshooting](#troubleshooting)), while a fresh fetch lands under a new timestamp and restores nothing
+  for that session. A new session is no recovery either, since with the configuration unchanged a second session reuses
+  the copy the service already loaded and writes no new `setup` line ([Remove the plugin](#remove-the-plugin)).
+  `opencode service restart` drops the copy that service loaded, and the next plugin-loading command or session start
+  then loads the plugin again, which is what can fetch the package back; whether that load fetches it into a cache missing
+  only this folder, rather than needing the entry installed again ([Install](#install)), has not been read here. Read
+  that in a **fresh session** of the affected project and not from the restart itself: `command -v aidrian` has to name
+  a folder inside the intended package, since another `PATH` entry answers it just as well, and whether the session's
+  own checks are back is settled by triggering the check the task needs there and reading its own result, such as a
+  ledger row for a pull request call, because a trace's `run` line stands for a missing script, a timeout and a failed
+  exit as much as for a clean run, and names no session.
+  Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
+  What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
+  `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
+  install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
+  [session guards](#optional-session-guards) on, not even that runs from a guarded tool: the guard scripts were in the
+  same folder, and a blocking route refuses a call whose script is missing (the `run` row under
+  [Troubleshooting](#troubleshooting)), so such a session runs no command at all **while those scripts are missing**:
+  the files back at that path are enough, and nothing has to be loaded again for the next call to reach the guard.
+  This repository's own install asks for no session guards. The command is also all that such a copy brings back: the
+  bridge still names the evicted scripts, so this session's own hooks go on reporting `missing` — no ledger row, no
+  root Stop check — and a command that answers is no evidence that the session's records or checks recovered, which its
+  report has to say. A session with no vendored checkout reports that it cannot run the plugin's commands, and reports
+  whatever needed one as unverified, rather than working around them.
 - In a terminal outside OpenCode, put the folder on the `PATH` first; from a checkout:
   `export PATH="/absolute/path/to/aidrian-harness/plugins/aidrian/bin:$PATH"`.
 - The hook scripts need Node 22, and OpenCode's own binary is Bun. Server plugins run in OpenCode's background
@@ -3685,6 +3722,18 @@ project folder it loaded the plugin for ([Install trial outside a checkout](#ins
   removed worktree's is, or could not be read, and no absolute `workdir` names the folder instead.
 - `run` with `0` and no row: the folder holds no project with `.aidrian/`, or the command made no pull request call
   the [session ledger](../hooks.md#session-ledger) records.
+- `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
+  the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
+  ([Running aidrian](#running-aidrian)). Only the files back at that exact path reach the session that is running, and
+  a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
+  copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project
+  that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
+  read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed
+  exit and names no session. In a checkout that vendors the plugin, run `./plugins/aidrian/bin/aidrian` for the rest
+  of the task, unless session guards are on, where the missing guard scripts refuse the call before it runs; it brings
+  back the command alone, not this session's hooks, so its records and checks stay missing. With no such checkout the
+  session has no copy of its own to run and says so, and a bare `aidrian` that still answers is another copy on the
+  `PATH`, silently, whose version is not known to be the one this session's hooks ran.
 - `plugin list`, `check` or `update` ending in a stack trace that names `Managed service port <port> on 127.0.0.1 is
   already in use by PID <pid>`: a second OpenCode home on this machine, such as one with its own `XDG_CONFIG_HOME`,
   takes the same default managed port as the first. On Linux the same collision named no PID: `Managed service port

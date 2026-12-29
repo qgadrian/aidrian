@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { cliCall } from './cli-call.mjs';
+import { sessionGuardsOption } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { hookCall } from './hook-call.mjs';
 import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -447,7 +448,39 @@ const CONFIG_READERS = ['opencode.json', 'opencode.jsonc', 'OPENCODE_CONFIG', 'j
 const GUIDE = readFileSync(path.join(ROOT, 'docs/providers/opencode.md'), 'utf8');
 const GUIDE_POINTERS = { "Rules for the other hosts' sessions": "Rules for the other hosts' sessions", Install: 'Install' };
 
-test('the offer reads no config of its own, and says where the entry is instead', () => {
+// Which configs the diagnostic opens, observed rather than argued: an unreadable config at each candidate, and the
+// reader names every file it opened in `unread`. `nestedOwn` is a folder below the project root with its own config,
+// which a session opened there loads and the check does not read; `explicit` is OPENCODE_CONFIG pointing into that same
+// folder, which it does read, so the two cannot be stated as one.
+function observedCandidates(t) {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-candidates-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const root = path.join(base, 'project');
+  const nested = path.join(root, 'packages/app');
+  const global = path.join(base, 'global');
+  const explicitFile = path.join(nested, 'explicit.json');
+  const files = {
+    global: path.join(global, 'opencode.json'),
+    explicit: explicitFile,
+    projectRoot: path.join(root, 'opencode.json'),
+    projectDotFolder: path.join(root, '.opencode/opencode.json'),
+    above: path.join(base, 'opencode.json'),
+    nestedOwn: path.join(nested, 'opencode.json'),
+  };
+  for (const file of Object.values(files)) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, '{ not json');
+  }
+  const unread = sessionGuardsOption({ env: { OPENCODE_CONFIG_DIR: global, OPENCODE_CONFIG: explicitFile, HOME: base }, root }).unread;
+  const opened = (file) => unread.some((each) => each.file === file);
+  return {
+    read: Object.fromEntries(Object.entries(files).map(([name, file]) => [name, opened(file)])),
+    nestedOwn: opened(files.nestedOwn),
+    explicit: opened(files.explicit),
+  };
+}
+
+test('the offer reads no config of its own, and says where the entry is instead', (t) => {
   const raw = rawSection(SETUP, GUARD_QUESTION);
   const fences = [...raw.matchAll(/```(\w*)\n([\s\S]*?)```/gu)].map(([, lang, body]) => ({ lang, body }));
   assert.ok(fences.length > 0, 'the offer ships no blocks at all');
@@ -459,9 +492,24 @@ test('the offer reads no config of its own, and says where the entry is instead'
   // What replaces it: pointers to the page that owns both facts, since restating the discovery order and what a
   // duplicate does produced findings in two consecutive rounds, and a pointer cannot drift from the recorded trial.
   const offer = section(SETUP, GUARD_QUESTION);
-  assert.match(offer, /The report names no file\s+and runs no command to find one/u, 'the offer still promises to locate the entry');
-  assert.doesNotMatch(offer, /OPENCODE_CONFIG\b/u, 'the offer enumerates the configs again instead of pointing at the page that owns the walk');
+  assert.match(offer, /Run no command to find which of them holds it/u, 'the offer still promises to locate the entry');
   assert.ok(offer.includes('`docs/providers/opencode.md`'), 'the offer points at no page for the discovery walk');
+  // Deferring the walk does not excuse an incomplete instruction: `opencode plugin add` writes the global config, so an
+  // offer that named only the ancestor walk sent an operator past the file they had to edit. Every place named here is
+  // one the reader really opens, observed by planting an unreadable config at each and reading what it reports unread.
+  const { read, nestedOwn, explicit } = observedCandidates(t);
+  assert.ok(read.global, 'the check no longer reads the global config');
+  assert.ok(read.explicit, 'the check no longer reads the file OPENCODE_CONFIG names');
+  assert.ok(read.projectRoot && read.projectDotFolder && read.above, 'the check no longer reads the project root, its .opencode folder, or the folders above');
+  assert.equal(nestedOwn, false, 'the check now reads a nested folder`s own config, which the offer says it does not');
+  assert.equal(explicit, true, 'OPENCODE_CONFIG pointing below the project is no longer read, which the offer says it is');
+  for (const place of ['`OPENCODE_CONFIG_DIR`', '`XDG_CONFIG_HOME/opencode`', '`~/.config/opencode`', '`OPENCODE_CONFIG`', '`opencode.jsonc`', '`.opencode` folder']) {
+    assert.ok(offer.includes(place), `the offer does not name ${place} as a place the entry can be`);
+  }
+  assert.match(offer, /`opencode plugin add` writes to the global config, so that one first/u, 'the offer does not put the config plugin add writes first');
+  assert.match(offer, /included even\s+where it points into a folder below the project/u, 'the offer does not say the explicit config is read wherever it points');
+  assert.match(offer, /a folder below the project root with a\s+config of its own, which a session opened in that folder does load/u,
+    'the offer does not narrow the nested claim to a folder`s own config');
   for (const [pointer, heading] of Object.entries(GUIDE_POINTERS)) {
     assert.ok(offer.includes(`"${pointer}"`), `the offer points at no "${pointer}" section`);
     assert.ok(GUIDE.includes(`\n## ${heading}\n`), `docs/providers/opencode.md has no "${heading}" section to point at`);

@@ -80,7 +80,7 @@ is that event observed again, and adds nothing.
 | `project` | In the plugin's inbox, the project id it came from, such as `notes-1a2b3c4d`. `list` shows it as `from <project>`. |
 | `seen`, `occurrences` | How many times it happened, and the later times with their notes. `--json` shows the last five. |
 | `status`, `outcome`, `link`, `expect` | `open` or `resolved`; how it ended, where to, and for a fix, what number should move. |
-| `reopened`, `resolutions` | How many times a fix did not hold, and every resolution with the occurrences that came after it. |
+| `reopened`, `resolutions` | How many times a fix did not hold, and every resolution with the occurrences that came after it, each with the `project` whose session recorded it. |
 | `amendments` | The corrections to the note or the expect line, oldest first, each with its own `at`, its `project`, the one whose session wrote it, and `after`, the resolution it followed when the rows were replayed, or `null` for a correction to the note of a lesson with no fix yet. The note and the expect line keep what they said, so a reader sees both. `list` marks such a lesson `amended`. |
 | `merged`, `mergedInto` | The lessons merged into this one, or the one this one was merged into. |
 | `triage` | What triage found, from `update --triage -`: `existing`, `proposed_end`, `owner`, `expect`, `verdict`, `reason`, and the `at`, `project`, and `target` the command stamps. `--json` shows it for 14 days, and only in the project that wrote it; `null` otherwise. A resolution, a new target, a corrected note, or an occurrence after its `at` clears it, including a lesson merged in, or its occurrences, from after that time. |
@@ -122,10 +122,12 @@ the note is the rest.
   `--expect -` or `--note -` reads the text from stdin, for a correction with newlines in it; only one of the two
   may. They take no `--tier`, `--kind`, `--target`, or `--triage`, and they write no outcome, link, or resolution row,
   so a resolved lesson's outcome can never be replaced by an amendment.
-  `list <id>` prints a correction to the expect line inside the fix it corrects, and one to the note alone under the
-  note, each as `amended <date>`, with `from <project>` when another project's session wrote it. `stats` prints the
-  corrections to a fix's expect line under that line, each naming its project, and the newest of them is the line that
-  governs a re-check.
+  `list <id>` prints a correction to the expect line inside the fix it corrects, naming which fix of how many, and one
+  to the note alone under the note, each as `amended <date>`. `stats` prints the corrections to a fix's expect line
+  under that line, and the newest of them is the line that governs a re-check.
+  Every line that holds an expect line, a fix's own and a correction alike, shows `from <project>` when the session that
+  wrote it belonged to another project than the lesson came from; a line with no such name was written by a session of
+  the lesson's own project, which `list <id>` prints as `project:`.
   A corrected note names another cause, so it clears the lesson's `triage` record; a corrected expect line is about the
   fix and keeps it. See [Correcting the record](#correcting-the-record) for which command to reach for.
 - `update <id> --triage -` keeps what triage found on the lesson, so a later triage reuses it instead of searching again.
@@ -200,9 +202,9 @@ Fixes since 30d: 4; 3 held, 1 recurred.
 ```
 
 A fix with an `expect` line, an `amended` line under it, or both has a line to re-check, and the newest `amended` line
-is the one that governs. Every such line is text a session of the project it names wrote into the inbox: the
-`lesson-triage` skill's re-check step reads it as data and runs only a read-only command of this repository's own
-tooling that it recognises.
+is the one that governs. Every such line is text a session wrote into the inbox, by the project the line names or, with
+no name, by the one the lesson came from: the `lesson-triage` skill's re-check step reads it as data and runs only a
+read-only command of this repository's own tooling that it recognises.
 
 ## Session start
 

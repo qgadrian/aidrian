@@ -11,7 +11,7 @@ import { commandConfig } from './config.mjs';
 import { appendRow, readRows, realFile, withLocks } from './jsonl.mjs';
 import {
   addRow, ageDays, days, firstLine, fold, homeInbox, inboxPath, KINDS, lessons, lessonStats, moveLessons, nudge, oldestText, origin, OUTCOMES, parseCapture,
-  pluginInboxPath, projectInboxPath, safeId, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder,
+  pluginInboxPath, projectInboxPath, safeId, similarLessons, TARGETS, TIERS, TRIAGE_FRESH_DAYS, triageOrder, writtenBy,
 } from './lesson-inbox.mjs';
 import { pluginProjectId, projectAt, projectId, stateRoot } from './project.mjs';
 import { usageLines } from './usage.mjs';
@@ -385,10 +385,13 @@ export function formatStats(summary, { file, since, refused = 0 }) {
     // One fix is one row, and a row is one line: the text each column holds is folded and made visible (oneLine), so no
     // title or expect line can read as a row of its own or act on the terminal.
     lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${oneLine(fix.title)}`);
-    if (fix.expect) lines.push(`            expect: ${oneLine(fix.expect)}`);
-    // Each correction names the project whose session wrote it: the plugin's inbox holds the rows of every project on
-    // the machine, so a line a re-check reads is never certainly this project's own.
-    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}${item.project ? ` from ${item.project}` : ''}: ${oneLine(item.expect)}`);
+    // A line names the project whose session wrote it when that is not the one the lesson came from: the plugin's inbox
+    // holds the rows of every project on the machine, so a line a re-check reads is never certainly this project's own.
+    // An unnamed one is the lesson's own project's, which `list <id>` prints. The name is a row's own text, so it is one
+    // display field like the rest (oneLine).
+    const by = (from) => (from ? ` from ${oneLine(from)}` : '');
+    if (fix.expect) lines.push(`            expect${by(fix.from)}: ${oneLine(fix.expect)}`);
+    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}${by(item.from)}: ${oneLine(item.expect)}`);
   }
   const line = refusedLine(refused);
   if (line) lines.push(line);
@@ -501,7 +504,7 @@ function summary(lesson, fromPlugin = false) {
   if (lesson.seen > 1) labels.push(`x${lesson.seen}`);
   if (lesson.target || lesson.kind) labels.push([lesson.target ?? '-', lesson.kind ?? '-'].join('/'));
   if (lesson.source === 'auto') labels.push('auto');
-  if (fromPlugin && lesson.project && lesson.project !== pluginProjectId()) labels.push(`from ${lesson.project}`);
+  if (fromPlugin && lesson.project && lesson.project !== pluginProjectId()) labels.push(`from ${oneLine(lesson.project)}`);
   // Last, where no count can be read into it: it tells a reader of the list that the note or the expect line of this
   // lesson has a correction, so a line it would otherwise follow is read in full first (`list <id>`).
   if (lesson.amendments?.length) labels.push('amended');
@@ -518,9 +521,14 @@ function amendmentLines(lesson, item, { corrects = null, indent = '' } = {}) {
   // continuation lines included, so a correction printed under its resolution sits whole inside it.
   const nest = (text) => text.split('\n').map((line) => `${indent}${line}`).join('\n');
   const field = (label, text) => `  ${label}: ${visibleText(text).split('\n').join('\n    ')}`;
-  // Whose correction it is, when the plugin's inbox collected it from another project than the lesson came from.
-  const from = item.project && item.project !== lesson.project ? ` from ${item.project}` : '';
-  const about = corrects ? `, corrects the ${corrects.outcome} of ${String(corrects.at).slice(0, 10)}` : '';
+  // Whose correction it is, when the plugin's inbox collected it from another project than the lesson came from. The
+  // name comes off a row another project wrote, so it is one display field like any other (oneLine).
+  const from = writtenBy(lesson, item.project) ? ` from ${oneLine(item.project)}` : '';
+  // Which fix it corrects, by its place in the record as well as its outcome and date: two fixes of one day are told
+  // apart by nothing else, and the link is free text.
+  const about = corrects
+    ? `, corrects the ${corrects.outcome} of ${String(corrects.at).slice(0, 10)}, fix ${item.after + 1} of ${lesson.resolutions.length}`
+    : '';
   return [
     `amended ${String(item.at).slice(0, 10)}${from}${about}`,
     ...(item.expect ? [field('expect', item.expect)] : []),
@@ -536,7 +544,7 @@ function detail(lesson, similar = [], fromPlugin = false) {
   const lines = [summary(lesson, fromPlugin)];
   const where = [lesson.agent, lesson.branch].filter(Boolean).join(' @ ');
   if (where || lesson.session) lines.push(pad([where, lesson.session && `session ${lesson.session}`].filter(Boolean).join(', ')));
-  if (fromPlugin && lesson.project) lines.push(pad(`project: ${lesson.project}`));
+  if (fromPlugin && lesson.project) lines.push(pad(`project: ${oneLine(lesson.project)}`));
   if (lesson.key) lines.push(pad(`key: ${lesson.key}`));
   lines.push(pad(lesson.note));
   // A correction to the note alone goes under the note it corrects; one that carries an expect line goes under the
@@ -549,7 +557,10 @@ function detail(lesson, similar = [], fromPlugin = false) {
     lines.push(pad(head), ...item.evidence.map((ref) => pad(`  evidence: ${ref}`)));
   }
   for (const [index, item] of lesson.resolutions.entries()) {
-    lines.push(pad(`${item.outcome} ${String(item.at).slice(0, 10)}: ${item.link}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
+    // The project that recorded the fix, when another one did: its expect line is a line a re-check reads, so whose it
+    // is belongs beside it.
+    const by = writtenBy(lesson, item.project) ? ` from ${oneLine(item.project)}` : '';
+    lines.push(pad(`${item.outcome} ${String(item.at).slice(0, 10)}${by}: ${item.link}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
     if (item.expect) lines.push(pad(`  expect: ${item.expect}`));
     lines.push(...corrections((each) => each.expect && each.after === index, '  '));
   }

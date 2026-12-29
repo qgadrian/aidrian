@@ -398,7 +398,10 @@ function applyResolution(lesson, row, find, alias) {
     }
   }
   const expect = typeof row.expect === 'string' && row.expect ? row.expect : null;
-  lesson.resolutions.push({ at, outcome, link, expect, recurred: 0 });
+  // `project` is the project whose session resolved it, kept for the same reason an amendment keeps it: in the plugin's
+  // inbox another project may have recorded this fix, and its expect line is a line a re-check reads.
+  const project = typeof row.project === 'string' && row.project ? row.project : null;
+  lesson.resolutions.push({ at, outcome, link, expect, project, recurred: 0 });
   Object.assign(lesson, { status: 'resolved', outcome, link, expect, resolvedAt: at, triage: null });
 }
 
@@ -496,6 +499,9 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
       at: item.at,
       link: item.link,
       expect: item.expect,
+      // The project whose session wrote this line, when that is not the one the lesson came from; null otherwise, which
+      // a reader reads as the lesson's own project (`writtenBy`).
+      from: writtenBy(item.lesson, item.project),
       // The corrections to this fix's expect line: the amendments written after it and before the next resolution, if
       // any. The line itself stays as it was recorded, so a reader sees what was expected and what it became.
       amendments: expectAmendments(item),
@@ -509,7 +515,13 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
 // when the rows were replayed (`after`), so no two rows of one millisecond, and no clock, decide which fix it belongs to.
 const expectAmendments = (item) => item.lesson.amendments
   .filter((amendment) => amendment.expect && amendment.after === item.index)
-  .map(({ at, expect, project }) => ({ at, expect, project }));
+  .map(({ at, expect, project }) => ({ at, expect, from: writtenBy(item.lesson, project) }));
+
+// The project to name on a line of the record: the one whose session wrote it, when that is not the project the lesson
+// came from; null when it is, or when the row names none, which is the same thing. A project's own inbox is written by
+// that project alone, and every row in the plugin's inbox carries its project, so an unnamed writer is the lesson's own
+// project in both.
+export const writtenBy = (lesson, project) => (project && project !== lesson.project ? project : null);
 
 export const firstLine = (text) => String(text).split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 const cut = (text) => (text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text);

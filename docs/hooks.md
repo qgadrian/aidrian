@@ -1999,6 +1999,20 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   the host's session transcripts under the account's home folder, as an adapter's `transcriptFolders` names them
   (Claude Code's `~/.claude/projects`), whatever the session's places, since one is the proof that a Human typed into a
   session ([The background route](handoff.md#the-background-route));
+  every host's credential store, as each adapter's `credentialStores` names it ([Adding a host](providers/adding-a-host.md)):
+  Codex's `auth.json` in `CODEX_HOME` and in `~/.codex`, and OpenCode's `opencode` folder of `XDG_DATA_HOME`,
+  `XDG_STATE_HOME`, `XDG_CONFIG_HOME` and their defaults under the home folder, and `OPENCODE_CONFIG_DIR`. Whatever the
+  session's places, since the next session of that host reads what lies there as its own login, provider key or service
+  password; Claude Code declares none of its own, so its `~/.claude` login is held by the home dot rule alone. A
+  `.json` or `.jsonc` name is a file, met through a hard link to it as well; any other is a folder, refused with all it
+  holds, and a removal or move of a folder that holds one is refused too, the session's own worktree included, since a
+  store the next session reads is as lost deleted as rewritten, and so is a glob that may reach one. The rule matters
+  where a host's own variables put a store inside a place: `CODEX_HOME` or `OPENCODE_CONFIG_DIR` set to a folder of the
+  checkout a session works in, or an XDG folder under the temporary folder, which every other rule lets a write through.
+  Under a dot entry of the account's home folder the rule defers to the home dot entry rule below, which refuses the
+  store anyway and whose message names how to read a file there, as a session reading its own saved output beside a store
+  needs; a folder a host gave the session as its own scratch folder is no such entry for this, so a store that held one
+  would be refused here;
   the review and attest records in `reviews`, by a write or a delete; any other path in `dispatch`, and the dispatch log
   and the judged store beside it, `<state>/dispatch-log.jsonl` and `<state>/judged`; the persona audits' triage record, `<state>/audits/triage.json`, its lock,
   and a temporary copy of either, by a write, a delete, a removal of a folder above them, or a hard link to the record,

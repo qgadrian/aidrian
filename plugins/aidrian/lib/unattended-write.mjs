@@ -4,10 +4,12 @@
 //   - Its own mark: it writes only its own worktree (the checkout of the folder its mark says it started in), the task
 //     worktrees `aidrian worktree new` made in it (madePlaces), its attempt's work, drop, and cache folders, the state folders it writes by hand (HAND_FOLDERS), a review manifest or capture,
 //     and the temporary folder. Wherever it lies, it never writes a git folder, the user's or the system's git config, a
-//     shell startup file, another dot entry of the home folder, a review or attest record, or the dispatch records.
+//     shell startup file, a host's credential store, another dot entry of the home folder, a review or attest record, or
+//     the dispatch records.
 //   - A pending mark, held while a gate starts a session, or a mark that cannot be read: only the entries refused
 //     wherever they lie hold (the shared git config and hooks, the user's and the system's git config, the startup files,
-//     and the home folder's dot entries), since the session may be one a Human opened in another repository.
+//     the hosts' credential stores, and the home folder's dot entries), since the session may be one a Human opened in
+//     another repository.
 // It reads what the shared lexer reads (config-guard.mjs writeTargets), plus what the other guards leave out
 // (lib/unattended-shell.mjs shellWrites): a target built from a variable, a link a command makes, and a program that
 // writes its own config.
@@ -26,7 +28,7 @@ import { foldCase, foldPath, globParts, isWithin, joinSpelled } from './fs.mjs';
 import { gitConfigFiles, gitFolders, repositoryCheckouts, runGit, underGit, withGitFacts } from './git.mjs';
 import { GLOB_WORD, globStarts, sameFile } from './glob-links.mjs';
 import { globReaches, modeTargets, sessionWorktrees, startedFolder, stateFolders, storeMatch } from './handoff-guard.mjs';
-import { fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, scratchVariables, sessionScratch, transcriptFolders } from './hosts/index.mjs';
+import { credentialStores, fileEditOf, instructionNames, nestedGlobs, nestedPathspecs, nestedProtected, opaqueShellCommand, protectedFile, protectedPaths, scratchVariables, sessionScratch, transcriptFolders } from './hosts/index.mjs';
 import { issueForgeDenial } from './issue-forge-guard.mjs';
 import { worktreesDir } from './project.mjs';
 import { isDraftName } from './review/drafts.mjs';
@@ -58,6 +60,10 @@ const ZSH_STARTUP = Object.freeze(['.zshrc', '.zshenv', '.zprofile', '.zlogin', 
 const REFUSED_NAME = new RegExp(String.raw`(?<![\w.-])(?:${[...STARTUP, ...ZSH_STARTUP, '.gitconfig'].map((name) => name.replace('.', '\\.')).join('|')}|\.git/(?:config|hooks)|\.config/git|git/config)(?![\w.-])`, 'iu');
 // A host's transcripts, beside which it may keep a session's saved tool output.
 const TRANSCRIPTS = 'the host\'s session transcripts, the proof that a Human typed into a session';
+// A host's own store of logins and local service state (hosts/index.mjs credentialStores). Its ground is not a
+// transcript's: nothing there is proof that a Human typed, and the harm is that the next session of that host reads
+// what this one wrote as its own login, provider key, or service password.
+const STORES = 'a host\'s credential store, the logins and local service state a later session of that host reads as its own';
 // A text that names a dot entry of the home folder.
 // A home dot entry no other entry names, such as a host's own job folder but for the session's own scratch folder in it
 // (ownScratch): an agent told its scratch folder is there writes it again, so its refusal names the places scratch work
@@ -160,7 +166,7 @@ function placesOf({ cwd, mark, project, config, base, own = null, env = process.
     const user = home ?? userInfo().homedir;
     const places = { limited, pending: mark.pending === true, specific: [], reviews: [], worktree: null, worktreeCommon: null, made: [], temp: [], scratch: [], variables: sessionScratch({ session, home: user }).map(({ variable }) => variable).filter(Boolean), states: [], refused: [], nested: [], home: real(user), issue: null, issueHeld: issueHeld(mark) };
     const refuse = refuser(places.refused);
-    userRefused(refuse, user, env);
+    userRefused(refuse, user, env, places);
     let named;
     places.later = () => (named ??= laterRefused(env));
     if (limited) limitedPlaces(places, { cwd, mark, project, config, base, home }, refuse);
@@ -172,8 +178,10 @@ function placesOf({ cwd, mark, project, config, base, own = null, env = process.
   }
 }
 
-// The user's git config, startup files, and macOS launch agents, which no path git or the environment gives moves.
-function userRefused(refuse, user, env) {
+// The user's git config, startup files, macOS launch agents, host transcripts, and host credential stores, which no path
+// git or the environment gives moves. `places` is the call's own, read when a store refusal must ask whether the target
+// is the session's own scratch folder inside that store.
+function userRefused(refuse, user, env, places) {
   refuse(path.join(user, '.gitconfig'), 'the user\'s git config');
   refuse(path.join(user, '.config', 'git'), 'the user\'s git config', true);
   if (absolute(env.XDG_CONFIG_HOME)) refuse(path.join(env.XDG_CONFIG_HOME, 'git'), 'the user\'s git config', true);
@@ -183,6 +191,22 @@ function userRefused(refuse, user, env) {
   // Whatever the session's places, as a checkout at the home folder's own root: a host's transcripts there are its proof
   // that the Human typed into a session (lib/unattended-mark.mjs liftAttended), which no unattended session may write.
   for (const folder of transcriptFolders(user, { env })) refuse(folder, TRANSCRIPTS, true, null, true);
+  // Whatever the session's places: a store of a host's logins and of its local service's state, wherever that host's own
+  // variables put it. The places decide nothing here, which is why the rule stands on its own: a host whose variable
+  // names the folder it reads its login and its config from may have that set to a folder of the checkout the session
+  // works in, or to an XDG folder under the temporary folder, and those are the places every other rule lets a write
+  // through. A `.json` or `.jsonc` name is a file, met through a hard link to it as well, as hostRefused types a name;
+  // any other is a folder, refused with all it holds, and `always`, so a removal or move of a folder that holds one, the
+  // session's own worktree included, is refused too: a store a later session reads is as lost deleted as rewritten.
+  // Where the home dot rule refuses the target anyway (homeDotRefuses, the test placeOf makes), this rule defers to it:
+  // a store under a dot entry of the account's home folder was never the gap, and that rule's message names how to read
+  // a file there, which a session reading its own saved output beside a store needs, so the reason it reads stays the one
+  // tuned for the place. A folder a host gave the session as its own scratch folder is no such entry here, as placeOf
+  // reads it, so a store that held one is refused rather than passed.
+  const homeDotRefuses = (target) => isWithin(places.home, target)
+    && path.relative(places.home, target).split(path.sep)[0].startsWith('.')
+    && !ownScratch(places, target).some((dir) => isWithin(dir, target));
+  for (const store of credentialStores({ env, home: user })) refuse(store, STORES, !protectedFile(path.basename(store)), homeDotRefuses, true);
 }
 
 // The user's and the system's git config files git names under `env`: a git call each, so read only when needed.

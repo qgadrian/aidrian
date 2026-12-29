@@ -20,15 +20,19 @@
 // assistant row. The entry type separates the bridge's own send-back from a prompt; it does not say how the prompt was
 // submitted, and nothing on the row does. A reader that took a `user` entry for attendance would mark an
 // agent-dispatched session attended.
+// That reading was made with an ascending read of a session's opening entries, which this proof no longer makes: the
+// tail below cannot reach them. It stands as a record, and making it again takes a read written for it, not an option
+// here — a knob beyond what this proof needs is the thing the tail was chosen to avoid.
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
 // The rows one read asks for, and the whole of what bounds its size: this proof reads a bounded tail of a session and
-// never pages. On 2.7.0 a read asking for 100 entries answered 196 KB for the 26 one session had, and about 885 KB
-// where 100 were there, so a long session runs past the shared reader's own bounds
-// (lib/hosts/opencode-transcript.mjs: 20 pages, 8 MB) inside one conversation, while this tail answered 5 to 17 KB.
+// never pages. On 2.7.0 a read asking for 100 entries answered 196 KB for the 26 one session had, and five pages that
+// really held 100 answered 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB — about 4 to 24 KB a row — so one page can be
+// nearly a third of the shared reader's whole budget and a long session runs past its bounds
+// (lib/hosts/opencode-transcript.mjs: 20 pages, 8 MB) inside one conversation, while this tail answered 5 to 20 KB.
 // Reachability is the question here, and a tail answers it: the newest entries are also what a reader of attendance
 // would want, since `typedSince` asks what happened last.
 export const ROWS = 3;
@@ -106,25 +110,31 @@ export function projectRows(page) {
   }));
 }
 
-// What the run reports: how many entries of each type the read held, the oldest and newest time in it, and whether the
-// session holds more than the tail asked for. No text. The two times are the smallest and largest, not the first and
-// last row, so they say the same thing whichever order the route was asked for — the read above asks for the newest
-// first, where a row's position is the reverse of its age.
+// What the run reports: how many entries of each type the read held and the oldest and newest time in it. No text.
+// The two times are the smallest and largest, not the first and last row, so they say the same thing whichever order
+// the route was asked for — the read above asks for the newest first, where a row's position is the reverse of its age.
+// It reports nothing about what the read did not reach, because the route gives nothing to report it from: a cursor
+// comes back for any non-empty page, so a field reading one as "the session holds more" said `true` for every session
+// whose entries all fit in one read (readPage records the reading).
 // `rows: null` is the shape of a read that gave no page — a refusal, a status the reader cannot use, or a service that
 // did not answer — and is never a page of none: an empty page reports `count: 0`. A caller that collapsed the two
 // would read a session the service refused or never answered for as a session nobody has typed into.
-export function describe(rows, { status, cursor } = {}) {
+export function describe(rows, { status } = {}) {
   if (!rows) return { status, rows: null };
   const types = {};
   for (const row of rows) types[row.type ?? 'unknown'] = (types[row.type ?? 'unknown'] ?? 0) + 1;
   const times = rows.map((row) => row.time).filter((time) => time !== null);
   return { status, count: rows.length, types, oldest: times.length ? Math.min(...times) : null,
-    newest: times.length ? Math.max(...times) : null, more: text(cursor) };
+    newest: times.length ? Math.max(...times) : null };
 }
 
 // One authenticated read of one bounded tail, with no child process, no retry and no second request. The cursor the
-// route answers with is reported and never sent back: following it is what the order this read asks for refuses, and
-// what the size of a page makes unaffordable. A caller reads it as "the session holds more than this", nothing else.
+// route answers with is carried out of here unread: following it is what the order this read asks for refuses, and
+// what the size of a page makes unaffordable.
+// **A cursor is not a count of what remains.** Read on 2026-12-29 on 2.7.0: `limit=200&order=desc` answered 87, 93 and
+// 109 rows on three sessions — every entry each of them had, short of the limit — and each page carried `cursor.next`
+// anyway; following one answered 200 with no rows, 50 bytes, and `cursor.next: null`. So a cursor comes back for any
+// non-empty page, which is what `count` already says, and nothing here reads it as the session holding more.
 // A service that recorded itself and then stopped, a read that outruns its bound, and a body that is not a page each
 // answer `status: 'unreachable'` with no
 // rows, which is a failed read and not an absence of entries. Nothing here throws, so no caller is left with a
@@ -162,7 +172,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
   const route = serviceRoute(serviceFile(env));
   if (!route) return { status: 'no service records itself where this command can read it' };
   const page = await readPage(route, sessionID, { type });
-  return describe(page.rows, { status: page.status, cursor: page.cursor });
+  return describe(page.rows, { status: page.status });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {

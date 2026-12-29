@@ -96,12 +96,21 @@ each with its seconds, its `git` calls, and its other child processes, and a lin
 the numbers a change to the suite's time moves. The counts cover the processes a test file's own process starts:
 a command or hook a test starts counts as one, and the processes it starts in turn are not counted.
 The last lines on stderr are the run summary: for each failing file its first failure, by its line in the source, its
-error class, and the cause of a failed command, such as `(disk full)`; what the budget check found; and `Result: exit N` with the reason.
+error class, and the cause of a failed command, such as `(disk full)`; what the run's own checks found; and `Result: exit N` with the reason.
 It is at most 32 lines and 4 KB, so `tail -40` of a [saved log](test-practice.md#keep-the-evidence-of-a-run) shows all of it. It holds no error message, argument, or output, which can carry a
-secret or a private path: read those above it. When only the budget check fails, the summary adds `ℹ fail 1`, so the counts show no pass either.
+secret or a private path: read those above it.
+When the tests pass and one of the run's own checks fails, the summary adds `ℹ fail 1`, so the counts show no pass either.
 A run that names its own `--test-reporter`, in its arguments or `NODE_OPTIONS`, keeps that output alone: its summary names no failing file, only the
-budget check and the exit status.
+run's own checks and the exit status.
 A file run alone, `node --test test/<name>.test.mjs`, still works the same way, with no table or summary.
+
+Besides the budget, the script judges the name filter it was given. A run with `--test-name-pattern`, in its arguments
+or `NODE_OPTIONS`, exits 1 when no test case ran at all, naming the filter: `node --test` has no mode that fails on an
+empty selection, and counts each file it ran as one passing test of its own, so a filtered run that selected nothing
+would otherwise answer `pass` about nothing. A filtered run that names its own `--test-reporter` exits 1 too, since that
+reporter is where the count of cases comes from, and an unread count is no count of zero. This is what makes the script,
+rather than bare `node --test`, the way to run one case by name
+([the mutation rule](test-practice.md#keep-the-evidence-of-a-run)).
 
 The runner inherits standard input and output and retains no output file: follow the
 [private log rule](test-practice.md#keep-the-evidence-of-a-run) when saving a run.

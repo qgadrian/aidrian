@@ -2,8 +2,15 @@
 // `tail` keeps.
 //
 // The default export is a `node --test` reporter. It writes one JSON line a failing test, { file, at, source, kind },
-// one a skipped case, { file, why, reason }, and the runner's own output stays as it is. `formatSummary` turns those
-// lines, and what the run judged itself, into the summary.
+// one a skipped case, { file, why, reason }, one last line of the test cases the run really ran, { cases }, and the
+// runner's own output stays as it is. `formatSummary` turns those lines, and what the run judged itself, into the summary.
+//
+// The count exists because `--test-name-pattern` has no mode that fails on an empty selection: a pattern that matches
+// no test leaves node running each test file and counting the file itself as one passing test, so the run exits 0 and
+// reports `tests 1, pass 1` with no case in it (confirmed on node v24.21.0). The cases are read from the per-file
+// `test:summary` counts, which node gives a file of its own, since the root's own count is those files; with no process
+// isolation there are no per-file summaries and the root's count is the cases. `nameFilters` says whether the run asked
+// for a filter at all, and scripts/run-tests.mjs fails a run whose filter selected nothing.
 //
 // A skipped case is no pass. A case the run turned off, as AIDRIAN_SKIP_HOSTS=1 turns the host cases off, is a
 // different fact from one whose host is not installed, and both differ from one this machine cannot run at all, so a
@@ -23,6 +30,8 @@ const MAX_FILES = 10;
 const MAX_PROBLEMS = 5;
 const MAX_LINE = 160;
 const MAX_BYTES = 4096;
+// How much of a test-name filter a message carries: enough to recognize the words, never a whole pattern of its own.
+const MAX_FILTER = 80;
 
 // Why a failed command or file call failed, by the words git, the shell, or the system uses for it.
 const CAUSES = [
@@ -134,10 +143,18 @@ export function skipOf({ file, skip, todo }, { root }) {
   return { file: shown(file ?? 'unknown', root), why: found ? found[1] : 'other', reason: kept ? text : '' };
 }
 
+// The test cases a `test:summary` event says ran, or null for an event that carries no count of them.
+const casesOf = (data) => (Number.isInteger(data?.counts?.tests) ? data.counts.tests : null);
+
 export default async function* failures(events) {
   const root = process.cwd();
   const printed = new Map();
+  // Each file's own count, and the root's, kept apart: in a run with a file per process the root counts the files.
+  const counted = { files: [], all: null };
   for await (const { type, data } of events) {
+    const cases = type === 'test:summary' ? casesOf(data) : null;
+    if (cases !== null && data.file) counted.files.push(cases);
+    if (cases !== null && !data.file) counted.all = cases;
     const skipped = type === 'test:pass' ? skipOf(data, { root }) : null;
     if (skipped) yield `${JSON.stringify(skipped)}\n`;
     // The error class alone of what a file printed, such as `SyntaxError` or `Error ERR_MODULE_NOT_FOUND`.
@@ -147,6 +164,9 @@ export default async function* failures(events) {
     const failure = type === 'test:fail' ? failureOf(data, { root, printed: printed.get(path.resolve(root, data.file ?? '')) }) : null;
     if (failure) yield `${JSON.stringify(failure)}\n`;
   }
+  // Last, once every summary is in: the files' counts when the run gave each file its own process, else the root's.
+  const all = counted.files.length ? counted.files.reduce((total, cases) => total + cases, 0) : counted.all;
+  if (all !== null) yield `${JSON.stringify({ cases: all })}\n`;
 }
 
 // The arguments that add this reporter, writing to `file`, and the default one, which node takes away once any is named;
@@ -155,11 +175,48 @@ export default async function* failures(events) {
 // summary names no failing file. No word that starts this way is another option's value: node refuses the run with
 // `--test-name-pattern requires an argument`. After a file it is the test's own word, and the run only loses those lines.
 export function reporterArgs(args, file, { tty, major, env = '' } = {}) {
-  // NODE_OPTIONS splits at spaces outside double quotes.
-  const words = [...args, ...(env.match(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/gu) ?? []).map((word) => word.replaceAll('"', ''))];
+  const words = optionWords(args, env);
   if (words.some((word) => /^--test[-_]reporter/u.test(word))) return [];
   return [`--test-reporter=${import.meta.url}`, `--test-reporter-destination=${file}`, `--test-reporter=${tty || major >= 23 ? 'spec' : 'tap'}`, '--test-reporter-destination=stdout'];
 }
+
+// Every word a run was given, its arguments and then `env`, the NODE_OPTIONS text, which splits at spaces outside
+// double quotes.
+const optionWords = (args, env = '') => [...args, ...(env.match(/(?:[^\s"]|"(?:\\.|[^"\\])*")+/gu) ?? []).map((word) => word.replaceAll('"', ''))];
+
+// The test-name filters a run was given, each as the pattern's own text, short and with no control character in it, or
+// the option's name where the pattern is another word this never sees, as the last word of NODE_OPTIONS is. None means
+// the run asked for no filter, so every case its files hold ran and nothing had to select one.
+// Node takes the option in either spelling, with the pattern after `=` or as the next word, and refuses a run whose
+// filter has no argument, so no word that starts this way is another option's value. After a file it is the file's own
+// argument and node ignores it; a run that only looks filtered is read as one, since both have to say what ran.
+export function nameFilters(args, env = '') {
+  const words = optionWords(args, env);
+  return words.flatMap((word, at) => {
+    const named = /^--test[-_]name[-_]pattern(?:=([^]{0,2000}))?$/u.exec(word);
+    if (!named) return [];
+    return [clip(named[1] ?? words[at + 1] ?? word, MAX_FILTER)];
+  });
+}
+
+// What a run whose `filters` selected no test case says, and what to do about it, or nothing when the filter selected a
+// case or the run asked for none. `node --test` has no mode that fails on an empty selection: it runs every file the run
+// names and counts each file itself as one passing test, so `--test-name-pattern zzz test/a.test.mjs` exits 0 and prints
+// `tests 1, pass 1` with no case in it. A run that takes a fix away to watch its case fail then reads that as the case
+// passing without the fix, and renaming or rewording the case empties the filter with no sign of it, so what such a run
+// writes into a pull request or a lesson is a proof about nothing. `cases` is what the reporter counted, or null when it
+// wrote no count: a run that names its own reporter is refused too, rather than passed as if its filter had selected
+// something, because an empty selection cannot be told from a real one without the count.
+export function emptyFilter(filters, cases) {
+  if (!filters.length) return [];
+  const given = filters.map((filter) => `\`${filter}\``).join(', ');
+  if (cases === null) {
+    return [`The test cases the name filter ${given} selected could not be counted, because this run names its own test reporter: run it without --test-reporter, or with no filter.`];
+  }
+  return cases === 0 ? [`The name filter ${given} selected no test case, so this run proves nothing about one: node counts each test file it ran as one passing test of its own. ${FILTER_WAY_OUT}`] : [];
+}
+
+const FILTER_WAY_OUT = 'Read the case name from the test file and filter on words it holds, or run the file with no filter (docs/test-practice.md, Keep the evidence of a run).';
 
 const clip = (text, max = MAX_LINE) => {
   const line = text.replace(/\p{C}+/gu, ' ');
@@ -202,12 +259,14 @@ function skipLines(skipped) {
 }
 
 // The run's last lines: what failed, then the exit status on a line of its own. `problems` are the run's own findings,
-// such as a file over its budget; with the runner passed they count as one failure in the runner's own words, so a
-// reader of the counts alone never takes the run for a pass. `status` is what the process exits with, whatever is held here.
+// such as a file over its budget or a name filter that selected no case; with the runner passed they count as one
+// failure in the runner's own words, so a reader of the counts alone never takes the run for a pass. The lines above
+// name which check found what, so the reason names no single one of them.
+// `status` is what the process exits with, whatever is held here.
 export function formatSummary({ status, code, signal = null, ran = 0, failed = [], problems = [], skipped = [] }) {
   const passed = code === 0;
   const reason = passed
-    ? (status === 0 ? (ran ? 'the tests and the child-process budget passed' : 'no test file ran') : 'the tests passed and the child-process budget check failed')
+    ? (status === 0 ? (ran ? 'the tests and the checks of the run passed' : 'no test file ran') : 'the tests passed and a check of the run failed')
     : signal ? `${signal} ended the test runner` : 'the test runner failed';
   const lines = [...failureLines(failed), ...some(problems.map((line) => clip(line, 240)), MAX_PROBLEMS, (more) => `and ${more} more`), ...skipLines(skipped)];
   if (!passed && !failed.length) lines.push('No failing test file is named here: read the test runner\'s own output.');

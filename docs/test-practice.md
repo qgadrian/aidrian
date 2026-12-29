@@ -3,7 +3,8 @@
 Start with the failure a user would notice. Run the smallest case that reproduces it before the fix,
 then run the same case after it. Record the command, the wrong result and the corrected result.
 A setup error is not proof of the bug. A skipped case, an empty selection or a missing measurement
-is not a pass or a measured zero.
+is not a pass or a measured zero. The selection a case name filters is the one that empties silently, and
+[Keep the evidence of a run](#keep-the-evidence-of-a-run) holds the command form that refuses it.
 Attribute the failure before it counts: read why the case failed, and shape the fixture so only the guard
 under test can decide it. A case can fail for a missing import rather than for the behaviour, and it can pass
 with its guard removed because something else refused the same thing — a write-boundary case seeded the limits
@@ -47,6 +48,15 @@ claims about `aidrian pr checks`.
   fails for the reason under test: what such a restore costs is the evidence, not the work, which is why the
   clean tree comes first. This repository ships no mutation helper, so the run a session writes for one task
   carries the rule.
+- Run one case by name as `node scripts/run-tests.mjs --test-name-pattern '<words>' test/<file>.test.mjs`, or the same
+  words after `npm test --`, never as `node --test --test-name-pattern '<words>' <file>`. Node has no mode that fails
+  on an empty selection: a pattern that matches no case leaves it running every file it was given, counting each file
+  itself as one passing test, so the run exits 0 and prints `tests 1, pass 1` with no case in it (node v24.21.0). A run
+  that takes the fix away then reads that as the case passing without the fix, which is how renaming or rewording a case
+  turns the proof a pull request body and a lesson's expect line carry into a claim about nothing. The script reads the
+  cases the run really ran and exits 1 when a filter selected none, naming the filter, so the command cannot answer
+  `pass` about nothing; a filtered run that names its own `--test-reporter` is refused the same way, because that
+  reporter replaces the count ([the run summary](contributing.md#build-and-check)).
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.
 

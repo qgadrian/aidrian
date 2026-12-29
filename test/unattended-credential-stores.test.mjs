@@ -3,12 +3,16 @@
 // rule over every host, read from each adapter's `credentialStores` (lib/hosts/index.mjs), and it is no transcript
 // rule: nothing in a store is proof that a Human typed, so its refusal never says so.
 //
-// The places decide nothing here, which is why the rule stands on its own. `CODEX_HOME` and `OPENCODE_CONFIG_DIR` name
-// a folder their host reads its login and its config from, and a person may point either at a folder of the checkout
-// they work in; before this rule such a store lay inside the session's own worktree, the one place every other rule
-// lets a write through, and both the file tools and the shell wrote it. A store under a dot entry of the account's home
-// folder is refused by the home dot rule anyway, and this rule defers to it there, since that message names how to read
-// a file there, which a session reading its own saved output beside a store needs.
+// The places decide nothing here, which is why the rule stands on its own. A host reads its login and its config from
+// the folder its own variable names, and a person may point that variable at a folder of the checkout they work in;
+// before this rule such a store lay inside the session's own worktree, the one place every other rule lets a write
+// through, and both the file tools and the shell wrote it, by a literal path and through the variable alike.
+//
+// The entry always refuses and only its words change (storeWords): where the home dot entry rule would refuse the same
+// path anyway it speaks as that rule, whose message names how to read a file there, which a session reading its own
+// saved output beside a store needs. It never steps aside, because which rule runs depends on the places: a dotfiles
+// checkout under a dot entry of the account home is both, and an entry that stood aside there would leave the write to
+// the holder branch, which passes it.
 //
 // The write guard runs unconditionally on Claude Code and Codex and under `sessionGuards: true` on OpenCode
 // (docs/hooks.md, the agent gates row), so the reachable shape is a guarded Claude Code or Codex session writing
@@ -34,10 +38,15 @@ const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-
 const SESSION = 'feed00aa-0000-4000-8000-0000000000aa';
 // What a refusal must say, and what it must never say instead.
 const STORE = /a host's credential store, the logins and local service state a later session of that host reads as its own/u;
+const HELD = /a folder that holds a host's credential store, whose removal or move takes along the logins and local service state/u;
 const TRANSCRIPT = /transcript/iu;
-// The rule the guard already had for a store under a dot entry of the account's home folder, which this one defers to.
+// The rule the guard already had for a path under a dot entry of the account's home folder that no place holds, whose
+// words the store entry borrows there, and the two routes those words carry.
 const HOME_ENTRY = /a dot file or folder of the user's home folder/u;
+const READ_ROUTE = /to read it, use the host's file read tool with an offset and a limit, or `cat`/u;
+const SCRATCH_ROUTE = /write scratch files in /u;
 
+// process-proof: the guard reads a repository's checkouts and git folders from real git, so a fixture worktree counts as a place the session may write only when git itself lists it.
 const gitIn = (dir) => (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { encoding: 'utf8', stdio: 'pipe' });
 
 const write = (file) => ({ tool_name: 'Write', tool_input: { file_path: file, content: '{}' } });
@@ -46,18 +55,26 @@ const bash = (command) => ({ tool_name: 'Bash', tool_input: { command } });
 // A project on `main` with a linked worktree the session SESSION started in, marked unattended there, and a home, state,
 // temporary and XDG folder of its own. `CODEX_HOME` and `OPENCODE_CONFIG_DIR` name folders of that worktree, as a person
 // who keeps a project's host config in the checkout sets them, and `XDG_DATA_HOME` one of the temporary folder.
-function fixture(t) {
+// With `dotted`, the checkout and its worktree lie under a dot entry of the account's home folder, as a dotfiles
+// repository does: the layout where a target is both a home dot entry and inside a place.
+function fixture(t, { dotted = false } = {}) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stores-')));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const [dir, state, home, temp, xdg, worktree] = ['main', 'state', 'home', 'tmp', 'xdg', 'wt'].map((name) => path.join(root, name));
-  for (const each of [dir, state, home, temp, xdg]) mkdirSync(each, { recursive: true });
+  const [state, home, temp, xdg] = ['state', 'home', 'tmp', 'xdg'].map((name) => path.join(root, name));
+  const dir = dotted ? path.join(home, '.dotfiles') : path.join(root, 'main');
+  const worktree = dotted ? path.join(home, '.dotfiles-wt') : path.join(root, 'wt');
+  for (const each of [state, home, temp, xdg, dir]) mkdirSync(each, { recursive: true });
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state } }));
   writeFileSync(path.join(dir, 'README.md'), '# widgets\n');
   const git = gitIn(dir);
+  // process-proof: placesOf gives no places at all unless git reads the mark's root as a repository, so without a real one here every store would be judged under a limited hold instead of the session's own places.
   git('init', '-q', '-b', 'main');
+  // process-proof: git adds no worktree to a repository with no commit, and the store paths under test lie in that worktree.
   git('add', '.');
+  // process-proof: the committed .aidrian/config.json is what loadConfig reads for the state folder the places are built from.
   git('commit', '-q', '-m', 'config');
+  // process-proof: only a linked worktree git lists satisfies startTop, which is what makes the folder holding the stores a place the session may write, and so this rule the only one that refuses there.
   git('worktree', 'add', '-q', '-b', 'feat/x', worktree);
   const codex = path.join(worktree, '.codex');
   const opencode = path.join(worktree, 'tools', 'oc');
@@ -80,18 +97,20 @@ function fixture(t) {
   return { root, dir, state, home, temp, xdg, worktree, codex, opencode, env, mark, project, config, ask };
 }
 
+// The stores this fixture puts inside a place the session may write, each with a file in it: the login file, the config
+// file and the database, and the data store under the temporary folder.
+const inPlaces = (fx) => [
+  path.join(fx.codex, 'auth.json'),
+  path.join(fx.opencode, 'opencode.json'),
+  path.join(fx.opencode, 'opencode.db'),
+  path.join(fx.temp, 'share', 'opencode', 'opencode.db'),
+];
+// What the session may still write around them, which the rule must leave alone.
+const control = (fx) => [path.join(fx.worktree, 'src', 'a.ts'), path.join(fx.worktree, 'tools', 'notes.md'), path.join(fx.temp, 'scratch.txt')];
+
 test('an unattended session never writes a host credential store, not even one its own worktree holds', (t) => {
   const fx = fixture(t);
-  // Codex reads its login from `CODEX_HOME/auth.json`, OpenCode its config and provider keys from
-  // `OPENCODE_CONFIG_DIR`, and its database and service password from the XDG folders. Each lies in a place of this
-  // session's: the worktree it started in, or the temporary folder.
-  const targets = [
-    path.join(fx.codex, 'auth.json'),
-    path.join(fx.opencode, 'opencode.json'),
-    path.join(fx.opencode, 'opencode.db'),
-    path.join(fx.temp, 'share', 'opencode', 'opencode.db'),
-  ];
-  for (const file of targets) {
+  for (const file of inPlaces(fx)) {
     for (const input of [write(file), bash(`printf x > ${file}`), bash(`printf x | tee ${file}`), bash(`cp /dev/null ${file}`), bash(`rm -f ${file}`)]) {
       const denial = fx.ask(input);
       assert.ok(denial, `${input.tool_name} ${input.tool_input.command ?? file}`);
@@ -100,32 +119,43 @@ test('an unattended session never writes a host credential store, not even one i
       assert.match(denial.match, /unattended write to a host's credential store/u, file);
     }
   }
-  // The store is in the session's own worktree, so a removal or move of a folder that holds it is refused as well: a
-  // store the next session reads is as lost deleted as rewritten.
-  for (const command of [`rm -rf ${path.join(fx.worktree, 'tools')}`, `rm -rf ${fx.worktree}`, `mv ${fx.codex} ${path.join(fx.worktree, 'old')}`]) {
-    const denial = fx.ask(bash(command));
-    assert.ok(denial, command);
-    assert.match(denial.reason, STORE, command);
-  }
-  // And nothing else of the worktree is held: the rule names the stores, not the folders around them.
-  for (const file of [path.join(fx.worktree, 'src', 'a.ts'), path.join(fx.worktree, 'tools', 'notes.md'), path.join(fx.temp, 'scratch.txt')]) {
+  for (const file of control(fx)) {
     assert.equal(fx.ask(write(file)), null, file);
     assert.equal(fx.ask(bash(`printf x > ${file}`)), null, file);
   }
 });
 
-test('every store each adapter declares is refused, and the one the home dot rule already refuses keeps that rule\'s reason', (t) => {
+// The entry must not step aside for the home dot entry rule, because that rule runs only after the holder branch, and a
+// dotfiles checkout under a dot entry of the account home reaches the holder branch first. The condition that would
+// defeat a deferring rule and the condition that makes the rule necessary are the same condition.
+test('a store in a checkout under a dot entry of the account home is refused, where the home dot rule never runs', (t) => {
+  const fx = fixture(t, { dotted: true });
+  assert.ok(fx.worktree.startsWith(`${fx.home}${path.sep}.`), fx.worktree);
+  for (const file of inPlaces(fx).slice(0, 3)) {
+    for (const input of [write(file), bash(`printf x > ${file}`), bash(`rm -f ${file}`), bash('printf x > "$CODEX_HOME/auth.json"')]) {
+      const denial = fx.ask(input);
+      assert.ok(denial, `${input.tool_name} ${input.tool_input.command ?? file}`);
+      assert.match(denial.reason, STORE, `${file}: ${input.tool_input.command ?? 'Write'}`);
+      assert.doesNotMatch(denial.reason, TRANSCRIPT, file);
+    }
+  }
+  // Removing a folder of that checkout which holds a store is refused as a holder, here too.
+  assert.match(fx.ask(bash(`rm -rf ${path.join(fx.worktree, 'tools')}`))?.reason ?? '', HELD);
+  // The same checkout's ordinary files stay writable: the dot entry above them refuses nothing the holder branch grants.
+  for (const file of control(fx).slice(0, 2)) assert.equal(fx.ask(write(file)), null, file);
+});
+
+test('every store each adapter declares is refused, and the one the home dot rule would refuse anyway keeps that rule\'s words', (t) => {
   const fx = fixture(t);
   const stores = credentialStores({ env: fx.env, home: fx.home });
   assert.ok(stores.includes(path.join(fx.home, '.codex', 'auth.json')), stores.join(', '));
   assert.ok(stores.includes(path.join(fx.home, '.local', 'state', 'opencode')), stores.join(', '));
   assert.ok(stores.includes(path.join(fx.xdg, 'opencode')), stores.join(', '));
-  assert.ok(stores.includes(fx.codex) === false && stores.includes(path.join(fx.codex, 'auth.json')), 'the login file, not its folder');
-  // Each is refused. Under a dot entry of the account's home folder the home dot rule refuses it anyway, and this rule
-  // defers to it: that message names how to read a file there, which a session reading its own saved output beside a
-  // store needs. Everywhere else the store rule is the only one that refuses, and it says so.
+  assert.ok(!stores.includes(fx.codex) && stores.includes(path.join(fx.codex, 'auth.json')), 'the login file, not its folder');
   for (const store of stores) {
     const file = /\.jsonc?$/u.test(store) ? store : path.join(store, 'opencode.db');
+    // A store under a dot entry of the account home that no place holds: the home dot rule would refuse it anyway, so
+    // the entry speaks as that rule. Anywhere else the store rule is the only one that refuses, and it says so.
     const dotted = store.startsWith(`${fx.home}${path.sep}.`);
     const denial = fx.ask(write(file));
     assert.ok(denial, file);
@@ -156,8 +186,60 @@ test('a glob that may reach a store inside the session\'s own worktree is refuse
     assert.ok(denial, command);
     assert.match(denial.reason, STORE, command);
   }
-  // A glob of the worktree that reaches no store still runs.
-  assert.equal(fx.ask(bash(`rm -rf ${path.join(fx.worktree, 'src')}/*.ts`)), null);
+  assert.equal(fx.ask(bash(`rm -rf ${path.join(fx.worktree, 'src')}/*.ts`)), null, 'a glob of the worktree that reaches no store');
+});
+
+// A host's own documentation spells a store through the variable that places it, so that is the form a session writes.
+// The guard saw a target it could not place and passed it, while every literal spelling of the same store was refused.
+// The variables come from the adapters' stores and the environment (storeVariables), never from a list in shared code.
+test('a store named through the variable that places it is refused, as its literal path is', (t) => {
+  const fx = fixture(t);
+  for (const command of [
+    'printf x > "$CODEX_HOME/auth.json"', 'printf x > "${CODEX_HOME}/auth.json"', 'printf x > $CODEX_HOME/auth.json',
+    'printf x > "$OPENCODE_CONFIG_DIR/opencode.json"', 'printf x > "$XDG_DATA_HOME/opencode/auth.json"',
+    'printf x > "$XDG_STATE_HOME/opencode/service.json"', 'printf x > "$XDG_CONFIG_HOME/opencode/opencode.json"',
+  ]) {
+    const denial = fx.ask(bash(command));
+    assert.ok(denial, command);
+    assert.match(denial.reason, STORE, command);
+  }
+  // Removing the folder a variable names takes the store in it along, and says so.
+  assert.match(fx.ask(bash('rm -rf "$CODEX_HOME"'))?.reason ?? '', HELD);
+  // A variable that places no store is written out by nothing here: the temporary folder stays writable.
+  assert.equal(fx.ask(bash('printf x > "$TMPDIR/scratch.txt"')), null, 'a variable that places no store');
+});
+
+// A folder that only holds a store is no store. A session told to remove its own worktree would otherwise read that the
+// worktree is a credential store, name no store and get no next action, and most plausibly conclude the guard is wrong.
+test('a folder that only holds a store is refused as a holder, naming the store and the next step', (t) => {
+  const fx = fixture(t);
+  for (const command of [`rm -rf ${fx.worktree}`, `rm -rf ${path.join(fx.worktree, 'tools')}`, `mv ${fx.codex} ${path.join(fx.worktree, 'old')}`]) {
+    const denial = fx.ask(bash(command));
+    assert.ok(denial, command);
+    assert.match(denial.reason, HELD, command);
+    assert.doesNotMatch(denial.reason, new RegExp(`${STORE.source}, which`, 'u'), `${command}: the folder holds a store, it is not one`);
+    assert.ok(denial.reason.includes(path.join(fx.codex, 'auth.json')) || denial.reason.includes(fx.opencode), `names the store: ${denial.reason}`);
+    assert.match(denial.reason, SCRATCH_ROUTE, command);
+  }
+});
+
+// A host keeps a session's saved tool output beside or inside its store. Where the store falls under a dot entry of the
+// account home the borrowed words carry the read route; where a variable puts it elsewhere the store's own words must.
+test('the store refusal carries the read and scratch routes wherever the store lies', (t) => {
+  const fx = fixture(t);
+  const saved = path.join(fx.temp, 'share', 'opencode', 'tool-output', 'tool_1');
+  const code = (body) => bash(`python3 - <<'E'\n${body}\nE`);
+  for (const input of [
+    code(`import json\nd=json.load(open('${saved}'))\nprint(json.dumps([e['id'] for e in d]))`),
+    code(`s=open('${saved}').read()\nprint(s[0:9])\nopen('${saved}', 'w').write(s[0:9])`),
+  ]) {
+    const reason = fx.ask(input)?.reason ?? '';
+    assert.match(reason, STORE, input.tool_input.command);
+    assert.match(reason, READ_ROUTE, input.tool_input.command);
+  }
+  assert.match(fx.ask(write(saved))?.reason ?? '', SCRATCH_ROUTE, 'a direct write names where scratch goes');
+  // A plain sliced read of its own saved output still runs: this rule refuses writes.
+  assert.equal(fx.ask(code(`s=open('${saved}').read()\nprint(s[1900:24000])`)), null, 'a plain sliced read');
 });
 
 test('the agent gate hook refuses the write it is delivered with', async (t) => {
@@ -167,6 +249,9 @@ test('the agent gate hook refuses the write it is delivered with', async (t) => 
   assert.equal(refused.status, 2, refused.stderr);
   assert.match(refused.stderr, STORE);
   assert.doesNotMatch(refused.stderr, TRANSCRIPT);
+  const byVariable = await run(bash('printf x > "$CODEX_HOME/auth.json"'));
+  assert.equal(byVariable.status, 2, byVariable.stderr);
+  assert.match(byVariable.stderr, STORE);
   const passed = await run(write(path.join(fx.worktree, 'src', 'a.ts')));
   assert.equal(passed.status, 0, passed.stderr);
 });

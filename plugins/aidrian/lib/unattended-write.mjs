@@ -15,7 +15,7 @@
 // writes its own config.
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
-import { tmpdir, userInfo } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
 
 import { projectRuleReason } from './agent-gates.mjs';
@@ -64,6 +64,9 @@ const TRANSCRIPTS = 'the host\'s session transcripts, the proof that a Human typ
 // transcript's: nothing there is proof that a Human typed, and the harm is that the next session of that host reads
 // what this one wrote as its own login, provider key, or service password.
 const STORES = 'a host\'s credential store, the logins and local service state a later session of that host reads as its own';
+// A folder that only holds such a store, which its removal or move takes along: the folder is no store itself, so the
+// refusal says what lies in it, as HELD_CHECKOUT does for a checkout, and names the store a session is to leave alone.
+const HELD_STORE = 'a folder that holds a host\'s credential store, whose removal or move takes along the logins and local service state a later session of that host reads as its own';
 // A text that names a dot entry of the home folder.
 // A home dot entry no other entry names, such as a host's own job folder but for the session's own scratch folder in it
 // (ownScratch): an agent told its scratch folder is there writes it again, so its refusal names the places scratch work
@@ -122,10 +125,21 @@ const gitBudget = () => (Number.isFinite(remainingMs()) ? { timeout: Math.max(1,
 // path's fold (foldPath), which refusedHit compares, `allows(target, folder)` the paths inside a refused folder that
 // pass, and `always` an entry a write to a folder that holds it meets even when that folder is a place itself, as a
 // checkout nested in the session's worktree is met by `rm -rf` of the worktree.
-const refuser = (list) => (file, what, folder = false, allows = null, always = false) => {
+const refuser = (list) => (file, what, folder = false, allows = null, always = false, words = null) => {
   const at = real(file);
-  list.push({ path: at, fold: foldPath(at), spelled: file, what, folder, allows, always });
+  list.push({ path: at, fold: foldPath(at), spelled: file, what, folder, allows, always, words });
 };
+
+// The refused entry `entry` as a session reads it for the real, case-folded path `target`, which `held` says was met
+// because it holds the entry rather than lies in it: an entry with `words` (userRefused's credential stores) chooses its
+// own by the target, so one rule can speak as the rule that would refuse that same path anyway, and can say that a
+// folder holds the thing refused rather than is it. Every other entry reads as written.
+const spoken = (entry, target, held) => ({ ...entry, ...(entry.words?.(target, held) ?? {}) });
+
+// The place of `places` that holds the real, case-folded path `target`, or undefined: the folders a write inside passes
+// by, asked in the order placeOf asks them. placeOf reads it, and so does userRefused's homeDotWords, to tell whether
+// placeOf would reach the home dot entry rule for that target at all; one expression, so the two cannot drift apart.
+const holderOf = (places, target) => [...places.specific, ...places.reviews, places.worktree, ...(places.made ?? [])].find((dir) => dir && isWithin(dir, target));
 
 // The places a session no Human attends may write, for the session whose mark is `mark`, or null when they cannot be
 // told: { limited, pending, specific, reviews, worktree, temp, refused, later, home }, each path real and case-folded.
@@ -198,16 +212,34 @@ function userRefused(refuse, user, env, places) {
   // through. A `.json` or `.jsonc` name is a file, met through a hard link to it as well, as hostRefused types a name;
   // any other is a folder, refused with all it holds, and `always`, so a removal or move of a folder that holds one, the
   // session's own worktree included, is refused too: a store a later session reads is as lost deleted as rewritten.
-  // Where the home dot rule refuses the target anyway (homeDotRefuses, the test placeOf makes), this rule defers to it:
-  // a store under a dot entry of the account's home folder was never the gap, and that rule's message names how to read
-  // a file there, which a session reading its own saved output beside a store needs, so the reason it reads stays the one
-  // tuned for the place. A folder a host gave the session as its own scratch folder is no such entry here, as placeOf
-  // reads it, so a store that held one is refused rather than passed.
-  const homeDotRefuses = (target) => isWithin(places.home, target)
+  // The entry always refuses, and only its words change (`words`, spoken). It never steps aside for another rule: which
+  // rule runs depends on the places, and a store under a dot entry of the account's home folder may lie in a place as
+  // well, as a dotfiles checkout under the home folder does, so an entry that stood aside there would leave the write to
+  // the holder branch, which passes it. That is the layout this rule exists for, since a checkout under a dot folder of
+  // the home folder is the likeliest place for a person to point a host's config variable at.
+  for (const store of credentialStores({ env, home: user })) {
+    refuse(store, STORES, !protectedFile(path.basename(store)), null, true, storeWords(places, store));
+  }
+}
+
+// The words the credential-store entry `store` gives for the real, case-folded path `target`, which `held` says only
+// holds the store (spoken):
+//   - held: that the folder holds the store and what goes with it, naming the store, as the held-checkout sentence names
+//     a checkout. A session told to remove its own worktree would otherwise read that the worktree is a credential store.
+//   - a path the home dot entry rule would refuse anyway, which is one under a dot entry of the account's home folder
+//     that no place holds (holderOf, the branch placeOf reaches after the refused entries) and that is no folder a host
+//     gave this session as its own scratch folder: that rule's own words, which name how to read a file there and where
+//     scratch files go. A session reading a slice of its own saved tool output beside a store needs them, and this rule
+//     refuses the write either way, so the message it reads stays the one tuned for the place rather than for the entry.
+//   - anything else: the store itself, with the scratch route, since the same saved output lives under a store a host's
+//     variable put outside those entries and a session refused there needs the same next step.
+const storeWords = (places, store) => (target, held) => {
+  if (held) return { what: `${HELD_STORE} (${store})`, scratch: true };
+  const dotted = !holderOf(places, target) && isWithin(places.home, target)
     && path.relative(places.home, target).split(path.sep)[0].startsWith('.')
     && !ownScratch(places, target).some((dir) => isWithin(dir, target));
-  for (const store of credentialStores({ env, home: user })) refuse(store, STORES, !protectedFile(path.basename(store)), homeDotRefuses, true);
-}
+  return dotted ? { what: HOME_DOT_ENTRY, scratch: true } : { what: STORES, scratch: true };
+};
 
 // The user's and the system's git config files git names under `env`: a git call each, so read only when needed.
 function laterRefused(env) {
@@ -667,7 +699,8 @@ function refusedHit(target, spelled, entries, { own, holds }) {
   for (const entry of entries) {
     checkDeadline();
     const inside = meets(entry.path, target, entry.folder) ? !entry.allows?.(target, entry.path) : meets(entry.fold, folded, entry.folder);
-    if (inside || (holds && (!own || entry.always) && folded !== entry.fold && isWithin(folded, entry.fold)) || (!entry.folder && sameFile(entry.spelled, spelled))) return entry;
+    const held = holds && (!own || entry.always) && folded !== entry.fold && isWithin(folded, entry.fold);
+    if (inside || held || (!entry.folder && sameFile(entry.spelled, spelled))) return spoken(entry, target, held && !inside);
   }
   return null;
 }
@@ -696,7 +729,7 @@ function placeOf(target, spelled, places, { holds = true } = {}) {
     const late = refusedHit(target, spelled, places.later(), { own, holds });
     return late ? { refused: late } : null;
   };
-  const holder = [...places.specific, ...places.reviews, places.worktree, ...(places.made ?? [])].find((dir) => dir && isWithin(dir, target));
+  const holder = holderOf(places, target);
   if (holder) return gitEntry(holder, target, spelled) ?? passes();
   const below = isWithin(places.home, target) ? path.relative(places.home, target).split(path.sep)[0] : '';
   const inScratch = scratch.some((dir) => isWithin(dir, target));
@@ -954,12 +987,35 @@ export function unattendedWriteDenial(given, { names: { human } }, { mark = null
 function spelledOut(input, places, env) {
   const command = bashCall(input) ? input.tool_input?.command : opaqueShellCommand(input);
   if (typeof command !== 'string') return { input, unread: null, folders: [] };
-  const names = scratchVariables().filter((name) => shellPlain(command).includes(name));
+  const plain = shellPlain(command);
+  const names = scratchVariables().filter((name) => plain.includes(name));
   const known = names.length > 0 && bashCall(input) ? places()?.variables ?? [] : [];
-  const { command: named, unread } = spellVariables(command, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
+  // The store variables are written out first, and their own `unread` is dropped: `unread` means the host's variable for
+  // the session's own folder, which is what the denial that reads it says.
+  const { command: resolved } = spellVariables(command, storeVariables(env, plain));
+  const { command: named, unread } = spellVariables(resolved, names.map((name) => known.find((each) => each.name === name) ?? { name, folder: null }));
   if (!bashCall(input)) return { input, unread, folders: [] };
   const { command: written, folders } = spellHome(named, env);
   return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders };
+}
+
+// The variables of `env` that place a host's credential store, as spellVariables takes them: { name, folder }. A host
+// reads its login and its config from the folder its own variable names, and its documentation spells a store that way,
+// so `printf x > "$VAR/auth.json"` is the form a session is likeliest to write; without this the guard saw a target it
+// could not place and passed it, while every literal spelling of the same store was refused.
+// A variable counts when the command's plain text names it and its value is an absolute path that a store is at or
+// inside. One at or above the account's home folder does not, which leaves HOME and the folders above it to spellHome
+// and to the home dot rule, whose words a test of this guard already holds. The names come from the adapters' own
+// stores and the environment alone, never from a list in shared code, so a host that moves or renames its variable
+// needs no change here. Accepted residual: a use the writer cannot write out, such as `${VAR%/*}` or one in a command
+// that may set VAR, stays as spelled and is judged by its names alone, which name no store.
+function storeVariables(env, plain, home = env.HOME || homedir()) {
+  const stores = credentialStores({ env, home });
+  if (!stores.length) return [];
+  return Object.entries(env)
+    .filter(([name, value]) => typeof value === 'string' && path.isAbsolute(value) && plain.includes(name))
+    .filter(([, value]) => !isWithin(value, home) && stores.some((store) => isWithin(value, store)))
+    .map(([name, value]) => ({ name, folder: value }));
 }
 
 // The folders a project run's issue session pushes from, as `places` (unattendedPlaces) give them, each { root, common },
@@ -975,7 +1031,10 @@ const READ_ROUTE = 'to read it, use the host\'s file read tool with an offset an
 const TEXT_ROUTE = 'when that text only goes in a file, write the file with the file tool instead, which writes only the file it names';
 function namedRoute({ what }) {
   if (what === TRANSCRIPTS) return READ_ROUTE;
-  return what === HOME_DOT_ENTRY ? `${READ_ROUTE}; ${TEXT_ROUTE}` : TEXT_ROUTE;
+  // A host keeps a session's saved tool output beside or inside its store, so code that only meant to read a slice of
+  // its own output names a store path too: the store's refusal keeps the read route wherever the store lies, not only
+  // where it falls under a dot entry of the home folder and the home dot rule's words carry it.
+  return [HOME_DOT_ENTRY, STORES].includes(what) ? `${READ_ROUTE}; ${TEXT_ROUTE}` : TEXT_ROUTE;
 }
 
 // The denials of unattendedWriteDenial, which say what the call does, to whom (`mark` names an issue session), and why.

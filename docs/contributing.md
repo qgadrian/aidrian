@@ -34,6 +34,10 @@ as a host that is not there ([what a run did not run](test-processes.md#what-a-r
 
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
+A claim that the selection misses a test is no reason to run the whole suite instead: `aidrian test changed --list`
+says what it selected and [`testing.changedAlso`](config.md#testing) which tests a changed path adds, so read both
+against the change at hand, not an earlier session's note: one lane spent 137 minutes on local full suites for a gap
+`changedAlso` had already closed.
 
 `test/repository-contracts.test.mjs` holds the checks of every tracked file, such as the names no file may hold. No changed
 file's name leads to it, so keep it to about a second: it is the file [`testing.changedAlso`](config.md#testing) can add to every change.

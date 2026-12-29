@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { cliCall } from './cli-call.mjs';
+import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { decide } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
@@ -129,6 +130,9 @@ const ROUTE_PHRASES = {
   'SubagentStop hook-subagent-stop.mjs': 'child-Stop',
 };
 const routeKey = (row) => `${row.event} ${row.script}`;
+// The checks the child-Stop route runs, from the causes its hook can send a subagent back for: one phrase for that
+// route cannot see them, since naming the route satisfies it whichever of these the offer leaves out.
+const CHILD_STOP_CHECKS = [...new Set(Object.values(SEND_BACK_CAUSES).map(({ check }) => check).filter(Boolean))];
 // The Bash rules the section names by name, the ones that matter most where nobody attends the session: a private word
 // kept out of public GitHub text, and the three that hold a merge and a ready mark. Each is read back from the hook's
 // own `RULES` table, so a renamed rule fails here rather than leaving the section naming nothing.
@@ -195,6 +199,12 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   const turnOn = offer.slice(at);
   for (const [route, phrase] of Object.entries(ROUTE_PHRASES)) {
     assert.ok(turnOn.includes(phrase), `the "turn them on" choice names nothing for ${route}`);
+  }
+  // One phrase a route is satisfied by naming the route's hook generically, which is how a check the option delivers
+  // went unnamed: the child-Stop hook runs four, and "child-Stop checks" covered them all. The checks are read from
+  // the causes that hook can send a subagent back for, so one added there fails this until the offer names it.
+  for (const check of CHILD_STOP_CHECKS) {
+    assert.ok(turnOn.includes(check), `the "turn them on" choice names no ${check}, which the child-Stop route runs`);
   }
   for (const rule of NAMED_RULES) {
     assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);

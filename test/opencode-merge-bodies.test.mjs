@@ -571,7 +571,16 @@ test('every claim a delivered body makes about the checks command is the answer 
   const exits = new Map();
   for (const [where, text, namesTheExit] of [['the pr-merge-when-green body', waits, true],
     ['docs/providers/opencode.md § Attended skills', guide, false]]) {
-    const matches = [...flatten(text).matchAll(WAIT_CLAUSE)];
+    // R8-12: the mentions are counted apart from the clause, which is what ends this class rather than one wording of
+    // it. Counting only sentences matching the template let a differently phrased second instruction stand beside the
+    // clause - "When `aidrian pr checks --wait` returns `pending`, it exits with status 5." - and say something else
+    // entirely. One mention, and that mention is the clause: a restatement of any wording cannot then exist here.
+    const flat = flatten(text);
+    const mentions = flat.split('`aidrian pr checks --wait`').length - 1;
+    assert.equal(mentions, 1,
+      `${where} names \`aidrian pr checks --wait\` ${mentions} times. Its one mention must be the clause below, so a ` +
+      'second instruction cannot say something the command does not do, whatever words it uses.');
+    const matches = [...flat.matchAll(WAIT_CLAUSE)];
     assert.ok(matches.length <= 1,
       `${where} states the wait clause ${matches.length} times, so a reader meets whichever they reach first and only one of them is held to the command`);
     const [found] = matches;

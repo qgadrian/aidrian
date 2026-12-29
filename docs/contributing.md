@@ -110,11 +110,14 @@ its own arguments, so two of them count each other and neither ever reaches zero
 about an hour. The script is a file run by path for that reason, gives `ps` no pattern at all and matches in its own
 process, and counts a row only when the program it runs is `node` or `npm`, so a shell or a `grep` that merely holds the
 words is no test run (`test/wait-for-quiet.test.mjs`). It judges each visible process row on its own and reads no
-checkout and no working directory, so every `npm test` and `node --test` on the machine counts, another repository's as
-much as this one's: that is the point of waiting on a machine rather than on a branch, and it also means another
-project's suite can hold the wait to its timeout. Those two rows are all it knows, and it knows them wherever they are:
+checkout and no working directory, so an `npm test` or a `node --test` anywhere on the machine counts, another
+repository's as much as this one's: that is the point of waiting on a machine rather than on a branch, and it also means
+another project's suite can hold the wait to its timeout. It counts the rows whose program it can read, and `ps` gives
+no boundary between a program and its arguments: a `node` or an `npm` installed under a path with a space in it, such as
+`/Volumes/Dev Tools/node/bin/node --test test/a.test.mjs`, reads as a program of its own and is missed, so a lane whose
+only run is that one is told the machine is quiet. Those two rows are all it knows, and it knows them wherever they are:
 a wrapper is seen through the rows of what it starts, never through its own. So `npm run test:<name>`, `pnpm test`, or
-`make test` counts from the moment it has an `npm test` or a `node --test` of its own below it, and not before — a
+`make test` counts from the moment it has a readable `npm test` or `node --test` of its own below it, and not before — a
 `make test` whose `npm test` drives Jest counts by that `npm test` row, though no `node --test` ever appears, and what
 the suite under it runs changes nothing. A wrapper that puts neither row on the machine is invisible to it, however
 many tests it runs, and so is every other load, such as `npm run build`, a compiler, or a container build, for which

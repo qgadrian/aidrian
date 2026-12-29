@@ -70,6 +70,13 @@ test('a wrapped suite counts through the run it starts, never through its wrappe
   assert.deepEqual(testRuns(wrapped.join('\n')).map((row) => row.pid), [8004, 8005]);
 });
 
+test('a program under a path with a space is missed, which is the limit the doc states', () => {
+  // `ps -o args=` puts no boundary between the program and its arguments, so a path holding a space cannot be told
+  // from a program followed by an argument. Reading further would make `/bin/sh -c cd /tmp/node && …` a test run.
+  assert.equal(isTestRun(parseRow('  9001 /Volumes/Dev Tools/node/bin/node --test test/a.test.mjs')), false);
+  assert.equal(isTestRun(parseRow('  9002 /Volumes/Dev/node/bin/node --test test/a.test.mjs')), true);
+});
+
 test('a run is named by its runner and its pid, never by its arguments', () => {
   assert.equal(runnerOf(parseRow('  5001 npm test test/private.test.mjs')), 'npm test');
   assert.equal(runnerOf(parseRow('  5002 /usr/bin/node --test /elsewhere/private-checkout/test/a.test.mjs')), 'node --test');

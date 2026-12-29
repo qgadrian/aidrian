@@ -293,6 +293,8 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    attemptWarningDelivery: ({ event, code }) => (code === 0 && ['SessionStart', 'PostToolUse'].includes(event))
+      || (code === 2 && ['PreToolUse', 'PostToolUse', 'Stop'].includes(event)),
     // Tool guards are optional and cannot attest to a question answer. Even a partial
     // shell marker keeps feedback decisions in the Human's independent shell.
     feedbackOwnShell: env => env.OPENCODE === '1' || Boolean(env.OPENCODE_SESSION_ID),

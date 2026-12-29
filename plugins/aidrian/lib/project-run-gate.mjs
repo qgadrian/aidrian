@@ -62,7 +62,6 @@ import path from 'node:path';
 
 import { MACHINE_FILE, nextMachineSeq, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { baseBranchTip, machineSwitch } from './config.mjs';
-import { DEFAULTS } from './config-defaults.mjs';
 import { maskSecrets } from './clean-text.mjs';
 import { writeJson } from './confine-guard.mjs';
 import { pauseSync, resolvedPath } from './fs.mjs';
@@ -71,16 +70,15 @@ import { gateGit, knownPrefix } from './git.mjs';
 import { configPathIn, DEFAULT_CONFIG, foldPath, isGuardedPath, isPolicyPath, knowledgeIn, mayFollowTeamDefault, projectAt, projectId, spellingRule, stateRoot, trailPaths } from './project.mjs';
 import { botProblem, NO_BOT, readHumanSignoffs, signoffProblem } from './review/merge-trust.mjs';
 import { HARNESS_FLOW } from './review/plan.mjs';
-import { baseBranchConfig } from './handoff-continue.mjs';
 import { dropClaim, isStartClaimId, launchBusy, readContainedBrief, readStarted, SESSION_ID } from './handoff-markers.mjs';
 import { credentialStores, detectHost, nestedGlobs, otherPlaceholders, protectedPaths, sessionIdentity } from './hosts/index.mjs';
 import { INDEX_RECIPE, indexFilesOf, shownPath } from './index-edits.mjs';
 import { workflowPaths } from './issue-push-checkout.mjs';
 import { indexedAlways } from './knowledge.mjs';
-import { branchPolicies, defaultBranch, soloOn } from './pr-auto-merge.mjs';
+import { defaultBranch } from './pr-auto-merge.mjs';
 import { FILE_MODES, startLoadProblem, startUnreadable } from './pr-auto-merge-docs.mjs';
 import { chainEnded, lingerLine, lingerProblem, notStopped, releaseAttempts, settleLingering, stopChain } from './project-linger.mjs';
-import { checkedLimit, liftRow, limitEndRows, limitRecorded, pausedTime, pauseOf, pauseRow, recordedPauseRuns } from './project-limit.mjs';
+import { checkedLimit, liftRow, limitEndRows, limitRecorded, pauseOf, pauseRow, recordedPauseRuns } from './project-limit.mjs';
 import { closeVerdict, confineCheck, prepareConfine } from './project-confine.mjs';
 import { ENVIRONMENT_CAUSES, recheckHalt } from './project-recheck.mjs';
 import { ATTEMPT_ENV, cacheVars, registryHosts } from './project-registries.mjs';
@@ -91,8 +89,13 @@ import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from 
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
-import { appendToRun, attendedProblem, haltOf, issueBranch, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
+import { fileOfferLines, fileOfferPrompt, jsonBytes } from './project-kept-files.mjs';
+import { appendToRun, attendedProblem, haltOf, latestHalt, issueBranch, planNext, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
+import { RECOVERY_REQUEST, recoveryAction as validRecoveryAction, recoveryBinding, recoveryConsumption, recoveryInstructions, recoveryRequest, recoverySource, recoveryState, sameRecovery, sameObservation } from './project-recovery-choice.mjs';
+import { readRecoveryInput, storeRecoveryPolicy, loadRecoveryPolicy } from './project-recovery-policy.mjs';
+import { recoveryBudget } from './project-kept-budget.mjs';
 import { custody, custodyWaiverProblem, driverOf, endedIn, hostContinued, isStartRow, ISSUE_ATTEMPTS, latestStart, resultAuthorProblem, resumerProblem, runStore, spentAttempts, startRows, startsOf, timeOf, ATTEMPT_CEILING } from './project-run-guard.mjs';
+import { attemptTiming, hoursOf, PROJECT_PARALLEL, PROJECT_STARTS, settlePolicy, teamPolicy } from './project-run-policy.mjs';
 import { accessProblem, feedbackHeld, guardedFolders, haltAnswer, hostStartProblem, indexLinkProblem, linkTripwire, missingProjectStart, placeHolders, prepareAttempt, runLog, runLogFile, stateWorkFolders, sweepAttempts, unverifiedNote, writeShellVars } from './project-start.mjs';
 import { ancestorProblem, commitFiles, commitGitlinks, isGuarded, namedFiles, pushProblem, repositoryProblem, trustProblem } from './project-trust.mjs';
 import { holdsProblem } from './project-forge-holds.mjs';
@@ -107,12 +110,10 @@ import { markDriver, markUnattended, PENDING_AGE, readBeacon, readDriverMark, re
 
 export { cleanText, ISSUE_ATTEMPTS, RESULT_CAP, validateResult };
 export { DECISION_CLASSES, RESULT_STATUSES } from './project-result.mjs';
+export { attemptTiming, CEILINGS, PROJECT_PARALLEL, PROJECT_STARTS, teamPolicy } from './project-run-policy.mjs';
+export { checkpointAttempt } from './project-checkpoint.mjs';
 // The caps in code: no config, wherever it is read, starts more sessions than these.
-export const PROJECT_STARTS = 1000;
 export const PROJECT_STARTS_PER_DAY = 200;
-export const PROJECT_PARALLEL = 4;
-// The highest value of each projectRun key a read keeps, whatever the config read says.
-export const CEILINGS = Object.freeze({ maxParallel: PROJECT_PARALLEL, maxStarts: PROJECT_STARTS, issueHours: 24 });
 // How long `wait` waits at most, and between reads of the host's listing.
 export const WAIT_DEFAULT = 100;
 // The exit of a refusal that may pass when tried again, as EX_TEMPFAIL: a forge that cannot answer now, or a ledger
@@ -124,7 +125,6 @@ const WAIT_STEP = 30_000;
 // What `wait` keeps free before its deadline beyond the slowest read it took, in ms, so a read it starts ends in time.
 export const WAIT_MARGIN = 2_000;
 const DAY = 24 * 60 * 60 * 1000;
-const HOUR = 60 * 60 * 1000;
 const SKILL = path.join(import.meta.dirname, '../skills/autopilot/SKILL.md');
 const RESUME = (run) => `an attended session lifts it with \`aidrian project resume ${run}\``;
 
@@ -194,67 +194,6 @@ export function guardedFeedback(state, { env }) {
     }
   }
   return { folders: feedbackHeld(state, { env }) };
-}
-
-// The team's projectRun for `project`, as the base branch commits it: through this checkout's git, which only refuses,
-// and through the forge at the repository init pinned, `repository`. { maxParallel, maxStarts, issueHours, solo,
-// unverifiedHosts, workflowSecretsAccepted, forgeProtectionAccepted, outsideSandbox, mcpServers, registries, localBinding,
-// recordedDecisions, fullAuto, reviewer, includeGuardedPaths, includePolicyFiles, requiredChecks } with each number the lowest of the two reads and its
-// CEILINGS value, each switch, recordedDecisions and fullAuto among them, true only when both reads set it, outsideSandbox and
-// registries the names both reads list, mcpServers the servers both reads define alike, `reviewer` the forge's github.reviewer
-// when both reads name the same, else null, `includeGuardedPaths` github.autoMerge.includeGuardedPaths as a switch, and
-// `includePolicyFiles` github.autoMerge.includePolicyFiles as a switch that is on only while `includeGuardedPaths` is,
-// `requiredChecks` the local read's github.requiredChecks strings, of the commit whose workflow files the runner check reads (project-runners.mjs), or
-// { problem }: with `transient` when the forge could not answer now, and with issueHours when it answered and
-// withdrew projectRun.allow. A forge read that fails refuses. With `tip`, the local half is read at that commit, the
-// base the start pinned, and never at the base ref, which may move after the pin.
-export function teamPolicy(project, repository, forge, { tip = null } = {}) {
-  const local = baseBranchConfig(project, 'projectRun', undefined, tip);
-  if (local.why) return { problem: local.why };
-  if (local.config.projectRun.allow !== true) return { problem: 'the base branch\'s config.json does not set projectRun.allow to true, and a working copy cannot turn project runs on' };
-  const prefix = knownPrefix(project.root);
-  if (prefix === null) return { problem: 'git cannot say where the project folder is in the repository, so the forge\'s config cannot be read' };
-  let policies;
-  try {
-    policies = branchPolicies(forge, { repo: `${repository.owner}/${repository.name}`, host: repository.host, base: null }, prefix);
-  } catch (error) {
-    return { problem: `the forge's copy of the default branch's config.json cannot be read (${String(error.message).split('\n')[0]}), so project runs stay off for now`, transient: true };
-  }
-  const pick = (key) => Math.min(local.config.projectRun[key], policies.policy.projectRun[key], CEILINGS[key]);
-  // A refusal the forge answers still carries the hours both reads hold, which wait's settlePolicy never exceeds.
-  if (policies.policy.projectRun?.allow !== true) return { problem: `the default branch ${policies.main} on the forge does not set projectRun.allow to true`, issueHours: pick('issueHours') };
-  const guardedPaths = local.config.github?.autoMerge?.includeGuardedPaths === true && policies.policy.github?.autoMerge?.includeGuardedPaths === true;
-  return {
-    maxParallel: pick('maxParallel'), maxStarts: pick('maxStarts'), issueHours: pick('issueHours'), solo: local.config.solo === true && soloOn(policies),
-    unverifiedHosts: local.config.projectRun.unverifiedHosts === true && policies.policy.projectRun.unverifiedHosts === true,
-    workflowSecretsAccepted: local.config.projectRun.workflowSecretsAccepted === true && policies.policy.projectRun.workflowSecretsAccepted === true,
-    forgeProtectionAccepted: local.config.projectRun.forgeProtectionAccepted === true && policies.policy.projectRun.forgeProtectionAccepted === true,
-    outsideSandbox: bothList(local.config.projectRun.outsideSandbox, policies.policy.projectRun.outsideSandbox),
-    mcpServers: bothAlike(local.config.projectRun.mcpServers, policies.policy.projectRun.mcpServers),
-    registries: bothList(local.config.projectRun.registries, policies.policy.projectRun.registries),
-    localBinding: local.config.projectRun.localBinding === true && policies.policy.projectRun.localBinding === true,
-    recordedDecisions: local.config.projectRun.recordedDecisions === true && policies.policy.projectRun.recordedDecisions === true,
-    fullAuto: local.config.projectRun.fullAuto === true && policies.policy.projectRun.fullAuto === true,
-    reviewer: sameReviewer(local.config.github?.reviewer, policies.policy.github?.reviewer),
-    includeGuardedPaths: guardedPaths,
-    includePolicyFiles: guardedPaths && local.config.github?.autoMerge?.includePolicyFiles === true && policies.policy.github?.autoMerge?.includePolicyFiles === true,
-    // Of the commit `tip` names, the forge's head at a start, so the checks and the workflow files are one commit's.
-    requiredChecks: Array.isArray(local.config.github?.requiredChecks) ? local.config.github.requiredChecks.filter((each) => typeof each === 'string') : [],
-  };
-}
-
-// The review bot both reads name, `forge`'s, or null when either names none or they differ.
-const sameReviewer = (local, forge) => (typeof forge === 'string' && forge !== '' && local === forge ? forge : null);
-
-// The names both lists hold: what a working copy or a forge read alone lists widens nothing.
-const bothList = (one, other) => (Array.isArray(one) && Array.isArray(other) ? one.filter((each) => typeof each === 'string' && other.includes(each)) : []);
-
-// The entries both objects define, each with the same value by its JSON, such as MCP servers or recorded decisions, so
-// neither read alone adds or changes one.
-function bothAlike(one, other) {
-  const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
-  if (!isObject(one) || !isObject(other)) return {};
-  return Object.fromEntries(Object.entries(one).filter(([name, server]) => Object.hasOwn(other, name) && JSON.stringify(server) === JSON.stringify(other[name])));
 }
 
 // The machine switches a start row records for the attempt's session (attempt-clone.mjs confinedMachine), as `project`,
@@ -425,13 +364,14 @@ function machineProblem(project, policy) {
 // or a resumed one, runs stop-action's catch-up first, which names the one way it merges a base that moved (catchUpLine).
 // An attempt an ended attempt's kept commits are offered to (`kept`, project-kept.mjs) is told how to take them, as
 // unreviewed data, before the catch-up.
-export function projectPrompt({ run, key, attempt, branch, clone, skill = SKILL, note = null, afterLimit = false, issueFile = null, decisionFile = null, baseCopies = null, indexEdits = false, confine = false, resumed = null, includePolicyFiles = false, kept = null }) {
+export function projectPrompt({ run, key, attempt, branch, clone, skill = SKILL, note = null, afterLimit = false, issueFile = null, decisionFile = null, baseCopies = null, indexEdits = false, confine = false, resumed = null, includePolicyFiles = false, kept = null, unfinished = null }) {
   return [
     `Project run ${run}, issue ${key}, attempt ${attempt}: this session works one issue of a project run, started in the background by the run's driver session, with no Human attending.`,
     ...(confine ? [`Before anything else, as this session's first tool call, run exactly \`aidrian project confine ${run} ${key}\` with the Bash tool, alone: it proves this session's sandbox holds, and every other call is refused until the start has confirmed it, a few seconds after it passes.`] : []),
     ...(resumed?.head && attempt === 1 ? [`An earlier run of this project, ${resumed.run}, started this issue and parked it: the branch ${branch} on the forge holds the work it pushed, and an open pull request from that branch is this issue's own; go on from there, and open no second one.`] : []),
     ...(afterLimit ? [`Attempt ${attempt - 1} stopped when the host met a usage or rate limit: the branch ${branch} on the forge holds the work it pushed, and a pull request from that branch is this issue's own; go on from there.`] : []),
     ...keptPrompt(kept),
+    ...fileOfferPrompt(unfinished),
     ...(attempt > 1 || resumed?.head ? [catchUpLine(run, key)] : []),
     `Read the autopilot skill at ${skill} and follow it on the task ${key}, in the attempt's clone ${clone} on the branch ${branch}, which this session starts in.`,
     `Merge only through the pr-auto-merge skill, when \`aidrian pr auto-merge <number> --check\` exits 0. Push only with a full refspec, in a call of its own once the commit is made: \`git push origin HEAD:refs/heads/${branch}\`.`,
@@ -546,7 +486,7 @@ export function runParallel(project, repository, forge) {
 // Why issue `key` may not start now in the run `found`, with `parallel` issues at most running at once, or null: `next`
 // must list it, which it does only when its blockers are done (a merge the forge confirmed) and a slot is free.
 function orderProblem(found, key, parallel) {
-  const plan = planRun(found.snapshot, found.states, { maxParallel: parallel });
+  const plan = planNext(found, { maxParallel: parallel });
   if (plan.next.some((issue) => issue.key === key)) return null;
   if (plan.ready.includes(key) && plan.running.length >= parallel) return `${plan.running.length} issues run already, and a run runs at most ${parallel} at once`;
   const listed = plan.next.map((issue) => issue.key).join(', ');
@@ -672,8 +612,12 @@ function startContext(given) {
   // A start that lifts a halt launches nothing: the next start reads the run, its policy, and its access afresh.
   if (rechecked.lifted) return { answer: { exitCode: 0, out: rechecked.lines, err: [] } };
   const { found } = opened;
+  const recovery = recoveryState(found);
+  if (recovery.problem) return plain(recovery.problem);
   const halted = haltOf(found);
-  if (halted) return { answer: haltAnswer(`the run is halted: ${halted}`, { lift: RESUME(run), lines: rechecked.lines }) };
+  const observingRecovery = recovery.request?.binding.key === given.key
+    && (!latestHalt(found) || latestHalt(found).kind === 'recovery');
+  if (halted && !observingRecovery) return { answer: haltAnswer(`the run is halted: ${halted}`, { lift: RESUME(run), lines: rechecked.lines }) };
   const paused = pauseOf(found, given.now);
   const lifted = paused ? liftPause({ state, run, cap: detectHost({ env }).capabilities.projectStart, env, home, custodian, now: given.now }) : null;
   // As a start that lifts a halt, one that lifts a pause launches nothing.
@@ -974,7 +918,8 @@ function confinedRoom({ project, state, run, key, branch, resumed, recorded, rev
   // The folders product feedback keeps, made before the sandbox denies them, or the start halts.
   const feedback = guardedFeedback(state, { env });
   if (feedback.problem) return { halt: feedback.problem };
-  const clone = prepareAttempt({ project, state, run, found, key, attempt, branch, recorded, tip, reviewed, guards, spelled, env });
+  const clone = prepareAttempt({ project, state, run, found, key, attempt, branch, recorded, tip, reviewed, guards, spelled, env,
+    recovery: observation => observeRecovery({ state, run, key, branch, attempt, observation, custodian: driverOf(found).session }) });
   if (clone.halt) return { halt: clone.halt };
   if (clone.retry) return { retry: clone.retry };
   if (clone.park) return { park: clone.park };
@@ -1033,13 +978,129 @@ function confinedRoom({ project, state, run, key, branch, resumed, recorded, rev
   return { folder: clone.folder, cwd: clone.work, git: clone.git, grants: [clone.git, clone.drop, clone.cache, ...folders.folders], feedbackFolders: feedback.folders, drop: clone.drop, cache: clone.cache, vars, main: resolvedPath(main) ?? main, mainGit, issueFile: issueFile?.file ?? null, decision, pushUrl: url || null, claim, branch: clone.branch,
     head: clone.head, overlay: clone.overlay?.sha ?? null, baseCopies: baseCopies?.file ?? null, indexFiles, policyFiles, startLoaded,
     // The earlier run's work goes on only on its branch as the forge has it: a branch deleted since starts afresh.
-    resumed: clone.onForge ? resumed : null, onForge: clone.onForge, kept: clone.kept };
+    resumed: clone.onForge ? resumed : null, onForge: clone.onForge, kept: clone.kept, unfinished: clone.unfinished, recoveryRequestId: clone.recoveryRequestId };
 }
 
 // The file in an attempt's folder that names the host files its clone holds the base branch's copies of.
 export const BASE_COPIES = 'base-copies.txt';
 // The most names it lists.
 const BASE_COPIES_CAP = 200;
+
+// Remote observation is already complete; never hold the ledger lock across a forge read.
+function observeRecovery({ state, run, key, branch, attempt, observation, custodian }) {
+  const { budget } = observation;
+  const written = appendToRun(state, run, fresh => {
+    budget?.time();
+    if (driverOf(fresh).session !== custodian) return { problem: 'run custody moved during recovery preparation' };
+    const current = recoveryState(fresh);
+    if (current.problem) return current;
+    if (endedIn(fresh)) return { problem: `the run ${run} ended during recovery preparation` };
+    const halt = latestHalt(fresh);
+    if (halt && halt.kind !== 'recovery') return { problem: 'an unrelated halt must be resolved before recovery preparation' };
+    const binding = recoveryBinding(fresh, key, branch, attempt);
+    if ((binding !== null || observation.binding !== null) && !sameRecovery(binding, observation.binding)) return { problem: 'retained recovery source changed during preparation' };
+    let request = current.request;
+    const rows = [];
+    if (request && request.binding.key !== key) return { problem: recoveryInstructions(request) };
+    if (request && (!sameObservation(request.observedBranch, observation.remote)
+      || (observation.needsPolicy === true && current.choice?.action === 'recover' && !current.choice.policy))) {
+      rows.push({ event: 'recovery-invalidate', version: request.version, requestId: request.requestId,
+        reason: !sameObservation(request.observedBranch, observation.remote) ? 'remote-changed' : 'policy-needed', at: iso(Date.now()) });
+      request = null;
+    }
+    if (observation.observeOnly) return { rows, disposition: {} };
+    if (!binding) return { rows, disposition: {} };
+    if (observation.unavailableIndex && (observation.remote.kind !== 'absent' || observation.needsPolicy !== false || !budget)) {
+      return { problem: 'unavailable recovery requires verified absence and its original budget' };
+    }
+    const source = recoverySource(fresh, key);
+    if (observation.remote.kind === 'absent' && source.onForge === true) return { rows, disposition: { suppress: 'the previously published source branch is absent; retained files are preserved' } };
+    if (request && current.choice) return { rows, disposition: {
+      requestId: request.requestId,
+      policyDescriptor: current.choice.policy,
+      ...(current.choice.action === 'start-over' ? { suppress: 'the attended choice starts over; retained files are preserved' } : {}),
+    } };
+    if (request) return { rows, disposition: { problem: recoveryInstructions(request) } };
+    if (observation.needsPolicy === undefined && observation.remote.kind === 'absent') return { rows, disposition: { inspect: true } };
+    if (observation.remote.kind === 'present' && !observation.needsPolicy) return { rows, disposition: {} };
+    const pending = recoveryRequest(binding, Date.now(), observation.remote, observation.needsPolicy, observation.unavailableIndex === true);
+    if (observation.unavailableIndex) {
+      // Bound the ledger-cap stringify, append stringify/row strings, join, final string and UTF-8 write.
+      // Include existing append metadata/open/read/write probes, without changing ordinary callers.
+      const size = jsonBytes([...rows, pending]) + 2;
+      budget.file(size);
+      budget.bytes(size * 6);
+      for (let n = 0; n < 8; n += 1) budget.entry();
+      budget.time();
+    }
+    return { rows: [...rows, pending], disposition: { problem: recoveryInstructions(pending) } };
+  }, { waitMs: budget ? Math.min(1000, budget.time()) : 1000,
+    ...(observation.unavailableIndex ? { beforeAppend: () => budget.time() } : {}) });
+  if (written.problem) return { problem: written.problem };
+  const disposition = written.disposition;
+  if (disposition.policyDescriptor) {
+    try { disposition.policy = loadRecoveryPolicy({ state, folder: runFolder(state, run), requestId: disposition.requestId, descriptor: disposition.policyDescriptor, budget }); }
+    catch { return { problem: 'the accepted recovery policy snapshot is unavailable or changed; no offer or launch' }; }
+  }
+  return disposition;
+}
+
+function answerRecovery({ project, opened, run, requestId, action, session, eligible, env, home, now, refuse, exclusions, recoveryInputFd }) {
+  const budget = recoveryBudget();
+  const current = recoveryState(opened.found);
+  if (current.problem) return refuse(current.problem);
+  const request = current.request;
+  if (!request || request.requestId !== requestId) return refuse('the recovery request is stale, consumed or unavailable');
+  if (request.version === 2 && (action !== 'start-over' || exclusions)) return refuse('the unfinished-file offer is unavailable; only start-over without policy is permitted');
+  if (current.choice && (exclusions || current.choice.action !== action)) return refuse('the recovery request already has a different answer');
+  if (endedIn(opened.found)) return refuse(`the run ${run} ended`);
+  const unrelated = latestHalt(opened.found);
+  if (unrelated && unrelated.kind !== 'recovery') return refuse('a different halt must be resolved before answering recovery');
+  const main = opened.found.init.main;
+  const wrong = repositoryProblem([...new Set([project.root, main])], opened.found.init.repository);
+  if (wrong) return refuse(wrong);
+  if (!current.choice && action === 'recover' && request.needsExclusionPolicy && !exclusions) return refuse('recover requires --recovery-exclusions-stdin with an explicitly supplied regular pattern file');
+  let body;
+  try { if (exclusions) body = readRecoveryInput(recoveryInputFd, budget); }
+  catch (error) { return refuse(`recovery policy input refused: ${error.code ?? error.message}`); }
+  const remote = gateGit(['ls-remote', '--exit-code', '--heads', 'origin', `refs/heads/${request.binding.branch}`], main, { env, timeout: budget.time(), killSignal: 'SIGKILL' });
+  if (![0, 2].includes(remote.status)) return retryAnswer('resume', 'the remote branch cannot be observed; no recovery choice recorded');
+  const observation = remote.status === 2 ? { kind: 'absent' } : { kind: 'present', head: remote.stdout.trim().split(/\s/u)[0] };
+  if (observation.kind === 'present' && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(observation.head)) return refuse('the remote branch answer is malformed');
+  const written = appendToRun(opened.state, run, fresh => {
+    budget.time();
+    const problem = eligible(fresh);
+    if (problem) return { problem };
+    if (session !== null && hostContinued(fresh, { env, ...(home ? { home } : {}) })?.id === session) return { problem: 'the driver continuation cannot answer recovery' };
+    if (endedIn(fresh)) return { problem: `the run ${run} ended` };
+    const again = recoveryState(fresh);
+    if (again.problem) return again;
+    if (again.request?.requestId !== requestId || !sameRecovery(request.binding, again.request.binding)) return { problem: 'the recovery request changed while answering' };
+    const halt = latestHalt(fresh);
+    if (halt && halt.kind !== 'recovery') return { problem: 'another halt appeared while answering recovery' };
+    if (!sameObservation(request.observedBranch, observation)) return {
+      rows: [{ event: 'recovery-invalidate', version: request.version, requestId, reason: 'remote-changed', at: iso(now) }],
+      invalidated: true,
+    };
+    let policy;
+    try {
+      if (again.choice) {
+        if (exclusions || again.choice.action !== action) return { problem: 'the recovery request already has a different answer' };
+        if (again.choice.policy) loadRecoveryPolicy({ state: opened.state, folder: runFolder(opened.state, run), requestId, descriptor: again.choice.policy, budget }).verify();
+        return { rows: [], already: true };
+      }
+      if (body !== undefined) policy = storeRecoveryPolicy({ state: opened.state, folder: runFolder(opened.state, run), requestId, body, budget });
+      const answer = { event: 'recovery-choice', version: request.version, requestId, action, actor: session, at: iso(now), ...(policy ? { policy } : {}) };
+      budget.bytes(Buffer.byteLength(JSON.stringify(answer)));
+      budget.time();
+      return { rows: [answer] };
+    } catch (error) { return { problem: `recovery policy snapshot refused: ${error.code ?? error.message}` }; }
+  }, { waitMs: Math.min(1000, budget.time()) });
+  if (written.problem) return refuse(written.problem);
+  if (written.invalidated) return refuse('the remote branch changed; the recovery request is invalidated. Start again.');
+  if (written.already) return { exitCode: 0, out: [`recovery choice already recorded for ${requestId}`], err: [] };
+  return { exitCode: 0, out: [`recovery ${action} recorded for ${requestId}; retained source stays intact`], err: [] };
+}
 
 // The names `files`, at most BASE_COPIES_CAP, each cleaned to one bounded line (index-edits.mjs shownPath), in a fence no name can close,
 // with how many more there are.
@@ -1127,7 +1188,7 @@ function decisionLines(decision) {
 function launchStart(context, place) {
   const { run, key, env, home, session, store, cap, spawn, wait, state, held, noted } = context;
   // `policy`: the one the start read once the base was pinned (startPlace), which the launch takes every value from.
-  const { feedbackFolders, folder, attempt, branch, cwd, git, grants, drop, cache, vars, log, main, mainGit, afterLimit, issueFile, decision, pushUrl, claim, head, overlay, baseCopies, indexFiles, policyFiles, startLoaded, resumed, policy, kept } = place;
+  const { feedbackFolders, folder, attempt, branch, cwd, git, grants, drop, cache, vars, log, main, mainGit, afterLimit, issueFile, decision, pushUrl, claim, head, overlay, baseCopies, indexFiles, policyFiles, startLoaded, resumed, policy, kept, unfinished } = place;
   const localBinding = policy.localBinding === true;
   // `machine`: this machine's switches the issue's session reads, as the main checkout reads them now (mainMachine), which
   // a confined session, denied that checkout, reads in their place (attempt-clone.mjs confinedMachine): auto-merge, the
@@ -1187,7 +1248,7 @@ function launchStart(context, place) {
     return filed ? true : { problem: 'the start could not file the passed proof in the session\'s mark' };
   } : undefined;
   const name = sessionName(run, key, attempt);
-  const prompt = projectPrompt({ run, key, attempt, branch, clone: cwd, afterLimit, issueFile, decisionFile: decision?.file ?? null, baseCopies, indexEdits: indexFiles?.length > 0, resumed, includePolicyFiles: policy.includePolicyFiles === true, kept, confine: proving, note: safely(() => cap.sessionNote?.({ work: cwd, branch })) });
+  const prompt = projectPrompt({ run, key, attempt, branch, clone: cwd, afterLimit, issueFile, decisionFile: decision?.file ?? null, baseCopies, indexEdits: indexFiles?.length > 0, resumed, includePolicyFiles: policy.includePolicyFiles === true, kept, unfinished, confine: proving, note: safely(() => cap.sessionNote?.({ work: cwd, branch })) });
   // The hours the team confirmed for this start, which a wait the forge cannot answer holds the session to (settlePolicy).
   // `head`: the commit the branch was at, which the next attempt's branch must hold (recordedHead). `overlay`: the branch
   // head the attempt started from on the base branch's copies of its host files, with the policy files the pinned base
@@ -1197,6 +1258,8 @@ function launchStart(context, place) {
   // is in the row for the audit alone: nothing reads it back.
   const overlaid = overlay ? { overlay, policyFiles: (policyFiles ?? []).filter((each) => typeof each === 'string').slice(0, 20), ...(startLoaded ? { startLoaded } : {}), ...(indexFiles?.length ? { indexFiles } : {}) } : {};
   const base = { event: 'start', key, attempt, session, name, cwd, branch, issueHours: policy.issueHours, machine, ...(drop ? { drop } : {}), ...(pushUrl ? { pushUrl } : {}), ...(head ? { head } : {}), ...(kept?.took ? { took: kept.took } : {}), ...overlaid, ...(decision?.sha256 ? { decision: decision.sha256 } : {}) };
+  if (place.onForge === true) base.onForge = true;
+  if (place.recoveryRequestId) base.recoveryRequestId = place.recoveryRequestId;
   let proof = null;
   // Why the write-ahead row was refused under the ledger's lock, when the order or the cap moved since the start read it.
   const ahead = {};
@@ -1256,7 +1319,7 @@ function launchStart(context, place) {
     return noted(ahead.retry ? retryAnswer('start', ahead.why, place.orphans) : { exitCode: 1, out: place.orphans, err: [`aidrian project start: ${ahead.why}`] });
   }
   const lines = noted(startLines({ result, state, run, key, attempt, session, base, proof, proofKind: sandboxFailed ? 'sandbox' : 'proof', cap, orphans: place.orphans, now: context.now }));
-  return lines.exitCode === 0 ? { ...lines, out: [...lines.out, ...decisionLines(decision), ...keptLines(key, kept)] } : lines;
+  return lines.exitCode === 0 ? { ...lines, out: [...lines.out, ...decisionLines(decision), ...keptLines(key, kept), ...fileOfferLines(key, unfinished)] } : lines;
 }
 
 // Writes the start of `base` ahead, before the host starts anything: a start row with `outcome: 'uncertain'` and
@@ -1284,6 +1347,11 @@ function writeAhead({ state, run, base, held, session, now, found, env, parallel
   const custodian = held.role === 'driver' ? session : held.driver.session;
   const written = safely(() => appendToRun(state, run, (fresh) => {
     if (driverOf(fresh).session !== custodian) return { problem: 'custody of the run moved while the session started' };
+    const recovery = recoveryConsumption(fresh, base.key, base.branch, base.attempt, base.recoveryRequestId);
+    if (recovery) {
+      refused.why = recovery;
+      return { problem: recovery };
+    }
     // A halt another process wrote since the start read the run, such as a wait that took in an environment result.
     const halted = haltOf(fresh);
     if (halted) {
@@ -1533,33 +1601,6 @@ export function mergeRelease(held, { lines, unread }) {
   return [...held.filter((line) => !lines.includes(line) && stands(line)), ...lines];
 }
 
-// The policy `wait` settles a run's issues under, from the team's policy `team` (teamPolicy): { policy, note }, where
-// `note` holds the line to print first, if any. A policy the forge confirms stands. One it no longer confirms, or cannot
-// answer now, leaves only issueHours, which every running session is held to (hoursOf):
-//   - a refusal, the forge answering and withdrawing projectRun.allow, `note policy:`: the lowest of the default, the
-//     CEILINGS value, the base branch's own as this checkout's git holds it, and the hours both reads held when the forge
-//     answered, so a bound the forge no longer confirms never loosens past the one it last did or the default;
-//   - a read the forge cannot answer now, through an outage or a rate limit, `note outage:`: for each session, the lowest
-//     of the hours its start row recorded as the team confirmed them, the CEILINGS value, and the base branch's own, or
-//     the default for a start row that recorded none, so one failed read stops no session the team gave longer.
-// Nothing here lets a session start: start reads teamPolicy itself.
-function settlePolicy(project, team) {
-  if (!team.problem) return { policy: team, note: [] };
-  const read = safely(() => baseBranchConfig(project, 'projectRun').config?.projectRun?.issueHours);
-  const lowest = (...hours) => Math.min(...hours.filter((each) => Number.isFinite(each) && each > 0));
-  if (team.transient) {
-    const cap = lowest(CEILINGS.issueHours, read);
-    const issueHours = lowest(DEFAULTS.projectRun.issueHours, cap);
-    const hoursOf = (start) => (Number.isFinite(start?.issueHours) && start.issueHours > 0 ? lowest(start.issueHours, cap) : issueHours);
-    return { policy: { issueHours, hoursOf }, note: [`note outage: ${team.problem}; wait starts nothing and settles the issues that run, stopping any past the projectRun.issueHours its start recorded, at most ${cap}${issueHours === cap ? '' : `, or ${issueHours} for a start that recorded none`}`] };
-  }
-  const issueHours = lowest(DEFAULTS.projectRun.issueHours, CEILINGS.issueHours, read, team.issueHours);
-  return { policy: { issueHours }, note: [`note policy: ${team.problem}; wait starts nothing and settles the issues that run, stopping any past projectRun.issueHours, ${issueHours}`] };
-}
-
-// The hours `policy` (settlePolicy) holds the session of the start row `start` to.
-const hoursOf = (policy, start) => (typeof policy.hoursOf === 'function' ? policy.hoursOf(start) : policy.issueHours);
-
 // One read of `wait` by the driver `session`: orphans, handed-over product feedback (project-feedback.mjs), handed-over
 // results, ended sessions, a pause that lifts, then
 // sessions that run on after their issue settled, the stop of each the host still holds after its `gone` row
@@ -1596,7 +1637,7 @@ function endedLines({ state, run, store, cap, env, home, spawn, policy, now }) {
     const dropped = typeof start.drop === 'string' && existsSync(path.join(start.drop, DROP_FILE));
     // Time the run spent paused on a limit counts toward no issue's hours.
     const hours = hoursOf(policy, start);
-    const overdue = now - timeOf(start) - pausedTime(found, timeOf(start), now) > hours * HOUR;
+    const { overdue } = attemptTiming(policy, start, found, now);
     if (dropped && !overdue) continue;
     const limited = dropped ? null : limitLine({ state, run, store, cap, env, home, spawn, key, start, found, now });
     if (limited?.line) lines.push(limited.line);
@@ -1855,7 +1896,7 @@ export function releaseMark({ run, env = process.env, home, now = Date.now(), pr
 // writes no `resume` row for any session; where the team's policy sets projectRun.fullAuto (teamPolicy, through `forge`),
 // the host-named continuation takes it with no attended check (custodyWaiverProblem), and files a plain unattended mark
 // beside its driver mark, so it is held as a background continuation is until the Human types into it.
-export function resumeRun({ project, config, run, custody: custodyOnly = false, env = process.env, home, now = Date.now(), spawn, forge }) {
+export function resumeRun({ project, config, run, custody: custodyOnly = false, recoveryRequest: requestId, recoveryAction: action, exclusions = false, recoveryInputFd = 0, env = process.env, home, now = Date.now(), spawn, forge }) {
   const refuse = (why) => ({ exitCode: 1, out: [], err: [`aidrian project resume: ${why}`] });
   const { session } = sessionIdentity(env);
   const opened = openRun(project, config, run, { env, home });
@@ -1865,6 +1906,15 @@ export function resumeRun({ project, config, run, custody: custodyOnly = false, 
   const recorded = named ? hostContinued(opened.found, { env, home }) : null;
   // Only the session the host names takes custody this way; any other may still lift a halt, and takes no custody.
   const continued = recorded && recorded.id === session ? recorded : null;
+  const answering = requestId !== undefined || action !== undefined || exclusions;
+  if (answering && (custodyOnly || continued || !RECOVERY_REQUEST.test(requestId ?? '') || !validRecoveryAction(action))) return refuse('recovery requires a valid request and action from an attended non-driver, without --custody');
+  if (answering) {
+    const eligible = fresh => named ? resumerEligibility({ found: fresh, session, waived: false, project, config, opened, env, home, now }) : null;
+    const problem = eligible(opened.found);
+    if (problem) return refuse(problem);
+    if (exclusions && action !== 'recover') return refuse('exclusion input is only valid for recover');
+    return answerRecovery({ project, opened, run, requestId, action, session: named ? session : null, eligible, env, home, now, refuse, exclusions, recoveryInputFd });
+  }
   // A failed move would leave its driver mark in place of the one the session holds: a session that holds one of
   // another run, or one that cannot be read, takes no custody with --custody, and nothing is filed.
   const held = custodyOnly && named ? readDriverMark(session, { env, ...(home ? { home } : {}) }) : null;
@@ -1914,6 +1964,9 @@ function resumeRows({ fresh, run, session, named, continued, stranded, waiver, l
   if (changed) return { problem: 'the host\'s record of the run\'s driver changed while this command read it; run resume again' };
   const problem = named ? eligible(fresh) : null;
   if (problem) return { problem };
+  const recovery = recoveryState(fresh);
+  if (recovery.problem) return { problem: recovery.problem };
+  if (lifts && recovery.request && !recovery.choice && (!latestHalt(fresh) || latestHalt(fresh).kind === 'recovery')) return { problem: recoveryInstructions(recovery.request) };
   const take = stranded && driver.session === stranded ? [{ event: 'driver', session, from: driver.session, sha256: sha256(Buffer.from(`resume ${run} ${session} ${iso(now)}`)), via: 'resume', at: iso(now) }] : [];
   if (take.length && waiver.waived && !markUnattended(session, { root: fresh.init.main, cwd: fresh.init.main, env, now })) return { problem: 'this session\'s unattended mark cannot be filed, so custody stays where it is; run resume again' };
   if (take.length && !markCustodian(session, fresh, run, opened.state, env)) return { problem: 'this session\'s driver mark cannot be filed, so custody stays where it is; run resume again' };

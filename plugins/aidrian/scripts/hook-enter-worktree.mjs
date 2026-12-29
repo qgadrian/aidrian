@@ -19,7 +19,8 @@ const EXISTING = 'Blocked: this project never enters an existing worktree by pat
   'made. Run each command with `git -C <worktree> …` or `env -C <worktree> …` on each pipeline stage, give redirects absolute paths, and edit files by absolute path.';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   if (input.tool_name !== 'EnterWorktree') return;
   if (typeof input.agent_id === 'string' && input.agent_id !== '') {
     await block(input, 'enter-worktree', REASON);
@@ -29,4 +30,5 @@ export async function handle(input) {
   if (typeof given === 'string' && given !== '') await block(input, 'enter-worktree', EXISTING);
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

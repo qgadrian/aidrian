@@ -16,10 +16,14 @@ export function appendRow(file, row) {
 
 // Appends `rows` to `file` in one write, so a process cut between them leaves all of them or, at worst, a cut last line
 // a reader skips: never the first rows of a transition without the rest.
-export function appendRowsAtOnce(file, rows) {
+export function appendRowsAtOnce(file, rows, beforeAppend = () => {}) {
   if (rows.length === 0) return;
   mkdirSync(path.dirname(file), { recursive: true });
-  appendFileSync(file, `${endsCut(file) ? '\n' : ''}${rows.map((row) => `${JSON.stringify(row)}\n`).join('')}`);
+  const text = `${endsCut(file) ? '\n' : ''}${rows.map((row) => `${JSON.stringify(row)}\n`).join('')}`;
+  // Tail probes and serialization can spend the caller's remaining deadline. Check outside the
+  // probe's best-effort catch, after all preparation and immediately before the single write.
+  beforeAppend(rows);
+  appendFileSync(file, text);
 }
 
 function endsCut(file) {

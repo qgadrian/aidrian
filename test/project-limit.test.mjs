@@ -28,7 +28,7 @@ import { clockTime, durationTime, FAR } from '../plugins/aidrian/lib/hosts/limit
 import { BACKOFF, checkedLimit, liftRow, LIMIT_WAITS, limitEndRows, PAUSE_CEILING, PAUSE_FLOOR, pauseEnd, pauseOf, pausedTime, pauseRow, recordedPauseRuns, RESUME_CEILING, RESUME_GRACE } from '../plugins/aidrian/lib/project-limit.mjs';
 import { appendToRun } from '../plugins/aidrian/lib/project-run.mjs';
 import { waitRun } from '../plugins/aidrian/lib/project-run-gate.mjs';
-import { DRIVER, keptFiles, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
+import { chooseRecovery, DRIVER, keptFiles, OTHER, runFixture, STARTED } from './project-start-fixture.mjs';
 
 const CHILD = STARTED[0].session;
 const MINUTE = 60_000;
@@ -221,6 +221,7 @@ test('a running session the host continues keeps running through the pause, whic
   assert.equal(fx.claude.starts().length, 1, 'no session started while paused');
 
   assert.equal(fx.cmd(['next', 'launch']).out[0], 'next ENG-1 feat/eng-1-export', 'over once the reset time passed');
+  chooseRecovery(fx);
   const again = fx.cmd(['start', 'launch', 'ENG-1']);
   assert.equal(again.exitCode, 0, again.err.join('\n'));
   assert.ok(again.out.includes('started ENG-1 attempt 2 session c0ffee02'), again.out.join('\n'));
@@ -399,6 +400,7 @@ test('limited attempts spend none of the issue\'s three: three limits, or one en
       fx.claude.states[row.child] = 'done';
       const line = fx.cmd(['wait', 'launch', '--max-wait', '0'], { now: T0 + (n - 1) * 7 * HOUR }).out[0];
       assert.match(line, limited ? /^limit ENG-1 usage until \S+ -> open$/u : /^ended ENG-1 no_result -> open$/u, line);
+      if (limited) chooseRecovery(fx);
     }
     assert.equal(fx.run().states.get('ENG-1').state, 'open');
     const fourth = fx.cmd(['start', 'launch', 'ENG-1']);
@@ -441,6 +443,7 @@ test('a running session is held only for a usage limit whose pause runs: a rate 
     const ended = fx.cmd(['wait', 'launch', '--max-wait', '0'], { now: begun + 30 * MINUTE }).out;
     assert.match(ended[0], /^limit ENG-1 usage until \S+ -> open$/u, ended.join('\n'));
     assert.equal(fx.claude.states[row.child], 'stopped');
+    if (n < 3) chooseRecovery(fx);
   }
   assert.equal(fx.rows().filter((row) => row.event === 'limit').length, 3, 'one pause a record, none written again at its end');
   assert.equal(fx.run().states.get('ENG-1').state, 'open');
@@ -458,6 +461,7 @@ test('a held session past 24 pauses writes one halt and ends its attempt; after 
   assert.match(fx.cmd(['start', 'launch', 'ENG-4']).out[0], /^halt the run is halted/u);
   const resumed = fx.cmd(['resume', 'launch'], { session: OTHER });
   assert.equal(resumed.exitCode, 0, resumed.err.join('\n'));
+  chooseRecovery(fx);
   const next = fx.cmd(['start', 'launch', 'ENG-1']);
   assert.equal(next.exitCode, 0, next.err.join('\n'));
   assert.ok(next.out.includes('started ENG-1 attempt 2 session c0ffee02'), next.out.join('\n'));

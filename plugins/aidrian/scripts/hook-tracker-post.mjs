@@ -21,7 +21,8 @@ import { findProject } from '../lib/project.mjs';
 import { namesCall, readTrackerValue, serverPrefix, trackerOfTool, unlistedTool } from '../lib/tracker-guard.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
   const { config } = loadConfig(project);
@@ -45,6 +46,7 @@ export async function handle(input) {
   renameSync(temporary, file);
 }
 
+export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // Records the issues the answer of an adapter's issue read holds, for the session the payload names. Loaded only for such

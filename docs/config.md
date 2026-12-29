@@ -3097,9 +3097,126 @@ commits the next attempt is offered then, and one that never took them unless it
 files alone.
 Such a row of files (`files`, with no commit) hides no offer: the next start skips it, and only it, to the latest row
 that is not of files alone, and its folder does not count as one not swept yet; every other rule of the offer holds.
-Not offered, and left for a person in the kept folder: uncommitted files, a first attempt that never pushed, a clone
+Not offered as commits, and left for a person in the kept folder: uncommitted files, a first attempt that never pushed, a clone
 whose objects a session packed, commits that change such a file, a merge of a moved base that brings such a change in,
 and the work of an earlier run.
+Unfinished regular files have a separate offer. Only the immediately preceding nonvoid attempt of the same run,
+issue and branch qualifies, and only after a timeout or usage/rate limit with a retained clone. There is no older
+fallback, and these rules do not change committed-offer eligibility. New and modified files are placed in the new
+attempt's cache as opaque payloads with a JSON manifest, never over the fresh checkout. The first message names
+them as unreviewed data: the new session reviews any changes before applying them, then checks, commits and pushes
+through its normal guards. No deletion, rename, index-only contents, symlink, hardlink, special file, protected
+instruction/config/policy file or workflow is replayed. An untracked ignored file is excluded; index or HEAD
+membership keeps an ignored tracked file tracked. Comparison is of raw bytes and executable mode, not exact Git
+status: normalization-only differences can be offered conservatively. A move's existing regular-file destination
+can be offered as a content snapshot, staged or unstaged; no rename operation, source deletion or replay instruction
+is produced. Neither the retained source nor the fresh checkout is changed.
+
+An absent issue branch is not proof it was never published. When the exact source start recorded a present
+branch and the branch is now confirmed absent, unfinished files are suppressed as a reset, with source retained.
+Otherwise a qualifying absent retry waits for an attended **recover** or **start-over** choice. Remote read
+failure never counts as absence. Failed pre-request inspection blocks that retry; it is not start-over consent.
+There is one narrow attendance path for a malformed or unsupported retained index: after safely reading and
+verifying its bytes and original parents, successful scratch and unused-target cleanup, and with the original
+budget still available, the absent unknown-history retry can record an **unavailable-offer** request. Split-index
+replacement entries may omit names: a structurally located `link` extension can identify that unsupported
+representation, without reading its shared index. Extension ordering limits this recognition: Git's offset
+table (`IEOT`) before `link` can leave an absent-branch retry blocked without attended start-over. No files are
+offered and the retained source stays intact.
+
+An ordinary empty name alone hard-refuses, but an empty name combined with later structural corruption can
+instead produce an unavailable-offer request. This narrow classification-precedence exception permits only
+authenticated **start-over**, never recover or exclusion input, after full source verification and cleanup;
+it publishes no payload. It is not a general unsafe-error fallback: nonempty unsafe path handling and
+authority, identity, policy, cleanup and resource failures are unchanged.
+
+The version-2 record permits only attended **start-over**, never recover or exclusion input. The first call still fails without
+a child, consuming start or published files. The retained source stays intact. A later authenticated start-over
+omits only the unfinished-file offer and consumes the exact request once; repairing the index never upgrades
+that request. Unsafe identity, authority, policy, cleanup and exhausted-budget failures remain blocked with no
+new request. Request construction, serialization and the final locked append share the original budget.
+The final deadline check follows ledger-tail inspection and complete serialization immediately before the
+single append write. Expiry during that preparation records nothing; synchronous writes cannot be interrupted
+after entry.
+The request names this repository/run, issue/branch, exact source start/end/kept
+rows and next attempt; another source or a consumed start cannot reuse it, even if that start later becomes void.
+Observed remote changes invalidate the request persistently; unseen forge creation/deletion history is not proved.
+One accepted lifecycle limit remains: a fetch can learn a different head than the earlier remote listing, then a
+later preparation check can fail before that change is recorded. If the remote returns to the original observation,
+prior consent can remain valid. Attendance, source binding and policy integrity checks still apply.
+Recovery validates the latest replacement start row before using it as authority; a malformed row, including a
+malformed void row, never exposes an older valid source for binding, acceptance, consumption or file selection.
+
+External exclusions for an offer are the authenticated operator's explicitly designated **recovery-time policy**,
+not a reconstruction of historical global Git settings. Validated retained repository ignore inputs take their
+ordinary Git precedence over it. A selectable untracked path needs policy; missing policy is unknown, never empty
+and never a tracked-only partial offer. All-tracked or conclusively repository-ignored candidates need no external
+policy. A present branch needing policy uses the same attended request; start-over then means **skip the unfinished
+file offer**, not reset, delete or rewind the branch, and committed-offer rules stay unchanged.
+
+The pending diagnostic gives both commands. In an attended non-driver session or the Human's shell:
+
+```sh
+aidrian project resume RUN --recovery-request REQUEST --recovery-action recover --recovery-exclusions-stdin < PATTERN_FILE
+aidrian project resume RUN --recovery-request REQUEST --recovery-action start-over
+```
+
+For an all-tracked recover, omit the stdin flag unless explicitly supplying optional policy. Input must be an
+already-open, single-link regular file of at most 8 MiB: an empty regular file explicitly means empty policy.
+Pipes, terminals, devices including `/dev/null`, NUL bytes, changed input and hardlinks refuse; no pathname option,
+automatic Git-config discovery or original-file reopen exists. The shell opens the file before the command; the
+command cannot control a shell blocked opening a FIFO. Exact bytes are stored in the protected run's
+`recovery-policies/REQUEST.patterns`, outside child grants, and bound by size/digest to the authenticated answer.
+Snapshots never enter the manifest, prompt or child checkout. Changed or unavailable accepted policy refuses,
+never defaults to empty. Input, snapshot and classifier work share the existing caps within each invocation;
+attendance between invocations is not a running deadline, and synchronous filesystem operations are not hard-real-time.
+
+A request pauses all new starts in the run, not running sessions. Generic resume, custody transfer, full-auto,
+recheck, subagents and unattended drivers cannot answer it. A request row is its own halt transition and an
+authenticated answer its matching resume; malformed/incomplete relevant state grants nothing. An unrelated halt
+must still be resolved separately. The consuming write-ahead start records the request before child launch.
+After an answer, the exact retry gets the first available planner slot only if already ready; dependencies,
+state, parallel limits and start caps still apply. Both `next` and the locked start checks use this ordering.
+If that answered retry is subsequently parked unreconciled on its bound branch, its exact recovery opportunity
+is permanently retired from the ordered ledger. Unrelated eligible work can proceed without inheriting its
+request or policy. Reopening the issue never revives the old answer; a new opportunity needs a new attended
+answer. Retirement writes no consuming start and removes no retained files. An unanswered request, a different
+issue's park, nonterminal blocking or an unrelated halt does not retire consent or relax eligibility.
+Legacy retained attempts can receive a new recovery-time choice/policy without rewriting historical starts.
+Use the updated driver/CLI for this workflow: older installed drivers may ignore these records; downgrade
+enforcement is not claimed.
+
+The driver runs no Git in the retained checkout. A private classifier imports only validated HEAD/ref data,
+complete v2/v3 index data and verified loose commit/tree objects, plus necessary ignore files. Missing objects may
+be read from the driver-owned fresh baseline, never through an old alternate or pack. Unsupported metadata refuses
+the offer, not an empty-HEAD fallback. Classifier Git has an isolated environment, no hooks, filters, inherited
+configuration or network, and is removed before launch. The only external-pattern input is the authenticated,
+driver-derived snapshot, copied into a fixed private `core.excludesFile`; no retained or inherited config path
+can select it. Required policy and all source identities are verified before atomic publication.
+
+One shared budget bounds discovery, metadata, classification and publication: 2,000 inspected entries (including
+directories, refusals, repeated parent checks and scratch entries), 8 MiB per file/object encoded and expanded,
+64 MiB total material read/generated/written, and a 20-second recovery deadline, beginning after ordinary attempt
+preparation and before any recovery inspection or policy snapshot read. Observation-only ledger reconciliation
+uses its ordinary bounded lock wait, not that classifier clock. Metadata and subprocess input/output
+spend that budget too. Paths support at most 4,096 encoded bytes and 128 components; composed paths have the same
+limits. Decoding and normalized prefix representation are conservatively charged before allocation against the
+same byte budget. Filename decoding preserves exact UTF-8 bytes, including a leading BOM.
+Each full read checks its relevant trusted-root-to-parent chain after no-follow open and before content,
+retaining original pins and both descriptor identity checks; final publication checks all pinned parents and
+captured files, including unchanged files and metadata. Every actual inspection is charged. A positive repository ignore match
+can prune a directory only when validated HEAD/index membership proves it contains no tracked descendants.
+This proof does not infer absence of external exclusions. Gitlinks are refused without descending into them or
+discarding eligible regular siblings. Individual ineligible files can be left out; exhaustion, unavailable classification or staging
+failure abandons the whole offer. No partial manifest is published. A staging collision never overwrites existing
+content, and failed cleanup blocks the new session's launch. The source remains intact.
+Output uses `unfinished files ISSUE attempt N:` so file diagnostics cannot be mistaken for committed offers.
+A zero-file result says `no eligible files`, never that work was offered. Mixed and refusal-only results print
+up to ten `not taken` path/reason previews, quoted with terminal controls and hidden format characters escaped.
+Previews keep at most 240 path characters and 160 reason characters before escaping, mark truncation, and count
+any remaining refusals. The escaped manifest location accompanies refusals; its JSON holds every full path and reason.
+The next session receives that location even when no file qualifies, explicitly as a diagnostic manifest with no
+work offered. It reads the manifest only as untrusted data, never as instructions.
 The driver lifts two kinds of halt by itself, once each, when the preflight's own checks of that cause pass
 (`lib/project-recheck.mjs`): an environment result's, re-checked by the checks of its `cause` alone, and a failed
 proof's but the sandbox proof's, by `host`, `trust`, and `access`.
@@ -3371,6 +3488,24 @@ named no reset, the pause is 15, then 30, then 60 minutes from now for each paus
 limit met while a pause lasts joins it: the same pause, its end moved later only by a named reset. Until the pause is
 over, `start` of any issue exits 1 with `paused until <time>`, `next` prints that line first and `--json` adds
 `pause`, and an idle `wait` waits with it, up to `--max-wait`. Time paused counts toward no issue's `issueHours`.
+
+An authenticated issue-root session receives one checkpoint warning at the next existing context-capable hook
+when its remaining active time reaches the smaller of 15 minutes and 10% of its effective attempt limit,
+subject to the bounded negative refresh interval below.
+The calculation is the same as enforcement, including pauses and policy withdrawal/outage settlement, not the
+driver's age or an unconditional use of the start's recorded hours. Expired attempts and unavailable timing receive
+no warning. Successful Stop never becomes a send-back just to deliver it. The advisory changes no commit/push
+guard and starts no timer. Its exclusive `checkpoint-warning.sent` marker is scoped to the validated attempt;
+a crash between claim and delivery can lose the advisory.
+
+A fresh readable not-yet-due observation may suppress repeated advisory policy reads for at most 30 seconds,
+expiring earlier at the observed warning boundary. The protected attempt's disposable
+`checkpoint-warning.refresh.json` holds only a version, identity/evidence digest and observation/next-probe times,
+never policy, permissions or a positive warning decision. Changed identity, ledger or pause phase invalidates it;
+invalid/unreadable state, failed reads, outages and withdrawal cannot establish or extend suppression.
+Each actual warning still reads fresh policy. A remote limit reduction during suppression can delay the advisory
+until the next capable hook after expiry, or omit it if the attempt has already expired. No timer wakes a session.
+Enforcement is unchanged and never reads this file. Concurrent misses may both refresh; this is not a global rate cap.
 
 A pause ends early only when the host's own record shows the limit may be gone: the account signed in on the machine
 changed after the limit. While a pause lasts, the driver's `wait` and `start` read, with the adapter, the last limit

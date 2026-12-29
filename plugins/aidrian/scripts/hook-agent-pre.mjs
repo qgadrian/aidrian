@@ -17,7 +17,8 @@ import { findProject } from '../lib/project.mjs';
 
 // The hook's body, for the payload `input`; `start` is when the call began, 0 for the hook's own process (lib/hook-io.mjs
 // callHook).
-export async function handle(input, { start = 0 } = {}) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input, { start = 0 } = {}) {
   if (input.tool_name !== 'Agent' && input.tool_name !== 'Task') return;
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
@@ -36,4 +37,5 @@ export async function handle(input, { start = 0 } = {}) {
   deny(`Blocked: the forge did not answer whether this pull request is the issue's own, which the judge's one dispatch needs. Nothing is spent: run the same dispatch again, with the prompt unchanged. After a third refusal, leave the findings for ${config.names.human}.`);
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

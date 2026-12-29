@@ -49,7 +49,8 @@ const unattended = () => true;
 test('a subagent runs only aidrian project next, whatever its session id', (t) => {
   const fx = runFixture(t);
   const sub = (command) => projectCommandDenial(bash(command, { session_id: DRIVER, agent_id: 'agent-7', cwd: fx.dir }), fx.config, { home: fx.home });
-  for (const action of ['init launch --file x.json', 'start launch ENG-1', 'wait launch', 'result launch ENG-1 --file r.json', 'handoff launch b.md', 'summary launch']) {
+  for (const action of ['init launch --file x.json', 'start launch ENG-1', 'wait launch', 'result launch ENG-1 --file r.json', 'handoff launch b.md', 'summary launch',
+    'resume launch --recovery-request 01234567-1234-4123-8123-0123456789ab --recovery-action recover --recovery-exclusions-stdin < patterns']) {
     const denial = sub(`aidrian project ${action}`);
     assert.match(denial?.reason ?? '', /a subagent runs only `aidrian project next`/u, action);
     assert.match(denial.reason, /blocked for a subagent/u);
@@ -61,6 +62,10 @@ test('a subagent runs only aidrian project next, whatever its session id', (t) =
 test('each command is authorized against the ledger by the host\'s session id: the driver\'s commands, and the issue session\'s result', (t) => {
   const fx = runFixture(t);
   const ask = (command, session) => projectCommandDenial(bash(command, { session_id: session, cwd: fx.dir }), fx.config, { unattended: attended, home: fx.home });
+  const recovery = 'aidrian project resume launch --recovery-request 01234567-1234-4123-8123-0123456789ab --recovery-action recover --recovery-exclusions-stdin < patterns';
+  assert.equal(ask(recovery, OTHER), null, 'attended pattern redirection uses the shared grammar');
+  assert.ok(ask(recovery, DRIVER), 'driver cannot designate recovery policy');
+  assert.ok(ask(`${recovery} --custody`, OTHER), 'custody never waives recovery attendance');
   assert.equal(ask('aidrian project start launch ENG-1', DRIVER), null);
   assert.equal(ask('aidrian project wait launch --max-wait 60', DRIVER), null);
   assert.match(ask('aidrian project start launch ENG-1', OTHER).reason, /`aidrian project start` is the driver's, and this session is not the driver of the run launch/u);

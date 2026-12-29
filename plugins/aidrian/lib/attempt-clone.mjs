@@ -482,7 +482,8 @@ export function resetCloneParse() {
 // Why a call in the folder `cwd` may not run because the attempt clone it lies in sets, in its own git config, a key
 // that makes git run a program (PROGRAM_KEYS), or null. The config is the file in the attempt's git folder, beside the
 // clone, read once and parsed by `git config --file -`, with no other git call; a config that cannot be read refuses.
-export function cloneConfigProblem(cwd) {
+export function cloneConfigProblem(cwd, readOptions = null) {
+  readOptions?.();
   if (typeof cwd !== 'string' || cwd === '') return null;
   const at = attemptOf(cwd);
   if (!at) return null;
@@ -505,11 +506,16 @@ export function cloneConfigProblem(cwd) {
   // starts in: either could name a file that never ends, so it follows none and starts in no repository.
   const parse = (input) => {
     if (parseStopped && parseEnding) return { status: null };
-    const result = spawnSync('git', ['config', '--file', '-', '--no-includes', '--list', '-z'], { input, cwd: path.parse(file).root, encoding: 'utf8', timeout: 2000, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
+    const scoped = readOptions?.();
+    if (scoped && (!Number.isFinite(scoped.timeout) || Math.floor(scoped.timeout) <= 0)) throw new Error('clone parser deadline exhausted');
+    const limit = scoped ? { timeout: Math.min(2000, Math.floor(scoped.timeout)), killSignal: 'SIGKILL' } : {};
+    const result = spawnSync('git', ['config', '--file', '-', '--no-includes', '--list', '-z'], { input, cwd: path.parse(file).root, encoding: 'utf8', timeout: 2000, ...limit, env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } });
     if (result.error?.code === 'ETIMEDOUT') parseStopped = true;
     return result;
   };
+  readOptions?.();
   const read = parseOnce(config.text, process.env.PATH, parse);
+  readOptions?.();
   if (read.error || read.status !== 0) return `the attempt clone's git config, ${file}, cannot be read`;
   for (const pair of read.stdout.split('\0').filter(Boolean)) {
     const at2 = pair.indexOf('\n');
@@ -525,7 +531,8 @@ export function cloneConfigProblem(cwd) {
 // that clone. A folder elsewhere, the attempt's own folder, where the gate makes the clone, and its drop folder are no
 // clone's, and answer null. lib/git.mjs runGit asks it first, so every hook and command runs git in a clone only while
 // its git folder holds no `commondir` and its own config no key that runs a program.
-export function cloneGitProblem(cwd) {
+export function cloneGitProblem(cwd, readOptions = null) {
+  readOptions?.();
   if (typeof cwd !== 'string' || cwd === '') return null;
   const resolved = real(cwd) ?? path.resolve(cwd);
   if (!resolved.includes('/runs/')) return null;
@@ -533,5 +540,5 @@ export function cloneGitProblem(cwd) {
   if (!at) return null;
   const inside = (folder) => resolved === folder || resolved.startsWith(`${folder}/`);
   if (!inside(at.work) && !inside(at.git)) return null;
-  return cloneConfigProblem(at.work);
+  return cloneConfigProblem(at.work, readOptions);
 }

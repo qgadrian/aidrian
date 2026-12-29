@@ -5,12 +5,15 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import childProcess from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { appendFileSync, chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test, { after, mock } from 'node:test';
 
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
+import { hardenedArgs, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import * as githubCalls from '../plugins/aidrian/lib/rules/github/session-calls.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { appendLedger, LEDGER_MAX_BYTES, ledgerRows, MAX_FOLDERS, MAX_ROWS, OUTPUT_TAIL, outputTail, remoteRepos } from '../plugins/aidrian/lib/session-prs.mjs';
@@ -844,27 +847,72 @@ test('a rewritten origin is recorded as the snapshot`s remotes read it, with no 
   assert.deepEqual([row.host, row.path], ['gh', 'acme/widgets']);
 });
 
-test('a git that stalls, on the links` own list or on the session folder`s checkout list, costs the links` 1 s budget at most', { skip: WITHOUT_POSIX }, () => {
+test('a git that stalls, on the links` own list or on the session folder`s checkout list, costs the links` 1 s budget at most', { skip: WITHOUT_POSIX, timeout: 120_000 }, async () => {
   const { dir, tree } = worktreeRepo('feat/slow');
   const realGit = spawnSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8', env: ENV }).stdout.trim();
   // `git -C <main> worktree list` is the links' list; a plain `git worktree list` is the session folder's checkout list,
-  // which the links read after it. `none` stalls nothing: the time the hook takes anyway on this machine.
-  const timed = (name, pattern) => {
+  // which the links read after it. `none` proves that neither fixture branch activates without a match.
+  const run = async (name, pattern, expected) => {
     const bin = path.join(ROOT, `stalling-git-${name}`);
+    const marker = path.join(bin, 'stalled');
     mkdirSync(bin, { recursive: true });
-    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in ${pattern}) exec sleep 30;; esac\nexec ${realGit} "$@"\n`);
+    // Match after the hardening options, but forward every original argument to real Git on a miss.
+    // A shell function gives the matcher its own positional arguments; optional -C remains part of the pattern.
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh
+stall() {
+  while [ "$1" = "-c" ] && [ "$#" -ge 2 ]; do shift 2; done
+  case "$*" in ${pattern}) printf 'started\\n' > '${marker}'; exec sleep 30;; esac
+}
+stall "$@"
+exec "${realGit}" "$@"
+`);
     chmodSync(path.join(bin, 'git'), 0o755);
     const input = payload('aidrian worktree new feat/slow', { cwd: dir, stdout: `${createdLine('feat/slow', tree)}\n` });
-    const started = Date.now();
-    const ran = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(input), encoding: 'utf8', env: { ...ENV, PATH: `${bin}${path.delimiter}${ENV.PATH}` }, timeout: 15_000 });
+    const observed = [];
+    // Preparation consumes deterministic ticks, as linkRowsByProject does above. The target still waits on
+    // spawnSync's real native timer; charge its real monotonic duration back to the shared budget afterward.
+    let clock = Date.now();
+    const stepped = mock.method(Date, 'now', () => (clock += 1));
+    const realSpawn = spawnSync;
+    const observe = (program, args, options) => {
+      const target = program === 'git' && args.includes('worktree') && args.includes('list') && (name === 'links-list') === args.includes('-C') && name !== 'none';
+      const started = performance.now();
+      // process-proof: the real sleeper must be killed by the supplied Git timeout and signal, not a simulated result.
+      const result = realSpawn(program, args, options);
+      if (target) {
+        clock += Math.ceil(performance.now() - started);
+        observed.push({ args, cwd: options.cwd, timeout: options.timeout, killSignal: options.killSignal,
+          error: result.error?.code, status: result.status, signal: result.signal });
+      }
+      return result;
+    };
+    // listWorktrees uses Node directly; projectCheckouts uses git.mjs. Observe both without double-delegating.
+    const spawning = mock.method(childProcess, 'spawnSync', observe);
+    syncBuiltinESMExports();
+    stubGitSpawn(observe);
+    let ran;
+    try {
+      ran = await hookCall(HOOK, { input: JSON.stringify(input), cwd: dir, env: { ...ENV, PATH: `${bin}${path.delimiter}${ENV.PATH}` } });
+    } finally {
+      stubGitSpawn();
+      spawning.mock.restore();
+      syncBuiltinESMExports();
+      stepped.mock.restore();
+    }
     assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', ''], name);
-    return Date.now() - started;
+    assert.deepEqual(observed.map(({ args, cwd }) => ({ args, cwd })), expected, `${name}: exact stalled calls`);
+    for (const call of observed) {
+      assert.ok(call.timeout > 0 && call.timeout <= 1000, `${name}: supplied timeout ${call.timeout}`);
+      assert.equal(call.killSignal, 'SIGKILL', `${name}: requested signal`);
+      assert.deepEqual([call.error, call.status, call.signal], ['ETIMEDOUT', null, 'SIGKILL'], `${name}: actual timeout`);
+    }
+    assert.equal(existsSync(marker), name !== 'none', `${name}: the intended stall executed`);
+    if (name !== 'none') assert.equal(readFileSync(marker, 'utf8'), 'started\n');
   };
-  const baseline = timed('none', 'no-such-call');
+  await run('none', 'no-such-call', []);
   for (const [name, pattern] of [['checkout-list', '"worktree list"*'], ['links-list', '"-C "*"worktree list"*']]) {
-    const over = timed(name, pattern) - baseline;
-    // A git read's own 2 s limit would show as about 2 s over; the links' budget as 1 s at most.
-    assert.ok(over < 1500, `${name}: the stall cost ${over} ms over the ${baseline} ms baseline, past the links budget`);
+    const args = name === 'links-list' ? ['-C', dir, 'worktree', 'list', '--porcelain'] : ['worktree', 'list', '--porcelain'];
+    await run(name, pattern, [{ args: hardenedArgs(args), cwd: name === 'links-list' ? undefined : dir }]);
   }
 });
 

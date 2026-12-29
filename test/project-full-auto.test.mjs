@@ -199,7 +199,7 @@ test('resume --custody under fullAuto, on one run: the hook waives only its word
   assert.equal(teamPolicy(fx.project, REPOSITORY, fx.forge).fullAuto, false, 'the forge alone does not set it');
   fx.serveConfig(fx.committed);
   // The command reads resume's words as the hook does.
-  assert.match(fx.cmd(['resume', 'launch', '--custody', '--custody'], { session: NEXT }).err.join('\n'), /project resume takes one run id, and --custody and --project DIR at most once each/u);
+  assert.match(fx.cmd(['resume', 'launch', '--custody', '--custody'], { session: NEXT }).err.join('\n'), /project resume takes one run id.*no duplicate options/u);
   // A session that holds the driver mark of another run files nothing.
   assert.ok(markDriver(NEXT, { run: 'other-run', root: fx.dir, state: fx.state, env: fx.env }));
   assert.match(fx.cmd(['resume', 'launch', '--custody'], { session: NEXT }).err[0], /this session holds the driver mark of the run other-run/u);

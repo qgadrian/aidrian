@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
-import { appendRow, LOCKED, readRows, realFile, withLocks } from '../plugins/aidrian/lib/jsonl.mjs';
+import { appendRow, appendRowsAtOnce, LOCKED, readRows, realFile, withLocks } from '../plugins/aidrian/lib/jsonl.mjs';
 
 function tempFile(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-jsonl-'));
@@ -43,6 +43,29 @@ test('a row appended after a write cut short starts its own line, so it still re
   appendRow(file, { id: 3 });
   assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"id":2,"no\n{"id":3}\n');
   assert.deepEqual(readRows(file), { rows: [{ id: 1 }, { id: 3 }], skipped: 1 });
+});
+
+test('final append callback follows tail read and serialization without swallowing refusal or losing cut-tail separation', t => {
+  const file = tempFile(t);
+  appendRow(file, { id: 1 });
+  appendFileSync(file, '{"cut":');
+  const original = readFileSync(file);
+  const events = [];
+  const read = fs.readSync;
+  t.mock.method(fs, 'readSync', (...args) => { events.push('tail'); return read(...args); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const row = { toJSON() { events.push('serialize'); return { id: 2 }; } };
+  assert.throws(() => appendRowsAtOnce(file, [row], () => {
+    events.push('check');
+    throw new Error('deadline exhausted');
+  }), /deadline/u);
+  assert.deepEqual(events, ['tail', 'serialize', 'check']);
+  assert.deepEqual(readFileSync(file), original);
+  events.length = 0;
+  appendRowsAtOnce(file, [row], () => { events.push('check'); });
+  assert.deepEqual(events, ['tail', 'serialize', 'check']);
+  assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"cut":\n{"id":2}\n');
 });
 
 test('appends from concurrent processes all land, one per line', async (t) => {

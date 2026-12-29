@@ -30,6 +30,21 @@ const FOLDS = process.platform === 'darwin' || process.platform === 'win32';
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
 // The agent gates hook, called in this process as the host runs its script: spawnSync's options, its result's shape.
 const inHook = (options) => hookCall(HOOK, options);
+// Semantic cases hold the hook clock as guard-budget's frozenRun does; native deadline cases stay separate.
+async function heldHook(options) {
+  const real = performance.now;
+  performance.now = () => 0;
+  const before = process.cpuUsage();
+  try {
+    const result = await inHook(options);
+    const { user, system } = process.cpuUsage(before);
+    // Same 4 s processor-work ceiling as guard-budget's WELL_INSIDE, excluding scheduler/startup wall time.
+    assert.ok((user + system) / 1000 < 4000, 'guard traversal stays inside the processor-work ceiling');
+    return result;
+  } finally {
+    performance.now = real;
+  }
+}
 const GATED = { version: 1, agents: { explorer: { deny: ['WebFetch'] } }, names: { human: 'the product owner' } };
 
 // A project with gates in `config`, a knowledge folder, and a source file. `spelled` is the folder as tmpdir() spells it,
@@ -1326,11 +1341,7 @@ test('a subagent\'s ** glob passes a link to the store any number of folders dow
   mkdirSync(path.join(clean, 'a/b'), { recursive: true });
   symlinkSync('..', path.join(clean, 'a/up'));
   writeFileSync(path.join(clean, 'a/b/notes.log'), '');
-  const run = async (tool, toolInput) => {
-    const started = performance.now();
-    const result = spawnSync(process.execPath, [HOOK], { input: JSON.stringify(subagent(dir, tool, toolInput)), cwd: dir, encoding: 'utf8', timeout: 5000 });
-    return { ...result, took: performance.now() - started };
-  };
+  const run = (tool, toolInput) => heldHook({ input: JSON.stringify(subagent(dir, tool, toolInput)), cwd: dir });
   for (const [tool, toolInput] of [
     ['Bash', { command: `printf x | tee ${out}/**/alias*` }],
     ['Monitor', { command: `printf x | tee ${out}/**/alias*`, description: 'watch' }],
@@ -1341,7 +1352,6 @@ test('a subagent\'s ** glob passes a link to the store any number of folders dow
     const result = await run(tool, toolInput);
     assert.equal(result.status, 2, `${tool}: ${toolInput.command}`);
     assert.match(result.stderr, /the handoff continuation store/u, toolInput.command);
-    assert.ok(result.took < 4000, `${toolInput.command}: took ${Math.round(result.took)} ms`);
   }
   for (const [tool, toolInput] of [
     ['Bash', { command: `rm -f ${clean}/**/**/*.log` }],
@@ -1352,8 +1362,9 @@ test('a subagent\'s ** glob passes a link to the store any number of folders dow
   ]) {
     const result = await run(tool, toolInput);
     assert.equal(result.status, 0, `${tool}: ${toolInput.command}: ${result.stderr}`);
-    assert.ok(result.took < 4000, `${toolInput.command}: took ${Math.round(result.took)} ms`);
   }
+  assert.equal(readFileSync(marker, 'utf8'), '{}', 'guard inspection never changes the protected fixture');
+  assert.equal(readFileSync(path.join(clean, 'a/b/notes.log'), 'utf8'), '', 'clean commands were inspected, not executed');
 });
 
 test('a subagent\'s glob that passes an existing link to a config file or the local file is refused; one that reaches neither runs', async (t) => {
@@ -1617,9 +1628,10 @@ test('a subagent\'s PowerShell word that starts with ~ is read in the home folde
 });
 
 test('a subagent\'s PowerShell command with more words than the guards read is refused; the main session\'s runs', async (t) => {
+  assert.equal(OPAQUE_WORDS, 512, 'independent word-boundary contract');
   const { dir } = project(t, { version: 1 });
   const words = (count) => Array.from({ length: count }, (_, i) => `w${i}`).join(' ');
-  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  const run = (input) => heldHook({ input: JSON.stringify(input), cwd: dir });
   // Write-Host counts twice, as given and in lower case.
   const refused = await run(subagent(dir, 'PowerShell', { command: `Write-Host ${words(OPAQUE_WORDS - 1)}` }));
   assert.equal(refused.status, 2);
@@ -1631,7 +1643,7 @@ test('a subagent\'s PowerShell command with more words than the guards read is r
 
 test('a glob of many thousand ** parts still reaches the store, for Bash and PowerShell, and never runs the guard out of stack', async (t) => {
   const { dir } = project(t, { version: 1 });
-  const run = (tool, command) => spawnSync(process.execPath, [HOOK], { input: JSON.stringify(subagent(dir, tool, { command })), cwd: dir, encoding: 'utf8', timeout: 4000 });
+  const run = (tool, command) => heldHook({ input: JSON.stringify(subagent(dir, tool, { command })), cwd: dir });
   const deep = `${'/**'.repeat(17000)}/x`;
   for (const [tool, command] of [['Bash', `rm -rf ${deep}`], ['PowerShell', `Remove-Item -Recurse ${deep}`]]) {
     const result = await run(tool, command);

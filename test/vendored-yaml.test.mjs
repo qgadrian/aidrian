@@ -68,11 +68,25 @@ const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relat
     }
   });
 
+// Where Node resolves the installed `yaml` package's manifest, or the one error that names the step nobody ran. A
+// checkout where `npm ci` has not run has no `node_modules` to resolve it in, and every read of the package below then
+// threw Node's own `Cannot find module 'yaml/package.json'`: nine stack traces through this file's own readers, which
+// read as a defect in this check and never as the install that is missing (lesson d59611cb). Every such read goes
+// through here, so the step is named on the line a run summary prints for the first failure (scripts/run-failures.mjs),
+// and `from` is the resolver so the case below can hand it one that resolves nothing.
+function installedManifest(from = createRequire(import.meta.url)) {
+  try {
+    return from.resolve('yaml/package.json');
+  } catch {
+    throw new Error('the pinned yaml is not installed, so npm ci has not run in this checkout: run it, then this file again');
+  }
+}
+
 // What the installed `yaml` package holds, by Node's own resolution: the compiled CommonJS read path and the licence.
 // This rule is written out here rather than imported, which is the point of it: the script's own `wanted` could be
 // edited to want nothing, and this comparison would still fail.
 function packageFiles() {
-  const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
+  const manifest = installedManifest();
   const from = path.dirname(manifest);
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version;
   const kept = walk(from).map(({ relative }) => relative).filter((relative) => relative === 'LICENSE'
@@ -406,8 +420,7 @@ test('converting a definition writes none of it to stderr, where the parser`s ow
 // to the main checkout's, so a fixture linking `ROOT/node_modules` links a path that is not there, the script reports
 // `the yaml package is not installed`, and six rows below fail on their own fixture rather than on what they test.
 function installedModules() {
-  const manifest = createRequire(import.meta.url).resolve('yaml/package.json');
-  const folder = path.dirname(path.dirname(manifest));
+  const folder = path.dirname(path.dirname(installedManifest()));
   assert.equal(path.basename(folder), 'node_modules', `the installed yaml is not in a node_modules folder but in ${folder}`);
   return folder;
 }
@@ -417,13 +430,17 @@ function installedModules() {
 // The path is realpathed: on macOS the temporary folder is reached through a symlink, and the script decides whether
 // it is the main module by comparing `process.argv[1]` with its own resolved URL, so a run under the symlinked path
 // loads the script and does nothing at all -- an exit 0 that would read as a passing check.
-function fixtureRoot(t, pin = PINNED) {
+//
+// With `installed: false` the link is left out, which is a checkout where `npm ci` has not run: nothing resolves
+// `yaml` from a temporary folder, so the script there reads the state a fresh clone is in, at the cost of one process
+// rather than of a clone and an install.
+function fixtureRoot(t, pin = PINNED, { installed = true } = {}) {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-vendor-yaml-')));
   t.after(() => rmSync(root, { force: true, recursive: true }));
   writeFileSync(path.join(root, 'package.json'), `${JSON.stringify({ name: 'fixture', devDependencies: { yaml: pin } }, null, 2)}\n`);
   mkdirSync(path.join(root, 'scripts'), { recursive: true });
   cpSync(SCRIPT, path.join(root, 'scripts/vendor-yaml.mjs'));
-  symlinkSync(installedModules(), path.join(root, 'node_modules'), 'dir');
+  if (installed) symlinkSync(installedModules(), path.join(root, 'node_modules'), 'dir');
   const vendor = path.join(root, 'plugins/aidrian/lib/vendor/yaml');
   mkdirSync(path.dirname(vendor), { recursive: true });
   cpSync(VENDOR_PATH, vendor, { recursive: true });
@@ -612,13 +629,81 @@ test('--check reports a pin the installed package does not match, with no stack 
   assert.doesNotMatch(result.stderr, /throw |Error: /u, 'the refusal must read as a report, not as an uncaught error');
 });
 
+// **A checkout where nothing is installed is told which step is missing, and nothing about the copy** (lesson
+// d59611cb). Not a byte of the carried tree can be compared there, so the copy is in no doubt and the drift report was
+// the wrong one twice over: its headline said the copy "cannot be shown to be" the pin, which reads as a fault of the
+// copy or of this check, and its closing line told the maintainer to re-vendor and commit -- a diff that does not
+// exist, and a write this state cannot even make. The step is the whole report instead.
+test('--check names the install step and nothing about the copy when the pinned package is not installed', (t) => {
+  const { root } = fixtureRoot(t, PINNED, { installed: false });
+  const result = check(root);
+  assert.equal(result.status, 1, 'a checkout with nothing installed must fail the check');
+  assert.match(result.stderr, /is not installed, so not a byte of the copy was read/u, 'the report must say that nothing of the copy was read');
+  assert.match(result.stderr, /^Run npm ci in this checkout/mu, 'the report must name the step a session runs, on a line of its own');
+  assert.doesNotMatch(result.stderr, /cannot be shown to be/u, 'the drift headline casts doubt on a copy that was never read');
+  assert.doesNotMatch(result.stderr, /node scripts\/vendor-yaml\.mjs/u, 'nothing drifted, so a re-vendor is not what clears this');
+  assert.doesNotMatch(result.stderr, /commit what changes/u, 'there is no diff to commit, so the report must not ask for one');
+  assert.doesNotMatch(result.stderr, /missing: |differs: /u, 'no carried file was read, so none of them is missing or differing');
+  assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the refusal must be reported, never thrown: no stack frame belongs in it');
+
+  // And the write, which cannot run either, names the same step rather than leaving its own line unactionable.
+  const written = vendorWrite(root);
+  assert.equal(written.status, 1, 'the write must refuse a checkout with nothing installed');
+  assert.match(written.stderr, /^Run npm ci in this checkout/mu, 'the write`s refusal must name the step too');
+});
+
+// **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases
+// here resolve the installed package, and in a checkout where `npm ci` has not run every one of them threw
+// `Cannot find module 'yaml/package.json'` with a stack through `packageFiles` and `fixtureRoot`: nine traces that
+// name the parser and this file and never the install, which is how the state came to be filed as a defect in the
+// check (lesson d59611cb). What a session reads of those nine is the run summary's first-failure line, which carries
+// the repository's own source line and never an error's message (scripts/run-failures.mjs), so the words have to be on
+// the line that throws -- and that is asserted through `formatSummary` itself, clipping and all, rather than against a
+// length written out here.
+test('a checkout with nothing installed is answered with the install step, on the line a run summary prints', async () => {
+  const { failureOf, formatSummary } = await import('../scripts/run-failures.mjs');
+  const loaderError = () => Object.assign(new Error("Cannot find module 'yaml/package.json'"), { code: 'MODULE_NOT_FOUND' });
+  let thrown = null;
+  try {
+    installedManifest({ resolve: () => {
+      throw loaderError();
+    } });
+  } catch (error) {
+    thrown = error;
+  }
+  assert.ok(thrown, 'a resolver that resolves nothing was answered with a manifest, so nothing below is read');
+  assert.notEqual(thrown.code, 'MODULE_NOT_FOUND', 'Node`s own loader error is passed on, and it names no step to run');
+  assert.match(thrown.message, /npm ci has not run in this checkout/u, 'the error names neither the missing step nor the command for it');
+
+  const failure = failureOf({ file: fileURLToPath(import.meta.url), details: { error: { cause: thrown } } }, { root: ROOT });
+  assert.match(failure.source, /npm ci/u, 'the source line the summary prints for this failure names no step');
+  assert.match(formatSummary({ status: 1, code: 1, ran: 1, failed: [failure] }), /npm ci/u,
+    'the run summary a session reads does not carry the step, so the words are too long for its line or on the wrong one');
+
+  // And every read of the installed package here goes through that one place, or the traces come back for the rest.
+  // The pattern matches the resolving call and not its own escaped source, so this counts the reads and never itself.
+  const source = readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  assert.equal([...source.matchAll(/\bresolve\('yaml\/package\.json'\)/gu)].length, 1,
+    'this file resolves the pinned package somewhere other than installedManifest, and that read throws Node`s loader error');
+});
+
 // **The check CI runs calls it.** Without this line the byte comparison runs in the tests alone, and `check:static`,
 // which `Static checks (Node N)` runs and which a contributor runs before a push, says nothing about the copy.
-test('npm run check:static runs the vendored-parser check', () => {
+test('npm run check:static runs the vendored-parser check, and runs it first', () => {
   const scripts = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8')).scripts;
   assert.match(scripts['check:static'], /node scripts\/vendor-yaml\.mjs --check/u,
     'check:static must run node scripts/vendor-yaml.mjs --check, or a drifted copy passes the check CI runs');
   assert.match(scripts.check, /^npm run check:static && /u);
+
+  // **And it is the first command, because it is the one that still reports in a checkout where `npm ci` has not run**
+  // (lesson d59611cb). This script needs nothing installed to say that nothing is installed; `scripts/build.mjs` reads
+  // a devDependency at module scope, so with it first the whole of `npm run check` ends on Node's loader trace for
+  // `smol-toml`, which names no step and reads as a defect in the repository's own code. The premise is read off that
+  // script, so an edit that makes it report for itself is free to take this line out.
+  assert.equal(scripts['check:static'].split(' && ')[0].trim(), 'node scripts/vendor-yaml.mjs --check',
+    'check:static must start with the vendored-parser check, which is what names the install step in a checkout that was never installed');
+  assert.match(readFileSync(path.join(ROOT, 'scripts/build.mjs'), 'utf8'), /^import .* from 'smol-toml';$/mu,
+    'scripts/build.mjs no longer imports a devDependency at module scope, so the order above is holding nothing');
 });
 
 // **The carried tree is CommonJS only because `plugins/aidrian/package.json` declares no `"type"`.** That manifest

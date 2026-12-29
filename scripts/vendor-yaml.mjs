@@ -43,6 +43,16 @@ const walk = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flat
   return entry.isDirectory() ? walk(full, base) : [{ relative: path.relative(base, full), regular: entry.isFile() }];
 });
 
+// **The one problem that is no fault of the copy**, and the one a report must not dress up as a fault of it: nothing is
+// installed in this checkout, so not a byte of the carried tree was read and nothing about it is in doubt. A clone
+// where `npm ci` has not run starts that way, and so does a task worktree whose bootstrap runs no install and that
+// resolves no packages above it. Under the drift headline that reads as a defect in this check rather than as the step
+// nobody ran, and the drift remedy then sends a maintainer to re-vendor and commit a diff that does not exist
+// (lesson d59611cb). So the kind is kept apart from the text, and `BOOTSTRAP` is what clears it.
+const NOT_INSTALLED = `the yaml ${PINNED} this repository pins is not installed, so not a byte of the copy was read`;
+const BOOTSTRAP = 'Run npm ci in this checkout, then this command again. Nothing is to be re-vendored and nothing committed: '
+  + 'a clone where npm ci has not run, and a task worktree that resolves no packages above it, both start with nothing installed.';
+
 // Where the installed `yaml` package is, by Node's own resolution rather than a guessed path: { from } or the one line
 // saying which read failed. The pin itself is one of those reads -- a `package.json` raised without a re-vendor leaves
 // nothing to compare the copy against -- and it is **reported**, never raised: a reader that cannot read says which
@@ -52,7 +62,7 @@ function installed() {
   try {
     manifest = createRequire(import.meta.url).resolve('yaml/package.json');
   } catch {
-    return { problem: `the yaml package is not installed, so there is nothing to compare the copy with: run npm ci` };
+    return { problem: NOT_INSTALLED };
   }
   const version = JSON.parse(readFileSync(manifest, 'utf8')).version;
   if (version !== PINNED) return { problem: `package.json pins yaml ${PINNED} and ${version} is installed: run npm ci` };
@@ -185,7 +195,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (process.argv.includes('--check')) {
     const problems = drift();
     if (problems.length) {
-      console.error(`plugins/aidrian/lib/vendor/yaml cannot be shown to be the yaml ${PINNED} this repository pins:`);
+      // Nothing installed is the whole report: no file of the copy was compared, so no line about one belongs under it.
+      if (problems[0] === NOT_INSTALLED) {
+        console.error(`${VENDOR_RELATIVE} was not checked: ${NOT_INSTALLED}.`);
+        console.error(BOOTSTRAP);
+        process.exit(1);
+      }
+      console.error(`${VENDOR_RELATIVE} cannot be shown to be the yaml ${PINNED} this repository pins:`);
       for (const problem of problems) console.error(`  ${problem}`);
       console.error(remedy());
       process.exit(1);
@@ -194,7 +210,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     const { count, problem } = write();
     if (problem) {
-      console.error(`plugins/aidrian/lib/vendor/yaml was not written: ${problem}`);
+      console.error(`${VENDOR_RELATIVE} was not written: ${problem}`);
+      if (problem === NOT_INSTALLED) console.error(BOOTSTRAP);
       process.exit(1);
     }
     console.log(`wrote ${count} files of yaml ${PINNED} to plugins/aidrian/lib/vendor/yaml`);

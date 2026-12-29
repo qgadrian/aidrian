@@ -63,10 +63,17 @@ Give each site its own line and reason. Empty, inline, distant or shared markers
 after trimming among changed sites fail. A reviewer checks the reason, including how often the call runs.
 
 Run `npm test -- test/test-process-growth.test.mjs` after committing. The guard reads **committed** test
-modules under `test/`, including helpers and itself. Locally it compares HEAD with the merge base with
+modules under `test/`, including helpers and itself. A report of flagged call sites opens with the commit
+it judged, `Committed tests at <commit>, not the working tree`, and the sites beneath it are that commit's lines: a
+session that has already removed a flagged call, or has not yet committed one it added, is reading a verdict about
+another tree. Locally it compares HEAD with the merge base with
 `refs/remotes/origin/main`. GitHub Actions compares the checked-out commit with its first parent; a pull
 request needs a merge commit. Push and release check the latest commit only, not the event SHA or dirty
-version files. Missing history or unreadable inputs fail the check. Run the focused test explicitly when
+version files. Missing history or an unreadable input fails the check, and such a run opens with that
+failing read and names no commit: it never gets as far as the report. A checkout without the history the
+running mode asks for fails before it reads any module, which locally is a merge base with
+`origin/main` and in Actions HEAD's first parent, both parents for a pull request. Keeping that history is
+what lets the guard go on to the modules, where a module's own read can still fail after it has read others. Run the focused test explicitly when
 the changed-test selection omits it.
 
 The guard checks added lines where a token starts, from the callee through the closing parenthesis,

@@ -114,7 +114,8 @@ function comparisonBase(root, head, env) {
   return first;
 }
 
-function guard(root, env) {
+// What the check read, { head, problems }: the commit it judged, so a red result can name it.
+function inspect(root, env) {
   const head = required('HEAD', () => resolve(root, 'HEAD'));
   const from = comparisonBase(root, head, env);
   const { addedAt } = required('test diff', () => diffLines(root, from, head, ['test/'], { renames: true }));
@@ -124,12 +125,44 @@ function guard(root, env) {
     const source = required(`committed ${display(file)}`, () => fileAt(root, head, file));
     files.push({ file, source, addedAt: lines });
   }
-  return findings(files);
+  return { head, problems: findings(files) };
+}
+
+const guard = (root, env) => inspect(root, env).problems;
+
+// What a failing run says. Each site is a line of the committed module, which is not the file on disk: a session that
+// has already removed a flagged call, or has just added one it has not committed, reads a verdict about another tree,
+// so the message names the commit it is about and the command that reads it again.
+function statement(head, problems) {
+  const sites = problems.length === 1 ? '1 site' : `${problems.length} sites`;
+  return [
+    `Committed tests at ${display(head)}, not the working tree: ${sites}.`,
+    ...problems.slice(0, 20),
+    `Each line above is the committed module at ${display(head)}. Commit the test changes, then read the verdict again with`,
+    'npm test -- test/test-process-growth.test.mjs',
+  ].join('\n');
+}
+
+// Fails with the report, or returns when the commit holds no flagged site. The check below and the fixture of the
+// committed-history case both fail through this, so neither reads a report the check itself would not raise.
+function report(root, env) {
+  const { head, problems } = inspect(root, env);
+  if (problems.length) assert.fail(statement(head, problems));
 }
 
 test('new process-heavy calls in committed tests have a reason at each site', () => {
-  const problems = guard(path.resolve(import.meta.dirname, '..'), process.env);
-  if (problems.length) assert.fail(problems.slice(0, 20).join('\n'));
+  report(path.resolve(import.meta.dirname, '..'), process.env);
+});
+
+test('a failing verdict names the committed head it judged, and how to read it again', () => {
+  const head = 'a'.repeat(40);
+  const [site] = findings([sample('git("status");')]);
+  const message = statement(head, [site]);
+  assert.match(message, new RegExp(`^Committed tests at ${head}, not the working tree: 1 site\\.`, 'u'));
+  assert.ok(message.includes(site), 'the site itself stays in the message');
+  assert.match(message, /Commit the test changes/u);
+  assert.match(message, /npm test -- test\/test-process-growth\.test\.mjs/u);
+  assert.match(statement(head, [site, site]), /: 2 sites\./u);
 });
 
 function sample(source, addedAt = source.split('\n').map((_, i) => i + 1), file = 'test/example.mjs') {
@@ -246,6 +279,8 @@ const pull = { ...push, GITHUB_EVENT_NAME: 'pull_request' };
 const old = 'test/old.test.mjs';
 const helper = 'test/nested/helper.mjs';
 const self = 'test/test-process-growth.test.mjs';
+// A read the check cannot make fails with that read itself, and never opens with the report of flagged sites.
+const readFailure = (named) => (error) => named.test(error.message) && !/Committed tests at/u.test(error.message);
 const original = 'git("status");\nrunProcess(\n  "old"\n);\n';
 const rewrite = original.replace('"old"', '"new"');
 
@@ -273,8 +308,8 @@ test('one committed history distinguishes push, release, pull request and local 
       write('src/other.mjs', 'spawn(cmd);\n');
     },
   });
-  assert.throws(() => guard(r.dir, {}), /origin\/main/u);
-  assert.throws(() => guard(r.dir, pull), /merge|second parent/iu);
+  assert.throws(() => guard(r.dir, {}), readFailure(/origin\/main/u));
+  assert.throws(() => guard(r.dir, pull), readFailure(/merge|second parent/iu));
   // process-proof: a tracking ref already at the pushed tip must not hide that commit.
   r.git('update-ref', remote, 'HEAD');
   expectGrowth(guard(r.dir, push));
@@ -284,12 +319,12 @@ test('one committed history distinguishes push, release, pull request and local 
   r.write(helper, 'check();\n');
   expectGrowth(guard(r.dir, release));
   r.write(helper, 'r.git("status");\n');
-  r.commit('no test changes at the tip');
+  const tip = r.commit('no test changes at the tip');
   assert.deepEqual(guard(r.dir, release), []);
 
   // process-proof: a root commit lacks the first parent required by Actions.
   r.git('switch', '-q', 'main');
-  assert.throws(() => guard(r.dir, push), /first parent/iu);
+  assert.throws(() => guard(r.dir, push), readFailure(/first parent/iu));
   r.write('test/main.mjs', 'git("already on main");\n');
   const base = r.commit('independent test work');
   // process-proof: only the merge relative to its first parent excludes work already on main.
@@ -304,9 +339,18 @@ test('one committed history distinguishes push, release, pull request and local 
   r.write(old, original);
   r.write(helper, '// process-proof: verify the staged paths\nr.git("status");\n');
   r.write(self, 'check();\n');
+  // The fix is on disk and not committed: the verdict is still the commit's, and its message says whose it is. The
+  // commit expected here is the fixture's own tip, so a check that scanned the right commit and reported the one it
+  // compares against would not pass.
+  const onDisk = inspect(r.dir, {});
+  expectGrowth(onDisk.problems);
+  assert.notEqual(tip, base, 'the tip and the commit the change is read against are two commits');
+  assert.equal(onDisk.head, tip, 'the commit it judged, not the base it read the change against');
+  assert.throws(() => report(r.dir, {}), (error) => error.message.startsWith(`Committed tests at ${tip}, not the working tree: 3 sites.`)
+    && error.message.includes('test/old.test.mjs:2 runProcess'), 'the failure the check raises carries the report');
   r.commit('remove the launches and explain the Git call');
   assert.deepEqual(guard(r.dir, {}), []);
-  assert.throws(() => guard(path.join(r.dir, 'absent'), {}), /HEAD/u);
+  assert.throws(() => guard(path.join(r.dir, 'absent'), {}), readFailure(/HEAD/u));
 
   let failedRead = 'show';
   stubGitSpawn((program, args, options) => {
@@ -315,7 +359,7 @@ test('one committed history distinguishes push, release, pull request and local 
     return spawnSync(program, args, options);
   });
   t.after(() => stubGitSpawn());
-  assert.throws(() => guard(r.dir, {}), /test\/nested\/helper\.mjs/u);
+  assert.throws(() => guard(r.dir, {}), readFailure(/test\/nested\/helper\.mjs/u));
   failedRead = 'diff';
-  assert.throws(() => guard(r.dir, {}), /diff/iu);
+  assert.throws(() => guard(r.dir, {}), readFailure(/diff/iu));
 });

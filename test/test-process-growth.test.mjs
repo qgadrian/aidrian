@@ -114,7 +114,8 @@ function comparisonBase(root, head, env) {
   return first;
 }
 
-function guard(root, env) {
+// What the check read, { head, problems }: the commit it judged, so a red result can name it.
+function inspect(root, env) {
   const head = required('HEAD', () => resolve(root, 'HEAD'));
   const from = comparisonBase(root, head, env);
   const { addedAt } = required('test diff', () => diffLines(root, from, head, ['test/'], { renames: true }));
@@ -124,12 +125,38 @@ function guard(root, env) {
     const source = required(`committed ${display(file)}`, () => fileAt(root, head, file));
     files.push({ file, source, addedAt: lines });
   }
-  return findings(files);
+  return { head, problems: findings(files) };
+}
+
+const guard = (root, env) => inspect(root, env).problems;
+
+// What a failing run says. Each site is a line of the committed module, which is not the file on disk: a session that
+// has already removed a flagged call, or has just added one it has not committed, reads a verdict about another tree,
+// so the message names the commit it is about and the command that reads it again.
+function statement(head, problems) {
+  const sites = problems.length === 1 ? '1 site' : `${problems.length} sites`;
+  return [
+    `Committed tests at ${display(head)}, not the working tree: ${sites}.`,
+    ...problems.slice(0, 20),
+    `Each line above is the committed module at ${display(head)}. Commit the test changes, then read the verdict again with`,
+    'npm test -- test/test-process-growth.test.mjs',
+  ].join('\n');
 }
 
 test('new process-heavy calls in committed tests have a reason at each site', () => {
-  const problems = guard(path.resolve(import.meta.dirname, '..'), process.env);
-  if (problems.length) assert.fail(problems.slice(0, 20).join('\n'));
+  const { head, problems } = inspect(path.resolve(import.meta.dirname, '..'), process.env);
+  if (problems.length) assert.fail(statement(head, problems));
+});
+
+test('a failing verdict names the committed head it judged, and how to read it again', () => {
+  const head = 'a'.repeat(40);
+  const [site] = findings([sample('git("status");')]);
+  const message = statement(head, [site]);
+  assert.match(message, new RegExp(`^Committed tests at ${head}, not the working tree: 1 site\\.`, 'u'));
+  assert.ok(message.includes(site), 'the site itself stays in the message');
+  assert.match(message, /Commit the test changes/u);
+  assert.match(message, /npm test -- test\/test-process-growth\.test\.mjs/u);
+  assert.match(statement(head, [site, site]), /: 2 sites\./u);
 });
 
 function sample(source, addedAt = source.split('\n').map((_, i) => i + 1), file = 'test/example.mjs') {
@@ -304,6 +331,10 @@ test('one committed history distinguishes push, release, pull request and local 
   r.write(old, original);
   r.write(helper, '// process-proof: verify the staged paths\nr.git("status");\n');
   r.write(self, 'check();\n');
+  // The fix is on disk and not committed: the verdict is still the commit's, and its message says whose it is.
+  const onDisk = inspect(r.dir, {});
+  expectGrowth(onDisk.problems);
+  assert.match(statement(onDisk.head, onDisk.problems), new RegExp(`^Committed tests at ${onDisk.head}, not the working tree: 3 sites\\.`, 'u'));
   r.commit('remove the launches and explain the Git call');
   assert.deepEqual(guard(r.dir, {}), []);
   assert.throws(() => guard(path.join(r.dir, 'absent'), {}), /HEAD/u);

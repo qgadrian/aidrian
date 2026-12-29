@@ -102,6 +102,17 @@ unavailable, rather than reporting Node's zero placeholder, and still reports av
 No registry, lock, retry, persistent evidence or changed exit
 status is introduced. Investigate the named failure rather than treating load as a waiver.
 
+To hold a long run back until the machine is quiet, run `node scripts/wait-for-quiet.mjs`. It looks for a `npm test` or
+`node --test` process every 30 seconds and returns once there is none, and gives up after 30 minutes naming what still
+runs, exit 1. `--once` reports instead of waiting, and `--interval` and `--timeout` take seconds. Use it rather than a
+wait typed onto a command line: such a wait, as `pgrep -fl "npm test|node --test"` is, carries the words it looks for in
+its own arguments, so two of them count each other and neither ever reaches zero, which once stood two lanes off for
+about an hour. The script is a file run by path for that reason, gives `ps` no pattern at all and matches in its own
+process, and counts a row only when the program it runs is `node` or `npm`, so a shell or a `grep` that merely holds the
+words is no test run (`test/wait-for-quiet.test.mjs`). It sees this repository's own test commands and nothing wider:
+not `npm run build`, another package manager, or a run under another name, for which the load average above is the
+signal. A quiet machine is a courtesy to the other lanes, never a precondition of a run: nothing waits on it.
+
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention
 but can make a run take longer on an idle machine. The limit applies per invocation, not across simultaneous runs.

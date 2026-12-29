@@ -13,7 +13,7 @@ import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { baseProblem } from '../plugins/aidrian/lib/review/in-force.mjs';
-import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, waiverLines, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
@@ -1823,6 +1823,32 @@ test('the posted copy keeps no judge id, session, or cap cause, on a private rep
   for (const session of ['x y', 'ses_d4bd/../etc', `ses_${'a'.repeat(129)}`, '']) {
     assert.match(asked({ session }) ?? '', /by session \(an id of no known shape\)|names no judge agent and session/u, JSON.stringify(session));
   }
+});
+
+test('the posted copy says who ruled a verdict: the judge, the marker where its name may not be posted, and no judge where none was named', () => {
+  const state = emptyState(5, 'acme/notes');
+  roundLimit(state);
+  // A verdict an older plugin wrote: no judge was ever named, and it kept the recording agent's name, or "unknown".
+  waiver(state, { verdict: 'refuse', judged: false });
+  Object.assign(state.waivers.at(-1), { judge: 'unknown' });
+  waiver(state);
+  const line = (copy, verdict) => waiverLines(copy).find((each) => each.includes(`: ${verdict}`)) ?? '';
+  // A private repository posts the judge's name; a public one posts no name this record's plan does not define, so the
+  // marker stands for it and the line still says a judge ruled, as an overruled invariant's does.
+  for (const [visibility, named] of [['PRIVATE', 'code-reviewer'], ['PUBLIC', 'a judge']]) {
+    const post = { reading: { visibility, inside: true }, names: [], checker: { allows: () => true } };
+    const { copy } = postedCopy(state, post);
+    assert.equal(line(copy, 'waive').includes(`: waive by ${named}`), true, `${visibility}: ${line(copy, 'waive')}`);
+    // The refusal names no judge, whatever the old field held: the line says so, and never that a judge ruled it.
+    assert.equal(line(copy, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(copy, 'refuse')}`);
+    assert.doesNotMatch(line(copy, 'refuse'), /unknown|by a judge/u, `${visibility}: no judge ruled it`);
+    // A text check a project configured over the judge's own name: the name goes, the marker stands for it, so the line
+    // never drops to naming nobody for a verdict a judge did rule.
+    const hidden = postedCopy(state, { ...post, checker: { allows: (value) => !String(value).includes('code-reviewer') } }).copy;
+    assert.equal(line(hidden, 'waive').includes(': waive by a judge'), true, `${visibility}: ${line(hidden, 'waive')}`);
+    assert.equal(line(hidden, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(hidden, 'refuse')}`);
+  }
+  assert.equal(state.waivers.at(-2).judge, 'unknown', 'this machine\'s own record is left as it is');
 });
 
 test('parallel issues of a run that each count the budget below its most: the merge guard takes the last waived merge for one, under the ledger lock, and refuses the other', async (t) => {

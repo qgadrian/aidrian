@@ -1,4 +1,5 @@
-// `aidrian pr waive <PR> --verdict waive|refuse --reason TEXT [--head SHA]`: a judge's verdict, recorded in the review
+// `aidrian pr waive <PR> --verdict waive --reason TEXT --judge AGENT_ID [--head SHA]`, or `--verdict refuse` with
+// `--judge` optional (parseWaive): a judge's verdict, recorded in the review
 // record (lib/review/state.mjs) under `waivers`, that the merge guard (lib/rules/github/merge-review.mjs) may take in place
 // of the Human's answer to the merge guard's question, so an unattended run can finish. docs/config.md#unattended-waiver.
 //

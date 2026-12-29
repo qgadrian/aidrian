@@ -11,7 +11,7 @@ import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { splitPasses } from '../plugins/aidrian/lib/review/split.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
-import { escapeLines, gitPaths, postedCopy, textChecker, untextedBlocking } from '../plugins/aidrian/lib/review/publish.mjs';
+import { escapeLines, gitPaths, JUDGE_RULING, postedCopy, textChecker, untextedBlocking } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordAccept, recordOverrule, recordPass, recordSignoff, recordStageSignoff } from '../plugins/aidrian/lib/review/record.mjs';
 import { readHumanSignoffs, recordHumanSignoff, signoffCompanion, signoffFile } from '../plugins/aidrian/lib/review/signoff-store.mjs';
 import { LOCKED } from '../plugins/aidrian/lib/jsonl.mjs';
@@ -885,7 +885,9 @@ function sentinelRecord(head, { index = false } = {}) {
     invariants: { head, items: [{ flow: 'booking', invariant: 'no-double', state: 'unverified' }] },
     visual: { head, status: 'failed', mode: 'none', visibility: 'PRIVATE', reason: `${S} visual`, error: `${S} error`, captured: 0, of: 1 },
     quotaStops: [{ head, stage: 'independent', reviewer: 'codex-local', passes: [pass], reason: `${S} quota`, at: ISO, choice: 'human', chosen_at: ISO, signoff: { by: `${S} signer`, at: ISO } }],
-    waivers: [{ head, kind: 'round_cap', verdict: 'waive', reason: `${S} waiver`, judge: 'code-reviewer', at: ISO }],
+    // A verdict that named a judge carries that judge's agent id, which is what the copies read it by (publish.mjs
+    // withoutEvidence): an entry with none named no judge, and its `judge` is replaced by the words that say so.
+    waivers: [{ head, kind: 'round_cap', verdict: 'waive', reason: `${S} waiver`, judge: 'code-reviewer', judge_id: `${S} judge`, at: ISO }],
     delegations: [{ head, kind: 'round_cap', answer: 'delegate', issue: 'o/r#9', url: 'https://github.com/o/r/issues/9', by: `${S} person`, session: `${S} session`, at: ISO }],
     extensions: [{
       source: 'plan', round: 2, head, at: ISO, status: 'granted', by: 'human', reasons: [`${S} extension`], red_flags: [`looping: ${S}`],
@@ -977,7 +979,7 @@ test('the posted copy: a value of the wrong shape is left out, and the local rec
   const { root, head } = checkout(t);
   const state = sentinelRecord(head);
   state.rounds.push({ head: 'not-a-sha', at: 'yesterday', open: -1 });
-  state.waivers.push({ head, kind: 'round_cap', verdict: 'maybe', judge: 'code-reviewer', at: ISO });
+  state.waivers.push({ head, kind: 'round_cap', verdict: 'maybe', judge: 'code-reviewer', judge_id: 'judge-1', at: ISO });
   const { copy, withheld } = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: [] });
   assert.deepEqual(copy.rounds[1], {}, 'a head that is no SHA, a date that is none, a negative count');
   assert.deepEqual(copy.waivers[1], { head, kind: 'round_cap', judge: 'code-reviewer', at: ISO });
@@ -996,7 +998,9 @@ test('the posted copy: names by value, from the plan note, the config, and the e
   assert.equal(named.passes['agent:code-reviewer'].reviewer, undefined, 'a config name that is token-shaped still fails the always-on check');
   delete state.planNote;
   const bare = postedCopy(state, { reading: { visibility: 'PUBLIC', inside: true }, checker: checker(), root, names: ['codex-local'] }).copy;
-  assert.deepEqual([bare.passes, bare.waivers[0].judge, bare.overrides], [{}, undefined, []], 'no note: no pass, no reviewer, no stage');
+  // The judge of a verdict is a name too: with no note to define it, the marker alone stands for it, which names nobody
+  // and still says a judge ruled, as a judge's ruling `by` does (publish.mjs judgeName).
+  assert.deepEqual([bare.passes, bare.waivers[0].judge, bare.overrides], [{}, JUDGE_RULING, []], 'no note: no pass, no reviewer, no stage, and no judge named');
 });
 
 test('the posted copy on a private repository from inside the team: the text is there, less every string a check withholds', (t) => {

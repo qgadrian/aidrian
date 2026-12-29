@@ -604,17 +604,26 @@ having reached the end. The bytes hashed are also checked to be the bytes of the
 by device and inode, both read as exact 64-bit values: an inode does not fit a `Number`, and two files of one device
 whose identifiers round to the same `Number` are two files.
 
-**The directories are checked twice, once before the read and once after it**, and a match is accepted only when both
-agree. The identity check above cannot answer a redirect that keeps the file's identity — a folder **moved** out of
-this checkout with a link left at its old path holds the same file, by device and inode alike — nor one put in place
-after the open, which a descriptor goes on reading past. Both of those stay in place, and the second look is what
-sees them. **What is left is a redirect that is there for the read and gone again before that second look**: a folder
-swapped and restored around it, which is the one shape looking again cannot see. A redirect that stands, in either
-window, is refused by one look or the other. Closing even that would need an open resolved against a directory already
-verified, and the Node 22 built-ins this plugin is held to expose no `openat`, no `O_PATH`, and no descriptor-relative
-open; the one built-in that would, `process.chdir`, is process-global state a library inside a host's process may not
-take. What remains is therefore the same class of window as the one below, which this command has always stated
-rather than closed.
+**The directories are checked twice, once before the read and once after it**, each of them asked for with `lstat`
+and required to be there: the walk a write is checked with passes a component that is absent, because a writer may
+create what is not there yet, and a verifier may not — a descriptor goes on returning the right bytes after the file
+and its folder are gone. A match is accepted only when both looks agree. The identity check above cannot answer a
+redirect that keeps the file's identity — a folder **moved** out of this checkout with a link left at its old path
+holds the same file, by device and inode alike — nor one put in place after the open, which a descriptor reads past.
+Both of those stay, and the second look is what sees them.
+
+**What is left, and it is wider than a swap and a restore.** A walk checks the components in order, by pathname, one
+`lstat` each, so every component stands unguarded **from its own last check onward**: the first one checked is
+unguarded for the rest of that walk, the read, the second walk, and the unlink or the line that follows it. A link
+put at any component after its last check, with the components below it still resolving, is not refused, and nothing
+has to be put back for that to hold. The residual is therefore the window **from each component's last check through
+the unlink or the report**. What the two looks do refuse is a redirect in place when a look reaches that component,
+which is every redirect that was there before the run and every one that stays while the second look comes round. A
+third look would move the window rather than close it, since the window is what a walk by pathname leaves behind:
+closing it needs an open resolved against a directory already verified, and the Node 22 built-ins this plugin is held
+to expose no `openat`, no `O_PATH`, and no descriptor-relative open, while the one built-in that would, `process.chdir`,
+is process-global state a library inside a host's process may not take. What remains is therefore the same class of
+window as the one below, which this command has always stated rather than closed.
 **None of that closes the window between the comparison and the removal.** There is no
 compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
 descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its

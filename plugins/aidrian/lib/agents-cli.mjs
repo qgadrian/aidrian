@@ -22,7 +22,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 
 import { SOURCE_FOLDER, ledger, registration, removalChange, writeChange } from './agent-registration.mjs';
-import { blockingSegment, checkDirectory, checkout, writeText } from './checkout-writes.mjs';
+import { checkDirectory, checkout, stat, writeText } from './checkout-writes.mjs';
 import { readRegularFile } from './fs.mjs';
 import { DEFINITION_CAP, fileDigest } from './hosts/claude-code-agents.mjs';
 import {
@@ -167,8 +167,9 @@ function scannedBytes(file) {
 // Both the removal and the line a removal that failed prints are decided by this one question, so both ask it here and
 // neither can be hardened without the other.
 //
-// **Every directory from the checkout root down, asked with `lstatSync` and never `statSync`** (`blockingSegment`,
-// the walk `checkDirectory` already refuses a write through). Discovery refuses a `.md` link by name and stops the
+// **Every directory from the checkout root down, asked with `lstatSync` and never `statSync`** (`realFolders`, the
+// walk `checkDirectory` refuses a write through, less its tolerance for a component that is not there). Discovery
+// refuses a `.md` link by name and stops the
 // whole run, and the run refuses a `.opencode` or `.opencode/agents` that is a link before it reads anything, but
 // neither holds for a folder **below** those two, nor after discovery has run: a link anywhere on this path reads
 // through to a file this checkout does not hold, and a linked copy whose bytes match would otherwise answer for the
@@ -183,15 +184,21 @@ function scannedBytes(file) {
 // after the open is invisible to a descriptor that goes on returning the bytes it already has. Both of those persist,
 // and the second walk is what sees them. It costs one `lstat` a component, on a retirement only.
 //
-// **What is left, said as plainly as it can be.** Each component is asked for by path and the file is then opened by
-// path, and `O_NOFOLLOW` governs the final component alone. The Node 22 built-ins -- all this plugin may use, since
-// it runs from the installed plugin with no `npm ci` -- expose no `openat`, no `O_PATH`, and no descriptor-relative
-// open on `fs.Dir`; the one built-in way to bind a resolution to a directory already verified is `process.chdir`,
-// which is process-global state a library running inside a host's process, and inside the tests' own process, may not
-// take. So a redirect that is **in place for the read and gone again before the second walk** is not refused: a
-// parent swapped and restored around the read, which is the one shape a recheck cannot see. A redirect that stands,
-// in either window, is refused by one walk or the other. What remains is the class of window this command already
-// states and does not close, the one between the match and the unlink (docs/project-folder.md).
+// **What is left, said as widely as it is.** A walk checks the components in order, by pathname, one `lstat` each, so
+// **every component stands unguarded from its own last check onward**: the one checked first is unguarded for the
+// rest of that walk, the read, the second walk, and the unlink or the line that follows. A link put at any component
+// after its last check, with the components below it still resolving, is not refused, and **nothing has to be put
+// back**: this is not a swap and a restore. What the two walks do refuse is a redirect that is in place when a walk
+// reaches that component -- which is every redirect that was there before the run, and every one that stays while
+// the walk comes round again.
+// A third walk would move the window, not close it, since the window is what a walk by pathname leaves. Closing it
+// needs an open resolved against a directory already verified, and the Node 22 built-ins -- all this plugin may use,
+// since it runs from the installed plugin with no `npm ci` -- expose no `openat`, no `O_PATH`, and no
+// descriptor-relative open on `fs.Dir`; the one built-in that would, `process.chdir`, is process-global state a
+// library running inside a host's process, and inside the tests' own process, may not take. So the residual is the
+// window from each component's last check through the unlink or the report, and it is the same class as the one
+// between the match and the unlink, which this command has always stated rather than closed
+// (docs/project-folder.md).
 function matchesScan(root, target, digest) {
   if (typeof digest !== 'string') return false;
   const parts = target.split('/');
@@ -202,11 +209,23 @@ function matchesScan(root, target, digest) {
   return bytes !== null && realFolders(root, folders) && fileDigest(bytes) === digest;
 }
 
-// Whether every directory of `folders` under `root` is a real directory now (`blockingSegment`, which lstats each one
-// and never follows). A read that failed answers no, for the reason an unreadable file does.
+// Whether every directory of `folders` under `root` **is there and is a real directory**, each asked for with the
+// same never-followed `lstat` a write is checked with (`stat`, lib/checkout-writes.mjs).
+// Not `blockingSegment`, which that write uses: it passes an **absent** component, because a writer may create what
+// is not there yet, and a verifier may not. A parent that disappears while the descriptor is open leaves a read that
+// returns the right bytes from a path that no longer exists, and tolerating the absence took that for proof. Here a
+// component that is gone, or that cannot be read at all, answers no, for the reason an unreadable file does.
 function realFolders(root, folders) {
-  const { segment, problem } = blockingSegment(root, folders);
-  return !segment && !problem;
+  let at = root;
+  for (const part of folders.split('/')) {
+    at = path.join(at, part);
+    try {
+      if (!stat(at)?.isDirectory()) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 // What a removal that did not happen says, which is two claims and has to read as two, because an operator acts

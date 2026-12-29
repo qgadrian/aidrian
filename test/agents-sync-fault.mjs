@@ -30,7 +30,9 @@ import { register } from 'node:module';
 //                   write of another path: the state a line rendered at the failure and printed later would misstate.
 // `rounding-inodes` the path's own stat and the opened file's stat report **different** inodes, 2^53 and 2^53 + 1, as
 //                   a filesystem that hands out large identifiers does: two different files, one rounded Number.
-const KINDS = ['unlink-enoent', 'append-pinned', 'append-short', 'swap-parent', 'move-parent', 'keep-then-lose', 'rounding-inodes'];
+// `drop-parent`     the file is unlinked and AIDRIAN_FAULT_SWAP removed once the descriptor is open: the read still
+//                   returns the bytes, from a path whose own directory is gone.
+const KINDS = ['unlink-enoent', 'append-pinned', 'append-short', 'swap-parent', 'move-parent', 'keep-then-lose', 'rounding-inodes', 'drop-parent'];
 
 export function resolve(specifier, context, next) {
   const modules = (process.env.AIDRIAN_FAULT_MODULES ?? '').split(',').filter(Boolean);
@@ -108,6 +110,14 @@ export const openSync = (file, ...rest) => {
   }
   const fd = real.openSync(file, ...rest);
   if (String(file) === at) faultedFd = fd;
+  if (kind === 'drop-parent' && String(file) === at) {
+    opens += 1;
+    // After the open, so the descriptor keeps returning the bytes while the path they came from stops existing.
+    if (opens > Number(process.env.AIDRIAN_FAULT_AFTER)) {
+      real.rmSync(at, { force: true });
+      real.rmSync(process.env.AIDRIAN_FAULT_SWAP, { force: true, recursive: true });
+    }
+  }
   if (!appending || String(file) !== at) return fd;
   if (pinned === null) {
     pinned = real.fstatSync(fd).size;
@@ -118,19 +128,21 @@ export const openSync = (file, ...rest) => {
   return fd;
 };
 
-// A stat of the faulted path with one value replaced, keeping the shape the caller asked for: a BigInt inode where
-// the call asked for BigInt values, a Number where it did not. 2^53 and 2^53 + 1 are two inodes a filesystem may hand
-// out and a Number cannot tell apart.
+// A stat of the faulted path with one value replaced, in **the type the caller asked for**: BigInt values where the
+// call passed { bigint: true }, Numbers where it did not. A fault that answers the wrong type is a shape real Node
+// never returns, and a reader that fails over the shape fails for a reason the case was not about, which a refusal
+// looks exactly like from outside the process. 2^53 and 2^53 + 1 are two inodes a filesystem may hand out and a
+// Number cannot tell apart; pinned is held as a Number and converted here for the same reason.
 const reported = (stat, options, bump, size) => {
   const big = Boolean(options && options.bigint);
+  const count = (value) => (big ? BigInt(value) : Number(value));
   return {
     isFile: () => stat.isFile(),
     isDirectory: () => stat.isDirectory(),
     isSymbolicLink: () => stat.isSymbolicLink(),
-    size: size === undefined ? stat.size : size,
+    size: size === undefined ? stat.size : count(size),
     dev: stat.dev,
-    ino: bump === undefined ? stat.ino
-      : (big ? BigInt(Number.MAX_SAFE_INTEGER) + 1n + BigInt(bump) : Number.MAX_SAFE_INTEGER + 1 + bump),
+    ino: bump === undefined ? stat.ino : count(Number.MAX_SAFE_INTEGER + 1) + count(bump),
   };
 };
 
@@ -165,6 +177,7 @@ export default real;
 export function faultEnv({ at, kind, modules, append = '', swap = '', to = '', after = 1 }) {
   if (!KINDS.includes(kind)) throw new Error(`unknown fault: ${kind}`);
   if (['swap-parent', 'move-parent'].includes(kind) !== Boolean(swap && to)) throw new Error(`${kind} takes no swap, or takes both`);
+  if (kind === 'drop-parent' && !swap) throw new Error('drop-parent takes the folder to remove');
   return {
     AIDRIAN_FAULT_PATH: at,
     AIDRIAN_FAULT_KIND: kind,

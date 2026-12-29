@@ -1620,6 +1620,19 @@ for (const [what, kind] of [['grew', 'append-pinned'], ['grew, and was read shor
   });
 }
 
+// The control for both rows above, and the reason it is here: a refusal and a reader that failed over the fault's own
+// stat look the same from outside the process, so a case that only ever sees a refusal cannot say which it measured.
+// This runs the same fault with nothing appended, where the file **is** the one the scan read: it must be removed. A
+// pinned stat the reader chokes on would refuse here too, and the row above would have been green for the wrong reason.
+test('the pinned stat alone is not what refuses a definition', (t) => {
+  const { cwd, at } = orphan(t);
+  // process-proof: the control has to be the same command under the same fault, which is this child.
+  const run = faulted(cwd, faultEnv({ at, kind: 'append-pinned', modules: FAULTED, append: '' }));
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.match(run.stdout, /^orphan: removed \.opencode\/agents\/orphan\.md$/mu, `${run.stdout}${run.stderr}`);
+  assert.equal(existsSync(path.join(cwd, target('orphan'))), false, 'the file the run did identify is the one it took away');
+});
+
 // A retirement that failed is reported with the role's own lines, which this run prints only after it has written
 // every other role: a line rendered at the failure and replayed then claims a state from before those writes. Here the
 // unlink is refused with the file still in place, and the file goes with the next role's write -- so the rendered line
@@ -1644,6 +1657,28 @@ test('a failed retirement`s line is read when it is printed, not when it failed'
   assert.match(run.stdout, /^a-reviewer: this run took nothing away at \.opencode\/agents\/a-reviewer\.md/mu, `${run.stdout}${run.stderr}`);
   assert.doesNotMatch(run.stdout, /a-reviewer: still there/u, `${run.stdout}${run.stderr}`);
   assert.equal(typeof get(target('z-reviewer')), 'string', 'the role whose write came after it is written');
+});
+
+// A verifier has to prove the directories are **there**, not merely that nothing wrong stands in their place. The
+// walk a write is checked with passes an absent component, because a writer may create what is not there yet, and
+// reusing it here inherited that: the descriptor goes on returning the right bytes after the file and its own folder
+// are gone, and an absent parent was taken for a verified one, so the run went on to attempt an unlink through a path
+// it could no longer establish. It now refuses at the match instead, which is the difference on stderr.
+test('a parent gone while the descriptor is open is no verified directory', (t) => {
+  const { cwd, put } = fixture(t);
+  const head = `---\n${GENERATED_MARKER}\ndescription: "Stale."\nmode: subagent\npermissions: []\n---\n\nOld.\n`;
+  put(`${TARGET_FOLDER}/sub/orphan.md`, head);
+  const at = realpathSync(path.join(cwd, `${TARGET_FOLDER}/sub/orphan.md`));
+
+  // process-proof: the folder has to go while the run holds the descriptor, which is the run's own fs and no other.
+  const run = faulted(cwd, faultEnv({
+    at, kind: 'drop-parent', modules: FAULTED, after: 1, swap: realpathSync(path.join(cwd, `${TARGET_FOLDER}/sub`)),
+  }));
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /\.opencode\/agents\/sub\/orphan\.md: file changed during sync/u,
+    `the match is what refuses, before any unlink is attempted: ${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stderr, /not removed \(ENOENT\)/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
 });
 
 // An inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly, so on a filesystem that hands out

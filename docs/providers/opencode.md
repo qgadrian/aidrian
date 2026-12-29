@@ -1045,22 +1045,31 @@ session whose guards leave the move tool alone.
 
 That limit belongs to a child, not to the directory being named. The creation API takes a named
 directory for a session with no parent and drops it for one with a parent, and `node
-scripts/opencode-foreign-root-proof.mjs` records both against the installed host, with two
-disposable Git checkouts and no model: the server serving one of them, the probe running in
+scripts/opencode-foreign-root-proof.mjs` records both against the installed host, with no model:
+a disposable checkout the server serves, a linked Git worktree of it, the probe running in
 neither, and every create naming its directory in the body while the request header names the
 directory the caller itself works in. On OpenCode 2.6.7 a parentless root starts in the directory
 it names even though neither the server nor the caller runs there, and reads back from that
-directory when asked again by session ID, from either directory, and in that directory's own
-`GET /api/session?directory=<absolute path>` list; a create naming the same directory with a
-`parentID` starts in the parent's directory instead, listed only there. So a parentless root is
-how a session reaches a directory nobody is running in, and a worktree needs no session move
-when the destination session is created rather than parented.
+directory when asked again by session ID with the caller's own directory in the header, again
+with another, and in that directory's own `GET /api/session?directory=<absolute path>` list and
+no other; a create naming the same worktree with a `parentID` starts in the parent's directory
+instead, listed only there. So a parentless root reaches a directory nobody is running in,
+a linked worktree included.
+That is a host capability the harness does not use. The adapter declares no `startFolder` or
+`startBackground` ([automatic continuation](#automatic-continuation)), so nothing in the plugin names a
+directory for a new session, and a parentless root is no substitute for a linked child: it
+forfeits the parent relationship the correction above requires, which is what supplies the
+original child to resolve to. The create route also performs none of the registration validation
+the session move performs, so a directory it accepts has been checked for nothing at all.
 A named directory is not checked. The host keeps a `Session.FolderNotFoundError`, but a
 parentless create naming a path that does not exist is accepted on 2.6.7: the session is filed
-under that path, reads back from it, and the path still does not exist afterwards. Anything that
-names a directory therefore verifies it first; the host will not refuse one.
+under that path, reads back from it, is listed under it, and the path still does not exist
+afterwards. The probe reads that for a missing path inside a checkout, a real directory in no
+repository, and a path whose own parent is missing too; the host refused none of them and created
+nothing. Anything that names a directory therefore verifies it first.
 The probe fails, naming the answer that moved, when a host stops honouring a named directory,
-starts honouring one on a child, or begins refusing either.
+starts honouring one on a child, begins creating the path it is given, files a session under no
+directory, answers differently depending on which directory asks, or refuses any of these creates.
 The linked checkout check applies only to a packaged author already at the root of such a registered
 linked Git worktree when the coordinator remains at the main checkout.
 Use the original role and child session ID together and omit any model override. The plugin
@@ -4136,7 +4145,7 @@ input it waits for, never "unsupported":
 |---|---|---|
 | A complete installed history reader | Not reachable. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". | A per-session transcript the host keeps where the session cannot write it, and an adapter that finds it from the command's own environment. Until then the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
 | Reminder behaviour in each mode | Reachable, and the only part that is. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
-| A trusted fresh destination | Not reachable. With no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. | An adapter that starts a session in a folder it names, so a destination exists to judge before the work is handed to it. |
+| A trusted fresh destination | Not reachable, and the adapter is the only thing in the way: with no route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. The host half is measured and present — a parentless create starts a session in a directory it names, a linked worktree included ([the trial](#named-model-profiles)). | An adapter that names a folder for a new session, and verifies it first, since the host accepts a path that does not exist. |
 | Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A route the adapter lists, and a session start that can add context to the session it begins. |
 | Exactly one submission | Reachable, and held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
 

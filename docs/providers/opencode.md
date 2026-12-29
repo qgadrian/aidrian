@@ -2015,9 +2015,11 @@ declared. Where the phase forces the fraction the measure is something else: `�
 shows — and `📋 Plan: in review · round 2 · 3 open` shows this machine's
 [review record](../review.md) for the newest open pull request the session's ledger names, its round and the one fact of
 its stage — `3 open`, `1 owed`, `head moved`, `stopped`, or `reviewed`. That measure shows only where the snapshot
-proved that pull request is this plan's own work, its head branch being the branch of the checkout the plan resolved to
-([The tie](../handoff.md#the-tie)): a session working on one plan can have touched another task's pull request, and
-another task's review is no measure of this one. Where no round was read, or nothing tied the two, the row falls back
+proved that pull request is this plan's own work: its head branch is the branch of the checkout the plan resolved to,
+in the repository that checkout fetches from ([The tie](../handoff.md#the-tie)).
+A session working on one plan can have touched another task's pull request, and another task's review is no measure of
+this one; a branch name alone is no proof either, since another repository, or a fork, can carry a branch of that name.
+Where no round was read, or nothing tied the two, the row falls back
 to `📋 Plan: in review · 4/4 complete` and shows no round and no finding count.
 The measure never shows without the phase word. A plan with no slice shows the phase word
 alone, and a phase the snapshot could not name shows no row at all, so no measure ever stands by itself.

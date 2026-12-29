@@ -31,27 +31,38 @@ const FLAG_OPTIONS = new Set(['--fetch', '--reuse-existing']);
 // What a lead command may be joined to the next by: they run in turn, in this shell, each after the last ends.
 const IN_TURN = new Set(['&&', ';', '\n']);
 const CHANGES_DIRECTORY = new Set(['cd', 'pushd', 'popd']);
-// What may join the commands from the first call on, but for the line's last separator: `&&`, and a pipe inside a command.
+// What may join the commands from the first call on, but for the line's last separator: `&&`, and a pipe, whether it
+// sits inside a command after the calls or sends the last call's own output through a filter.
 const JOINED = new Set(['&&', '|', '|&']);
+// What ends the calls by sending the last one's output through a filter: the call still prints its result into the
+// call's output, so the only thing a filter can do is drop it, which records nothing (createdWorktrees).
+const FILTERED = new Set(['|', '|&']);
 // A redirection that leaves the command's output where it was: one of its error output, or of its input.
 const KEEPS_OUTPUT = /^(?:2>|0?<(?!>))/u;
 
 // The `aidrian worktree new` calls of the shell line `command`, run from the payload's folder `cwd`, whose results the
-// call's output holds in order, read with lib/shell-lex.mjs as the pull request ledger reads a `gh pr create`
-// (session-prs.mjs): [{ branch, folder, at }], where `at` is the call's place among the line's results, so the `at`th
-// result line of the output is that call's own (createdWorktrees). The line opens with its lead: bare variable
+// call's output holds, read with lib/shell-lex.mjs as the pull request ledger reads a `gh pr create`
+// (session-prs.mjs): [{ branch, folder }]. Which result is which call's is settled by the branch each call asked for
+// and not by its place, so this function fixes only which calls ran and what each asked for (createdWorktrees).
+// The line opens with its lead: bare variable
 // assignments and `cd`s, joined by `&&`, `;`, or a newline, then one or more calls joined by `&&`, so nothing prints
 // before the first call. From the first call on, the line is one list joined by `&&`, a pipe allowed inside a command
 // after the calls, with only a `;` or a newline after its last command, so each call runs only once the one before it
 // succeeded, and nothing after a call runs unless it succeeded: a line that prints a saved result after a call that
-// printed none, with `;` or `||`, holds none. A call followed by a pipe, or one whose output goes elsewhere, is left
-// out, with the calls after it. A substitution other than a plain `cat`, whose error output the shell does not capture,
+// printed none, with `;` or `||`, holds none.
+// **A pipe may also end the calls**, sending the last call's own output through a filter, as the `| tail -20` a session
+// writes to keep a long bootstrap out of its context: `aidrian worktree new` prints its result as one line and captures
+// its bootstrap's output (lib/worktree.mjs), so a filter has the whole result or nothing of it, and one that drops it
+// records nothing rather than another call's worktree. A call whose own output is redirected elsewhere is still left
+// out, with the calls after it: there the result reaches no output this hook can read.
+// A substitution other than a plain `cat`, whose error output the shell does not capture,
 // ends the lead before the command that holds it. What follows the calls may print anything. A line with a command
 // before the first call that may print, or a `&` anywhere, holds none. `folder` is the folder the call runs in by the ledger's rule
 // (knownFolders), which holds whether a host's payload names the folder the line started in or the one it ended in: one
 // an absolute leading `cd` names, else `cwd` only when nothing on the line changes directory. A call with a word the
 // shell fills in, `--plan`, an option it does not know, a branch that starts with `-`, other than one branch, or a folder
-// the rule cannot know, as after a relative `cd` or `cd "$X"`, keeps its place and is not returned.
+// the rule cannot know, as after a relative `cd` or `cd "$X"`, is read as a call and is not returned: it still printed a
+// result, which the calls returned beside it are matched against by branch and so never take for their own.
 export function worktreeCalls(command, cwd) {
   if (typeof command !== 'string' || typeof cwd !== 'string' || !/\bworktree\b/u.test(command)) return [];
   const { segments, separators } = lexPipeline(command);
@@ -81,8 +92,8 @@ export function worktreeCalls(command, cwd) {
     // From the first call on, the line is one list joined by `&&`, its pipes inside it: a command after a call runs only
     // once every call before it succeeded, so none prints where a call that printed nothing should have.
     if (leading && (separators.slice(at, -1).some((each) => !JOINED.has(each)) || ![null, ';', '\n'].includes(separators.at(-1)))) return [];
-    if (separators[at] !== '&&' && !ends(at)) break;
-    calls.push({ branch, folder: known[index], at: calls.length });
+    if (separators[at] !== '&&' && !ends(at) && !FILTERED.has(separators[at])) break;
+    calls.push({ branch, folder: known[index] });
     if (separators[at] !== '&&') break;
   }
   return calls.filter(({ branch }) => branch !== null);
@@ -108,19 +119,30 @@ export function printedResults(output) {
 }
 
 // The worktrees the calls of `command`, run from `cwd`, created by their own results in `output`: [{ branch, folder,
-// path }], one for each call of worktreeCalls whose result, the one at its place among printedResults, has
-// `status: "created"`, the call's branch, and an absolute `worktree_path`. A call that was skipped, refused
-// (`status: "blocked"`), or only planned prints no such result, so it records nothing, and neither does a result
-// printed at another call's place. Pairing stops at the first result that is neither created nor planned: that call
-// failed, so no call after it ran, and no later place is any call's.
+// path }], one for each call of worktreeCalls that a result of printedResults with `status: "created"`, **the branch
+// that call asked for**, and an absolute `worktree_path` answers for. A call that was skipped, refused
+// (`status: "blocked"`), or only planned prints no such result, so it records nothing.
+//
+// **The branch is what pairs a result with its call, not the order the two were read in.** A call names its branch, and
+// the command prints the branch it acted on, so the two agree on the one thing that identifies the worktree, and no
+// arrangement of the line can make one call's result answer for another's: a filter that drops a result leaves the call
+// it belonged to with none, which records nothing, rather than shifting the next result onto it. That is what lets a
+// call send its output through `| tail -20` (worktreeCalls) without the ledger losing it, and the row this feeds is
+// checked once more against the live worktree list before it is written (worktreeRows).
+//
+// Pairing still reads only the results above the first that is neither created nor planned: that call failed, so no
+// call after it ran, and a result printed below it belongs to no call of this line. So a saved result replayed after a
+// failure, `aidrian worktree new <a> && aidrian worktree new <b>` printing a refusal for `<a>` and a created `<b>`,
+// records nothing, as before.
 export function createdWorktrees(command, cwd, output) {
   const calls = worktreeCalls(command, cwd);
   const results = calls.length ? printedResults(output) : [];
-  // A call that did not succeed ran nothing after it, so no later place is any call's.
+  // A call that did not succeed ran nothing after it, so nothing printed below its result is any call's.
   const failed = results.findIndex(({ status }) => status !== 'created' && status !== 'planned');
-  return calls.flatMap(({ branch, folder, at }) => {
-    const result = failed === -1 || at < failed ? results[at] : undefined;
-    return result?.status === 'created' && result.branch === branch && validCwd(result.path) ? [{ branch, folder, path: result.path }] : [];
+  const ran = failed === -1 ? results : results.slice(0, failed);
+  return calls.flatMap(({ branch, folder }) => {
+    const result = ran.find((each) => each.status === 'created' && each.branch === branch && validCwd(each.path));
+    return result === undefined ? [] : [{ branch, folder, path: result.path }];
   });
 }
 

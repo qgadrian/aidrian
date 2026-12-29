@@ -13,8 +13,16 @@ aidrian test changed  # before a push: the test files closest to the change
 npm run check    # npm run check:static && npm test, what CI runs on a pull request and on main
 ```
 
-`npm run check:static` is everything but the tests: the generated-files check, `aidrian check` on the example and on
-this repository, `npm run lint`, the version check, and the code-shape scan. For each of Node 22, 24, and 26, CI runs it
+In a checkout where `npm ci` has not run there is nothing to run the rest against, and `npm run check` says so in its
+first command: the [vendored-parser](working-agreement.md#rules-for-every-change) check names that step and reports
+nothing about the copy, since not a byte of it was read. It runs first for that reason — `scripts/build.mjs` reads a
+devDependency at module scope, so with it ahead the run ends on Node's own loader trace instead, which names no step.
+A task worktree under `.worktrees/` resolves the main checkout's packages, which serve it only while they match its own
+pins: a branch that moves a dependency needs `npm ci` of its own, as do a clone and a worktree that resolves none above it.
+
+`npm run check:static` is everything but the tests: the vendored-parser check, the generated-files check,
+`aidrian check` on the example and on this repository, `npm run lint`, the version check, and the code-shape scan.
+For each of Node 22, 24, and 26, CI runs it
 as `Static checks (Node N)` and the tests as `Tests (Node N, 1/6)` to `Tests (Node N, 6/6)`, a sixth of the test files
 each, every file whole in one shard and held to its [budget](test-processes.md#child-process-budget) there. Each of those jobs
 that passes uploads a record of it, `passed-tests-nodeN-shardS` or `passed-static-nodeN`. `Check (Node N)`, the required
@@ -34,6 +42,10 @@ as a host that is not there ([what a run did not run](test-processes.md#what-a-r
 
 Push a change once its touched tests pass, and let CI run the commands of `npm run check`: a full local run on a loaded machine once
 held a fix back for two hours. Run it locally only when CI cannot, once, before marking ready.
+A claim that the selection misses a test is no reason to run the whole suite instead: `aidrian test changed --list`
+says what it selected and [`testing.changedAlso`](config.md#testing) which tests a changed path adds, so read both
+against the change at hand, not an earlier session's note: one lane spent 137 minutes on local full suites for a gap
+`changedAlso` had already closed.
 
 `test/repository-contracts.test.mjs` holds the checks of every tracked file, such as the names no file may hold. No changed
 file's name leads to it, so keep it to about a second: it is the file [`testing.changedAlso`](config.md#testing) can add to every change.
@@ -101,6 +113,29 @@ contention, and there is no universal overload threshold. On Windows the line la
 unavailable, rather than reporting Node's zero placeholder, and still reports available parallelism.
 No registry, lock, retry, persistent evidence or changed exit
 status is introduced. Investigate the named failure rather than treating load as a waiver.
+
+To hold a long run back until the machine is quiet, run `node scripts/wait-for-quiet.mjs`. It looks for a `npm test` or
+`node --test` process every 30 seconds and returns once there is none, and gives up after 30 minutes naming what still
+runs, exit 1. `--once` reports instead of waiting, and `--interval` and `--timeout` take seconds. Use it rather than a
+wait typed onto a command line: such a wait, as `pgrep -fl "npm test|node --test"` is, carries the words it looks for in
+its own arguments, so two of them count each other and neither ever reaches zero, which once stood two lanes off for
+about an hour. The script is a file run by path for that reason, gives `ps` no pattern at all and matches in its own
+process, and counts a row only when the program it runs is `node` or `npm`, so a shell or a `grep` that merely holds the
+words is no test run (`test/wait-for-quiet.test.mjs`). It judges each visible process row on its own and reads no
+checkout and no working directory, so an `npm test` or a `node --test` anywhere on the machine counts, another
+repository's as much as this one's: that is the point of waiting on a machine rather than on a branch, and it also means
+another project's suite can hold the wait to its timeout. It reads a row's program as its first word, since `ps` gives
+no boundary between a program and its arguments, so a space inside the program's own path can lose the row: of
+`/Volumes/Dev Tools/node/bin/node --test test/a.test.mjs` the first word is `/Volumes/Dev`, which runs nothing it knows.
+Of `/Volumes/node tools/bin/node --test test/a.test.mjs` it is `/Volumes/node`, which counts, since it ends in `node`.
+Where the space falls decides it, so a lane whose only run is under such a path may be told the machine is quiet. Those two rows are all it knows, and it knows them wherever they are:
+a wrapper is seen through the rows of what it starts, never through its own. So `npm run test:<name>`, `pnpm test`, or
+`make test` counts from the moment it has a readable `npm test` or `node --test` of its own below it, and not before — a
+`make test` whose `npm test` drives Jest counts by that `npm test` row, though no `node --test` ever appears, and what
+the suite under it runs changes nothing. A wrapper that puts neither row on the machine is invisible to it, however
+many tests it runs, and so is every other load, such as `npm run build`, a compiler, or a container build, for which
+the load average above is the signal. A quiet machine is a courtesy to the other lanes, never a precondition of a run:
+nothing waits on it.
 
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention

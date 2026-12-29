@@ -516,7 +516,13 @@ test('the rule for a draft and the rule off the draft are each stated once, so n
   const rules = readFileSync(path.join(PLUGIN, 'skills/orchestration/references/review-rules.md'), 'utf8');
   assert.doesNotMatch(rules, /only exit 0 says that head was proven/u, 'the unqualified claim contradicted the empty-requiredChecks case');
   assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 says every check that must pass ran and passed/u);
-  assert.match(flat(rules), /Off the draft it says every row the forge reported passed, which is not the same claim/u);
+  // "every row the forge reported passed" was false twice over. With a skip the policy allows, the verdict is `ready`
+  // while that row did not pass: `computeVerdict` leaves it out of the count and names it under `skipped`. And
+  // `currentRows` drops a row a later run of the same workflow replaced before the policy sees it, so a failed run with
+  // a successful replacement on the same head reads `ready` with that failure in no list at all. The row now says what
+  // exit 0 off the draft claims - the rows it weighed, and the list a reader weighs against their own policy
+  // (test/opencode-merge-bodies.test.mjs ties the same correction in both delivered OpenCode bodies to the function).
+  assert.match(flat(rules), /Off the draft it says every row it weighed passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head/u);
   assert.match(flat(rules), /names no `github\.requiredChecks` can reach exit 0 on a label sweep alone/u);
   // The `github.markReady` row is the key those skills read, so it states the same two exits they act on. It said the
   // ready step runs when the checks "say ready", which on a draft whose proving checks a workflow holds back is a

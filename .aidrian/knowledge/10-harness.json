@@ -8,11 +8,11 @@
       "tags": []
     },
     "contributing.md": {
-      "summary": "npm run build and check, the CI jobs, deadlines, the test clock, hooks in the test's process (hookCall), trying a branch, skill evals, versions.",
+      "summary": "npm run build and check, CI jobs, machine load and waiting for a quiet machine, deadlines, the test clock, hooks in the test's process, skill evals, versions.",
       "tags": ["harness_engineering", "docs"]
     },
     "test-practice.md": {
-      "summary": "Writing and reviewing tests: failing results, whole run output, set membership, fixtures, cliCall, hookCall, process-proof for new Git and child calls.",
+      "summary": "Writing and reviewing tests: attributing a failure, run output, set membership, fixtures, hookCall, process-proof, checks-removed, mutation restores.",
       "tags": ["testing", "review", "harness_engineering"]
     },
     "test-processes.md": {

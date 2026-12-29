@@ -54,13 +54,16 @@ test('github.markReady names the OpenCode skill bodies that mark nothing ready, 
   const replaced = readdirSync(bodies).filter((file) => file.endsWith('.md')).map((file) => file.replace(/\.md$/u, ''));
   const refuses = replaced.filter((skill) => /marking it ready is the Human's step/u.test(flat(path.join('plugins/aidrian/opencode/skill-bodies', `${skill}.md`))));
   assert.ok(refuses.includes('autopilot'), 'autopilot leaves marking ready to the Human on OpenCode');
-  // Every skill the key names as marking ready that OpenCode does not replace still marks it ready there, so the
-  // clause has to name each of them: the loop, and the orchestrator, whose step 7 marks the draft ready itself.
-  for (const skill of ['pr-review-loop', 'orchestration']) {
+  // Every skill the key names as marking ready that OpenCode does not replace still marks it ready there, so the clause
+  // has to name each of them: the loop, and the orchestrator, whose step 7 marks the draft ready itself. The body each
+  // delivers is read for the affirmative instruction, not for the command alone, which a prohibition quotes too.
+  const marks = { 'pr-review-loop': 'skills/pr-review-loop/SKILL.md', orchestration: 'skills/orchestration/SKILL.md' };
+  for (const [skill, file] of Object.entries(marks)) {
     assert.ok(!replaced.includes(skill), `${skill} keeps its shared steps there, so it is one of the routes that mark a draft ready`);
+    const body = flat(path.join('plugins/aidrian', file));
+    assert.match(body, /`github\.markReady`/u, `${skill} reads the key`);
+    assert.match(body, /on exit 0, mark it ready with `gh pr ready <n>`/iu, `${skill} tells the session to mark it ready, not to leave it`);
   }
-  assert.match(flat('plugins/aidrian/skills/orchestration/SKILL.md'),
-    /config\.json `github\.markReady` is `"auto"`[^.]*\. [^|]*mark it ready with `gh pr ready <n>`/u, 'the orchestrator marks it ready itself');
   const row = read('docs/config.md').split('\n').find((line) => line.startsWith('| `github.markReady` |'));
   assert.ok(row, 'the key still has its row');
   assert.match(row, /On OpenCode these two, [^|]*run replaced bodies that stop at the draft and leave marking it ready to the Human/u);

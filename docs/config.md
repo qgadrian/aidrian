@@ -274,20 +274,22 @@ A pull request reference must be a number here; a URL or `<owner>/<repo>#<n>` is
 
 A read that gives no check row at all is exit 3 as well, and the reason names the condition rather than the command:
 GitHub computes a merge ref for every open pull request and runs each `pull_request` workflow on it, so a pull request
-that conflicts with its base has no ref for them to run on and none of them starts. The command reads the pull request's
-own `mergeable`, `mergeStateStatus`, and `headRefOid` once, on a checks read with no answer alone, and on `CONFLICTING`
-or `DIRTY` it exits 3 with the conflict instead:
+that conflicts with its base has no ref for them to run on and none of them starts. The command reads that pull
+request's own `mergeable`, `mergeStateStatus`, and `headRefOid` once, by the number its head read established and on a
+checks read with no answer alone, and on `CONFLICTING` or `DIRTY` it exits 3 with the conflict instead:
 `the pull request conflicts with <base>, so GitHub starts no pull_request workflow for this head: rebase onto <base> and push`.
-That is what the conflict stops now, not a claim that nothing ever ran: a `push` or `pull_request_target` workflow runs
-on the head itself and is unaffected, and rows a `pull_request` workflow produced before the base advanced into the
-conflict stay. Where the checks read failed rather than answering empty, gh's own line rides with the conflict, as
+That is what the conflict stops now, not a claim that nothing ever ran: no other event's workflow runs on the merge ref,
+so a `push` workflow, a `pull_request_target` one, which runs in the base repository's context, and a dispatch on its own
+ref are each unaffected, and rows a `pull_request` workflow produced before the base advanced into the conflict stay.
+Where the checks read failed rather than answering empty, gh's own line rides with the conflict, as
 `... and push (the checks read failed too: <gh's first line>)`, so a network fault on a pull request that also conflicts
 is not reported as a rebase and nothing else. Anything else keeps the read that failed on its own,
 `could not read the checks with gh (<gh's first line>)` or `gh returned no checks for this pull request`: a mergeability
 GitHub has not computed yet (`UNKNOWN`, as for the first seconds after a push), a mergeability read that fails itself,
-and a view of another head, since a push between the two reads would otherwise attribute that commit's conflict to the
-head the verdict is about. The two stay apart on purpose: one names a branch to rebase, the other a tooling or network
-fault that is nobody's branch.
+and a head or a pull request no read of this command established. Where that read finds another head instead, the
+command exits 3 with `the head moved while the checks were read (<a> → <b>)`, the refusal a caller retries, since the
+conflict it would have shown is that commit's. The error paths stay apart on purpose: one names a branch to rebase, one
+a branch that moved, and one a tooling or network fault that is nobody's branch.
 
 ### Naming a check
 
@@ -356,9 +358,11 @@ A check no workflow run reports, such as an app's status, always counts.
 Only a run of the same workflow file supersedes: the workflows of one head are judged side by side, never one against
 the other, and nothing is grouped by the head alone. A head carries a matrix workflow and a one-job workflow at once,
 and when the infrastructure cancels a shard of the matrix its aggregate check reports `FAILURE` while the one-job
-workflow reports success for that same commit, so a verdict that took a head's newest run, or its passing run, for the
-head's answer would call that incomplete matrix green. Every row the matrix reported is judged on its own instead, and a
-cancelled shard a `requiredChecks` entry names fails the head whatever `ignoreCancelledChecks` matches.
+workflow reports success for that same commit. A verdict that took a head's newest run, or its passing run, for the
+head's answer would then lose every row of the matrix: where `requiredChecks` names only checks the surviving workflow
+reports, the head reads `ready`, and where it names the matrix rows, their failure is lost to `pending` instead. Every
+row the matrix reported is judged on its own, and a cancelled shard a `requiredChecks` entry names fails the head
+whatever `ignoreCancelledChecks` matches.
 
 ### A hashed fromProjects entry
 

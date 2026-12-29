@@ -1825,8 +1825,10 @@ test('the branch caps are the plugin`s own: git takes a name past the compared r
   assert.deepEqual([[...between].length > DISPLAY_CAPS.name, Buffer.byteLength(between) <= REF_NAME_MAX_BYTES, isRefName(between)], [true, true, true]);
   // process-proof: only git can put a real branch on that name, which is what a claim that no real branch carries one denied
   git(env.dir, 'branch', between);
-  // The new branch is a loose ref, so the repository holds that very name, and the filesystem took it: no listing needed.
-  assert.ok(existsSync(path.join(env.dir, '.git/refs/heads', between)), 'a checkout really carries a name between the two caps');
+  // Git itself lists the branch it just made, under no assumption about where it keeps the ref: a build whose ref
+  // backend is reftable holds the same name with no file under .git/refs/heads at all.
+  // process-proof: git's own ref listing is the only answer that holds whatever backend stores the ref
+  assert.equal(git(env.dir, 'branch', '--list', '--format=%(refname:short)', between), between, 'a checkout really carries a name between the two caps');
 });
 
 // Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The

@@ -601,17 +601,20 @@ of exactly the stat's size is accepted: a writer appending between the stat that
 would otherwise leave the digest covering a matching **prefix**, and a prefix was leave to unlink a file that already
 held more. One read was not enough to establish that, because a read may return fewer bytes than asked for without
 having reached the end. The bytes hashed are also checked to be the bytes of the file whose own metadata was checked,
-by device and inode, so a path that led somewhere else between the two calls is refused.
+by device and inode, both read as exact 64-bit values: an inode does not fit a `Number`, and two files of one device
+whose identifiers round to the same `Number` are two files.
 
-**What the confinement establishes, and what it does not.** It establishes the layout **as it stands when it is
-checked**: a link where one of those folders belongs is refused, which is the layout that persists on a disk. It is
-not race-free, and cannot be made so here. Each component is asked for by path and the file is then opened by path,
-and `O_NOFOLLOW` governs the final component alone; the Node 22 built-ins this plugin is held to expose no `openat`,
-no `O_PATH`, and no descriptor-relative open, and the one built-in way to bind a resolution to a directory already
-verified, `process.chdir`, is process-global state a library inside a host's process may not take. So a parent
-replaced in the window between its own check and the file's own `lstat`, and left replaced, is not refused. From that
-`lstat` to the bytes read the device and inode check does refuse it, and what remains is the same class of window as
-the one below, which this command has always stated rather than closed.
+**The directories are checked twice, once before the read and once after it**, and a match is accepted only when both
+agree. The identity check above cannot answer a redirect that keeps the file's identity — a folder **moved** out of
+this checkout with a link left at its old path holds the same file, by device and inode alike — nor one put in place
+after the open, which a descriptor goes on reading past. Both of those stay in place, and the second look is what
+sees them. **What is left is a redirect that is there for the read and gone again before that second look**: a folder
+swapped and restored around it, which is the one shape looking again cannot see. A redirect that stands, in either
+window, is refused by one look or the other. Closing even that would need an open resolved against a directory already
+verified, and the Node 22 built-ins this plugin is held to expose no `openat`, no `O_PATH`, and no descriptor-relative
+open; the one built-in that would, `process.chdir`, is process-global state a library inside a host's process may not
+take. What remains is therefore the same class of window as the one below, which this command has always stated
+rather than closed.
 **None of that closes the window between the comparison and the removal.** There is no
 compare-and-unlink: the match is one system call and the removal another, and `unlink` takes a path, not the
 descriptor the match read, so an editor or a checkout that replaces that path in the moment between the two has its

@@ -126,6 +126,11 @@ function write(root, { target, current, text }) {
 //     would otherwise answer for the definition, and be unlinked in its place. The opened file's inode is then not
 //     the one `lstatSync` saw, and the read is refused. What this does not cover is said where the walk is
 //     (`matchesScan`).
+//     Both stats are asked for `{ bigint: true }`, because an inode is a 64-bit identifier and a `Number` holds only
+//     53 bits of one exactly: on a filesystem that hands out large inode numbers, two different files on one device
+//     round to the same `Number`, and an identity check that compares the rounded pair accepts the wrong file --
+//     which this one answers a removal with. The size comes back a `BigInt` with them, and becomes a `Number` once
+//     it is inside the cap, which is where the buffer needs it.
 //   - The read runs **to the end of the buffer or to end of file**, and the buffer is one byte longer than the file
 //     is said to hold, so only a file of exactly the stat's size is accepted. A single read was not enough: `readSync`
 //     may return fewer bytes than asked for without having reached the end, so a read that returned exactly the
@@ -136,20 +141,21 @@ function write(root, { target, current, text }) {
 function scannedBytes(file) {
   let fd;
   try {
-    const entry = lstatSync(file);
+    const entry = lstatSync(file, { bigint: true });
     if (!entry.isFile()) return null;
     fd = openSync(file, NO_FOLLOW);
-    const opened = fstatSync(fd);
-    if (!opened.isFile() || opened.size > DEFINITION_CAP) return null;
+    const opened = fstatSync(fd, { bigint: true });
+    if (!opened.isFile() || opened.size > BigInt(DEFINITION_CAP)) return null;
     if (opened.dev !== entry.dev || opened.ino !== entry.ino) return null;
-    const buffer = Buffer.alloc(opened.size + 1);
+    const size = Number(opened.size);
+    const buffer = Buffer.alloc(size + 1);
     let read = 0;
     while (read < buffer.length) {
       const got = readSync(fd, buffer, read, buffer.length - read, read);
       if (got === 0) break;
       read += got;
     }
-    return read === opened.size ? buffer.subarray(0, opened.size) : null;
+    return read === size ? buffer.subarray(0, size) : null;
   } catch {
     return null;
   } finally {
@@ -170,26 +176,37 @@ function scannedBytes(file) {
 // answers no, for the reason an unreadable file does. `..` and `.` never reach here from discovery, which builds every
 // target from a folder entry's own name; they are refused rather than argued about, since confinement is the claim.
 //
-// **What the walk establishes, and what it does not.** It establishes the layout **as it stands when it is checked**:
-// a `.opencode`, a `.opencode/agents`, or any folder below them that *is* a link is refused, which is the layout that
-// persists on a disk and the one a run meets. It does not make the confinement race-free. Each component is asked for
-// by path and the file is then opened by path, and the Node 22 built-ins -- all this plugin may use, since it runs
-// from the installed plugin with no `npm ci` -- expose no `openat`, no `O_PATH`, and no descriptor-relative open on
-// `fs.Dir`: the one built-in way to bind a resolution to a directory already verified is `process.chdir`, which is
-// process-global state a library running inside a host's process, and inside the tests' own process, may not take.
-// So **a parent replaced in the window between its own check and the file's `lstatSync`, and left replaced, is not
-// refused**. From that `lstatSync` on, the identity check in `scannedBytes` does refuse it, so what remains is that
-// one window, and it is the class of window this command already documents and does not close, the one between the
-// match and the unlink (docs/project-folder.md). Asking each component again after the read would refuse no layout
-// that a swap and a restore cannot defeat as well, so the residual is stated rather than gated.
+// **The walk runs twice, once before the read and once after it**, and a match is accepted only when both agree.
+// The identity check in `scannedBytes` binds the bytes to the file whose metadata was checked, and it does not answer
+// a redirect that keeps that identity: a directory **moved** out of this checkout, with a link left at its old path,
+// is the same directory by device and inode, so the file under it is the same file by both -- and a parent replaced
+// after the open is invisible to a descriptor that goes on returning the bytes it already has. Both of those persist,
+// and the second walk is what sees them. It costs one `lstat` a component, on a retirement only.
+//
+// **What is left, said as plainly as it can be.** Each component is asked for by path and the file is then opened by
+// path, and `O_NOFOLLOW` governs the final component alone. The Node 22 built-ins -- all this plugin may use, since
+// it runs from the installed plugin with no `npm ci` -- expose no `openat`, no `O_PATH`, and no descriptor-relative
+// open on `fs.Dir`; the one built-in way to bind a resolution to a directory already verified is `process.chdir`,
+// which is process-global state a library running inside a host's process, and inside the tests' own process, may not
+// take. So a redirect that is **in place for the read and gone again before the second walk** is not refused: a
+// parent swapped and restored around the read, which is the one shape a recheck cannot see. A redirect that stands,
+// in either window, is refused by one walk or the other. What remains is the class of window this command already
+// states and does not close, the one between the match and the unlink (docs/project-folder.md).
 function matchesScan(root, target, digest) {
   if (typeof digest !== 'string') return false;
   const parts = target.split('/');
   if (!parts.every((part) => part && part !== '.' && part !== '..')) return false;
-  const { segment, problem } = blockingSegment(root, parts.slice(0, -1).join('/'));
-  if (segment || problem) return false;
+  const folders = parts.slice(0, -1).join('/');
+  if (!realFolders(root, folders)) return false;
   const bytes = scannedBytes(path.join(root, target));
-  return bytes !== null && fileDigest(bytes) === digest;
+  return bytes !== null && realFolders(root, folders) && fileDigest(bytes) === digest;
+}
+
+// Whether every directory of `folders` under `root` is a real directory now (`blockingSegment`, which lstats each one
+// and never follows). A read that failed answers no, for the reason an unreadable file does.
+function realFolders(root, folders) {
+  const { segment, problem } = blockingSegment(root, folders);
+  return !segment && !problem;
 }
 
 // What a removal that did not happen says, which is two claims and has to read as two, because an operator acts

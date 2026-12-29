@@ -21,10 +21,16 @@ import { register } from 'node:module';
 //                   fewer bytes than asked for without having reached the end, which is how a prefix passed for a
 //                   whole file even against a buffer sized to catch one.
 // `swap-parent`     the folder named in AIDRIAN_FAULT_SWAP becomes a link to AIDRIAN_FAULT_TO as the file is opened:
-//                   a parent replaced between its own check and the open that reads through it.
+//                   a parent replaced between its own check and the open that reads through it, by a folder holding
+//                   a copy, so the file read is a different file.
+// `move-parent`     the same window, but the folder is **moved** to AIDRIAN_FAULT_TO and a link is left at its old
+//                   path: the file read is then the very same file, device and inode alike, so no identity check can
+//                   see it, and only a second look at the path's own directories can.
 // `keep-then-lose`  the unlink answers EACCES with the file still there, and the file is then deleted by the next
 //                   write of another path: the state a line rendered at the failure and printed later would misstate.
-const KINDS = ['unlink-enoent', 'append-pinned', 'append-short', 'swap-parent', 'keep-then-lose'];
+// `rounding-inodes` the path's own stat and the opened file's stat report **different** inodes, 2^53 and 2^53 + 1, as
+//                   a filesystem that hands out large identifiers does: two different files, one rounded Number.
+const KINDS = ['unlink-enoent', 'append-pinned', 'append-short', 'swap-parent', 'move-parent', 'keep-then-lose', 'rounding-inodes'];
 
 export function resolve(specifier, context, next) {
   const modules = (process.env.AIDRIAN_FAULT_MODULES ?? '').split(',').filter(Boolean);
@@ -88,17 +94,20 @@ export const writeFileSync = (file, ...rest) => {
 };
 
 export const openSync = (file, ...rest) => {
-  if (kind === 'swap-parent' && String(file) === at) {
+  if ((kind === 'swap-parent' || kind === 'move-parent') && String(file) === at) {
     opens += 1;
     // Between the walk that checked this path's directories and the open that resolves through them -- and not
-    // before: the scan opens this path first, and a swap by then is the layout the walk itself refuses, which is the
-    // static case and a different one. AIDRIAN_FAULT_AFTER is how many opens of it to let through untouched.
+    // before: the scan opens this path first, and a redirect by then is the layout the walk itself refuses, which is
+    // the static case and a different one. AIDRIAN_FAULT_AFTER is how many opens of it to let through untouched.
     if (opens > Number(process.env.AIDRIAN_FAULT_AFTER)) {
-      real.rmSync(process.env.AIDRIAN_FAULT_SWAP, { force: true, recursive: true });
-      real.symlinkSync(process.env.AIDRIAN_FAULT_TO, process.env.AIDRIAN_FAULT_SWAP);
+      const [folder, to] = [process.env.AIDRIAN_FAULT_SWAP, process.env.AIDRIAN_FAULT_TO];
+      if (kind === 'move-parent') real.renameSync(folder, to);
+      else real.rmSync(folder, { force: true, recursive: true });
+      real.symlinkSync(to, folder);
     }
   }
   const fd = real.openSync(file, ...rest);
+  if (String(file) === at) faultedFd = fd;
   if (!appending || String(file) !== at) return fd;
   if (pinned === null) {
     pinned = real.fstatSync(fd).size;
@@ -109,10 +118,33 @@ export const openSync = (file, ...rest) => {
   return fd;
 };
 
+// A stat of the faulted path with one value replaced, keeping the shape the caller asked for: a BigInt inode where
+// the call asked for BigInt values, a Number where it did not. 2^53 and 2^53 + 1 are two inodes a filesystem may hand
+// out and a Number cannot tell apart.
+const reported = (stat, options, bump, size) => {
+  const big = Boolean(options && options.bigint);
+  return {
+    isFile: () => stat.isFile(),
+    isDirectory: () => stat.isDirectory(),
+    isSymbolicLink: () => stat.isSymbolicLink(),
+    size: size === undefined ? stat.size : size,
+    dev: stat.dev,
+    ino: bump === undefined ? stat.ino
+      : (big ? BigInt(Number.MAX_SAFE_INTEGER) + 1n + BigInt(bump) : Number.MAX_SAFE_INTEGER + 1 + bump),
+  };
+};
+
+export const lstatSync = (file, ...rest) => {
+  const stat = real.lstatSync(file, ...rest);
+  if (kind !== 'rounding-inodes' || String(file) !== at || !stat) return stat;
+  return reported(stat, rest[0], 0);
+};
+
 export const fstatSync = (fd, ...rest) => {
   const stat = real.fstatSync(fd, ...rest);
+  if (kind === 'rounding-inodes') return fd === faultedFd ? reported(stat, rest[0], 1) : stat;
   if (!appending || fd !== faultedFd || pinned === null) return stat;
-  return { isFile: () => stat.isFile(), isDirectory: () => stat.isDirectory(), isSymbolicLink: () => stat.isSymbolicLink(), size: pinned, dev: stat.dev, ino: stat.ino };
+  return reported(stat, rest[0], undefined, pinned);
 };
 
 export const readSync = (fd, buffer, offset, length, position, ...rest) => {
@@ -121,7 +153,7 @@ export const readSync = (fd, buffer, offset, length, position, ...rest) => {
   return real.readSync(fd, buffer, offset, Math.min(length, pinned), position, ...rest);
 };
 
-export const { closeSync, constants, lstatSync, statSync, opendirSync, mkdirSync, rmSync, appendFileSync, symlinkSync } = real;
+export const { closeSync, constants, statSync, opendirSync, mkdirSync, rmSync, appendFileSync, symlinkSync } = real;
 export default real;
 `;
   return { format: 'module', shortCircuit: true, source };
@@ -132,7 +164,7 @@ export default real;
 // the command through Git's resolved checkout path and the fault compares the two as strings.
 export function faultEnv({ at, kind, modules, append = '', swap = '', to = '', after = 1 }) {
   if (!KINDS.includes(kind)) throw new Error(`unknown fault: ${kind}`);
-  if ((kind === 'swap-parent') !== Boolean(swap && to)) throw new Error(`${kind} takes no swap, or takes both`);
+  if (['swap-parent', 'move-parent'].includes(kind) !== Boolean(swap && to)) throw new Error(`${kind} takes no swap, or takes both`);
   return {
     AIDRIAN_FAULT_PATH: at,
     AIDRIAN_FAULT_KIND: kind,

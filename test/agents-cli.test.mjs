@@ -3,7 +3,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -1646,6 +1646,19 @@ test('a failed retirement`s line is read when it is printed, not when it failed'
   assert.equal(typeof get(target('z-reviewer')), 'string', 'the role whose write came after it is written');
 });
 
+// An inode is a 64-bit identifier and a `Number` holds 53 bits of one exactly, so on a filesystem that hands out
+// large ones two different files of a device round to the same `Number`: 2^53 and 2^53 + 1 are such a pair. An
+// identity check that compares the rounded values accepts the wrong file, and this one answers a removal with.
+test('two inodes that round to one Number are not the same file', (t) => {
+  const { cwd, at } = orphan(t);
+  // process-proof: the stats are the run's own, and only the run's own fs can report inodes a disk will not.
+  const run = faulted(cwd, faultEnv({ at, kind: 'rounding-inodes', modules: FAULTED }));
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.equal(existsSync(path.join(cwd, target('orphan'))), true, 'a file the run cannot identify is never removed');
+  assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
+});
+
 // The dynamic half of the confinement: a parent replaced by a link **after** its own check, as the file is opened.
 // `O_NOFOLLOW` governs the final component alone, so the open resolves through the link to an identical copy outside
 // this checkout, which would answer for the definition and be unlinked in its place -- measured: without the identity
@@ -1667,6 +1680,31 @@ test('a parent replaced as the file is opened does not pass for the definition',
   }));
   assert.equal(readFileSync(path.join(elsewhere, 'orphan.md'), 'utf8').includes(GENERATED_MARKER), true,
     'the identical copy outside this checkout is still there');
+  assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
+  assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
+  assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);
+});
+
+// The redirect no identity check can see: the folder is **moved** out of this checkout and a link is left at its old
+// path, so the file the open reaches is the very same file -- same device, same inode, same bytes -- and only looking
+// at the path's own directories again says that it is no longer in this checkout. It is also the shape a mistake
+// takes, a folder moved to another tree with a link left behind, and not only an attack. The walk runs again after
+// the read for this, and because a parent replaced after the open is invisible to a descriptor that keeps returning
+// the bytes it already holds.
+test('a parent moved out of the checkout and left redirected does not pass for the definition', (t) => {
+  const { cwd, at } = orphan(t);
+  const elsewhere = mkdtempSync(path.join(os.tmpdir(), 'aidrian-outside-'));
+  t.after(() => rmSync(elsewhere, { force: true, recursive: true }));
+  const moved = path.join(elsewhere, 'agents');
+  const inode = (file) => `${statSync(file, { bigint: true }).dev}:${statSync(file, { bigint: true }).ino}`;
+  const before = inode(path.join(cwd, target('orphan')));
+
+  // process-proof: the move has to land between the walk and the open of one run, which only that run's own fs can do.
+  const run = faulted(cwd, faultEnv({
+    at, kind: 'move-parent', modules: FAULTED, after: 1, swap: realpathSync(path.join(cwd, TARGET_FOLDER)), to: moved,
+  }));
+  assert.equal(existsSync(path.join(moved, 'orphan.md')), true, 'the definition moved out of this checkout is still there');
+  assert.equal(inode(path.join(moved, 'orphan.md')), before, 'and it is the same file the scan read, which is the whole case');
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
   assert.match(run.stderr, /\.opencode\/agents\/orphan\.md: file changed during sync/u, `${run.stdout}${run.stderr}`);
   assert.doesNotMatch(run.stdout, /orphan: (removed|still there)/u, `${run.stdout}${run.stderr}`);

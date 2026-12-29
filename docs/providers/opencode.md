@@ -4770,7 +4770,9 @@ deliberate, and smaller than a command printed without the checks that would jus
   the loop staying out of it since a polling loop written as prose is a program nothing runs and no test checks,
   and review found a new defect in one every time it was written; and it judges nothing itself, because it runs
   and reads nothing. Since #1201, #1202 and #1336 the wait, the head tie and the draft reading are the command's:
-  `aidrian pr checks --wait` waits for the checks, its verdict names the pull request and the head it was read
+  `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a failure
+  elsewhere ends the wait at once, and reports `pending` once its budget no longer holds another interval; its
+  verdict names the pull request and the head it was read
   for, refusing rather than answering for a head it could not read, and on a draft it answers `unproven`, exit 4,
   never `ready`, when no row passed on a required entry or a row one names was held back there. What no command
   closes is that this body reads nothing, so it hands over no verdict of its own. So the body leads with the
@@ -4780,8 +4782,9 @@ deliberate, and smaller than a command printed without the checks that would jus
   opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
   matters. Where the body names a command a person may run, the caveats travel with it: a draft whose proving
   checks a workflow holds back answers `unproven`, exit 4, which is no pass and may not be reported as one, while
-  a `ready` verdict says every row the forge
-  reported passed, apart from the rows it lists as skipped, which in a project whose `requiredChecks` names no
+  a `ready` verdict says every row it weighed passed, apart from the ones it
+  names as skipped or as held back on the draft, and it weighs only the rows that still speak for the head, so a
+  row a later run of the same workflow replaced is not among them, which in a project whose `requiredChecks` names no
   check is no evidence that any test, lint, type check or build ran at all; and what a skip means is the project's
   own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
   unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not

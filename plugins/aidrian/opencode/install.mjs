@@ -27,10 +27,10 @@ import { fileURLToPath } from 'node:url';
 export const bodies = {
   'pr-auto-merge': { url: new URL('./skill-bodies/pr-auto-merge.md', import.meta.url),
     shared: '96e087522aeac78e87a8d363008910074a1df350e74b3a6252d03d67fd59055a',
-    delivered: '211f16d2ae875ba8f2ed4868be670fdc5f090264e9b9a21a1c219ea42c3c6a1d' },
+    delivered: '18c23d9059263e13da17f59f8f494fe8cc3c4517e4b2ad1dc2359a42b93278d3' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '5764d1911aa5db8ae92e64d5b4a901291cdd1bfcbfed06378244b141aeecda75',
-    delivered: 'd8e04dd0c65c9243532d492f6c0329499e674c77198b8271439765ae33e948f0' },
+    delivered: 'a377d71cebe74c67389e457df2cb6b940105f219ecf7719a65cbaf7e96fb0d05' },
   'lesson-triage': { url: new URL('./skill-bodies/lesson-triage.md', import.meta.url),
     shared: '3ed1fd5a8a6b1bb70f18b8e1e4a3dff226110bab7026422cd287bf92711ac5d5',
     delivered: '10fd6f5b23f6aed3e551dec58115e45c9b9787ec07eb92fb99bb930b4fb2d99b' },

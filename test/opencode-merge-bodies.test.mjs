@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { computeVerdict, EXIT_BY_VERDICT, proves, runChecks } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { computeVerdict, currentRows, EXIT_BY_VERDICT, proves, runChecks } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { titleSection } from './doc-sections.mjs';
 import { checkNotice, limited, offeredSkills, opening } from './opencode-skill-catalog-fixture.mjs';
@@ -369,14 +369,22 @@ const DRAFT_CLAUSE = clauseFor(verdictFor(HELD_BACK_DRAFT, true));
 // the phrase and the bodies to re-read in the message, while every digest in this file stays green.
 // The rows are the shapes the claims are about; nothing here needs a repository, a forge or a config file.
 const HELD_BACK = HELD_BACK_DRAFT.filter((row) => row.state === 'SKIPPED').map((row) => row.name);
-// A label sweep and a change detector beside a deploy the project allows to skip: the rows a draft-gated workflow
-// reports when no job of its own has run. R1-1: an all-success fixture would have blessed the wording that shipped,
-// "every row the forge reported passed", which is false exactly here - the verdict is `ready` while `Deploy preview`
-// did not pass, `computeVerdict` leaves it out of the count and names it under `skipped`, and the reason reads
-// `2 pass; skipped: Deploy preview`. A fixture with no skip in it cannot tell the two descriptions apart, which is the
-// blindness this case exists to remove, one layer up. So the skip is in the rows the claim is read over.
+// A label sweep and a change detector, a deploy the project allows to skip, and a failed run a later run of the same
+// workflow replaced on this head: the rows a draft-gated workflow reports when no job of its own has run.
+// R1-1 twice over. An all-success fixture would have blessed "every row the forge reported passed", which is false
+// here: the verdict is `ready` while `Deploy preview` did not pass, since `computeVerdict` leaves it out of the count
+// and names it under `skipped`. And "apart from the rows it lists as skipped" was still false, because `currentRows`
+// drops the superseded failure before the policy sees it, so `ready` is given with a row the forge reported that
+// failed and sits in no list of the answer. A fixture without both cannot tell those descriptions apart, which is the
+// blindness this case exists to remove, one layer up. So both are in the rows the claim is read over.
+const SUPERSEDED = { name: 'Tests', state: 'FAILURE', run: 1, workflowId: 9, event: 'pull_request' };
 const SWEEP = [{ name: 'Label sweep', state: 'SUCCESS' }, { name: '🔎 Detect Changes', state: 'SUCCESS' },
-  { name: 'Deploy preview', state: 'SKIPPED' }];
+  { name: 'Deploy preview', state: 'SKIPPED' },
+  SUPERSEDED, { name: 'Tests', state: 'SUCCESS', run: 2, workflowId: 9, event: 'pull_request' }];
+// The third thing `ready` excuses, which only a draft has: a row held back there, named under `draft_skips` rather
+// than `skipped`, while every required row ran and passed, so the verdict is `ready` with a row that did not run.
+const READY_DRAFT = [{ name: 'Tests', state: 'SUCCESS' }, { name: 'Docs', state: 'SKIPPED' }];
+const DRAFT_POLICY = { requiredChecks: ['Tests'], conditionalChecks: ['Lint'] };
 const TWO_REQUIRED = (lint) => [{ name: 'Tests', state: 'SUCCESS' }, { name: 'Lint', state: lint }];
 // R1-3: the same policy with no `Lint` row at all. Both fixtures above carry one, so a function that stopped
 // accounting for a named entry nothing reported would answer `ready` on the passing row alone and leave the claim
@@ -396,16 +404,30 @@ const CLAIMS = [
       return HELD_BACK.every((name) => given.draft_skips.includes(name)) && given.failing.length === 0;
     },
     contrast: () => HELD_BACK.every((name) => answer(HELD_BACK_DRAFT, MATRIX).draft_skips.includes(name)) },
-  { claim: 'a `ready` verdict says the reported rows passed apart from the ones it lists as skipped, and with `requiredChecks` naming no check that proves nothing ran',
-    why: 'off the draft a head with nothing failing is `ready` while `proves` is false and a permitted skip sits in `skipped`, so the verdict is no evidence a job ran',
-    phrases: ['reported passed, apart from the rows it lists as skipped', 'is not evidence that any test'],
-    // Three readings, because the wording has three parts. The skip is `ready` without having passed, so the verdict
-    // is not "every row passed"; it is named under `skipped` rather than silently dropped, which is the list the
-    // bodies send a reader to; and with an empty policy nothing proves the head.
+  { claim: 'a `ready` verdict covers the rows it weighed, excusing the skips it names and omitting what a later run replaced',
+    why: 'a permitted skip is named under `skipped`, a draft\'s held-back row under `draft_skips`, and a superseded failure is weighed at all, each while the verdict is `ready`',
+    phrases: ['every row it weighed passed', 'as held back on the draft', 'still speak for the head'],
+    // One reading a part of the wording, since each part was separately false before it was written this way.
     holds: () => {
       const given = answer(SWEEP, { requiredChecks: [] });
-      return given.verdict === 'ready' && given.skipped.includes('Deploy preview') && !proves(SWEEP, []);
+      const draft = answer(READY_DRAFT, DRAFT_POLICY, true);
+      return given.verdict === 'ready'
+        // The permitted skip: `ready` with a row that did not pass, named rather than silently dropped.
+        && given.skipped.includes('Deploy preview')
+        // The superseded failure: the forge reported it, it did not pass, the verdict never weighed it, and it is in
+        // no list of the answer - so "every row the forge reported" could not be said even with skips excused.
+        && !currentRows(SWEEP).includes(SUPERSEDED) && given.failing.length === 0
+        // And on a draft a held-back row sits in `draft_skips`, not `skipped`, with the verdict still `ready`.
+        && draft.verdict === 'ready' && draft.draft_skips.includes('Docs') && draft.skipped.length === 0;
     },
+    // The condition removed: the same failure as the newest run of its workflow rather than a replaced one. Then it is
+    // weighed and the verdict is not `ready`, so the claim is about what the command omits and not about `ready`
+    // tolerating a failure.
+    contrast: () => answer([...SWEEP, { ...SUPERSEDED, run: 3 }], { requiredChecks: [] }).verdict === 'ready' },
+  { claim: 'with `requiredChecks` naming no check, a `ready` verdict is no evidence that any job ran',
+    why: 'off the draft a head with nothing failing is `ready` while `proves` is false, so nothing in the answer says a job ran',
+    phrases: ['is not evidence that any test'],
+    holds: () => answer(SWEEP, { requiredChecks: [] }).verdict === 'ready' && !proves(SWEEP, []),
     // The condition removed: a policy naming a check these rows did pass. Then `ready` is evidence, so the claim is
     // about the empty policy rather than about `ready` never proving anything.
     contrast: () => !proves(SWEEP, ['Label sweep']) },
@@ -494,28 +516,49 @@ test('every claim a delivered body makes about the checks command is the answer 
   assert.deepEqual([json.number, json.head], [7, STUB_HEAD],
     'the --json answer names neither the pull request nor the head, which both bodies send a person to read');
   // R1-2: `pr-merge-when-green` sends a person to `--wait`, and said it reports the verdict "once they are final",
-  // which the wait does not guarantee - it is bounded, and at the end of its budget it prints the pending verdict and
-  // exits 2. That is the one honest thing to tell someone who is about to wait, so the body now says it and this reads
-  // it from `runChecks`: the clock is a seam, so the case neither sleeps nor spawns anything.
-  // Only that body names the flag; `pr-auto-merge` names the command without it, so the phrase is required of the one
-  // that makes the claim rather than of both.
-  const waiting = 'or reports\n   `pending`, exit 2, when its wait runs out first';
-  assert.ok(bodyOf('pr-merge-when-green').includes(waiting),
-    `pr-merge-when-green sends a person to \`--wait\` without saying what it answers at the timeout: ${JSON.stringify(waiting)}`);
+  // which is twice wrong. The loop runs while the verdict is pending, so anything else ends it at once - a failure
+  // beside a check still running answers `failing` on the first read - and a pending verdict comes back as soon as the
+  // remaining budget no longer holds another whole interval, with time still on the clock. The body says that now.
+  // Only that body names the flag; `pr-auto-merge` names the command without it, so the claim is read against the one
+  // that makes it rather than against both.
+  const waits = bodyOf('pr-merge-when-green');
+  for (const phrase of ['polls while the verdict is pending and reports it as soon as it is not',
+    'a\n   failure elsewhere ends the wait at once', 'once its budget no longer holds\n   another interval']) {
+    assert.ok(waits.includes(phrase), `pr-merge-when-green sends a person to \`--wait\` without saying what it answers: ${JSON.stringify(phrase)}`);
+  }
   assert.ok(!bodyOf('pr-auto-merge').includes('--wait'), 'pr-auto-merge names the command without the flag, so it makes no claim about the wait');
-  // The budget already spent when the call starts, so the loop takes no interval and `now` is never read twice.
-  const expired = { sleep: async () => { throw new Error('the wait slept past its budget'); }, now: () => 0 };
+  // The exit comes from the body's own sentence, not from EXIT_BY_VERDICT: asserting the command's exit against the
+  // table the command reads it from would pass on any number the two moved to together, which is the tautology R1-2
+  // named. Read this way, a changed exit fails against the text that tells a person which one to expect.
+  const saysExit = waits.match(/reports `pending`, exit (\d+)/u);
+  assert.ok(saysExit, 'pr-merge-when-green names no exit for the pending answer, so there is nothing to hold the command to');
+  const promised = Number(saysExit[1]);
+  // An advancing clock, so the wait is observed polling rather than skipping the loop: 70 s of budget and the default
+  // 30 s interval leave room for two whole intervals and not a third.
+  let clock = 0;
+  const polls = [];
+  const ticking = { sleep: async (ms) => { polls.push(ms); clock += ms; }, now: () => clock };
   const pending = [{ name: 'Tests', state: 'IN_PROGRESS' }];
-  const code = await runChecks(['7', '--wait', '--timeout-sec', '1'], config, stubForge(pending), () => [], expired);
-  assert.equal(code, EXIT_BY_VERDICT.pending,
-    'the wait no longer answers `pending` when its budget is spent, so the body may not say it reports that and exits 2');
+  const code = await runChecks(['7', '--wait', '--timeout-sec', '70'], config, stubForge(pending), () => [], ticking);
+  assert.deepEqual(polls, [30000, 30000],
+    `the wait did not poll twice on a 70 s budget at the default interval, so the body's "polls while the verdict is pending" is not what it does: ${JSON.stringify(polls)}`);
+  assert.equal(code, promised,
+    `the wait answers ${code} where pr-merge-when-green tells a person to expect exit ${promised} once its budget no longer holds another interval`);
   assert.match(printed.at(-1), /^pending: /u,
-    `the wait printed no pending verdict at its timeout, which is what the body tells a person to expect: ${JSON.stringify(printed.at(-1))}`);
-  // Non-vacuous: with budget left and the checks finished, the same call answers the final verdict instead, so the
-  // reading is about the timeout rather than about `--wait` answering `pending` whatever happens.
-  const inTime = { sleep: async () => {}, now: () => 0 };
-  assert.equal(await runChecks(['7', '--wait'], config, stubForge([{ name: 'Tests', state: 'SUCCESS' }]), () => [], inTime),
-    EXIT_BY_VERDICT.ready, 'with the checks final the wait answers the verdict, so `pending` is the timeout`s answer and not the flag`s');
+    `the wait printed no pending verdict when its budget ran out, which is what the body tells a person to expect: ${JSON.stringify(printed.at(-1))}`);
+  // The other half of the claim, and the reason the first reading is not about `--wait` always answering `pending`: a
+  // failure beside a check still running ends the wait on the first read, with no poll at all.
+  // The clock here does not advance, because the claim is that no poll happens: so the seam refuses to sleep rather
+  // than returning. A wait that polled against a clock standing still would loop for good, and a fixture whose
+  // termination depends on the behaviour it tests hangs where it should fail - which this one did, on the probe that
+  // made the wait poll on a failing verdict, until the refusal replaced it.
+  const slept = [];
+  const refuse = async (ms) => { slept.push(ms); throw new Error('the wait polled on a verdict that is not pending'); };
+  const failed = await runChecks(['7', '--wait'], config, stubForge([{ name: 'Build', state: 'FAILURE' }, ...pending]),
+    () => [], { sleep: refuse, now: () => 0 });
+  assert.deepEqual([failed, slept], [EXIT_BY_VERDICT.failing, []],
+    'a failure beside a running check no longer ends the wait at once, so the body may not say a failure elsewhere does');
+  assert.match(printed.at(-1), /^failing: /u, printed.at(-1));
 });
 
 // The guide carries the same handover on the page a person reads before any body, and that is the surface the drift

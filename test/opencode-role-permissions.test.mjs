@@ -84,7 +84,22 @@ test('explorer needs a positive read control and no advertised restricted action
 // the clause holds only while the probe's roles cover every pattern the packaged catalog has. Derive the patterns from
 // the catalog rather than listing them: a role added inside a pattern already probed changes nothing, but a packaged
 // role in a seventh pattern would otherwise leave the clause unanswered with nothing failing.
-const patternOf = (fields) => actions.filter((action) => !fields.permissions.some((rule) => rule.action === action)).join('+');
+// Only a deny restricts: an allow or an ask rule naming an action leaves it reachable, so bucketing by the action
+// alone would fold a role that can edit onto one that cannot, which is the same silent pass this case exists to close.
+const patternOf = (fields) => actions.filter((action) => !fields.permissions
+  .some((rule) => rule.action === action && rule.effect === 'deny')).join('+');
+
+// Every packaged rule denies one of the three actions outright, as the live proof's restrictions() asserts for its six
+// roles. The derivation reads the other 25 too, so it asserts the same shape: a rule with another effect or resource,
+// such as a provider-level allow, is a pattern it cannot read, and must stop the run rather than be bucketed.
+function assertDenyShape(catalog) {
+  for (const [id, fields] of Object.entries(catalog)) {
+    for (const rule of fields.permissions) {
+      assert.deepEqual(rule, { action: rule.action, resource: '*', effect: 'deny' }, id);
+      assert.ok(actions.includes(rule.action), `${id} restricts ${rule.action}, which is not one of the three`);
+    }
+  }
+}
 
 // The patterns of `catalog` that no role in `probed` has, each named by its kept actions. An unknown probe role fails:
 // a renamed or dropped packaged role must not silently stop covering its pattern.
@@ -99,6 +114,7 @@ function uncovered(catalog, probed) {
 
 test('every permission pattern of the packaged catalog has a role in the live probe', () => {
   const catalog = readCatalog();
+  assertDenyShape(catalog);
   assert.deepEqual(uncovered(catalog, roles), [],
     'a packaged role in a permission pattern the probe never runs leaves the parity clause "verify edit, shell and '
     + 'delegation outcomes for each permission pattern" unanswered: add a role of that pattern to `roles` in '
@@ -109,6 +125,13 @@ test('every permission pattern of the packaged catalog has a role in the live pr
   assert.deepEqual(uncovered({ ...catalog, 'aidrian-editor': { permissions: [deny('shell'), deny('subagent')] } }, roles), ['edit'],
     'no packaged role is edit-only, so one would be a seventh pattern');
   assert.deepEqual(uncovered({ ...catalog, 'aidrian-editor': { permissions: [deny('shell')] } }, roles), ['edit+subagent']);
+  // An action a rule allows instead of denying stays reachable, so the role keeps it rather than being bucketed as
+  // restricted on it, and the shape check stops the run on the rule the derivation cannot read.
+  const reachable = { permissions: [deny('shell'), { action: 'subagent', resource: '*', effect: 'allow' }] };
+  assert.equal(patternOf(reachable), 'edit+subagent');
+  assert.throws(() => assertDenyShape({ 'aidrian-reachable': reachable }), assert.AssertionError);
+  assert.throws(() => assertDenyShape({ 'aidrian-scoped': { permissions: [{ action: 'edit', resource: 'src/*', effect: 'deny' }] } }), assert.AssertionError);
+  assert.throws(() => assertDenyShape({ 'aidrian-other': { permissions: [deny('browser')] } }), assert.AssertionError);
   // Dropping a probe role uncovers the pattern it was the only one for.
   assert.deepEqual(uncovered(catalog, roles.filter((role) => role !== 'product-manager')), ['subagent']);
   assert.deepEqual(uncovered(catalog, roles.filter((role) => role !== 'explorer')), ['']);

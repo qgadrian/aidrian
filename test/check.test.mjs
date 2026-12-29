@@ -717,6 +717,20 @@ test('state --id prints no id for a folder that is not on this machine, where th
   // command refusing the path.
   const folder = await run(['state', '--project', gone]);
   assert.deepEqual([folder.status, folder.stderr], [0, ''], 'the folder form answers for the same path');
+  // The folder checked is the folder looked up. A `..` after a link reaches one folder and collapses to another, and
+  // the lookup collapses it lexically, so the check has to collapse it the same way: `<dir>/link/../sibling` reaches
+  // `<dir>/under/sibling`, which is there, and collapses to `<dir>/sibling`, which is not.
+  mkdirSync(path.join(dir, 'under/sibling'), { recursive: true });
+  symlinkSync(path.join(dir, 'under/here'), path.join(dir, 'link'));
+  mkdirSync(path.join(dir, 'under/here'));
+  // Written out, not through path.join, which collapses the `..` itself: the command reads what argv holds.
+  const crossing = `${path.join(dir, 'link')}/../sibling`;
+  assert.equal(statSync(crossing).isDirectory(), true, 'the given path reaches a folder that is there');
+  assert.equal(existsSync(path.resolve(crossing)), false, 'and collapses to one that is not');
+  const crossed = await run(['state', '--project', crossing, ...proofCommand()]);
+  assert.deepEqual([crossed.status, crossed.stdout], [1, ''], 'no id is read for the folder the path collapses to');
+  assert.equal(crossed.stderr, `cannot read the project id: ${path.resolve(crossing)} is not a folder on this machine\n`, 'and the refusal names that folder');
+
   // The step that reads this command leaves such a folder unmatched rather than falling back to the folder path.
   const text = readFileSync(RECHECK, 'utf8');
   assert.doesNotMatch(text, /last segment of\s+`aidrian state --project <folder>` is that project's id/u, 'the step no longer reads the id off the state folder path');

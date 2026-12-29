@@ -20,7 +20,7 @@
       "tags": ["testing", "review", "harness_engineering"]
     },
     "test-processes.md": {
-      "summary": "Child-process budget per file, processor-time constants, load-independent deadlines, clock seams, hookCall, cliCall and runCli in the test's process.",
+      "summary": "Child-process budget, processor-time constants, load-independent deadlines, clock seams, hooks and commands in the test's process: hookCall, cliCall, runCli.",
       "tags": []
     },
     "architecture.md": {

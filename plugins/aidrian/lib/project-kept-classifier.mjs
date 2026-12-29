@@ -110,8 +110,8 @@ export function recoveryIndex(body, format, budget) {
     if (zero < at || zero >= end) throw new UnavailableIndex('unterminated recovery index path');
     if ((flags & 0xfff) !== Math.min(zero - at, 0xfff)) throw new UnavailableIndex('recovery index path length mismatch');
     const name = body.subarray(at, zero);
-    // Split replacements can omit names. Defer only that case until the framed extension boundary;
-    // nonempty unsafe names must still fail before any unsupported-format outcome.
+    // Split replacements can omit names. Defer only empty-name interpretation; nonempty path validation
+    // is unchanged. Later structural corruption can yield unavailable before the final empty-name refusal.
     if (name.length === 0) emptyName = true;
     else {
       const file = recoveryPath(name, budget);
@@ -126,6 +126,8 @@ export function recoveryIndex(body, format, budget) {
   }
   const entriesEnd = at;
   let tree = false;
+  // Recognition stops at unsupported extension ordering: IEOT before link can leave empty replacements
+  // hard-blocked. Neither that limitation nor structural unavailability grants recover or publishes files.
   while (at < end) {
     budget.entry();
     if (at + 8 > end) throw new UnavailableIndex('truncated recovery index extension');

@@ -3109,11 +3109,19 @@ Otherwise a qualifying absent retry waits for an attended **recover** or **start
 failure never counts as absence. Failed pre-request inspection blocks that retry; it is not start-over consent.
 There is one narrow attendance path for a malformed or unsupported retained index: after safely reading and
 verifying its bytes and original parents, successful scratch and unused-target cleanup, and with the original
-budget still available, the absent unknown-history retry records an **unavailable-offer** request. Split-index
-replacement entries may omit names: only a structurally located `link` extension identifies that unsupported
-representation, without reading its shared index. Ordinary empty or unsafe nonempty paths still refuse.
-Its version-2
-record permits only attended **start-over**, never recover or exclusion input. The first call still fails without
+budget still available, the absent unknown-history retry can record an **unavailable-offer** request. Split-index
+replacement entries may omit names: a structurally located `link` extension can identify that unsupported
+representation, without reading its shared index. Extension ordering limits this recognition: Git's offset
+table (`IEOT`) before `link` can leave an absent-branch retry blocked without attended start-over. No files are
+offered and the retained source stays intact.
+
+An ordinary empty name alone hard-refuses, but an empty name combined with later structural corruption can
+instead produce an unavailable-offer request. This narrow classification-precedence exception permits only
+authenticated **start-over**, never recover or exclusion input, after full source verification and cleanup;
+it publishes no payload. It is not a general unsafe-error fallback: nonempty unsafe path handling and
+authority, identity, policy, cleanup and resource failures are unchanged.
+
+The version-2 record permits only attended **start-over**, never recover or exclusion input. The first call still fails without
 a child, consuming start or published files. The retained source stays intact. A later authenticated start-over
 omits only the unfinished-file offer and consumes the exact request once; repairing the index never upgrades
 that request. Unsafe identity, authority, policy, cleanup and exhausted-budget failures remain blocked with no

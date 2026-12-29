@@ -41,7 +41,9 @@ function folder(t, ...steps) {
   t.after(() => rmSync(base, { recursive: true, force: true }));
   t.after(forgetGitAnswers);
   forgetGitAnswers();
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(base, 'global') };
+  // The language too, beside the preload's own pin of it (scripts/test-state.mjs): the cases below read git's report of
+  // a folder in no repository, which it writes in the language of the shell it ran in.
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(base, 'global'), LC_ALL: 'C', LANG: 'C', LANGUAGE: 'C' };
   writeFileSync(env.GIT_CONFIG_GLOBAL, readFileSync(process.env.GIT_CONFIG_GLOBAL));
   const dir = path.join(base, 'repo');
   mkdirSync(path.join(dir, 'sub'), { recursive: true });
@@ -150,10 +152,106 @@ test('in no repository the answer is kept, and `git init` in the folder or above
   const { base, dir, env, run } = folder(t);
   const roots = questions('0'.repeat(40))[0];
   assert.equal(ask(roots, dir, { env }).answer.status, 128);
-  // The folders above are the machine's own: another program that writes in one while git runs leaves that answer unkept.
-  assert.ok([1, 2, 3, 4, 5].some(() => !ask(roots, dir, { env }).ran), 'no folder above holds a repository, so git need not say so again');
+  assert.equal(ask(roots, dir, { env }).ran, false, 'no folder above holds a repository, so git need not say so again');
   run([['init', '-q', base]]);
   assert.deepEqual(ask(roots, dir, { env }).answer, { status: 0, stdout: `${base}/.git\n${base}/.git\n${base}\n`, stderr: '' });
+});
+
+test('in no repository a folder above written while git runs costs no answer that found nothing', POSIX, (t) => {
+  const { base, dir, env } = folder(t);
+  // A sibling suite making a folder of its own in the folder this fixture's own sits in, as every test file's process does
+  // in the machine's temporary folder: it is above the fixture, so git climbed through it, and holds none of its files.
+  const sibling = () => {
+    const made = mkdtempSync(path.join(path.dirname(base), 'aidrian-sibling-'));
+    t.after(() => rmSync(made, { recursive: true, force: true }));
+  };
+  // `git rev-parse` in no repository, which exits 128, and a config key that is in none of the files git read, which exits 1.
+  for (const [args, status, kept] of [[questions('0'.repeat(40))[0], 128, true], [['config', '--get', 'remote.origin.url'], 1, true]]) {
+    forgetGitAnswers();
+    const during = keptAnswer({ args, cwd: dir, env, form: 'utf8' }, () => {
+      const { answer } = ask(args, dir, { env, form: null });
+      sibling();
+      return answer;
+    }, () => []);
+    assert.equal(during.status, status, args.join(' '));
+    const again = ask(args, dir, { env });
+    assert.equal(again.ran, !kept, `${args.join(' ')} through a write in the folder above`);
+    // process-proof: an answer kept through such a write must still be the one a fresh git gives, text and all
+    assert.deepEqual(again.answer, shown(real(args, dir, env)), `${args.join(' ')} is still what git answers`);
+  }
+  // A machine whose temporary folder is a mount of its own: git stops the climb at that mount and reports it, which is
+  // the same report of a climb that found no repository and must be kept the same way. The suite's own folders all
+  // share one filesystem, so this is the text git 2.98.0 gave on a volume of its own, handed to the keep as git's answer.
+  forgetGitAnswers();
+  const stopped = { status: 128, stdout: '', stderr: 'fatal: not a git repository (or any parent up to mount point /Volumes)\nStopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n' };
+  const boundary = (ask) => shown(keptAnswer({ args: questions('0'.repeat(40))[0], cwd: dir, env, form: 'utf8' }, ask, () => []));
+  assert.deepEqual(boundary(() => (sibling(), { ...stopped })), stopped, 'the climb stopped at a mount point');
+  assert.deepEqual(boundary(() => assert.fail('that answer was not kept')), stopped, 'and it is kept through a write in the folder above');
+  // Which folder each one git climbed through is stays evidence for that answer as for any other, so another folder put
+  // in one's place ends it, as a filesystem mounted over one would: a write in a folder is not the folder being another.
+  forgetGitAnswers();
+  const roots = questions('0'.repeat(40))[0];
+  assert.deepEqual([ask(roots, dir, { env }).ran, ask(roots, dir, { env }).ran], [true, false]);
+  renameSync(dir, path.join(base, 'away'));
+  mkdirSync(dir, { recursive: true });
+  assert.equal(ask(roots, dir, { env }).ran, true, 'another folder in the place of one git climbed through');
+});
+
+test('in no repository an answer a repository above for a moment could have given is not kept', POSIX, (t) => {
+  const { dir, env, run } = folder(t);
+  const sub = path.join(dir, 'sub');
+  const own = path.join(dir, '.git');
+  const held = ({ status, stdout }) => ({ status, stdout });
+  // Each row is what git answers from `sub` while a repository stands in `dir`, which holds no file any answer is read
+  // from, so only the marks of the folders git climbed through can say that one stood in them. Afterwards each must
+  // read as the folder with no repository that `sub` is before and after, wording and all, which is why a real git is
+  // asked for that one rather than its message written out here.
+  //
+  // The exit 1 of rows two to four is a repository's answer: git refuses each of those reads outside one, where it
+  // exits 128 instead, and the harness reads that very difference as whether a machine may follow a team default
+  // (`mayFollowTeamDefault` in lib/project.mjs). The last two carry a repository of the moment in what git said beside
+  // the answer: a format git will not read warns and still exits 1 for a key that is nowhere, and a `.git` file naming
+  // no repository exits 128 with that file's path.
+  const unreadable = () => writeFileSync(path.join(own, 'config'), '[core]\n\trepositoryformatversion = 99\n');
+  const gitfile = () => (rmSync(own, { recursive: true }), writeFileSync(own, `gitdir: ${path.join(dir, 'nowhere')}\n`));
+  // `says` is what git must name of that moment, where naming it at all is the point of the row, whatever the wording.
+  for (const [args, steps, moment, says] of [
+    [['config', '--get', 'user.name'], [['config', 'user.name', 'For a moment']], { status: 0, stdout: 'For a moment\n' }],
+    [['config', '--local', '--get', 'user.name'], [], { status: 1, stdout: '' }],
+    [['ls-files', '--error-unmatch', '--', ':(icase)b.txt'], [], { status: 1, stdout: '' }],
+    [['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], [], { status: 1, stdout: '' }],
+    [['config', '--get', 'user.nothing'], [unreadable], { status: 1, stdout: '' }, ['99']],
+    // Which path git names of the two is its own to choose, and it has chosen differently across the versions this
+    // repository supports: the `.git` file itself, or the folder that file points at and that is not there.
+    [questions('0'.repeat(40))[0], [gitfile], { status: 128, stdout: '' }, [own, path.join(dir, 'nowhere')]],
+  ]) {
+    forgetGitAnswers();
+    const during = keptAnswer({ args, cwd: sub, env, form: 'utf8' }, () => {
+      run([['init', '-q', dir], ...steps]);
+      const { answer } = ask(args, sub, { env, form: null });
+      rmSync(own, { recursive: true, force: true });
+      return answer;
+    }, () => []);
+    assert.deepEqual(held(during), moment, `${args.join(' ')} with a repository above`);
+    if (says) assert.ok(says.some((each) => during.stderr.includes(each)), `${args.join(' ')} must name one of ${says.join(' or ')} of that moment, and says: ${during.stderr}`);
+    // process-proof: what a folder with no repository answers is git's to say, and the kept answer must be it word for word
+    assert.deepEqual(ask(args, sub, { env }).answer, shown(real(args, sub, env)), `${args.join(' ')} once that repository is gone`);
+  }
+  // What the rule trusts instead: git's own `not a git repository` is its report of the climb it just made, so a
+  // repository that stood above after it said so leaves that answer kept.
+  forgetGitAnswers();
+  const roots = questions('0'.repeat(40))[0];
+  const nothing = keptAnswer({ args: roots, cwd: sub, env, form: 'utf8' }, () => {
+    const { answer } = ask(roots, sub, { env, form: null });
+    run([['init', '-q', dir]]);
+    rmSync(own, { recursive: true });
+    return answer;
+  }, () => []);
+  assert.equal(nothing.status, 128);
+  const again = ask(roots, sub, { env });
+  assert.equal(again.ran, false, 'git said it found no repository');
+  // process-proof: a kept report of a climb that found none must be a fresh git's every byte, or NO_REPOSITORY has gone stale
+  assert.deepEqual(again.answer, shown(real(roots, sub, env)), 'word for word what a folder with no repository answers');
 });
 
 test('each folder, environment, and option has its own answer', POSIX, (t) => {

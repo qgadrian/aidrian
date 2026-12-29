@@ -40,6 +40,21 @@ test('the test setup clears the session, override, and git variables from every 
   assert.deepEqual(JSON.parse(run.stdout), []);
 });
 
+// A developer's shell may carry a translated locale, and git then says what it found in that language. lib/git-answers.mjs
+// reads its report of a folder in no repository in English to keep that answer, so under another language a file keeps
+// fewer answers and starts git for each one it lost: its child-process count, and so its budget, would follow the shell.
+test('the test setup asks git in one language, so a translated shell changes no file`s child-process count', () => {
+  const names = ['LC_ALL', 'LANG', 'LANGUAGE'];
+  const probe = `process.stdout.write(JSON.stringify(${JSON.stringify(names)}.map((name) => process.env[name])))`;
+  // process-proof: only a process of its own loads the preload, so the environment a test inherits is what a child prints.
+  const run = spawnSync(process.execPath, ['--import', SETUP, '-e', probe], {
+    encoding: 'utf8',
+    env: { ...process.env, AIDRIAN_TEST_STATE: '', LC_ALL: 'fr_FR.UTF-8', LANG: 'fr_FR.UTF-8', LANGUAGE: 'fr' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(JSON.parse(run.stdout), ['C', 'C', 'C']);
+});
+
 test('the test setup keeps the variables that are not the session`s, an override, or git`s', () => {
   // process-proof: only a process of its own loads the preload, so the environment a test inherits is what a child prints.
   const run = spawnSync(process.execPath, ['--import', SETUP, '-e', 'process.stdout.write(process.env.EDITOR ?? "")'], {

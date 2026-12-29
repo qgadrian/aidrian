@@ -219,8 +219,19 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   assert.match(turnOn, /the subagent is sent back for that file/u, 'the offer does not say what the check does for an unwritten handoff');
   assert.match(turnOn, /What the hook itself then\s+does with it, and so who a dispatcher waits on, is not stated here/u,
     'the offer does not defer what the hook does with the file');
-  assert.ok(turnOn.includes('`docs/hooks.md`') && turnOn.includes('"Delivery check"'), 'the offer points at no page for that behaviour');
-  assert.ok(HOOKS_DOC.includes('\n## Delivery check\n'), 'docs/hooks.md has no "Delivery check" section to point at');
+  // The section pointed at must be the one that speaks to this host. docs/hooks.md's "Delivery check" describes the
+  // route of a host that supplies a transcript: it has the hook writing the agent's final report into an owed file and
+  // sending the child back only when it has no report to write, so a reader sent there is promised a write whatever
+  // this host does. The guide's own section carries this host's answer for both install states instead. What it says
+  // there is not asserted: that is the behaviour, and it may change.
+  assert.ok(turnOn.includes('`docs/providers/opencode.md`') && turnOn.includes('"Optional session guards"'),
+    'the offer points at no page for that behaviour');
+  const guards = anchorOf(GUIDE, 'Optional session guards');
+  assert.ok(guards, 'docs/providers/opencode.md has no "Optional session guards" section to point at');
+  assert.match(guards, /handoff/iu, 'that section no longer speaks to the handoff at all, so the pointer lands nowhere');
+  const delivery = HOOKS_DOC.slice(HOOKS_DOC.indexOf('\n## Delivery check\n'));
+  assert.match(delivery.slice(0, delivery.indexOf('\n## ', 1)), /the hook writes the agent's final report there/u,
+    'docs/hooks.md`s delivery section no longer promises the write, so the reason for not pointing there changed');
   for (const side of [/the hook writes no file/u, /stays the agent's to write/u, /the hook writes the/u, /writes the `Handoff file:`/u]) {
     assert.doesNotMatch(turnOn, side, `the offer states a side of who writes the handoff file: ${side}`);
   }
@@ -446,6 +457,11 @@ const CONFIG_READERS = ['opencode.json', 'opencode.jsonc', 'OPENCODE_CONFIG', 'j
 // The sections of the provider guide the offer defers to, by the words it points with and the heading each needs.
 const GUIDE = readFileSync(path.join(ROOT, 'docs/providers/opencode.md'), 'utf8');
 const HOOKS_DOC = readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+// A `### ` or `## ` section of a page, by its heading, as written.
+const anchorOf = (doc, heading) => {
+  const at = doc.search(new RegExp(`^#{2,4} ${heading}$`, 'mu'));
+  return at === -1 ? null : doc.slice(at).split(/^#{2,4} /mu)[1] ?? null;
+};
 const GUIDE_POINTERS = { "Rules for the other hosts' sessions": "Rules for the other hosts' sessions", Install: 'Install' };
 
 // Which configs the diagnostic opens, observed rather than argued: an unreadable config at each candidate, and the
@@ -557,10 +573,14 @@ test('the offer describes each delivery-check correction as the subagent receive
   assert.match(turnOn, /it is told to write it now, correct the path, or say it removed it on purpose/u,
     'the offer does not give the claimed file the correction the hook sends');
 
-  // An unwritten brief handoff: the child is sent back for it and the correction names the file. What the correction
-  // then says about writing is the hook's to decide and that page's to record, so nothing here pins it.
+  // An unwritten brief handoff: the child is sent back for it, the correction names the file, and it tells the child
+  // what to do. Naming the path and omitting the other trigger's words is not enough: a correction that gave only the
+  // path, with no action at all, would have passed that pair, which is the trade this branch has now got wrong twice.
+  // What the correction says about writing stays unasserted; what it asks of the child does not.
   assert.equal(unwritten.status, 2, unwritten.stderr);
   assert.ok(unwritten.stderr.includes(owed), `the correction no longer names the handoff it owes:\n${unwritten.stderr}`);
+  assert.match(unwritten.stderr, /Return the machine handoff in the final message and identify any file still missing/u,
+    `the correction no longer tells the child what to do about the handoff it owes:\n${unwritten.stderr}`);
 
   // And the two corrections are not interchangeable: neither trigger emits the other's instruction.
   assert.doesNotMatch(claimed.stderr, /Return the machine handoff in the final message/u, 'a claimed file now draws the handoff correction');

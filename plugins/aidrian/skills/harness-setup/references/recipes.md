@@ -89,8 +89,9 @@ Two choices, in this order:
    written that is not there, it is told to write it now, correct the path, or say it removed it on purpose; for a
    handoff its brief named and it did not write, the subagent is sent back for that file. What the hook itself then
    does with it, and so who a dispatcher waits on, is not stated here: it is in the plugin repository's
-   `docs/hooks.md`, under "Delivery check", which is the page that records it and the one kept current when it
-   changes; the marker check, on a brief marker naming a path the hook cannot fill; and the
+   `docs/providers/opencode.md`, under "Optional session guards", which is where this host's own answer is recorded,
+   for a default install and an opted-in one alike, and the section kept current when it changes;
+   the marker check, on a brief marker naming a path the hook cannot fill; and the
    background check, on a background task of its own still running.
    Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked

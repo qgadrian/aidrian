@@ -1042,6 +1042,25 @@ the HTTP creation API alike. A child reaches a linked worktree only through a na
 is idle, which the host allows into a directory inside a worktree the project has registered. Where the
 blocking route runs, it refuses every session move as `move`, so a child reaches its worktree only in a
 session whose guards leave the move tool alone.
+
+That limit belongs to a child, not to the directory being named. The creation API takes a named
+directory for a session with no parent and drops it for one with a parent, and `node
+scripts/opencode-foreign-root-proof.mjs` records both against the installed host, with two
+disposable Git checkouts and no model: the server serving one of them, the probe running in
+neither, and every create naming its directory in the body while the request header names the
+directory the caller itself works in. On OpenCode 2.6.7 a parentless root starts in the directory
+it names even though neither the server nor the caller runs there, and reads back from that
+directory when asked again by session ID, from either directory, and in that directory's own
+`GET /api/session?directory=<absolute path>` list; a create naming the same directory with a
+`parentID` starts in the parent's directory instead, listed only there. So a parentless root is
+how a session reaches a directory nobody is running in, and a worktree needs no session move
+when the destination session is created rather than parented.
+A named directory is not checked. The host keeps a `Session.FolderNotFoundError`, but a
+parentless create naming a path that does not exist is accepted on 2.6.7: the session is filed
+under that path, reads back from it, and the path still does not exist afterwards. Anything that
+names a directory therefore verifies it first; the host will not refuse one.
+The probe fails, naming the answer that moved, when a host stops honouring a named directory,
+starts honouring one on a child, or begins refusing either.
 The linked checkout check applies only to a packaged author already at the root of such a registered
 linked Git worktree when the coordinator remains at the main checkout.
 Use the original role and child session ID together and omit any model override. The plugin

@@ -106,6 +106,29 @@ unavailable, rather than reporting Node's zero placeholder, and still reports av
 No registry, lock, retry, persistent evidence or changed exit
 status is introduced. Investigate the named failure rather than treating load as a waiver.
 
+To hold a long run back until the machine is quiet, run `node scripts/wait-for-quiet.mjs`. It looks for a `npm test` or
+`node --test` process every 30 seconds and returns once there is none, and gives up after 30 minutes naming what still
+runs, exit 1. `--once` reports instead of waiting, and `--interval` and `--timeout` take seconds. Use it rather than a
+wait typed onto a command line: such a wait, as `pgrep -fl "npm test|node --test"` is, carries the words it looks for in
+its own arguments, so two of them count each other and neither ever reaches zero, which once stood two lanes off for
+about an hour. The script is a file run by path for that reason, gives `ps` no pattern at all and matches in its own
+process, and counts a row only when the program it runs is `node` or `npm`, so a shell or a `grep` that merely holds the
+words is no test run (`test/wait-for-quiet.test.mjs`). It judges each visible process row on its own and reads no
+checkout and no working directory, so an `npm test` or a `node --test` anywhere on the machine counts, another
+repository's as much as this one's: that is the point of waiting on a machine rather than on a branch, and it also means
+another project's suite can hold the wait to its timeout. It reads a row's program as its first word, since `ps` gives
+no boundary between a program and its arguments, so a space inside the program's own path can lose the row: of
+`/Volumes/Dev Tools/node/bin/node --test test/a.test.mjs` the first word is `/Volumes/Dev`, which runs nothing it knows.
+Of `/Volumes/node tools/bin/node --test test/a.test.mjs` it is `/Volumes/node`, which counts, since it ends in `node`.
+Where the space falls decides it, so a lane whose only run is under such a path may be told the machine is quiet. Those two rows are all it knows, and it knows them wherever they are:
+a wrapper is seen through the rows of what it starts, never through its own. So `npm run test:<name>`, `pnpm test`, or
+`make test` counts from the moment it has a readable `npm test` or `node --test` of its own below it, and not before — a
+`make test` whose `npm test` drives Jest counts by that `npm test` row, though no `node --test` ever appears, and what
+the suite under it runs changes nothing. A wrapper that puts neither row on the machine is invisible to it, however
+many tests it runs, and so is every other load, such as `npm run build`, a compiler, or a container build, for which
+the load average above is the signal. A quiet machine is a courtesy to the other lanes, never a precondition of a run:
+nothing waits on it.
+
 When `CI` is unset or empty and Node reports more than three available hardware threads (`os.availableParallelism()`),
 the script defaults to two test files at a time, including for selected files and local shards. This limits contention
 but can make a run take longer on an idle machine. The limit applies per invocation, not across simultaneous runs.

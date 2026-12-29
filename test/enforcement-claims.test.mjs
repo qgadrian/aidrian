@@ -54,14 +54,21 @@ test('github.markReady names the OpenCode skill bodies that mark nothing ready, 
   const replaced = readdirSync(bodies).filter((file) => file.endsWith('.md')).map((file) => file.replace(/\.md$/u, ''));
   const refuses = replaced.filter((skill) => /marking it ready is the Human's step/u.test(flat(path.join('plugins/aidrian/opencode/skill-bodies', `${skill}.md`))));
   assert.ok(refuses.includes('autopilot'), 'autopilot leaves marking ready to the Human on OpenCode');
-  assert.ok(!replaced.includes('pr-review-loop'), 'the loop keeps its shared steps there, so it is what marks a draft ready');
+  // Every skill the key names as marking ready that OpenCode does not replace still marks it ready there, so the
+  // clause has to name each of them: the loop, and the orchestrator, whose step 7 marks the draft ready itself.
+  for (const skill of ['pr-review-loop', 'orchestration']) {
+    assert.ok(!replaced.includes(skill), `${skill} keeps its shared steps there, so it is one of the routes that mark a draft ready`);
+  }
+  assert.match(flat('plugins/aidrian/skills/orchestration/SKILL.md'),
+    /config\.json `github\.markReady` is `"auto"`[^.]*\. [^|]*mark it ready with `gh pr ready <n>`/u, 'the orchestrator marks it ready itself');
   const row = read('docs/config.md').split('\n').find((line) => line.startsWith('| `github.markReady` |'));
   assert.ok(row, 'the key still has its row');
   assert.match(row, /On OpenCode these two, [^|]*run replaced bodies that stop at the draft and leave marking it ready to the Human/u);
   for (const skill of refuses) {
     assert.match(row, new RegExp(`On OpenCode these two, [^|]*\`${skill}\``, 'u'), `the key answers for ${skill} on OpenCode, which marks nothing ready`);
   }
-  assert.match(row, /there a draft is marked ready by a `pr-review-loop` run of its own/u, 'and says what does mark it ready');
+  assert.match(row, /there a draft is marked ready by a `pr-review-loop` run of its own or by the `orchestrator`'s own ready step/u,
+    'and says every route that does mark it ready there');
 });
 
 test('no shipped plugin text states flatly that a hook holds something', () => {

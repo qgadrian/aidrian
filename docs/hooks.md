@@ -2807,15 +2807,17 @@ When a message mentions a merge using "merged" and its last paragraph starts wit
 assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
 or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
 requests no extra turn. Explicit deferrals such as “tomorrow” or “in the next session”, and assignments marked
-“responsibility”, or handed to an owner (“pushing the branch is up to the release team”), skip this check, for one
-named action as much as for “I'll continue working”. Each action in the paragraph is read with its own clause, so one
-put off to tomorrow neither asks for a turn nor silences another the same paragraph names for this one.
+“responsibility”, skip this check, for one named action as much as for “I'll continue working”. Each named action in
+the paragraph is read with its own clause, so one put off to tomorrow neither asks for a turn nor silences another the
+same paragraph names for this one; a start phrase such as “I'll now” defers only through “continue”, and where it and a
+named action begin at the same place, the start phrase is the one read.
 These phrases cannot identify every handoff or every unfinished task.
 
 It does not fire when the last paragraph ends with a question mark, waits on the Human ("once the Human approves",
 "waits for the Human"), or names another actor.
-A named action inside a quotation or a code span is copy the message reports, not a commitment of its own,
-and an unpaired quote or backtick before it reads as still open. A background task of the session's own still running does not hold it:
+It reads the last paragraph as the session's own words, so an action inside copy the message quotes counts as named.
+The one send-back that costs is answered by ending the turn again, as the reason's last sentence says.
+A background task of the session's own still running does not hold it:
 the turn where several task results land at once is the one where a dispatch the same message names slides past, so it
 is the turn the check exists for, and the reason's last sentence asks the agent to end the turn again when the message
 only reports work that waits on something that wakes the session, such as a background task.

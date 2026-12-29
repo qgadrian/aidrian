@@ -80,20 +80,13 @@ function announcePatterns(actor) {
   ];
 }
 
-// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human".
-const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
+// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human",
+// "reviewing the diff is up to the Human". The Human has to be the one named: "the branch is up to date" waits on none.
+const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting|(?:is|are)\\s+up\\s+to)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
 
-// What defers an action past this turn: a date, a later session, or an owner it is handed to, whoever that is.
-const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:is|are)\s+up\s+to\b|\b(?:later|tomorrow)\b(?!['’]s)/iu;
-
-// Whether the text up to `at` leaves the paragraph inside a quotation or a code span, where an action named in the
-// message is copy it reports, not a commitment of its own: `The suggested wording is "I will send the report."`.
-// An unpaired mark reads as open, which silences the check rather than sending a turn back on reported text.
-function inQuote(paragraph, at) {
-  const before = paragraph.slice(0, at);
-  const odd = (mark) => (before.match(mark)?.length ?? 0) % 2 === 1;
-  return odd(/`/gu) || odd(/"/gu) || /[“„«][^”»]*$/u.test(before);
-}
+// What defers an action past this turn: a date, a later session, or work marked as someone's own.
+// A date word inside a path or an identifier, as in a branch named `feature/later`, is none of that and defers nothing.
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
 // matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.
@@ -102,8 +95,7 @@ function inQuote(paragraph, at) {
 const candidatesOf = (patterns, paragraph, named) => patterns
   .map((entry) => (entry instanceof RegExp ? { pattern: entry } : entry))
   .flatMap(({ pattern, label = null }) => [...paragraph.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
-    .map((match) => ({ at: match.index, text: match[0], label, named }))
-    .filter((candidate) => !(named && inQuote(paragraph, candidate.at))));
+    .map((match) => ({ at: match.index, text: match[0], label, named })));
 
 // The clause the deferral check reads for `candidate`: the action it names, to the next sentence end or conjunction.
 // Read from the end of the match, never from its start, so a conjunction inside the action's own words, as in "will
@@ -138,9 +130,14 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   // so one action put off to tomorrow neither fires nor silences another the same paragraph names.
   const candidates = [...candidatesOf(announcePatterns(actor), paragraph, false), ...candidatesOf(actionPatterns(actor), paragraph, true)]
     .sort((a, b) => a.at - b.at);
-  const match = priority ? null : candidates.find((each) => !DEFERS.test(actionClause(paragraph, each))) ?? null;
+  // A start phrase defers itself only through "continue", as it did before this check read one named action; a named
+  // action always does. Where both match at one place, the start phrase is the one read, so no sentence this check
+  // answered before goes quiet because an action verb was added to it.
+  const continues = /\bcontinue\b/iu.test(paragraph);
+  const match = priority ? null
+    : candidates.find((each) => !((continues || each.named) && DEFERS.test(actionClause(paragraph, each)))) ?? null;
   if (!match && !priority) return null;
-  if (priority || /\bcontinue\b/iu.test(paragraph) || match.named) {
+  if (priority || continues || match.named) {
     if (priority && DEFERS.test(actionClause(paragraph, null))) return null;
     const first = message.trim().split(/\n[ \t]*\n/u, 1)[0].replace(/[*_]/gu, '');
     if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)[.!]?$/iu.test(first)) return null;

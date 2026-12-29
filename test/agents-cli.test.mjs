@@ -1228,6 +1228,7 @@ test('a retirement that cannot identify the file says that, beside the role`s ow
   chmodSync(path.join(cwd, TARGET_FOLDER), 0o500);
   let result;
   try {
+    // process-proof: the role's own state line and the line of its failed retirement must come out of one run, in order.
     result = faulted(cwd, faultEnv({ at, kind: 'append-pinned', modules: FAULTED, append: '\nHand edited.\n' }));
   } finally {
     chmodSync(path.join(cwd, TARGET_FOLDER), 0o700);
@@ -1588,6 +1589,7 @@ const faulted = (cwd, env) => spawnSync(
 // nothing, and `still there` would have claimed the definition and every rule it carries over a file that is gone.
 test('a definition deleted inside the window is not reported as still there', (t) => {
   const { cwd, at } = orphan(t);
+  // process-proof: what the command puts on stdout for a deletion inside the window, and the status it exits with.
   const run = faulted(cwd, faultEnv({ at, kind: 'unlink-enoent', modules: FAULTED }));
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
   assert.match(run.stdout, /^orphan: this run took nothing away at \.opencode\/agents\/orphan\.md; what that path holds now is settled by looking at it, not by this line$/mu, `${run.stdout}${run.stderr}`);
@@ -1602,6 +1604,7 @@ test('a definition deleted inside the window is not reported as still there', (t
 // byte more than the stat said, and a read that returns it is a read of another file.
 test('a definition that grew inside the comparison is neither matched nor removed', (t) => {
   const { cwd, at } = orphan(t);
+  // process-proof: whether a file that grew inside the comparison survives the run, which only the run itself answers.
   const run = faulted(cwd, faultEnv({ at, kind: 'append-pinned', modules: FAULTED, append: 'tools: Bash\n' }));
   assert.equal(run.status, 1, `${run.stdout}${run.stderr}`);
   assert.equal(existsSync(path.join(cwd, target('orphan'))), true, 'a file that is not the scanned one is never removed');

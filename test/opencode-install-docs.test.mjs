@@ -108,6 +108,14 @@ test('the folder a session calls the command from is named as a cache folder tha
   assert.match(running, /reuses the copy the service already loaded/u,
     'the section offers no account of what a session started after the removal gets');
   assert.match(running, /opencode service restart/u, 'the section names nothing that loads the plugin again');
+  assert.match(running, /has not been read here/u,
+    'the section states the refetch as read, where no trial here has read it');
+  assert.match(running, /at that exact\s*path/u,
+    'the section does not say that only the files back at the same path reach the session that is running');
+  assert.match(running, /the switch is silent/u,
+    'the section lets the start line stand as a warning for a copy the PATH switches to mid-session');
+  assert.match(running, /no ledger row, no\s*root Stop check/u,
+    'the section offers the vendored command without saying that the hooks of that session stay missing');
   assert.match(running, /\.\/plugins\/aidrian\/bin\/aidrian/u,
     'the section names no copy a checkout that vendors the plugin can run instead');
   assert.match(running, /session guards\]\(#optional-session-guards\) on, not even that runs/u,

@@ -4,8 +4,9 @@
 // docs/providers/opencode.md#running-aidrian: on a Git install the folder OpenCode puts on a session's PATH is inside
 // the package cache, under a path with a timestamp in it that the session resolves once, and a cache cleaner or an
 // eviction can remove it while that session runs, after which the bare name and the full path a start line printed both
-// fail. This case builds two copies from the wrapper in this repository, removes the timestamped one, and asks what each
-// answers afterwards, so the recovery the provider doc names is checked rather than assumed.
+// fail. These cases build the copies from the wrapper in this repository, remove the timestamped one, and ask what
+// answers afterwards: the vendored copy by the relative command the guide gives, and, where the PATH holds a second
+// copy, that copy under the bare name with nothing said about the switch. Both are claims the guide makes.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
@@ -27,27 +28,34 @@ function copyPackage(root, name) {
   return path.join(root, 'bin');
 }
 
-// `command` in a shell whose PATH is the session's: the installed copy's `bin` first, then Node, which the wrapper runs
-// by its bare name, then the system folders. The entry stays on the PATH after the folder is removed, as a running
-// session's does.
-const run = (command, bin) =>
+// `command` in a shell whose PATH is the session's: the folders given, then Node, which the wrapper runs by its bare
+// name, then the system folders. A `bin` entry stays on the PATH after its folder is removed, as a running session's
+// does. Every command is a fixed string and no path this fixture built reaches it, since a temporary folder's name
+// would be shell source inside one; `cwd` is how a case runs the relative command the guide gives.
+const run = (command, { dirs, cwd }) =>
   // process-proof: only a real shell looks a bare name up on PATH and runs a `#!/bin/sh` wrapper, the question here
   spawnSync('/bin/sh', ['-c', command], {
+    cwd,
     encoding: 'utf8',
-    env: { PATH: [bin, path.dirname(process.execPath), ...SYSTEM_PATH].join(path.delimiter) },
+    env: { PATH: [...dirs, path.dirname(process.execPath), ...SYSTEM_PATH].join(path.delimiter) },
   });
 
-test('each copy of the package runs the library beside it, so a copy outside the evicted folder still answers', (t) => {
+// The fixture both cases share: the shape OpenCode installs a Git entry in — a folder for the entry, a folder for the
+// fetch, then the package — beside a checkout that vendors the plugin, and the fetch folder a removal takes.
+function fixture(t) {
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-eviction-')));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  // The shape OpenCode installs a Git entry in: a folder for the entry, a folder for the fetch, then the package.
   const fetched = path.join(home, 'cache', 'opencode', 'npm', 'git-aidrian-62c3ed37', '1798552535921');
   const installedBin = copyPackage(path.join(fetched, 'node_modules', 'aidrian'), 'the installed copy');
-  const vendored = path.join(home, 'project', 'plugins', 'aidrian');
-  copyPackage(vendored, 'the vendored copy');
+  copyPackage(path.join(home, 'project', 'plugins', 'aidrian'), 'the vendored copy');
+  return { home, fetched, installedBin, project: path.join(home, 'project') };
+}
+
+test('each copy of the package runs the library beside it, so a copy outside the evicted folder still answers', (t) => {
+  const { fetched, installedBin, project } = fixture(t);
 
   // process-proof: the installed copy answering from the PATH, which is the state a session starts in.
-  const before = run('aidrian answers', installedBin);
+  const before = run('aidrian answers', { dirs: [installedBin] });
   assert.equal(before.status, 0, before.stderr);
   assert.match(before.stdout, /^the installed copy answers$/mu,
     'the wrapper on PATH does not run the library beside its own file, so no copy of the package is self-contained');
@@ -55,14 +63,35 @@ test('each copy of the package runs the library beside it, so a copy outside the
   rmSync(fetched, { recursive: true, force: true });
 
   // process-proof: the shell's own lookup failure after the removal, the `command not found` the lesson records.
-  const stranded = run('aidrian answers', installedBin);
+  const stranded = run('aidrian answers', { dirs: [installedBin] });
   assert.equal(stranded.status, 127,
     `a removed install must leave the bare name unrunnable: ${stranded.stdout}${stranded.stderr}`);
 
-  // process-proof: the vendored copy launched by its path with the installed folder gone, the recovery under test.
-  const fallback = run(`${JSON.stringify(path.join(vendored, 'bin', 'aidrian'))} answers`, installedBin);
+  // process-proof: the vendored copy under the relative command the guide gives, with the installed folder gone.
+  const fallback = run('./plugins/aidrian/bin/aidrian answers', { dirs: [installedBin], cwd: project });
   assert.equal(fallback.status, 0, fallback.stderr);
   assert.match(fallback.stdout, /^the vendored copy answers$/mu,
     'a vendored copy does not run with the installed copy gone, so the provider doc sends a stranded session to a '
     + 'command that cannot answer it either');
+});
+
+test('with a second copy further along the PATH, the bare name answers from it and says nothing of the switch', (t) => {
+  const { home, fetched, installedBin } = fixture(t);
+  // A copy the session never asked for: a global install beside a project entry, or a checkout folder on the PATH.
+  const otherBin = copyPackage(path.join(home, 'elsewhere', 'aidrian'), 'another copy');
+  const dirs = [installedBin, otherBin];
+
+  // process-proof: which of two copies on one PATH the shell runs while both are there.
+  const before = run('aidrian answers', { dirs });
+  assert.match(before.stdout, /^the installed copy answers$/mu, 'the first PATH entry does not win while it exists');
+
+  rmSync(fetched, { recursive: true, force: true });
+
+  // process-proof: the same lookup once the first entry's folder is gone, the silent switch the guide warns of.
+  const after = run('aidrian answers', { dirs });
+  assert.equal(after.status, 0, after.stderr);
+  assert.match(after.stdout, /^another copy answers$/mu,
+    'a second copy on the PATH does not answer the bare name after the eviction, so the guide warns of a switch that '
+    + 'cannot happen');
+  assert.doesNotMatch(after.stderr, /aidrian/u, 'the shell said something about the copy it switched to');
 });

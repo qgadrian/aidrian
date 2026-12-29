@@ -106,16 +106,33 @@ What the report adds to the line the table above gives:
   project's own config carries the entry for that project alone, so adding one elsewhere would widen it.
 
 ```sh
-dir="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
-for f in "$OPENCODE_CONFIG" "$dir/opencode.json" "$dir/opencode.jsonc" \
-  ./opencode.json ./opencode.jsonc ./.opencode/opencode.json ./.opencode/opencode.jsonc; do
-  if [ -n "$f" ] && [ -f "$f" ]; then grep -lF aidrian "$f"; fi
-done
+plugin_root='<plugin root>'
+node --input-type=module -e '
+const [root, global] = process.argv.slice(1);
+const { jsoncValue } = await import(new URL("lib/hosts/opencode-setup.mjs", `file://${root}/`));
+const { readFileSync } = await import("node:fs");
+const path = await import("node:path");
+const folders = [global];
+for (let at = process.cwd(); ; at = path.dirname(at)) {
+  folders.push(at, path.join(at, ".opencode"));
+  if (path.dirname(at) === at) break;
+}
+const files = [process.env.OPENCODE_CONFIG, ...folders.flatMap((f) => ["opencode.json", "opencode.jsonc"].map((n) => path.join(f, n)))];
+for (const file of files) {
+  if (!file) continue;
+  let config;
+  try { config = jsoncValue(readFileSync(file, "utf8")); } catch { continue; }
+  const entries = [config?.plugin, config?.plugins].flatMap((l) => (Array.isArray(l) ? l : []));
+  if (entries.some((e) => String(typeof e === "string" ? e : e?.package ?? "").includes("aidrian"))) console.log(file);
+}' "$plugin_root" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
 ```
 
-  It prints nothing where the entry is in a folder above this project, which OpenCode also reads, each with an
-  `.opencode` folder beside it: then say so, and say the Human finds the file holding `aidrian` among those configs
-  before editing. Print no edit for a file this command did not name.
+  It reads the same configs the check reads, the file `OPENCODE_CONFIG` names, the global config, and every folder from
+  this one up with its `.opencode` folder, and it names a file only for a parsed entry of this plugin in `plugins` or
+  `plugin`. A mention of the name in a comment or another setting is no entry, and names no file, so the entry it finds
+  in a folder above is not hidden by a nearer config that merely mentions it. Print no edit for a file it did not name:
+  where it prints none, say the Human finds the entry themselves, and that adding one anywhere else either duplicates
+  the plugin or changes which projects the install covers.
 
 ```jsonc
 { "package": "<the package reference the entry already names>", "options": { "sessionGuards": true } }

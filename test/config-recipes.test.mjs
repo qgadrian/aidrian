@@ -385,6 +385,36 @@ test('the step 4 check names each install state the question branches on, and th
   assert.ok(!(await check(INSTALL_STATES['no install named'].config())).includes('host.config:'), 'a config naming another plugin warns as unreadable');
 });
 
+// The lookup the report prints for an opt-in, run as it ships. A mention of the name is no entry: the shape that
+// misleads a text search is a nearer config naming the plugin in a comment while the entry itself is in a folder
+// above, where naming the nearer file would send the edit to a config that holds no entry, and adding one there would
+// duplicate the plugin or change which projects the install covers.
+// The section as written, newlines and fences intact: `section` collapses whitespace for its clause reads.
+const rawSection = (doc, heading) => doc.split(`\n## ${heading}\n`)[1]?.split(/^## /mu)[0] ?? '';
+const lookupBlock = () => {
+  const fences = [...rawSection(SETUP, GUARD_QUESTION).matchAll(/```sh\n([\s\S]*?)```/gu)].map(([, body]) => body);
+  return fences.find((body) => body.includes('plugin_root')) ?? null;
+};
+
+test('the opt-in lookup names the config whose parsed entry holds the plugin, not one that only mentions it', (t) => {
+  const body = lookupBlock();
+  assert.ok(body, 'the offer ships no lookup command');
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-lookup-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const near = path.join(dir, 'near');
+  mkdirSync(near, { recursive: true });
+  const above = path.join(dir, 'opencode.json');
+  writeFileSync(above, JSON.stringify({ plugins: [{ package: PLUGIN_SPEC, options: {} }] }));
+  writeFileSync(path.join(near, 'opencode.json'), '{\n  // aidrian lives in the config above this one\n  "theme": "dark"\n}\n');
+  // process-proof: the report hands this command to the Human, so only running it as written shows which file it names.
+  const run = spawnSync('sh', ['-c', body.replaceAll('<plugin root>', path.join(ROOT, 'plugins/aidrian'))], {
+    cwd: near, encoding: 'utf8', env: { ...process.env, OPENCODE_CONFIG_DIR: path.join(dir, 'absent'), OPENCODE_CONFIG: '' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.stdout.trim().split('\n').filter(Boolean), [above],
+    'the lookup names the file holding the parsed entry alone, and no file that only mentions the name');
+});
+
 // The gate may not rest on the clause a project with no project folder never sees. The check there stops at "no project
 // folder", before any warning, and step 1 runs before any write, so a gate waiting for "asks for none of them" skips
 // every project being onboarded from nothing, which is most of what the flow exists for.
@@ -423,12 +453,9 @@ test('the session-guard question still fires for a project with no project folde
   assert.match(offer, /stops at step 1[^.]*never reaches the step 4 check this question hangs off/u, 'the offer gives no reason a run stopping at step 1 asks nothing');
   assert.match(offer, /that check does name the\s+install there/u, 'the offer still says a guarded main checkout sees no install named');
 
-  // The entry may be in any config OpenCode reads, so the opt-in instructions name the file that holds it rather than
-  // one assumed path, which is also what keeps them from producing the duplicate the same paragraph warns about.
   assert.match(offer, /name the\s+file this command prints/u, 'the offer still directs the edit at a path it only assumes');
   assert.doesNotMatch(offer, /OpenCode's own config, `\$XDG_CONFIG_HOME/u, 'the offer names one global path as the entry`s home');
-  assert.match(offer, /Print no edit for a file this command did not name/u, 'the offer lets an edit be printed for a file nothing located');
-  assert.match(offer, /folder above this project, which OpenCode also reads/u, 'the offer does not say which configs the command misses');
+  assert.match(offer, /Print no edit for a file it did not name/u, 'the offer lets an edit be printed for a file nothing located');
 
   // The step 3 brief is composed before the question is answered, so it may name no answer to it.
   const brief = section(SETUP, 'Applying it, in the step 3 brief');

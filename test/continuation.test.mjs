@@ -632,11 +632,12 @@ test('a dispatch of the session\'s main thread after the owed row discharges it'
   assert.deepEqual([other.status, other.stderr], [0, '']);
 });
 
-// Which stop names an obligation another check preempted: the next settled one, never the stop that send-back caused
-// (docs/hooks.md#the-continuation-object). Two rules put it there, and this fixture holds both: a caused stop runs a
-// check only where the turn's transcript shows which check already sent it back, and there is no transcript here, so
-// none runs; and this check names no review step on a caused stop in any case. The reminder is therefore one stop later
-// than the turn that earned it, which is what telling checks apart by their own send-backs costs.
+// Which stop names an obligation another check preempted, and which does not (docs/hooks.md#the-continuation-object).
+// The stop that send-back causes names nothing, for two reasons this fixture holds both of: a caused stop runs a check
+// only where the turn's transcript shows which check already sent it back, and there is no transcript here, so none
+// runs; and this check names no review step on a caused stop in any case. A later settled stop names it here because
+// the source is an open row, which outlives the turn; a step only a turn or a payload held is no such promise, and the
+// doc says so rather than this case standing for one.
 test('the stop an announce send-back caused names no obligation, and the next settled stop does', async (t) => {
   const { stop, state, log } = owedProject(t);
   log(owedRowOf());

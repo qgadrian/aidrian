@@ -2877,16 +2877,20 @@ opened only once a check asks about a step, so a stop that names none opens none
 What the source still decides is the wording the record adds, the blocked siblings and the issued
 briefs below, which ride a supplied step alone. The record is read before the checks run and written by the
 review-loop check itself, so a check before it in the order, such as the [announce check](#announced-work), which fires
-on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation: the
-next **settled** stop names it, and not the stop that send-back caused.
-Two rules put it there, and both are about a caused stop rather than about this obligation.
-A caused stop runs a check only where the turn's own transcript shows which check already sent it back
+on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation.
+The stop that send-back causes does not name it either, for two reasons that are about a caused stop rather than about
+this obligation: a caused stop runs a check only where the turn's own transcript shows which check already sent it back
 ([send-backs per turn](#send-backs-per-turn)), so on a host that writes none, or with no transcript to read, no check
 runs on it at all; and this check names no review step on a caused stop even where one does run.
-So a session that replies again after the announce send-back and goes idle inside that turn hears nothing of the
-obligation until its next settled stop, which reads the turn, the payload or the row again.
-Nothing is lost there and nothing is consumed: the reminder is one stop later than the turn that earned it, which is
-what telling checks apart by their own send-backs costs.
+What that leaves is an obligation nothing has consumed, and no promise that anything names it later.
+Whether it is named again depends on its source still naming it at some later settled stop, which is not guaranteed:
+an open `dispatch_owed` row stays in the log and is read again at the next settled stop of that session, while a step
+only the turn held is gone once a new turn begins, and a step only the payload held returns only while the host still
+supplies it.
+A session that replies again after the announce send-back and goes idle inside that turn may also reach no further
+stop at all until something wakes it.
+So the obligation is not consumed, and it may still never be named: that is what telling checks apart by their own
+send-backs costs, and it is why the row, which outlives the turn, is the source that survives this.
 The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
 together; the record backs that answer across a restart rather than replacing it.
 

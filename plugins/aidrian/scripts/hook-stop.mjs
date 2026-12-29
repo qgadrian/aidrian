@@ -231,10 +231,17 @@ async function obligations(project, config, input, host) {
   // What the log's own selection asks: the step above, and, before it, whether the record is full. The record keeps its
   // newest OBLIGATION_CAP obligations, so one more reminder drops the oldest, which then reads as never told: the log
   // still holds its row, the next stop selects it again, and each reminder evicts another entry that is still open, so
-  // a session with more open rows than the record can hold would hear them in a circle. A session already told of that
-  // many has enough to act on, so the next waits until one of them closes or the record's day passes. It is asked only
-  // once the read has a row it would otherwise answer, so a stop with nothing owed still opens no store. A step the
-  // host supplies is not gated: that record and its cap are older than this read, and nothing in this log decides them.
+  // a session with more open rows than the record can hold would hear them in a circle.
+  // What this counts is the entries the note holds, never the obligations still open: an entry stays counted after a
+  // dispatch closed its row and after a newer head superseded it, and the note lives a day from its last write, not
+  // from each entry's. So a session told of OBLIGATION_CAP obligations inside one note's life reads as owing nothing
+  // more from this log until that note expires, however many of those rows have since been closed, and an owed row
+  // minted just after the last of those reminders can lose most of its own day. Nothing here counts closures, and no
+  // gate is added for that: the cost is a missed reminder and never a false one, and the pull request states it as a
+  // residual (docs/working-agreement.md#rules-for-every-change).
+  // It is asked only once the read has a row it would otherwise answer, so a stop with nothing owed still opens no
+  // store. A step the host supplies is not gated: that record and its cap are older than this read, and nothing in
+  // this log decides them.
   const owedTold = (obligation) =>
     obligationsHeld(store(), input.session_id) >= OBLIGATION_CAP || told(obligation);
   const supplied = input.review_evidence ?? (owedRead ? await owedStep(project, config, input, owedTold) : null);

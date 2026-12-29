@@ -109,40 +109,15 @@ What the report adds to the line the table above gives:
 - Left unchanged, not asked, or any state that skips the question: nothing about the entry, no edit and no command,
   since nothing is to be applied, and nothing beyond that line except the recovery line the table gives a row whose
   config could not be read.
-- Turn them on: after the line, the file that holds the entry, the
-  entry and the restart below. The entry may be in any config OpenCode reads, so the report never assumes one: name the
-  file this command prints, and say the option goes on the entry there, in place, keeping its package reference and
-  every other option it carries. A second entry of this plugin fails as `Duplicate plugin ID: aidrian`, and a
-  project's own config carries the entry for that project alone, so adding one elsewhere would widen it.
-
-```sh
-plugin_root='<plugin root>'
-node --input-type=module -e '
-const [root, global] = process.argv.slice(1);
-const { jsoncValue } = await import(new URL("lib/hosts/opencode-setup.mjs", `file://${root}/`));
-const { readFileSync } = await import("node:fs");
-const path = await import("node:path");
-const folders = [global];
-for (let at = process.cwd(); ; at = path.dirname(at)) {
-  folders.push(at, path.join(at, ".opencode"));
-  if (path.dirname(at) === at) break;
-}
-const files = [process.env.OPENCODE_CONFIG, ...folders.flatMap((f) => ["opencode.json", "opencode.jsonc"].map((n) => path.join(f, n)))];
-for (const file of files) {
-  if (!file) continue;
-  let config;
-  try { config = jsoncValue(readFileSync(file, "utf8")); } catch { continue; }
-  const entries = [config?.plugin, config?.plugins].flatMap((l) => (Array.isArray(l) ? l : []));
-  if (entries.some((e) => String(typeof e === "string" ? e : e?.package ?? "").includes("aidrian"))) console.log(file);
-}' "$plugin_root" "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
-```
-
-  It reads the same configs the check reads, the file `OPENCODE_CONFIG` names, the global config, and every folder from
-  this one up with its `.opencode` folder, and it names a file only for a parsed entry of this plugin in `plugins` or
-  `plugin`. A mention of the name in a comment or another setting is no entry, and names no file, so the entry it finds
-  in a folder above is not hidden by a nearer config that merely mentions it. Print no edit for a file it did not name:
-  where it prints none, say the Human finds the entry themselves, and that adding one anywhere else either duplicates
-  the plugin or changes which projects the install covers.
+- Turn them on: after the line, the entry and the restart below, for the Human to put on the plugin entry OpenCode
+  already loads. The report names no file and runs no command to find one: the step 4 check is this flow's only reader
+  of those configs, and which file holds the entry is not what it answers. Say instead where the entry is: OpenCode
+  loads the file `OPENCODE_CONFIG` names, the global config (`OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME/opencode`,
+  else `~/.config/opencode`), and `opencode.json` or `opencode.jsonc` in the project root and each folder above it,
+  every one of those with its `.opencode` folder beside it; the option goes on the entry in whichever of them holds it,
+  in place, keeping its package reference and every other option it carries. Never add a second entry anywhere:
+  OpenCode fails the session with `Duplicate plugin ID: aidrian`, and an entry added to a project's own config changes
+  which projects the install covers.
 
 ```jsonc
 { "package": "<the package reference the entry already names>", "options": { "sessionGuards": true } }

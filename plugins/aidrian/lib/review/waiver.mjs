@@ -46,7 +46,7 @@ import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle: pr-auto-merge.mjs imports merge-review.mjs, which imports this file. It is benign while each module uses the
 // other's exports only inside functions, never while it loads: keep it that way.
 import { branchPolicies, refusingBranches, soloOn, trailPaths, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
-import { isObject } from '../fs.mjs';
+import { isObject, SESSION_ID } from '../fs.mjs';
 import { stateFolders } from '../handoff-guard.mjs';
 import { appendToRun, readRun } from '../project-run.mjs';
 import { mayFollowTeamDefault } from '../project.mjs';
@@ -149,9 +149,6 @@ function itemProblem(item, stageOf) {
 
 // The agent a waiver's judge is, as a host names it in the dispatch log: the plugin's code-reviewer, or a project's.
 const JUDGE_TYPE = /^(?:aidrian[:-])?code-reviewer$/u;
-// A session id as a refusal prints it: a host's ids are letters, digits, and dashes.
-const SESSION_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/u;
-
 // Why the verdict `entry` names no judge this session dispatched, or null: the recording session's dispatch log
 // (`config`'s state folder) must hold a `dispatch` row of that session for the agent id `entry.judge_id`, a
 // code-reviewer, at or after the cap's outcome and at or before the verdict. `aidrian pr auto-merge` and the merge guard
@@ -174,7 +171,10 @@ export function judgeProblem({ project, config, state, entry }) {
     return !Number.isNaN(since) && !Number.isNaN(at) && at >= since && at <= until;
   });
   const judge = JUDGE_ID.test(entry.judge_id) ? entry.judge_id : '(an id of no known shape)';
-  const session = SESSION_SHAPE.test(entry.session) ? entry.session : '(an id of no known shape)';
+  // The session by SESSION_ID, the one shape the plugin reads a host's ids by, so a dashed id (Claude Code's UUID) and a
+  // prefixed one (OpenCode's `ses_…`) both print. A shape of this file's own refused the latter, so the refusal blamed
+  // the session for a judge id that did not match, and the record could not be closed on that host (lesson fd3f8b86).
+  const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
   return dispatched ? null : `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
 }
 

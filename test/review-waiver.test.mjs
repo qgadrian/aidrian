@@ -1252,12 +1252,12 @@ function landForge(r, { policy = ALLOW, branches = {}, comments = [], visibility
 }
 
 // `aidrian pr extend 5 ...` as the CLI runs it, in the judge's session, on a host that confirms the judge.
-async function extend(t, r, args, { forge = landForge(r), runHost = CONFIRMS, switchFile = null } = {}) {
+async function extend(t, r, args, { forge = landForge(r), runHost = CONFIRMS, switchFile = null, env = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: JUDGE.session } } = {}) {
   const out = [];
   t.mock.method(console, 'log', (line) => out.push(line));
   try {
     const project = switchFile ? { ...r.project(), switchFile } : r.project();
-    const code = await runExtend(['5', ...args], project, loadConfig(project).config, { forge, repo: 'acme/notes', env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: JUDGE.session }, gate: { run: () => undefined, runHost } });
+    const code = await runExtend(['5', ...args], project, loadConfig(project).config, { forge, repo: 'acme/notes', env, gate: { run: () => undefined, runHost } });
     return { code, out: JSON.parse(out.at(-1)) };
   } finally {
     t.mock.restoreAll();
@@ -1624,6 +1624,28 @@ test('at a round_limit with no check, the judge it dispatched lands with one ext
   assert.match(after.why, /a judge already gave its verdict on head abcdef1 \(refuse\)/u);
 });
 
+test('a verdict recorded on a host whose session ids carry a prefix: the refusal names that session, and the verdict keeps it', async (t) => {
+  // OpenCode names a session `ses_<alphanumerics>` and a dispatched subagent by the child session id it returns, which
+  // is what `--judge` takes there. An id of that shape was printed as "(an id of no known shape)", so a refusal over the
+  // judge id read as a refusal of the session, and no route was left to close the record (lesson fd3f8b86).
+  const session = 'ses_d4bd67d64ffebhtEJz49c6dL1Y';
+  const child = 'ses_d3ea29fabffeLW7SEshIzRc2qd';
+  const opencode = { OPENCODE: '1', OPENCODE_SESSION_ID: session };
+  const r = repo(t, { local: ON });
+  const log = logPath(r.project(), loadConfig(r.project()).config);
+  writeFileSync(log, `${JSON.stringify({ ...JUDGE_ROW, session_id: session, agent_id: child, agent_type: 'aidrian-code-reviewer' })}\n`);
+  r.record(5, roundLimit);
+  // The agent type in place of the agent id: the judge id is what does not match, and the message says so of both ids.
+  await assert.rejects(
+    extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'aidrian-code-reviewer'], { env: opencode }),
+    new RegExp(`holds no dispatch of the code-reviewer aidrian-code-reviewer by session ${session} between the cap and the verdict`, 'u'),
+  );
+  assert.equal(readLocalState(r.project(), 5).waivers, undefined, 'nothing written');
+  // The child session id the host returned, which the log shows: the verdict records, keeping the prefixed session.
+  const stopped = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', child], { env: opencode });
+  assert.deepEqual([stopped.code, stopped.out.waiver.verdict, stopped.out.waiver.session], [0, 'refuse', session]);
+});
+
 // ---- the config guard and aidrian check (AC12)
 
 test('a subagent may not set the waiver switch in the local file; the main session may', async (t) => {
@@ -1688,8 +1710,17 @@ test('the posted copy keeps no judge id, session, or cap cause, on a private rep
   }
   assert.ok(state.waivers[0].judge_id && state.outcome.cap, 'the local record keeps both');
   const project = repo(t).project();
-  const why = judgeProblem({ project, config: loadConfig(project).config, state, entry: { ...state.waivers[0], judge_id: '<script>', session: 'x y' } });
-  assert.match(why ?? '', /no dispatch of the code-reviewer \(an id of no known shape\) by session \(an id of no known shape\)/u);
+  const asked = (entry) => judgeProblem({ project, config: loadConfig(project).config, state, entry: { ...state.waivers[0], ...entry } });
+  assert.match(asked({ judge_id: '<script>', session: 'x y' }) ?? '', /no dispatch of the code-reviewer \(an id of no known shape\) by session \(an id of no known shape\)/u);
+  // Every shape a host spells a session in is printed: Claude Code's UUID above, Codex's thread id, and OpenCode's
+  // `ses_` id, whose underscore a shape of this file's own once refused.
+  for (const session of ['0b7c1d9e-1111-4222-8333-444455556666', '019a3f7c_4d21_7b90_8e55_0c1d2e3f4a5b', 'ses_d4bd67d64ffebhtEJz49c6dL1Y']) {
+    assert.match(asked({ session }) ?? '', new RegExp(`by session ${session} between`, 'u'), session);
+  }
+  // Still tight: a value that is no session id keeps the placeholder, however it misses the shape.
+  for (const session of ['x y', 'ses_d4bd/../etc', `ses_${'a'.repeat(129)}`, '']) {
+    assert.match(asked({ session }) ?? '', /by session \(an id of no known shape\)|names no judge agent and session/u, JSON.stringify(session));
+  }
 });
 
 test('parallel issues of a run that each count the budget below its most: the merge guard takes the last waived merge for one, under the ledger lock, and refuses the other', async (t) => {

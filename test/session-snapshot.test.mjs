@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { isDirectory, placeIndex, samePlace } from '../plugins/aidrian/lib/fs.mjs';
-import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
+import { isRefName, REF_NAME_MAX_BYTES, stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
@@ -1787,7 +1787,7 @@ test('review: a head branch no reader may compare ties nothing, shows as null, a
   // A name the display cap would cut is another distinct ref in the same way, so the row carries none of it rather than
   // the first 100 code points of it.
   const long = `feat/${'x'.repeat(DISPLAY_CAPS.name)}`;
-  assert.ok([...long].length > DISPLAY_CAPS.name && Buffer.byteLength(long) <= 255, 'a branch git takes that the display cap would cut');
+  assert.ok([...long].length > DISPLAY_CAPS.name && Buffer.byteLength(long) <= REF_NAME_MAX_BYTES, 'a branch git takes that the display cap would cut');
   const cache = path.join(env.folder, PRS_CACHE.name);
   const stored = JSON.parse(readFileSync(cache, 'utf8'));
   writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [{ ...stored.value.rows[0], headBranch: long }] } }), { mode: 0o600 });
@@ -1805,6 +1805,28 @@ test('review: a head branch no reader may compare ties nothing, shows as null, a
   assert.equal(tied.review.tied, true, 'while the tie compared the whole ref and held: the checkout is on it and the plan names it');
   assert.equal(env.run(['--session', ID, '--line']).stdout, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · round 1 · 3 open\n',
     'so the row draws the review measure for a branch no output of this command prints');
+});
+
+// Which cap is whose. The 255 bytes every compared ref is held to is the **plugin's own** (REF_NAME_MAX_BYTES, which
+// keeps a ledger row a fixed size), and the 100 code points is this command's display cap: two separate limits, and
+// neither of them git's. Git's ref-format check names no length of its own, so a name past either cap can be a branch
+// git takes and a checkout really sits on, and what the display cap costs is the real branches between the two
+// (docs/handoff.md#the-snapshot). What holds the cap up is that it **nulls** such a name rather than cutting it, which
+// the case above shows: no reader is handed a ref other than the pull request's own.
+test('the branch caps are the plugin`s own: git takes a name past the compared ref`s cap, and a real branch sits between the two', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t);
+  const past = `${'a'.repeat(140)}/${'b'.repeat(140)}`;
+  assert.ok(Buffer.byteLength(past) > REF_NAME_MAX_BYTES, `two parts of 140 bytes: ${Buffer.byteLength(past)} bytes in all`);
+  // process-proof: only git says what git takes, and the claim this pins is about git's own ref-format check
+  assert.equal(git(env.dir, 'check-ref-format', '--branch', past), past, 'git takes a branch name past that cap');
+  assert.equal(isRefName(past), false, 'while the plugin refuses it, at a cap of its own');
+  // A name over the display cap and inside the plugin's own is an ordinary branch, which both readers take.
+  const between = `feat/${'x'.repeat(DISPLAY_CAPS.name)}`;
+  assert.deepEqual([[...between].length > DISPLAY_CAPS.name, Buffer.byteLength(between) <= REF_NAME_MAX_BYTES, isRefName(between)], [true, true, true]);
+  // process-proof: only git can put a real branch on that name, which is what a claim that no real branch carries one denied
+  git(env.dir, 'branch', between);
+  // The new branch is a loose ref, so the repository holds that very name, and the filesystem took it: no listing needed.
+  assert.ok(existsSync(path.join(env.dir, '.git/refs/heads', between)), 'a checkout really carries a name between the two caps');
 });
 
 // Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The

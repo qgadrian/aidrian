@@ -326,11 +326,13 @@ const capped = (cap) => (value) => (typeof value === 'string' ? displayText(valu
 // comparing a cut name would tie a plan to another branch. So a branch git takes that is longer than the cap gives
 // `headBranch: null` with `review.tied: true` in one snapshot, and that pair is no contradiction: null here says this
 // field reports no name, not that the snapshot could not read one (docs/handoff.md#the-snapshot).
-// The cap stays on it for one reason, and it is not a bound: isRefName already holds every compared ref to git's own
-// 255 bytes, so nothing here is unbounded either way. It stays because displayText is the one gate every string this
-// command prints passes, and the only name it costs is a branch between 100 code points and that limit, which no real
-// branch carries — against a key that would then be the one exception to that gate. What matters is that the cap never
-// **cuts** a ref: it nulls it, so no ref that resolves elsewhere ever leaves this command, whichever reader asked.
+// The two caps are separate limits from separate places, and **neither of them is git's**: the compared ref is held to
+// the 255 UTF-8 bytes isRefName takes (REF_NAME_MAX_BYTES, this plugin's own, which keeps a ledger row a fixed size),
+// and this field to 100 code points. Git's ref-format check names no such length — it takes a branch of two 140-byte
+// parts — so a name past either cap can be a branch a checkout really sits on, and the names this cap costs are the
+// real branches between the two. It stays all the same, because displayText is the one gate every string this command
+// prints passes and this key would be its one exception; what settles it is that the cap never **cuts** a ref: it nulls
+// it, so no ref that resolves elsewhere ever leaves this command, whichever reader asked.
 // The rest of the row stays: a numbered pull request resolves by its number, never by its branch.
 const shownBranch = (value) => {
   const branch = headBranchOf({ headBranch: value });

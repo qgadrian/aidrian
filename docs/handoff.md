@@ -1453,11 +1453,15 @@ another branch, so the comparison takes the whole one. A branch git takes that i
 `headBranch: null` and `review.tied: true` in one snapshot, and that pair is **no contradiction**: null in this field
 says the entry reports no name, not that the snapshot could not read one, and `tied` is itself what says the snapshot
 matched this entry's branch against the plan's own.
-The cap is kept on the field, rather than lifted for a ref, as the one gate every string either output passes: the
-comparison is already held to git's own 255 bytes, so this is no bound, and the only name it costs is a branch between
-100 code points and that limit, which no real branch carries, against making this key the one exception to the gate.
-What the cap never does is **cut** a ref — it nulls it — so no name that resolves to another branch leaves either
-output, whichever reader asked for it.
+The two caps are separate limits from separate places, and **neither is git's**. The comparison is held to the 255
+UTF-8 bytes `isRefName` takes, which is the plugin's own cap (`REF_NAME_MAX_BYTES`, `lib/git.mjs`: it keeps a ledger
+row a fixed size), and the displayed field to 100 code points. Git's own ref-format check names no length at all — it
+takes a branch of two 140-byte parts — so a name past either cap can be a branch git takes and a checkout really sits
+on, and what this cap costs is the real branches between the two. It is kept on the field all the same, as the one gate
+every string either output passes, which this key would otherwise be the single exception to.
+What settles it is that the cap never **cuts** a ref — it nulls it — so no name that resolves to another branch leaves
+either output, whichever reader asked for it, and a ref past the comparison's own cap is compared with nothing rather
+than compared in part.
 
 The same call also names the repository that branch lives in, the entry's `headRepo`, which [the tie](#the-tie) reads
 and `prs` never shows, as `closes` is read and never shown: a branch name alone names a branch in every repository.

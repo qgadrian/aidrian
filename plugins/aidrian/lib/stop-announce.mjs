@@ -54,9 +54,13 @@ function actionPatterns(actor) {
     // "HAL9K will send it for review", "I'll report when the shards land", "we're going to dispatch the reviewer".
     { pattern: new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:then\\s+|also\\s+|now\\s+)?(?:${ACTIONS})(?![\\p{L}\\p{N}_])`, 'iu') },
     // "Sending it for review next.", "Sending parser.mjs for review next." — the action with no actor, ending on "next".
-    // The sentence it starts is found behind it, never consumed, so the next sentence of the paragraph still starts one.
-    // "next" has to end that sentence: in "Opening next.config.js succeeded" it does not, and nothing is named.
-    { pattern: new RegExp(`(?<=^|[.!?;]\\s|\\n)\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])(?:[^.!?;\\n]|[.!?;](?=\\S))*\\bnext\\b${CLOSING}(?:[.!]${CLOSING}(?!\\S)|$)`, 'iu'), label: NEXT_THING },
+    // The clause it starts is found behind it, never consumed, so the next clause of the paragraph still starts one.
+    // One boundary does both jobs here, the same one the deferral clause is read to (actionClause): a semicolon ends a
+    // clause wherever it stands, and a full stop ends one before a space or a line, so "Already reviewed;opening the
+    // pull request next" names its action, and "the old suite is complete;the rollout is next" borrows the "next" of
+    // the clause after it no more than it would across a full stop.
+    // "next" has to end that clause: in "Opening next.config.js succeeded" it does not, and nothing is named.
+    { pattern: new RegExp(`(?<=^|[.!?]\\s|;|\\n)\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])(?:[^.!?;\\n]|[.!?](?=\\S))*\\bnext\\b${CLOSING}(?:[.!]${CLOSING}(?!\\S)|$)`, 'iu'), label: NEXT_THING },
     // "Next: sending it for review", "Next up: **pushing the branch**", "**Next:** pushing the branch".
     { pattern: new RegExp(`\\bnext(?:\\s+(?:up|step))?${emphasis}[,:]\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu') },
   ];

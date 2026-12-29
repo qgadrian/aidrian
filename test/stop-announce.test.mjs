@@ -108,6 +108,7 @@ test('a named action asks for its turn whatever the message says about when', ()
     "I'll continue working on the migration;release goes out tomorrow.",
     // An owner named anywhere in the sentence is not read as the owner of the action either.
     'Next step: reviewing the diff is up to Adrian.',
+    'Next step: reviewing the diff is up to you.',
     'I will run the checks assigned to this PR.',
     'I will now open the pull request. Release approval is up to Adrian.',
     'I will push the branch to confirm it is up to date.',
@@ -120,6 +121,41 @@ test('a named action asks for its turn whatever the message says about when', ()
     "I'll continue working next session."]) {
     assert.ok(!fires(message), message);
   }
+  // Every occurrence of a phrase is a candidate, not the first alone: the first of these two puts itself off and the
+  // second asks for this turn, so the paragraph earns the reminder the second one does.
+  assert.ok(fires("I'll continue working tomorrow. I'll continue working on the tests now."),
+    'a deferred start phrase does not silence the same phrase named again for this turn');
+});
+
+test('a named action the Human still owes, or one the words only look like, does not fire', () => {
+  for (const message of [
+    'Sending it for review next?',
+    'HAL9K sends it for review once Adrian approves.',
+    'HAL9K will report the result once Adrian asks.',
+    'The reviewed head is d8745035; Adrian merges it.',
+    'The next session writes the plan.',
+    'The review loop ran; the findings are in the manifest.',
+    'Review rounds: 3. The send-back names the file.',
+    'HAL9K will continue to use this format.',
+    // "next" that ends no clause names nothing: this reports a file that was opened.
+    'Opening next.config.js succeeded.',
+  ]) assert.ok(!fires(message), message);
+});
+
+// R11-24: one boundary does both jobs in the "…next" form, the same one the deferral clause is read to — a semicolon
+// ends a clause wherever it stands. Before this, the form needed a space after the semicolon to find the action's
+// start, and read through one without a space, so a clause could borrow the "next" of the clause after it.
+test('the action ending on "next" takes a semicolon as a clause boundary, for its start and for its end', () => {
+  const named = (message) => (announceReason({ message, ...NAMES }) ?? '').startsWith(`${ANNOUNCE_LEAD} ("${NEXT_THING}").`);
+  for (const message of ['Already reviewed;opening the pull request next.', 'Already reviewed; opening the pull request next.']) {
+    assert.ok(named(message), `the clause after the semicolon names its action: ${message}`);
+  }
+  // A clause cannot borrow the "next" of the clause after it, across a semicolon or a full stop alike.
+  for (const message of ['Running the old suite is complete;the rollout is next.', 'Running the old suite is complete. The rollout is next.']) {
+    assert.ok(!fires(message), `no action is named here: ${message}`);
+  }
+  // The boundary is all that moved: a file name and a version keep their full stops inside the one clause.
+  for (const message of ['Sending parser.mjs for review next.', 'Opening the PR for v2.1 next.']) assert.ok(named(message), message);
 });
 
 test('a question, a wait on the Human, another actor, or an earlier paragraph does not fire', () => {

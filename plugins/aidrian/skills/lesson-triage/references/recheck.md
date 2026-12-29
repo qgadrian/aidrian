@@ -11,3 +11,14 @@ LESSON
 ```
 
 That reopens the lesson for the next batch. When the number moved, record nothing.
+
+When the `expect` line itself is wrong, such as a residual it names that later work closed, or a command that no longer
+reads the number, correct it instead of reopening or merging the lesson:
+
+```bash
+aidrian lesson update <id> --expect '<what should move now, and the command>'
+```
+
+That appends the correction with its own date and leaves the outcome, the link, and what the line said in place,
+so the next re-check reads both. `--note '<text>'` corrects a note whose cause later work disproved.
+Never merge a lesson to correct a sentence: `--outcome merged` is for a duplicate.

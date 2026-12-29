@@ -5,7 +5,8 @@
 // the inbox; lesson-cli.mjs is the `aidrian lesson` command.
 //
 // The file is only ever appended to, so no session's write can drop another's. Each row is one event on one lesson:
-// `add` starts it, `seen` records it again, `update` changes its tier, kind, or target or records its triage, `resolve`
+// `add` starts it, `seen` records it again, `update` changes its tier, kind, or target or records its triage, `amend`
+// corrects what its note or expect line says without replacing either, `resolve`
 // closes it, and `move` takes it out of this inbox after its rows were copied to another (moveLessons).
 // fold() replays the rows into the current state of every lesson. An `add` whose `key` an earlier lesson holds is that
 // lesson seen again, so automatic signals dedupe without reading the file first. One that also repeats an earlier row's
@@ -134,8 +135,8 @@ export const safeId = (id) => typeof id === 'string' && ID.test(id) && !id.inclu
 // writer of a lesson inbox from the read its row depends on to its append: a row for a moving lesson lands before the
 // move reads `from`, and travels with it, or after the move, where its writer finds the lesson in `to`.
 // A lesson whose key a lesson in `to` already holds joins that lesson: only its occurrences go, its `add` rows (each
-// carrying the key, so they land on the holder) and its `seen` rows. Its own updates and resolutions stay behind, so the
-// holder keeps its labels and status; an occurrence dated after the holder's fix reopens it, as any occurrence does.
+// carrying the key, so they land on the holder) and its `seen` rows. Its own updates, amendments, and resolutions stay behind, so the
+// holder keeps its labels, amendments, and status; an occurrence dated after the holder's fix reopens it, as any occurrence does.
 // A holder that is the moving lesson itself, its rows copied by a move cut short, is no other lesson: the move resumes
 // and copies the rest.
 // Returns the ids moved.
@@ -265,6 +266,15 @@ export function fold(rows) {
         Object.assign(lesson, labels(row, lesson));
         if (isRecord(row.triage)) lesson.triage = row.triage;
       }
+    } else if (event === 'amend') {
+      // A correction to what the record says, read beside what it corrects. It is not a second resolution and never
+      // stands in for one: it writes only `amendments`, so the note, the expect line, the outcome, the link, the status
+      // and every resolution row stay exactly as they were, and a reader sees the original, the correction, and the
+      // date of each. An amendment on a lesson that was never resolved corrects its note alone; `expect` then has
+      // nothing to correct yet, and the row still records what the writer found.
+      const lesson = find(row.id);
+      const amendment = { at: row.at ?? null, expect: amendText(row.expect), note: amendText(row.note) };
+      if (lesson && (amendment.expect || amendment.note)) lesson.amendments.push(amendment);
     } else if (event === 'move') {
       const lesson = byId.get(row.id);
       if (lesson && !lesson.mergedInto) forget(lesson);
@@ -305,9 +315,13 @@ function newLesson(row) {
     resolvedAt: null,
     reopened: 0,
     resolutions: [],
+    amendments: [],
     triage: null,
   };
 }
+
+// The text an `amend` row carries for a field, or null: an amendment says something, so an empty string corrects nothing.
+const amendText = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
 
 // An occurrence later than the lesson's triage record makes the record stale: triage reads the lesson again.
 function staleTriage(lesson, row) {
@@ -438,7 +452,7 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
   const live = all.filter((lesson) => !lesson.mergedInto);
   const open = live.filter((lesson) => lesson.status === 'open');
   const after = (at) => Date.parse(at) >= sinceMs;
-  const resolutions = all.flatMap((lesson) => lesson.resolutions.map((resolution) => ({ lesson, ...resolution }))).filter((item) => after(item.at));
+  const resolutions = all.flatMap((lesson) => lesson.resolutions.map((resolution, index) => ({ lesson, index, ...resolution }))).filter((item) => after(item.at));
   const toResolve = resolutions.map((item) => (Date.parse(item.at) - Date.parse(item.lesson.at)) / DAY_MS).filter(Number.isFinite);
   const fixes = resolutions.filter((item) => item.outcome === 'mechanism' || item.outcome === 'rule');
   return {
@@ -464,10 +478,22 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
       at: item.at,
       link: item.link,
       expect: item.expect,
+      // The corrections to this fix's expect line: the amendments written after it and before the next resolution, if
+      // any. The line itself stays as it was recorded, so a reader sees what was expected and what it became.
+      amendments: expectAmendments(item),
       recurred: item.recurred,
       held_days: item.recurred ? null : ageDays(item.at, now),
     })),
   };
+}
+
+// The expect lines that correct the resolution `item`, oldest first: an amendment belongs to the resolution it follows,
+// so one written after a later resolution corrects that one instead.
+function expectAmendments(item) {
+  const next = item.lesson.resolutions[item.index + 1]?.at ?? null;
+  return item.lesson.amendments
+    .filter((amendment) => amendment.expect && amendment.at && item.at && amendment.at > item.at && (!next || amendment.at <= next))
+    .map(({ at, expect }) => ({ at, expect }));
 }
 
 export const firstLine = (text) => String(text).split('\n').find((line) => line.trim() !== '')?.trim() ?? '';

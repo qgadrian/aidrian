@@ -41,6 +41,7 @@ const OPTIONS = {
   outcome: { type: 'string' },
   link: { type: 'string' },
   expect: { type: 'string' },
+  note: { type: 'string' },
   since: { type: 'string' },
   triage: { type: 'string' },
   'dry-run': { type: 'boolean' },
@@ -53,7 +54,8 @@ export const commands = {
     usage:
       `add [--tier ${TIERS.join('|')}] [--kind ${KINDS.join('|')}] [--target ${TARGETS.join('|')}] [--key KEY] [--same ID] ` +
       '| list [ID...] [--status open|resolved|all] [--tier T] [--kind K] [--target T] [--source auto|manual] [--limit N] [--json] ' +
-      `| resolve ID --outcome ${OUTCOMES.join('|')} --link REF|- [--expect TEXT] | update ID ([--tier T] [--kind K] [--target T] | --triage -) ` +
+      `| resolve ID --outcome ${OUTCOMES.join('|')} --link REF|- [--expect TEXT] ` +
+      '| update ID ([--tier T] [--kind K] [--target T] | --expect TEXT|- | --note TEXT|- | --triage -) ' +
       '| stats [--since 30d] [--json] | nudge | migrate [--dry-run] [--json]',
     about: 'capture a lesson from stdin (leading "title:" and "evidence: <ref>" lines, then the note), list, resolve, re-tier, or count them',
     async run(args) {
@@ -247,20 +249,32 @@ function resolve({ values, ids, ...ctx }) {
 // A lesson whose target changes moves to the inbox homeInbox names for it: the plugin's for `plugin`, and for `project`
 // the inbox of the project it came from, which respects that project's `state.dir` when the command runs from there.
 // A tier or kind alone moves nothing. `--triage -` records what triage found instead, and changes no label.
+// `--expect` and `--note` amend a lesson whose record says something the work since disproved, resolved or not: the
+// correction is appended beside what it corrects, with its own date, and nothing is replaced. That is why it lives here
+// and not in `resolve`: `resolve` refuses a lesson that is already resolved, and that refusal is what keeps a second
+// outcome from being written over the first. An amendment is no second resolution, so it writes no outcome, no link,
+// and no resolution row.
 function update({ values, ids, ...ctx }) {
   if (ids.length !== 1) return fail(ids.length ? `unexpected argument: ${ids[1]}` : 'update needs the lesson id');
   const problem = badLabel(values);
   if (problem) return fail(problem);
   const changes = Object.fromEntries(['tier', 'kind', 'target'].filter((name) => values[name] !== undefined).map((name) => [name, values[name]]));
   let triage = null;
-  if (values.triage !== undefined) {
+  let amendment = null;
+  if (AMEND_KEYS.some((name) => values[name] !== undefined)) {
+    if (values.triage !== undefined) return fail('--expect and --note amend the lesson and take no --triage; record what triage found in an update of its own');
+    if (Object.keys(changes).length) return fail('--expect and --note amend the lesson and take no --tier, --kind, or --target; change those in an update of their own');
+    const read = readAmendment(values);
+    if (read.problem) return fail(read.problem);
+    amendment = read.fields;
+  } else if (values.triage !== undefined) {
     if (values.triage !== '-') return fail('--triage takes -: pipe the JSON record in on stdin');
     if (Object.keys(changes).length) return fail('--triage - takes no --tier, --kind, or --target; change those in an update of their own');
     const read = readTriage();
     if (read.problem) return fail(read.problem);
     triage = { ...read.record, project: projectId(ctx.project) };
   } else if (!Object.keys(changes).length) {
-    return fail('update needs --tier, --kind, --target, or --triage -');
+    return fail('update needs --tier, --kind, --target, --expect, --note, or --triage -');
   }
   // The inbox a target change moves the lesson `held` to, as homeInbox names it, or null when it stays.
   // A lesson in this project's own inbox came from this project, whatever its rows say; one in the plugin's inbox that
@@ -283,8 +297,9 @@ function update({ values, ids, ...ctx }) {
     return withLocks([home?.file], () => {
       const at = new Date().toISOString();
       // Stamps the target the triage saw, for the raw rows; fold() drops the record when the target changes.
-      const fields = triage ? { triage: { ...triage, at, target: held.lesson.target } } : changes;
-      appendRow(held.file, { event: 'update', id: held.lesson.id, at, ...fields, ...stampFor(held.file, ctx) });
+      const fields = triage ? { triage: { ...triage, at, target: held.lesson.target } } : amendment ?? changes;
+      // An amendment is its own event, so no reader of the raw rows can take it for a label change or a resolution.
+      appendRow(held.file, { event: amendment ? 'amend' : 'update', id: held.lesson.id, at, ...fields, ...stampFor(held.file, ctx) });
       const moved = home ? moveLessons(held.file, home.file, [held.lesson.id], { project: home.project }).length > 0 : false;
       return { held, moved, to: moved ? home.file : held.file };
     });
@@ -293,8 +308,29 @@ function update({ values, ids, ...ctx }) {
   const { held: { lesson }, moved, to } = result;
   const now = fold(readRows(to).rows).find(lesson.id);
   if (values.json) console.log(JSON.stringify(view(now, ctx)));
-  else console.log(`${summary(now, to === ctx.plugin)}${moved ? `\nMoved to ${to}` : ''}`);
+  // An amendment shows every correction the lesson now carries: what the record said is still in it, so the writer reads
+  // the correction next to it and can tell that nothing was overwritten.
+  else console.log([summary(now, to === ctx.plugin), ...(amendment ? amendmentLines(now) : []), ...(moved ? [`Moved to ${to}`] : [])].join('\n'));
   return 0;
+}
+
+// The fields `--expect` and `--note` amend. `-` reads the text from stdin, for a correction with newlines in it.
+const AMEND_KEYS = ['expect', 'note'];
+
+// The correction an amending update records: { fields }, or { problem } when a field carries no text.
+function readAmendment(values) {
+  const given = AMEND_KEYS.filter((name) => values[name] !== undefined);
+  if (given.filter((name) => values[name] === '-').length > 1) return { problem: 'only one of --expect and --note reads stdin; pass the other as text' };
+  const fields = {};
+  for (const name of given) {
+    const piped = values[name] === '-';
+    const text = (piped ? readFileSync(0, 'utf8') : values[name]).trim();
+    if (!text) {
+      return { problem: piped ? `--${name} - read nothing from stdin; pipe the text in or pass --${name} <text>` : `--${name} takes the text that corrects the lesson` };
+    }
+    fields[name] = text;
+  }
+  return { fields };
 }
 
 async function stats({ values, ids, file }) {
@@ -336,6 +372,7 @@ export function formatStats(summary, { file, since, refused = 0 }) {
     const verdict = fix.recurred ? `recurred ${fix.recurred === 1 ? 'once' : `${fix.recurred} times`}` : `held ${days(fix.held_days)}`;
     lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${fix.title}`);
     if (fix.expect) lines.push(`            expect: ${fix.expect}`);
+    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}: ${item.expect}`);
   }
   const line = refusedLine(refused);
   if (line) lines.push(line);
@@ -439,7 +476,20 @@ function summary(lesson, fromPlugin = false) {
   if (lesson.target || lesson.kind) labels.push([lesson.target ?? '-', lesson.kind ?? '-'].join('/'));
   if (lesson.source === 'auto') labels.push('auto');
   if (fromPlugin && lesson.project && lesson.project !== pluginProjectId()) labels.push(`from ${lesson.project}`);
+  // Last, where no count can be read into it: it tells a reader of the list that the note or the expect line of this
+  // lesson has a correction, so a line it would otherwise follow is read in full first (`list <id>`).
+  if (lesson.amendments?.length) labels.push('amended');
   return `${lesson.id}  ${String(lesson.at).slice(0, 10)}  [${labels.join(' ')}]  ${lesson.title}`;
+}
+
+// The corrections a lesson carries, as `list <id>` and an amending `update` both print them: each under its own date,
+// beside what it corrects rather than over it.
+function amendmentLines(lesson) {
+  return (lesson.amendments ?? []).flatMap((item) => [
+    `amended ${String(item.at).slice(0, 10)}`,
+    ...(item.expect ? [`  expect: ${item.expect}`] : []),
+    ...(item.note ? [`  note: ${item.note}`] : []),
+  ]);
 }
 
 function detail(lesson, similar = [], fromPlugin = false) {
@@ -459,6 +509,7 @@ function detail(lesson, similar = [], fromPlugin = false) {
     lines.push(pad(`${item.outcome} ${String(item.at).slice(0, 10)}: ${item.link}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
     if (item.expect) lines.push(pad(`  expect: ${item.expect}`));
   }
+  for (const line of amendmentLines(lesson)) lines.push(pad(line));
   if (similar.length) lines.push(pad(`similar: ${similar.join(', ')}`));
   return lines.join('\n');
 }

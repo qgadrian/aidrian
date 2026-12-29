@@ -53,6 +53,8 @@ A defect in the project's code or config is not yours; leave it open for the `le
 When your change lands, resolve the lesson with what should change:
 `aidrian lesson resolve <id> --outcome rule --link <commit or pull request> --expect '<what should move, and the command>'`,
 or `mechanism` when the fix is a check.
+A line of a resolved lesson that later work makes wrong is corrected, never merged or resolved again:
+`aidrian lesson update <id> --expect '<text>'`, or `--note '<text>'`, appends it under its own date and replaces nothing.
 
 When another agent dispatched you, return the machine handoff, with every command you ran and the numbers before and after.
 """

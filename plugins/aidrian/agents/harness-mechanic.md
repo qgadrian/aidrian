@@ -56,6 +56,10 @@ aidrian lesson resolve <id> --outcome mechanism --link <commit or pull request> 
 ```
 
 Use `rule` instead of `mechanism` when the fix is text an agent reads. A lesson the plugin cannot fix stays open; say why in your report.
+When later work on the same branch makes a resolved lesson's line wrong, such as a residual its `--expect` names that a
+second commit closed, correct it with `aidrian lesson update <id> --expect '<text>'`, or `--note '<text>'` for a cause
+the work disproved. The correction is appended under its own date and replaces nothing, so both readings stay; never
+merge a lesson or resolve it again to fix a sentence.
 
 ## Rules
 

@@ -562,6 +562,96 @@ test('resolve appends the resolution, needs a link, reads it from stdin, and rec
   assert.equal((await run(['resolve', first, '--outcome', 'merged', '--link', first])).stderr, 'a lesson cannot be merged into itself\n');
 });
 
+test('update --expect amends a resolved lesson: the correction is read beside what it corrects, and replaces nothing', async (t) => {
+  const { run, pipe, inbox, rows, json, add } = setup(t);
+  const id = await add('the --judge check reads the agent type, not the id the host returned');
+  const was = 'aidrian report reviews: no round judged by an agent type. Residual, not fixed here: nothing checks the id';
+  const now = 'aidrian report reviews: no round judged by an agent type; the residual landed in def5678 on the same branch';
+  assert.equal((await run(['resolve', id, '--outcome', 'mechanism', '--link', 'abc1234', '--expect', was])).status, 0);
+  const before = readFileSync(await inbox(), 'utf8');
+  // The amendment path, and nothing else: without it this call fails on an unknown option or on `update` needing a label.
+  const amended = await run(['update', id, '--expect', now]);
+  assert.equal(amended.status, 0, `an amendment to a resolved lesson's expect line must be accepted: ${amended.stderr}`);
+  assert.ok(readFileSync(await inbox(), 'utf8').startsWith(before), 'every earlier line is byte for byte the same: the correction is appended, never written over the resolution');
+  const row = (await rows()).at(-1);
+  assert.deepEqual({ ...row, at: undefined }, { event: 'amend', id, at: undefined, expect: now }, 'the row is its own event, carrying only the corrected line');
+  const [lesson] = await json(['list', id]);
+  assert.deepEqual(
+    [lesson.status, lesson.outcome, lesson.link, lesson.expect, lesson.resolutions.length, lesson.resolutions[0].expect],
+    ['resolved', 'mechanism', 'abc1234', was, 1, was],
+    'the outcome, the link, and the resolution row with its expect line are untouched: an amendment is no second resolution',
+  );
+  assert.deepEqual(lesson.amendments, [{ at: row.at, expect: now, note: null }]);
+  // Both texts and both dates are readable from the record itself.
+  const full = (await run(['list', id])).stdout;
+  const day = (at) => String(at).slice(0, 10);
+  assert.match(full, new RegExp(`\\n {10}mechanism ${day(lesson.resolvedAt)}: abc1234\\n {10} {2}expect: ${was.replace(/[.]/gu, '\\.')}\\n {10}amended ${day(row.at)}\\n {10} {2}expect: ${now}\\n`));
+  assert.match(full, new RegExp(`^${id}  .*\\[P2 resolved: mechanism amended\\]`), 'the listing says the record carries a correction, so a reader reads it in full');
+  assert.equal(amended.stdout, `${id}  ${day(lesson.at)}  [P2 resolved: mechanism amended]  the --judge check reads the agent type, not the id the host returned\namended ${day(row.at)}\n  expect: ${now}\n`);
+  // The guard stays as it was: a resolved lesson takes no second outcome, however the amendment arrived.
+  assert.equal((await run(['resolve', id, '--outcome', 'rule', '--link', 'docs/x.md'])).stderr, `no open lesson with id ${id}\n`);
+  // A second amendment, its text piped in, keeps the first: corrections append.
+  assert.equal((await pipe(['update', id, '--note', '-'], 'the cause named in the note was disproved by pull request 1385\n')).status, 0);
+  assert.deepEqual((await json(['list', id]))[0].amendments.map((item) => [item.expect, item.note]), [
+    [now, null],
+    [null, 'the cause named in the note was disproved by pull request 1385'],
+  ]);
+  assert.equal((await json(['list', id]))[0].note, 'the --judge check reads the agent type, not the id the host returned', 'the note itself still reads as it was captured');
+});
+
+test('an amendment refuses empty text, two piped fields, and any label or triage change, and writes nothing', async (t) => {
+  const { run, pipe, inbox, json, add } = setup(t);
+  const id = await add('an open lesson whose note needs a correction');
+  assert.equal((await run(['update', id, '--note', 'the cause is the hook, not the agent'])).status, 0, 'an open lesson is amendable too: its note can be wrong before anyone fixes it');
+  assert.deepEqual((await json(['list', id])).map((row) => [row.status, row.outcome, row.amendments.length]), [['open', null, 1]], 'an amendment never resolves a lesson');
+  const before = readFileSync(await inbox(), 'utf8');
+  const failures = [
+    [['--expect', '  '], '', '--expect takes the text that corrects the lesson'],
+    [['--note', ''], '', '--note takes the text that corrects the lesson'],
+    [['--expect', '-'], ' \n', '--expect - read nothing from stdin; pipe the text in or pass --expect <text>'],
+    [['--expect', '-', '--note', '-'], 'x', 'only one of --expect and --note reads stdin; pass the other as text'],
+    [['--expect', 'x', '--tier', 'P1'], '', '--expect and --note amend the lesson and take no --tier, --kind, or --target; change those in an update of their own'],
+    [['--note', 'x', '--triage', '-'], JSON.stringify(TRIAGE), '--expect and --note amend the lesson and take no --triage; record what triage found in an update of its own'],
+  ];
+  for (const [args, input, message] of failures) {
+    const result = await pipe(['update', id, ...args], input);
+    assert.deepEqual([result.status, result.stderr], [1, `${message}\n`], args.join(' '));
+  }
+  assert.equal(readFileSync(await inbox(), 'utf8'), before, 'no row was appended');
+});
+
+test('a corrected expect line reaches stats under the fix it corrects, and a later fix keeps its own', () => {
+  const { lessons } = fold([
+    lesson('aaaaaaaa', 20),
+    { event: 'resolve', id: 'aaaaaaaa', at: at(12), outcome: 'mechanism', link: 'abc', expect: 'report: x drops. Residual: y' },
+    { event: 'amend', id: 'aaaaaaaa', at: at(11), expect: 'report: x drops; y landed too' },
+    { event: 'amend', id: 'aaaaaaaa', at: at(10), note: 'the cause was the hook, not the agent', expect: '   ' },
+    { event: 'seen', id: 'aaaaaaaa', at: at(9) },
+    { event: 'resolve', id: 'aaaaaaaa', at: at(8), outcome: 'mechanism', link: 'def', expect: 'report: x drops for good' },
+    { event: 'amend', id: 'aaaaaaaa', at: at(7), expect: 'report: x drops for good, read per call' },
+  ]);
+  const [fixed] = lessons;
+  assert.deepEqual(fixed.amendments, [
+    { at: at(11), expect: 'report: x drops; y landed too', note: null },
+    { at: at(10), expect: null, note: 'the cause was the hook, not the agent' },
+    { at: at(7), expect: 'report: x drops for good, read per call', note: null },
+  ], 'an amendment with only blank text for a field corrects that field with nothing');
+  assert.deepEqual([fixed.status, fixed.outcome, fixed.link, fixed.reopened, fixed.resolutions.length], ['resolved', 'mechanism', 'def', 1, 2]);
+  const summary = lessonStats(lessons, { sinceMs: NOW - 30 * DAY, now: NOW });
+  assert.deepEqual(summary.fixes.map((fix) => [fix.link, fix.expect, fix.amendments]), [
+    ['abc', 'report: x drops. Residual: y', [{ at: at(11), expect: 'report: x drops; y landed too' }]],
+    ['def', 'report: x drops for good', [{ at: at(7), expect: 'report: x drops for good, read per call' }]],
+  ], 'each correction belongs to the resolution it follows, not to a later one');
+  assert.deepEqual(formatStats(summary, { file: '/s/inbox.jsonl', since: '30d' }).split('\n').slice(4), [
+    `  aaaaaaaa  mechanism  ${at(12).slice(0, 10)}  recurred once  lesson aaaaaaaa`,
+    '            expect: report: x drops. Residual: y',
+    `            amended ${at(11).slice(0, 10)}: report: x drops; y landed too`,
+    `  aaaaaaaa  mechanism  ${at(8).slice(0, 10)}  held 8 days  lesson aaaaaaaa`,
+    '            expect: report: x drops for good',
+    `            amended ${at(7).slice(0, 10)}: report: x drops for good, read per call`,
+  ]);
+});
+
 test('merged moves a lesson\'s occurrences to the lesson it names, and later rows for it follow', async (t) => {
   const { run, pipe, json, add } = setup(t);
   const keep = await add('the push hung');
@@ -674,7 +764,7 @@ test('update changes a lesson\'s tier, kind, or target and nothing else', async 
   const id = await add('polish', ['--tier', 'P3']);
   assert.match((await run(['update', id, '--tier', 'P1', '--target', 'project'])).stdout, new RegExp(`^${id}  .*\\[P1 open project/-\\]  polish\\n$`));
   assert.deepEqual((await json(['list'])).map((row) => [row.tier, row.kind, row.target, row.seen]), [['P1', null, 'project', 1]]);
-  assert.equal((await run(['update', id])).stderr, 'update needs --tier, --kind, --target, or --triage -\n');
+  assert.equal((await run(['update', id])).stderr, 'update needs --tier, --kind, --target, --expect, --note, or --triage -\n');
   assert.equal((await run(['update', 'ffffffff', '--tier', 'P1'])).stderr, 'no lesson with id ffffffff\n');
   assert.equal((await run(['update', id, '--kind', 'idea'])).stderr, '--kind must be one of bug, gap, improvement, rule\n');
 });

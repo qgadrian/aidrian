@@ -23,6 +23,12 @@ export function planTable({ model, metadata }, roles = Object.keys(metadata.aidr
   return table([cells(coordinator, model), ...specialists]);
 }
 
+// One line per routed specialist, from the entries of a routing record's `models`. There is no Orchestrator row:
+// an assignments-only plan carries no coordinator model, and the apply leaves the session's own model alone.
+export function routingTable(entries) {
+  return table(entries.map(([id, choice]) => cells(id, reference(choice, id))));
+}
+
 // Sources matter only where something other than the chosen profile or plain inheritance decided.
 export function previewTable(rows, name) {
   const expected = source => source.startsWith(`${name} / `) || ['parent', 'session selection'].includes(source);

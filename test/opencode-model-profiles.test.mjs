@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { findProject, projectId } from '../plugins/aidrian/lib/project.mjs';
-import { coordinator, projectRoles, launchPlan, applyChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { coordinator, projectRoles, launchPlan, applyChoices, routingChoices } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { lookup, selection, withProfile } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { assignmentOptions, settings } from '../plugins/aidrian-opencode-mod/settings.mjs';
 
@@ -269,6 +269,29 @@ test('profile preview and launch replace project pairs, including fallback, unle
   const pin = { ...models[0], variant: 'high' };
   assert.equal(launchPlan(named, { [worker]: pin }, models).metadata.aidrianModels[worker].effort, 'high');
   assert.deepEqual(launchPlan(profile('inherit', batch), {}, models).metadata.aidrianModels[worker], project);
+});
+
+// The assignments-only apply resolves the same profile through the same guards, without the coordinator role or its
+// model, which routing never uses. Every launchPlan case above is the proof that extracting the resolver moved nothing.
+test('the specialist resolver needs no coordinator role and carries over every per-role guard', () => {
+  const parent = { providerID: 'openai', id: 'gpt-6.3-astra', variant: 'low' };
+  const headless = profile('openai', projectRoles([{ id: worker }]));
+  assert.deepEqual(routingChoices(headless, {}, models, parent),
+    { [worker]: { model: 'openai/gpt-6.3-astra', effort: 'medium' } });
+  // The same profile still fails with the coordinator message where a coordinator apply needs that role.
+  assert.throws(() => launchPlan(headless, {}, models), /Coordinator missing or modified/u);
+  // The coordinator role is skipped, so a profile with nothing else refuses with launchPlan's own message.
+  assert.throws(() => routingChoices(profile('openai', projectRoles([{ id: coordinator }])), {}, models, parent),
+    /^Error: Install at least one matching specialist role\.$/u);
+  const conflicted = profile('openai', projectRoles([{ id: coordinator }, { id: worker, ref: models[1] }]));
+  assert.throws(() => routingChoices(conflicted, {}, models, parent),
+    /native deepseek\/deepseek-flash differs.*Select an explicit terminal override\./u);
+  assert.deepEqual(routingChoices(conflicted, { [worker]: models[0] }, models, parent),
+    { [worker]: { model: 'openai/gpt-6.3-astra' } });
+  assert.throws(() => routingChoices(profile('openai'), { [worker]: models[1] }, models, parent),
+    /aidrian-harness-mechanic: deepseek is outside profile openai\./u);
+  // A role the profile assigns no reference and no effort is written nowhere and inherits natively at dispatch.
+  assert.deepEqual(routingChoices({ roles: [{ id: coordinator }, { id: worker }] }, {}, models, parent), {});
 });
 
 test('profile replaces effort-only settings but still checks variants and native conflicts', () => {

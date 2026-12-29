@@ -3,12 +3,12 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { load } from './load.mjs';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference } from '../aidrian/opencode/orchestration.mjs';
+import { adaptiveEfforts, alternative, assignment, available, coordinator, CoordinatorError, eligibleModel, eligibleRoles, launchPlan, nativeName, profileRpc, profileVersion, reference, routingChoices } from '../aidrian/opencode/orchestration.mjs';
 import { selection, templates, lookup, withProfile } from './profiles.mjs';
 import { editProfiles, previewSelection } from './profile-editor.mjs';
 import { rootProfile } from './rows.mjs';
 import { planTable, previewTable } from './assignment-table.mjs';
-import { applyToSession, openRoot, profileNotice, sameChoices, selectNative } from './session-profile.mjs';
+import { applyToSession, openRoot, profileNotice, routingKey, sameChoices, selectNative } from './session-profile.mjs';
 import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
@@ -410,6 +410,48 @@ export function settings(context) {
     const plan = launchPlan(selected, JSON.parse(pins), models, model ?? currentModel(context));
     return applyToSession(context, plan, { id, directory: project, name, checkPins, profile: selected });
   }
+  // Routing only, for a root whose agent is not the coordinator. The offer is that same agent test and no allowlist
+  // of Build and Plan, because the dispatch hook keys on it too: an allowlist here would refuse the apply on a
+  // custom primary where routing itself succeeds.
+  async function applySpecialists(name, id, checkProfile, root) {
+    if (name === 'inherit') {
+      if (!root.metadata?.[routingKey]) {
+        return dialog.alert({ title: 'Nothing to apply', message:
+          'Native inheritance is the saved default, and this session records no specialist models. Nothing changed.' });
+      }
+      // The same one-key write with an empty record: the filter removes the key and the verifier sees it gone.
+      return applyToSession(context, { metadata: { [routingKey]: {} } },
+        { id, directory: project, name, checkPins: checkProfile });
+    }
+    const { profile, models } = await inspect(context);
+    const pins = JSON.stringify(state.projects[project] ?? {});
+    const checkPins = () => {
+      checkProfile();
+      if (JSON.stringify(state.projects[project] ?? {}) !== pins) throw new Error('Assignments changed. Preview the profile again.');
+    };
+    // active() is what refuses a server reporting an older protocol, so this path adds no version check of its own.
+    const selected = active(profile, state, models, name);
+    const choices = routingChoices(selected, JSON.parse(pins), models, root.model ?? currentModel(context));
+    const plan = { metadata: { [routingKey]: { profile: name, models: choices } } };
+    return applyToSession(context, plan, { id, directory: project, name, checkPins, profile: selected });
+  }
+  // The saved default, applied to the open root in one action: today's apply on a coordinator root, and an
+  // assignments-only apply on any other primary.
+  async function applyDefault() {
+    checkProject();
+    const id = openRoot(context, project);
+    if (!id) throw new Error('Open the root session of this project before applying its default profile.');
+    const identity = await localIdentity();
+    const name = selection(state, identity);
+    const unchanged = () => {
+      checkProject();
+      if (selection(state, identity) !== name) throw new Error('The saved default changed. Run the command again.');
+    };
+    const root = await context.client.session.get({ sessionID: id });
+    if (root?.id !== id) throw new Error('Cannot read the open session. Reopen the project and run the command again.');
+    if (root.agent === coordinator) return apply(name, id, unchanged);
+    return applySpecialists(name, id, unchanged, root);
+  }
   async function use(name, saved, identity) {
     const { profile, models } = await inspect(context);
     const session = openRoot(context, project);
@@ -473,6 +515,7 @@ export function settings(context) {
   });
   return {
     current: () => preferences(context.options, state.cockpit),
-    commands: [command('aidrian.settings', 'Aidrian: Settings', menu), command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit)],
+    commands: [command('aidrian.settings', 'Aidrian: Settings', menu), command('aidrian.configure', 'Aidrian: Configure cockpit', cockpit),
+      command('aidrian.profile.default', 'Aidrian: Apply default profile', applyDefault)],
   };
 }

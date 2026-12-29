@@ -1,14 +1,22 @@
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { nativeConsent, nativeName, reference } from '../aidrian/opencode/orchestration.mjs';
-import { planTable } from './assignment-table.mjs';
+import { coordinator, nativeConsent, nativeName, reference } from '../aidrian/opencode/orchestration.mjs';
+import { planTable, routingTable } from './assignment-table.mjs';
+import { validProfileName } from './rows.mjs';
 
-const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianFutureModels', 'aidrianNativeModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied'];
+// The routing half of a profile, which only an assignments-only apply writes and only a non-coordinator root uses.
+// It is in the key set below, so a coordinator apply, which rewrites that whole set, removes a stale record.
+export const routingKey = 'aidrianRouting';
+const choices = ['coordinatorProfile', 'aidrianModels', 'aidrianFutureModels', 'aidrianNativeModels', 'aidrianEfforts', 'modelAlternatives', 'coordinatorProfileApplied', routingKey];
+// The authorization half: which specialists may be dispatched at all, and on what consent. Only a coordinator apply
+// writes these, so an assignments-only apply proves it left every one of them as it found them.
+const authorization = choices.filter(key => key !== routingKey);
 const sameModel = (model, ref) => Boolean(model) && nativeName(model) === nativeName(ref);
+const providersOf = entries => [...new Set(entries.map(([id, choice]) => reference(choice, id).providerID))].sort();
 
-export function sameChoices(metadata, plan) {
-  return choices.every(key => isDeepStrictEqual(metadata?.[key], plan[key]));
+export function sameChoices(metadata, plan, keys = choices) {
+  return keys.every(key => isDeepStrictEqual(metadata?.[key], plan[key]));
 }
 
 // The root session on screen, when it belongs to the terminal's own project.
@@ -94,9 +102,59 @@ export function profileNotice({ missingProductRoles, projectProductRoles, native
   return lines;
 }
 
+// The confirmation's lines: what the apply changes, what it leaves, and what it can cost. Each line that names an
+// agent or a model is gated on the plan carrying one, so an assignments-only plan, which carries neither, never
+// reads `Agent: build → undefined` on a path whose whole point is to change no agent.
+function applyMessage(plan, before, profile, routed, entries) {
+  const recorded = entries.length ? routingTable(entries) : 'No specialist model stays recorded for this session.';
+  const message = [...profileNotice(profile, plan.metadata, before.fork), routed ? recorded : planTable(plan), ''];
+  if (plan.agent !== undefined && before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
+  if (routed) message.push('The listed specialists this session spawns take these models. No dispatch is restricted.');
+  else if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
+  else message.push('Specialists not listed use the orchestrator model.');
+  message.push('Specialists already started keep their model.');
+  if (plan.model && !sameModel(before.model, plan.model)) message.push('The next reply can cost more: the new model starts without a prompt cache.');
+  if (plan.model && before.model?.providerID !== plan.model.providerID) message.push(`The conversation so far is sent to ${plan.model.providerID}.`);
+  // The table names each provider without saying what reaching it means, and every listed specialist sends its
+  // context somewhere whether or not that provider is the session's own, so this line is unconditional here.
+  if (entries.length) message.push(`Those specialists' context is sent to ${providersOf(entries).join(', ')} and may incur charges.`);
+  message.push('Other sessions and saved defaults stay as they are.');
+  return message.join('\n');
+}
+
+function applyTitle(name, routed, entries) {
+  if (!routed) return name === 'inherit' ? 'Use native inheritance in this session?' : `Apply ${name} to this session?`;
+  if (!entries.length) return "Clear this session's specialist models?";
+  return `Apply ${name} to this session's specialists?`;
+}
+
+// What the apply stores. A coordinator apply stores the plan's whole metadata and marks it applied. An
+// assignments-only apply stores the routing key alone, never another key of the plan, so this path writes no
+// authorization whatever a caller put in that plan, and the post-write assertion stays the backstop it was meant to
+// be rather than the only thing keeping the promise. An empty record carries no key at all, so the key-preserving
+// filter drops it and nothing re-adds it.
+function assignedMetadata(plan, routed, entries) {
+  if (!routed) return { ...plan.metadata, ...(plan.metadata.coordinatorProfile && { coordinatorProfileApplied: true }) };
+  return entries.length ? { [routingKey]: plan.metadata[routingKey] } : {};
+}
+
+// A plan that carries no agent is an assignments-only apply: it records the models of the specialists this root
+// spawns, writes the routing record alone, and calls neither switchAgent nor switchModel. That one signal, derived
+// once here, decides the dialog, the key list, what is written, whether the native picker opens, and the assertions.
+// So no caller can pair a routing write with the authorization keys' key list, a coordinator write with the routing
+// key's, or a routing plan with an authorization key the write would carry.
 export async function applyToSession(context, plan, { id, directory, name, checkPins, profile = {} }) {
   const { session } = context.client;
   const { dialog } = context.ui;
+  const routed = plan.agent === undefined;
+  const entries = Object.entries((routed && plan.metadata[routingKey]?.models) || {});
+  // The status row reads the record's `profile` while the dispatch hook routes from its `models` and never reads the
+  // name, so a record that routed under a name no surface can read would route every listed dispatch while the row
+  // said no profile governs the session. Both halves go in together, or an empty record clears the key.
+  if (entries.length && !validProfileName(plan.metadata[routingKey].profile)) {
+    throw new Error('This profile has no name the session can record. Rename the profile, then apply it again.');
+  }
+  const keys = routed ? [routingKey] : choices;
   const check = () => {
     if (openRoot(context, directory) !== id) throw new Error('The open session changed. Preview the profile again.');
     if (context.data.session.status(id) !== 'idle') throw new Error('This session is working. Apply the profile when it is idle.');
@@ -104,36 +162,52 @@ export async function applyToSession(context, plan, { id, directory, name, check
   };
   check();
   const before = await session.get({ sessionID: id });
-  if (!before.fork && !await selectNative(dialog, profile, plan.metadata, directory)) return;
+  // The native picker authorizes specialists, which only a coordinator apply may do, so the path decides whether it
+  // opens at all, rather than the contents of the plan it was handed.
+  if (!routed && !before.fork && !await selectNative(dialog, profile, plan.metadata, directory)) return;
   // The plan was read again after the preview, so show exactly what gets stored.
-  const message = [...profileNotice(profile, plan.metadata, before.fork), planTable(plan), ''];
-  if (before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
-  if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
-  else message.push('Specialists not listed use the orchestrator model.');
-  message.push('Specialists already started keep their model.');
-  if (!sameModel(before.model, plan.model)) message.push('The next reply can cost more: the new model starts without a prompt cache.');
-  if (before.model?.providerID !== plan.model.providerID) message.push(`The conversation so far is sent to ${plan.model.providerID}.`);
-  message.push('Other sessions and saved defaults stay as they are.');
-  const title = name === 'inherit' ? 'Use native inheritance in this session?' : `Apply ${name} to this session?`;
-  if (await dialog.confirm({ title, message: message.join('\n') }) !== true) return;
+  const message = applyMessage(plan, before, profile, routed, entries);
+  if (await dialog.confirm({ title: applyTitle(name, routed, entries), message }) !== true) return;
   check();
   // Usage before this point belongs to other models, so profile outcomes leave the session out.
-  const assigned = { ...plan.metadata, ...(plan.metadata.coordinatorProfile && { coordinatorProfileApplied: true }) };
+  const assigned = assignedMetadata(plan, routed, entries);
+  let pre;
   let stored;
   try {
-    await session.switchAgent({ sessionID: id, agent: plan.agent });
-    await session.switchModel({ sessionID: id, model: plan.model });
+    if (!routed) {
+      await session.switchAgent({ sessionID: id, agent: plan.agent });
+      await session.switchModel({ sessionID: id, model: plan.model });
+    }
     // An update replaces the whole metadata, so read what other plugins stored just before it.
     const { metadata } = await session.get({ sessionID: id });
-    const kept = Object.fromEntries(Object.entries(metadata ?? {}).filter(([key]) => !choices.includes(key)));
+    pre = metadata ?? {};
+    // Fail closed before the write: this path has switched neither agent nor model, so a read that came back without
+    // an authorization key the confirmation was computed from leaves the session exactly as it was.
+    if (routed && !sameChoices(pre, before.metadata ?? {}, authorization)) throw new Error('the authorization keys moved');
+    const kept = Object.fromEntries(Object.entries(pre).filter(([key]) => !keys.includes(key)));
     // Last, so the profile label never names a profile whose model was not set.
     await session.update({ sessionID: id, metadata: { ...kept, ...assigned } });
     stored = await session.get({ sessionID: id });
   } catch {
     stored = undefined;
   }
-  if (stored?.agent !== plan.agent || !sameModel(stored.model, plan.model) || !sameChoices(stored.metadata, assigned)) {
+  // The update submits the whole metadata, so any key is droppable and not only a named one: compare the two reads
+  // this path already took over every key either of them carried, minus the record the apply is there to change.
+  const preserved = [...new Set([...Object.keys(pre ?? {}), ...Object.keys(stored?.metadata ?? {})])].filter(key => key !== routingKey);
+  const switched = plan.model && (stored?.agent !== plan.agent || !sameModel(stored.model, plan.model));
+  // A root that became the coordinator during the apply reads its confirmed choices and ignores the record, so no
+  // success message may name a profile for a root where what was just written is inert. The read itself is required:
+  // clearing a record stores no key, so every comparison below would hold vacuously against a failed read, and the
+  // success toast would then read the agent off nothing.
+  const intact = !routed ||
+    (stored !== undefined && stored.agent !== coordinator && sameChoices(stored.metadata, pre ?? {}, preserved));
+  if (switched || !intact || !sameChoices(stored?.metadata, assigned, keys)) {
     throw new Error('The profile may be only partly applied. Apply it again, or check the agent and model before the next prompt.');
+  }
+  if (routed) {
+    const applied = entries.length ? `Profile ${name}` : 'Native inheritance';
+    return context.ui.toast.show({ variant: 'success', message:
+      `${applied} applied to the specialists this session spawns. It stays on ${stored.agent ?? 'default'} with its own model.` });
   }
   if (await promptFollows(context, plan.model)) {
     const applied = name === 'inherit' ? 'Native inheritance' : `Profile ${name}`;

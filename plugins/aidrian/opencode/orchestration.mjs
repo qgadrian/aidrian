@@ -188,11 +188,10 @@ function coordinatorError(issue) {
   ].join('\n'));
 }
 
-export function launchPlan(profile, overrides, models, selected) {
-  const primary = profile.roles.find(role => role.id === coordinator);
-  if (!primary) throw coordinatorError(profile.coordinatorIssue);
-  const children = profile.roles.filter(role => role !== primary);
-  if (!children.length) throw new Error('Install at least one matching specialist role.');
+// How one profile turns a role into the choice the metadata records. Every guard is per role and none of them is
+// coordinator-specific, so the coordinator launch and the assignments-only apply cannot resolve one profile two ways.
+// `choiceFor` takes the parent model separately because only the launch has a resolved coordinator model to pass.
+function resolver(profile, overrides, models) {
   const resolve = (role, parent) => {
     if (role.conflict && !overrides[role.id]) throw new Error(`${role.id}: ${role.conflict}. Select an explicit terminal override.`);
     const { ref } = assignment(role, overrides, parent);
@@ -202,13 +201,40 @@ export function launchPlan(profile, overrides, models, selected) {
     }
     return available(ref, models, role.id);
   };
-  const model = resolve(primary, selected);
-  const choiceFor = role => {
-    const ref = resolve(role, model);
+  const choiceFor = parent => role => {
+    const ref = resolve(role, parent);
     const choice = { model: `${ref.providerID}/${ref.id}`, ...(ref.variant && ref.variant !== 'default' && { effort: ref.variant }) };
     reference(choice, role.id);
     return choice;
   };
+  return { resolve, choiceFor };
+}
+
+// Routing only: the per-role choices a profile assigns to the specialists a root spawns, for the record an
+// assignments-only apply writes. It skips the coordinator role and needs no coordinator model, which routing never
+// uses, so a profile whose inspected roles hold no coordinator still resolves here. `parent` is the open session's
+// own model: under a named profile every role carries its own reference, so it is a fallback no role reaches, and a
+// role with no override, no `ref` and no `effort` is skipped and inherits natively at dispatch.
+export function routingChoices(profile, overrides, models, parent) {
+  const children = profile.roles.filter(role => role.id !== coordinator);
+  if (!children.length) throw new Error('Install at least one matching specialist role.');
+  const choiceFor = resolver(profile, overrides, models).choiceFor(parent);
+  const choices = {};
+  for (const role of children) {
+    if (!overrides[role.id] && !role.ref && !role.effort) continue;
+    choices[role.id] = choiceFor(role);
+  }
+  return choices;
+}
+
+export function launchPlan(profile, overrides, models, selected) {
+  const primary = profile.roles.find(role => role.id === coordinator);
+  if (!primary) throw coordinatorError(profile.coordinatorIssue);
+  const children = profile.roles.filter(role => role !== primary);
+  if (!children.length) throw new Error('Install at least one matching specialist role.');
+  const { resolve, choiceFor: forParent } = resolver(profile, overrides, models);
+  const model = resolve(primary, selected);
+  const choiceFor = forParent(model);
   const aidrianModels = {};
   for (const role of children) {
     if (!overrides[role.id] && !role.ref && !role.effort) continue;

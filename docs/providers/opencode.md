@@ -981,6 +981,10 @@ A different installed native model or variant still requires a terminal override
 when a personal project setting masks it. With **Native inheritance**
 or no selection, project choices still apply before parent inheritance.
 A default takes effect through **Start orchestrator session**. Opening OpenCode normally ignores it.
+**Aidrian: Apply default profile** applies the saved default to the open root session in one action, without a
+preview: the apply below on a root whose agent is `aidrian-coordinator`, and the assignments-only apply after it on
+any other primary. It refuses when that session is working, when the route is not the open root of the terminal's
+project, or when the project cannot be verified, and it writes nothing where it refuses.
 
 Before starting or applying a profile, the confirmation lists any product quorum roles
 missing from the inspected specialists, using the project's quorum settings or the defaults.
@@ -1114,6 +1118,28 @@ clears the profile. Each role returns to the native, team, personal project or t
 the profile replaced, not to an empty profile. The
 session's model stays unless a native, team, personal project or terminal assignment sets one, and
 the agent becomes or stays `aidrian-coordinator`.
+
+On a root whose agent is **not** `aidrian-coordinator`, **Aidrian: Apply default profile** runs an assignments-only
+apply instead. Such a root confirmed no restriction, so the apply records the routing half alone: `aidrianRouting`,
+holding the profile's name and one model per specialist the profile lists. It calls neither `switchAgent` nor
+`switchModel`, so the session keeps its own agent and model, and it writes no authorization — `coordinatorProfile`,
+`aidrianModels`, `aidrianNativeModels`, `aidrianFutureModels`, `aidrianEfforts`, `modelAlternatives` and
+`coordinatorProfileApplied` stay exactly as it found them, and the optional native picker never opens. It is offered
+on every primary that is not the coordinator, a custom one included, because that is the test the dispatch itself
+makes. Switching such a root to `aidrian-coordinator` afterwards therefore carries no restriction it never
+confirmed: the record is inert there, and a correction to a child it already started still resumes.
+Its confirmation lists one line per routed specialist with no Orchestrator row, says that those specialists take
+these models and that no dispatch is restricted, and names the distinct providers their context is sent to and that
+charges may follow. It names no agent change and no prompt cache, because neither happens.
+Afterwards the apply proves it left every other key as it found it, and raises the partial-application message
+rather than reporting success when a key went missing, when the read just before the write came back without one
+the confirmation was computed from, or when the root became the coordinator while it ran. A profile whose name the
+session cannot record is refused before the confirmation: the name and the models are written together or not at all.
+On such a root **Native inheritance** removes the routing record and nothing else, again switching neither the agent
+nor the model. That is the way out of recorded routing that does not make the primary `aidrian-coordinator`.
+Where the saved default is **Native inheritance** and the session records no specialist models, the command says so
+and writes nothing. A coordinator apply rewrites the whole profile key set, so it removes a stale routing record
+with it.
 On success the terminal reports that the profile, or native inheritance, was applied to this session
 and names the agent to check in the prompt. Where the prompt still shows another model, it says so
 instead and names the agent and model to select before sending.

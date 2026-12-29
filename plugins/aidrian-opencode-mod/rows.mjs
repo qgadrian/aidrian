@@ -107,8 +107,9 @@ export function validProfileName(name) {
 //
 // This label reads the record's `profile`, while `routeFromRecord` routes from its `models` and never reads `profile`,
 // so the two halves of one record have to be written together: a record whose models route but whose name is missing
-// or rejected would route dispatches while this row named no profile, or named it unavailable. Nothing writes a record
-// yet, so the writer is what holds it — write `profile` and `models` in one go, or neither.
+// or rejected would route dispatches while this row named no profile, or named it unavailable. `applyToSession`
+// (session-profile.mjs) is the writer that holds it: it refuses before any dialog when a record with routable models
+// carries a name `validProfileName` rejects, and stores no key at all for one with nothing to route.
 function governing(session) {
   if (session.agent === coordinator) return { recorded: session.metadata?.coordinatorProfile, scope: '' };
   return { recorded: session.metadata?.aidrianRouting?.profile, scope: ' · subagents' };

@@ -108,7 +108,15 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     'I will now open the pull request. Release approval is up to Adrian.',
     'I will push the branch to confirm it is up to date.',
     'I will review whether approval is up to Adrian.',
-    'Next: running the test until the retry count is up to three.']) {
+    'Next: running the test until the retry count is up to three.',
+    // A handoff phrased as ownership asks for a turn, as docs/hooks.md says: the wording cannot be told from the two
+    // sentences above it without parsing, and a reminder withheld is this check's own failure.
+    'Next step: reviewing the diff is up to Adrian.',
+    'Next: pushing the branch is up to the release team.',
+    'Reviewing the diff is up to the release team next.',
+    // An assignment on what the action works with is the object's, not the action's.
+    'I will run the checks assigned to this PR.',
+    'Next: running the checks assigned to this PR.']) {
     assert.ok(fires(message), message);
   }
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.

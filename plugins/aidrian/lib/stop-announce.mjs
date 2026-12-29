@@ -95,7 +95,11 @@ const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|i
 // Telling them apart needs the sentence parsed, not matched. The two errors are not equal: a reminder this check
 // withholds is the very failure it exists to catch, while one it asks for costs the sentence of a send-back, which the
 // reason's own last line answers. So a handoff phrased that way asks for a turn, and nothing here silences it.
-const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
+// For the same reason, a named action is deferred by time alone (DEFERS_TIME): "assigned to", "responsibility" and
+// "on hold" name an owner as much as "is up to" does, and in "run the checks assigned to this PR" the assignment is the
+// object's, not the action's. The start phrases keep the whole list, as they had it before this check read one action.
+const DEFERS_TIME = /\b(?:next session)\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
+const DEFERS = new RegExp(`\\b(?:deferred|responsibility|assigned to|on hold)\\b|${DEFERS_TIME.source}`, 'iu');
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
 // matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.
@@ -143,8 +147,8 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   // action always does. Where both match at one place, the start phrase is the one read, so no sentence this check
   // answered before goes quiet because an action verb was added to it.
   const continues = /\bcontinue\b/iu.test(paragraph);
-  const match = priority ? null
-    : candidates.find((each) => !((continues || each.named) && DEFERS.test(actionClause(paragraph, each)))) ?? null;
+  const defers = (each) => (each.named && !continues ? DEFERS_TIME : DEFERS).test(actionClause(paragraph, each));
+  const match = priority ? null : candidates.find((each) => !((continues || each.named) && defers(each))) ?? null;
   if (!match && !priority) return null;
   if (priority || continues || match.named) {
     if (priority && DEFERS.test(actionClause(paragraph, null))) return null;

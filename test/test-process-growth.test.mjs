@@ -273,6 +273,8 @@ const pull = { ...push, GITHUB_EVENT_NAME: 'pull_request' };
 const old = 'test/old.test.mjs';
 const helper = 'test/nested/helper.mjs';
 const self = 'test/test-process-growth.test.mjs';
+// A read the check cannot make fails with that read itself, and never opens with the report of flagged sites.
+const readFailure = (named) => (error) => named.test(error.message) && !/Committed tests at/u.test(error.message);
 const original = 'git("status");\nrunProcess(\n  "old"\n);\n';
 const rewrite = original.replace('"old"', '"new"');
 
@@ -300,8 +302,8 @@ test('one committed history distinguishes push, release, pull request and local 
       write('src/other.mjs', 'spawn(cmd);\n');
     },
   });
-  assert.throws(() => guard(r.dir, {}), /origin\/main/u);
-  assert.throws(() => guard(r.dir, pull), /merge|second parent/iu);
+  assert.throws(() => guard(r.dir, {}), readFailure(/origin\/main/u));
+  assert.throws(() => guard(r.dir, pull), readFailure(/merge|second parent/iu));
   // process-proof: a tracking ref already at the pushed tip must not hide that commit.
   r.git('update-ref', remote, 'HEAD');
   expectGrowth(guard(r.dir, push));
@@ -311,12 +313,12 @@ test('one committed history distinguishes push, release, pull request and local 
   r.write(helper, 'check();\n');
   expectGrowth(guard(r.dir, release));
   r.write(helper, 'r.git("status");\n');
-  r.commit('no test changes at the tip');
+  const tip = r.commit('no test changes at the tip');
   assert.deepEqual(guard(r.dir, release), []);
 
   // process-proof: a root commit lacks the first parent required by Actions.
   r.git('switch', '-q', 'main');
-  assert.throws(() => guard(r.dir, push), /first parent/iu);
+  assert.throws(() => guard(r.dir, push), readFailure(/first parent/iu));
   r.write('test/main.mjs', 'git("already on main");\n');
   const base = r.commit('independent test work');
   // process-proof: only the merge relative to its first parent excludes work already on main.
@@ -331,13 +333,17 @@ test('one committed history distinguishes push, release, pull request and local 
   r.write(old, original);
   r.write(helper, '// process-proof: verify the staged paths\nr.git("status");\n');
   r.write(self, 'check();\n');
-  // The fix is on disk and not committed: the verdict is still the commit's, and its message says whose it is.
+  // The fix is on disk and not committed: the verdict is still the commit's, and its message says whose it is. The
+  // commit expected here is the fixture's own tip, so a check that scanned the right commit and reported the one it
+  // compares against would not pass.
   const onDisk = inspect(r.dir, {});
   expectGrowth(onDisk.problems);
-  assert.match(statement(onDisk.head, onDisk.problems), new RegExp(`^Committed tests at ${onDisk.head}, not the working tree: 3 sites\\.`, 'u'));
+  assert.notEqual(tip, base, 'the tip and the commit the change is read against are two commits');
+  assert.equal(onDisk.head, tip, 'the commit it judged, not the base it read the change against');
+  assert.match(statement(onDisk.head, onDisk.problems), new RegExp(`^Committed tests at ${tip}, not the working tree: 3 sites\\.`, 'u'));
   r.commit('remove the launches and explain the Git call');
   assert.deepEqual(guard(r.dir, {}), []);
-  assert.throws(() => guard(path.join(r.dir, 'absent'), {}), /HEAD/u);
+  assert.throws(() => guard(path.join(r.dir, 'absent'), {}), readFailure(/HEAD/u));
 
   let failedRead = 'show';
   stubGitSpawn((program, args, options) => {
@@ -346,7 +352,7 @@ test('one committed history distinguishes push, release, pull request and local 
     return spawnSync(program, args, options);
   });
   t.after(() => stubGitSpawn());
-  assert.throws(() => guard(r.dir, {}), /test\/nested\/helper\.mjs/u);
+  assert.throws(() => guard(r.dir, {}), readFailure(/test\/nested\/helper\.mjs/u));
   failedRead = 'diff';
-  assert.throws(() => guard(r.dir, {}), /diff/iu);
+  assert.throws(() => guard(r.dir, {}), readFailure(/diff/iu));
 });

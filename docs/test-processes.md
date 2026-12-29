@@ -33,8 +33,11 @@ is taken from a loaded machine too, not from the quietest run. The plugin asks g
 keeps each answer for the process ([git-answers.mjs](../plugins/aidrian/lib/git-answers.mjs)), but it keeps one only when
 no file or folder the answer was read from was written while git ran. For a folder in no repository, as a fixture
 project is, the evidence covers every folder above it, the machine's shared temporary folder among them, so another
-process making a temporary folder of its own while git runs costs this file a kept answer, and every later ask of that
-question starts git again. `test/config-guard.test.mjs` run alone spent 307 git calls on a quiet machine and 432 on a
+process making a temporary folder of its own while git runs costs that one call its answer, and the ask starts git
+again. The loss is per call, not for good: the first call no such write lands in is kept, and the asks after it start no
+git, which is why `test/git-answers.test.mjs` takes one of five asks keeping an answer as proof that the folders above
+hold no repository. So the file pays the question again as often as those writes keep landing, and a machine that other
+suites keep busy makes it pay most of them. `test/config-guard.test.mjs` run alone spent 307 git calls on a quiet machine and 432 on a
 loaded one, in 11 s and 44 s; the growth is in the kept questions alone, where its 78 `worktree list` calls, which are
 never kept, are the same in both. So a file whose count moves with the machine gets the margin of the rule above around
 its largest count, which covers load rather than growth; a count measured beside other suites is no baseline to compare

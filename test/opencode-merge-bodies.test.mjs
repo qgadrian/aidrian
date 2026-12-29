@@ -614,8 +614,23 @@ test('every claim a delivered body makes about the checks command is the answer 
   // 30 s interval leave room for two whole intervals and not a third.
   let clock = 0;
   const polls = [];
-  const ticking = { sleep: async (ms) => { polls.push(ms); clock += ms; }, now: () => clock };
+  // R12-20: the stub refuses past the polls its case expects. Resolving whatever happens turns a regression in the
+  // deadline into a hang - the loop never reaches an assertion and `polls` grows until the runner is killed. This
+  // branch has already paid that once, on the seam further down, and the lesson was not carried here: a fixture whose
+  // termination depends on the behaviour it tests hangs where it should fail, wherever the fixture is.
+  let allowed = 0;
+  const ticking = {
+    sleep: async (ms) => {
+      polls.push(ms);
+      if (polls.length > allowed) {
+        throw new Error(`the wait polled ${polls.length} times where this budget allows ${allowed}: the deadline no longer bounds the loop`);
+      }
+      clock += ms;
+    },
+    now: () => clock,
+  };
   const pending = [{ name: 'Tests', state: 'IN_PROGRESS' }];
+  allowed = 2;
   const code = await runChecks(['7', '--wait', '--timeout-sec', '70'], config, stubForge(pending), () => [], ticking);
   assert.deepEqual(polls, [30000, 30000],
     `the wait did not poll twice on a 70 s budget at the default interval, so the body's "polls while the verdict is pending" is not what it does: ${JSON.stringify(polls)}`);
@@ -627,9 +642,15 @@ test('every claim a delivered body makes about the checks command is the answer 
   // at all, where a rule that polled on equality would take one. Without this the body could say either and pass.
   clock = 0;
   polls.length = 0;
+  allowed = 0;
+  const said = printed.length;
   const atTheBoundary = await runChecks(['7', '--wait', '--timeout-sec', '30'], config, stubForge(pending), () => [], ticking);
   assert.deepEqual([atTheBoundary, polls], [promised, []],
     'a budget of exactly one interval polled, so the cutoff is no longer the strict one the body describes');
+  // R12-19: and this call's own answer, not whatever the call before it left behind. The contract the body states is a
+  // reported verdict, so an exit with nothing printed would meet the line above and tell a person nothing.
+  assert.deepEqual([printed.length - said, /^pending: /u.test(printed.at(-1))], [1, true],
+    `the boundary call did not report its own pending verdict, which is what the body promises: ${JSON.stringify(printed.slice(said))}`);
   // The other half of the claim, and the reason the first reading is not about `--wait` always answering `pending`: a
   // failure beside a check still running ends the wait on the first read, with no poll at all.
   // The clock here does not advance, because the claim is that no poll happens: so the seam refuses to sleep rather

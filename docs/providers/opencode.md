@@ -3473,18 +3473,23 @@ else the plugin's own, else the service's, which exists whatever the call names.
 
 ### Built-in tools no gate names by a standard name
 
-OpenCode 2.4.1's built-in tools that have no Claude Code tool of the same job, by the name a hook receives.
+OpenCode's built-in tools that have no Claude Code tool of the same job, by the name a hook receives.
 A gate pattern written with a standard name, such as `Read` or `Bash`, meets none of them, and the bridge leaves them
 unrouted: a gate that names one by OpenCode's own name does not make the bridge route it.
 The leaf, `plugins/aidrian/lib/hosts/opencode-names.mjs`, maps every other built-in tool,
-and `test/opencode-names.test.mjs` fails when a tool 2.4.1 registers is in neither, in both, or when an entry here
-names no such tool. An entry that ends in `*` is a family.
+and `test/opencode-names.test.mjs` fails when a tool the installed OpenCode registers is in neither, in both, or when
+an entry here names no such tool. An entry that ends in `*` is a family.
+
+Which tools exist is a reading, not a rule, so that test records the one it was taken from and reads the installed
+executable's bundle against it; its comment holds how. The reading on 2.7.0 found no `webfetch` tool, which 2.7.0
+replaced with `fetch()` inside Code Mode, so the leaf's mapping for it serves the releases that still register it.
 
 - `execute`: Code Mode's own tool, which runs a program of other tools; a call inside it reaches the hooks under that tool's name, with `codemode` true.
-- `opencode_session_*`: `rename` and `move` a session, `search` and `read` sessions behind the `sqlite_fts` flag,
-  and `interrupt` one behind the `full_codemode` flag. `move` into a directory inside a worktree the project has
-  registered does `EnterWorktree`'s job, which no `opencode_worktree_*` tool does; the leaf maps it to no standard
-  name, so no gate of this plugin's reads it ([the hook row](#hooks)).
+- `structured_output`: how an agent a Code Mode script started returns its result to that script, behind the `codemode_agents` flag.
+- `opencode_session_*`: `create`, `rename`, `move` and `prompt` a session, `search` and `read` sessions behind the
+  `sqlite_fts` flag, and `interrupt` one behind the `full_codemode` flag. `move` into a directory inside a worktree the
+  project has registered does `EnterWorktree`'s job, which no `opencode_worktree_*` tool does; the leaf maps it to no
+  standard name, so no gate of this plugin's reads it ([the hook row](#hooks)).
 - `opencode_worktree_*`: create, list, and remove a repository's worktrees; none moves the session into one, as `EnterWorktree` does.
   The adapter does not treat removal as a file edit, but OpenCode 2.6.6 uses the same `edit` permission
   for both. See [Limits](#limits) before approving a request.
@@ -3493,8 +3498,17 @@ names no such tool. An entry that ends in `*` is a family.
 - `opencode_artifact_*`: OpenCode's artifacts, behind its `artifacts` flag.
 - `automation_*`: a project's jobs, each a prompt, a Code Mode script, or a shell command,
   run once at a set time, on an interval, on a cron, or on an MCP server's event.
-- `machine_list`: the other computers the server can work on, those still waiting to join among them, behind the `machines` flag.
-- `browser_*`: the browser plugin's 44 tools.
+- `machine_*`: the other computers the server can work on, behind the `machines` flag: `list` them, those still waiting
+  to join among them, `copy` and `move` a file between two of them, and `forward` and `unforward` a port of one to another.
+- `cd`: changes the session's working directory, to a path on a paired computer among them, behind the `machines` flag.
+- `console_watch_*`: wakes the session when a Slack thread or a GitHub pull request, issue, commit or Actions run
+  changes, or an MCP server sends an event: `watch`, `unwatch`, list its `watches`, and list the `events` to follow.
+  They register only while OpenCode Console is connected.
+- `classify`: labels content, or rates it, through a model that answers with probabilities rather than text,
+  while a decision model is available.
+- `handoff`: returns a side thread's result to the session that opened it.
+- `cancel`: stops a background job of this session, behind the `full_codemode` flag.
+- `browser_*`: the browser plugin's tools.
 - `generate_image`: an image from an image model, while one is available.
 - `generate_video`: a video from a video model, while one is available.
 

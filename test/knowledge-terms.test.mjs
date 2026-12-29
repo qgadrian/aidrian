@@ -14,23 +14,25 @@ import { findProject } from '../plugins/aidrian/lib/project.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-// The production loader, so a doc's path is normalized as the command normalizes it and no spelling of `dir` can make
-// this test disagree with the command. A developer's local source is left out: its docs carry `source`, and the terms
-// below are this repository's own.
+// The production loader, so a doc's path is normalized as the command normalizes it and no spelling of a bucket's `dir`
+// can make this test disagree with the command. Only the repository's own source is passed, never a developer's
+// `.aidrian.local.json` one, so neither its docs nor a malformed index of its own can decide this file's result.
 function ownBuckets() {
-  const { buckets, errors } = loadKnowledge(findProject(ROOT));
-  assert.deepEqual(errors, [], 'this repository\'s own knowledge indexes must be valid');
-  return buckets.map((bucket) => ({ ...bucket, docs: bucket.docs.filter((doc) => !doc.source) }));
+  const project = findProject(ROOT);
+  const own = project.sources.filter((source) => !source.local);
+  const { buckets, errors } = loadKnowledge({ ...project, sources: own });
+  assert.deepEqual(errors, [], "this repository's own knowledge indexes must be valid");
+  return buckets;
 }
 
-const summaryOf = (buckets, doc) => buckets.flatMap((bucket) => bucket.docs).find((each) => each.path === doc);
+const docsOf = (buckets) => buckets.flatMap((bucket) => bucket.docs);
 
-// The terms each page's summary must keep. Each one is a term a session searches by, and each was either lost once in
-// review or names content this branch moved onto the page. A term is listed on its own, never as part of a longer
-// phrase, so dropping one word cannot hide behind another still matching.
+// The terms each page's summary must keep. Each was either lost once in review or names content this branch moved onto
+// the page. A term is listed on its own, never inside a longer phrase, so dropping one word cannot hide behind another
+// that still matches.
 const KEPT = [
   ['docs/test-processes.md', [
-    'child-process budget', 'per file', 'processor-time', 'deadlines', 'clock seams',
+    'child-process budget', 'per file', 'processor-time', 'load-independent', 'deadlines', 'clock seams',
     'in-process', 'hooks', 'commands', 'hookCall', 'cliCall', 'runCli',
   ]],
   ['docs/releases.md', ['release workflow', 'tags', 'version files', 'first release', 'versions']],
@@ -39,8 +41,8 @@ const KEPT = [
   ]],
 ];
 
-// The queries a session asks, and the page that owns the answer. A query reaches a page only through the terms above,
-// so these fail once one is dropped; `spawn limit per file` is the reviewer's own, and reaches the page on `per file`.
+// The queries a session asks, and the page that owns the answer. `spawn limit per file` is the reviewer's own, and
+// reaches the page on `per file`.
 const ANSWERS = [
   ['spawn limit per file', 'docs/test-processes.md'],
   ['in-process hooks', 'docs/test-processes.md'],
@@ -56,38 +58,36 @@ const ANSWERS = [
   ['skill evals', 'docs/contributing.md'],
 ];
 
+// Whether `doc` is what search reaches for `query`, by search's own rules rather than by a phrase match of this file's
+// own: a reword that keeps every word still finds the page, and `aidrian-knowledge search --all` lifts the limit, so a
+// page search ranks last counts as reached. Ranking is the business of knowledge-search.test.mjs, not of this file.
+const reaches = (buckets, query, doc) =>
+  searchKnowledge(buckets, [query], docsOf(buckets).length).some((hit) => hit.path === doc);
+
 test('each split page keeps every term its summary is the only place to find', () => {
   const buckets = ownBuckets();
   const lost = [];
   for (const [doc, terms] of KEPT) {
-    const entry = summaryOf(buckets, doc);
-    if (!entry) {
-      lost.push(`${doc}: no longer indexed`);
-      continue;
+    for (const term of terms) {
+      // Search splits a query on whitespace and scores each word on its own, so a term is kept when the page still
+      // matches every word of it. A phrase match would fail a reword that keeps the words and the discovery.
+      const missing = term.split(/\s+/).filter((word) => !reaches(buckets, word, doc));
+      if (missing.length) lost.push(`${doc}: lost "${term}" (no match for ${missing.join(', ')})`);
     }
-    // Where search looks: the tags, the path, and the summary.
-    const surface = [entry.summary, entry.path, ...entry.tags].join(' ').toLowerCase();
-    for (const term of terms) if (!surface.includes(term.toLowerCase())) lost.push(`${doc}: lost "${term}"`);
   }
   assert.deepEqual(lost, []);
 });
 
 test('every query a session asks reaches the page that owns the answer', () => {
   const buckets = ownBuckets();
-  // The limit `aidrian-knowledge search --all` lifts: a page search ranks last is still found, and ranking is the
-  // business of knowledge-search.test.mjs, not of this file.
-  const indexed = buckets.reduce((total, bucket) => total + bucket.docs.length, 0);
-  const unreachable = [];
-  for (const [query, owner] of ANSWERS) {
-    const hits = searchKnowledge(buckets, [query], indexed).map((hit) => hit.path);
-    if (!hits.includes(owner)) unreachable.push(`${query}: ${owner} not among ${hits.length ? hits.join(', ') : 'no match'}`);
-  }
+  const unreachable = ANSWERS.filter(([query, owner]) => !reaches(buckets, query, owner))
+    .map(([query, owner]) => `${query}: ${owner} not reached`);
   assert.deepEqual(unreachable, []);
 });
 
 test('each row names a page the buckets still index, so no row goes stale', () => {
   const buckets = ownBuckets();
-  const paths = new Set(buckets.flatMap((bucket) => bucket.docs.map((doc) => doc.path)));
+  const paths = new Set(docsOf(buckets).map((doc) => doc.path));
   const named = [...new Set([...KEPT.map(([doc]) => doc), ...ANSWERS.map(([, owner]) => owner)])];
   assert.deepEqual(named.filter((doc) => !paths.has(doc)), []);
 });

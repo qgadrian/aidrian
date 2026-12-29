@@ -318,6 +318,19 @@ test('the profile label says whether the profile governs the root or only the ag
   // A name the gate rejects, and a record no writer of this plugin left, reach the label no more than a routed name does.
   assert.equal(label('build', { aidrianRouting: { ...record, profile: 'private\ntext' } }), 'profile (unavailable)');
   assert.equal(label('build', { aidrianRouting: 'private text' }), 'no named profile');
+  // A root started from the configured default agent records no agent, and which half governs it then depends on the
+  // caller the hook pairs with that unset value, which no cockpit API reads. So a name under either key says nothing
+  // about what governs this root, and the row reports that rather than asserting one half of a profile.
+  for (const agent of [null, undefined]) {
+    assert.equal(label(agent, { aidrianRouting: record }), 'profile (unavailable)', String(agent));
+    assert.equal(label(agent, { coordinatorProfile: 'openai' }), 'profile (unavailable)', String(agent));
+    assert.equal(label(agent, { ...applied, aidrianRouting: { ...record, profile: 'openai-low' } }),
+      'profile (unavailable)', String(agent));
+    // With neither half named, every reading of such a root agrees that no profile governs it.
+    assert.equal(label(agent, {}), 'no named profile', String(agent));
+    assert.equal(label(agent, undefined), 'no named profile', String(agent));
+    assert.equal(label(agent, { aidrianRouting: 'private text' }), 'no named profile', String(agent));
+  }
 });
 
 // The slot truncates rather than wraps, and at 100 columns this label is the only cockpit text left on screen

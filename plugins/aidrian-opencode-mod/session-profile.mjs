@@ -109,7 +109,10 @@ function applyMessage(plan, before, profile, routed, entries) {
   const recorded = entries.length ? routingTable(entries) : 'No specialist model stays recorded for this session.';
   const message = [...profileNotice(profile, plan.metadata, before.fork), routed ? recorded : planTable(plan), ''];
   if (plan.agent !== undefined && before.agent !== plan.agent) message.push(`Agent: ${before.agent ?? 'default'} → ${plan.agent}. Its instructions and permissions apply from the next reply.`);
-  if (routed) message.push('The listed specialists this session spawns take these models. No dispatch is restricted.');
+  // Nothing is listed on the clear path, so the line that speaks of the listed specialists is gated on there being
+  // some: an empty record names what it returns the session to instead of describing a table it just said is absent.
+  if (routed && entries.length) message.push('The listed specialists this session spawns take these models. No dispatch is restricted.');
+  else if (routed) message.push('The specialists this session spawns go back to native inheritance. No dispatch was restricted, and none becomes restricted.');
   else if (plan.metadata.coordinatorProfile) message.push('Only listed specialists can receive new direct calls.');
   else message.push('Specialists not listed use the orchestrator model.');
   message.push('Specialists already started keep their model.');
@@ -120,6 +123,22 @@ function applyMessage(plan, before, profile, routed, entries) {
   if (entries.length) message.push(`Those specialists' context is sent to ${providersOf(entries).join(', ')} and may incur charges.`);
   message.push('Other sessions and saved defaults stay as they are.');
   return message.join('\n');
+}
+
+// What a failed apply tells the operator, which is not one sentence for both paths. The coordinator apply switched an
+// agent and a model, so the prompt is where to look and applying again is the way through. The assignments-only apply
+// switches neither: there is no agent or model to check there, and which of its three outcomes happened decides what
+// the session now holds. A refusal before the write sent nothing; a write that went out without answering leaves the
+// record unknown; and a write that landed on a root which became the coordinator is in the session and inert, since a
+// coordinator root reads its confirmed choices and never a record beside them, so applying again changes nothing.
+function failure(routed, reached, stored) {
+  if (!routed) return 'The profile may be only partly applied. Apply it again, or check the agent and model before the next prompt.';
+  if (reached === 'refused') return 'The specialist models were not recorded, and this session is exactly as it was. Apply the profile again while the session is idle.';
+  if (reached === 'sent') return 'The specialist models may or may not have been recorded: the write went out and did not answer. Read this session in the cockpit, then apply the profile again while it is idle.';
+  if (stored?.agent === coordinator) {
+    return `The specialist models were recorded, but this session is now on ${coordinator}, which reads its own confirmed choices and ignores that record, so nothing routes from it. Switch this session back to the primary it had, or apply the profile on ${coordinator} to restrict its dispatches instead.`;
+  }
+  return 'The specialist models may be only partly recorded. Apply the profile again while the session is idle, or apply native inheritance to it to clear the record.';
 }
 
 function applyTitle(name, routed, entries) {
@@ -173,6 +192,9 @@ export async function applyToSession(context, plan, { id, directory, name, check
   const assigned = assignedMetadata(plan, routed, entries);
   let pre;
   let stored;
+  // Where an assignments-only apply stopped, which decides what its failure message may claim about the session. The
+  // coordinator path switches an agent and a model before any of this, so it never reads this value.
+  let reached = 'refused';
   try {
     if (!routed) {
       await session.switchAgent({ sessionID: id, agent: plan.agent });
@@ -186,7 +208,9 @@ export async function applyToSession(context, plan, { id, directory, name, check
     if (routed && !sameChoices(pre, before.metadata ?? {}, authorization)) throw new Error('the authorization keys moved');
     const kept = Object.fromEntries(Object.entries(pre).filter(([key]) => !keys.includes(key)));
     // Last, so the profile label never names a profile whose model was not set.
+    reached = 'sent';
     await session.update({ sessionID: id, metadata: { ...kept, ...assigned } });
+    reached = 'written';
     stored = await session.get({ sessionID: id });
   } catch {
     stored = undefined;
@@ -202,7 +226,7 @@ export async function applyToSession(context, plan, { id, directory, name, check
   const intact = !routed ||
     (stored !== undefined && stored.agent !== coordinator && sameChoices(stored.metadata, pre ?? {}, preserved));
   if (switched || !intact || !sameChoices(stored?.metadata, assigned, keys)) {
-    throw new Error('The profile may be only partly applied. Apply it again, or check the agent and model before the next prompt.');
+    throw new Error(failure(routed, reached, stored));
   }
   if (routed) {
     const applied = entries.length ? `Profile ${name}` : 'Native inheritance';

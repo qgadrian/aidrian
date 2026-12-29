@@ -450,6 +450,21 @@ export function settings(context) {
     const root = await context.client.session.get({ sessionID: id });
     if (root?.id !== id) throw new Error('Cannot read the open session. Reopen the project and run the command again.');
     if (root.agent === coordinator) return apply(name, id, unchanged);
+    // A root started through `default_agent` carries no stored agent at all, and the dispatch hook pairs the calling
+    // agent with that stored value: under `"default_agent": "aidrian-coordinator"` the caller is the coordinator and
+    // the pair never matches, so a routing record written here would route nothing, while under any other default the
+    // same root routes from it. The cockpit cannot tell the two apart — the host exposes the prompt's model
+    // (`context.ui.model.current()`) and no agent beside it — so neither branch is the right one: the coordinator apply
+    // would switch the agent and write a restriction this root never confirmed, and the assignments-only apply would
+    // promise a routing that may never happen. Refuse instead, and name the one step that settles it.
+    if (root.agent == null) {
+      return dialog.alert({ title: "Select this session's agent first", message: [
+        'This session records no agent of its own, as a session started from the configured default agent does not.',
+        'Dispatch routing pairs the calling agent with the recorded one, so while this session records none, aidrian',
+        "cannot tell whether the saved default would restrict this session's own dispatches or only route the",
+        'specialists it spawns. Select the agent in the session, then run the command again. Nothing changed.',
+      ].join(' ') });
+    }
     return applySpecialists(name, id, unchanged, root);
   }
   async function use(name, saved, identity) {

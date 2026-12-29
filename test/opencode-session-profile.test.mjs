@@ -133,11 +133,16 @@ test('a failed write reports a partial application', async () => {
     assert.equal(state.stored.metadata, undefined);
   }
   // Clearing a record stores no key, so against a failed read every comparison holds vacuously: the routed path has
-  // to require that read rather than report success and take the agent off nothing.
+  // to require that read rather than report success and take the agent off nothing. This path switched neither an
+  // agent nor a model, so its message names neither and says instead what became of the record.
   const clear = { metadata: { aidrianRouting: {} } };
   const state = fixture({ metadata: { aidrianRouting: recorded } });
   state.fail = 'metadata';
-  await assert.rejects(state.routedApply(clear), /partly applied/u);
+  await assert.rejects(state.routedApply(clear), error => {
+    assert.match(error.message, /the write went out and did not answer/u);
+    assert.doesNotMatch(error.message, /check the agent and model|partly applied/u);
+    return true;
+  });
   assert.deepEqual(state.stored.metadata, { aidrianRouting: recorded }, 'the refused write changed nothing');
   assert.deepEqual(state.toasts, []);
   // The same hole through its other door: the write lands and the read after it fails.
@@ -148,7 +153,11 @@ test('a failed write reports a partial application', async () => {
     if (++reads === 3) throw new Error('offline');
     return read(input);
   };
-  await assert.rejects(late.routedApply(clear), /partly applied/u);
+  await assert.rejects(late.routedApply(clear), error => {
+    assert.match(error.message, /may be only partly recorded/u);
+    assert.doesNotMatch(error.message, /check the agent and model|partly applied/u);
+    return true;
+  });
   assert.deepEqual(late.stored.metadata, {}, 'the write landed, but the apply cannot prove it');
   assert.deepEqual(late.toasts, []);
 });
@@ -815,6 +824,30 @@ test('the command records the saved default for the specialists any non-coordina
   }
 });
 
+// A root started from the configured default agent records no agent at all, and the dispatch hook pairs the calling
+// agent with that unset value (`applyChoices` in orchestration.mjs): under `"default_agent": "aidrian-coordinator"`
+// the caller is the coordinator, the pair never matches, and a record written here would route no dispatch whatever,
+// while under any other default the same root routes from it. The cockpit cannot read the prompt's agent to tell the
+// two apart, so the command refuses rather than promise a routing or switch an agent nobody asked it to.
+test('the command refuses a root that records no agent, and claims no routing for it', async () => {
+  for (const agent of [null, undefined]) {
+    const state = fixture({ agent, metadata: { other: 1, ...structuredClone(confirmed) } });
+    const { menus, run } = defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' });
+    await run();
+    assert.deepEqual(state.calls, [], `${agent}: neither the record nor an agent is written`);
+    assert.deepEqual(state.confirms, [], String(agent));
+    assert.deepEqual(state.toasts, [], `${agent}: no success is reported for a record no dispatch would read`);
+    assert.deepEqual(state.stored.metadata, { other: 1, ...confirmed }, String(agent));
+    assert.equal(state.stored.agent, agent, String(agent));
+    assert.deepEqual(menus, [], String(agent));
+    const { title, message } = state.alerts[0];
+    assert.match(title, /agent first/u);
+    assert.match(message, /Select the agent in the session, then run the command again\./u);
+    assert.match(message, /Nothing changed\./u);
+    assert.doesNotMatch(message, /applied|spawns take/u, `${agent}: nothing is claimed to be applied`);
+  }
+});
+
 test('on a coordinator root the command stores the same apply and removes a stale routing record', async () => {
   const state = fixture({ agent: coordinator, metadata: { other: 1, aidrianRouting: recorded } });
   await defaultCommand(state, { projects: {}, cockpit: {}, personal: 'openai' }).run();
@@ -922,7 +955,13 @@ test('a pre-write read missing an authorization key writes nothing and reports a
       if (++reads === 2) delete value.metadata[key];
       return value;
     };
-    await assert.rejects(state.routedApply(), /partly applied/u, key);
+    // Nothing was sent, so the message says the session is exactly as it was rather than sending the reader to check
+    // an agent and a model this path never touched.
+    await assert.rejects(state.routedApply(), error => {
+      assert.match(error.message, /were not recorded, and this session is exactly as it was/u, key);
+      assert.doesNotMatch(error.message, /check the agent and model|partly applied/u, key);
+      return true;
+    }, key);
     assert.deepEqual(state.calls, [], `${key}: nothing is written`);
     assert.deepEqual(state.stored.metadata, before, key);
     assert.deepEqual(state.toasts, [], key);
@@ -939,12 +978,18 @@ test('an assignments-only apply that lost any key but the record reports a parti
       await write(input);
       delete state.stored.metadata[key];
     };
-    await assert.rejects(state.routedApply(), /partly applied/u, key);
+    await assert.rejects(state.routedApply(), error => {
+      assert.match(error.message, /may be only partly recorded/u, key);
+      assert.doesNotMatch(error.message, /check the agent and model|partly applied/u, key);
+      return true;
+    }, key);
     assert.deepEqual(state.toasts, [], key);
   }
 });
 
 // The mirror of the coordinator verifier's own agent assertion, which this path cannot use: its plan has no agent.
+// Here the record was written, so the message says so, and says that it routes nothing where it now sits rather than
+// asking for a retry that would land in the same place.
 test('an assignments-only apply refuses when the root became the coordinator during it', async () => {
   const state = fixture({ metadata: { other: 1 } });
   const { session } = state.context.client;
@@ -953,7 +998,14 @@ test('an assignments-only apply refuses when the root became the coordinator dur
     await write(input);
     state.stored.agent = coordinator;
   };
-  await assert.rejects(state.routedApply(), /partly applied/u);
+  await assert.rejects(state.routedApply(), error => {
+    assert.match(error.message, /were recorded, but this session is now on aidrian-coordinator/u);
+    assert.match(error.message, /ignores that record, so nothing routes from it/u);
+    assert.match(error.message, /Switch this session back to the primary it had, or apply the profile on aidrian-coordinator/u);
+    assert.doesNotMatch(error.message, /check the agent and model|partly applied|Apply it again/u);
+    return true;
+  });
+  assert.deepEqual(state.stored.metadata, { other: 1, aidrianRouting: recorded }, 'the write that landed is reported as landed');
   assert.deepEqual(state.toasts, []);
 });
 
@@ -969,7 +1021,12 @@ test('native inheritance clears the record on a non-coordinator root and leaves 
   assert.deepEqual(state.stored.metadata, rest, 'the filter removes the key and nothing re-adds it');
   assert.equal(state.stored.agent, 'build');
   assert.deepEqual(state.stored.model, { providerID: 'local', id: 'old' });
-  assert.equal(state.confirms.at(-1).title, "Clear this session's specialist models?");
+  const { title, message } = state.confirms.at(-1);
+  assert.equal(title, "Clear this session's specialist models?");
+  // Nothing is listed on this path, so no line may speak of the listed specialists or of models they take.
+  assert.match(message, /^No specialist model stays recorded for this session\.$/mu);
+  assert.match(message, /^The specialists this session spawns go back to native inheritance\. No dispatch was restricted, and none becomes restricted\.$/mu);
+  assert.doesNotMatch(message, /listed specialists|take these models|context is sent to/u);
   assert.deepEqual(state.toasts,
     ['Native inheritance applied to the specialists this session spawns. It stays on build with its own model.']);
 });

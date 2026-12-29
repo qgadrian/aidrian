@@ -1119,8 +1119,8 @@ the profile replaced, not to an empty profile. The
 session's model stays unless a native, team, personal project or terminal assignment sets one, and
 the agent becomes or stays `aidrian-coordinator`.
 
-On a root whose agent is **not** `aidrian-coordinator`, **Aidrian: Apply default profile** runs an assignments-only
-apply instead. Such a root confirmed no restriction, so the apply records the routing half alone: `aidrianRouting`,
+On a root whose agent is **not** `aidrian-coordinator` and which records one at all, **Aidrian: Apply default profile**
+runs an assignments-only apply instead. Such a root confirmed no restriction, so the apply records the routing half alone: `aidrianRouting`,
 holding the profile's name and one model per specialist the profile lists. It calls neither `switchAgent` nor
 `switchModel`, so the session keeps its own agent and model, and it writes no authorization — `coordinatorProfile`,
 `aidrianModels`, `aidrianNativeModels`, `aidrianFutureModels`, `aidrianEfforts`, `modelAlternatives` and
@@ -1131,12 +1131,30 @@ confirmed: the record is inert there, and a correction to a child it already sta
 Its confirmation lists one line per routed specialist with no Orchestrator row, says that those specialists take
 these models and that no dispatch is restricted, and names the distinct providers their context is sent to and that
 charges may follow. It names no agent change and no prompt cache, because neither happens.
-Afterwards the apply proves it left every other key as it found it, and raises the partial-application message
-rather than reporting success when a key went missing, when the read just before the write came back without one
-the confirmation was computed from, or when the root became the coordinator while it ran. A profile whose name the
+Afterwards the apply proves it left every other key as it found it, and reports a failure rather than success
+when a key went missing, when the read just before the write came back without one the confirmation was computed
+from, or when the root became the coordinator while it ran. That failure names neither an agent nor a model, since
+this path switches neither, and says instead what became of the record: that nothing was sent and the session is
+exactly as it was, that the write went out and did not answer, that the models may be only partly recorded, or, where
+the root became the coordinator, that the record was written but routes nothing there, naming switching the primary
+back and applying the profile on `aidrian-coordinator` as the two ways on. A profile whose name the
 session cannot record is refused before the confirmation: the name and the models are written together or not at all.
-On such a root the same command, with **Native inheritance** as the saved default, removes the routing record and
-nothing else, again switching neither the agent nor the model. That is the way out of recorded routing that does not
+
+A root that records **no** agent, which is what a session started from the configured `default_agent` does, as the
+routed proof above records, gets neither apply: the command says that the session records no agent, that aidrian therefore
+cannot tell whether the default would restrict its own dispatches or only route the specialists it spawns, and that
+selecting the agent in the session settles it. Nothing is written and nothing is switched. The reason is the pair the
+dispatch hook tests: under `"default_agent": "aidrian-coordinator"` the calling agent is the coordinator while the
+recorded one is unset, the pair never matches, and a routing record written there would route no dispatch at all;
+under any other default the same root routes from that record. Nothing the cockpit can read tells the two apart — the
+host exposes the prompt's model and no agent beside it — and the coordinator apply is no answer either, since it would
+switch the agent and write a restriction the root never confirmed. The picker's **Apply to this session** still works
+on such a root: it is the coordinator path, which switches the agent itself and so records the half it writes.
+On a root that records a non-coordinator agent, the same command with **Native inheritance** as the saved default
+removes the routing record and
+nothing else, again switching neither the agent nor the model. Its confirmation says that no specialist model stays
+recorded, that the specialists the session spawns go back to native inheritance, and that no dispatch was or becomes
+restricted; with nothing listed it names no models, no providers and no list. That is the way out of recorded routing that does not
 make the primary `aidrian-coordinator`, which the picker's own **Native inheritance** does: that scope applies
 through the orchestrator path above whatever the root's agent was.
 Where the saved default is **Native inheritance** and the session records no specialist models, the command says so
@@ -1201,8 +1219,13 @@ switching back does not restore the routing that was dormant.
 A record outlives a protocol rollback too. One written against a protocol 5 server stays in the metadata
 after that server returns to 4, where the bridge routes nothing while this row still reads the routed
 state. Clearing it needs no matching protocol; applying a named profile again does.
-`profile (unavailable)` means the cockpit cannot read the root, or cannot read
-the name of the profile that governs it. The profile menu's own `· This session:` line reads the same
+`profile (unavailable)` means the cockpit cannot read the root, cannot read
+the name of the profile that governs it, or cannot tell which half governs it at all. The last is a root that records
+no agent, as one started from the configured `default_agent` does: which half the dispatch hook reads there depends on
+the calling agent it pairs with that unset value, and no cockpit API reads the prompt's agent, so a name under either
+key says nothing about what governs this root and the row reports that rather than one half of a profile. Where such a
+root carries neither name, every reading of it agrees, and the row reads `no named profile`.
+The profile menu's own `· This session:` line reads the same
 two halves and adds the same note, so the menu that offers the apply never names a profile the row
 above it denies. The row sheds its tail first, and the tail is ` · subagents`, so a narrow terminal
 can cut the note and leave a routed root reading exactly like a restricted one; read that menu line

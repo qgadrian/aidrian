@@ -110,19 +110,31 @@ export function validProfileName(name) {
 // or rejected would route dispatches while this row named no profile, or named it unavailable. `applyToSession`
 // (session-profile.mjs) is the writer that holds it: it refuses before any dialog when a record with routable models
 // carries a name `validProfileName` rejects, and stores no key at all for one with nothing to route.
+//
+// A root started from the configured default agent records no agent at all, and which half governs it then depends on
+// the caller the hook pairs with that unset value: the coordinator under `"default_agent": "aidrian-coordinator"`,
+// where the pair never matches and neither half governs anything, and the primary itself under any other default,
+// where the record routes. Both halves cannot be read as the one in force, so a root carrying either name reports
+// `unknown` rather than half a record; where neither half carries a name, every reading agrees that no profile
+// governs it, and the row says so.
 function governing(session) {
   if (session.agent === coordinator) return { recorded: session.metadata?.coordinatorProfile, scope: '' };
-  return { recorded: session.metadata?.aidrianRouting?.profile, scope: ' · subagents' };
+  const routed = session.metadata?.aidrianRouting?.profile;
+  if (session.agent != null) return { recorded: routed, scope: ' · subagents' };
+  if (routed === undefined && session.metadata?.coordinatorProfile === undefined) return { recorded: undefined, scope: '' };
+  return { unknown: true };
 }
 
 // The profile the root session launched with or had applied, and the note its label adds. A saved default does not
 // reach sessions already open. No `name` means no profile governs that root; `(unavailable)` means the cockpit cannot
-// read the root, or cannot read the name of the profile that governs it.
+// read the root, cannot read the name of the profile that governs it, or cannot tell which half of a profile governs
+// it at all.
 export function rootProfile(sessions, id) {
   const root = id && sessions?.root(id);
   const session = root && sessions.get(root);
   if (!session || session.parentID) return { name: '(unavailable)', scope: '' };
-  const { recorded, scope } = governing(session);
+  const { recorded, scope, unknown } = governing(session);
+  if (unknown) return { name: '(unavailable)', scope: '' };
   if (recorded === undefined) return { scope: '' };
   if (!validProfileName(recorded)) return { name: '(unavailable)', scope: '' };
   return { name: recorded, scope };

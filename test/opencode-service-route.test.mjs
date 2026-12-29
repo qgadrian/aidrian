@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -61,6 +61,15 @@ test('the service record gives one header and never hands back the password', ()
     assert.equal(serviceRoute(record(dir, value)), null);
   }
   assert.equal(serviceRoute(join(dir, 'absent.json')), null);
+
+  // Loopback by its parsed hostname, brackets and port removed. Splitting `host` on a colon cannot match an IPv6
+  // record, so it read as no service at all: a false absence of a service that is there, rather than a refusal.
+  for (const url of ['http://[::1]:49374', 'http://localhost:49374', 'http://127.0.0.1:49374']) {
+    assert.equal(serviceRoute(record(dir, { url, password: PASSWORD }))?.origin, new URL(url).origin, url);
+  }
+  for (const url of ['http://[2001:db8::1]:49374', 'http://127.0.0.1.example.test:49374']) {
+    assert.equal(serviceRoute(record(dir, { url, password: PASSWORD })), null, url);
+  }
 });
 
 test('the record is found from the command environment alone, XDG_STATE_HOME included', () => {
@@ -71,8 +80,10 @@ test('the record is found from the command environment alone, XDG_STATE_HOME inc
 test('the route asks for one ascending page, then follows the cursor', () => {
   assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one'),
     'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc');
+  // The order is carried onto the page after a cursor too. No run has paged, live or in tests, so a later page asking
+  // for a different order than the first would be a difference nothing here would notice.
   assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { cursor: 'cur_next', limit: 2 }),
-    'http://127.0.0.1:49374/api/session/ses_one/message?limit=2&cursor=cur_next');
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=2&order=asc&cursor=cur_next');
   assert.ok(messageRoute('http://127.0.0.1:49374', 'a/b').includes('a%2Fb'));
 });
 
@@ -80,7 +91,7 @@ test('one entry type can be asked for alone, and only a type the route knows', (
   assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { type: 'user' }),
     'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc&type=user');
   assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { cursor: 'c', type: 'synthetic' }),
-    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&cursor=c&type=synthetic');
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc&cursor=c&type=synthetic');
   // The route refuses an unknown type with 400 rather than ignoring it, so one never reaches it from here.
   for (const type of ['notatype', '', null, 'USER', 'user; drop']) {
     assert.ok(!messageRoute('http://127.0.0.1:49374', 'ses_one', { type }).includes('type='), `${type} reached the route`);
@@ -91,43 +102,55 @@ test('one entry type can be asked for alone, and only a type the route knows', (
   }
 });
 
-test('the probe starts no process: a read is a request, never a command that could start a service', () => {
+test('the probe starts no process: it imports exactly the three built-ins a read needs and nothing else', () => {
   const source = readFileSync(new URL('../scripts/opencode-service-route-proof.mjs', import.meta.url), 'utf8');
-  // The import, however it is written, and a call to any of the launchers. `opencode api` is the command whose bare
-  // form starts a background service when none records itself, which is why a read here is a request instead.
   const code = source.split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n');
-  assert.ok(!/child_process/u.test(code), 'the probe imports a process launcher');
-  for (const spawner of ['spawn', 'spawnSync', 'execFile', 'execFileSync', 'exec', 'execSync', 'fork']) {
-    assert.ok(!new RegExp(`\\b${spawner}\\s*\\(`, 'u').test(code), `the probe calls ${spawner}`);
-  }
+  // The import set, not a list of spellings. A launcher moved behind a sibling module adds that module here, and a
+  // specifier built by concatenation needs a dynamic import or a require, which the next two assertions refuse.
+  // A blocklist of names let both of those through while naming every launcher it knew.
+  const imported = [...code.matchAll(/^\s*import\s[^;]*?from\s*'([^']+)'/gmu)].map(match => match[1]);
+  assert.deepEqual(new Set(imported), new Set(['node:fs', 'node:os', 'node:path']));
+  assert.ok(!/\bimport\s*\(/u.test(code), 'the probe imports a computed specifier');
+  assert.ok(!/\brequire\b/u.test(code), 'the probe reaches for require');
+  // `opencode api` is the command whose bare form starts a background service when none records itself, which is why
+  // a read here is a request. Its name never belongs in this script, in code or in a command it builds.
   assert.ok(!/opencode\s+api/u.test(code), 'the probe runs opencode api');
 });
 
-test('a page reaches the probe only with the service header, and a refusal reads as no rows', async t => {
-  const asked = [];
+// One stub service for the reads below: 401 without the header, 404 for a session it does not hold, an empty page for
+// the session that has none, and the fixture page for the rest.
+const stub = async (t, asked = []) => {
   const server = createServer((request, response) => {
     asked.push({ url: request.url, authorization: request.headers.authorization ?? null });
     if (request.headers.authorization !== `Basic ${Buffer.from(`opencode:${PASSWORD}`).toString('base64')}`) {
       response.writeHead(401).end('{"error":"unauthorized"}');
       return;
     }
-    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(PAGE));
+    if (request.url.startsWith('/api/session/ses_unknown/')) {
+      response.writeHead(404).end('{"error":"not found"}');
+      return;
+    }
+    const body = request.url.startsWith('/api/session/ses_empty/') ? { data: [], cursor: { previous: null, next: null } } : PAGE;
+    response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const port = server.address().port;
-  const dir = home();
-  record(join(dir), { id: 'svc', version: '2.6.7', url: `http://127.0.0.1:${port}`, pid: 1, password: PASSWORD });
   const state = mkdtempSync(join(tmpdir(), 'aidrian-state-'));
-  const { mkdirSync, copyFileSync } = await import('node:fs');
   mkdirSync(join(state, 'opencode'));
-  copyFileSync(join(dir, 'service.json'), join(state, 'opencode', 'service.json'));
+  writeFileSync(join(state, 'opencode', 'service.json'),
+    JSON.stringify({ id: 'svc', version: '2.6.7', url: `http://127.0.0.1:${port}`, pid: 1, password: PASSWORD }));
+  return { port, state, asked, env: { XDG_STATE_HOME: state } };
+};
 
-  assert.deepEqual(await main(['ses_one'], { XDG_STATE_HOME: state }),
+test('a page reaches the probe only with the service header, and a refusal reads as no rows', async t => {
+  const { port, env, asked } = await stub(t);
+
+  assert.deepEqual(await main(['ses_one'], env),
     { status: 200, count: 2, types: { user: 1, assistant: 1 }, first: 1798539937834, last: 1798539941928, more: true });
 
   // The Human's own prompts asked for apart, which is the read that leaves every other entry's text unrequested.
-  assert.equal((await main(['ses_one', 'user'], { XDG_STATE_HOME: state })).status, 200);
+  assert.equal((await main(['ses_one', 'user'], env)).status, 200);
 
   const wrong = { origin: `http://127.0.0.1:${port}`, authorization: 'Basic wrong' };
   assert.deepEqual(await readPage(wrong, 'ses_one'), { status: 401, rows: null, cursor: undefined });
@@ -137,8 +160,74 @@ test('a page reaches the probe only with the service header, and a refusal reads
 
   // No session id, an entry type the route does not know, and no service record where the command can read it each
   // report the absence rather than reading.
-  assert.deepEqual(await main([], { XDG_STATE_HOME: state }), { status: 'no session id given' });
-  assert.deepEqual(await main(['ses_one', 'notatype'], { XDG_STATE_HOME: state }), { status: 'no such entry type' });
+  assert.deepEqual(await main([], env), { status: 'no session id given' });
+  assert.deepEqual(await main(['ses_one', 'notatype'], env), { status: 'no such entry type' });
   assert.deepEqual(await main(['ses_one'], { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-empty-')) }),
     { status: 'no service records itself where this command can read it' });
+});
+
+test('a session the service does not hold reads as no rows, and a session with none reads as a count of zero', async t => {
+  const { env, state } = await stub(t);
+  const route = serviceRoute(join(state, 'opencode', 'service.json'));
+
+  // 404 is the status the whole design turns on: a `--standalone` session, and a session that has been deleted, are
+  // both this answer. Everything downstream of a transcript reader treats "no prompts" as unattended, so a 404 that
+  // read as an empty conversation would turn every transcript-dependent check off instead of refusing.
+  assert.deepEqual(await readPage(route, 'ses_unknown'), { status: 404, rows: null, cursor: undefined });
+  assert.deepEqual(await main(['ses_unknown'], env), { status: 404, rows: null });
+
+  // A page of none is the other thing, and must not read the same: the service answered, and the answer is zero.
+  assert.deepEqual(await readPage(route, 'ses_empty'), { status: 200, rows: [], cursor: null });
+  assert.deepEqual(await main(['ses_empty'], env),
+    { status: 200, count: 0, types: {}, first: null, last: null, more: false });
+});
+
+test('a record whose service has stopped is a failed read, not an absence, and never a rejection', async t => {
+  // A port with nothing behind it is the live shape of a service that recorded itself and then stopped: the case
+  // needs a real refused connection, because the point is that it ends in a status and not an unhandled rejection.
+  // This starts a listener and closes it, not a child process.
+  const closed = createServer(() => {});
+  await new Promise(resolve => closed.listen(0, '127.0.0.1', resolve));
+  const port = closed.address().port;
+  await new Promise(resolve => closed.close(resolve));
+
+  const state = mkdtempSync(join(tmpdir(), 'aidrian-stopped-'));
+  mkdirSync(join(state, 'opencode'));
+  writeFileSync(join(state, 'opencode', 'service.json'),
+    JSON.stringify({ id: 'svc', version: '2.6.7', url: `http://127.0.0.1:${port}`, pid: 1, password: PASSWORD }));
+
+  assert.deepEqual(await main(['ses_one'], { XDG_STATE_HOME: state }), { status: 'unreachable', rows: null });
+  // A body that is not a page is the same kind of answer: the read failed, and no page of none is invented for it.
+  const route = { origin: 'http://127.0.0.1:1', authorization: 'Basic x' };
+  const notJson = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('not json'); } });
+  assert.deepEqual(await readPage(route, 'ses_one', {}, notJson), { status: 'unreachable', rows: null, cursor: undefined });
+  // Four refusals, four shapes: none of them is any other.
+  const statuses = ['no session id given', 'no such entry type', 'no service records itself where this command can read it', 'unreachable'];
+  assert.equal(new Set(statuses).size, 4);
+});
+
+test('nothing the probe prints carries the password or the header it becomes', async t => {
+  const { env, state } = await stub(t);
+  const header = `Basic ${Buffer.from(`opencode:${PASSWORD}`).toString('base64')}`;
+  const base64 = Buffer.from(`opencode:${PASSWORD}`).toString('base64');
+  const printed = [];
+  const real = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug };
+  for (const name of Object.keys(real)) console[name] = (...args) => printed.push(args.map(String).join(' '));
+  t.after(() => Object.assign(console, real));
+  try {
+    // Every path a run can take, so a log added anywhere in the call graph is captured, not only one on success.
+    await main(['ses_one'], env);
+    await main(['ses_one', 'user'], env);
+    await main(['ses_unknown'], env);
+    await main([], env);
+    await main(['ses_one'], { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-none-')) });
+    serviceRoute(join(state, 'opencode', 'service.json'));
+    await readPage({ origin: 'http://127.0.0.1:1', authorization: header }, 'ses_one');
+  } finally {
+    Object.assign(console, real);
+  }
+  const output = printed.join('\n');
+  for (const secret of [PASSWORD, base64, header]) {
+    assert.ok(!output.includes(secret), 'the probe printed the credential');
+  }
 });

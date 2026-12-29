@@ -36,7 +36,8 @@ import { readUnattendedMark } from '../lib/unattended-mark.mjs';
 
 // The hook's body, for the payload `input`; `start` is when the call began, 0 for the hook's own process (lib/hook-io.mjs
 // callHook).
-export async function handle(input, { start = 0 } = {}) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input, { start = 0 } = {}) {
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
   const project = findProject(cwd);
   const config = project ? loadConfig(project).config : null;
@@ -56,6 +57,7 @@ export async function handle(input, { start = 0 } = {}) {
   await block(input, 'tracker-guard', denial.reason, { match: denial.match, project, config });
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The project run rule's refusal of the call in `input`, or null. Who calls comes from the session's marks alone

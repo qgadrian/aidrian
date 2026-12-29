@@ -77,7 +77,8 @@ let callStart = 0;
 
 // The hook's body, for the payload `input`; `start` is when the call began, 0 for the hook's own process (lib/hook-io.mjs
 // callHook).
-export async function handle(input, { start = 0 } = {}) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input, { start = 0 } = {}) {
   callStart = start;
   budget = start + guardBudget(process.env);
   try {
@@ -103,6 +104,7 @@ async function resumeCost(input) {
   if (refusal) await block(input, 'resume-cost', refusal.reason, { match: refusal.match });
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The deadline of the call in `input`, which started at `start`: the held budget for a call the guards' deadline would

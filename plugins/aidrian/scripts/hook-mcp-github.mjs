@@ -35,7 +35,8 @@ const READY_TOOLS = new Set(['mcp__github__update_pull_request', 'mcp__github__u
 
 // The hook's body, for the payload `input`; `start` is when the call began, 0 for the hook's own process (lib/hook-io.mjs
 // callHook).
-export async function handle(input, { start = 0 } = {}) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input, { start = 0 } = {}) {
   const { tool, given: toolInput } = githubCall(input.tool_name, input.tool_input ?? {});
   // A call of a tool this guard holds a rule for is a judged call, the other half of the ways a merge can be made, so
   // it refreshes the session's guard receipt as the Bash rules do (lib/guard-receipt.mjs). A tool it holds no rule for
@@ -73,4 +74,5 @@ export async function handle(input, { start = 0 } = {}) {
   if (reason) await block(input, 'review-gate', reason);
 }
 
+export const handle = withAttemptWarning('PreToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

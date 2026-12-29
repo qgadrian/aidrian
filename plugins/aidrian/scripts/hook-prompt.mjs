@@ -15,7 +15,8 @@ import { findProject } from '../lib/project.mjs';
 import { readText } from '../lib/transcript.mjs';
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   if (input.agent_id) return;
   const project = findProject(typeof input.cwd === 'string' ? input.cwd : process.cwd());
   if (!project) return;
@@ -29,6 +30,7 @@ export async function handle(input) {
   if (out.length) print(out.join('\n'));
 }
 
+export const handle = withAttemptWarning('UserPromptSubmit', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The handoff lines, or none. Never throws: a store it cannot read leaves the prompt as it is.

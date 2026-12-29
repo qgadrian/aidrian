@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 
 import { SOURCE_FOLDER, registration, removalChange } from '../plugins/aidrian/lib/agent-registration.mjs';
 import { failedRemovalLine, remove } from '../plugins/aidrian/lib/agents-cli.mjs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, EXTERNAL_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { DEFINITION_CAP, SCAN_BUDGET } from '../plugins/aidrian/lib/hosts/claude-code-agents.mjs';
 import { GENERATED_MARKER, TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { faultEnv } from './agents-sync-fault.mjs';
@@ -1813,7 +1813,7 @@ test('the caveats come before the first write, not after the last', async (t) =>
   // R7-19: each index is held to being found **and** earlier than the role's line. `indexOf` returns -1 for a caveat
   // that was never printed, and -1 is less than any index, so comparing the two alone passed on the very absence this
   // is here to catch.
-  for (const caveat of [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
+  for (const caveat of [PERMISSION_CAVEAT, EXTERNAL_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
     const at = printed.indexOf(caveat);
     assert.ok(at >= 0, `not printed: ${caveat}\n${result.stdout}`);
     assert.ok(at < role, `printed after the role's own line: ${caveat}\n${result.stdout}`);
@@ -2246,7 +2246,7 @@ test('every mode says what the rules a generated role carries mean', async (t) =
   for (const args of [['preview'], ['sync', '--opencode', '--dry-run'], ['sync', '--opencode', '--check'], ['sync', '--opencode']]) {
     const { stdout } = await run(...args);
     // The wording itself is pinned once, in test/opencode-agent-files.test.mjs; these modes are held to printing it.
-    for (const caveat of [PERMISSION_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
+    for (const caveat of [PERMISSION_CAVEAT, EXTERNAL_CAVEAT, PRECEDENCE_CAVEAT, ATTENDED_CAVEAT]) {
       assert.ok(stdout.includes(caveat), `${args.join(' ')}: ${stdout}`);
     }
     assert.doesNotMatch(stdout, /not sandboxed/, args.join(' '));

@@ -446,10 +446,10 @@ test('a worktree row has exactly its six checked fields; the reader drops one th
   }
 });
 
-test('worktreeCalls reads aidrian worktree new through the shared lexer, with the folder each runs in and its place', () => {
+test('worktreeCalls reads aidrian worktree new through the shared lexer, with the folder each runs in', () => {
   const branches = (command) => worktreeCalls(command, '/here').map(({ branch }) => branch);
-  assert.deepEqual(worktreeCalls('aidrian worktree new feat/x', '/here'), [{ branch: 'feat/x', folder: '/here', at: 0 }]);
-  assert.deepEqual(worktreeCalls('cd /repo && aidrian worktree new --base origin/main feat/x --slug x --fetch', '/here'), [{ branch: 'feat/x', folder: path.resolve('/repo'), at: 0 }], 'the folder an absolute cd names, as this system resolves it');
+  assert.deepEqual(worktreeCalls('aidrian worktree new feat/x', '/here'), [{ branch: 'feat/x', folder: '/here' }]);
+  assert.deepEqual(worktreeCalls('cd /repo && aidrian worktree new --base origin/main feat/x --slug x --fetch', '/here'), [{ branch: 'feat/x', folder: path.resolve('/repo') }], 'the folder an absolute cd names, as this system resolves it');
   assert.deepEqual(branches('cd sub && aidrian worktree new feat/x'), [], 'a relative cd: the payload may name the folder the line started in or ended in');
   assert.deepEqual(branches('node /p/plugins/aidrian/lib/cli.mjs worktree new feat/y --reuse-existing'), ['feat/y']);
   for (const command of ['aidrian worktree new "$B"', 'aidrian worktree new -x', 'aidrian worktree new feat/x --plan', 'aidrian worktree new --plan=1 feat/x',
@@ -461,17 +461,16 @@ test('worktreeCalls reads aidrian worktree new through the shared lexer, with th
 });
 
 test('worktreeCalls takes the calls that open the line joined by &&, and what follows them may print', () => {
-  const calls = (command) => worktreeCalls(command, '/here').map(({ branch, at }) => [branch, at]);
-  assert.deepEqual(calls('aidrian worktree new feat/x && npm test'), [['feat/x', 0]]);
-  assert.deepEqual(calls('aidrian worktree new feat/x;'), [['feat/x', 0]], 'a trailing ; ends the line');
-  assert.deepEqual(calls('aidrian worktree new feat/a && aidrian worktree new feat/b && npm test'), [['feat/a', 0], ['feat/b', 1]]);
-  assert.deepEqual(calls('X=1; aidrian worktree new feat/x && echo done'), [['feat/x', 0]], 'a bare assignment prints nothing');
-  assert.deepEqual(calls('aidrian worktree new "$B" && aidrian worktree new feat/b'), [['feat/b', 1]], 'a call the shell fills in keeps its place');
-  assert.deepEqual(calls('aidrian worktree new feat/a 2>/dev/null && npm test'), [['feat/a', 0]], 'its error output may go elsewhere');
-  assert.deepEqual(calls('aidrian worktree new feat/x\n'), [['feat/x', 0]], 'a trailing newline ends the line');
-  assert.deepEqual(calls('aidrian worktree new feat/x && npm test | tee log'), [['feat/x', 0]], 'a pipe inside a command after the calls');
-  assert.deepEqual(calls('aidrian worktree new feat/a && aidrian worktree new feat/b | jq .'), [['feat/a', 0]], 'a call piped elsewhere is left out, the one before it kept');
-  assert.deepEqual(calls('aidrian worktree new feat/a && aidrian worktree new feat/b --base "$(git rev-parse HEAD)"'), [['feat/a', 0]],
+  const calls = (command) => worktreeCalls(command, '/here').map(({ branch }) => branch);
+  assert.deepEqual(calls('aidrian worktree new feat/x && npm test'), ['feat/x']);
+  assert.deepEqual(calls('aidrian worktree new feat/x;'), ['feat/x'], 'a trailing ; ends the line');
+  assert.deepEqual(calls('aidrian worktree new feat/a && aidrian worktree new feat/b && npm test'), ['feat/a', 'feat/b']);
+  assert.deepEqual(calls('X=1; aidrian worktree new feat/x && echo done'), ['feat/x'], 'a bare assignment prints nothing');
+  assert.deepEqual(calls('aidrian worktree new "$B" && aidrian worktree new feat/b'), ['feat/b'], 'a call the shell fills in is read as a call and returns no branch');
+  assert.deepEqual(calls('aidrian worktree new feat/a 2>/dev/null && npm test'), ['feat/a'], 'its error output may go elsewhere');
+  assert.deepEqual(calls('aidrian worktree new feat/x\n'), ['feat/x'], 'a trailing newline ends the line');
+  assert.deepEqual(calls('aidrian worktree new feat/x && npm test | tee log'), ['feat/x'], 'a pipe inside a command after the calls');
+  assert.deepEqual(calls('aidrian worktree new feat/a && aidrian worktree new feat/b --base "$(git rev-parse HEAD)"'), ['feat/a'],
     'a substitution that may print its errors ends the calls before the command that holds it');
   for (const command of [
     // Something that may print comes first.
@@ -482,7 +481,7 @@ test('worktreeCalls takes the calls that open the line joined by &&, and what fo
     'aidrian worktree new feat/a && aidrian worktree new feat/b; npm test', 'aidrian worktree new feat/x && npm test; cat saved.json',
     'aidrian worktree new feat/x && npm test || cat saved.json', "aidrian worktree new feat/x <<'EOF'\nbody\nEOF\ncat saved.json",
     // Its output goes elsewhere, or runs beside another command's.
-    'aidrian worktree new feat/x | jq .', 'aidrian worktree new feat/x > out.json && cat out.json', 'aidrian worktree new feat/x & cat saved.json',
+    'aidrian worktree new feat/x > out.json && cat out.json', 'aidrian worktree new feat/x & cat saved.json',
     'aidrian worktree new feat/x && npm test & cat saved.json', 'aidrian worktree new feat/x &', 'aidrian worktree new feat/x && npm test &',
     '! aidrian worktree new feat/x && cat saved.json', 'X=1 || aidrian worktree new feat/x && cat saved.json',
     // A substitution in the lead whose error output reaches the call's output.
@@ -490,16 +489,41 @@ test('worktreeCalls takes the calls that open the line joined by &&, and what fo
   ]) assert.deepEqual(calls(command), [], command);
 });
 
-test('createdWorktrees pairs each call with the result at its place, and takes only a created one of its branch', () => {
+test('worktreeCalls keeps a call whose own output goes through a filter, which can drop its result but not move it', () => {
+  const calls = (command) => worktreeCalls(command, '/here').map(({ branch }) => branch);
+  assert.deepEqual(calls('aidrian worktree new feat/x | jq .'), ['feat/x'], 'the result is one line, so a filter has the whole of it or none');
+  assert.deepEqual(calls('cd /repo && aidrian worktree new feat/x --base origin/main 2>&1 | tail -15'), ['feat/x'],
+    'the shape a session writes to keep a long bootstrap out of its context');
+  assert.deepEqual(calls('aidrian worktree new feat/a && aidrian worktree new feat/b | jq .'), ['feat/a', 'feat/b'], 'the calls before it are kept too');
+  assert.deepEqual(calls('aidrian worktree new feat/x |& tail -2'), ['feat/x'], 'a pipe that takes its error output with it');
+  assert.deepEqual(calls('aidrian worktree new feat/a | tail -2 && aidrian worktree new feat/b'), ['feat/a'],
+    'the filter ends the calls, so a call after it records nothing rather than reading a result through it');
+  for (const command of [
+    // A filter ends the calls, so what follows it may not run after a call that failed.
+    'aidrian worktree new feat/x | tail -2; cat saved.json', 'aidrian worktree new feat/x | tail -2\ncat saved.json',
+    'aidrian worktree new feat/x | tail -2 || cat saved.json',
+  ]) assert.deepEqual(calls(command), [], command);
+});
+
+test('createdWorktrees pairs each call with the result naming its branch, and takes only a created one', () => {
   const line = (branch, fields = {}) => JSON.stringify({ status: 'created', worktree_path: `/w/${branch}`, branch, ...fields });
   const blocked = JSON.stringify({ status: 'blocked', phase: 'validate', reason: 'x' });
   const made = (command, output) => createdWorktrees(command, '/here', output).map(({ branch, path: tree }) => [branch, tree]);
   assert.deepEqual(made('aidrian worktree new a', `noise\n${line('a')}\n`), [['a', '/w/a']], 'a line of another shape is skipped');
   assert.deepEqual(made('aidrian worktree new a && npm test', `${line('a')}\ntest output\n${line('b')}\n`), [['a', '/w/a']]);
   assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b', `${line('a')}\n${line('b')}\n`), [['a', '/w/a'], ['b', '/w/b']]);
-  assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b', `${blocked}\n${line('b')}\n`), [], 'a refused call ran nothing after it, so no later place is a call`s');
+  assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b', `${blocked}\n${line('b')}\n`), [], 'a refused call ran nothing after it, so a result below it is no call`s');
   assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b', `${line('a')}\n${blocked}\n`), [['a', '/w/a']], 'a refusal after it leaves an earlier call`s result');
-  assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b && cat saved', `${line('a')}\n${line('a')}\n${line('b')}\n`), [['a', '/w/a']], 'a result at another call`s place');
+  assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b && cat saved', `${line('a')}\n${line('a')}\n${line('b')}\n`), [['a', '/w/a'], ['b', '/w/b']],
+    'a repeated result shifts nothing: each call takes the one naming its own branch');
+  assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b', `${line('b')}\n${line('a')}\n`), [['a', '/w/a'], ['b', '/w/b']],
+    'the order the results were read in decides nothing');
+  assert.deepEqual(made('aidrian worktree new a && aidrian worktree new b', `${line('b')}\n`), [['b', '/w/b']],
+    'a result that never reached the output leaves its own call with none, not with the next result');
+  assert.deepEqual(made('aidrian worktree new a 2>&1 | tail -20', `${line('a')}\n`), [['a', '/w/a']], 'a filter that keeps the result records the worktree');
+  assert.deepEqual(made('aidrian worktree new a 2>&1 | grep -v status', 'nothing of it\n'), [], 'a filter that drops it records nothing');
+  assert.deepEqual(made('aidrian worktree new "$B" && aidrian worktree new b', `${line('a')}\n${line('b')}\n`), [['b', '/w/b']],
+    'a call whose branch the shell fills in takes no result, and leaves the next call its own');
   for (const output of [null, '', line('a', { status: 'planned' }), blocked, line('a', { worktree_path: 'w/rel' }), line('a..b'), `x ${line('a')}`, '{"status":"created"']) {
     assert.deepEqual(made('aidrian worktree new a', output), [], String(output));
   }

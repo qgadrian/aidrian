@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { ATTENDED_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
+import { ATTENDED_CAVEAT, EXTERNAL_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { declaredServers, sources, specialist } from './opencode-specialist-source.mjs';
 
 // `read` is the inventory reader, a parameter so a test can count what it cannot otherwise observe: an ESM named import
@@ -21,6 +21,7 @@ export function projectSpecialists(project, ids, warn, read = declaredServers) {
   // the reader who needs the precedence risk and the pointer, not the review line alone. The guide said this reader
   // already got them; only the first was printed.
   warn(PERMISSION_CAVEAT);
+  warn(EXTERNAL_CAVEAT);
   warn(PRECEDENCE_CAVEAT);
   warn(ATTENDED_CAVEAT);
   return { agents };

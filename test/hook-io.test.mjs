@@ -2,6 +2,7 @@
 // test's own process as a host runs its script (test/hook-call.mjs).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { GIT_TIMEOUT_MS, runGit } from '../plugins/aidrian/lib/git.mjs';
-import { block, callHook, isMain, print } from '../plugins/aidrian/lib/hook-io.mjs';
+import { block, callHook, captureHookOutput, deny, exitHook, HookExit, isMain, print } from '../plugins/aidrian/lib/hook-io.mjs';
 import { hookCall } from './hook-call.mjs';
 
 test('a hook that cannot resolve how it was started runs: a gate that cannot tell is not skipped', () => {
@@ -59,4 +60,74 @@ test('a hook call starts with no stopped git call, as a fresh process does', asy
     process.env.PATH = saved;
   }
   assert.equal((await hookCall(script, { cwd: dir })).stdout, '0\n', 'the hook ran git again');
+});
+
+test('invocation capture composes before exit without replacing stderr or leaking into the next call', async () => {
+  const result = await callHook(() => {
+    const capture = captureHookOutput((stdout, code) => ({ stdout: `${stdout}composed ${code}\n`, stderr: 'advisory\n' }));
+    try {
+      print('original');
+      deny('original reason');
+    } finally {
+      capture.restore();
+    }
+  }, {});
+  assert.deepEqual(result, { status: 2, stdout: 'original\ncomposed 2\n', stderr: 'original reason\nadvisory\n' });
+  assert.equal((await callHook(() => print('next'), {})).stdout, 'next\n');
+});
+
+test('capture overflow and failed finalization flush unchanged original output', async () => {
+  const long = 'x'.repeat(256 * 1024);
+  let composed = 0;
+  const output = await callHook(() => {
+    const capture = captureHookOutput(() => { composed += 1; return { stdout: 'wrong' }; });
+    print(long);
+    print('tail');
+    capture.restore();
+  }, {});
+  assert.equal(composed, 0);
+  assert.equal(output.stdout, `${long}\ntail\n`);
+  const failed = await callHook(() => {
+    const capture = captureHookOutput(() => { throw new Error('finalizer failed'); });
+    try { print('original'); deny('reason'); } finally { capture.restore(); }
+  }, {});
+  assert.deepEqual(failed, { status: 2, stdout: 'original\n', stderr: 'reason\n' });
+});
+
+test('real process finalizes captured stdout before deny exits', () => {
+  const module = pathToFileURL(path.join(import.meta.dirname, '../plugins/aidrian/lib/hook-io.mjs')).href;
+  const source = `import { captureHookOutput, print, deny } from ${JSON.stringify(module)}; captureHookOutput((stdout) => ({stdout: stdout + 'finalized\\n', stderr: 'advisory\\n'})); print('original'); deny('reason');`;
+  // process-proof: process.exit must synchronously flush captured stdout and retain the original exit status.
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.equal(result.stdout, 'original\nfinalized\n');
+  assert.equal(result.stderr, 'reason\nadvisory\n');
+});
+
+test('deferred exits stop the body and finalize only after preparation, preserving the first exit', async () => {
+  const order = [];
+  const result = await callHook(() => {
+    const capture = captureHookOutput((stdout) => {
+      order.push('finish');
+      return { stdout, stderr: 'advisory\n' };
+    }, { deferExit: true });
+    try {
+      try {
+        print('original');
+        deny('original reason');
+        assert.fail('denied body resumed');
+      } catch (error) {
+        assert.ok(error instanceof HookExit);
+        assert.equal(capture.exitCode, 2);
+      }
+      assert.deepEqual(order, []);
+      order.push('prepare');
+      capture.finish(capture.exitCode);
+    } finally {
+      capture.restore();
+    }
+    exitHook(capture.exitCode);
+  }, {});
+  assert.deepEqual(order, ['prepare', 'finish']);
+  assert.deepEqual(result, { status: 2, stdout: 'original\n', stderr: 'original reason\nadvisory\n' });
 });

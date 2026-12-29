@@ -25,7 +25,8 @@ const MAY_RECORD = /push|\bpr\b|\bworktree\b/u;
 const LINKS_BUDGET_MS = 1000;
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   const command = input.tool_input?.command;
   if (typeof command !== 'string') return;
   if (typeof input.session_id !== 'string' || typeof input.cwd !== 'string' || !path.isAbsolute(input.cwd)) return;
@@ -66,6 +67,7 @@ export async function handle(input) {
   }
 }
 
+export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The check-run rows of a finished call, appended to the session's record: all of them in the project of the call's

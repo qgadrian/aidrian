@@ -16,7 +16,8 @@ const MARKDOWN = /\.(md|markdown|mdx)$/i;
 const MAX_REPORTED = 10;
 
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
-export async function handle(input) {
+import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
+async function body(input) {
   const edit = fileEditOf(input);
   const file = edit?.file;
   const introduced = edit?.shape === 'write' ? edit.content : edit?.shape === 'edit' ? edit.newText : undefined;
@@ -38,4 +39,5 @@ export async function handle(input) {
   deny(lines.join('\n'));
 }
 
+export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);

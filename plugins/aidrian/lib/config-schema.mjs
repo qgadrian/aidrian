@@ -6,6 +6,9 @@ import { modelChoices } from './hosts/index.mjs';
 
 // The project folder format this plugin reads. A format change raises it and documents the migration.
 export const VERSION = 1;
+// The existing whole-hour domain shared by config validation and conservative checkpoint preflight.
+export const ISSUE_HOURS_MIN = 1;
+export const ISSUE_HOURS_MAX = 24;
 
 // The `github.reviewer` that turns the review bot off, as null does.
 export const NO_REVIEWER = 'none';

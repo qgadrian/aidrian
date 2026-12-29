@@ -96,6 +96,11 @@ Exit 75 with a `retry:` line is a refusal that may pass, such as a ledger anothe
 
 ## Halt
 
+A recovery request is an attended choice, not a retry or a generic resume. Report its exact request-bound
+recover/start-over commands and preserved-source location to the Human. Never answer it, supply exclusion
+patterns or use full-auto/custody to settle it. A present-branch start-over skips only the unfinished-file offer.
+Keep reporting owed results; the request pauses new starts across the run, not sessions already running.
+
 A halt is host-wide, such as a failed sandbox proof, and waits on a person, but for one the start of its own issue may
 lift: a cause that begins `<key> attempt <n> found its environment broken:` or `the start of <key> attempt <n> failed
 its proof:`. In a cause that says `found its environment broken:`, the text after it is the issue's session's own

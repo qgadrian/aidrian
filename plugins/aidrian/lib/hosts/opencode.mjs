@@ -226,10 +226,14 @@ export default {
   },
   // A marked call reads under its standard name, as the shell tool reads as Bash and the file tools as Edit and Write.
   hookInput: (input) => (payloadMark(input) ? standardPayload(input) : input),
-  // Its file tools and their inputs, from the tool schemas of OpenCode 2.4.1's source (core/src/tool/plugin/), not from a
-  // recorded live payload: `write` { path, content }, `edit` { path, oldString, newString, replaceAll }, and `patch`
-  // { patchText } in the `*** Begin Patch` format. A call reaches a hook as Edit or Write with its input as OpenCode
-  // gave it, and lib/hosts/index.mjs fileEditOf reads it by `raw_tool_name`, the name this list holds.
+  // Its file tools and their inputs, read on 2026-12-29 from the installed OpenCode 2.7.0's own tool schemas and not
+  // from a recorded live payload: `write` { path, content }, `edit` { path, oldString, newString, replaceAll }, and
+  // `patch` { patchText }, whose `*** Begin Patch` format that same bundle carries. `write`'s schema declares those
+  // two keys and no others — `path`, "Path to the file to write to", and `content` — so `filePath` is none of its
+  // input: where that bundle reads `path ?? filePath` it is a consumer mapping a call to file locations, and what the
+  // adapter owes that spelling belongs to a reader of these schemas rather than to this list. A call reaches a hook as
+  // Edit or Write with its input as OpenCode gave it, and lib/hosts/index.mjs fileEditOf reads it by `raw_tool_name`,
+  // the name this list holds.
   fileEditTools: ['edit', 'write', 'patch'],
   fileEdit(tool, given) {
     if (tool === 'write') return { shape: 'write', file: given.path, content: given.content, targets: [given.path] };
@@ -293,6 +297,8 @@ export default {
   nestedGlobs: ['**/.opencode', '**/.opencode/**', '**/opencode.json', '**/opencode.jsonc', '**/.agents', '**/.agents/**'],
   mainCheckoutPaths: { folders: [], settings: [] },
   capabilities: {
+    attemptWarningDelivery: ({ event, code }) => (code === 0 && ['SessionStart', 'PostToolUse'].includes(event))
+      || (code === 2 && ['PreToolUse', 'PostToolUse', 'Stop'].includes(event)),
     // Tool guards are optional and cannot attest to a question answer. Even a partial
     // shell marker keeps feedback decisions in the Human's independent shell.
     feedbackOwnShell: env => env.OPENCODE === '1' || Boolean(env.OPENCODE_SESSION_ID),
@@ -358,7 +364,7 @@ export default {
     // reading configuration alone, says nothing of whether one of them ran or changed a call.
     laterPlugins,
     // Setup detection cannot confirm which guards run in a session.
-    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup, and the subagent delivery check, which writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes; until it is on, a handoff file exists only where the agent wrote it. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
     // No handoff continue route runs here, so no start carries a model or an effort on, and session.handoff.models.opencode

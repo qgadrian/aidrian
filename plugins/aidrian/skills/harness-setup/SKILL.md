@@ -43,7 +43,7 @@ with their fixes, and say to run this skill again from a task worktree (`aidrian
 ## 2. Ask
 
 Take each answer the request gives as given. Ask only the missing ones, one at a time:
-AskUserQuestion in Claude Code, one question in the reply in Codex.
+AskUserQuestion in Claude Code, one question in the reply in Codex and on OpenCode.
 
 | Question | Holds when | Choices, default | Where the answer goes |
 | --- | --- | --- | --- |
@@ -53,7 +53,6 @@ AskUserQuestion in Claude Code, one question in the reply in Codex.
 | Q4 Names | config.json or `.aidrian.local.json` sets `names` | Two names and a scope, asked as written below; default `the Human` and the host's name | Team: config.json `names`. One developer: the git-ignored `.aidrian.local.json`. Default: nothing written. |
 | Q7 Working style | config.json sets `decisions.maxMode` | As `references/recipes.md` asks it; default none | That file |
 | Q5 Main-checkout guard | config.json has `git.mainCheckout.guard: true`, or Q7 is hands-on (yes) | Turn it on? Default no | `git.mainCheckout.guard: true`, the last write of the run. |
-| Q8 Session guards, OpenCode only | no OpenCode install this run saw, or a check here said it asks for them | As `references/recipes.md` asks it; default keep | Nothing written: the report prints them. |
 | Q6 Team install, Claude Code only | `.claude/settings.json` has both keys of the setup block | Commit `.claude/settings.json` so Claude Code offers the plugin to everyone? Default yes | The settings block of `references/setup-files.md`. In Codex, not asked: the report prints that file's Codex install link. |
 
 Never show a question's `Q` label. Ask Q4 as `references/names-question.md` writes it.
@@ -78,8 +77,9 @@ it writes the docs, runs `aidrian check` and `aidrian lint` until both exit 0, w
 when Q5 is yes as the very last write, and runs `aidrian check` once more, read-only.
 When the checks cannot pass, it returns `blocked` naming what the Human must approve, and writes no guard.
 After the last dispatch, run `aidrian check` and `aidrian lint` here, read-only.
+Then ask Q8, the session-guard question of `references/recipes.md`, from that check's OpenCode warning, as step 2 asks.
 
-**Done when** this session ran both commands after the last dispatch.
+**Done when** both commands ran after the last dispatch, and Q8 is answered or skipped.
 
 ## 5. Report onboarding
 

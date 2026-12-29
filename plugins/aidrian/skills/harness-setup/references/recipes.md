@@ -35,15 +35,19 @@ also run whole tracker projects with no one watching? Two choices, in this order
 Q8 of the `harness-setup` skill. The choice sits on OpenCode's own plugin entry and not in `.aidrian/config.json`, so no
 recipe sets it and setup writes it nowhere: the report prints the lines the Human applies.
 
-Ask it whenever this run saw an OpenCode install and no `aidrian check` of this run said that install asks for the
-guards. This run saw one when the session itself is on OpenCode, or when a check here printed the OpenCode warning,
-whichever came first. Only the clause "This install asks for them" skips the question, as the opt-in already made.
-Every other state asks, the unknown ones among them: a check that could not run at all, as on a project with no
-project folder yet, and a clause that says a config file could not be read, leave the install state unread, not off,
-so the question is still asked and the report says the state was never read. The gate never rests on the clause
-"This install asks for none of them": the check prints that clause only for a project whose folder already exists, and
-step 1 runs before any write, so a gate waiting for it would skip every project being set up from nothing, which is
-most of what this flow is for.
+It is asked in step 4, from the `aidrian check` this session runs after the last dispatch, and never in step 2. That
+check runs with the project folder written, so it reads OpenCode's own config files and prints the OpenCode warning
+whatever host this session is on. Step 1's check cannot: a project being set up from nothing has no project folder
+yet, so that run stops at "no project folder at or above ...", prints neither clause, and names no install. A gate
+reading step 1 would therefore skip every greenfield run, and, were it to ask the session's own host instead, every
+greenfield run that is not on OpenCode. The question writes nothing and nothing waits on it, so it costs nothing to
+ask it last, before the report.
+
+Ask it whenever that check printed the OpenCode warning and its clause is not "This install asks for them", which is
+the opt-in already made and the only state that skips the question. Every other state asks, the unknown ones among
+them: a clause saying a config file could not be read leaves the install state unread, not off, so the question is
+still asked and the report says the state was never read. Where the run writes nothing at all, as in a guarded main
+checkout, no check of this session names an install either, and the report names the choice unasked instead.
 With nobody there to answer, such as a run handed every other answer up front, keep the default, change nothing, and
 report the question as not asked. It never blocks a setup, and no answer to it is ever assumed.
 This question belongs to an onboarding run. A project that passes every readiness item goes straight to step 6, which
@@ -59,13 +63,15 @@ Two choices, in this order:
    session there then gets the **config guard**, which stops a subagent writing `.aidrian/config.json` or this
    machine's switches, and with it the handoff, project-run, confine and attempt-clone guards; the **Bash rules**
    `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark; the **GitHub** checks that
-   decide the same two on a direct call; and the **child-Stop** checks of what a subagent reports, its evidence check
-   among them.
-   Four more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
+   decide the same two on a direct call; the first rule of the **tracker** check, which whatever `tracker.enabled` says
+   lets no session merge or mark a pull request ready through a tracker's own tool; and the **child-Stop** checks of
+   what a subagent reports, its evidence check among them.
+   Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked
-   file in the main checkout on `git.mainCheckout.guard: true`, which Q5 asks for in this same run; the Bash rule
+   file in the main checkout on `git.mainCheckout.guard: true`, which Q5 asks for in this same run; and the Bash rule
    `public-text`, which keeps a private word out of public GitHub text, on `github.publicText.patterns` or a word in
-   the git-ignored `.banned-terms.local`; and the **tracker** checks of a direct call on `tracker` in config.json.
+   the git-ignored `.banned-terms.local`. The rest of the tracker check, its judgement of a call against
+   `tracker.writeTools`, waits on `tracker` in config.json, which Q1 answers.
    What it costs: calls OpenCode makes through Code Mode, its own wrapper for MCP tools, are refused while the guards
    are on, so wrapped MCP tooling that works today stops working, and a server set `codemode: false` is judged like any
    other call. Every tool whose standard name the bridge cannot read is refused too, a **session move** among them,

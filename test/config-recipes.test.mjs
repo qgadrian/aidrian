@@ -170,12 +170,8 @@ const GUARD_QUESTION = 'The session-guard question: OpenCode only';
 const SKILL = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/harness-setup/SKILL.md'), 'utf8');
 
 test('the setup flow offers the session guards on OpenCode, names each check they add, and defaults to off', () => {
-  const row = SKILL.split('\n').find((line) => line.startsWith('| Q8 Session guards'));
-  assert.ok(row, 'the setup skill has no session-guard question row');
-  assert.match(row, /OpenCode only/u, 'the row does not scope the question to the host whose entry carries the option');
-  assert.match(row, /`references\/recipes\.md`/u, 'the row does not name the reference that asks it');
-  assert.match(row, /default keep/u, 'the row does not default to keeping the install as it is');
-  assert.match(row, /Nothing written/u, 'the row does not say the answer writes no file');
+  assert.match(SKILL, /Then ask Q8, the session-guard question of `references\/recipes\.md`/u, 'the setup skill never asks the question');
+  assert.ok(SKILL.includes('`references/recipes.md`'), 'the skill does not name the reference that asks it');
 
   const offer = section(SETUP, GUARD_QUESTION);
   assert.ok(offer, `the setup reference has no "${GUARD_QUESTION}" section`);
@@ -187,8 +183,9 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   // What the option buys, read from the "turn them on" choice alone: choice one carries the same phrases as the
   // negative list of what a default install does not run, so a loop over the whole section passes on a choice two that
   // promises nothing but "extra safety". One phrase per blocking route the option admits.
-  const turnOn = offer.slice(offer.indexOf('2. **Turn the session guards on**'));
-  assert.ok(turnOn, 'the offer has no "turn them on" choice');
+  const at = offer.indexOf('2. **Turn the session guards on**');
+  assert.notEqual(at, -1, 'the offer has no "turn them on" choice');
+  const turnOn = offer.slice(at);
   for (const [route, phrase] of Object.entries(ROUTE_PHRASES)) {
     assert.ok(turnOn.includes(phrase), `the "turn them on" choice names nothing for ${route}`);
   }
@@ -199,9 +196,16 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   assert.ok(turnOn.includes('config guard'), 'the "turn them on" choice does not name the config guard');
   // A check a project key has to arm is promised with that key beside it, never as something the option delivers by
   // itself: for three of the four recipes this same flow offers, the three below do nothing until the key is set.
+  const gatedAt = turnOn.indexOf('Three more wait on a key');
+  assert.notEqual(gatedAt, -1, 'the choice no longer separates what waits on a key from what does not');
+  const whatever = turnOn.slice(0, gatedAt);
   for (const [key, phrase] of Object.entries(CONFIG_GATED)) {
     assert.match(turnOn, new RegExp(`${phrase}[^.]*${key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'), `the offer promises ${phrase} with no key beside it`);
+    assert.ok(!whatever.includes(phrase), `${phrase} waits on ${key}, so it is promised among what lands whatever the project configures`);
   }
+  // The mirror of that over-promise: a check that binds whatever the key says belongs in the unconditional half, or
+  // the offer holds back from a project what it in fact gets.
+  assert.match(whatever, TRACKER_FIRST_RULE, 'the tracker check`s key-independent first rule is not promised unconditionally');
   // And what it costs, so the choice can be made from the prompt alone.
   assert.match(turnOn, /Code Mode/u, 'the cost does not name the wrapper whose calls are refused');
   assert.match(turnOn, /standard name the bridge cannot read is refused[^.]*session move/u, 'the cost does not name the unknown-tool refusal and the session move');
@@ -215,14 +219,19 @@ test('the setup flow offers the session guards on OpenCode, names each check the
 });
 
 // The checks the option admits that a project key still has to arm, each with the key and the words the offer promises
-// it in. The write rule's refusal and `public-text` are read back from the code below, so a check that stops being
-// config-gated, or starts being, fails here instead of leaving the offer promising what a default project never gets.
+// it in. Every one of the four is read back from the code below, so a check that stops being config-gated, or starts
+// being, fails here instead of leaving the offer promising what a default project never gets, or holding back what it
+// delivers whatever the project sets. The tracker's entry covers its write-tools judgement alone: its first rule binds
+// whatever `tracker.enabled` says, which is why the offer promises that half unconditionally.
 const CONFIG_GATED = {
   '`agents`': 'agent gate',
   '`git.mainCheckout.guard: true`': 'write rules',
   '`github.publicText.patterns`': '`public-text`',
-  '`tracker`': 'tracker',
+  '`tracker.writeTools`': 'rest of the tracker check',
 };
+// The half of the tracker check that binds whatever the key says, and so belongs in the unconditional list: the words
+// the offer promises it in, and the words it may not be promised in behind a key.
+const TRACKER_FIRST_RULE = /whatever `tracker\.enabled` says\s+lets no session merge or mark a pull request ready through a tracker's own tool/u;
 
 test('the offer promises no check a default project never gets, and the keys it names are the ones that arm them', () => {
   const publicText = readFileSync(path.join(ROOT, 'plugins/aidrian/lib/rules/github/public-text.mjs'), 'utf8');
@@ -231,6 +240,18 @@ test('the offer promises no check a default project never gets, and the keys it 
   // The per-agent gates come from the `agents` key, which the gate hook's own first line states.
   assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-agent-gates.mjs'), 'utf8').split('\n')[0],
     /per-agent tool gates, `agents` in config\.json/u, 'the agent gate no longer reads the `agents` key');
+  // The main-checkout write refusal is behind the project's own guard key, and the tracker's write-tools judgement
+  // behind its key, while the tracker hook's first rule binds whatever that key says. Without these three reads the
+  // offer could name a key for a check that stopped needing one, and this case would stay green.
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/lib/rules/main-checkout/checkout.mjs'), 'utf8'),
+    /if \(!config\.git\.mainCheckout\.guard\) return null;/u, 'the main-checkout write refusal no longer waits on the guard key');
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/lib/tracker-guard.mjs'), 'utf8'),
+    /if \(!tracker\.writeTools\.some\(/u, 'the tracker judgement no longer reads tracker.writeTools');
+  const trackerHook = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-tracker-pre.mjs'), 'utf8').replace(/\s+/gu, ' ');
+  assert.match(trackerHook, /First, whatever the working copy's `tracker\.enabled` says, the project run rule/u,
+    'the tracker hook`s first rule now waits on tracker.enabled, so the offer may no longer promise it unconditionally');
+  assert.match(trackerHook, /no session merges or marks a pull request ready through a tracker's tool/u,
+    'that first rule no longer holds a merge or a ready mark, which is what the offer promises of it');
   // Three of the four recipes this flow offers set none of the three keys a recipe could set, so a promise with no key
   // beside it would be false for most of what the flow writes.
   const unset = names.filter((name) => !has(recipe(name), 'git.mainCheckout.guard'));
@@ -256,14 +277,26 @@ test('the session-guard question still fires for a project with no project folde
   assert.match(printed, /no project folder at or above/u, 'the check no longer stops at the missing project folder');
   assert.doesNotMatch(printed, /asks for (?:none of )?them/u, 'the check now says what the install asks for with no project folder');
 
-  const row = SKILL.split('\n').find((line) => line.startsWith('| Q8 Session guards'));
-  const held = row.split('|')[2];
-  assert.doesNotMatch(held, /asks for none of them/u, 'the question is skipped on a clause a project with no project folder never sees');
-  assert.match(held, /asks for them/u, 'the question is not skipped on the one clause that means the opt-in is already made');
+  // The question hangs off the step 4 check, which runs with the project folder written and so names the install on
+  // every host. In step 2 it could only read step 1's check, which prints nothing here, or the session's own host,
+  // which would skip every greenfield run that is not on OpenCode.
+  const step = (from, to) => SKILL.slice(SKILL.indexOf(from), SKILL.indexOf(to));
+  const ask = step('## 2. Ask', '## 3.');
+  const check = step('## 4.', '## 5.');
+  assert.doesNotMatch(ask, /[Ss]ession guard/u, 'the question is asked in step 2, which runs before the project folder exists');
+  assert.match(check, /Then ask Q8, the session-guard question of `references\/recipes\.md`, from that check's OpenCode warning/u,
+    'step 4 does not ask the question from the check that names the install');
+  assert.match(check, /After the last dispatch, run `aidrian check`[^.]*read-only\./u, 'step 4 no longer runs the check the question reads');
+  assert.match(check, /\*\*Done when\*\*[^\n]*Q8 is answered or skipped/u, 'step 4 does not finish on the question');
+
   const offer = section(SETUP, GUARD_QUESTION);
-  assert.match(offer, /never rests on the clause "This install asks for none of them"/u, 'the offer does not say which clause the gate may not wait for');
-  assert.match(offer, /project with no project folder yet[^.]*unread, not off/u, 'the offer does not read a check that could not run as the unknown it is');
+  assert.match(offer, /asked in step 4[^.]*after the last dispatch, and never in step 2/u, 'the offer does not say which check the gate reads');
+  assert.match(offer, /whatever host this session is on/u, 'the offer does not say the gate holds on every host');
+  assert.match(offer, /skip every greenfield run, and[^.]*every\s+greenfield run that is not on OpenCode/u,
+    'the offer does not say which runs a step 1 gate and a host gate would each miss');
+  assert.match(offer, /could not be read leaves the install state unread, not off/u, 'the offer does not read an unreadable state as the unknown it is');
   assert.match(offer, /goes straight to step 6, which\s+asks nothing/u, 'the offer does not say where a set-up project meets the choice instead');
+  assert.doesNotMatch(offer, /the session itself is on OpenCode/u, 'the offer still rests on the host, which a greenfield run off OpenCode cannot satisfy');
 });
 
 for (const name of names) {

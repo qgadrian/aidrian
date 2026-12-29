@@ -249,7 +249,8 @@ test('the offer promises no check a default project never gets, and the keys it 
 test('the session-guard question still fires for a project with no project folder, where onboarding starts', (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-greenfield-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  execFileSync('git', ['init', '-q', dir]);
+  // process-proof: the gate rests on what the command prints at step 1, which only a run of the installed CLI shows;
+  // no git repository is made, because the folder walk alone decides this answer.
   const { stdout, stderr } = spawnSync(CLI, ['check'], { cwd: dir, encoding: 'utf8', env: { ...process.env, XDG_STATE_HOME: XDG } });
   const printed = stdout + stderr;
   assert.match(printed, /no project folder at or above/u, 'the check no longer stops at the missing project folder');

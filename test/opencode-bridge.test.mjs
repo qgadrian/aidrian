@@ -1846,6 +1846,27 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   }
 });
 
+// Every version a Hooks-table cell names. A host version is the only kind these cells carry, so this reads each one,
+// not only a version after the word OpenCode: a bare `on 2.6.4`, as two Outstanding cells write their history, counts.
+const tableVersions = (cell) => [...cell.matchAll(/\d+\.\d+\.\d+/gu)].map(([found]) => found);
+
+// What the Outstanding cells say about the host version they were read on, which is all this reads: never whether the
+// sentence around a version is true. `unread` is every version a cell names that no Verified cell of the table names,
+// so a reason justified against a version the page has moved off fails instead of going unread. The allowed set is
+// every version the table was verified on, not the newest alone: two rows cite an older one as history on purpose, and
+// the newest alone would ask for that history to be deleted rather than for a claim to be re-read. `noVersion` catches
+// the edit that would otherwise defeat `unread` — dropping the version from a reason that still names the host — for
+// the rows whose script never runs and that have nothing in its place, whose whole cell is such a claim.
+function staleReasons(rows) {
+  const readOn = new Set(rows.flatMap((row) => tableVersions(row.verified)));
+  return {
+    unread: rows.flatMap((row) => tableVersions(row.why).filter((found) => !readOn.has(found))
+      .map((found) => `${row.script}: ${found}`)),
+    noVersion: rows.filter((row) => row.runs === 'no' && row.native === 'none'
+      && /OpenCode/u.test(row.why) && tableVersions(row.why).length === 0).map((row) => row.script),
+  };
+}
+
 // The inventory the page owes every shared hook: the route this host installs for it, what the host does in its place,
 // and either the work that is left or the input the host does not supply. The route column is derived, so the page
 // cannot drift from the shipped list; the last two are prose, held to the shape a reader can act on.
@@ -1865,10 +1886,23 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
       assert.match(row.why, /`[^`]+`/u, `${row.script} names the missing input exactly`);
     }
   }
+  assert.deepEqual(staleReasons(rows), { unread: [], noVersion: [] },
+    'each reason is read on a version the table was verified on, and names one where it names the host');
   assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
     ['hook-enter-worktree.mjs', 'hook-ask.mjs', 'hook-plan-exit.mjs']);
   assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
     ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
+});
+
+test('the reason check is red for a version the table was not verified on, and for a reason that drops the version it named', () => {
+  const stale = PAGE.replace('OpenCode 2.6.7 does move', 'OpenCode 2.4.1 does move')
+    .replace('OpenCode 2.6.7 has Plan', 'OpenCode 2.4.1 has Plan');
+  assert.deepEqual(staleReasons(hookRows(stale)).unread,
+    ['hook-enter-worktree.mjs: 2.4.1', 'hook-plan-exit.mjs: 2.4.1'], 'a version no row of the table was verified on');
+  // Deleting the version is what defeats `unread` alone, so the same two rows stay red through `noVersion`.
+  const dropped = stale.replaceAll('OpenCode 2.4.1 ', 'OpenCode ');
+  assert.deepEqual(staleReasons(hookRows(dropped)), { unread: [], noVersion: ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs'] },
+    'a reason that still names the host and no version');
 });
 
 test('the installed route cell is red for a route added, dropped, or moved to another callback', () => {

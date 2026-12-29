@@ -3033,7 +3033,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-session-start.mjs` | `SessionStart` on `context`, `SubagentStart` on `context` | yes | — | live on OpenCode 2.6.4 (root session, project names) | |
 | `hook-prompt.mjs` | `UserPromptSubmit` on `prompt` | no | native prompt context | - | Native prompt context delivers the shared names reminder on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-agent-gates.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | Root writes verified on a Git installation; child writes in the test bridge ([Session ids](#session-ids)) |
-| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. `opencode_worktree_create` makes a worktree and no OpenCode 2.4.1 tool moves a session into one, so no call carries the worktree this rule reads. |
+| `hook-enter-worktree.mjs` | `PreToolUse` on `execute.before`, no call matches | no | none | - | Missing input: a call the leaf names `EnterWorktree`. OpenCode 2.6.7 does move a session into a registered worktree, with `opencode_session_move` ([coordinated sessions](#coordinated-sessions-and-personal-settings)); the leaf maps that name to no standard one, so the call selects no route and never reaches this rule's subagent and `path` checks. Where the blocking route runs the bridge refuses every session move as `move`, which is this plugin's own refusal and no host behaviour. |
 | `hook-bash.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [root probe](#live-bash-probe) covers shell rules and the [child probes](#child-guard-probes) cover pending merges and views. Independent shells remain outside the check. |
 | `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
 | `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
@@ -3042,7 +3042,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook |
 | `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
 | `hook-agent-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
-| `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode 2.4.1 registers no plan mode to leave, so no call carries an approved plan to record. |
+| `hook-plan-exit.mjs` | `PostToolUse` on `execute.after`, no call matches | no | none | - | Missing input: a call the leaf names `ExitPlanMode`. OpenCode 2.6.7 has Plan as a primary agent beside Build, but a session leaves it by switching agents, `session.switchAgent`, which is no tool call and carries an agent id alone, so no call carries an approved plan to record. |
 | `hook-tracker-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-tracker-read-proof.mjs` verified that a direct read recorded the expected workspace and allowed an identical retry of a refused write against an inert tracker. |
 | `hook-compact.mjs` | `PreCompact` on `compaction` | no | native summary context | - | Native compaction context supplies the same static checklist on 2.6.6. The test route delivered it on 2.6.4. Refusal remains unverified. |
 | `hook-stop.mjs` | `Stop` on `experimental.idle` | yes | — | live on OpenCode 2.6.4 (root) | Disposable Git installations delivered the announcement warning and token reminder. A scripted model loaded the handoff skill. CI replays the threshold pair. Transcript-dependent checks remain unverified. |
@@ -3290,7 +3290,7 @@ its reason.
 `test/opencode-bridge.test.mjs` holds each name to a `hooks.json` matcher and to no name the leaf returns, and fails
 when a plain tool name of a matcher is none the leaf maps, no other host's own name, and not on this list.
 
-- `EnterWorktree`: OpenCode has no such tool.
+- `EnterWorktree`: OpenCode has no such tool. `opencode_session_move` does its job on 2.6.7, under a name the leaf maps to no standard one.
 - `ExitPlanMode`: OpenCode has no such tool.
 - `NotebookEdit`: OpenCode has no such tool.
 - `Task`: Claude Code's older name of `Agent`, which OpenCode's `subagent` tool reads as.
@@ -3331,7 +3331,9 @@ names no such tool. An entry that ends in `*` is a family.
 
 - `execute`: Code Mode's own tool, which runs a program of other tools; a call inside it reaches the hooks under that tool's name, with `codemode` true.
 - `opencode_session_*`: `rename` and `move` a session, `search` and `read` sessions behind the `sqlite_fts` flag,
-  and `interrupt` one behind the `full_codemode` flag.
+  and `interrupt` one behind the `full_codemode` flag. `move` into a directory inside a worktree the project has
+  registered does `EnterWorktree`'s job, which no `opencode_worktree_*` tool does; the leaf maps it to no standard
+  name, so no gate of this plugin's reads it ([the hook row](#hooks)).
 - `opencode_worktree_*`: create, list, and remove a repository's worktrees; none moves the session into one, as `EnterWorktree` does.
   The adapter does not treat removal as a file edit, but OpenCode 2.6.6 uses the same `edit` permission
   for both. See [Limits](#limits) before approving a request.

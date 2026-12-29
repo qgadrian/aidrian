@@ -1080,8 +1080,8 @@ that already names a model, a correction, a call from inside a child session and
 list are left alone as well. Nothing here refuses: no missing role, model difference or malformed record stops
 the call. The two halves never cross. A coordinator caller on such a root does not read its routing record, and
 a coordinator root reads the confirmed choices above and never a routing record beside them, so routing follows
-the pair of agents and not one half of it. The assignments-only apply under **Apply to this session** below is what
-writes that record; the bridge reads one a session already carries.
+the pair of agents and not one half of it. The assignments-only apply that **Aidrian: Apply default profile** runs
+below is what writes that record; the bridge reads one a session already carries.
 
 `node scripts/opencode-profile-proof.mjs --native` uses a disposable standalone project and
 loopback provider. On OpenCode 2.6.6 it inspects a synthetic custom specialist through the live
@@ -1135,8 +1135,10 @@ Afterwards the apply proves it left every other key as it found it, and raises t
 rather than reporting success when a key went missing, when the read just before the write came back without one
 the confirmation was computed from, or when the root became the coordinator while it ran. A profile whose name the
 session cannot record is refused before the confirmation: the name and the models are written together or not at all.
-On such a root **Native inheritance** removes the routing record and nothing else, again switching neither the agent
-nor the model. That is the way out of recorded routing that does not make the primary `aidrian-coordinator`.
+On such a root the same command, with **Native inheritance** as the saved default, removes the routing record and
+nothing else, again switching neither the agent nor the model. That is the way out of recorded routing that does not
+make the primary `aidrian-coordinator`, which the picker's own **Native inheritance** does: that scope applies
+through the orchestrator path above whatever the root's agent was.
 Where the saved default is **Native inheritance** and the session records no specialist models, the command says so
 and writes nothing. A coordinator apply rewrites the whole profile key set, so it removes a stale routing record
 with it.

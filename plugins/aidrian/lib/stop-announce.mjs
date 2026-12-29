@@ -86,10 +86,16 @@ function announcePatterns(actor) {
 const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
 
 // What defers an action past this turn, read in that action's own clause, never paragraph-wide (waitsOn): a date, a
-// later session, work marked as someone's own, or the action handed to an owner, whoever that is. "up to date" and
-// "up to three times" hand nothing over, so an owner has to follow.
+// later session, or work marked as someone's own.
 // A date word inside a path or an identifier, as in a branch named `feature/later`, is none of that and defers nothing.
-const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:is|are)\s+up\s+to\s+(?!date\b|\d)|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
+//
+// "is up to <owner>" is deliberately not here. Three review rounds tried it: the phrase reads the same when the owner
+// holds the action ("reviewing the diff is up to Adrian"), when the owner holds what the action examines ("I will
+// review whether approval is up to Adrian"), and when no owner follows at all ("up to date", "up to three times").
+// Telling them apart needs the sentence parsed, not matched. The two errors are not equal: a reminder this check
+// withholds is the very failure it exists to catch, while one it asks for costs the sentence of a send-back, which the
+// reason's own last line answers. So a handoff phrased that way asks for a turn, and nothing here silences it.
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)/iu;
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
 // matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.

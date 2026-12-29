@@ -2807,9 +2807,11 @@ When a message mentions a merge using "merged" and its last paragraph starts wit
 assignment. All announcement reminders ask for the same scope check, including “I'll continue working”
 or “we will continue with” anywhere in the closing paragraph. It can continue only unfinished, authorized work. A merge report by itself
 requests no extra turn. Explicit deferrals such as “tomorrow” or “in the next session”, and assignments marked
-“responsibility”, or handed to an owner in the action's own clause (“reviewing the diff is up to Adrian”, “pushing the
-branch is up to the release team”, where “up to date” and “up to three times” hand nothing over),
-skip this check, for one named action as much as for “I'll continue working”. Each named action in
+“responsibility”, skip this check, for one named action as much as for “I'll continue working”.
+A handoff phrased as “reviewing the diff is up to Adrian” does not: that wording reads the same when the owner holds
+what the action examines (“I will review whether approval is up to Adrian”) and when no owner follows it at all
+(“up to date”), and a reminder withheld is this check's own failure where a spare one costs the sentence it sends.
+Each named action in
 the paragraph is read with its own clause, so one put off to tomorrow neither asks for a turn nor silences another the
 same paragraph names for this one; a start phrase such as “I'll now” defers only through “continue”, and where it and a
 named action begin at the same place, the start phrase is the one read.

@@ -942,18 +942,25 @@ test('--check tells a folder it may not read from one with no package in it', { 
     assert.deepEqual(denied(() => read(searched)), { unknown: 'EACCES' },
       `${whose}: a readable copy further up masked a folder the lookup would have read first`);
 
-    // **And no folder is read after the answer is decided** (R6-12): one search path on a stalled mount would hold the
-    // whole report behind a diagnosis there already is. Which folders were asked for is what shows it, so the list is
-    // handed over through a proxy that records each index as it is taken.
-    const asked = [];
-    const watched = new Proxy([modules, fallback], {
-      get(folders, key) {
-        if (typeof key === 'string' && /^\d+$/u.test(key)) asked.push(folders[key]);
-        return folders[key];
-      },
-    });
-    denied(() => read({ resolve: Object.assign(() => '', { paths: () => watched }) }));
-    assert.deepEqual(asked, [modules], `${whose}: a folder was read after the answer was decided`);
+    // **And no folder is read after the answer is decided, whichever answer decides it** (R6-12, R7-14): one search
+    // path on a stalled mount would hold the whole report behind a diagnosis there already is, and a probe that stops
+    // for a denial and reads on past a package it found still pays for that mount. Which folders were asked for is
+    // what shows it, so each list is handed over through a proxy that records every index as it is taken.
+    const watch = (folders) => {
+      const asked = [];
+      const watched = new Proxy(folders, {
+        get(list, key) {
+          if (typeof key === 'string' && /^\d+$/u.test(key)) asked.push(list[key]);
+          return list[key];
+        },
+      });
+      return { asked, from: { resolve: Object.assign(() => '', { paths: () => watched }) } };
+    };
+    for (const [first, rest, answered] of [[modules, fallback, { unknown: 'EACCES' }], [fallback, modules, { where: fallback }]]) {
+      const { asked, from } = watch([first, rest]);
+      assert.deepEqual(denied(() => read(from)), answered, `${whose}: the nearer folder did not decide the answer`);
+      assert.deepEqual(asked, [first], `${whose}: a folder was read after the answer was decided`);
+    }
   }
 });
 

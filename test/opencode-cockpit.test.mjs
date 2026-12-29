@@ -319,8 +319,9 @@ test('the profile label says whether the profile governs the root or only the ag
   assert.equal(label('build', { aidrianRouting: { ...record, profile: 'private\ntext' } }), 'profile (unavailable)');
   assert.equal(label('build', { aidrianRouting: 'private text' }), 'no named profile');
   // A root started from the configured default agent records no agent, and which half governs it then depends on the
-  // caller the hook pairs with that unset value, which no cockpit API reads. So a name under either key says nothing
-  // about what governs this root, and the row reports that rather than asserting one half of a profile.
+  // caller the hook pairs with that unset value, which no cockpit API reads. So a name under either key says nothing by
+  // itself about what governs this root: this row reads no configured default, which the Apply default profile command
+  // resolves from the terminal's own data store, and the row reports that rather than asserting one half of a profile.
   for (const agent of [null, undefined]) {
     assert.equal(label(agent, { aidrianRouting: record }), 'profile (unavailable)', String(agent));
     assert.equal(label(agent, { coordinatorProfile: 'openai' }), 'profile (unavailable)', String(agent));

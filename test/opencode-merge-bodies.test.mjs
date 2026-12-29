@@ -377,10 +377,14 @@ const HELD_BACK = HELD_BACK_DRAFT.filter((row) => row.state === 'SKIPPED').map((
 // drops the superseded failure before the policy sees it, so `ready` is given with a row the forge reported that
 // failed and sits in no list of the answer. A fixture without both cannot tell those descriptions apart, which is the
 // blindness this case exists to remove, one layer up. So both are in the rows the claim is read over.
+// R3-6: the two halves read different rows, because each needs a shape the other spoils. `SWEEP` is the bookkeeping
+// alone - no job of the project's own in it at all - which is the case the second claim is about: `ready` where
+// nothing that could prove the head even ran. A `Tests` row in it, however it got there, makes that case something
+// else. The replaced run therefore lives beside it in `REPLACED`, for the claim about what the verdict omits.
 const SUPERSEDED = { name: 'Tests', state: 'FAILURE', run: 1, workflowId: 9, event: 'pull_request' };
 const SWEEP = [{ name: 'Label sweep', state: 'SUCCESS' }, { name: '🔎 Detect Changes', state: 'SUCCESS' },
-  { name: 'Deploy preview', state: 'SKIPPED' },
-  SUPERSEDED, { name: 'Tests', state: 'SUCCESS', run: 2, workflowId: 9, event: 'pull_request' }];
+  { name: 'Deploy preview', state: 'SKIPPED' }];
+const REPLACED = [...SWEEP, SUPERSEDED, { name: 'Tests', state: 'SUCCESS', run: 2, workflowId: 9, event: 'pull_request' }];
 // The third thing `ready` excuses, which only a draft has: a row held back there, named under `draft_skips` rather
 // than `skipped`, while every required row ran and passed, so the verdict is `ready` with a row that did not run.
 const READY_DRAFT = [{ name: 'Tests', state: 'SUCCESS' }, { name: 'Docs', state: 'SKIPPED' }];
@@ -406,28 +410,35 @@ const CLAIMS = [
     contrast: () => HELD_BACK.every((name) => answer(HELD_BACK_DRAFT, MATRIX).draft_skips.includes(name)) },
   { claim: 'a `ready` verdict covers the rows it weighed, excusing the skips it names and omitting what a later run replaced',
     why: 'a permitted skip is named under `skipped`, a draft\'s held-back row under `draft_skips`, and a superseded failure is weighed at all, each while the verdict is `ready`',
-    phrases: ['every row it weighed passed', 'as held back on the draft', 'still speak for the head'],
+    // R3-5: the skip exception is required as the clause it is, not as the draft half alone. "as held back on the
+    // draft" still matched after "as skipped or" was deleted, so the ordinary skip - the exception the fixture
+    // actually exercises - could have left all four texts with every case green.
+    phrases: ['every row it weighed passed', 'as skipped or as held back on the draft', 'still speak for the head'],
     // One reading a part of the wording, since each part was separately false before it was written this way.
     holds: () => {
-      const given = answer(SWEEP, { requiredChecks: [] });
+      const given = answer(REPLACED, { requiredChecks: [] });
       const draft = answer(READY_DRAFT, DRAFT_POLICY, true);
       return given.verdict === 'ready'
         // The permitted skip: `ready` with a row that did not pass, named rather than silently dropped.
         && given.skipped.includes('Deploy preview')
         // The superseded failure: the forge reported it, it did not pass, the verdict never weighed it, and it is in
         // no list of the answer - so "every row the forge reported" could not be said even with skips excused.
-        && !currentRows(SWEEP).includes(SUPERSEDED) && given.failing.length === 0
+        && !currentRows(REPLACED).includes(SUPERSEDED) && given.failing.length === 0
         // And on a draft a held-back row sits in `draft_skips`, not `skipped`, with the verdict still `ready`.
         && draft.verdict === 'ready' && draft.draft_skips.includes('Docs') && draft.skipped.length === 0;
     },
     // The condition removed: the same failure as the newest run of its workflow rather than a replaced one. Then it is
     // weighed and the verdict is not `ready`, so the claim is about what the command omits and not about `ready`
     // tolerating a failure.
-    contrast: () => answer([...SWEEP, { ...SUPERSEDED, run: 3 }], { requiredChecks: [] }).verdict === 'ready' },
+    contrast: () => answer([...REPLACED, { ...SUPERSEDED, run: 3 }], { requiredChecks: [] }).verdict === 'ready' },
   { claim: 'with `requiredChecks` naming no check, a `ready` verdict is no evidence that any job ran',
-    why: 'off the draft a head with nothing failing is `ready` while `proves` is false, so nothing in the answer says a job ran',
+    why: 'the bookkeeping alone reaches `ready` off the draft while `proves` is false, so nothing in the answer says a job ran',
     phrases: ['is not evidence that any test'],
-    holds: () => answer(SWEEP, { requiredChecks: [] }).verdict === 'ready' && !proves(SWEEP, []),
+    // The rows are the bookkeeping and nothing else: a label sweep, a change detector and a skip, which is the whole
+    // of what a draft-gated workflow reports before any job of the project's own has run. `proves` being false is half
+    // the reading; the other half is that these rows are all there is, which is what makes `ready` the alarming answer.
+    holds: () => answer(SWEEP, { requiredChecks: [] }).verdict === 'ready' && !proves(SWEEP, [])
+      && !SWEEP.some((row) => row.state === 'SUCCESS' && /test|lint|build|type/iu.test(row.name)),
     // The condition removed: a policy naming a check these rows did pass. Then `ready` is evidence, so the claim is
     // about the empty policy rather than about `ready` never proving anything.
     contrast: () => !proves(SWEEP, ['Label sweep']) },
@@ -523,7 +534,10 @@ test('every claim a delivered body makes about the checks command is the answer 
   // that makes it rather than against both.
   const waits = bodyOf('pr-merge-when-green');
   for (const phrase of ['polls while the verdict is pending and reports it as soon as it is not',
-    'a\n   failure elsewhere ends the wait at once', 'once its budget no longer holds\n   another interval']) {
+    'a\n   failure elsewhere ends the wait at once', 'once its budget has no more than\n   one further interval left',
+    // R3-4: the cutoff is strict, so a budget of exactly one interval takes no poll. "No longer holds another
+    // interval" read as though equality still polled, and the 70 s fixture below passes under either rule.
+    'which is a budget of one interval taking no poll at all']) {
     assert.ok(waits.includes(phrase), `pr-merge-when-green sends a person to \`--wait\` without saying what it answers: ${JSON.stringify(phrase)}`);
   }
   assert.ok(!bodyOf('pr-auto-merge').includes('--wait'), 'pr-auto-merge names the command without the flag, so it makes no claim about the wait');
@@ -546,6 +560,13 @@ test('every claim a delivered body makes about the checks command is the answer 
     `the wait answers ${code} where pr-merge-when-green tells a person to expect exit ${promised} once its budget no longer holds another interval`);
   assert.match(printed.at(-1), /^pending: /u,
     `the wait printed no pending verdict when its budget ran out, which is what the body tells a person to expect: ${JSON.stringify(printed.at(-1))}`);
+  // The boundary the 70 s budget cannot see: a budget of exactly one interval. The cutoff is strict, so this polls not
+  // at all, where a rule that polled on equality would take one. Without this the body could say either and pass.
+  clock = 0;
+  polls.length = 0;
+  const atTheBoundary = await runChecks(['7', '--wait', '--timeout-sec', '30'], config, stubForge(pending), () => [], ticking);
+  assert.deepEqual([atTheBoundary, polls], [promised, []],
+    'a budget of exactly one interval polled, so the cutoff is no longer the strict one the body describes');
   // The other half of the claim, and the reason the first reading is not about `--wait` always answering `pending`: a
   // failure beside a check still running ends the wait on the first read, with no poll at all.
   // The clock here does not advance, because the claim is that no poll happens: so the seam refuses to sleep rather
@@ -588,6 +609,15 @@ test('the draft clause every text carrying the command must state is the verdict
   assert.ok(section.includes(DRAFT_CLAUSE),
     `docs/providers/opencode.md § Attended skills states no verdict for a draft whose proving checks were held back. ` +
     `computeVerdict answers \`${verdict}\` there, so the section must say ${JSON.stringify(DRAFT_CLAUSE)}`);
+  // R3-5: the draft clause was the only thing required of this section, so the rest of the same handover could leave
+  // the page while every case stayed green - which is how the stale claim survived here in the first place. Every
+  // claim the bodies are held to is held here too, since the guide states them in the same words for the same reason.
+  for (const { claim, phrases } of CLAIMS) {
+    for (const phrase of phrases) {
+      assert.ok(section.includes(phrase),
+        `docs/providers/opencode.md § Attended skills carries the command without "${claim}": ${JSON.stringify(phrase)}`);
+    }
+  }
   // Derived and not constant: the same rows off the draft, and a draft every required row passed on, each give another
   // clause. So a change in what the function answers for the incident's draft changes what every text must say, which
   // is the whole of the mechanism - a digest over the texts cannot see the function move.

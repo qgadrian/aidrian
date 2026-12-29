@@ -17,8 +17,8 @@ Report this first, because it is what the person asked for:
    claims nothing about them. Say so rather than leaving it to be assumed.
 3. **What a person can run, and what it will not tell them.** `aidrian pr checks` reports the check verdict, and
    `aidrian pr checks --wait` polls while the verdict is pending and reports it as soon as it is not, so a
-   failure elsewhere ends the wait at once, and reports `pending`, exit 2, once its budget no longer holds
-   another interval. It names the pull request
+   failure elsewhere ends the wait at once, and reports `pending`, exit 2, once its budget has no more than
+   one further interval left, which is a budget of one interval taking no poll at all. It names the pull request
    and the head its verdict is about, in the line it prints and in its JSON, and refuses rather than answer for a
    head it could not read. A draft whose proving checks a workflow holds back is **`unproven`, exit 4**, not `ready`:
    it lists them as draft skips, nothing failed there and nothing was proven either, so that verdict is no pass and

@@ -1894,9 +1894,11 @@ test('review: the record read adds no child process and lists no folder under re
   assert.ok(listed.length > 0, 'the listings of the other sections were seen, so the filter above is not reading an empty log');
 });
 
-// The tie's repository costs no call either: origin is read once a snapshot (sharedOrigin), the worktrees section asks
-// for that read, and the review section takes the answer it left, so a snapshot that ties a review to its plan starts
-// the one `git remote get-url origin` the worktrees section always started and no second one.
+// Where the plan resolved through the checkout origin was read in, the tie's repository costs no call either: origin
+// is read once a snapshot (sharedOrigin), the worktrees section asks for that read, and the review section takes the
+// answer it left, so such a snapshot starts the one `git remote get-url origin` the worktrees section always started
+// and no second one. A plan resolved through another checkout spends one more, in that checkout
+// (test/session-snapshot-links.test.mjs).
 test('review: the tie`s repository is origin read once a snapshot, shared with the worktrees section', { skip: WITHOUT_POSIX }, (t) => {
   const env = withRecordSession(t, { branch: 'feat/x', origin: ORIGIN });
   t.after(() => stubGitSpawn());

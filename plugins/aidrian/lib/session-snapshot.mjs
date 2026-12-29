@@ -161,7 +161,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('lessons', () => lessonsSection(ctx));
   // The worktree list, read once a snapshot for the worktrees and links sections; a failed read fails each that asks.
   const worktrees = once(() => listWorktrees(needed(mainRoot(project.root, KILL)), { timeoutMs: GIT_TIMEOUT_MS, ...KILL }));
-  // Origin's repository, read at most once a snapshot, in the checkout `project.top` names, and shared by the worktrees and review sections (sharedOrigin).
+  // Origin's repository, read once a snapshot in the checkout `project.top` names and shared by the worktrees and review sections, plus the one further read the review section spends where the plan resolved through another checkout (sharedOrigin).
   const home = sharedOrigin(project.root, project.top);
   section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors, home.of));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
@@ -183,9 +183,10 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
 // false: no review is ever tied to a plan the section could not finish reading.
 // The tie's other half is the repository **that checkout** fetches from, since a branch name alone names a branch in
 // every repository. So the second value the sections share is the checkout the plan resolved through, and the origin
-// the review section gets is `origin(checkout)`: the answer the worktrees section's own read left, for the one checkout
-// that read was made in, and null for every other, for a checkout with no origin, and where that read did not happen
-// (sharedOrigin). `tied` is false for a repository the snapshot could not establish.
+// the review section gets is `origin(checkout)`: the answer the worktrees section's own read left where the plan
+// resolved through the checkout that read was made in, and otherwise one `git remote get-url origin` in the checkout
+// itself, asked here once a snapshot and for that one checkout (sharedOrigin). Null for a checkout with no origin and
+// for a read that failed, and `tied` is false for a repository the snapshot could not establish.
 function planSections(ctx, { section, errors, changes, origin, groups }) {
   let plan = null;
   section('progress', () => {
@@ -328,22 +329,31 @@ const SHOWN = Object.entries({ forge: capped(DISPLAY_CAPS.name), host: capped(DI
 const shownChange = (row) => Object.fromEntries(SHOWN.filter(([key]) => Object.hasOwn(row, key)).map(([key, shape]) => [key, shape(row[key])]));
 
 // Origin's repository as one snapshot's two readers share it: `of()` reads it once (originOf), in the project folder
-// `root`, and answers every later caller with that same read; `repoIn(place)` gives the `{ host, path }` of a read that
-// **has happened** for the folder `place`, and null before that read, for a checkout with no origin, and for any folder
-// but `checkout`. The worktrees section asks for the read, and the review section takes `repoIn` alone, so it starts no
-// git call of its own and the snapshot's processes are the one read they always were; a snapshot where that read never
-// happened establishes no repository, which is a tie that cannot be established, and so no tie.
+// `root`, and answers every later caller with that same read; `repoIn(place)` gives the `{ host, path }` origin names
+// for the folder `place` — the shared read's own answer for `checkout`, the checkout that read was made in, and one
+// further read, in `place` itself, for any other. Null for a checkout with no origin, for a read that failed, for a
+// value that is no path, and for `checkout` before the shared read happened, each of which establishes no repository,
+// which is a tie that cannot be established, and so no tie.
 // **One read answers for one checkout.** Git resolves origin per checkout — a worktree's own config, a
 // `url.<base>.insteadOf` rewrite in it, an `includeIf "onbranch:"` — so a main checkout that fetches from `acme/notes`
 // and a linked worktree that fetches from `acme/fork` give one branch name two source repositories. `checkout` is the
-// checkout this read was made in, `project.top`, git's own answer for the folder the project was opened from, which
-// holds `root`. An orchestrating session runs in the main checkout while its plan resolves to a linked worktree, and
-// the snapshot reads origin once and starts no call per candidate checkout, so the repository of any other checkout is
-// **unknown**: the review is left untied, which costs the review measure alone and keeps the plan's own fraction
-// (docs/handoff.md#the-tie).
+// checkout the shared read was made in, `project.top`, git's own answer for the folder the project was opened from,
+// which holds `root`. So the one read cannot answer for another checkout, and the second read is what the review
+// section spends where the plan resolved through one: an orchestrating session runs in the main checkout while its
+// plan resolves to a linked worktree, and without it the tie could never hold for the very session the plan row exists
+// for, not even where both checkouts fetch from the one repository (docs/handoff.md#the-tie).
+// It is **one** further read, for the one checkout a plan actually resolved through, never one per candidate: `repoIn`
+// is asked once a snapshot, with that checkout alone, and a repeat ask for the same folder is answered from the kept read.
 function sharedOrigin(root, checkout) {
   let answer = null;
-  return { of: () => (answer ??= originOf(root)), repoIn: (place) => (samePlace(place, checkout) ? answer?.repo ?? null : null) };
+  let other = null;
+  const repoIn = (place) => {
+    if (typeof place !== 'string') return null;
+    if (samePlace(place, checkout)) return answer?.repo ?? null;
+    if (other?.place !== place) other = { place, read: originOf(place) };
+    return other.read.repo ?? null;
+  };
+  return { of: () => (answer ??= originOf(root)), repoIn };
 }
 
 // { owned, mergedNotCleaned }, and `stale: true` when the merged count is a cached value past its window. `owned` counts

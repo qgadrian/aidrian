@@ -1792,8 +1792,14 @@ Matching those plans against those candidates asks the filesystem where a spelli
 over every group and the whole-text recheck of the plan that matched, and a plan whose path is a candidate's own
 spelling asks nothing at all: a folder of retained plans against the worktrees a session created costs plans plus
 checkouts, never plans times checkouts.
-The review section starts no process either, and lists no folder at all: it reads one record file pair, named from the
-`prs` row the snapshot already read ([Review stage](#review-stage)).
+The review section lists no folder at all, and the record itself costs no process: it reads one record file pair, named
+from the `prs` row the snapshot already read ([Review stage](#review-stage)). It starts **one** process, and only in
+one case: where the plan resolved through a checkout other than the one origin was already read in, the section spends
+one more `git remote get-url origin`, in that checkout, for the tie's other half ([The tie](#the-tie)). Where the plan
+resolved through the checkout origin was read in, where no plan resolved, and with no pull request to read a record
+for, it starts none. That second read is for the one checkout a plan resolved through, never one per candidate
+checkout, and it adds nothing to the run's bound above: it names no limit of its own, so once a git call of this run
+has been stopped it gives up at once with the rest.
 
 **The line.** `--line` prints one line of plain text, its segments that hold something joined by ` · `, or an empty
 line: first the sections `errors` names, `⚠️ unavailable: decisions`, or `⚠️ unavailable: every section` when it names
@@ -1919,7 +1925,7 @@ fraction only where the record proves the two are the same task**, and `tied` is
 | `tied` | When |
 | --- | --- |
 | `true` | The pull request's `headBranch` is the branch of the checkout the `progress` section resolved its plan to, **and** its `headRepo`, the repository that branch lives in, is the repository **that checkout** fetches from: three values the snapshot read, a branch each side and origin's own. |
-| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch` or no `headRepo`, an entry whose `headBranch` or `headRepo` is a name no reader may compare, a plan resolved through a checkout the snapshot did not read origin in, a checkout with no origin or an origin read that failed, and a `progress` read that failed. |
+| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch` or no `headRepo`, an entry whose `headBranch` or `headRepo` is a name no reader may compare, a checkout with no origin or an origin read that failed, and a `progress` read that failed. |
 
 The branch is the tie because it is what both sides are keyed by: a plan is resolved to a checkout and refused by the
 branch that checkout is on ([Plan progress](#plan-progress)), and the entry names the branch its head sits on, so where
@@ -1931,22 +1937,30 @@ branch is also `feat/x`, or one whose head is a fork's `feat/x`, and either woul
 two share nothing. So the entry's `headRepo` — GitHub's `headRepository`, already on the fragment the one batched read
 sends and already what a branch lookup matches on, so it costs no further call — must be the repository origin names
 for the checkout. That is the half of the tie that says *whose* `feat/x` the pull request is on. Its path is compared
-ignoring letter case, as GitHub's paths ignore it, and its host as each side spells it. Origin is read once a snapshot:
-[the worktrees](#the-snapshot) section reads it for the repository whose merged heads it asks for, and this section
-takes the answer that read left rather than starting one, so the tie costs no call of its own and a snapshot where that
-read did not happen establishes no repository.
+ignoring letter case, as GitHub's paths ignore it, and its host as each side spells it. Origin is read once a snapshot
+in the checkout git named for the folder it runs in: [the worktrees](#the-snapshot) section reads it there for the
+repository whose merged heads it asks for, and where the plan resolved through that same checkout this section takes
+the answer that read left rather than starting one, so the tie costs no call of its own.
 
 **One origin read answers for one checkout.** Git resolves origin per checkout — a worktree's own config, an
 `url.<base>.insteadOf` rewrite in it, an `includeIf "onbranch:"` — so a main checkout that fetches from `acme/notes`
-and a linked worktree that fetches from `acme/fork` give one branch name two source repositories. The snapshot reads
-origin in the checkout git named for the folder it runs in, and starts no call per candidate checkout, so the
-repository of any other checkout is **unknown**: an orchestrating session in the main checkout whose plan resolves to a
-worktree it created ([Plan progress](#plan-progress)) ties that plan to nothing, and the row keeps the plan's own
-fraction. That costs the review measure alone, and it is the only safe direction: a pull request of the checkout's
-repository on a same-named branch would otherwise put another task's round and finding counts under this plan's phase word.
+and a linked worktree that fetches from `acme/fork` give one branch name two source repositories.
+So a plan resolved through **another** checkout costs one more `git remote get-url origin`, in that checkout itself:
+one read, for the one checkout a plan actually resolved through, never one per candidate checkout, and none at all
+where the plan resolved through the checkout origin was already read in. Without it an orchestrating session in the
+main checkout, whose plan resolves to a worktree it created ([Plan progress](#plan-progress)), ties that plan to
+nothing **however ordinary its setup** — both checkouts fetching from the one repository, the pull request on the very
+branch the plan names — and the row falls back to `4/4 complete` throughout review, for the one session the plan row
+exists for. The read is bounded and its failure is safe: a read that failed, and a checkout with no origin, leave the
+repository unknown, which is a tie that cannot be established, and so no tie.
+<!-- aidrian:decision id=tie-origin-second-read status=unconfirmed class=product-behaviour domain=product date=2026-12-29 pr=1361 -->
+<!-- aidrian:decision-old id=tie-origin-second-read text="The snapshot reads origin in the checkout git named for the folder it runs in, and starts no call per candidate\ncheckout, so the repository of any other checkout is **unknown**: an orchestrating session in the main checkout whose\nplan resolves to a worktree it created ([Plan progress](#plan-progress)) ties that plan to nothing, and the row keeps\nthe plan's own fraction. That costs the review measure alone, and it is the only safe direction: a pull request of the\ncheckout's repository on a same-named branch would otherwise put another task's round and finding counts under this\nplan's phase word." -->
+<!-- aidrian:decision-new id=tie-origin-second-read text="So a plan resolved through **another** checkout costs one more `git remote get-url origin`, in that checkout itself:\none read, for the one checkout a plan actually resolved through, never one per candidate checkout, and none at all\nwhere the plan resolved through the checkout origin was already read in. Without it an orchestrating session in the\nmain checkout, whose plan resolves to a worktree it created ([Plan progress](#plan-progress)), ties that plan to\nnothing **however ordinary its setup** — both checkouts fetching from the one repository, the pull request on the very\nbranch the plan names — and the row falls back to `4/4 complete` throughout review, for the one session the plan row\nexists for. The read is bounded and its failure is safe: a read that failed, and a checkout with no origin, leave the\nrepository unknown, which is a tie that cannot be established, and so no tie." -->
 
-**A tie that cannot be established is no tie**, never a tie assumed from an ordinary session, since that is the one
-reading that puts another task's numbers under this task's phase word.
+**A tie that cannot be established is no tie**, never a tie assumed from an ordinary session: that is the one reading
+that puts another task's numbers under this task's phase word. A pull request of the checkout's repository on a
+same-named branch is exactly what the repository half rules out, which is why it is read for the checkout the plan
+resolved through and not for the one the session happens to run in.
 
 Where `tied` holds, every surface draws this section as part of the one plan row, at the `in review` phase alone, where
 it replaces a fraction that phase has already forced to N/N

@@ -8,9 +8,12 @@
 // module stays the three sections, lessons, audits, and progress, that read the state folder with no record reader
 // behind them, and the record reader's own import is named in one place.
 //
-// It starts no process: no git call (foreignRecords gives the reader a project with no checkout behind it, so
-// recordFolders answers with one folder and recordsOrigin from the value itself), no forge call, and no listing of the
-// records folder. The file name comes from the `prs` row the snapshot already read, through the same `repoKey` every
+// This module starts no process at all: no git call (foreignRecords gives the reader a project with no checkout behind
+// it, so recordFolders answers with one folder and recordsOrigin from the value itself), no forge call, and no listing
+// of the records folder. The section's one process is the tie's other half, origin in the checkout the plan resolved
+// through, and lib/session-snapshot.mjs starts that one where it is needed (sharedOrigin), before `plan` reaches here:
+// the record read itself, below, is the same reads it always was.
+// The file name comes from the `prs` row the snapshot already read, through the same `repoKey` every
 // writer of that name uses, so nothing here calls recordProblem, recordNames, readdirSync, or opendirSync: that folder
 // holds every pull request this machine ever reviewed, plus lock and backup entries, and a per-render listing of it is
 // the cost this section exists to avoid.
@@ -127,7 +130,8 @@ export function reviewSection(ctx, rows, plan = {}) {
   // The reader is given **no** origin repository (foreignRecords' null), so the record of this row's repository is the
   // one keyed `pr-<N>-review-<owner>--<name>.json`, plus an old-name record that names that repository itself. An
   // old-name record that names *no* repository is read for nobody here: it belongs to whichever repository that folder's
-  // origin was, this section may start no git call to find out, and passing the row's own repository in origin's place
+  // origin was, which nothing here establishes — the one origin the section costs is read in the checkout the plan
+  // resolved through, which is that folder's origin for no reader — and passing the row's own repository in origin's place
   // would make legacyFor's ownership check pass for whichever repository the row happened to name — in a checkout with
   // a fork and an upstream, an old origin record for #7 shown as upstream #7.
   const state = readLocalState(foreignRecords(ownState(ctx), null), row.number, row.repo, { strict: true, snapshot: false });

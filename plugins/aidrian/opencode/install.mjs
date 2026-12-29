@@ -32,7 +32,7 @@ export const bodies = {
     shared: '5764d1911aa5db8ae92e64d5b4a901291cdd1bfcbfed06378244b141aeecda75',
     delivered: '79bb1f8c8144f7a1e6bbf2d277a175779718f93f99a18a4468731ccc3043a3f0' },
   'lesson-triage': { url: new URL('./skill-bodies/lesson-triage.md', import.meta.url),
-    shared: '3ed1fd5a8a6b1bb70f18b8e1e4a3dff226110bab7026422cd287bf92711ac5d5',
+    shared: 'f2f1e763a97c5727e11194e634028c45e189e39d58899bac06517f59a8267b21',
     delivered: '10fd6f5b23f6aed3e551dec58115e45c9b9787ec07eb92fb99bb930b4fb2d99b' },
   autopilot: { url: new URL('./skill-bodies/autopilot.md', import.meta.url),
     shared: '2514d4c5f2076c28e8b37ee8842388a32655241bd188688b711ee3a6b715c76d',

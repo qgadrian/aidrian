@@ -295,6 +295,11 @@ function update({ values, ids, ...ctx }) {
     if (!held) return { held };
     const home = destination(held);
     return withLocks([home?.file], () => {
+      // An expect line belongs to a fix: with no resolution yet there is none to correct, and a correction recorded here
+      // would name no fix for a re-check to read. The note is correctable whatever the lesson's status.
+      if (amendment?.expect && !held.lesson.resolutions.length) {
+        return { held, problem: `--expect corrects the expect line of a fix, and ${held.lesson.id} has none yet: correct its note with --note, or record the line when you resolve it` };
+      }
       const at = new Date().toISOString();
       // Stamps the target the triage saw, for the raw rows; fold() drops the record when the target changes.
       const fields = triage ? { triage: { ...triage, at, target: held.lesson.target } } : amendment ?? changes;
@@ -308,13 +313,18 @@ function update({ values, ids, ...ctx }) {
     });
   });
   if (!result.held) return fail(`no lesson with id ${ids[0]}`);
+  if (result.problem) return fail(result.problem);
   const { moved, to, now } = result;
   if (values.json) console.log(JSON.stringify(view(now, ctx)));
-  // An amendment shows every correction the lesson now carries: what the record said is still in it, so the writer reads
-  // the correction next to it and can tell that nothing was overwritten.
-  else console.log([summary(now, to === ctx.plugin), ...(amendment ? amendmentLines(now) : []), ...(moved ? [`Moved to ${to}`] : [])].join('\n'));
+  // An amendment shows every correction the lesson now carries, each naming the fix it corrects: what the record said is
+  // still in it, so the writer reads the correction next to it and can tell that nothing was overwritten.
+  else console.log([summary(now, to === ctx.plugin), ...(amendment ? correctionLines(now) : []), ...(moved ? [`Moved to ${to}`] : [])].join('\n'));
   return 0;
 }
+
+// Every correction a lesson carries, each with the resolution it corrects named, for a listing that does not print it
+// beneath that resolution itself.
+const correctionLines = (lesson) => lesson.amendments.flatMap((item) => amendmentLines(lesson, item, { corrects: lesson.resolutions[item.after] ?? null }));
 
 // The fields `--expect` and `--note` amend. `-` reads the text from stdin, for a correction with newlines in it.
 const AMEND_KEYS = ['expect', 'note'];
@@ -376,7 +386,9 @@ export function formatStats(summary, { file, since, refused = 0 }) {
     // title or expect line can read as a row of its own or act on the terminal.
     lines.push(`  ${fix.id}  ${fix.outcome}  ${String(fix.at).slice(0, 10)}  ${verdict}  ${oneLine(fix.title)}`);
     if (fix.expect) lines.push(`            expect: ${oneLine(fix.expect)}`);
-    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}: ${oneLine(item.expect)}`);
+    // Each correction names the project whose session wrote it: the plugin's inbox holds the rows of every project on
+    // the machine, so a line a re-check reads is never certainly this project's own.
+    for (const item of fix.amendments ?? []) lines.push(`            amended ${String(item.at).slice(0, 10)}${item.project ? ` from ${item.project}` : ''}: ${oneLine(item.expect)}`);
   }
   const line = refusedLine(refused);
   if (line) lines.push(line);
@@ -496,17 +508,24 @@ function summary(lesson, fromPlugin = false) {
   return `${lesson.id}  ${String(lesson.at).slice(0, 10)}  [${labels.join(' ')}]  ${oneLine(lesson.title)}`;
 }
 
-// The corrections a lesson carries, as `list <id>` and an amending `update` both print them: each under its own date,
-// beside what it corrects rather than over it.
-function amendmentLines(lesson) {
+// One correction, as `list <id>` and an amending `update` both print it: its date, the project that wrote it when that
+// is not the lesson's own, and the fields it corrects, beside what it corrects rather than over it.
+// `corrects` names the resolution the correction belongs to, for a caller that does not print it beneath that
+// resolution already.
+function amendmentLines(lesson, item, { corrects = null, indent = '' } = {}) {
   // A correction keeps its line breaks, and every line after the first is indented under its field, so a multi-line
-  // one reads as one correction and never as another entry (visibleText).
+  // one reads as one correction and never as another entry (visibleText). `indent` reaches every line of every entry,
+  // continuation lines included, so a correction printed under its resolution sits whole inside it.
+  const nest = (text) => text.split('\n').map((line) => `${indent}${line}`).join('\n');
   const field = (label, text) => `  ${label}: ${visibleText(text).split('\n').join('\n    ')}`;
-  return (lesson.amendments ?? []).flatMap((item) => [
-    `amended ${String(item.at).slice(0, 10)}`,
+  // Whose correction it is, when the plugin's inbox collected it from another project than the lesson came from.
+  const from = item.project && item.project !== lesson.project ? ` from ${item.project}` : '';
+  const about = corrects ? `, corrects the ${corrects.outcome} of ${String(corrects.at).slice(0, 10)}` : '';
+  return [
+    `amended ${String(item.at).slice(0, 10)}${from}${about}`,
     ...(item.expect ? [field('expect', item.expect)] : []),
     ...(item.note ? [field('note', item.note)] : []),
-  ]);
+  ].map(nest);
 }
 
 function detail(lesson, similar = [], fromPlugin = false) {
@@ -520,16 +539,22 @@ function detail(lesson, similar = [], fromPlugin = false) {
   if (fromPlugin && lesson.project) lines.push(pad(`project: ${lesson.project}`));
   if (lesson.key) lines.push(pad(`key: ${lesson.key}`));
   lines.push(pad(lesson.note));
+  // A correction to the note alone goes under the note it corrects; one that carries an expect line goes under the
+  // resolution it corrects, below, with both its fields, so no reader has to match a correction to a fix by its date.
+  const corrections = (keep, indent = '') => lesson.amendments.filter(keep).flatMap((item) => amendmentLines(lesson, item, { indent })).map(pad);
+  lines.push(...corrections((item) => !item.expect));
   for (const item of lesson.evidence) lines.push(pad(`evidence: ${item}`));
   for (const item of lesson.occurrences.slice(-SHOWN_OCCURRENCES)) {
     const head = `seen ${String(item.at).slice(0, 10)}${item.session ? `, session ${item.session}` : ''}${item.note ? `: ${firstLine(item.note)}` : ''}`;
     lines.push(pad(head), ...item.evidence.map((ref) => pad(`  evidence: ${ref}`)));
   }
-  for (const item of lesson.resolutions) {
+  for (const [index, item] of lesson.resolutions.entries()) {
     lines.push(pad(`${item.outcome} ${String(item.at).slice(0, 10)}: ${item.link}${item.recurred ? `; seen ${item.recurred} more since` : ''}`));
     if (item.expect) lines.push(pad(`  expect: ${item.expect}`));
+    lines.push(...corrections((each) => each.expect && each.after === index, '  '));
   }
-  for (const line of amendmentLines(lesson)) lines.push(pad(line));
+  // A correction an older version of the record left with no resolution to sit under is still shown, last.
+  lines.push(...corrections((item) => item.expect && lesson.resolutions[item.after] === undefined));
   if (similar.length) lines.push(pad(`similar: ${similar.join(', ')}`));
   return lines.join('\n');
 }

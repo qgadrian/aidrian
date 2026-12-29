@@ -275,7 +275,15 @@ export function fold(rows) {
       const lesson = find(row.id);
       // `after` is the resolution the correction follows, by replay order rather than by its date, so two rows written in
       // the same millisecond still belong where they were written; null for a lesson not resolved yet.
-      const amendment = { at: row.at ?? null, expect: amendText(row.expect), note: amendText(row.note), after: lesson?.resolutions.length ? lesson.resolutions.length - 1 : null };
+      // `project` is the project whose session wrote the correction, kept because the plugin's inbox holds the rows of
+      // every project on the machine: a reader of a correction sees whose it is, as it does for the lesson itself.
+      const amendment = {
+        at: row.at ?? null,
+        expect: amendText(row.expect),
+        note: amendText(row.note),
+        after: lesson?.resolutions.length ? lesson.resolutions.length - 1 : null,
+        project: typeof row.project === 'string' && row.project ? row.project : null,
+      };
       if (lesson && (amendment.expect || amendment.note)) {
         lesson.amendments.push(amendment);
         // A corrected note names another cause, so the triage made on the old one no longer holds: the next triage reads
@@ -501,7 +509,7 @@ export function lessonStats(all, { sinceMs = 0, now = Date.now() } = {}) {
 // when the rows were replayed (`after`), so no two rows of one millisecond, and no clock, decide which fix it belongs to.
 const expectAmendments = (item) => item.lesson.amendments
   .filter((amendment) => amendment.expect && amendment.after === item.index)
-  .map(({ at, expect }) => ({ at, expect }));
+  .map(({ at, expect, project }) => ({ at, expect, project }));
 
 export const firstLine = (text) => String(text).split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 const cut = (text) => (text.length > TITLE_CHARS ? `${text.slice(0, TITLE_CHARS - 1)}…` : text);

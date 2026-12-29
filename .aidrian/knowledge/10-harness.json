@@ -27,6 +27,10 @@
       "summary": "Decision record: why lib/vendor/yaml carries the yaml package byte for byte, what the copy holds, and how the pin is raised and confirmed.",
       "tags": []
     },
+    "adr/0002-declare-no-transcript-fields-on-opencode.md": {
+      "summary": "Decision record: why the OpenCode adapter declares no transcript fields and the bridge derives no transcript file, and the telemetry residual that leaves.",
+      "tags": []
+    },
     "agent-sources.md": {
       "summary": "Editing the plugin's agents: group folders, neutral fields, provider files, addon merge order, adding a provider.",
       "tags": ["harness_engineering"]

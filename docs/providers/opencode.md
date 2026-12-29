@@ -1233,11 +1233,14 @@ A record outlives a protocol rollback too. One written against a protocol 5 serv
 after that server returns to 4, where the bridge routes nothing while this row still reads the routed
 state. Clearing it needs no matching protocol; applying a named profile again does.
 `profile (unavailable)` means the cockpit cannot read the root, cannot read
-the name of the profile that governs it, or cannot tell which half governs it at all. The last is a root that records
+the name of the profile that governs it, or does not resolve which half governs it. The last is a root that records
 no agent, as one started from the configured `default_agent` does: which half the dispatch hook reads there depends on
 the calling agent it pairs with that unset value, and no cockpit API reads the prompt's agent, so a name under either
-key says nothing about what governs this root and the row reports that rather than one half of a profile. Where such a
-root carries neither name, every reading of it agrees, and the row reads `no named profile`.
+key says nothing by itself about what governs this root, and the row reports `(unavailable)` rather than one half of a
+profile. The configured default does settle it, and **Aidrian: Apply default profile** resolves it from the terminal's
+own data store, as its paragraph above describes; the row runs no such read, so `(unavailable)` there says the row did
+not resolve the root, not that the root cannot be resolved. Where such a root carries neither name, every reading of it
+agrees, and the row reads `no named profile`.
 The profile menu's own `· This session:` line reads the same
 two halves and adds the same note, so the menu that offers the apply never names a profile the row
 above it denies. The row sheds its tail first, and the tail is ` · subagents`, so a narrow terminal

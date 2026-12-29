@@ -576,14 +576,17 @@ test('every claim a delivered body makes about the checks command is the answer 
     // clause - "When `aidrian pr checks --wait` returns `pending`, it exits with status 5." - and say something else
     // entirely. One mention, and that mention is the clause: a restatement of any wording cannot then exist here.
     // R9-13: the flag on its own counts too, since "If `--wait` returns `pending`…" is a second instruction by any
-    // reading. Both spellings together are the count; the residual beyond them is stated in the pull request rather
-    // than chased, under docs/working-agreement.md's rule on edge cases of one mechanism.
+    // reading. Both backticked spellings together are the count, and no more than that: R10-15 is right that the
+    // message claiming otherwise promised coverage the pattern does not have, and a message overstating what it
+    // checked is the defect this whole case exists to remove, one level up. What the count does not see is in the
+    // message, so a failure reads as what it is rather than as a guarantee.
     const flat = flatten(text);
     const mentions = [...flat.matchAll(/`(?:aidrian pr checks )?--wait`/gu)].length;
     assert.equal(mentions, 1,
-      `${where} names the wait ${mentions} times, counting \`aidrian pr checks --wait\` and \`--wait\` alike. Its one ` +
-      'mention must be the clause below, so a second instruction cannot say something the command does not do, ' +
-      'whatever words it uses.');
+      `${where} names the wait ${mentions} times, counting the backticked \`aidrian pr checks --wait\` and \`--wait\` ` +
+      'and no other spelling. Its one mention must be the clause below, so a second instruction cannot say something ' +
+      'the command does not do. A restatement in plain words, in HTML, or about "waiting" is outside this count: that ' +
+      'remainder is recorded in the pull request under the working agreement\'s rule on edge cases of one mechanism.');
     const matches = [...flat.matchAll(WAIT_CLAUSE)];
     assert.ok(matches.length <= 1,
       `${where} states the wait clause ${matches.length} times, so a reader meets whichever they reach first and only one of them is held to the command`);

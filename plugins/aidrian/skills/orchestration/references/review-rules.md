@@ -27,7 +27,8 @@ Before triage or any fix on a pull request's branch:
 | 3 | error | No verdict at all: the head, the pull request, or the check rows could not be read. |
 
 Proof is the draft's rule. On a draft, exit 0 says every check that must pass ran and passed, so that head was proven.
-Off the draft it says every row the forge reported passed, which is not the same claim: a repository whose config.json
+Off the draft it says every row the forge
+reported passed, apart from the rows it lists as skipped, which is not the same claim: a repository whose config.json
 names no `github.requiredChecks` can reach exit 0 on a label sweep alone, since there is no check it must weigh against.
 Naming those checks is what makes exit 0 off the draft mean proven too; until then, report the head as checked without
 calling it proven.

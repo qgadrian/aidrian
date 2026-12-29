@@ -99,8 +99,9 @@ Report, under a label for the Human such as `For <name>`:
   merge unasked, which allows or refuses without reading the checks. Say what the first does not establish, both
   parts, even when the person is checking the pull request they meant: a draft whose proving checks a workflow
   holds back is **`unproven`, exit 4**, not `ready`, and it lists them separately as draft skips, while a `ready`
-  verdict says every row the forge reported passed, which in a project whose `requiredChecks` names no check
-  is not evidence that any test, lint, type check or build ran at all. What a skip
+  verdict says every row the forge
+  reported passed, apart from the rows it lists as skipped, which in a project whose `requiredChecks` names no
+  check is not evidence that any test, lint, type check or build ran at all. What a skip
   means is the project's own `github` configuration — every `requiredChecks` entry must succeed, and whether any
   other skip counts as unexpected depends on that project's `conditionalChecks` — which this body does not read
   and must not assert. And run bare it performs its own selection through `gh`'s default repository, which in a

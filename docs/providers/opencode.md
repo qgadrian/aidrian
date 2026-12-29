@@ -4780,7 +4780,8 @@ deliberate, and smaller than a command printed without the checks that would jus
   opening session is the one forbidden to merge, so pointing at the opener would be wrong exactly where it
   matters. Where the body names a command a person may run, the caveats travel with it: a draft whose proving
   checks a workflow holds back answers `unproven`, exit 4, which is no pass and may not be reported as one, while
-  a `ready` verdict says every row the forge reported passed, which in a project whose `requiredChecks` names no
+  a `ready` verdict says every row the forge
+  reported passed, apart from the rows it lists as skipped, which in a project whose `requiredChecks` names no
   check is no evidence that any test, lint, type check or build ran at all; and what a skip means is the project's
   own `github` configuration — every `requiredChecks` entry must succeed, and whether any other skip counts as
   unexpected depends on that project's `conditionalChecks` — which a skill body does not read and must not

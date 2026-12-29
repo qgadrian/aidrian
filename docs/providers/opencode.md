@@ -4150,8 +4150,11 @@ only, so the only thing the reader needs from its environment is a home folder. 
 `GET /api/session/{sessionID}/message?limit=3&order=desc`, authorized as HTTP Basic with the user name `opencode` and
 that password, and it takes neither a cursor nor a size from its caller. **It never pages, because the route refuses
 the paged form of this request:** a cursor beside an order answers `400 InvalidCursorError: Cursor cannot be combined
-with order` on 2.7.0, so the proof reads one bounded tail and reports `cursor.next` as nothing more than whether the
-session holds more. The order is asked for rather than assumed, though on 2.7.0 `limit=3` with no order returned the
+with order` on 2.7.0, so the proof reads one bounded tail. It carries the cursor out of that read **unread** and
+reports nothing from it, because **a cursor comes back for any non-empty page** and so says nothing the row count has
+not already said: on 2.7.0 `limit=200&order=desc` answered 87, 93 and 109 rows on three sessions — every entry each of
+them held — and each answer still carried a cursor, a follow of one of which answered 200 with no rows.
+The order is asked for rather than assumed, though on 2.7.0 `limit=3` with no order returned the
 same rows as `order=desc`, so the route's own default is descending: a default can change where an explicit parameter
 cannot. A tail is also the half a reader of this route would want, since `typedSince` asks what happened last.
 
@@ -4267,12 +4270,16 @@ before any of them is declared over this route:
   parent's history inside a subagent's Stop check and report it as that subagent's, with no error anywhere.
 - Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
   200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
-  wants every entry pages unordered after its first read. No run has followed a cursor to the end of a session, live
-  or in tests, and one read is not the history: `limit` caps at 200 (`limit=201` answers
-  `400 InvalidRequestError: Expected a value less than or equal to 200`), and a page of 100 entries measured about
-  885 KB, which puts a long session's worth of pages past the 20 pages and 8 MiB that this route's own reader in the
-  bridge allows a projection (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and
-  is not the attendance reader named below).
+  wants every entry pages unordered after its first read. No run has followed a cursor across a session too long for
+  one page, live or in tests — the follows above ended on sessions one page held whole — and one read is not the
+  history: `limit` caps at 200 (`limit=201` answers
+  `400 InvalidRequestError: Expected a value less than or equal to 200`), and a page is expensive. Five full pages
+  measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB — about 4 to 24 KB a row, against the tail's own
+  5 to 20 KB — and a second reading of three full pages, at 353 KB, 535 KB and 629 KB, falls inside that spread. By
+  arithmetic on the largest, one page alone is roughly 30 per cent of the whole 8 MiB a projection may spend, against
+  the 20 pages and 8 MiB this route's own reader in the bridge allows one
+  (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is not the attendance
+  reader named below).
 - Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
   the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
   narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.

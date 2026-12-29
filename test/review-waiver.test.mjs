@@ -1849,7 +1849,7 @@ test('the posted copy says who ruled a verdict: the judge, the marker where its 
     assert.equal(line(hidden, 'waive').includes(': waive by a judge'), true, `${visibility}: ${line(hidden, 'waive')}`);
     assert.equal(line(hidden, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(hidden, 'refuse')}`);
     // No copy carries the words of a verdict no judge ruled, only the mark of it, so a text check a project configured
-    // over those words withholds nothing of the record and the line this reads still says who recorded it. The
+    // over those words withholds nothing of this field and the line this reads still says who recorded it. The
     // comment's own check reads every visible line after this, and drops one whose wording a rule matches.
     const filtered = postedCopy(state, { ...post, checker: { allows: (value) => !String(value).includes('session itself') } }).copy;
     assert.equal(line(filtered, 'refuse').includes(`refuse by ${NO_JUDGE}`), true, `${visibility}: ${line(filtered, 'refuse')}`);

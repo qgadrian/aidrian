@@ -455,7 +455,7 @@ function withoutLocal(state) {
     delete entry.session;
     // Who ruled, as every copy says it: the judge's own name, which this copy may post, else the marker of what the
     // entry holds, and nothing where it marks nothing (judgeMarker). So this copy carries no word of the record's own
-    // text for it either, and a text check over those words withholds nothing of it here.
+    // text for it either, so a text check over those words withholds nothing of this field here.
     if (typeof entry.judge === 'string' && JUDGE_AGENT.test(entry.judge)) continue;
     const marked = judgeMarker(entry.judge);
     if (marked) entry.judge = marked;
@@ -528,8 +528,8 @@ export const NO_JUDGE = 'no judge, recorded by the session itself';
 
 // What marks a verdict as the session's own on a copy, as JUDGE_RULING marks a ruling as a judge's: the copies post this
 // in place of NO_JUDGE's words, and lib/review/state.mjs waiverLines writes the words itself. So no copy carries those
-// words: a text check a project configured over them withholds nothing of the record, and a machine that reads the copy
-// still knows who recorded the verdict. It is no promise about the comment, whose own check reads every visible line
+// words: a text check a project configured over them withholds nothing of this field, whatever it withholds of a
+// reason or another free text beside it, and a machine that reads the copy still knows who recorded the verdict. It is no promise about the comment, whose own check reads every visible line
 // and drops the line whose wording a rule matches, as it drops any line it matches.
 export const SESSION_VERDICT = 'session:';
 function judgeKept(source, out) {

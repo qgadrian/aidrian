@@ -9,9 +9,35 @@ import { touchedCitations } from './cited.mjs';
 import { baseReviewMoved } from './in-force.mjs';
 import { classify, detectFlows, HARNESS_FLOW, pathPattern } from './plan.mjs';
 import { viewSolo } from '../solo.mjs';
-import { sameCommit, SHA_FULL } from './state.mjs';
+import { isObject } from '../fs.mjs';
+import { FINISHED, sameCommit, SHA_FULL } from './state.mjs';
 import { captureKeys, readManifest } from './visual.mjs';
 import { runPlanCommand } from './base-worktree.mjs';
+
+// Whether the completed step already counted a ruling for these exact recordings. Its head-bound snapshots,
+// not a raw ruling or today's switches, establish authority. A carry is counted only where that step named it.
+// Older snapshots lacking that evidence ask for another step; the live step's legacy interpretation stays unchanged.
+export function completedRulingAnswers(state, { head, flow, invariant }) {
+  if (!FINISHED.has(state.outcome?.status) || !sameCommit(state.outcome?.head, head)) return false;
+  const pair = (entry) => isObject(entry) && textOf(entry.flow) !== null && textOf(entry.invariant) !== null;
+  const answers = (entry) => entry.answers === undefined ||
+    (Array.isArray(entry.answers) && entry.answers.length > 0 && entry.answers.every((id) => textOf(id) !== null));
+  const carried = (entry) => Object.hasOwn(entry, 'carried_from');
+  const validDispute = (entry) => pair(entry) && answers(entry) &&
+    (!carried(entry) || (typeof entry.carried_from === 'string' && SHA_FULL.test(entry.carried_from) && !sameCommit(entry.carried_from, head)));
+  const validInvariant = (entry) => pair(entry) && ['violated', 'unverified'].includes(entry.state);
+  for (const [snapshot, valid] of [[state.disputes, validDispute], [state.invariants, validInvariant]]) {
+    if (!isObject(snapshot) || !sameCommit(snapshot.head, head) || !Array.isArray(snapshot.items) || !snapshot.items.every(valid)) return false;
+  }
+  const matches = (entry) => entry.flow === flow && entry.invariant === invariant;
+  const dispute = state.disputes.items.find(matches);
+  if (!dispute || state.invariants.items.some(matches)) return false;
+  if (!carried(dispute) && !answersFor(state, dispute, false)) return false;
+  const from = carried(dispute) ? dispute.carried_from : head;
+  return Array.isArray(state.overrulings) && state.overrulings.some((ruling) =>
+    pair(ruling) && answers(ruling) && matches(ruling) && sameCommit(ruling.head, from) &&
+    answersFor(state, ruling, sameCommit(ruling.head, head)));
+}
 
 // The ids of the flows the change from an earlier head to `head` selects, read once a head, through the same selection
 // as the plan: its globs, added-line patterns, content tracing, plan command, tests, and invariants doc. What the Human

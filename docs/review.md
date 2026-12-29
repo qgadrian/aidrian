@@ -878,6 +878,16 @@ An `aidrian pr attest` after it that leaves a pass of the noted plan with `open`
 That pass is the attested one, or another whose count a security twin raised; a record with no plan note reads every pass.
 Both gates then refuse the head until the next step judges it again.
 
+A `violated` verdict on a pass of that same plan also reopens the outcome, even with zero findings. The reason names
+the pass, flow and invariant. It stays finished only when the completed step's head-bound disputes and unresolved
+invariants show that a ruling already counted for that exact pair, and the ruling still answers every violated
+recording. An own-head dispute must also retain its matching recording identities; a counted carry names the earlier
+ruling's head. Raw ruling presence, a stale answer, or missing or malformed completed evidence grants no exception:
+run the next review step. Recording identical violated text again gives it a new identity and reopens the review.
+An unrelated attest preserves a counted ruling while those identities are unchanged, including a judge's ruling
+after a switch changes; the next step reads the switches again. Holds-only verdicts do not reopen by themselves.
+The attest checks again after merging concurrent writes under the record lock, before saving.
+
 ## Paths
 
 Every path in `review` and `github.reviewGate.checklist` is relative to the project root, the folder that holds

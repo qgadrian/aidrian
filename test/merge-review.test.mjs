@@ -139,6 +139,28 @@ test('the head needs a finished outcome on itself', (t) => {
   assert.match(r.run('gh pr merge 9') ?? '', /no finished review of head abcdef1/u, 'rounds from before outcomes were kept');
 });
 
+test('a violated attest makes the real merge hook refuse the exact formerly finished head', async (t) => {
+  // process-proof: the hook resolves the real origin and review record, with no pending review or other refusal.
+  const r = repo(t);
+  r.record(5, (state) => outcome(state, 'received', r.commit));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  const allowed = await hook();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'agent:critic', reviewer: 'critic', findings: 0, fixed: 0,
+    verdictsText: JSON.stringify([{ flow: 'pay', invariant: 'total', verdict: 'violated', evidence: 'src/app.js:1', reason: 'wrong total' }]) });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  assert.ok(denied.stderr.includes(r.commit.slice(0, 7)), 'refusal names the attested commit');
+  // process-proof: the refused pre-tool hook cannot have changed the checkout's head.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+  assert.equal(readLocalState(r.project, 5, 'acme/notes').outcome.status, 'incomplete');
+});
+
 test('the deny quotes record text clipped, so a long reason keeps the message short and still names the pull request and the next step', (t) => {
   const r = repo(t);
   r.record(5, (state) => (state.outcome = { status: 'error', head: HEAD, at: '2026-11-03T14:00:00.000Z', reason: `boom ${'x'.repeat(5000)}` }));

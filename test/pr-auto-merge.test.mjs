@@ -16,6 +16,7 @@ import { withGitFacts } from '../plugins/aidrian/lib/git.mjs';
 import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
+import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
 import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { gateVerdicts, isGateRefusal } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
@@ -193,6 +194,21 @@ const reasonOf = (t, r, ghOptions, argv = ['7', '--json']) => {
 };
 const userCalls = (calls) => calls.filter((call) => call[0] === 'viewer');
 const contentsReads = (calls) => calls.filter((call) => call[0] === 'contents');
+
+test('a violated attest makes the auto-merge check refuse the exact formerly finished head', (t) => {
+  // process-proof: the gate must resolve real committed team policy and machine consent before judging the review.
+  const r = repo(t);
+  r.record((state) => finished(state));
+  assert.equal(run(t, r, ['7', '--check', '--json']).code, 0, 'all unrelated gates permit this head');
+  recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'agent:critic', reviewer: 'critic', findings: 0, fixed: 0,
+    verdictsText: JSON.stringify([{ flow: 'pay', invariant: 'total', verdict: 'violated', evidence: 'src/app.js:1', reason: 'wrong total' }]) });
+  const result = run(t, r, ['7', '--check', '--json']);
+  assert.equal(result.code, 1);
+  assert.equal(json(result).reason, 'review');
+  assert.equal(json(result).head, HEAD);
+  assert.match(json(result).why, /incomplete/u);
+  assert.equal(result.calls.some(([method]) => /merge/iu.test(method)), false, 'the refused check has no merge effect');
+});
 
 test('both layers on, the Human\'s own pull request, and a finished review on its head: on, exit 0', (t) => {
   const r = repo(t);

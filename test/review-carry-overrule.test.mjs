@@ -59,6 +59,9 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   assert.throws(() => overrule(first.head, 'judge:critic'), stale, 'the same words recorded again need a fresh dispute');
   await r.step({ exec: engine('holds') });
   overrule(first.head);
+  assert.equal((await r.step({ exec: engine('holds') })).status, 'received');
+  attest(other);
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'received', 'an unrelated holds attest preserves the own-head ruling the step counted');
 
   r.write('src/app.js', 'export const app = 2;\n');
   const pushed = r.commit();
@@ -70,6 +73,9 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   assert.throws(() => overrule(pushed, 'judge:critic'), new RegExp(`already stands on ${pushed.slice(0, 7)} of o/r#7: it carried from ${first.head.slice(0, 7)}`, 'u'), 'nothing is left to settle, for a judge either');
   assert.ok(summaryOf(r).includes(`- the overrule of booking/unspecified on \`${first.head.slice(0, 7)}\` carries to head \`${pushed.slice(0, 7)}\`: the change since touches nothing the flow covers`), summaryOf(r));
   assert.equal(reviewProblem(state, pushed), null, 'auto-merge reads the finished review, as it does with a ruling on its own head');
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: other.pass, head: pushed, reviewer: other.agent, findings: 0, fixed: 0,
+    verdictsText: JSON.stringify([answer('holds')]) });
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'received', 'the completed carry survives an unrelated attestation too');
 
   r.write('src/app.js', 'export const app = 3;\n');
   const again = r.commit();

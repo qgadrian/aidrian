@@ -8,6 +8,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { signoffHost } from '../remotes.mjs';
 import { holdsMerge, listOf, notedPlan, parseFindings, recordFindings } from './findings.mjs';
 import { answersFor, parseVerdicts } from './flows.mjs';
+import { completedRulingAnswers } from './evidence.mjs';
 import { closingRange, readReading } from './dispatch.mjs';
 import { releaseHolds } from './holds.mjs';
 import { recordHumanSignoff, signoffCompanion } from './signoff-store.mjs';
@@ -135,7 +136,8 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
 // (pr-auto-merge.mjs reviewProblem) and the merge guard (rules/github/merge-review.mjs) trust it without reading a count.
 // An attest after it that leaves a pass of the noted plan (findings.mjs notedPlan; every pass without a note) with `open`
 // above 0, its own pass or another whose count a security twin raised (findings.mjs holdUnacceptable), notes the outcome
-// as `incomplete` on the head it covered, so both wait until the next step judges that head again.
+// as `incomplete` on the head it covered, so both wait until the next step judges that head again. A violated verdict
+// does the same unless the completed step counted a ruling that still answers those exact recording identities.
 // Rechecked after the locked merge, so an independent attest cannot restore a stale finished outcome.
 function reopenOutcome(state) {
   const outcome = isObject(state.outcome) ? state.outcome : null;
@@ -143,9 +145,19 @@ function reopenOutcome(state) {
   const passes = isObject(state.passes) ? state.passes : {};
   const ids = notedPlan(state)?.map((pass) => pass.id) ?? Object.keys(passes);
   const holding = ids.filter((id) => passes[id]?.open > 0);
-  if (!holding.length) return;
-  const reason = `${holding.join(', ')} ${holding.length === 1 ? 'holds a finding' : 'hold findings'} that block${holding.length === 1 ? 's' : ''}, recorded after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
-  noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
+  if (holding.length) {
+    const reason = `${holding.join(', ')} ${holding.length === 1 ? 'holds a finding' : 'hold findings'} that block${holding.length === 1 ? 's' : ''}, recorded after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
+    noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
+    return;
+  }
+  for (const id of ids) {
+    for (const verdict of listOf(passes[id]?.verdicts)) {
+      if (verdict?.verdict !== 'violated' || completedRulingAnswers(state, { head: outcome.head, flow: verdict.flow, invariant: verdict.invariant })) continue;
+      const reason = `${id} reports flow ${verdict.flow}, invariant ${verdict.invariant} violated after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
+      noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
+      return;
+    }
+  }
 }
 
 // `aidrian pr signoff <PR> --flow <id> --head <sha>`: the Human's sign-off of a flow on a head. An audit entry, not

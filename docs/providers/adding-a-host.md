@@ -333,7 +333,7 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   `MEMBER`, or `COLLABORATOR`; any other is an outsider's), then an open one, then the newest, never one from a fork
   with a branch of the same name. The read names no field of the signed-in user at the query's root, which a token
   that cannot resolve it, such as an app's installation token, would turn into no answer at all. The row is
-  `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, headBranch, closes }`:
+  `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, headBranch, headRepo, closes }`:
   `forge` the adapter's `id`; `host` and `repo` the repository as `repoIdentity` reads it, `repo` its path; `state`
   `open`, `closed`, or `merged`; `isDraft` a boolean; `mergeable` true, false, or null while the forge has not worked it
   out; `reviewDecision` `approved`, `changes_requested`, `review_required`, or null; `unresolvedThreads` a count;
@@ -350,8 +350,15 @@ The adapter implements the methods of `lib/forges/github.mjs`, each with the arg
   take it with no hidden character, so a name no reader may compare — git takes `feat/👩‍💻`, whose zero-width joiner is
   hidden — establishes no tie and keeps everything else the row holds, since a numbered change request resolves by its
   number and dropping it would take its state, its checks, and its ticket references with the name.
-  A forge whose change requests carry no branch answers null, and the snapshot then ties that change request to
-  no plan ([The tie](../handoff.md#the-tie)); and
+  `headRepo` is the repository that branch lives in, as `owner/name` lower-cased exactly as `repo` is — the change
+  request's own repository unless its head comes from a fork — or null when the forge names no repository for it, as
+  GitHub does for a fork since deleted (GitHub's `headRepository`, on the same fragment and already what a branch ref's
+  lookup matches on, so it costs no further call). It is read like `headBranch`: text of any other shape is unknown and
+  no reason to lose the row, and `headRepoOf` answers only a path with no hidden character. **Both halves are the tie**:
+  a branch name alone names a branch in every repository, so the snapshot ties a change request to a plan only where its
+  branch is the plan's checkout's and this repository is the one that checkout fetches from
+  ([The tie](../handoff.md#the-tie)). A forge whose change requests carry no branch or no source repository answers null
+  for it, and the snapshot then ties that change request to no plan; and
   `closes` the issue references the change request says it closes, at most 10 distinct, `[]` when none: first `#<n>`
   for each issue of the change request's own repository the forge itself links as closed by it, whoever wrote the
   change request (GitHub's `closingIssuesReferences`, which a token that may not read issues answers as null, giving

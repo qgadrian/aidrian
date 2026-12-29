@@ -268,8 +268,9 @@ function closesOf(node, owner, name) {
 // `head` is the head commit as GitHub wrote it (headRefOid, a GitObjectID of 40 hex), or null when GitHub gives no
 // string for it, as an answer that resolved the pull request without the field would, and `headBranch` is the branch
 // that commit sits on (headRefName), the same field a branch ref resolves by, or null on the same terms. Any other text
-// is passed on, not nulled: the one shape check is isChangeRow's (lib/session-prs.mjs), which makes such a row no row
-// rather than let a reader take an unknown head or branch for a known one.
+// is passed on, not nulled: the shape checks are shared code's (lib/session-prs.mjs), which makes an unknown head no
+// row, and an unknown branch or source repository a field no reader compares.
+// `headRepo` is the repository that branch lives in (sourceRepoOf).
 function changeRow(node) {
   const owner = node?.repository?.owner?.login;
   const name = node?.repository?.name;
@@ -284,9 +285,22 @@ function changeRow(node) {
     reviewDecision: pick(DECISIONS, node.reviewDecision), unresolvedThreads: threads.filter((thread) => thread?.isResolved === false).length,
     checks: checkCounts(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts),
     head: typeof node.headRefOid === 'string' ? node.headRefOid : null,
-    headBranch: typeof node.headRefName === 'string' ? node.headRefName : null, closes: closesOf(node, owner, name),
+    headBranch: typeof node.headRefName === 'string' ? node.headRefName : null, headRepo: sourceRepoOf(node),
+    closes: closesOf(node, owner, name),
   };
 }
+
+// The repository the pull request's head branch lives in, as `owner/name` lower-cased exactly as the row's own `repo`
+// is, or null when GitHub gives no login and name for it, as it does for a fork since deleted. It is the pull request's
+// own repository unless the head comes from a fork, and it is GitHub's `headRepository`, already on the fragment the
+// one batched read sends and already what a branch lookup matches on (answeredChange), so it costs no further call.
+// A branch name alone names a branch in every repository, so the snapshot ties a pull request to a plan only where this
+// repository is the one the session's own checkout fetches from (docs/handoff.md#the-tie).
+const sourceRepoOf = (node) => {
+  const owner = node?.headRepository?.owner?.login;
+  const name = node?.headRepository?.name;
+  return typeof owner === 'string' && typeof name === 'string' ? `${owner}/${name}`.toLowerCase() : null;
+};
 
 // The REST media type `aidrian pr await-review` has always named: index.mjs passes it as `mediaType` for `strictJson`.
 export const GITHUB_JSON = 'application/vnd.github+json';

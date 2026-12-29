@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
 import {
-  appendLedger, changesSummary, headBranchOf, isChangeRow, LEDGER_MAX_BYTES, MAX_REFS, readLedger, resolveChanges, sessionRefs, SUMMARY_BUDGET,
+  appendLedger, changesSummary, headBranchOf, headRepoOf, isChangeRow, LEDGER_MAX_BYTES, MAX_REFS, readLedger, resolveChanges, sessionRefs, SUMMARY_BUDGET,
 } from '../plugins/aidrian/lib/session-prs.mjs';
 import { readSessionTail, sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
@@ -245,6 +245,27 @@ test('headBranchOf answers the branch a reader may compare, and null for every o
   for (const given of unknown) assert.equal(headBranchOf({ ...CHANGE_BASE, headBranch: given }), null, JSON.stringify(given) ?? String(given));
   assert.equal(headBranchOf(CHANGE_BASE), null, 'a cache an older plugin wrote carries no branch at all');
   assert.equal(headBranchOf(null), null, 'no row at all');
+});
+
+// `headRepo` is the repository that head branch lives in — the change request's own unless its head comes from a fork —
+// and the half of the tie that says whose branch it is: a branch name alone names a branch in every repository
+// (docs/handoff.md#the-tie). It is read like `headBranch`: any text within the row's bound keeps the row, and
+// headRepoOf answers only a path a reader may compare.
+test('isChangeRow keeps any head repository text within its bound, and headRepoOf answers only a path a reader may compare', () => {
+  assert.ok(isChangeRow(CHANGE_BASE), 'no headRepo: a cache an older plugin wrote');
+  assert.ok(isChangeRow({ ...CHANGE_BASE, headRepo: null }), 'null: what the adapter writes when the forge names none');
+  for (const given of ['acme/notes', 'other/notes', 'acme/notes\u202e', '', 'a'.repeat(1024)]) {
+    assert.ok(isChangeRow({ ...CHANGE_BASE, headRepo: given }), JSON.stringify(given));
+  }
+  for (const given of ['a'.repeat(1025), 0, 7, true, false, ['acme/notes'], { path: 'acme/notes' }]) {
+    assert.equal(isChangeRow({ ...CHANGE_BASE, headRepo: given }), false, JSON.stringify(given) ?? String(given));
+  }
+  assert.equal(isChangeRow({ ...CHANGE_BASE, headRepo: undefined }), false, 'an explicit undefined is a key with no repository, not an absent one');
+  for (const given of ['acme/notes', 'Acme/Notes', 'team/sub/notes']) assert.equal(headRepoOf({ ...CHANGE_BASE, headRepo: given }), given, given);
+  for (const given of ['', 'acme/notes\u202e', 'acme/notes\u0000', 'a'.repeat(1025), null, undefined, 7, true, ['acme/notes']]) {
+    assert.equal(headRepoOf({ ...CHANGE_BASE, headRepo: given }), null, JSON.stringify(given) ?? String(given));
+  }
+  assert.deepEqual([headRepoOf(CHANGE_BASE), headRepoOf(null)], [null, null], 'a cache an older plugin wrote, and no row at all');
 });
 
 test('a reused branch resolves as its newest row`s call did: a touched one to the open pull request, as gh looks it up; a pushed one to the user`s own', () => {

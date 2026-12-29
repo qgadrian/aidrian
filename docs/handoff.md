@@ -1441,6 +1441,8 @@ A `headBranch` of any other spelling is **unknown, not a dropped entry**. It is 
 own plan ([The tie](#the-tie)), and a branch git would refuse, or one that reads as another branch — git takes
 `feat/👩‍💻`, whose zero-width joiner is a hidden character — ties nothing and is never compared; but a numbered pull
 request resolves by its number, so its state, its checks, and its ticket references stay rather than go with the name.
+The same call also names the repository that branch lives in, the entry's `headRepo`, which [the tie](#the-tie) reads
+and `prs` never shows, as `closes` is read and never shown: a branch name alone names a branch in every repository.
 Like every other number the section reads, both are as fresh as the cache's own minute, so they can be one push behind.
 A row on a host no adapter declares, such as gitlab.com, passes
 the snapshot's own checks (a host name, an absolute folder, a positive number, a branch git takes) and shows with
@@ -1848,7 +1850,7 @@ that, in a checkout with a fork and an upstream, an old origin record for #7 wou
 | --- | --- |
 | `pr` | The pull request's number. |
 | `repo` | Its repository, as the entry of `prs` carries it, `owner/name`: the number alone names a different pull request in every repository, so every surface that shows the record names both ([The tie](#the-tie)). |
-| `tied` | Whether the record's pull request is proven to be the resolved plan's own work: its head branch is the branch of the checkout that plan resolved to. False where no tie could be established ([The tie](#the-tie)). |
+| `tied` | Whether the record's pull request is proven to be the resolved plan's own work: its head branch is the branch of the checkout that plan resolved to, in the repository that checkout fetches from. False where no tie could be established ([The tie](#the-tie)). |
 | `stage` | The one word for how the review stands, from the ladder below, or null. |
 | `round` | How many rounds the record holds. `github.extraRounds` can grant rounds past the cap, so this can be above `maxRounds`. |
 | `maxRounds` | The working copy's `github.maxReviewRounds`. It is a mutable upper bound, **not a denominator**: the review engine takes the cap from the base branch and can lift it with `github.extraRounds` and with granted rounds, so a valid review can stand at round 4 under a configured 3. No surface writes it behind the round; the cockpit's panel names it `this working copy's cap 10`. |
@@ -1906,13 +1908,24 @@ fraction only where the record proves the two are the same task**, and `tied` is
 
 | `tied` | When |
 | --- | --- |
-| `true` | The pull request's `headBranch` is the branch of the checkout the `progress` section resolved its plan to, each of them a branch the snapshot read. |
-| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch`, an entry whose `headBranch` is a name no reader may compare, and a `progress` read that failed. |
+| `true` | The pull request's `headBranch` is the branch of the checkout the `progress` section resolved its plan to, **and** its `headRepo`, the repository that branch lives in, is the repository that checkout fetches from: three values the snapshot read, a branch each side and origin's own. |
+| `false` | Anything else, a tie that could not be established included: no plan resolved, a plan whose checkout is on no branch (a detached `HEAD`, or a checkout git named by folder alone), an `unsupported` entry, an entry from a cache an older plugin wrote with no `headBranch` or no `headRepo`, an entry whose `headBranch` or `headRepo` is a name no reader may compare, a checkout with no origin or an origin read that failed, and a `progress` read that failed. |
 
 The branch is the tie because it is what both sides are keyed by: a plan is resolved to a checkout and refused by the
 branch that checkout is on ([Plan progress](#plan-progress)), and the entry names the branch its head sits on, so where
-those are one branch the review is a review of this plan's own work. The two are compared case for case, as git spells
-both: refs differing in case are distinct refs.
+those are one branch of one repository the review is a review of this plan's own work. The branches are compared case
+for case, as git spells both: refs differing in case are distinct refs.
+
+**A branch name alone is no tie.** A session on `feat/x` can touch a pull request of another repository whose source
+branch is also `feat/x`, or one whose head is a fork's `feat/x`, and either would match this plan's branch though the
+two share nothing. So the entry's `headRepo` — GitHub's `headRepository`, already on the fragment the one batched read
+sends and already what a branch lookup matches on, so it costs no further call — must be the repository origin names
+for the checkout. That is the half of the tie that says *whose* `feat/x` the pull request is on. Its path is compared
+ignoring letter case, as GitHub's paths ignore it, and its host as each side spells it. Origin is read once a snapshot:
+[the worktrees](#the-snapshot) section reads it for the repository whose merged heads it asks for, and this section
+takes the answer that read left rather than starting one, so the tie costs no call of its own and a snapshot where that
+read did not happen establishes no repository.
+
 **A tie that cannot be established is no tie**, never a tie assumed from an ordinary session, since that is the one
 reading that puts another task's numbers under this task's phase word.
 

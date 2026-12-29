@@ -504,9 +504,21 @@ const isHeadBranch = (row) => !Object.hasOwn(row, 'headBranch') || row.headBranc
 // comparing it with the branch a checkout is on takes no text of an unknown shape for a branch.
 export const headBranchOf = (row) => (typeof row?.headBranch === 'string' && isRefName(row.headBranch) && !hasHidden(row.headBranch) ? row.headBranch : null);
 
+// A row's `headRepo`, the repository that head branch lives in — the change request's own unless its head comes from a
+// fork: absent, as a cache an older plugin wrote holds it; null, which the adapter writes when the forge names no
+// repository for it; or text within the row's own bound. An unreadable value is unknown here too, never no row.
+const isHeadRepo = (row) => !Object.hasOwn(row, 'headRepo') || row.headRepo === null || isText(row.headRepo);
+
+// The repository of `row`'s head branch a reader may compare, or null where there is none to read: the path in the one
+// shape a repository path is held in here (isRepoPath), so no spelling with a hidden character, which reads as another
+// repository, reaches a comparison. Null — unknown, never a match — for an absent key, the adapter's null, and text of
+// any other shape: a branch name alone names a branch in every repository, so this is the second half of the tie a plan
+// and a pull request are established by (lib/session-snapshot-review.mjs), and the snapshot has no tie without it.
+export const headRepoOf = (row) => (isRepoPath(row?.headRepo) ? row.headRepo : null);
+
 // Whether `row` has the forge-neutral shape of a change request (docs/providers/adding-a-host.md#adding-a-forge), as a
 // row the forge answers, or a cached one, must before it is shown.
-export const isChangeRow = (row) => row !== null && typeof row === 'object' && isCloses(row) && isHead(row) && isHeadBranch(row) && isText(row.forge) && isText(row.host) && isText(row.repo)
+export const isChangeRow = (row) => row !== null && typeof row === 'object' && isCloses(row) && isHead(row) && isHeadBranch(row) && isHeadRepo(row) && isText(row.forge) && isText(row.host) && isText(row.repo)
   && Number.isSafeInteger(row.number) && row.number > 0 && isText(row.title) && (row.url === null || isText(row.url))
   && typeof row.isDraft === 'boolean' && STATES.has(row.state) && [true, false, null].includes(row.mergeable)
   && (row.reviewDecision === null || DECISIONS.has(row.reviewDecision)) && isCount(row.unresolvedThreads)

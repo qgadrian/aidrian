@@ -1507,7 +1507,7 @@ test('changesState on recorded answers: a branch with none gives no row, a numbe
   assert.equal(rows[4], null, 'a null alias gives no row; the others still come');
   assert.ok(RECORDED.answer.errors.length > 0 && RECORDED.status !== 0, 'gh exited non-zero on an answer that holds errors');
   for (const each of rows.filter(Boolean)) {
-    assert.deepEqual(Object.keys(each), ['forge', 'host', 'repo', 'number', 'title', 'url', 'isDraft', 'state', 'mergeable', 'reviewDecision', 'unresolvedThreads', 'checks', 'head', 'headBranch', 'closes']);
+    assert.deepEqual(Object.keys(each), ['forge', 'host', 'repo', 'number', 'title', 'url', 'isDraft', 'state', 'mergeable', 'reviewDecision', 'unresolvedThreads', 'checks', 'head', 'headBranch', 'headRepo', 'closes']);
     assert.deepEqual([each.closes, each.head], [[], null], 'the recorded answer predates bodyText, closingIssuesReferences, and headRefOid');
     assert.ok(!JSON.stringify(each).includes('Could not resolve'), 'no error text');
   }
@@ -1636,7 +1636,7 @@ test('changesState fills the forge-neutral row: its values, and every check coun
   assert.deepEqual(row, {
     forge: 'github', host: 'github.com', repo: 'acme/notes', number: 7, title: 'Add notes', url: 'https://github.com/Acme/notes/pull/7', isDraft: true,
     state: 'open', mergeable: false, reviewDecision: 'changes_requested', unresolvedThreads: 2, checks: { passed: 121, failed: 5, pending: 18, skipped: 7 }, head: PR_HEAD,
-    headBranch: 'feat/x', closes: [],
+    headBranch: 'feat/x', headRepo: 'acme/notes', closes: [],
   });
   assert.equal(Object.values(row.checks).reduce((sum, n) => sum + n, 0), 151, 'a pull request with more than 100 checks is counted whole');
   const states = [['MERGED', 'MERGEABLE', 'APPROVED'], ['CLOSED', 'UNKNOWN', 'REVIEW_REQUIRED'], ['OPEN', null, null]];
@@ -1663,6 +1663,22 @@ test('changesState reads the head commit from headRefOid, and nulls only what Gi
   assert.equal(branch('Feat/Y'), 'Feat/Y', 'the branch as GitHub wrote it: refs differing in case are distinct refs');
   for (const given of [null, undefined, 7, true, { name: 'feat/y' }, ['feat/y']]) assert.equal(branch(given), null, `${JSON.stringify(given) ?? 'undefined'} is no string`);
   for (const given of ['-no', 'a..b', 'has space']) assert.equal(branch(given), given, 'text of another shape is passed on; headBranchOf is what refuses to compare it');
+});
+
+// The repository that head branch lives in, from headRepository, the field the branch lookups already match on: the
+// row's `headRepo`, the half of the tie that says whose `feat/x` a pull request is on
+// (docs/handoff.md#the-tie). It is the pull request's own repository unless the head comes from a fork.
+test('changesState reads the head branch`s own repository from headRepository, lower-cased as repo is', () => {
+  const source = (headRepository) => one({ ...PR_NODE, headRepository }).headRepo;
+  assert.equal(source({ name: 'notes', owner: { login: 'acme' } }), 'acme/notes');
+  assert.equal(source({ name: 'Notes', owner: { login: 'Acme' } }), 'acme/notes', 'lower-cased, as the row`s own repo is: GitHub`s paths ignore letter case');
+  assert.equal(source({ name: 'notes', owner: { login: 'contributor' } }), 'contributor/notes', 'a fork is named as itself, not as the pull request`s repository');
+  const row = one({ ...PR_NODE, headRepository: { name: 'notes', owner: { login: 'contributor' } } });
+  assert.deepEqual([row.repo, row.number], ['acme/notes', 7], 'and the pull request is still its own repository`s #7');
+  for (const given of [{ name: 'notes', owner: null }, { name: 'notes', owner: { login: 7 } }, { name: null, owner: { login: 'acme' } }, {}, null, undefined]) {
+    assert.equal(source(given), null, `${JSON.stringify(given) ?? 'undefined'}: no login and name, as for a fork since deleted`);
+  }
+  assert.ok(isChangeRow(one({ ...PR_NODE, headRepository: { name: 'notes', owner: null } })), 'and a row with none is still a row: unknown ties nothing');
 });
 
 test('changesState omits a cancellation replaced by a later success of the same Actions job', () => {

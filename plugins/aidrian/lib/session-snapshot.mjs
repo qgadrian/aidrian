@@ -161,11 +161,13 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('lessons', () => lessonsSection(ctx));
   // The worktree list, read once a snapshot for the worktrees and links sections; a failed read fails each that asks.
   const worktrees = once(() => listWorktrees(needed(mainRoot(project.root, KILL)), { timeoutMs: GIT_TIMEOUT_MS, ...KILL }));
-  section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors));
+  // Origin's repository, read at most once a snapshot and shared by the worktrees and review sections (sharedOrigin).
+  const home = sharedOrigin(project.root);
+  section('worktrees', () => worktreesSection(ctx, worktrees, validId, forge, errors, home.of));
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  planSections(ctx, { section, errors, changes, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
+  planSections(ctx, { section, errors, changes, origin: home.repo, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
@@ -179,14 +181,17 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
 // whether they are the same task passed between them.
 // A progress read that failed, or a plan resolved through a checkout on no branch, leaves it null, and `tied` is then
 // false: no review is ever tied to a plan the section could not finish reading.
-function planSections(ctx, { section, errors, changes, groups }) {
+// The tie's other half is the repository that checkout fetches from, `origin()`, since a branch name alone names a
+// branch in every repository; it is the answer the worktrees section's own read left (sharedOrigin), null where that
+// read did not happen or found no origin, and `tied` is false for a repository the snapshot could not establish.
+function planSections(ctx, { section, errors, changes, origin, groups }) {
   let branch = null;
   section('progress', () => {
     const found = progressSection(ctx, groups(), errors);
     branch = found?.branch ?? null;
     return shownProgress(found);
   });
-  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), branch)));
+  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), { branch, origin: origin() })));
 }
 
 // The tickets ticketsOf gives (lib/session-links.mjs), each key through displayText, from the change requests the prs
@@ -308,17 +313,27 @@ const SHOWN = Object.entries({ forge: capped(DISPLAY_CAPS.name), host: capped(DI
   head: capped(DISPLAY_CAPS.name), headBranch: capped(DISPLAY_CAPS.name), stale: flag, unsupported: flag, inherited: flag });
 const shownChange = (row) => Object.fromEntries(SHOWN.filter(([key]) => Object.hasOwn(row, key)).map(([key, shape]) => [key, shape(row[key])]));
 
+// Origin's repository as one snapshot's two readers share it: `of()` reads it once (originOf) and answers every later
+// caller with that same read, and `repo()` gives the `{ host, path }` of a read that **has happened**, null before it
+// and for a checkout with no origin. The worktrees section asks for it, and the review section takes `repo()` alone, so
+// it starts no git call of its own and the snapshot's processes are the one read they always were; a snapshot where
+// that read never happened establishes no repository, which is a tie that cannot be established, and so no tie.
+function sharedOrigin(root) {
+  let answer = null;
+  return { of: () => (answer ??= originOf(root)), repo: () => answer?.repo ?? null };
+}
+
 // { owned, mergedNotCleaned }, and `stale: true` when the merged count is a cached value past its window. `owned` counts
 // the worktrees other than the main checkout. `mergedNotCleaned` counts those whose HEAD is the head commit of a merged
 // pull request of their branch, without cleanup's tree and age checks; null without a session, with no origin, or for
-// an origin the forge does not serve, and null, naming the section in `errors`, when origin cannot be read (originOf) or
-// the merged heads' read fails with no cached value.
-function worktreesSection({ project, folder }, list, validId, forge, errors) {
+// an origin the forge does not serve, and null, naming the section in `errors`, when origin cannot be read (`origin`,
+// sharedOrigin's one read) or the merged heads' read fails with no cached value.
+function worktreesSection({ project, folder }, list, validId, forge, errors, origin) {
   const main = needed(mainRoot(project.root, KILL));
   const worktrees = list().filter((each) => !each.main);
   const out = { owned: worktrees.length, mergedNotCleaned: null };
   if (!validId) return out;
-  const home = originOf(project.root);
+  const home = origin();
   if (home.failed) {
     errors.add('worktrees');
     return out;

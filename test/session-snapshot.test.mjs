@@ -1109,6 +1109,10 @@ const ledgerRow = (dir, fields, minute = 0) => ({
 });
 // The head commit GitHub answers for prNode, as its GitObjectID: 40 hex, the shape the row's `head` keeps.
 const HEAD = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
+// Origin's URL for the repository every node below names, which a test of the tie configures: the tie's other half is
+// the repository the checkout fetches from, so a plan in a checkout with no origin is tied to nothing
+// (docs/handoff.md#the-tie).
+const ORIGIN = 'https://github.com/acme/notes.git';
 const prNode = (number, fields = {}) => ({
   number, title: `Change ${number}`, url: `https://github.com/acme/notes/pull/${number}`, isDraft: false, state: 'OPEN', mergeable: 'MERGEABLE', reviewDecision: 'APPROVED',
   createdAt: '2026-11-18T09:00:00Z', headRefName: 'feat/x', headRefOid: HEAD, headRepository: { name: 'notes', owner: { login: 'acme' } }, repository: { name: 'notes', owner: { login: 'acme' } },
@@ -1520,9 +1524,9 @@ test('review: a record file that cannot be read names review in errors; one that
 // `stale`, and the next refresh windows can go on failing, so a push in that stretch leaves the record's numbers
 // describing a commit the branch no longer carries (docs/handoff.md#review-stage).
 test('review: a stale prs row withholds every stage word that asserts the current head', { skip: WITHOUT_POSIX }, (t) => {
-  // On the branch prNode answers as the pull request's head, so the plan below is tied to it and the row draws the
-  // review measure at all (docs/handoff.md#the-plan-row).
-  const env = withRecordSession(t, { branch: 'feat/x' });
+  // On the branch prNode answers as the pull request's head, in the repository origin names, so the plan below is tied
+  // to it and the row draws the review measure at all (docs/handoff.md#the-plan-row).
+  const env = withRecordSession(t, { branch: 'feat/x', origin: ORIGIN });
   const cache = path.join(env.folder, PRS_CACHE.name);
   // A snapshot whose refresh of a cache past its window `answer` decides: a good answer leaves a fresh row, an answer
   // that does not parse keeps the cached value and marks the row stale. Neither waits.
@@ -1607,9 +1611,9 @@ test('review: an old-name record is read only where it names the row`s own repos
 // The two sections composed at the render layer, end to end: the phase from the plan of this checkout, the measure
 // behind it from the record of the pull request the session's ledger names (docs/handoff.md#the-plan-row).
 test('the line draws the review record behind the phase word, and falls back to the fraction once the record is gone', { skip: WITHOUT_POSIX }, (t) => {
-  // The checkout is on the branch prNode answers as the pull request's head, so the plan of this checkout and that
-  // pull request are the same task and the measure may stand for this plan's progress.
-  const env = withRecordSession(t, { branch: 'feat/x' });
+  // The checkout is on the branch prNode answers as the pull request's head, in the repository origin names, so the
+  // plan of this checkout and that pull request are the same task and the measure may stand for this plan's progress.
+  const env = withRecordSession(t, { branch: 'feat/x', origin: ORIGIN });
   const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
   writeFileSync(plan, planText({ worktree: env.dir, branch: 'feat/x', slices: ['complete', 'complete', 'complete'] }));
   const file = writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
@@ -1637,16 +1641,16 @@ test('the line draws the review record behind the phase word, and falls back to 
   const implementing = env.run(['--session', ID, '--line']).stdout;
   assert.equal(implementing, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 implementing · 1/3 complete\n');
   assert.equal(env.run(['--session', ID]).json.review.stage, 'open', 'the section still reports it, at any phase');
-  assert.equal(env.calls().length, 1, 'every line above took the warm prs cache: the record read starts no forge call');
+  assert.equal(env.calls().length, 2, 'every line above took the warm prs cache: the two calls are its own and the worktrees section`s merged heads, which the configured origin asks for once a minute');
 });
 
 // The two halves of the plan row come from two independent sections — the phase from the plan of a checkout, the
 // review from the newest open pull request the session's ledger names — so a session working on plan A that touched
 // pull request B would show B's review as A's progress. The measure may replace the fraction only where the record
-// proves the two are the same task: the pull request's head branch is the branch of the checkout the plan resolved to
-// (docs/handoff.md#review-stage).
+// proves the two are the same task: the pull request's head branch is the branch of the checkout the plan resolved to,
+// in the repository that checkout fetches from (docs/handoff.md#review-stage).
 test('review: the measure replaces the fraction only for a pull request tied to the resolved plan', { skip: WITHOUT_POSIX }, (t) => {
-  const env = withRecordSession(t, { branch: 'feat/x' });
+  const env = withRecordSession(t, { branch: 'feat/x', origin: ORIGIN });
   const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
   const marked = ['complete', 'complete'];
   writeFileSync(plan, planText({ worktree: env.dir, branch: 'feat/x', slices: marked }));
@@ -1683,12 +1687,77 @@ test('review: the measure replaces the fraction only for a pull request tied to 
   assert.deepEqual([planless.progress, planless.review.tied, planless.review.stage], [null, false, 'open']);
 });
 
+// A branch name alone is no tie. A session on `feat/x` can touch a pull request whose head is another repository's
+// `feat/x`, or a fork's, and both would match this plan's branch though the two share nothing, so the tie needs the
+// pull request's **source repository** to be the one this checkout fetches from (docs/handoff.md#the-tie).
+test('review: a pull request whose head branch lives in another repository, or a fork, is tied to no plan of this one', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t, { branch: 'feat/x', origin: ORIGIN });
+  const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
+  writeFileSync(plan, planText({ worktree: env.dir, branch: 'feat/x', slices: ['complete', 'complete'] }));
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  const cache = path.join(env.folder, PRS_CACHE.name);
+  const answered = (node) => {
+    env.answer({ data: { r0: { pullRequest: node } } });
+    writeFileSync(cache, JSON.stringify({ ...JSON.parse(readFileSync(cache, 'utf8')), attemptAt: Date.now() - 120_000 }), { mode: 0o600 });
+    const { json } = env.run(['--session', ID]);
+    return { tied: json.review.tied, stage: json.review.stage, line: env.run(['--session', ID, '--line']).stdout.trim(), errors: json.errors };
+  };
+  const own = answered(prNode(7));
+  assert.deepEqual([own.tied, own.errors], [true, []], 'the branch of this repository, which origin names');
+  assert.ok(own.line.endsWith('📋 in review · round 1 · 3 open'), own.line);
+  // The same branch name, with the head in a fork: GitHub answers headRepository, which the branch lookups already
+  // match on, so the row carries it and the tie fails on it alone.
+  const forked = answered(prNode(7, { headRepository: { name: 'notes', owner: { login: 'contributor' } } }));
+  assert.deepEqual([forked.tied, forked.stage, forked.errors], [false, 'open', []], 'a fork`s feat/x is not this checkout`s feat/x');
+  assert.ok(forked.line.endsWith('📋 in review · 2/2 complete'), forked.line);
+  assert.ok(!/round|open/u.test(forked.line.split('📋')[1]), forked.line);
+  // And the same branch name in another repository altogether, which the ledger's `touched` rows can name.
+  const elsewhere = answered(prNode(7, { headRepository: { name: 'docs', owner: { login: 'acme' } } }));
+  assert.deepEqual([elsewhere.tied, elsewhere.stage], [false, 'open']);
+  assert.ok(elsewhere.line.endsWith('📋 in review · 2/2 complete'), elsewhere.line);
+  // A repository GitHub named no owner or name for is unknown, never a match; so is one a cache holds with a hidden
+  // character, which reads as another repository.
+  for (const headRepository of [{ name: 'notes', owner: null }, { name: null, owner: { login: 'acme' } }, null]) {
+    assert.equal(answered(prNode(7, { headRepository })).tied, false, JSON.stringify(headRepository));
+  }
+  assert.equal(env.run(['--session', ID]).json.prs[0].number, 7, 'and every row above still shows its pull request');
+  const stored = JSON.parse(readFileSync(cache, 'utf8'));
+  const cached = (headRepo) => {
+    const row = { ...stored.value.rows[0] };
+    if (headRepo === undefined) delete row.headRepo;
+    else row.headRepo = headRepo;
+    writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [row] } }), { mode: 0o600 });
+    const { json } = env.run(['--session', ID]);
+    return [json.review?.tied ?? null, json.prs?.[0]?.number ?? null, json.errors];
+  };
+  assert.deepEqual(cached('acme/notes'), [true, 7, []], 'the cached repository is what the tie reads back');
+  assert.deepEqual(cached('acme/notes\u202e'), [false, 7, []], 'a hidden character: unknown, and the row still shows');
+  assert.deepEqual(cached('other/notes'), [false, 7, []]);
+  assert.deepEqual(cached(null), [false, 7, []], 'null: what the adapter writes when the forge names none');
+  assert.deepEqual(cached(undefined), [false, 7, []], 'a cache an older plugin wrote names none at all');
+  assert.deepEqual(cached(7), [null, null, ['prs', 'review']], 'a value that is no text is no row');
+});
+
+// Origin is the repository half of the tie, and the review section never reads it itself: it takes the answer the
+// worktrees section's own read left in this snapshot (sharedOrigin), so a checkout with no origin at all establishes no
+// repository, and a tie that cannot be established is no tie.
+test('review: a checkout with no origin ties its plan to nothing, and the record still reports its own numbers', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t, { branch: 'feat/x' });
+  const plan = path.join(plansFolder(env.projectState()), 'task-plan.md');
+  writeFileSync(plan, planText({ worktree: env.dir, branch: 'feat/x', slices: ['complete', 'complete'] }));
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  const { json } = env.run(['--session', ID]);
+  assert.deepEqual([json.review.tied, json.review.stage, json.review.open, json.errors], [false, 'open', 3, []]);
+  assert.equal(env.run(['--session', ID, '--line']).stdout, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · 2/2 complete\n', 'the fraction, and no round');
+  assert.equal(env.calls().length, 1, 'no origin: the worktrees section asked the forge for nothing, and the review section asked for nothing either');
+});
+
 // A numbered pull request resolves by its number and not by its branch, so a branch name no reader may compare leaves
 // the **tie** unestablished and nothing else: the row keeps its state, its checks, and the ticket references the same
 // call read, and the record is still read for it. Git takes `feat/👩‍💻`, whose zero-width joiner is a hidden character.
 test('review: a head branch no reader may compare ties nothing, and keeps the pull request, its checks, and its tickets', { skip: WITHOUT_POSIX }, (t) => {
   const joined = 'feat/\u{1F469}\u200D\u{1F4BB}';
-  const env = withLedger(t, { config: { github: { maxReviewRounds: 7 } }, branch: joined });
+  const env = withLedger(t, { config: { github: { maxReviewRounds: 7 } }, branch: joined, origin: ORIGIN });
   env.ledger([ledgerRow(env.dir, { kind: 'created', number: 7 })]);
   env.answer({ data: { r0: { pullRequest: prNode(7, { headRefName: joined, authorAssociation: 'MEMBER', bodyText: 'Fixes ABC-12' }) } } });
   const { json } = env.run(['--session', ID, '--ticket-prefixes', 'ABC']);
@@ -1801,6 +1870,27 @@ test('review: the record read adds no child process and lists no folder under re
     `the record read starts no child process: ${withRecord.git} git and ${withRecord.gh} gh, against ${without.git} and ${without.gh}`);
   assert.deepEqual(listed.filter((at) => at.includes(`${path.sep}reviews`)), [], listed.join(', '));
   assert.ok(listed.length > 0, 'the listings of the other sections were seen, so the filter above is not reading an empty log');
+});
+
+// The tie's repository costs no call either: origin is read once a snapshot (sharedOrigin), the worktrees section asks
+// for that read, and the review section takes the answer it left, so a snapshot that ties a review to its plan starts
+// the one `git remote get-url origin` the worktrees section always started and no second one.
+test('review: the tie`s repository is origin read once a snapshot, shared with the worktrees section', { skip: WITHOUT_POSIX }, (t) => {
+  const env = withRecordSession(t, { branch: 'feat/x', origin: ORIGIN });
+  t.after(() => stubGitSpawn());
+  writeFileSync(path.join(plansFolder(env.projectState()), 'task-plan.md'), planText({ worktree: env.dir, branch: 'feat/x', slices: ['complete'] }));
+  writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 3 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }));
+  const reads = [];
+  stubGitSpawn((program, args, ...rest) => {
+    reads.push(args.join(' '));
+    // process-proof: git answers for real, so the counted calls are the snapshot's own and not a stub's
+    return spawnSync(program, args, ...rest);
+  });
+  const { json } = env.run(['--session', ID]);
+  assert.deepEqual([json.review.tied, json.review.stage, json.errors], [true, 'open', []], 'the tie holds, so its repository was established');
+  const origins = reads.filter((each) => each.endsWith('remote get-url origin'));
+  assert.equal(origins.length, 1, `one origin read for both sections: ${origins.length}`);
+  assert.ok(reads.length > 1, `the snapshot's other git calls were counted too: ${reads.length}`);
 });
 
 test('reviewStage returns the first row of the ladder that holds, and null for none', () => {

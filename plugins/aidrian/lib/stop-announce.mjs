@@ -80,9 +80,10 @@ function announcePatterns(actor) {
   ];
 }
 
-// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human",
-// "reviewing the diff is up to the Human". The Human has to be the one named: "the branch is up to date" waits on none.
-const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting|(?:is|are)\\s+up\\s+to)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
+// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human".
+// This reads the whole last paragraph, so a phrase added here silences every action the paragraph names: "the release
+// is up to Adrian" beside "I will now open the PR" would take the reminder the second one earns. Nothing is added here.
+const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
 
 // What defers an action past this turn: a date, a later session, or work marked as someone's own.
 // A date word inside a path or an identifier, as in a branch named `feature/later`, is none of that and defers nothing.

@@ -100,7 +100,10 @@ test('each action is judged on its own clause, so one put off neither fires nor 
   // A sentence this check answered before loses nothing because an action verb was added to the list: where a start
   // phrase and a named action match at one place, the start phrase is read, and it defers only through "continue".
   for (const message of ['I will now check that the branch is up to date.', 'I will push the branch to confirm it is up to date.',
-    'I will now run the checks assigned to this PR.', 'I will open the pull request for `feature/later`.']) {
+    'I will now run the checks assigned to this PR.', 'I will open the pull request for `feature/later`.',
+    // One owner named for one thing never answers for the action beside it: what the Human owns is read action by
+    // action, not paragraph by paragraph, since the paragraph-wide wait would take this reminder with it.
+    'I will now open the pull request. Release approval is up to Adrian.']) {
     assert.ok(fires(message), message);
   }
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.
@@ -128,8 +131,6 @@ test('a named action that waits, defers, or belongs to the Human does not fire',
     'The review loop ran; the findings are in the manifest.',
     'Review rounds: 3. The send-back names the file.',
     'HAL9K will continue to use this format.',
-    'Next step: reviewing the diff is up to Adrian.',
-    'Next step: reviewing the diff is up to you.',
   ]) assert.ok(!fires(message), message);
 });
 

@@ -253,6 +253,12 @@ rows after it, is far inside that window; one pushed out of it, or into the rota
 obligation, which is a missed reminder and never a false one. The log is opened once, non-blocking, and read only as a
 regular file on that same descriptor, so a named pipe at its path makes no stop wait on it.
 
+**Which hosts are reminded.** Only a host whose adapter declares `dispatchRows`, today Claude Code and OpenCode: the
+closing row is written by the hook after an Agent call and by OpenCode's bridge, and a host that writes none, as
+[Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder) writes none, would leave every owed row open and
+remind a session that had dispatched its reviewer. The command writes the row on every host all the same, since it
+records what the command printed, and a row names the session that wrote it, so no session of another host reads it.
+
 **It fails open.** The reader answers no obligation when `telemetry.enabled` is `false`, which also means no closing row
 could have been written; when the log's path is no regular file; when a line of the window does not parse, or the window
 holds no whole line; when the row is older than a day, which is how long the reminder's own suppression entry lives;

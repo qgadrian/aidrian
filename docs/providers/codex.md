@@ -109,6 +109,22 @@ export PATH="${aidrian_dir}bin:$PATH"
 
 To check that the hooks run, open a session, run `git commit --amend --dry-run`, and check that the Bash hook blocks it.
 
+## No dispatch rows, so no owed-review reminder
+
+Codex has no Agent tool, so `hook-agent-post.mjs`, which `hooks.json` registers for `Agent|Task`, never runs here and
+the [dispatch log](../dispatch-log.md) holds no `dispatch` row of a Codex session. The
+[`dispatch_owed`](../dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row that
+`aidrian pr review` writes is closed by exactly such a row, so on Codex an owed row could never be closed and a session
+that did dispatch its reviewer would be reminded all the same. That is a false reminder, which costs more than a missed
+one, so the [review-loop check](../hooks.md#review-loop-check) reads the log only on a host whose adapter declares
+`dispatchRows` (`lib/hosts/codex.mjs` declares it `false`). On Codex the review step still reaches that check from the
+turn or from the payload, which is how it reached it before the row existed; what Codex does not get is the reminder for
+an obligation from an earlier turn. The command still writes the row, since it records what the command printed and
+`aidrian report` reads it, and a row carries the session that wrote it, so no other host's session reads it.
+
+The same holds for any host that dispatches agents without recording the row: the gate is the declared capability, never
+the host's name, so a host that gains the row declares it and is reminded with no change to shared code.
+
 ## The compaction checklist does not reach Codex
 
 `hooks.json` runs `hook-compact.mjs` on `PreCompact` here as on Claude Code, and Codex 0.180.0 does fire the event,

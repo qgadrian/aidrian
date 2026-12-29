@@ -2788,8 +2788,9 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
 - A subagent's calls are not read, so a draft an `orchestrator` opens is its own loop's.
 
 The draft check reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`).
-On Codex, whose rollout is not read, it is silent. The review step reaches it on every host: from the turn when the turn
-ends on one, else from the payload, else from an open `dispatch_owed` row of the session (`lib/dispatch-owed.mjs`).
+On Codex, whose rollout is not read, it is silent. The review step reaches it from the turn when the turn ends on one,
+else from the payload, else from an open `dispatch_owed` row of the session (`lib/dispatch-owed.mjs`) on a host whose
+adapter declares `dispatchRows`, which today is Claude Code and OpenCode.
 It runs after the announce check and before the merge hand-back check.
 
 The file-backed Stop uses one regular descriptor and captures its end once. It scans backwards to the last qualifying
@@ -2835,8 +2836,11 @@ which carries the stage, the pull request and the commit and nothing else. A hos
 it from the turn it saw. Where the payload carries none, the hook reads it from an open
 [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the stopping session
 instead: the row `aidrian pr review` minted before it printed a dispatch step, which no later `dispatch` row of the
-session's main thread closed. That read happens on every host, including one whose transcript this check folds, and it
-is the only way an obligation from an earlier turn reaches a check that reads this turn alone. What closes such a row is
+session's main thread closed. It is the only way an obligation from an earlier turn reaches a check that reads this turn
+alone, and it happens on a host whose adapter declares `dispatchRows`, including one whose transcript this check folds:
+a `dispatch` row is the only thing that closes an owed row, so where a host writes none, as
+[Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder) writes none, the read is off and a session that
+dispatched its reviewer is not reminded anyway. What closes such a row is
 a dispatch, not the dispatch of the reviewers the step named, so the send-back asks for the same recheck rather than
 claiming the work is undone; the row's own page states what it does not prove, the bounded read and the fail-open list.
 A turn that ends on its own review step uses that step and never the payload's. Each such obligation sends the turn back

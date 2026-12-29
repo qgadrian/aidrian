@@ -467,6 +467,10 @@ export default {
     // Reads Claude Code's transcripts (lib/transcript.mjs): cost, names reminder, session length, and attribution's model.
     // Also opts it into the review-rounds rule's reading of the Human's answers and typed grants of review rounds.
     transcripts: true,
+    // A dispatch of an agent is recorded as a `dispatch` row of the dispatch log here: the hook after an Agent or Task
+    // call writes it (scripts/hook-agent-post.mjs). That row is what closes a `dispatch_owed` row, so only a host that
+    // declares this is reminded of an owed review dispatch (lib/dispatch-owed.mjs).
+    dispatchRows: true,
     // The refusal, once, of a SendMessage that would resume a large subagent idle past its prompt cache's life, as
     // { reason, match }, or null (hosts/claude-code-resume.mjs); `dir` keeps the refusals. The agent gate hook asks it
     // before every tool call.

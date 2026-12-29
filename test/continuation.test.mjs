@@ -556,7 +556,9 @@ function owedProject(t, { repository = 'https://github.com/acme/notes.git' } = {
   mkdirSync(state, { recursive: true });
   writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1,
     names: { human: 'Adrian', ai: 'HAL9K' }, state: { dir: state }, github: { reviewLoop: 'auto' } }));
-  const env = { ...process.env, TMPDIR: path.join(dir, 'tmp') };
+  // The host is named, because the owed read happens only on a host whose adapter declares it records the `dispatch`
+  // row that closes an owed one (lib/hosts/*.mjs `dispatchRows`). Claude Code declares it; Codex declares it false.
+  const env = { ...process.env, TMPDIR: path.join(dir, 'tmp'), CLAUDECODE: '1' };
   mkdirSync(env.TMPDIR);
   delete env.AIDRIAN_SHELL_PID;
   const log = (...rows) => writeFileSync(path.join(state, 'dispatch-log.jsonl'),
@@ -707,4 +709,27 @@ test('a second stop names the obligation the first one deferred, not the one it 
   // Both are now recorded, so a third stop on the unchanged log is silent.
   const third = await stop();
   assert.deepEqual([third.status, third.stderr], [0, '']);
+});
+
+// A host that records no `dispatch` row can never close an owed one, so reading the log there would remind a session
+// that had dispatched its reviewer: a false reminder, which costs more than a missed one. The gate is the capability
+// the host adapter declares, never the host's name (docs/providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder).
+test('a host that records no dispatch row is never reminded from the log', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  // Codex, which its payload's own `turn_id` names (lib/hosts/codex.mjs payloadMark), declares `dispatchRows` false.
+  const codex = await stop({ turn_id: 'turn-7', last_assistant_message: 'The review step is recorded.' });
+  assert.deepEqual([codex.status, codex.stderr], [0, ''], 'no owed read, so no reminder and nothing recorded');
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  // The same store, the same row, the same session: only the host differs, so the declared capability is what decided
+  // it. Claude Code records the closing row, so there the obligation is named.
+  const claude = await stop();
+  assert.equal(claude.status, 2);
+  assert.match(claude.stderr, /requested a reviewer for #42/u);
+  // A payload step still reaches a host that records no dispatch row: what such a host loses is only the reminder for
+  // an obligation of an earlier turn, which is the reminder its log could never discharge.
+  const { stop: other } = owedProject(t);
+  const supplied = await other({ turn_id: 'turn-8', review_evidence: { kind: 'dispatch', pr: 42, head: HEAD } });
+  assert.equal(supplied.status, 2);
+  assert.match(supplied.stderr, /requested a reviewer for #42/u);
 });

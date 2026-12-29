@@ -298,6 +298,10 @@ export default {
     feedbackOwnShell: env => env.OPENCODE === '1' || Boolean(env.OPENCODE_SESSION_ID),
     // Both results arrive in a new turn, including shell failures and timeouts.
     wakesOnChildReport: { taskTypes: ['subagent', 'shell'] },
+    // The bridge's dispatch hook writes a `dispatch` row of the dispatch log (opencode/bridge.mjs, its limits in
+    // docs/providers/opencode.md#limits). That row is what closes a `dispatch_owed` row, so this host is reminded of an
+    // owed review dispatch (lib/dispatch-owed.mjs).
+    dispatchRows: true,
     taskOwnerCheck(input) {
       const owned = new Map();
       const seen = new Set();

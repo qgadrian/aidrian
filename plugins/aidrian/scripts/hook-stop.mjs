@@ -124,7 +124,7 @@ async function stopWithTranscript(input, project, config, host, reader) {
   const settled = input.stop_hook_active === false;
   const caused = input.stop_hook_active === true;
   if (settled || caused) {
-    const review = await obligations(project, config, input);
+    const review = await obligations(project, config, input, host);
     const transcript = host.capabilities.transcripts === false ? null : reader;
     const hasReply = typeof review.input.last_assistant_message === 'string' && review.input.last_assistant_message.trim();
     const payload = transcript && !hasReply
@@ -200,7 +200,7 @@ if (isMain(import.meta.url)) await runHook(handle);
 // named again by the reminder a newer one earns; naming one records nothing, since it is in the record already.
 // Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
-async function obligations(project, config, input) {
+async function obligations(project, config, input, host) {
   const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null };
   if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto') return none;
   // With no step in the payload, the review step an open `dispatch_owed` row of this session names
@@ -219,7 +219,12 @@ async function obligations(project, config, input) {
   // The record is what the owed read selects against, so the row it answers is the newest obligation this session has
   // not been told of, never one the record already holds (lib/dispatch-owed.mjs).
   const told = (obligation) => pendingObligation(store(), input.session_id, obligation) === null;
-  const supplied = input.review_evidence ?? await owedStep(project, config, input, told);
+  // The log is read only on a host that declares it records a `dispatch` row, since that row is the only thing that
+  // closes an owed one: where none is ever written, every owed row would stay open and a session that did dispatch its
+  // reviewer would be reminded anyway, which is the false reminder this design exists to avoid. The capability is the
+  // host adapter's own, never its name, so shared code branches on no host (test/host-coupling.test.mjs).
+  const owedRead = host.capabilities.dispatchRows === true;
+  const supplied = input.review_evidence ?? (owedRead ? await owedStep(project, config, input, told) : null);
   if (!supplied) return none;
   // The synthesized step passes the same pending read the payload's does, so a second stop on an unchanged log is
   // silent: the record, not the log, is what bounds the reminder to one.

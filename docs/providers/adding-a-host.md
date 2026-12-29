@@ -83,8 +83,7 @@ replay the verdicts: the build can check the labels and inputs alone.
   agent gates hold it as the strictest subagent ([Agents](../config.md#agents)), never as the main session.
 - A tool whose name the leaf cannot read runs no route, so it counts as unguarded: the adapter names it, in
   `unguardedRoutes` or `unguarded`, and `aidrian check` warns of it where the host is set up. Before such a route runs,
-  a refusal also covers every call whose name the leaf cannot read. The [OpenCode limits](opencode.md#limits) that say
-  "owed before" list what else that host owes.
+  a refusal also covers every call whose name the leaf cannot read.
 - A change of a session's working folder, such as a tool that moves the session, reaches the
   [main-checkout guard](../hooks.md#main-checkout) as a directory change, as a `cd` does.
 - A session's end never removes a root session's records while its children can still call tools.

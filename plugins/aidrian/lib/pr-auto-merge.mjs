@@ -161,7 +161,7 @@ import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
-import { owed } from './review/state.mjs';
+import { foreignRecordWhy, owed, withOwnRecords } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
@@ -1398,7 +1398,15 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   let closings = [];
   // This machine's review record of the pull request, why it refuses, given the two reads that may take, the head's tree
   // and the body, and what its sign-offs are judged by.
-  const recordOf = () => scopedReview(from?.records ?? project, pr);
+  // Read from files this user owns alone (withOwnRecords), and a file of another user refuses the gate rather than
+  // counting as no record: an account that may write that folder could have replaced the record this gate rests on, and
+  // `recordProblem`'s check of the folder cannot see a file put there after it.
+  let refusedRecord = null;
+  const recordOf = () => {
+    const [state, refused] = withOwnRecords(() => scopedReview(from?.records ?? project, pr));
+    refusedRecord ??= refused;
+    return state;
+  };
   const foreignRecord = (state) => from?.problem ?? (from && !state ? noForeignRecord(pr.number, from) : null);
   const unreviewed = (tree) => ({ files: listed.files, prefix, review: policy.review, errors: policies.policyErrors, ...unreviewedLists(policies, pr), startDocs: loaded, tree, pluginRepository });
   // Why the review bot's answer on record for the head leaves the merge to the Human (review/settled-bot.mjs), or null;
@@ -1445,7 +1453,7 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
       };
       let problem;
       try {
-        if (!changes) reviewed = foreignRecord(state) ?? reviewProblem(state, pr.head, unreviewed(headTree(forge, pr)), { accepts });
+        if (!changes) reviewed = (refusedRecord === null ? null : foreignRecordWhy(refusedRecord)) ?? foreignRecord(state) ?? reviewProblem(state, pr.head, unreviewed(headTree(forge, pr)), { accepts });
         problem = changes ?? reviewed;
       } catch (error) {
         return fail(error.message);

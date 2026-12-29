@@ -322,7 +322,10 @@ function recordText(target, { stat: only = false, uid = ownerUid } = {}) {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return { problem: 'it is not a regular file' };
-    if (foreignFile(stat, uid)) return { problem: `it is owned by another user (uid ${stat.uid})` };
+    if (foreignFile(stat, uid)) {
+      refusedOwner ??= target;
+      return { problem: `it is owned by another user (uid ${stat.uid})` };
+    }
     if (stat.nlink !== 1) return { problem: `it has ${stat.nlink} hard links` };
     if (stat.size > RECORD_FILE_CAP) return { problem: `it is larger than ${RECORD_FILE_CAP} bytes` };
     const key = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
@@ -360,6 +363,32 @@ let strictReads = false;
 // differently owned checkout leaves, would otherwise start reading as no record for every reader at once. A reader that
 // decides from the record asks for its own user; one that reports what it finds does not have to.
 let ownerUid = null;
+// The first record file a read inside withOwnRecords refused for its owner, or null: what that read would have taken
+// and did not.
+let refusedOwner = null;
+
+// [what `read()` gave, the first record file it would have taken that belongs to another user]. Every record file read
+// inside `read` must belong to `uid`: the user already required, else this process's own. **A record refused is not a
+// record absent**, so a caller that decides from the record — the merge guard, the auto-merge gate, the sign-off check —
+// takes the second value as its own refusal and waits, rather than deciding from what is left: an account that may
+// write a records folder can replace the real record as easily as plant one, and the two look the same to a reader
+// that only asks whether a record is there.
+export function withOwnRecords(read, { uid = ownerUid ?? processUid() } = {}) {
+  const previousUid = ownerUid;
+  const previousRefused = refusedOwner;
+  if (uid !== null) ownerUid = uid;
+  refusedOwner = null;
+  try {
+    return [read(), refusedOwner];
+  } finally {
+    const found = refusedOwner;
+    ownerUid = previousUid;
+    refusedOwner = previousRefused ?? found;
+  }
+}
+
+// What a caller tells a person when it refuses such a file. The file is named because it is the one thing to act on.
+export const foreignRecordWhy = (file) => `the review record file ${file} belongs to another user, so what it holds is no review record of this machine's`;
 function withTexts(fn) {
   const previous = texts;
   const seen = texts = new Map();

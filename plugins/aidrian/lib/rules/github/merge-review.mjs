@@ -106,7 +106,7 @@ import { guardResidual } from '../../review/residual-filed.mjs';
 import { driverSource, fromProject, fromProjectsProblem, githubSpelling, isPluginTarget, noForeignRecord, policyLinkProblem } from '../../review/from-projects.mjs';
 import { mergeQueueProblem, readHumanSignoffs, sameBot, trustProblem } from '../../review/merge-trust.mjs';
 import { bodyAccepts } from '../../review/settled.mjs';
-import { CAPPED, clip, emptyState, FINISHED, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withRecordMemo } from '../../review/state.mjs';
+import { CAPPED, clip, emptyState, FINISHED, foreignRecordWhy, openCount, owed, owedElsewhere, pendingOf, readLocalState, recordProblem, recordRepos, recordsOrigin, sameCommit, withOwnRecords, withRecordMemo } from '../../review/state.mjs';
 // A cycle (waiver.mjs → pr-auto-merge.mjs → this file), benign while neither uses the other's exports as it loads.
 import { budgetedForge, guardWaiver, READ_TIMEOUT_MS, runOf, trailKey, WAIVER_DEADLINE_MS } from '../../review/waiver.mjs';
 import { shellPlain, sourceOf, walkCommands } from '../../shell-lex.mjs';
@@ -682,6 +682,12 @@ export const unresolved = (pr, how) =>
   `${pr === null ? 'which one, or its head commit,' : 'its head commit'} in time to check its review. ${how}`;
 
 const MERGE_HOW = `Name both: \`gh pr merge <PR> ${STRATEGY_FLAG} --match-head-commit <sha>\`, with the head the review covered.`;
+
+// What a merge is told when a record file the decision read belongs to another user: the merge waits, whatever the
+// decision made of the records it could read (withOwnRecords).
+const foreignRecordDenial = (pr, file) =>
+  `Blocked: this merges ${pr === null ? 'a pull request' : `pull request #${pr}`}, but ${foreignRecordWhy(file)}. ` +
+  'Remove that file, or have the user who owns it remove it, and merge again once this machine holds its own record of the review.';
 
 // A merge named in text the rule cannot read as commands: `gh pr merge`, or a `pulls/<n>/merge` API path.
 const MERGE_TEXT = /\bpr\s+merge\b|\bpulls\/[^\s/]+\/merge\b/u;
@@ -1332,12 +1338,19 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
     if (planted) return unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, startedAt, now, planted, from });
     answers ??= transcriptAnswers(readTranscript(input?.transcript_path));
     memo.take = null;
-    const reason = judgeMerge({ project, ...merge, viewPr, answers, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
-    if (reason) return reason;
-    const trust = mark ? unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, forge: trustForge, startedAt, now, memo, from }) : null;
-    if (trust) return trust;
-    const taken = takeWaived(memo);
-    if (taken) return taken;
+    // The whole decision reads record files of this user alone (withOwnRecords), the keyed one, the old name, and the
+    // ones another repository's owed entries come from, whichever of its checks reaches them. The precheck above sees
+    // the folder as it stands before the decision; this is the decision's own reads, so a file put there or swapped in
+    // after it, which no check by name can see, refuses the merge instead of supplying it.
+    const [decided, refused] = withOwnRecords(() => {
+      const reason = judgeMerge({ project, ...merge, viewPr, answers, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
+      if (reason) return reason;
+      const trust = mark ? unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, where), merge, mark, forge: trustForge, startedAt, now, memo, from }) : null;
+      return trust ?? takeWaived(memo);
+    });
+    // A refused record outranks what the decision made of the rest: it read none where one may be there.
+    if (refused) return foreignRecordDenial(merge.pr, refused);
+    if (decided) return decided;
   }
   return null;
 }
@@ -1395,8 +1408,12 @@ function checkTool(toolInput, { cwd, input, viewPr, waiverForge, startedAt, now,
   const from = mark ? fromProject({ repo, home: places.home, source, pr, spelled: trailSpelling(pr, { project, forge: trustForge, startedAt, now, memo }) }) : null;
   const planted = mark ? from?.problem ?? recordProblem(from?.records ?? project, pr, { pastDeadline: () => now() >= startedAt + WAIVER_DEADLINE_MS }) : null;
   if (planted) return unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, cwd), merge: { pr, head, repo }, mark, startedAt, now, planted, from });
-  const reason = judgeMerge({ project, pr, head, repo, viewPr, answers: transcriptAnswers(readTranscript(input?.transcript_path)), how, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
-  if (reason) return reason;
-  const trust = mark ? unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, cwd), merge: { pr, head, repo, text }, mark, forge: trustForge, startedAt, now, memo, from }) : null;
-  return trust ?? takeWaived(memo);
+  // The decision's own reads, held to this user's files as in check: a refused record refuses the merge.
+  const [decided, refused] = withOwnRecords(() => {
+    const reason = judgeMerge({ project, pr, head, repo, viewPr, answers: transcriptAnswers(readTranscript(input?.transcript_path)), how, waiverForge, startedAt, now, memo, session: sessionOf(input), unattended: Boolean(mark), from });
+    if (reason) return reason;
+    const trust = mark ? unattendedProblem({ project, home: places.home, atElsewhere: () => !runsInside(places.home, cwd), merge: { pr, head, repo, text }, mark, forge: trustForge, startedAt, now, memo, from }) : null;
+    return trust ?? takeWaived(memo);
+  });
+  return refused ? foreignRecordDenial(pr, refused) : decided;
 }

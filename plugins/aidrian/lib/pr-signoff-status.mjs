@@ -9,7 +9,7 @@ import { strictConfigPathIn } from './project.mjs';
 import { signoffHost } from './remotes.mjs';
 import { FLOW_ID } from './review/config.mjs';
 import { KNOWN_CHANGES, signoffVerdict } from './review/merge-trust.mjs';
-import { recordProblem } from './review/state.mjs';
+import { recordProblem, withOwnRecords } from './review/state.mjs';
 import { heldElsewhere } from './rules/github/merge-review.mjs';
 
 // branchPolicies can fall back to defaults. Check its exact inputs, without a second forge read.
@@ -54,7 +54,11 @@ function status(argv, project, { forge = forgeFor(project.root), held = () => ho
     return unverified('incomplete or out-of-project file list');
   }
   if (recordProblem(project, pr.number)) return unverified('unreadable review record');
-  const state = scopedReview(project, pr);
+  // The record this check rests on is read from files this user owns alone, and a file of another user refuses the
+  // check rather than counting as no record: this says whether the Human's sign-offs are in, so it may rest on no file
+  // another account could have put there or swapped in after the check above.
+  const [state, refusedRecord] = withOwnRecords(() => scopedReview(project, pr));
+  if (refusedRecord) return unverified('review record file of another user');
   const list = state?.signoffable;
   if (state?.repo !== pr.repo || state.pr !== pr.number || list?.head !== head || !Array.isArray(list.flows) ||
       !list.flows.every((id) => typeof id === 'string' && FLOW_ID.test(id))) {

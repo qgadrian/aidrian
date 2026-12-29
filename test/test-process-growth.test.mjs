@@ -6,11 +6,12 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
-import { diffLines, fileAt, mergeBase, parents, resolve } from '../plugins/aidrian/lib/review/diff.mjs';
+import { diffLines, fileAt } from '../plugins/aidrian/lib/review/diff.mjs';
 import { lex, matchBrackets } from '../scripts/code-shape-lex.mjs';
+import { committedReads, display, REMOTE as remote } from './committed-diff.mjs';
 import { repo } from './review-run-fixture.mjs';
 
-const remote = 'refs/remotes/origin/main';
+const { commits, required, statement } = committedReads('process-proof', 'npm test -- test/test-process-growth.test.mjs');
 // Leave exec to review and the runtime counter: regex methods and callbacks share that name.
 const launches = new Set(['spawnSync', 'spawn', 'execFileSync', 'execFile', 'execSync', 'fork']);
 const heavy = new Set([...launches, 'git', 'runGit', 'runProcess', 'runFixture', 'routeRepo']);
@@ -72,9 +73,6 @@ function changedCalls(source, addedAt) {
   return calls;
 }
 
-// Only bounded locations and names reach the runner, never arguments, proof text or Git stderr.
-const display = (text) => text.slice(0, 160).replace(/[^\p{L}\p{N}_$./-]/gu, '?');
-
 function findings(files) {
   const reasons = new Set();
   const problems = [];
@@ -93,31 +91,9 @@ function findings(files) {
   return problems;
 }
 
-function required(label, read) {
-  try {
-    const result = read();
-    if (result != null) return result;
-  } catch {
-    // The diff helpers can throw with the full Git command and stderr, or return null.
-  }
-  throw new Error(`Cannot read ${label} for the process-proof check. Check the local Git history.`);
-}
-
-function comparisonBase(root, head, env) {
-  if (env.GITHUB_ACTIONS !== 'true') return required(`merge base with ${remote}`, () => mergeBase(root, remote, head));
-  // Release can check out a newer main than the triggering event. Only the checked-out commit matters.
-  const [first, second] = required('HEAD parents', () => parents(root, head));
-  if (!first) throw new Error('The process-proof check needs the first parent of HEAD. Check out full history.');
-  if (env.GITHUB_EVENT_NAME === 'pull_request' && !second) {
-    throw new Error('The process-proof check needs the pull request merge commit with both parents.');
-  }
-  return first;
-}
-
 // What the check read, { head, problems }: the commit it judged, so a red result can name it.
 function inspect(root, env) {
-  const head = required('HEAD', () => resolve(root, 'HEAD'));
-  const from = comparisonBase(root, head, env);
+  const { from, head } = commits(root, env);
   const { addedAt } = required('test diff', () => diffLines(root, from, head, ['test/'], { renames: true }));
   const files = [];
   for (const [file, lines] of Object.entries(addedAt)) {
@@ -129,19 +105,6 @@ function inspect(root, env) {
 }
 
 const guard = (root, env) => inspect(root, env).problems;
-
-// What a failing run says. Each site is a line of the committed module, which is not the file on disk: a session that
-// has already removed a flagged call, or has just added one it has not committed, reads a verdict about another tree,
-// so the message names the commit it is about and the command that reads it again.
-function statement(head, problems) {
-  const sites = problems.length === 1 ? '1 site' : `${problems.length} sites`;
-  return [
-    `Committed tests at ${display(head)}, not the working tree: ${sites}.`,
-    ...problems.slice(0, 20),
-    `Each line above is the committed module at ${display(head)}. Commit the test changes, then read the verdict again with`,
-    'npm test -- test/test-process-growth.test.mjs',
-  ].join('\n');
-}
 
 // Fails with the report, or returns when the commit holds no flagged site. The check below and the fixture of the
 // committed-history case both fail through this, so neither reads a report the check itself would not raise.

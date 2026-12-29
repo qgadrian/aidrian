@@ -33,6 +33,13 @@ The [child-process budgets](test-processes.md#child-process-budget) cap cost and
   A fixed name in a shared temporary folder is not run-owned evidence. This is a logging rule for the caller,
   not automatic capture or enforcement by the runner.
 - Read the test command's own exit status, never that of a pipeline or of the command that shows the log.
+- Commit the fix before the first mutation. A run that takes the fix away, or mutates the code, to watch a
+  case fail restores from that commit, never from the index or the base branch, and refuses to start unless
+  `git status --porcelain` prints nothing. A restore from the index takes the session's own uncommitted work
+  along with the mutation, and a case that then fails because the fix is gone reads exactly like one that
+  fails for the reason under test: what such a restore costs is the evidence, not the work, which is why the
+  clean tree comes first. This repository ships no mutation helper, so the run a session writes for one task
+  carries the rule.
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.
 
@@ -85,3 +92,53 @@ For a bare call, a local arrow takes precedence over a same-named launcher in an
 The guard matches names, not a call graph. Review `exec` by hand: regular expressions and callbacks
 share the name, but the runtime budget still counts child launches. Also check aliases, indirect helpers
 and growth in tables or loops that leave the call unchanged.
+
+## Checks a change takes away
+
+Replace a named block of a test file by its own text, not by a range. A slice from one anchor to another
+takes every check that sits between them, silently and without a failing run: the suite still passes,
+because what is gone is coverage rather than behaviour. Where a slice is unavoidable, read what the range
+spans before writing over it.
+
+`test/verification-loss.test.mjs` counts the assertion calls and case declarations of every `test/**/*.mjs`
+module the change **modified or changed the type of**, at the head and at the commit the change is read
+against, the two commits `test/test-process-growth.test.mjs` compares, and fails for a file that holds
+fewer than before, naming the file and the drop. Which files those are comes from git's own change status,
+so a file the change added or deleted is left out because git says so, and every surviving candidate has to
+be in both commits' listings or the guard fails rather than passing it unread.
+
+Nothing is asked for by path: `git ls-tree -r -z` names a commit's objects with each record ended by a NUL,
+so a path that holds a newline stays one record, and `git cat-file --batch` is then asked for object ids,
+which are hex, so its own records are unambiguous whatever the paths were. That is three git processes a
+run, a listing a commit and one batch, so a mechanical edit across hundreds of modules costs the reads of
+an edit across two. Only an entry the listing calls a regular file is read as source: a symlink holds a
+destination that may read like a call, and a gitlink a commit of another repository, so a module replaced
+by either holds no check at all.
+
+A change that means to remove checks says so in the file's **opening comment block**, the run of blank and
+`//` lines before anything else, a first-line hashbang allowed, on a line the change itself adds:
+
+```js
+// checks-removed: the three row checks became one deepEqual of the table
+```
+
+Nothing below that block is read, and the block ends at a line holding a lone carriage return, U+2028 or
+U+2029, which end a comment for JavaScript inside what git counts as one line. Below it a `//` may be code,
+fixture text or comment, and which of the three is not something a tokenizer settles for certain, so a
+reason that was really a string would be a silent way to clear a guard that exists to stop a silent loss.
+What the reason explains is lines the file no longer holds, which is what the head of a file is for. The
+reason comes with the change: one already at the base belonged to an earlier one.
+
+A module the change replaced at its path with a symlink or a gitlink holds no source, so it has no opening
+comment block and no line that could carry a reason: the guard reports its whole count as lost, and that
+path has no waiver at all. Consolidating two modules therefore leaves a regular file at the old path, one
+that re-exports or re-runs the new one, rather than a link to it.
+
+What it does not read is a stated residual, not a claim of completeness: a file the change renames, and a
+check a case loses from a table of its own rows. It counts calls, so a case that trades three checks for
+four weaker ones passes it; a reviewer still reads what the range spanned.
+
+Like the process guard, it reads **committed** modules, so run it after committing, and its report opens the
+same way, with `Committed tests at <commit>, not the working tree`: both say so from one place, since both
+mislead the same way. A change under `test/` selects it through `testing.changedAlso`, and
+`npm test -- test/verification-loss.test.mjs` runs it alone.

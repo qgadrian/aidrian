@@ -49,7 +49,7 @@
     "changedLimit": 40,
     "changedAlso": [
       { "paths": ["**"], "tests": ["test/repository-contracts.test.mjs"] },
-      { "paths": ["test/**"], "tests": ["test/test-state.test.mjs", "test/test-process-growth.test.mjs", "test/unattended-mark.test.mjs"] },
+      { "paths": ["test/**"], "tests": ["test/test-state.test.mjs", "test/test-process-growth.test.mjs", "test/verification-loss.test.mjs", "test/unattended-mark.test.mjs"] },
       { "paths": ["plugins/**"], "tests": ["test/host-coupling.test.mjs", "test/forge-coupling.test.mjs", "test/opencode-cockpit.test.mjs"] },
       { "paths": ["plugins/aidrian/lib/**", "plugins/aidrian/scripts/**", "plugins/aidrian/bin/**", "plugins/aidrian/opencode/**"], "tests": ["test/auto-merge-guard.test.mjs"] },
       { "paths": ["plugins/aidrian/skills/**", "plugins/aidrian/agents-src/**", "plugins/aidrian/agents/**", "plugins/aidrian/codex/**", "plugins/aidrian/opencode/**"], "tests": ["test/plugin.test.mjs", "test/hosts.test.mjs", "test/lint.test.mjs"] },

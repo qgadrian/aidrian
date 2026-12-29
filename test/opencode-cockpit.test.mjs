@@ -977,6 +977,49 @@ test('one global layer carries every palette command, and one Refresh reaches ev
   assert.ok(source.includes('revision()\n        const target = localTarget('));
 });
 
+// These eight bindings live in the same `mode: "global"` layer as the palette commands, so they are live in every
+// ordinary session and only each command's `enabled` keeps them off a session with no panel open. Dropping that
+// predicate, or binding an amount the host does not, is a change no other check here would notice: the live reading
+// that presses them is an opt-in macOS probe.
+test('the panel binds the scrollbar own eight keys, each held to the open panel and scrolling as the host does', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const layer = source.slice(source.indexOf('context.keymap.layer('), source.indexOf('return null'));
+  assert.ok(layer.includes('...scrollCommands'), 'the scroll commands are not in the layer');
+  // Each key with the amount and unit OpenCode's own scrollbar handler scrolls it by: a fifth of a viewport for a
+  // line, half for a page, and the whole content for an end. A sign flipped here reverses a key in silence.
+  const table = source.slice(source.indexOf('const scrollCommands = ['), source.indexOf('context.ui.slot({\n      append: "session.panel"'));
+  for (const [name, bind, amount, unit] of [
+    ['left', 'left,h', '-0.2', 'viewport'], ['right', 'right,l', '0.2', 'viewport'],
+    ['up', 'up,k', '-0.2', 'viewport'], ['down', 'down,j', '0.2', 'viewport'],
+    ['page-up', 'pageup', '-0.5', 'viewport'], ['page-down', 'pagedown', '0.5', 'viewport'],
+    ['start', 'home', '-1', 'content'], ['end', 'end', '1', 'content'],
+  ]) {
+    assert.match(table, new RegExp(`scrollCommand\\("${name}", "${bind}", "[^"]+", ${amount}, "${unit}"`, 'u'),
+      `${bind} no longer scrolls ${amount} of a ${unit}`);
+  }
+  // The horizontal pair is bound and inert, as the host's handler is on a vertical bar. Without `across` a numeric
+  // `scrollBy` would send them to the vertical bar, so `h` would scroll the panel up.
+  for (const name of ['left', 'right']) {
+    assert.match(table, new RegExp(`scrollCommand\\("${name}", [^\\n]+, "viewport", true\\)`, 'u'), name);
+  }
+  for (const name of ['up', 'down', 'page-up', 'page-down', 'start', 'end']) {
+    assert.ok(!new RegExp(`scrollCommand\\("${name}", [^\\n]+, true\\)`, 'u').test(table), `${name} must scroll`);
+  }
+  // Every one of them is held to the panel being open, by the predicate the plugin already reads panel identity with.
+  assert.match(source, /enabled: \(\) => onPanel\(\) && \(!across \|\| panelView\?\.scrollX === true\)/u);
+  assert.match(source, /const onPanel = \(\) => panelView !== undefined && context\.ui\.panel\.current\(\)\?\.name === panelName/u);
+  assert.match(source, /run: \(\) => \{ panelView\?\.scrollBy\(amount, unit\) \}/u);
+  // The ref is the whole route to the box, and it is cleared with the branch: the host never calls a ref on unmount,
+  // so a closed panel would otherwise leave it pointing at a destroyed scrollbox.
+  assert.match(source, /onCleanup\(\(\) => \{ panelView = undefined \}\)/u);
+  // Nothing sets `focused`: on 2.6.7 that prop is an imperative focus grab run at mount, not a declaration. Only a
+  // prop counts, so the prose above the commands that says why is not mistaken for one.
+  assert.match(source, /<scrollbox ref=\{/u);
+  const props = [...source.matchAll(/<[a-z][^>]*>/gu)].map(([tag]) => tag);
+  assert.ok(props.length > 10, 'the elements of the panel are not being read');
+  for (const tag of props) assert.ok(!/\bfocused\b/u.test(tag), `${tag.slice(0, 40)} must not take focus`);
+});
+
 test('the guide names every palette command a person is told to press', () => {
   const titles = new Set();
   for (const name of ['tui.tsx', 'settings.mjs', 'handoff-estimate.mjs', 'manual-handoff.mjs']) {

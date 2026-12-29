@@ -46,6 +46,24 @@ test('the hosts the draft check is silent on are exactly the hosts that read no 
   assert.match(scope, /What obliges the session on those hosts is the project's own rule and the line \[`aidrian pr checks`\]/u);
 });
 
+test('github.markReady names the OpenCode skill bodies that mark nothing ready, and no body it claims marks ready forbids it', () => {
+  // The agreement sends "who marks a draft ready" to this key, so the key must answer for every host. On OpenCode the
+  // merge skills run replaced bodies that neither merge nor mark ready, and `autopilot` is one of them, while
+  // `pr-review-loop`, which the key names first, has no replaced body there and marks drafts ready as elsewhere.
+  const bodies = path.join(PLUGIN, 'opencode/skill-bodies');
+  const replaced = readdirSync(bodies).filter((file) => file.endsWith('.md')).map((file) => file.replace(/\.md$/u, ''));
+  const refuses = replaced.filter((skill) => /marking it ready is the Human's step/u.test(flat(path.join('plugins/aidrian/opencode/skill-bodies', `${skill}.md`))));
+  assert.ok(refuses.includes('autopilot'), 'autopilot leaves marking ready to the Human on OpenCode');
+  assert.ok(!replaced.includes('pr-review-loop'), 'the loop keeps its shared steps there, so it is what marks a draft ready');
+  const row = read('docs/config.md').split('\n').find((line) => line.startsWith('| `github.markReady` |'));
+  assert.ok(row, 'the key still has its row');
+  assert.match(row, /On OpenCode these two, [^|]*run replaced bodies that stop at the draft and leave marking it ready to the Human/u);
+  for (const skill of refuses) {
+    assert.match(row, new RegExp(`On OpenCode these two, [^|]*\`${skill}\``, 'u'), `the key answers for ${skill} on OpenCode, which marks nothing ready`);
+  }
+  assert.match(row, /there a draft is marked ready by a `pr-review-loop` run of its own/u, 'and says what does mark it ready');
+});
+
 test('no shipped plugin text states flatly that a hook holds something', () => {
   // The flat form is the trap: it reads as a fact about the machine, so a session relies on it instead of keeping the
   // rule itself. A claim about a hook names where it runs, or the sentence tells the session what to do and owns it.

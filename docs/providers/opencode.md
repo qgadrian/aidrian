@@ -3485,7 +3485,7 @@ executable's bundle against it; its comment holds how. The reading on 2.7.0 foun
 replaced with `fetch()` inside Code Mode, so the leaf's mapping for it serves the releases that still register it.
 
 - `execute`: Code Mode's own tool, which runs a program of other tools; a call inside it reaches the hooks under that tool's name, with `codemode` true.
-- `structured_output`: how an agent a Code Mode script started returns its result to that script.
+- `structured_output`: how an agent a Code Mode script started returns its result to that script, behind the `codemode_agents` flag.
 - `opencode_session_*`: `create`, `rename`, `move` and `prompt` a session, `search` and `read` sessions behind the
   `sqlite_fts` flag, and `interrupt` one behind the `full_codemode` flag. `move` into a directory inside a worktree the
   project has registered does `EnterWorktree`'s job, which no `opencode_worktree_*` tool does; the leaf maps it to no
@@ -3503,7 +3503,9 @@ replaced with `fetch()` inside Code Mode, so the leaf's mapping for it serves th
 - `cd`: changes the session's working directory, to a path on a paired computer among them, behind the `machines` flag.
 - `console_watch_*`: wakes the session when a Slack thread or a GitHub pull request, issue, commit or Actions run
   changes, or an MCP server sends an event: `watch`, `unwatch`, list its `watches`, and list the `events` to follow.
-- `classify`: labels content, or rates it, through a model that answers with probabilities rather than text.
+  They register only while OpenCode Console is connected.
+- `classify`: labels content, or rates it, through a model that answers with probabilities rather than text,
+  while a decision model is available.
 - `handoff`: returns a side thread's result to the session that opened it.
 - `cancel`: stops a background job of this session, behind the `full_codemode` flag.
 - `browser_*`: the browser plugin's tools.

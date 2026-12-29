@@ -4,13 +4,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
-import { SKIP_UNAVAILABLE } from '../scripts/run-failures.mjs';
+import { SKIP_REQUIRES, SKIP_UNAVAILABLE } from '../scripts/run-failures.mjs';
 
 const MCP = 'linear_save_issue';
 // What infoRead gives for a Linear server's save_issue, which OpenCode registers as { name, options: { namespace } }.
@@ -158,7 +159,9 @@ const READING = {
 };
 const RECORDED = READING.tools;
 // A name the leaf maps that this reading no longer found: 2.7.0 replaced the standalone `webfetch` tool with `fetch()`
-// inside Code Mode, and the mapping stays for the releases that still register it.
+// inside Code Mode, and the mapping stays for the releases that still register it. Nothing here checks that a retired
+// name is really absent; what catches its return is the record's version, since a release that registers it again is
+// another release than the one read, and the derived set it is then compared with holds it.
 const RETIRED = ['webfetch'];
 
 // The page's list of OpenCode's built-in tools no gate names by a standard name: each entry a tool's name, or a family
@@ -222,20 +225,26 @@ function assigned(text, pattern, keep) {
   return found;
 }
 
-function registeredTools(executable) {
-  const text = readFileSync(executable, 'latin1');
+function registeredTools(text) {
   const strings = assigned(text, /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*=\s*"([^"]*)"/gu, (value) => NAME.test(value));
   // A name the bundle passes on through one more constant, such as the tool a Code Mode script's agent returns through.
   const aliases = assigned(text, /(?:^|[^\w$.])([A-Za-z_$][\w$]*)\s*=\s*([A-Za-z_$][\w$]*)(?=[,;)}])/gu, () => true);
   const value = (token) => (token.startsWith('"') ? token.slice(1, -1) : strings.get(token) ?? strings.get(aliases.get(token) ?? '') ?? null);
   const names = new Set();
   const unresolved = [];
+  const shapes = { registrations: 0, browserRows: 0, codemode: 0 };
   const add = /\.add\(\{\s*name:\s*("[^"]+"|[A-Za-z_$][\w$]*(?:\.[\w$]+)*)/gu;
   let match;
   while ((match = add.exec(text)) !== null) {
+    // Back as far as the furthest a registration sits from the transform it is in, 4,404 characters on 2.7.0 (the
+    // console plugin's `events`), with room for a release that puts more between them. A transform this cannot see
+    // leaves its tools out of the derived set, which the record below then disagrees with.
     const back = text.slice(Math.max(0, match.index - 20_000), match.index);
     if (back.lastIndexOf('tool.transform(') <= back.lastIndexOf('command.transform(')) continue;
     if (!match[1].startsWith('"') && match[1].includes('.')) continue;
+    shapes.registrations += 1;
+    // Forward as far as the furthest a registration's own `namespace:` sits from its `name:`, 2,151 characters on
+    // 2.7.0 (the console plugin's `watch`), clipped at the next registration so it can never read another's.
     const tail = text.slice(match.index, match.index + 8000);
     const next = tail.slice(1).search(/\.add\(\{\s*name:\s*/u);
     const namespace = /namespace:\s*("[^"]+"|[A-Za-z_$][\w$]*)/u.exec(next === -1 ? tail : tail.slice(0, next + 1));
@@ -251,11 +260,35 @@ function registeredTools(executable) {
     while ((row = rows.exec(text)) !== null) {
       const dot = row[1].lastIndexOf('.');
       names.add(effectiveName(dot === -1 ? row[1] : row[1].slice(dot + 1), dot === -1 ? 'browser' : `browser.${row[1].slice(0, dot)}`));
+      shapes.browserRows += 1;
       if (row[1] === 'lighthouse') break;
     }
   }
-  if (/\{\s*name:\s*"execute",\s*description:/u.test(text)) names.add('execute');
-  return { tools: [...names].sort(), unresolved };
+  if (/\{\s*name:\s*"execute",\s*description:/u.test(text)) { names.add('execute'); shapes.codemode += 1; }
+  return { tools: [...names].sort(), unresolved, shapes };
+}
+
+// What says a file is the host's own executable with its bundle in it, neither of which any registration shape above
+// reads: Bun's root for a single-file executable, and the name OpenCode gives its own config directory. A release that
+// renames `tool.transform(` still carries both, so the reader fails on the shapes instead of reporting a missing host.
+const MARKERS = ['/$bunfs/root/', 'OPENCODE_CONFIG_DIR'];
+
+// The text of the host's own executable: `file`'s when it carries both markers, else, when `file` is a launcher script,
+// that of the first path it names which does, or null when neither is. One hop: a launcher of a launcher is no install
+// this has met. `latin1` keeps one byte one character, so an offset is a byte; past 0x1fffffe8 bytes, about 536
+// million, node refuses the read with ERR_STRING_TOO_LONG, which this reports as its own failure rather than paging.
+function bundleText(file) {
+  const text = readFileSync(file, 'latin1');
+  if (MARKERS.every((marker) => text.includes(marker))) return { file, text };
+  if (!text.startsWith('#!')) return null;
+  for (const token of text.match(/[~/][^\s"'`;:|&()<>]*/gu) ?? []) {
+    const named = token.startsWith('~') ? path.join(homedir(), token.slice(1)) : token;
+    try {
+      const ran = readFileSync(named, 'latin1');
+      if (MARKERS.every((marker) => ran.includes(marker))) return { file: named, text: ran };
+    } catch { /* the next path the launcher names */ }
+  }
+  return null;
 }
 
 // The installed OpenCode, through any symlink to it, or null when PATH holds no such file.
@@ -278,10 +311,32 @@ test('the record of what OpenCode registers is what the installed OpenCode regis
     // process-proof: only the installed command says which release this machine would run the plugin on.
     const printed = execFileSync(INSTALLED, ['--version'], { encoding: 'utf8', timeout: 60_000 });
     const version = /(\d+\.\d+\.\d+)/u.exec(printed)?.[1];
-    if (version === undefined) return t.skip(`${SKIP_UNAVAILABLE}opencode --version printed no version`);
-    if (Number(version.split('.')[0]) < 2) return t.skip(`${SKIP_UNAVAILABLE}opencode ${version} is older than 2.0`);
-    const { tools, unresolved } = registeredTools(INSTALLED);
-    if (tools.length === 0) return t.skip(`${SKIP_UNAVAILABLE}opencode ${version} carries no bundle this reads`);
+    assert.ok(version, `${INSTALLED} printed no version, so which release this record is held against is unknown: ${JSON.stringify(printed)}`);
+    if (Number(version.split('.')[0]) < 2) return t.skip(`${SKIP_REQUIRES}opencode ${version} is older than 2.0`);
+    const bundle = bundleText(INSTALLED);
+    assert.ok(bundle, `${INSTALLED} answers as opencode ${version} and is neither the host's own executable nor a launcher of one`
+      + ` (${statSync(INSTALLED).size} bytes), so the record went unread`);
+    const { tools, unresolved, shapes } = registeredTools(bundle.text);
+    assert.deepEqual(Object.entries(shapes).filter(([, found]) => found === 0).map(([shape]) => shape), [],
+      `these shapes of ${bundle.file} match nothing, so the reader above is what broke, not the record: ${READ} by hand`);
     assert.deepEqual(unresolved, [], `a registration whose name this could not read, so ${READ} by hand`);
     assert.deepEqual({ version, tools }, READING, `the installed OpenCode is not the release this record was read on, or registers other tools, so ${READ}`);
   });
+
+test('the reader decides from the file whether it is the host: a launcher reads as the executable it runs, and a script that only prints a version is neither', (t) => {
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'aidrian-opencode-names-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const onPath = path.join(dir, 'opencode');
+  // 0700 rather than 0755: a 0755 `#!/bin/sh` program of this name is written as a link to a shared script
+  // (scripts/quick-scripts.mjs), and this case is about the bytes on PATH, not about starting them.
+  writeFileSync(onPath, '#!/bin/sh\necho "opencode v2.7.0"\n', { mode: 0o700 });
+  assert.equal(installedOpencode({ PATH: dir }), onPath, 'PATH finds it, so the case above runs on it rather than skipping as uninstalled');
+  assert.equal(bundleText(onPath), null, 'and printing a version makes it no bundle, so that case fails instead of leaving the record unread');
+  const host = path.join(dir, 'opencode-host');
+  writeFileSync(host, `a bundle carries ${MARKERS.join(' and ')} wherever its tools are`);
+  assert.equal(bundleText(host)?.file, host, 'the host`s own executable is read by its markers, not by what its tools look like');
+  writeFileSync(onPath, `#!/bin/sh\nexec ${host} "$@"\n`, { mode: 0o700 });
+  assert.equal(bundleText(onPath)?.file, host, 'and a launcher is read as the executable it runs');
+  assert.deepEqual(registeredTools(readFileSync(host, 'latin1')).shapes, { registrations: 0, browserRows: 0, codemode: 0 },
+    'a bundle whose shapes all stopped matching is the failure above, never a skip');
+});

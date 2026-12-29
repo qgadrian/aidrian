@@ -85,10 +85,12 @@ Two choices, in this order:
    decide the same two on a direct call; the first rule of the **tracker** check, which whatever `tracker.enabled` says
    lets no session merge or mark a pull request ready through a tracker's own tool; and the **child-Stop** checks of
    what a subagent reports, each of which can send it back: the evidence check, on a test claim with no run; the
-   delivery check, on a file reported as written that is not there and on a handoff the agent owes, which writes the
-   `Handoff file:` brief it did not write itself, so until the option is on a handoff file exists only where the agent
-   wrote one; the marker check, on a brief marker naming a path the hook cannot fill; and the background check, on a
-   background task of its own still running.
+   delivery check, on a file reported as written that is not there and on a handoff its brief asked for and it did not
+   write: here that check sends the subagent back and tells it to return the handoff in its final message, naming any
+   file still missing, and the hook writes no file, because this host gives its stop no transcript path to write from
+   (`transcripts: false` in the adapter), so the file stays the agent's to write and a session waiting for the hook to
+   create one waits for nothing; the marker check, on a brief marker naming a path the hook cannot fill; and the
+   background check, on a background task of its own still running.
    Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked
    file in the main checkout on `git.mainCheckout.guard: true`, which Q5 asks for in this same run; and the Bash rule

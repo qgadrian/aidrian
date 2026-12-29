@@ -9,6 +9,7 @@ import test from 'node:test';
 import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { cliCall } from './cli-call.mjs';
 import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { decide } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
@@ -208,6 +209,20 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   for (const check of CHILD_STOP_CHECKS) {
     assert.ok(turnOn.includes(check), `the "turn them on" choice names no ${check}, which the child-Stop route runs`);
   }
+  // Naming the delivery check says nothing about what it does here. This host declares no transcripts, and the hook
+  // writes a handoff only from one (`input.agent_transcript_path ? handoffReason : reportOnlyReason`), so on OpenCode
+  // the check can send a child back and cannot write the file: the offer must say the agent owns it, or a coordinator
+  // waiting for the hook waits for nothing.
+  assert.equal(opencode.capabilities.transcripts, false, 'this host now declares transcripts, so what the offer says of the handoff changed');
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), 'utf8'),
+    /const reason = input\.agent_transcript_path \? handoffReason : reportOnlyReason;/u,
+    'the hook no longer picks the report-only reason from the transcript path');
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), 'utf8'),
+    /The hook will not write it\./u, 'the report-only reason no longer tells the child the hook writes nothing');
+  assert.match(turnOn, /the hook writes no file, because this host gives its stop no transcript path/u,
+    'the offer still promises the hook writes a handoff the agent omitted');
+  assert.match(turnOn, /the file stays the agent's to write/u, 'the offer does not say who owns the handoff file here');
+  assert.doesNotMatch(turnOn, /which writes the `Handoff file:`/u, 'the offer still claims the hook writes the brief`s handoff file');
   for (const rule of NAMED_RULES) {
     assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);
     assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);

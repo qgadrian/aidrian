@@ -1797,7 +1797,7 @@ A `stop` with `--judge` records that command's `refuse`, so no second judge rule
 After `land`, the session runs no review step on that head: a new step's outcome comes after the verdict, which then no longer stands.
 `aidrian pr auto-merge` takes a standing `waive` for that head in place of `received`, and its JSON says
 `"waived": true`; every check of [merge trust](#merge-trust) still applies.
-`aidrian pr waive` stays for a session a person attends, and for older scripts.
+`aidrian pr waive` stays for a session a person attends, and for older scripts; its `waive` needs `--judge` too.
 
 When the merge stops after the review, an issue's session of a project run runs
 `aidrian project stop-action <run> <issue>`, which prints exactly one action: done when the forge shows the pull request
@@ -1989,9 +1989,15 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   An entry is only ever marked, never removed, and the review step merges in the entries and marks on disk before it
   writes, so a request recorded while a reviewer ran survives the step's write. Both live in the state folder: another
   machine does not see them.
-- **Waivers.** `waivers` lists the judge verdicts `aidrian pr extend --judge` and `aidrian pr waive` recorded, each `{ head, kind, verdict, reason, judge, at }`,
+- **Waivers.** `waivers` lists the judge verdicts `aidrian pr extend --judge` and `aidrian pr waive` recorded,
+  each `{ head, kind, verdict, reason, judge, at }`,
   where `kind` is `round_cap` and `verdict` is `waive` or `refuse`, and, with `--judge`, `judge_id` and `session`: the
-  judge's agent id and the recording session, which auto-merge finds in the dispatch log. A `round_limit` or `extension_check` outcome also
+  judge's agent id and the recording session, which auto-merge finds in the dispatch log. `judge` names who ruled, read
+  from the agent type of that very dispatch row, so no command names its own judge: `--judge` gives an id and never a
+  name. A verdict recorded with no `--judge` may only be a `refuse`, which needs none, since it leaves the guard
+  standing; its `judge` says in words that the session recorded it itself. A `waive` with no `--judge` is refused with
+  nothing written, since the guard takes a verdict only for a judge the dispatch log shows.
+  A `round_limit` or `extension_check` outcome also
   keeps `cap`, what stopped the review (`plugins/aidrian/lib/review/run.mjs` capCause): the open findings by pass and
   stage, whether each is listed, the flows left unsigned, deleted flow tests, failing flow checks, passes that never
   reviewed the head, the bot's own round limit, and the flows the Human signs off with no sign-off kept. Its flows are

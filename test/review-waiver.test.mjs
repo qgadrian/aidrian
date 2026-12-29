@@ -14,7 +14,7 @@ import { findProject, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { recordHumanSignoff, signoffFile } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { baseProblem } from '../plugins/aidrian/lib/review/in-force.mjs';
 import { adoptedCopy, emptyState, owed, readLocalState, recordFile, refreshSummary, stateFromComment, summaryBody, WAIVER_HEADING, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { capProblem, guardWaiver, MAX_REASON, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
+import { capProblem, guardWaiver, MAX_REASON, NO_JUDGE, parseWaive, runWaive, takeWaivedMerge, verdictNext, WAIVER_DEADLINE_MS, waiverFor, waiverKind } from '../plugins/aidrian/lib/review/waiver.mjs';
 import { budgetProblem, judgeProblem, offerWaiver, readGate, runOf, WAIVED_MERGES } from '../plugins/aidrian/lib/review/waiver-stand.mjs';
 import { atCap, offerLand, runExtend } from '../plugins/aidrian/lib/review/extension.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
@@ -151,6 +151,11 @@ const received = (state, head = HEAD) => (state.outcome = { status: 'received', 
 // drops both, as a verdict recorded with no --judge holds.
 const JUDGE = { judge_id: 'judge-1', session: 'sess-judge' };
 const JUDGE_ROW = { event: 'dispatch', ts: '2026-11-03T14:30:00.000Z', session_id: JUDGE.session, dispatcher: 'main', agent_id: JUDGE.judge_id, agent_type: 'aidrian:code-reviewer' };
+// What a command recording a `waive` names and runs as: the agent id the host returned for the judge JUDGE_ROW
+// dispatched, and the session that dispatched it. A `waive` naming no judge is refused, since the guard could never
+// take it, so every one below gives both.
+const JUDGED = ['--judge', JUDGE.judge_id];
+const JUDGE_ENV = { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: JUDGE.session };
 const waiver = (state, { head = HEAD, kind = 'round_cap', verdict = 'waive', at = '2026-11-03T15:00:00.000Z', reason = 'every open finding is a nit', judged = true } = {}) =>
   (state.waivers = [...(state.waivers ?? []), { head, kind, verdict, reason, judge: 'code-reviewer', ...(judged ? JUDGE : {}), at }]);
 
@@ -250,7 +255,7 @@ test('a local file git tracks reads the waiver switch "off" with the tracked-fil
 // `change` replaces the head read, which runs between the record's read and its write. The base read before it names
 // this checkout's own branch, or `base` when given: its config holds the same state.dir.
 // `visibility` is what the forge reads the repository as; the pull request comes from inside the team.
-function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'comment', base = r.git('branch', '--show-current'), visibility = 'PRIVATE', switchFile = null } = {}) {
+function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'comment', base = r.git('branch', '--show-current'), visibility = 'PRIVATE', switchFile = null, env = {} } = {}) {
   const log = t.mock.method(console, 'log', () => {});
   const headRead = change ?? ((ref, fields) => (assert.equal(fields, 'number,headRefOid,url'), { number: Number(ref), headRefOid: head, url: URL }));
   const forge = {
@@ -265,22 +270,22 @@ function waive(t, r, args, { head = HEAD, change = null, issue = [], record = 'c
   // `switchFile`: where the project reads this machine's switches, as an attempt clone names its main checkout's file.
   const project = switchFile ? { ...r.project(), switchFile } : r.project();
   const config = { ...loadConfig(project).config, review: { ...loadConfig(project).config.review, record } };
-  return runWaive(['5', ...args], project, config, { forge, repo: 'acme/notes', env: {} }).finally(() => log.mock.restore()).then((code) => ({ code, out: JSON.parse(log.mock.calls.at(-1).arguments[0]), issue }));
+  return runWaive(['5', ...args], project, config, { forge, repo: 'acme/notes', env }).finally(() => log.mock.restore()).then((code) => ({ code, out: JSON.parse(log.mock.calls.at(-1).arguments[0]), issue }));
 }
 
 test('aidrian pr waive records a round_cap verdict on the current head, visible in the summary comment', async (t) => {
   const r = repo(t, { local: ON });
   r.record(5, roundLimit);
-  const { code, out, issue } = await waive(t, r, ['--verdict', 'waive', '--reason', 'the three open findings are style nits'], { switchFile: SWITCH_FILE });
+  const { code, out, issue } = await waive(t, r, ['--verdict', 'waive', '--reason', 'the three open findings are style nits', ...JUDGED], { switchFile: SWITCH_FILE, env: JUDGE_ENV });
   assert.equal(code, 0);
   assert.equal(out.status, 'recorded');
   assert.ok(out.next.endsWith(`the switch is on in ${SWITCH_FILE}`), 'the switch named is the one the project reads, as an attempt clone names its main checkout\'s');
-  assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'the three open findings are style nits', judge: 'unknown', at: null });
+  assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'the three open findings are style nits', judge: JUDGE_ROW.agent_type, ...JUDGE, at: null });
   assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\``, 'u'));
   assert.equal(readLocalState(r.project(), 5).waivers.length, 1);
   assert.equal(issue.length, 1, 'posted the summary comment');
   assert.equal(stateFromComment(issue[0].body, 5).waivers[0].head, HEAD, 'the comment carries the record');
-  assert.match(issue[0].body, new RegExp(`${WAIVER_HEADING.replace(/\*/gu, '\\*')}\\n- round_cap on \`abcdef1\`: waive by unknown: the three open findings are style nits \\(an audit entry, not proof\\)`, 'u'));
+  assert.match(issue[0].body, new RegExp(`${WAIVER_HEADING.replace(/\*/gu, '\\*')}\\n- round_cap on \`abcdef1\`: waive by ${JUDGE_ROW.agent_type}: the three open findings are style nits \\(an audit entry, not proof\\)`, 'u'));
 });
 
 test('aidrian pr waive in a fork checkout reads, records, and prints the one repository the forge names for the pull request', async (t) => {
@@ -370,7 +375,7 @@ test('aidrian pr waive on a repository that is not private posts the waiver line
   for (const visibility of ['PUBLIC', 'INTERNAL', null]) {
     const r = repo(t, { local: ON });
     r.record(5, roundLimit);
-    const { code, issue } = await waive(t, r, ['--verdict', 'waive', '--reason', 'the three open findings are style nits'], { visibility });
+    const { code, issue } = await waive(t, r, ['--verdict', 'waive', '--reason', 'the three open findings are style nits', ...JUDGED], { visibility, env: JUDGE_ENV });
     assert.equal(code, 0);
     assert.equal(readLocalState(r.project(), 5).waivers[0].reason, 'the three open findings are style nits', `${visibility}: the local record keeps the reason`);
     assert.doesNotMatch(issue[0].body, /style nits/u, `${visibility}: the line names no reason`);
@@ -392,10 +397,14 @@ test('a second verdict rewrites the waiver list in the summary comment, not a se
   const r = repo(t, { local: ON });
   r.record(5, roundLimit);
   const issue = [{ id: 1, user: { login: 'someone' }, author_association: 'MEMBER', body: summaryBody(readLocalState(r.project(), 5), null, 'round_limit', { reading: { visibility: 'PRIVATE', inside: true } }) }];
-  for (const verdict of ['refuse', 'waive']) assert.equal((await waive(t, r, ['--verdict', verdict, '--reason', `judged ${verdict}`], { issue })).code, 0);
+  // The refuse names no judge, which only a refusal may: its line says so in words where the waive's names the judge.
+  for (const verdict of ['refuse', 'waive']) {
+    const judged = verdict === 'waive' ? { args: JUDGED, env: JUDGE_ENV } : { args: [], env: {} };
+    assert.equal((await waive(t, r, ['--verdict', verdict, '--reason', `judged ${verdict}`, ...judged.args], { issue, env: judged.env })).code, 0);
+  }
   assert.equal(issue.length, 1, 'edited, not posted');
   assert.equal(issue[0].body.split(WAIVER_HEADING).length, 2, 'one heading');
-  assert.match(issue[0].body, /: refuse by unknown: judged refuse[^\n]*\n- round_cap on `abcdef1`: waive by unknown: judged waive/u);
+  assert.match(issue[0].body, new RegExp(`: refuse by ${NO_JUDGE}: judged refuse[^\\n]*\\n- round_cap on \`abcdef1\`: waive by ${JUDGE_ROW.agent_type}: judged waive`, 'u'));
 });
 
 test('aidrian pr waive refuses a head the last review step did not cover, whatever its outcome or ancestry', async (t) => {
@@ -412,7 +421,7 @@ test('aidrian pr waive refuses a head the last review step did not cover, whatev
   // The --head spelling still binds to the full current head.
   const r = repo(t, { local: ON });
   r.record(5, roundLimit);
-  const { out } = await waive(t, r, ['--verdict', 'waive', '--reason', 'nits', '--head', HEAD.slice(0, 7)]);
+  const { out } = await waive(t, r, ['--verdict', 'waive', '--reason', 'nits', '--head', HEAD.slice(0, 7), ...JUDGED], { env: JUDGE_ENV });
   assert.deepEqual([out.waiver.kind, out.waiver.head], ['round_cap', HEAD], 'the full current head, whatever --head spelled');
 });
 
@@ -495,7 +504,7 @@ test('aidrian pr waive keeps this machine\'s owed entries: a newer comment recor
     bytes = readFileSync(recordFile(clean.project(), 5, 'acme/notes'), 'utf8');
     return { number: 5, headRefOid: HEAD, url: URL };
   };
-  await assert.rejects(waive(t, clean, ['--verdict', 'waive', '--reason', 'nits'], { change }), /the review record of #5 changed while the verdict was recorded: run again/u);
+  await assert.rejects(waive(t, clean, ['--verdict', 'waive', '--reason', 'nits', ...JUDGED], { change, env: JUDGE_ENV }), /the review record of #5 changed while the verdict was recorded: run again/u);
   const after = readLocalState(clean.project(), 5);
   assert.deepEqual([owed(after).map((entry) => entry.id), after.waivers], [['late'], undefined]);
   assert.equal(readFileSync(recordFile(clean.project(), 5, 'acme/notes'), 'utf8'), bytes);
@@ -515,7 +524,7 @@ test('a waiver keeps an independent signoff recorded during its forge read', asy
     }
     return { number: 5, headRefOid: HEAD, url: URL };
   };
-  assert.equal((await waive(t, r, ['--verdict', 'waive', '--reason', 'nits'], { change })).code, 0);
+  assert.equal((await waive(t, r, ['--verdict', 'waive', '--reason', 'nits', ...JUDGED], { change, env: JUDGE_ENV })).code, 0);
   const saved = readLocalState(r.project(), 5, 'acme/notes');
   assert.equal(changed, true);
   assert.equal(saved.signoffs.other.by, 'tester');
@@ -1217,7 +1226,34 @@ test('aidrian pr waive --judge keeps the judge\'s agent id and the session, and 
   assert.equal(await record('judge-1'), 0);
   const [entry] = readLocalState(project, 5).waivers;
   assert.deepEqual([entry.judge_id, entry.session, entry.verdict], ['judge-1', 'sess-1', 'waive']);
+  assert.equal(entry.judge, 'aidrian:code-reviewer', 'the judge is named from the row the id matched, not from --judge');
   assert.throws(() => parseWaive(['5', '--verdict', 'waive', '--reason', 'x', '--judge', '$(id)']), /--judge must be the judge's agent id/u);
+});
+
+test('a verdict names its judge by the dispatch it came from, and one that names no judge says so instead of "unknown"', async (t) => {
+  const r = repo(t, { local: ON });
+  r.record(5, roundLimit);
+  // The judge of JUDGE_ROW, dispatched by the session that records: the entry names it by that row's agent type. The
+  // recording agent's own name stood there before, which every host but Claude Code gives as nothing, so a verdict a
+  // dispatched judge ruled read "unknown" (lesson a1369973). Only the resolution of the row decides these three reads.
+  const judged = await waive(t, r, ['--verdict', 'waive', '--reason', 'the open findings are nits', ...JUDGED], { env: JUDGE_ENV });
+  assert.equal(judged.code, 0);
+  assert.notEqual(JUDGE_ROW.agent_type, JUDGE.judge_id, 'the name and the id differ, so the name can only come from the row');
+  assert.equal(judged.out.waiver.judge, JUDGE_ROW.agent_type);
+  assert.equal(readLocalState(r.project(), 5).waivers.at(-1).judge, JUDGE_ROW.agent_type, 'the record on disk');
+  assert.match(judged.issue[0].body, new RegExp(`waive by ${JUDGE_ROW.agent_type}: the open findings are nits`, 'u'), 'the line a reader of the pull request sees');
+  // A waive naming no judge is refused outright: the guard takes a verdict only for a judge the dispatch log shows, so
+  // it could never lift the denial, and the record would hold a waive whose judge no reader can name.
+  r.record(5, roundLimit);
+  await assert.rejects(waive(t, r, ['--verdict', 'waive', '--reason', 'the open findings are nits']), /^Error: a waive verdict needs --judge with the agent id the host returned for the judge this session dispatched: the merge guard takes a verdict only for a judge the dispatch log shows, so one recorded with no judge could never lift its denial$/u);
+  assert.equal(readLocalState(r.project(), 5).waivers, undefined, 'nothing written');
+  // A refuse needs no judge: it only ever leaves the guard standing, and a later one withdraws an earlier waive. Its
+  // judge says in words that the session wrote it itself, which a reader can tell from the judged line above.
+  const refused = await waive(t, r, ['--verdict', 'refuse', '--reason', 'R2-1 is a real fix_now']);
+  assert.equal(refused.code, 0);
+  assert.equal(refused.out.waiver.judge, NO_JUDGE);
+  assert.notEqual(refused.out.waiver.judge, judged.out.waiver.judge);
+  assert.match(refused.issue[0].body, new RegExp(`refuse by ${NO_JUDGE}: R2-1 is a real fix_now`, 'u'));
 });
 
 // ---- the one route at the cap: the review step's `waiver`, and `aidrian pr extend --verdict land` (issue 634)
@@ -1318,7 +1354,7 @@ test('aidrian pr extend --verdict land at the check: stops it, the cap stands, a
   const { code, out } = await extend(t, r, ['--verdict', 'land', '--reason', 'R2-1 is acceptable_as_is at src/a.js:3', '--head', HEAD, '--judge', JUDGE.judge_id], { switchFile: SWITCH_FILE });
   assert.equal(code, 0);
   assert.ok(out.next.includes(`the switch is on in ${SWITCH_FILE}; run no review step`), 'the switch named is the one the project reads');
-  assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'R2-1 is acceptable_as_is at src/a.js:3', judge: 'unknown', ...JUDGE, at: null });
+  assert.deepEqual({ ...out.waiver, at: null }, { head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'R2-1 is acceptable_as_is at src/a.js:3', judge: JUDGE_ROW.agent_type, ...JUDGE, at: null });
   assert.deepEqual([out.extension.status, out.extension.by], ['stopped', 'judge']);
   assert.match(out.next, new RegExp(`gh pr merge https://github\\.com/acme/notes/pull/5 ${STRATEGY} --match-head-commit ${HEAD}\`[\\s\\S]*run no review step on this head first`, 'u'), 'the merge names the pull request\'s repository and host');
   const state = readLocalState(r.project(), 5);
@@ -1648,9 +1684,12 @@ test('a verdict recorded on a host whose session ids carry a prefix: the refusal
     extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', 'ses_d3ea29fabffeOTHERwROnG12'], { env: opencode }),
     /between the cap and the verdict$/u,
   );
-  // The child session id the host returned, which the log shows: the verdict records, keeping the prefixed session.
+  // The child session id the host returned, which the log shows: the verdict records, keeping the prefixed session, and
+  // naming the judge by the agent type of that dispatch row. The id alone was kept before, so the field meant to say who
+  // ruled read "unknown" on a verdict a dispatched judge did rule (lesson a1369973): only the resolution decides this.
   const stopped = await extend(t, r, ['--verdict', 'stop', '--reason', 'R2-1 is a real fix_now', '--judge', child], { env: opencode });
   assert.deepEqual([stopped.code, stopped.out.waiver.verdict, stopped.out.waiver.session], [0, 'refuse', session]);
+  assert.deepEqual([stopped.out.waiver.judge, stopped.out.waiver.judge_id], ['aidrian-code-reviewer', child]);
 });
 
 test('the refusal names no judge id, whatever the log holds: a dispatch row names no pull request', async (t) => {

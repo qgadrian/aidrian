@@ -1811,7 +1811,12 @@ from the `prs` row the snapshot already read ([Review stage](#review-stage)). It
 one case: where the plan resolved through a checkout other than the one origin was already read in, the section spends
 one more `git remote get-url origin`, in that checkout, for the tie's other half ([The tie](#the-tie)). Where the plan
 resolved through the checkout origin was read in, where no plan resolved, and with no pull request to read a record
-for, it starts none. That second read is for the one checkout a plan resolved through, never one per candidate
+for, it starts none. The read is **deferred to the point the tie needs it**, past every half of the tie that costs
+nothing — a plan branch, an entry whose head branch and repository a reader may compare, and those two branch names
+being one name — so a session whose ledger names no pull request, whose pull request has no record here, or whose pull
+request is on another branch pays for it on no refresh, however its plan resolved. That also keeps a lookup no tie
+would use from stopping this run's later git calls, the `tickets` section's branch read among them.
+That second read is for the one checkout a plan resolved through, never one per candidate
 checkout, and it adds nothing to the run's bound above: it names no limit of its own, so once a git call of this run
 has been stopped it gives up at once with the rest.
 
@@ -1955,6 +1960,8 @@ ignoring letter case, as GitHub's paths ignore it, and its host as each side spe
 in the checkout git named for the folder it runs in: [the worktrees](#the-snapshot) section reads it there for the
 repository whose merged heads it asks for, and where the plan resolved through that same checkout this section takes
 the answer that read left rather than starting one, so the tie costs no call of its own.
+The repository is the **last** half read, after the branches have already matched, so a tie that was never going to
+hold asks nothing of git, on any refresh ([The snapshot](#the-snapshot) states what the section costs).
 
 **One origin read answers for one checkout.** Git resolves origin per checkout — a worktree's own config, an
 `url.<base>.insteadOf` rewrite in it, an `includeIf "onbranch:"` — so a main checkout that fetches from `acme/notes`

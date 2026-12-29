@@ -8,11 +8,13 @@
 // module stays the three sections, lessons, audits, and progress, that read the state folder with no record reader
 // behind them, and the record reader's own import is named in one place.
 //
-// This module starts no process at all: no git call (foreignRecords gives the reader a project with no checkout behind
-// it, so recordFolders answers with one folder and recordsOrigin from the value itself), no forge call, and no listing
-// of the records folder. The section's one process is the tie's other half, origin in the checkout the plan resolved
-// through, and lib/session-snapshot.mjs starts that one where it is needed (sharedOrigin), before `plan` reaches here:
-// the record read itself, below, is the same reads it always was.
+// This module starts no process of its own: no git call (foreignRecords gives the reader a project with no checkout
+// behind it, so recordFolders answers with one folder and recordsOrigin from the value itself), no forge call, and no
+// listing of the records folder. The section's one process is the tie's other half, origin in the checkout the plan
+// resolved through, which lib/session-snapshot.mjs hands over as a **reader** (sharedOrigin repoIn) that this module
+// calls at the one point the tie needs it (tiedTo), and never otherwise: a session with no pull request, one whose
+// record is absent, or one whose branch cannot be the plan's pays nothing for it (docs/handoff.md#run-time).
+// The record read itself, below, is the same reads it always was.
 // The file name comes from the `prs` row the snapshot already read, through the same `repoKey` every
 // writer of that name uses, so nothing here calls recordProblem, recordNames, readdirSync, or opendirSync: that folder
 // holds every pull request this machine ever reviewed, plus lock and backup entries, and a per-render listing of it is
@@ -67,11 +69,19 @@ const headMovedOf = (recorded, head) => (typeof recorded === 'string' && typeof 
 // compared with a branch git itself reported for the checkout, so folding here would tie a plan to another branch's
 // pull request. The repository's path is compared ignoring letter case, as GitHub's paths ignore it and as every other
 // reader of this pair does (lib/session-links.mjs ofRepo), and its host as each side spells it.
-const tiedTo = ({ branch = null, origin = null } = {}, row) => {
+// **The repository is read last, and only here.** `origin` is a reader, not a value: it answers `{ host, path }` or
+// null, and reading it may cost one `git remote get-url origin` in the plan's own checkout (lib/session-snapshot.mjs
+// sharedOrigin). Every free half of the tie is settled first — a plan branch, a comparable head branch and source
+// repository, and the two branch names being one name — so a snapshot that can never tie, which is every snapshot with
+// no record and every one whose pull request is on another branch, asks nothing of git, and a lookup that could time
+// out and stop this run's later git calls is never spent on an answer no tie would use.
+const tiedTo = ({ branch = null, origin = () => null } = {}, row) => {
   const headBranch = headBranchOf(row);
   const source = headRepoOf(row);
-  if (typeof branch !== 'string' || headBranch === null || source === null || origin === null) return false;
-  return branch === headBranch && origin.host === row.host && String(origin.path).toLowerCase() === source.toLowerCase();
+  if (typeof branch !== 'string' || headBranch === null || source === null || branch !== headBranch) return false;
+  const repo = origin() ?? null;
+  if (repo === null) return false;
+  return repo.host === row.host && String(repo.path).toLowerCase() === source.toLowerCase();
 };
 
 // The one word for how the review stands, the first row of the ladder that holds (docs/handoff.md#review-stage),
@@ -107,10 +117,11 @@ export function reviewStage({ headMoved, open, owed: owedCount, outcome, fresh }
 // { pr, repo, tied, stage, round, maxRounds, open, owed, outcome, headMoved, fresh }: this machine's review record for
 // the newest own open supported pull request of `rows`, the whole rows the `prs` section read, or null.
 // `plan` is what the tie is established from (tiedTo): `branch`, the branch of the checkout the `progress` section
-// resolved its plan to, null where it resolved none or that checkout is on no branch, and `origin`, the repository that
-// checkout fetches from as the snapshot already read it, null where it was not read or there is none. Together they
-// decide `tied` alone: the whole section is display data, so they never change which record is read, only whether a
-// surface may present it as this plan's own measure. With neither given, nothing is tied.
+// resolved its plan to, null where it resolved none or that checkout is on no branch, and `origin`, a reader of the
+// repository that checkout fetches from, which answers null where there is none or the read failed and is asked only
+// where the rest of the tie holds. Together they decide `tied` alone: the whole section is display data, so they never
+// change which record is read, only whether a surface may present it as this plan's own measure. With neither given,
+// nothing is tied.
 // Null, with nothing named in `errors`, when no such row is there and when this machine keeps no record for it: most
 // sessions have no pull request, and a pull request with no record here is an answer, not a failed read.
 // It throws, so the section is null with `review` in `errors`, when the record file is there and cannot be read at all

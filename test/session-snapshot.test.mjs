@@ -1835,6 +1835,32 @@ test('review: the record is read for the newest own open supported row alone, an
     'the documented keys in order, maxRounds from this project`s config.json, and no tie, since this call names no plan branch');
 });
 
+// The tie's repository is the **last** half the section reads, and reading it may cost a `git remote get-url origin`
+// in the checkout the plan resolved through (lib/session-snapshot.mjs sharedOrigin). So the section takes it as a
+// reader and asks it at the one point the tie needs it: with no record, no plan branch, a source repository no reader
+// may compare, or a pull request on another branch, a tie that could never hold asks nothing of git, whatever the
+// session's plan resolved to (docs/handoff.md#the-snapshot).
+test('review: the tie asks for the repository only where every half that costs nothing already holds', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  mkdirSync(path.join(ctx.state, 'reviews'), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(ctx.state, 'reviews', 'pr-7-review-acme--notes.json'), JSON.stringify(record({ rounds: [{ head: HEAD, at: AT, open: 3 }] })), { mode: 0o600 });
+  const row = (fields = {}) => ({ ...PR_ROW, headRepo: 'acme/notes', ...fields });
+  // The tie, and how many times it asked for the repository: the reader answers the one origin every row below names.
+  const tie = (branch, rows = [row()]) => {
+    let reads = 0;
+    const read = reviewSection(ctx, rows, { branch, origin: () => (reads += 1, { host: 'github.com', path: 'acme/notes' }) });
+    return [read?.tied ?? null, reads];
+  };
+  assert.deepEqual(tie('feat/x'), [true, 1], 'the two branches are one name, so the repository decides the tie, asked once');
+  assert.deepEqual(tie('feat/other'), [false, 0], 'a pull request on another branch: no repository could make it this plan`s work');
+  assert.deepEqual(tie(null), [false, 0], 'no plan resolved, or one resolved through a checkout on no branch');
+  assert.deepEqual(tie('feat/x', [row({ headBranch: 'feat/\u{1F469}\u200D\u{1F4BB}' })]), [false, 0], 'a head branch no reader may compare');
+  assert.deepEqual(tie('feat/x', [row({ headRepo: 'acme/notes\u202e' })]), [false, 0], 'a source repository no reader may compare');
+  assert.deepEqual(tie('feat/x', [row({ number: 5, url: 'https://github.com/acme/notes/pull/5' })]), [null, 0], 'this machine keeps no record for that pull request');
+  assert.deepEqual(tie('feat/x', []), [null, 0], 'and a session whose ledger names no pull request at all');
+});
+
 test('review: a failed prs read, a bad session id, and a state folder not the user`s own each name review in errors', { skip: WITHOUT_POSIX }, (t) => {
   const env = withRecordSession(t);
   writeRecord(env, record({ rounds: [{ head: HEAD, at: AT, open: 1 }] }));

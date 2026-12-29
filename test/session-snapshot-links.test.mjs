@@ -591,6 +591,30 @@ test('a plan resolved through a linked worktree of the same origin ties its revi
   assert.match(line.stdout, /📋 in review · round 1 · 3 open\n$/u);
 });
 
+// The same layout with **nothing to tie**: the plan resolves through the linked worktree exactly as above, and the
+// session's ledger names no pull request. The read is the review section's to spend, and it spends it only where the
+// tie needs it (docs/handoff.md#the-snapshot), so this snapshot makes the one read the worktrees section always makes
+// and none in the plan's own checkout. Read before the record, it would be paid on every refresh of an empty ledger by
+// every orchestrating session, and a timeout of it would stop the run's later git reads — the branch read the `tickets`
+// section makes among them — for an answer no tie would have used.
+// It is its own fixture because a question git answered once in this process is answered again without git
+// (lib/git-answers.mjs), so only the first snapshot of a repository shows what its origin reads cost.
+test('a plan resolved through a linked worktree spends no origin read where the ledger names no pull request', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ remotes: ORIGIN, recordGit: true });
+  const listed = withWorktree(env, 'feat/x');
+  links(env, ID, [linkRow({ branch: 'feat/x', cwd: listed }, 1)]);
+  env.ledger(ID, []);
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(listed, 'feat/x').replaceAll('status: "pending"', 'status: "complete"'));
+  const from = env.gitCalls().length;
+  const json = env.run(['--session', ID]);
+  assert.deepEqual([json.progress.plan, json.progress.phase], ['task-plan.md', 'in review'], 'the plan resolved through that worktree, as in the case above');
+  assert.deepEqual([json.prs, json.review, json.errors], [[], null, []], 'and the ledger named no pull request, so there is no record to read and no tie to establish');
+  const origins = env.gitCalls().slice(from).filter(({ args }) => args.join(' ') === 'remote get-url origin');
+  assert.deepEqual(origins.map(({ cwd }) => cwd), [env.dir], `the worktrees section's own read alone, and none in the plan's checkout: ${origins.length}`);
+});
+
 test('a worktree recorded under a rewritten origin is inherited across a handoff: writer and reader read the raw URL', { skip: WITHOUT_POSIX }, () => {
   const env = setup({ remotes: { origin: 'gh:acme/notes' } });
   git(env.dir, 'config', 'url.https://github.com/.insteadOf', 'gh:');

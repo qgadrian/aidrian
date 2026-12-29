@@ -233,6 +233,11 @@ function userRefused(refuse, user, env, places) {
 //     refuses the write either way, so the message it reads stays the one tuned for the place rather than for the entry.
 //   - anything else: the store itself, with the scratch route, since the same saved output lives under a store a host's
 //     variable put outside those entries and a session refused there needs the same next step.
+// Residual for a later reader: two grounds can reach one sentence here, which is a thing to keep an eye on rather than a
+// fault today. It cannot mislead, because the one consumer that branches on the words (namedRoute) gives a store and a
+// home dot entry the same route, and each sentence is true of the path it is given. The holder case of
+// test/unattended-credential-stores.test.mjs is what tells the two apart at the one path where they diverge; anyone
+// giving the two grounds different routes or different remedies must split them first.
 const storeWords = (places, store) => (target, held) => {
   if (held) return { what: `${HELD_STORE} (${store})`, scratch: true };
   const dotted = !holderOf(places, target) && isWithin(places.home, target)
@@ -999,6 +1004,19 @@ function spelledOut(input, places, env) {
   return { input: written === command ? input : { ...input, tool_input: { ...input.tool_input, command: written } }, unread, folders };
 }
 
+// A name a shell can expand as a variable: a letter or underscore, then letters, digits and underscores. The writer
+// builds a pattern from each name it is given (unattended-spelling.mjs spellVariables), and before this guard read the
+// environment every name it could be given came from a fixed list of plain names, so that was safe by construction.
+// Reading the environment is what opened it: a name holding a regex metacharacter makes the pattern fail to compile,
+// which throws here and, in the hook, lands in the clause for an input it cannot read, so the hook exits 0 with no
+// output on the store write it was judging, where a clean environment refuses it. That clause is for an input a hook
+// cannot read; an input it read fine, whose own pattern would not compile, is no such input, and a documented refusal
+// that silently allows is the defect this file has produced once before. The filter is strictly narrowing and loses no
+// coverage: a name outside this set cannot be written as a variable in a shell command at all, so no command can name
+// such a store that way, and it never had any business reaching the writer. Filtering rather than escaping says that,
+// instead of defending against text that cannot occur.
+const SHELL_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
 // The variables of `env` that place a host's credential store, as spellVariables takes them: { name, folder }. A host
 // reads its login and its config from the folder its own variable names, and its documentation spells a store that way,
 // so `printf x > "$VAR/auth.json"` is the form a session is likeliest to write; without this the guard saw a target it
@@ -1009,11 +1027,16 @@ function spelledOut(input, places, env) {
 // stores and the environment alone, never from a list in shared code, so a host that moves or renames its variable
 // needs no change here. Accepted residual: a use the writer cannot write out, such as `${VAR%/*}` or one in a command
 // that may set VAR, stays as spelled and is judged by its names alone, which name no store.
+// The reach is wider than the name says: the test is on the value, so an ordinary variable whose value happens to be a
+// folder that holds a store, such as the worktree itself, is written out too, and one a shell maintains may hold a
+// value a later folder change has moved on from, which judges a target through it at the folder the value names rather
+// than the one the command is in. Both were so before this guard read the environment, since such a target was not
+// placed at all and passed outright; writing more of them out can only move a verdict from pass to refuse.
 function storeVariables(env, plain, home = env.HOME || homedir()) {
   const stores = credentialStores({ env, home });
   if (!stores.length) return [];
   return Object.entries(env)
-    .filter(([name, value]) => typeof value === 'string' && path.isAbsolute(value) && plain.includes(name))
+    .filter(([name, value]) => SHELL_NAME.test(name) && typeof value === 'string' && path.isAbsolute(value) && plain.includes(name))
     .filter(([, value]) => !isWithin(value, home) && stores.some((store) => isWithin(value, store)))
     .map(([name, value]) => ({ name, folder: value }));
 }

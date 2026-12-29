@@ -242,6 +242,36 @@ test('the store refusal carries the read and scratch routes wherever the store l
   assert.equal(fx.ask(code(`s=open('${saved}').read()\nprint(s[1900:24000])`)), null, 'a plain sliced read');
 });
 
+// The writer builds a pattern from each variable name it is given, so a name holding a regex metacharacter made that
+// pattern fail to compile: the library threw, and the hook landed in its clause for an input it cannot read and exited 0
+// with no output on the store write it was judging, where a clean environment refuses it with exit 2. Such a name can
+// never be written as a variable in a shell command, so filtering to the shell identifier set loses no coverage. No
+// session can set the hook's environment, so nothing reaches this through a session; it is here because a documented
+// refusal that silently allows is the defect this file has produced once before.
+test('a variable whose name a shell could not expand never reaches the writer, and the store write is still refused', async (t) => {
+  const fx = fixture(t);
+  const store = path.join(fx.codex, 'auth.json');
+  for (const name of ['BAD(NAME', 'A+B', 'x[y', 'a*b', 'has space', '1leading']) {
+    const env = { ...fx.env, [name]: fx.worktree };
+    const command = `printf x > ${store} # ${name}`;
+    const ask = (input) => unattendedWriteDenial({ session_id: SESSION, cwd: fx.worktree, ...input }, fx.config, {
+      mark: fx.mark,
+      env,
+      places: () => unattendedPlaces({ cwd: fx.worktree, mark: fx.mark, project: fx.project, config: fx.config, env, home: fx.home, temp: [fx.temp], own: null, session: SESSION }),
+    });
+    assert.match(ask(bash(command))?.reason ?? '', STORE, name);
+  }
+  // Through the hook, where the compile failure was silent: the refusal must still be exit 2, not a pass with no output.
+  const refused = await hookCall(HOOK, {
+    input: JSON.stringify({ session_id: SESSION, cwd: fx.worktree, ...bash(`printf x > ${store} # BAD(NAME`) }),
+    cwd: fx.worktree, env: { ...fx.env, 'BAD(NAME': fx.worktree }, encoding: 'utf8',
+  });
+  assert.equal(refused.status, 2, `exit 0 with stdout ${JSON.stringify(refused.stdout)} is the fail-open path, not a verdict`);
+  assert.match(refused.stderr, STORE);
+  // A name the shell can expand still reaches the writer: the filter narrows, it does not switch the writer off.
+  assert.match(fx.ask(bash('printf x > "$CODEX_HOME/auth.json"'))?.reason ?? '', STORE);
+});
+
 test('the agent gate hook refuses the write it is delivered with', async (t) => {
   const fx = fixture(t);
   const run = (input) => hookCall(HOOK, { input: JSON.stringify({ session_id: SESSION, cwd: fx.worktree, ...input }), cwd: fx.worktree, env: fx.env, encoding: 'utf8' });

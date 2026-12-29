@@ -54,7 +54,8 @@ claims about `aidrian pr checks`.
   really changed **and** the check went from passing to failing; 1 when the check passed with the fix taken away, which
   is a case that pins nothing; 2 when nothing was mutated, including when the check did not pass beforehand, where a
   case that fails already and a run that refused to judge itself — one whose name filter selected no case, a setup
-  error, a budget over its limit — are told from the mutation's own doing.
+  error, a budget over its limit — are told from the mutation's own doing; and 3 when the file could not be put back and
+  is still mutated, which outranks whatever the check said and is the one status to act on at once.
   A mutation is itself an untested claim, and one that edited nothing reports a verdict all the same: on one branch
   three did, two because the sentence they targeted wraps across lines, which the helper names as such, and one because
   it stripped a single mention and left nine others, which replacing every occurrence prevents. The case then passed and

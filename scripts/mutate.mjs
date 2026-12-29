@@ -10,7 +10,8 @@
 //
 // Exit: 0 when the mutation changed the file and the check went from passing to failing, which is the case pinning the
 // fix; 1 when the check passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated,
-// including when the check did not pass before the mutation, where whatever it says afterwards is not about it.
+// including when the check did not pass before the mutation, where whatever it says afterwards is not about it; and 3
+// when the file could not be put back and is still mutated, which outranks whatever the check said.
 //
 // It refuses to start unless `git status --porcelain` prints nothing, by the rule in docs/test-practice.md, Keep the
 // evidence of a run: a restore from the index would take the session's own uncommitted work with the mutation, and a
@@ -65,7 +66,9 @@ const from = option('--from');
 const to = option('--to') ?? '';
 if (!file || !from || !command.length) refuse(USAGE);
 
-const git = (...args) => spawnSync('git', args, { encoding: 'utf8' });
+// `--literal-pathspecs`, so a file name holding `*` or `[` is the path it is and no pattern: git would otherwise match
+// a different tracked file, and the file read, written and checked out would not all be the same one.
+const git = (...args) => spawnSync('git', ['--literal-pathspecs', ...args], { encoding: 'utf8' });
 
 // What a read of the tree says, or a refusal naming the read that failed: an unreadable tree is never a clean one.
 const status = git('status', '--porcelain');
@@ -74,11 +77,12 @@ if (status.stdout.trim()) refuse('the working tree holds uncommitted changes, wh
 
 // A bare `node --test` with a name filter cannot tell an empty selection from a real one, so a case it calls passed may
 // have run no case at all: the repository's own runner refuses that, and this defers to it. The check inherits
-// NODE_OPTIONS from here, so a filter set there is one of its own, and only this repository's runner, by its own path,
-// counts as the runner that reads it.
+// NODE_OPTIONS from here, so a filter set there is one of its own.
+// What marks a bare run is `--test` among the words: `node scripts/run-tests.mjs --test-name-pattern ...` passes none,
+// because the runner adds it to the run it starts, so nothing here has to work out which word was node's script. A word
+// that merely names the runner exempts nothing, which it used to.
 const program = path.basename(command[0]);
-const runner = command.some((word) => /(?:^|\/)run-tests\.mjs$/u.test(word));
-if (/^node(?:\.exe)?$/u.test(program) && command.includes('--test') && !runner && nameFilters(command.slice(1), process.env.NODE_OPTIONS ?? '').length) {
+if (/^node(?:\.exe)?$/u.test(program) && command.includes('--test') && nameFilters(command.slice(1), process.env.NODE_OPTIONS ?? '').length) {
   refuse('the check is a bare `node --test` with a name filter, which reports a pass when the filter selected no test case: run it as `node scripts/run-tests.mjs --test-name-pattern ...`, which refuses an empty selection');
 }
 
@@ -143,10 +147,17 @@ function restore() {
   return back;
 }
 
+// A refusal after the file was written: it says whether the file came back, and a file left mutated has a status of its
+// own, because the tree is then not as this run found it and no other exit says that.
+function undo(problem) {
+  const back = restore();
+  process.stderr.write(`mutate: ${problem}, and ${back ? 'was restored from HEAD. Nothing was mutated' : 'is still mutated: restore it by hand before anything else'}\n`);
+  process.exit(back ? 2 : 3);
+}
+
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, () => {
-    restore();
-    process.exit(2);
+    process.exit(restore() ? 2 : 3);
   });
 }
 
@@ -154,21 +165,16 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 try {
   writeFileSync(file, after);
 } catch (error) {
-  restore();
-  refuse(`${file} could not be written (${error.code ?? error.message}), and was restored from HEAD`, { ran: true });
+  undo(`${file} could not be written (${error.code ?? error.message})`);
 }
 // Read back what was written, by the rule in docs/test-practice.md: a verdict stands on the file as it is now.
 let written;
 try {
   written = readFileSync(file, 'utf8');
 } catch (error) {
-  restore();
-  refuse(`${file} could not be read back after the write (${error.code ?? error.message}), and was restored from HEAD`, { ran: true });
+  undo(`${file} could not be read back after the write (${error.code ?? error.message})`);
 }
-if (written !== after) {
-  restore();
-  refuse(`${file} does not hold what was written to it, and was restored from HEAD`, { ran: true });
-}
+if (written !== after) undo(`${file} does not hold what was written to it`);
 const left = written.split(from).length - 1;
 process.stderr.write(`mutate: replaced ${found === 1 ? '1 occurrence' : `${found} occurrences`} in ${file}, ${left ? `${left} left in the text the replacement put there` : 'none left'}\n`);
 
@@ -180,4 +186,5 @@ const verdict = red
   ? 'the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away'
   : 'the check did not fail with the mutation in place, so it holds nothing the mutation took away';
 process.stderr.write(`mutate: the check ${ended}; ${verdict}\n`);
-process.exit(restored && red ? 0 : 1);
+// A file left mutated outranks the verdict: whatever the check said, the tree is not as this run found it.
+process.exit(restored ? (red ? 0 : 1) : 3);

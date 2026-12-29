@@ -5,7 +5,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -44,12 +44,18 @@ function repo(t) {
   // its own failing. And a stand-in for the repository's own runner, which this command takes at its word.
   writeFileSync(path.join(dir, 'refuses.mjs'), "process.stderr.write('the name filter selected no test case\\n');\nprocess.exit(1);\n");
   writeFileSync(path.join(dir, 'scripts/run-tests.mjs'), 'process.exit(0);\n');
+  // A check that takes the folder's write permission away between the write and the restore, so the file cannot be put
+  // back: it passes first, like any check that has to, and fails once the mutation is in place.
+  writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src', 0o500);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
   writeFileSync(path.join(dir, 'ignored.txt'), `${NEEDLE}\n`);
+  // An ignored file whose own name holds a `*`: as a pathspec it would match the tracked file beside it, and the file
+  // written and the file checked out would be two different ones.
+  writeFileSync(path.join(dir, 'src/ap*.mjs'), `${NEEDLE}\n`);
   // What the check writes is git-ignored, as a run's own log is: `git status --porcelain` lists no ignored file, so a
   // check that wrote one leaves the tree as clean as it found it and the next mutation of the case can start.
-  writeFileSync(path.join(dir, '.gitignore'), 'seen.txt\nignored.txt\n');
+  writeFileSync(path.join(dir, '.gitignore'), 'seen.txt\nignored.txt\nsrc/ap\\*.mjs\n');
   for (const args of [['init', '-q', '-b', 'main'], ['add', '-A'], ['commit', '-q', '-m', 'base']]) {
     // process-proof: the script asks git itself whether the tree is clean and restores the file from the commit, so the fixture is a real repository with a real commit; three calls a case build it.
     const ran = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@example.com', '-c', 'user.name=Tester', ...args], { cwd: dir, encoding: 'utf8' });
@@ -101,6 +107,8 @@ test('a mutation that changes nothing reports no verdict at all, and names which
     [['--file', 'src/nothing.mjs', '--from', NEEDLE], /^mutate: src\/nothing\.mjs could not be read \(ENOENT\)\. Nothing was mutated and nothing ran$/mu],
     // A file git does not track: a checkout of HEAD would not bring it back, so the mutation could not be undone.
     [['--file', 'ignored.txt', '--from', NEEDLE], /^mutate: ignored\.txt names no file git tracks in this worktree, so a restore from HEAD would not bring it back\. Nothing was mutated and nothing ran$/mu],
+    // The same, for a name git would otherwise read as a pattern matching the tracked file beside it.
+    [['--file', 'src/ap*.mjs', '--from', NEEDLE], /^mutate: src\/ap\*\.mjs names no file git tracks in this worktree, so a restore from HEAD would not bring it back\. Nothing was mutated and nothing ran$/mu],
     // A symlink would take the write to wherever it points, and give back the link rather than the text.
     [['--file', 'link.mjs', '--from', NEEDLE], /^mutate: link\.mjs is no regular file, so what is written to it is not what a restore from HEAD brings back\. Nothing was mutated and nothing ran$/mu],
     // An option given twice: which of the two files it would have mutated is no run's to rely on.
@@ -138,6 +146,23 @@ test('a check that does not pass before the mutation is refused, so a run that r
   }
 });
 
+test('a file that could not be put back is a status of its own, whatever the check said about it', (t) => {
+  // process-proof: a restore that fails needs a real checkout against a real folder, whose permissions only a filesystem has.
+  const { dir, source } = repo(t);
+  let ran;
+  try {
+    // process-proof: only a real run has a file to leave behind, and a real git to fail at putting it back.
+    ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, 'locks.mjs']);
+  } finally {
+    // Writable again before the folder is read or removed, whatever the run left.
+    chmodSync(path.join(dir, 'src'), 0o700);
+  }
+  assert.equal(ran.status, 3, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /^mutate: src\/app\.mjs could not be restored from HEAD \(.+\): restore it by hand before anything else$/mu);
+  assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away$/mu);
+  assert.notEqual(source(), SOURCE, 'the file is left as the mutation wrote it, which is what the status says');
+});
+
 test('an unclean tree, and a check that cannot tell an empty selection, are refused before anything is mutated', (t) => {
   // process-proof: the clean-tree refusal reads git's own view of the tree, which only a real repository has.
   const { dir, source } = repo(t);
@@ -149,10 +174,13 @@ test('an unclean tree, and a check that cannot tell an empty selection, are refu
     [[process.execPath, '--test', '--test_name_pattern=a case', 'src/app.mjs'], bare, {}, false],
     // The check inherits NODE_OPTIONS from the run, so a filter set there is a filter of its own.
     [[process.execPath, '--test', 'src/app.mjs'], bare, { NODE_OPTIONS: '--test-name-pattern="a case"' }, false],
-    // Only this repository's runner reads the count: another file whose name merely ends that way is no runner.
+    // `--test` among the words is what marks a bare run, so naming the runner, by any spelling of its path, exempts
+    // nothing: such a run is node's own, and node's own is the one that cannot tell an empty selection.
     [[process.execPath, '--test', '--test-name-pattern', 'a case', 'my-run-tests.mjs'], bare, {}, false],
-    // A run with no filter reports every case of the file it ran, and the repository's own runner refuses an empty
-    // selection itself, so whatever either of these two answers, neither is the hole this refuses.
+    [[process.execPath, '--test', '--test-name-pattern', 'a case', 'scripts/run-tests.mjs'], bare, {}, false],
+    [[process.execPath, '--test', '--test-name-pattern', 'a case', 'run-tests.mjs'], bare, {}, false],
+    // A run with no filter reports every case of the file it ran, and the runner, which passes node no `--test` of its
+    // own because it adds that to the run it starts, refuses an empty selection itself: neither is the hole this refuses.
     [[process.execPath, '--test', 'src/app.mjs'], null, {}, false],
     [[process.execPath, 'scripts/run-tests.mjs', '--test-name-pattern', 'a case', 'src/app.mjs'], null, {}, false],
     // An uncommitted file anywhere in the tree, which a restore would take along with the mutation.

@@ -2819,8 +2819,10 @@ and any explicit pull request number agrees with the result. Successful `knowled
 start one or carry it across a delegation, question or unrelated skill. For `dispatch`, every requested
 pass must match the result's repository, pull request and commit. For `running`, the result must
 name a stage and report whole pass counts with `0 <= done < total`. A result mixing pass requests
-and progress counts does not qualify. A later tool, new prompt, compaction,
-running background task or another status such as `checks_pending` leaves this reminder silent.
+and progress counts does not qualify. A later tool, new prompt, compaction
+or another status such as `checks_pending` leaves this reminder silent. A background task of the session's own still
+running does not: the reminder is for work the turn still owes, which a task's end does not discharge, and on OpenCode
+the bridge supplies the step on a busy idle too.
 If another draft still needs review, the same send-back names both pull requests.
 The check uses the current turn only. It never scans saved plans or review records, polls a forge,
 starts reviewers or approves work. The session must recheck scope, ownership and the current head

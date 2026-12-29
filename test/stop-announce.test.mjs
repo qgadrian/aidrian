@@ -205,10 +205,15 @@ test('the Stop hook sends the stalled turn back once, whether session handoff is
   }
 });
 
+// The bound on a busy idle is the host contract of docs/hooks.md#send-backs-per-turn, in two parts, and this case holds
+// the second given the first. `stop_hook_active` is the primary gate: the host sets it on every stop after a turn's
+// first send-back, and only then does the hook read the transcript for the marks of the checks already spent. With the
+// flag false the marks are never consulted, so a payload that claims a fresh turn is treated as one. The flag is
+// supplied by hand here, as the host would.
 test('a chain of busy idles in one turn gets one send-back, not one each', (t) => {
   const { stop, write } = setup(t);
   const busy = { last_assistant_message: STALLED, background_tasks: [{ id: 'b1', status: 'running' }] };
-  // process-proof: the bound is the hook's own read of the send-back in the transcript, which announceReason cannot see.
+  // process-proof: the transcript filter runs in the hook, on a real transcript file, and announceReason cannot see it.
   const first = stop(busy);
   assert.equal(first.status, 2, 'the first busy idle of the turn is sent back');
   write(prompt('plan it'), reply(text(STALLED)), sentBack(first.stderr));

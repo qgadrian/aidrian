@@ -18,6 +18,16 @@ const DISPATCH_LEAD = 'The review workflow requested a reviewer for #';
 const RUNNING_LEAD = 'The review workflow has an unfinished split review for #';
 export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || reason.startsWith(RUNNING_LEAD);
 
+// Whether `reason`, the text of one Stop send-back, told the session about a supplied review step, so the obligation it
+// named is on the continuation record now (lib/continuation.mjs recordObligation). A host that supplies the step and
+// keeps its own "supplied once a turn" map reads this before it commits that map: any of the other checks may win the
+// stop instead, and on a host with no transcript nothing re-derives the step from the turn, so a map committed on
+// supply alone would drop the obligation for the rest of the turn (opencode/bridge.mjs). Several hooks' reasons reach
+// one verdict joined by blank lines, so every line is read, and a combined draft-and-step reason leads with
+// REVIEW_LOOP_LEAD.
+export const reviewStepTold = (reason) => typeof reason === 'string' &&
+  reason.split('\n').some((line) => reviewStepFeedback(line) || line.startsWith(REVIEW_LOOP_LEAD));
+
 // Why the agent is sent back, or null. `actions` is turnActions' result, or null with no transcript to read; `reviewLoop`
 // is config.json `github.reviewLoop`; `human` the name config.json `names` gives (docs/config.md#names). Null unless the
 // loop is "auto" and a draft action of the turn has no review action of its pull request after it, nor a merge of it:

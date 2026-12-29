@@ -187,7 +187,10 @@ if (isMain(import.meta.url)) await runHook(handle);
 // told about it: an obligation already recorded, including one a restarted host process supplied again, reaches the
 // checks as null. The record itself is written by `announced`, which only the branch of the review-loop check that
 // names the obligation calls, so a send-back by a check before it, such as the announce check, leaves the obligation
-// owed for the next idle. The siblings ride in that same send-back, so an obligation the session stopped working on is
+// owed. What then carries it to the next idle is the host's, not this hook's: on a host whose transcript is read the
+// turn is folded again and the step re-derived, and a host that supplies the step must not count "supplied" as "told",
+// or the obligation is dropped for the rest of the turn. OpenCode's bridge commits its own once-a-turn map only on a
+// send-back `reviewStepTold` recognises, for that reason. The siblings ride in that same send-back, so an obligation the session stopped working on is
 // named again by the reminder a newer one earns; naming one records nothing, since it is in the record already.
 // Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.

@@ -101,7 +101,8 @@ const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|i
 // A time word that belongs to what the action works with puts the action off no more than an owner does: "the agenda
 // for the next session" and "later.md" name a thing, so a later session has to be where the work goes, and a date word
 // inside a file name stays in it.
-const DEFERS_TIME = /\b(?:in|until|during|by)\s+the\s+next\s+session\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)(?![./][\p{L}\p{N}])/iu;
+// A date joined to another by a slash, as in "tomorrow/Friday", is still a date; only a file extension after it is not.
+const DEFERS_TIME = /(?<!\bfor\s)(?<!\bfor\sthe\s)\bnext\s+session\b|(?<![\p{L}\p{N}_/-])(?:later|tomorrow)\b(?!['’]s)(?!\.[\p{L}\p{N}])/iu;
 const DEFERS = new RegExp(`\\b(?:deferred|responsibility|assigned to|on hold)\\b|${DEFERS_TIME.source}`, 'iu');
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
@@ -118,8 +119,9 @@ const candidatesOf = (patterns, paragraph, named) => patterns
 // then file the issue tomorrow", cannot cut the clause short of the deferral that follows. A match that already ends
 // its sentence takes nothing from the next one, whose date defers that sentence alone.
 function actionClause(paragraph, candidate) {
-  // A period inside a file name or a version ends no clause, as it ends no sentence for the patterns above.
-  const tail = (text) => text.split(/[.!?;](?!\S)|\b(?:and|but|then)\b/iu, 1)[0];
+  // A period inside a file name or a version ends no clause, as it ends no sentence for the patterns above, while one
+  // before closing emphasis or a closing quote ends both.
+  const tail = (text) => text.split(/[.!?;](?=[\s*_`)\]"'”’]*(?:\s|$))|\b(?:and|but|then)\b/iu, 1)[0];
   if (candidate === null) return tail(paragraph);
   if (/[.!?;][\s*_`)\]"'”’]*$/u.test(candidate.text)) return candidate.text;
   return candidate.text + tail(paragraph.slice(candidate.at + candidate.text.length));

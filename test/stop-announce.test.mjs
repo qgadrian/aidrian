@@ -94,6 +94,10 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     // "then" belongs to the action's own words here, so the clause is read past the match, not from its start.
     'HAL9K will then file the issue tomorrow.',
     'HAL9K reviewed it. Sending it for review tomorrow next.',
+    // A session named as the time the work goes to, with or without "the", and a date joined to another date.
+    "I'll continue working next session.",
+    "I'll continue working until next session.",
+    'I will run the checks tomorrow/Friday.',
     // "next" that ends no sentence names nothing: this reports a file that was opened.
     'Opening next.config.js succeeded.',
   ]) assert.ok(!fires(message), message);
@@ -120,7 +124,9 @@ test('each action is judged on its own clause, so one put off neither fires nor 
     'I will run the checks assigned to this PR. Existing jobs continue in the background.',
     // A time word that belongs to what the action works with defers nothing either.
     'I will write the agenda for the next session.',
-    'I will open later.md.']) {
+    'I will open later.md.',
+    // A full stop before closing emphasis ends the clause, so no date of the sentence after it is read into the action.
+    "**I'll continue working on the migration.** The release is tomorrow."]) {
     assert.ok(fires(message), message);
   }
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.

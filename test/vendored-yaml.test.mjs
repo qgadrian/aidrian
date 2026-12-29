@@ -84,7 +84,15 @@ function installedManifest(from = createRequire(import.meta.url)) {
   try {
     return from.resolve('yaml/package.json');
   } catch (error) {
-    const where = (from.resolve.paths?.('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml')));
+    // The probe is a read of its own, and `existsSync` throws under Node's permission model: from inside this handler
+    // that would replace the error the lookup raised with one about the probe (R3-5). A probe that read nothing
+    // establishes no absence, so it is reported as the lookup it was rather than as the step nobody ran.
+    let where = null;
+    try {
+      where = (from.resolve.paths?.('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml'))) ?? null;
+    } catch {
+      where = 'unknown';
+    }
     if (where) {
       throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and yaml is installed, so it could not be read`, { cause: error });
     }
@@ -437,8 +445,19 @@ function installedModules() {
 
 // Whether `dir` has no `node_modules` on the way up to the filesystem root, which is what it takes for a fixture made
 // under it to resolve nothing: Node walks every ancestor of the file it resolves from, and no flag turns that off.
+//
+// **Asked of the folder itself and not of the name it was reached by** (R1-2). A fixture root is realpathed before
+// anything launches in it, and TMPDIR is free to be a link: a link that lands inside a checkout has lexical ancestors
+// of its own that hold no packages, so the name read as clear while the folder the fixture was made in resolved that
+// checkout's. A path that cannot be canonicalized is no clear base either, since nothing read it.
 const clearOf = (dir) => {
-  for (let at = path.resolve(dir); ; at = path.dirname(at)) {
+  let real;
+  try {
+    real = realpathSync(dir);
+  } catch {
+    return false;
+  }
+  for (let at = real; ; at = path.dirname(at)) {
     if (existsSync(path.join(at, 'node_modules'))) return false;
     if (path.dirname(at) === at) return true;
   }
@@ -510,7 +529,13 @@ function vendorWrite(root, node = []) {
 // Every file under `dir` by relative path, each with a digest of its bytes: what a checkout holds, to compare before
 // with after. A digest and not the bytes, so a row that fails names the files that changed rather than printing half
 // a megabyte of base64 for a parser nobody is reading in a test report.
-const snapshot = (dir) => new Map(walk(dir).map(({ relative }) => [relative, createHash('sha256').update(readFileSync(path.join(dir, relative))).digest('hex')]));
+//
+// A folder that is not there answers as the one entry saying so, and never as a read that threw: a write that removed
+// the tree and then reported is exactly what the rows below are watching for, and `readdirSync` would end such a case
+// on an ENOENT that names this file's own walk rather than on the comparison that says the tree is gone.
+const snapshot = (dir) => (existsSync(dir)
+  ? new Map(walk(dir).map(({ relative }) => [relative, createHash('sha256').update(readFileSync(path.join(dir, relative))).digest('hex')]))
+  : new Map([[dir, 'the folder is not there']]));
 
 // **A known-bad copy must be refused, and the refusal must not come from `drift()` alone.** `scripts/vendor-yaml.mjs`
 // is an unguarded root script outside the workflow carve-out, so one edit returning `[]` would silence `check:static`
@@ -666,13 +691,36 @@ test('--check reports a pin the installed package does not match, with no stack 
   assert.doesNotMatch(result.stderr, /throw |Error: /u, 'the refusal must read as a report, not as an uncaught error');
 });
 
+// **A base for a fixture that must resolve nothing is read as a folder, not as a name** (R1-2). `clearOf` walked the
+// lexical ancestors of the candidate, and TMPDIR is free to be a link: pointed into a checkout, the link's own
+// ancestors hold no packages, the base read as clear, and the fixture made under it resolved that checkout's yaml --
+// a case that then fails against correct code. The link here is built rather than looked for, so the row holds the
+// same whatever TMPDIR is on the machine running it.
+test('a base for a fixture that must resolve nothing is read through to the folder it names', (t) => {
+  const base = realpathSync(mkdtempSync(path.join(clearBase(), 'aidrian-vendor-base-')));
+  t.after(() => rmSync(base, { force: true, recursive: true }));
+  assert.equal(clearOf(base), true, 'a temporary folder with no packages above it must read as clear, or the row below proves nothing');
+
+  // A checkout with packages, a folder inside it that holds none of its own, and a link to that folder: the link's
+  // lexical ancestors are the base's, and the folder's real ancestors are the checkout's, which is the whole fault.
+  const packaged = path.join(base, 'checkout');
+  mkdirSync(path.join(packaged, 'node_modules'), { recursive: true });
+  const inside = path.join(packaged, 'tmp');
+  mkdirSync(inside);
+  const link = path.join(base, 'tmp-that-lands-in-a-checkout');
+  symlinkSync(inside, link, 'dir');
+  assert.equal(clearOf(inside), false, 'a folder inside a checkout with packages must not read as clear, or the row below proves nothing');
+  assert.equal(clearOf(link), false, 'a link into a checkout with packages read as clear, so a fixture under it resolves them');
+  assert.equal(clearOf(path.join(base, 'not-there')), false, 'a path that cannot be read must not read as clear: nothing read it');
+});
+
 // **A checkout where nothing is installed is told which step is missing, and nothing about the copy** (lesson
 // d59611cb). Not a byte of the carried tree can be compared there, so the copy is in no doubt and the drift report was
 // the wrong one twice over: its headline said the copy "cannot be shown to be" the pin, which reads as a fault of the
 // copy or of this check, and its closing line told the maintainer to re-vendor and commit -- a diff that does not
 // exist, and a write this state cannot even make. The step is the whole report instead.
 test('--check names the install step and nothing about the copy when the pinned package is not installed', (t) => {
-  const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+  const { root, vendor, node } = fixtureRoot(t, PINNED, { installed: false });
   const result = check(root, node);
   assert.equal(result.status, 1, 'a checkout with nothing installed must fail the check');
   assert.match(result.stderr, /is not installed, so not a byte of the copy was read/u, 'the report must say that nothing of the copy was read');
@@ -689,7 +737,14 @@ test('--check names the install step and nothing about the copy when the pinned 
   // -- and repeating *this* command removes the carried tree, writes it anew and stages it with `git add`, over any
   // local work in that tree. A report that answers "nothing is installed" with a destructive command is the very
   // fault this branch exists to clear, one path over.
+  // **And the tree it refuses to write is whole afterwards** (R3-6). Every line above is a promise about what the
+  // write did not do, and only the bytes say whether it kept it: a refusal that removed the tree first, or wrote it
+  // anew and then reported, reads exactly the same. The file stands for whatever local work a real checkout holds,
+  // and the tree is read before the status, so a regression fails for the harm and not for the wording.
+  writeFileSync(path.join(vendor, 'LOCAL-WORK.txt'), 'uncommitted work in this checkout\n');
+  const before = snapshot(vendor);
   const written = vendorWrite(root, node);
+  assert.deepEqual(snapshot(vendor), before, 'the refused write changed the carried tree it had just reported it would not write');
   assert.equal(written.status, 1, 'the write must refuse a checkout with nothing installed');
   assert.match(written.stderr, /^Run npm ci in this checkout/mu, 'the write`s refusal must name the step too');
   assert.match(written.stderr, /Then run node scripts\/vendor-yaml\.mjs --check to verify the copy/u,
@@ -715,7 +770,7 @@ test('--check reports a lookup that failed with the package installed by its cod
     ['its export target is absent', { './package.json': './missing.json' }, 'MODULE_NOT_FOUND'],
   ];
   for (const [shape, exports, code] of shapes) {
-    const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+    const { root, vendor, node } = fixtureRoot(t, PINNED, { installed: false });
     const stub = path.join(root, 'node_modules/yaml');
     mkdirSync(stub, { recursive: true });
     writeFileSync(path.join(stub, 'package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED, exports })}\n`);
@@ -736,12 +791,46 @@ test('--check reports a lookup that failed with the package installed by its cod
       `${shape}: the report tells the maintainer to run the write, which replaces and stages the carried tree`);
     assert.doesNotMatch(result.stderr, /^\s+at /mu, `${shape}: the refusal must be reported, never thrown: no stack frame belongs in it`);
 
-    // And the write refuses it with its own follow-up, which is the check and not itself.
+    // And the write refuses it with its own follow-up, which is the check and not itself, and leaves the tree whole
+    // (R3-6): the bytes are read before the status, so a write that removed the tree and then reported fails here.
+    writeFileSync(path.join(vendor, 'LOCAL-WORK.txt'), 'uncommitted work in this checkout\n');
+    const before = snapshot(vendor);
     const written = vendorWrite(root, node);
+    assert.deepEqual(snapshot(vendor), before, `${shape}: the refused write changed the carried tree it reported it would not write`);
     assert.equal(written.status, 1, `${shape}: the write must refuse a package it cannot read`);
     assert.match(written.stderr, /Do not repeat this write to clear this/u, `${shape}: the write must say that repeating it is not what clears this`);
     assert.doesNotMatch(written.stderr, /Then run this check again/u, `${shape}: the write told the maintainer to repeat the write`);
   }
+});
+
+// **And a probe that cannot read ends nothing and claims nothing** (R3-5). Establishing whether the package is there
+// is itself a read, it runs inside the `catch` of the failed lookup, and `existsSync` throws ERR_ACCESS_DENIED under
+// Node's permission model: unguarded, the script ended with a stack trace raised from within that handler, which lost
+// the lookup error it was asked about and printed no line a reader could act on. Run with the real flag rather than
+// asserted from the source, because what a throw from inside a `catch` does to a process is the process's own answer;
+// the flag was named `--experimental-permission` before Node 23, and a Node that takes neither fails the first row
+// rather than passing on a run that never applied it.
+test('--check reports a lookup whose package probe could not read, and no probe ends it with a stack trace', (t) => {
+  const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+  const stub = path.join(root, 'node_modules/yaml');
+  mkdirSync(stub, { recursive: true });
+  writeFileSync(path.join(stub, 'package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED, exports: { '.': './dist/index.js' } })}\n`);
+
+  // Everything the check reads is allowed except the folders the probe asks about, which is the one read denied here.
+  const permission = Number(process.versions.node.split('.')[0]) >= 23 ? '--permission' : '--experimental-permission';
+  const allowed = ['scripts/*', 'package.json', 'plugins/*'].map((part) => `--allow-fs-read=${path.join(root, part)}`);
+  const result = check(root, [...node, permission, ...allowed]);
+  assert.doesNotMatch(result.stderr, /bad option|not allowed in NODE_OPTIONS/u, `this node does not take ${permission}, so nothing below was run under it`);
+  assert.match(result.stderr, /ERR_ACCESS_DENIED/u, 'nothing was denied in this run, so this case holds nothing about a read that is');
+
+  assert.equal(result.status, 1, 'a lookup whose probe could not read must fail the check');
+  assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the probe ended the script with a stack trace raised inside the handler of the lookup it was asked about');
+  assert.match(result.stderr, /resolving yaml\/package\.json failed with ERR_ACCESS_DENIED/u,
+    'the lookup that failed must be reported by its own code, which is what the reader was asking about');
+  assert.match(result.stderr, /whether yaml is installed is unknown here/u, 'a probe that read nothing must say so, and claim neither that the package is there nor that it is not');
+  assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'a probe that read nothing established no absence, so the install step is a claim it cannot make');
+  assert.match(result.stderr, /Then run this check again/u, 'the report must close with the command that reads again, and never with the write');
+  assert.doesNotMatch(result.stderr, /commit what changes/u, 'no file was compared, so there is no diff to commit');
 });
 
 // **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases
@@ -797,6 +886,18 @@ test('a checkout with nothing installed is answered with the install step, on th
     assert.doesNotMatch(other.message, /npm ci/u, `${shape}: a package that is installed must not be answered with the install step`);
     assert.equal(other.cause, raised, `${shape}: the error that was raised must be kept as the cause, or the only reading of it is gone`);
   }
+
+  // **And a probe that throws is answered the same way** (R3-5): `existsSync` throws under Node's permission model,
+  // and this probe runs inside the handler of the lookup, so an unguarded one replaces the error it was asked about.
+  const denied = () => {
+    throw Object.assign(new Error('Access to this API has been restricted'), { code: 'ERR_ACCESS_DENIED' });
+  };
+  const failing = resolver(loaderError(), false);
+  failing.resolve.paths = denied;
+  const probeFailed = refusedBy(failing);
+  assert.ok(probeFailed, 'a probe that throws was answered with a manifest');
+  assert.doesNotMatch(probeFailed.message, /npm ci/u, 'a probe that read nothing established no absence, so the install step is a claim it cannot make');
+  assert.notEqual(probeFailed.code, 'ERR_ACCESS_DENIED', 'the probe`s own error replaced the lookup`s, which is what a reader was asking about');
 
   // And every read of the installed package here goes through that one place, or the traces come back for the rest.
   // The pattern matches the resolving call and not its own escaped source, so this counts the reads and never itself.

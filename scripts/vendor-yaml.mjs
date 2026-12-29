@@ -57,7 +57,7 @@ const NOT_INSTALLED = `the yaml ${PINNED} this repository pins is not installed,
 const LOOKUP_FAILED = 'resolving yaml/package.json failed with';
 const unread = (problem) => problem.startsWith(NOT_INSTALLED) || problem.startsWith(LOOKUP_FAILED);
 const BOOTSTRAP = 'Run npm ci in this checkout: a clone where npm ci has not run, and a task worktree that resolves no packages above it, both start with nothing installed.';
-const REPAIR = 'The package is there and could not be read, so repair the install, with npm ci or by replacing it.';
+const REPAIR = 'Repair the install the code above names, with npm ci or by replacing the package.';
 // **And then the command for what the reader was doing, which is not the same command on both paths** (R1-1). Telling
 // a maintainer to repeat *this* command is right for the check, which reads and reports; on the write it names the
 // destructive one, since the write removes the carried tree, writes it anew and stages it with `git add`, over any
@@ -67,6 +67,23 @@ const AFTER_CHECK = 'Then run this check again; nothing is to be re-vendored and
 const AFTER_WRITE = 'Then run node scripts/vendor-yaml.mjs --check to verify the copy. Do not repeat this write to clear this: '
   + 'it removes the carried tree, writes it anew and stages it, over any local work there, and it is for a raised pin and not for a copy nothing read.';
 const clears = (problem, next) => `${problem.startsWith(LOOKUP_FAILED) ? REPAIR : BOOTSTRAP} ${next}`;
+
+// Where the package itself is among the folders a lookup searched, as `{ where }` for the first folder that holds it,
+// `{}` for none, and `{ unknown: true }` when those folders could not be read at all.
+//
+// **The probe is a read, and a read can fail** (R3-5). `existsSync` throws ERR_ACCESS_DENIED under Node's permission
+// model, and this probe runs inside the `catch` of the lookup: unguarded it ended the whole script with a stack trace
+// from within the handler, losing the lookup error it was asked about and every line that tells a reader what to do.
+// A probe that read nothing establishes no absence either, so it never answers with the install step
+// (docs/working-agreement.md: a reader that cannot read says which read failed).
+export function packageFolder(read) {
+  try {
+    const where = (read.resolve.paths('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml')));
+    return where ? { where } : {};
+  } catch {
+    return { unknown: true };
+  }
+}
 
 // Where the installed `yaml` package is, by Node's own resolution rather than a guessed path: { from } or the one line
 // saying which read failed. The pin itself is one of those reads -- a `package.json` raised without a re-vendor leaves
@@ -85,8 +102,9 @@ function installed() {
     // absence is established from the folders this very lookup searched, and anything found there is reported as the
     // lookup it was, by its code. The error's own message is never passed on: it carries a path of this machine.
     const code = error?.code ?? error?.name ?? 'no code';
-    const where = (read.resolve.paths('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml')));
+    const { where, unknown } = packageFolder(read);
     if (where) return { problem: `${LOOKUP_FAILED} ${code}, and yaml is installed in ${where}, so the install there is incomplete or its manifest is not exported` };
+    if (unknown) return { problem: `${LOOKUP_FAILED} ${code}, and the folders it searched could not be read, so whether yaml is installed is unknown here` };
     if (error?.code !== 'MODULE_NOT_FOUND') return { problem: `${NOT_INSTALLED} (the lookup failed with ${code}, and no yaml was found in the folders it searched)` };
     return { problem: NOT_INSTALLED };
   }

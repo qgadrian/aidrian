@@ -2876,7 +2876,16 @@ What the source still decides is the wording the record adds, the blocked siblin
 briefs below, which ride a supplied step alone. The record is read before the checks run and written by the
 review-loop check itself, so a check before it in the order, such as the [announce check](#announced-work), which fires
 on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation: the
-next idle still names it. The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
+next **settled** stop names it, and not the stop that send-back caused.
+Two rules put it there, and both are about a caused stop rather than about this obligation.
+A caused stop runs a check only where the turn's own transcript shows which check already sent it back
+([send-backs per turn](#send-backs-per-turn)), so on a host that writes none, or with no transcript to read, no check
+runs on it at all; and this check names no review step on a caused stop even where one does run.
+So a session that replies again after the announce send-back and goes idle inside that turn hears nothing of the
+obligation until its next settled stop, which reads the turn, the payload or the row again.
+Nothing is lost there and nothing is consumed: the reminder is one stop later than the turn that earned it, which is
+what telling checks apart by their own send-backs costs.
+The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
 together; the record backs that answer across a restart rather than replacing it.
 
 A send-back a new obligation earns names the blocked siblings beside it: one entry a pull request, each as the session

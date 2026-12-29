@@ -632,6 +632,29 @@ test('a dispatch of the session\'s main thread after the owed row discharges it'
   assert.deepEqual([other.status, other.stderr], [0, '']);
 });
 
+// Which stop names an obligation another check preempted: the next settled one, never the stop that send-back caused
+// (docs/hooks.md#the-continuation-object). Two rules put it there, and this fixture holds both: a caused stop runs a
+// check only where the turn's transcript shows which check already sent it back, and there is no transcript here, so
+// none runs; and this check names no review step on a caused stop in any case. The reminder is therefore one stop later
+// than the turn that earned it, which is what telling checks apart by their own send-backs costs.
+test('the stop an announce send-back caused names no obligation, and the next settled stop does', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  const announced = await stop({ last_assistant_message: 'I will start the review loop now.' });
+  assert.equal(announced.status, 2);
+  assert.match(announced.stderr, /announces work/u);
+  // The session replies again without dispatching, and the host fires Stop with the chain's own mark. Nothing is read
+  // or recorded there, and no reminder goes out, however the session replied.
+  const caused = await stop({ stop_hook_active: true, last_assistant_message: 'Still thinking about it.' });
+  assert.deepEqual([caused.status, caused.stderr], [0, '']);
+  assert.equal(readReviewNote(store(state), 'ses_root'), null, 'nothing is consumed on a caused stop either');
+  // The row is untouched, so the next settled stop names it: the obligation is deferred by one stop, never lost.
+  const settled = await stop();
+  assert.equal(settled.status, 2);
+  assert.match(settled.stderr, /requested a reviewer for #42\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
 test('a check before the review-loop one leaves the owed row for the next stop', async (t) => {
   const { stop, state, log } = owedProject(t);
   log(owedRowOf());

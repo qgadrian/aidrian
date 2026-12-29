@@ -157,6 +157,7 @@ test('a git that hangs is stopped after the timeout and counts as git not answer
     assert.equal(checkoutRoots(dir), null);
     assert.equal(calls.length, 1);
     assert.equal(currentRoot(dir), null, 'second API read remains unknown');
+    // process-proof: a different default Git read after timeout must reuse the stopped result without starting another child.
     assert.equal(runGit(['status', '--porcelain'], dir).status, null, 'different default read is also memoized');
     assert.equal(calls.length, 1, 'subsequent API reads start no second child');
   });

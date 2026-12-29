@@ -91,6 +91,13 @@ export function blockedSiblings(store, session, evidence, { now = Date.now() } =
   return [...byPull.values()];
 }
 
+// How many obligations the record holds for `session`, at most OBLIGATION_CAP. A caller that would earn one more
+// reminder than the record can hold reads this first: noteReview keeps the newest OBLIGATION_CAP entries, so recording
+// another drops the oldest, and an obligation no longer in the record reads as never told and can be named again, each
+// reminder costing another still-open entry. Reads only, and 0 wherever the record is empty, refused, unreadable or
+// another session's, so a record it cannot read holds nothing back.
+export const obligationsHeld = (store, session, { now = Date.now() } = {}) => seenBy(store, session, now).length;
+
 // Records the obligation `evidence` names as one `session` has now been told about, so no later idle names it again.
 // Returns the file, or null when it records nothing: evidence that names no obligation, one already recorded, a refused
 // store, or a write the disk refuses, which leaves the obligation owed rather than costing the turn its send-back.

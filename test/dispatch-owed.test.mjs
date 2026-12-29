@@ -172,10 +172,19 @@ test('one obligation a stop: the newest open row overall, whatever it names', (t
   // Two pull requests: the newer row is named first, and the older one waits for a later stop.
   s.write(older, owed({ pr: 43, head: OTHER }));
   assert.deepEqual(s.read(), { obligation: { kind: 'dispatch', pr: 43, head: OTHER }, unread: null });
-  // More open rows than the record can hold still yield one: the record keeps its last OBLIGATION_CAP entries, and a
-  // reminder for a row it then dropped would be heard twice.
-  s.write(...Array.from({ length: OBLIGATION_CAP + 4 }, (each, at) => owed({ pr: at + 1 })));
-  assert.deepEqual(s.read(), { obligation: { kind: 'dispatch', pr: OBLIGATION_CAP + 4, head: HEAD }, unread: null });
+  // More open rows than the record can hold: one an answer, newest first, and the reader keeps answering as each is
+  // told of, which is why the caller stops asking once the record is full rather than letting it evict and cycle
+  // (scripts/hook-stop.mjs, test/continuation.test.mjs at capacity).
+  const many = OBLIGATION_CAP + 4;
+  s.write(...Array.from({ length: many }, (each, at) => owed({ pr: at + 1 })));
+  const heard = [];
+  const asTold = { seen: (obligation) => heard.some((each) => each.pr === obligation.pr) };
+  for (let at = 0; at < many; at += 1) {
+    const answer = s.read(asTold);
+    assert.deepEqual(answer.obligation, { kind: 'dispatch', pr: many - at, head: HEAD }, `answer ${at + 1}`);
+    heard.push(answer.obligation);
+  }
+  assert.deepEqual(s.read(asTold), NOTHING, 'every open row has been answered once');
   // A closed newest row does not hide an older open one: the reader walks back to the newest row still open.
   s.write(owed({ pr: 7 }), owed({ pr: 8 }), dispatched({ ts: new Date(NOW - 20_000).toISOString() }));
   assert.deepEqual(s.read(), NOTHING);

@@ -210,8 +210,8 @@ async function obligations(project, config, input, host) {
   // that read could not read. A row from an earlier turn is how this check sees an obligation at all, since the turn it
   // folds holds the current one alone.
   const { projectStore } = await import('../lib/handoff-continue.mjs');
-  const { blockedSiblings, earlierDispatches, pendingDispatches, pendingObligation, recordDispatches, recordObligation } =
-    await import('../lib/continuation.mjs');
+  const { blockedSiblings, earlierDispatches, obligationsHeld, OBLIGATION_CAP, pendingDispatches, pendingObligation,
+    recordDispatches, recordObligation } = await import('../lib/continuation.mjs');
   // Opened on first use alone: projectStore asks git which checkouts the project has, so a stop with nothing supplied
   // and nothing owed pays for no git call. Every read and write below shares this one store.
   let opened;
@@ -228,7 +228,16 @@ async function obligations(project, config, input, host) {
   // reviewer would be reminded anyway, which is the false reminder this design exists to avoid. The capability is the
   // host adapter's own, never its name, so shared code branches on no host (test/host-coupling.test.mjs).
   const owedRead = host.capabilities.dispatchRows === true;
-  const supplied = input.review_evidence ?? (owedRead ? await owedStep(project, config, input, told) : null);
+  // What the log's own selection asks: the step above, and, before it, whether the record is full. The record keeps its
+  // newest OBLIGATION_CAP obligations, so one more reminder drops the oldest, which then reads as never told: the log
+  // still holds its row, the next stop selects it again, and each reminder evicts another entry that is still open, so
+  // a session with more open rows than the record can hold would hear them in a circle. A session already told of that
+  // many has enough to act on, so the next waits until one of them closes or the record's day passes. It is asked only
+  // once the read has a row it would otherwise answer, so a stop with nothing owed still opens no store. A step the
+  // host supplies is not gated: that record and its cap are older than this read, and nothing in this log decides them.
+  const owedTold = (obligation) =>
+    obligationsHeld(store(), input.session_id) >= OBLIGATION_CAP || told(obligation);
+  const supplied = input.review_evidence ?? (owedRead ? await owedStep(project, config, input, owedTold) : null);
   // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
   // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
   // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings

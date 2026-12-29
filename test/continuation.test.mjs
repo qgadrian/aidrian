@@ -737,6 +737,33 @@ test('a second stop names the obligation the first one deferred, not the one it 
   assert.deepEqual([third.status, third.stderr], [0, '']);
 });
 
+// At capacity the record evicts its oldest entry, and an evicted obligation reads as never told. Driven through the
+// real hook and the real record, because the cycling is a property of the two together: the log keeps every row, so an
+// evicted one would be selected again and each reminder would cost another still-open entry.
+test('a record at capacity is read as owing nothing more from the log, so no announced row comes round again', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  const open = OBLIGATION_CAP + 1;
+  // One open row a pull request, oldest first, so the newest is the highest number and the stops walk down.
+  log(...Array.from({ length: open }, (each, at) =>
+    owedRowOf({ pr: at + 1, ts: new Date(Date.now() - (open - at) * 60_000).toISOString() })));
+  const named = [];
+  for (let at = 0; at < open; at += 1) {
+    const answer = await stop();
+    const shown = /requested a reviewer for #(\d+)\./u.exec(answer.stderr)?.[1];
+    if (shown) named.push(Number(shown));
+    else assert.deepEqual([answer.status, answer.stderr], [0, ''], `stop ${at + 1} named nothing`);
+  }
+  // Eight reminders, one a pull request, newest first; the ninth stop is silent rather than evicting #9's entry to
+  // name #1, which is what let an already announced row be named again.
+  assert.deepEqual(named, Array.from({ length: OBLIGATION_CAP }, (each, at) => open - at));
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), named);
+  assert.equal(readReviewNote(store(state), 'ses_root').seen.length, OBLIGATION_CAP);
+  // And it stays silent: no row is named a second time while the record is full.
+  const after = await stop();
+  assert.deepEqual([after.status, after.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), named);
+});
+
 // A host that records no `dispatch` row can never close an owed one, so reading the log there would remind a session
 // that had dispatched its reviewer: a false reminder, which costs more than a missed one. The gate is the capability
 // the host adapter declares, never the host's name (docs/providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder).

@@ -22,12 +22,14 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import { SKIP_REQUIRES, failureOf, formatSummary } from '../scripts/run-failures.mjs';
 
 // `lib/yaml.mjs` is loaded inside the case that needs it, not here, and there only **after** that case has established
 // whose bytes the carried tree holds (R4-16): it loads and executes the carried copy, so a manifest change that breaks
@@ -75,6 +77,29 @@ const linkedAbove = (root, relative) => relative.split('/').map((_, at) => relat
 // through here, so the step is named on the line a run summary prints for the first failure (scripts/run-failures.mjs),
 // and `from` is the resolver so the case below can hand it one that resolves nothing.
 //
+// Where the package itself is among the folders a lookup searched: `{ where }`, `{}` for none, or `{ unknown: true }`
+// when a folder could not be read at all. Written out here rather than imported from the script, for the reason this
+// file's walk and byte comparison are: one edit to the script's own probe would otherwise silence both witnesses.
+const probe = (from) => {
+  let folders;
+  try {
+    folders = from.resolve.paths?.('yaml') ?? [];
+  } catch {
+    return { unknown: true };
+  }
+  const answers = folders.map((dir) => {
+    try {
+      statSync(path.join(dir, 'yaml'));
+      return [dir, 'there'];
+    } catch (error) {
+      return [dir, error?.code === 'ENOENT' || error?.code === 'ENOTDIR' ? 'absent' : 'unknown'];
+    }
+  });
+  const found = answers.find(([, answer]) => answer === 'there');
+  if (found) return { where: found[0] };
+  return answers.some(([, answer]) => answer === 'unknown') ? { unknown: true } : {};
+};
+
 // **Only an absent package is that step, and the code does not say whether it is absent** (R1-3). `MODULE_NOT_FOUND`
 // comes back for a package that is right there whose export target is missing, as a half-finished install leaves it,
 // and `ERR_PACKAGE_PATH_NOT_EXPORTED` for one whose `exports` map hides the manifest; answering either with the
@@ -84,17 +109,16 @@ function installedManifest(from = createRequire(import.meta.url)) {
   try {
     return from.resolve('yaml/package.json');
   } catch (error) {
-    // The probe is a read of its own, and `existsSync` throws under Node's permission model: from inside this handler
-    // that would replace the error the lookup raised with one about the probe (R3-5). A probe that read nothing
-    // establishes no absence, so it is reported as the lookup it was rather than as the step nobody ran.
-    let where = null;
-    try {
-      where = (from.resolve.paths?.('yaml') ?? []).find((dir) => existsSync(path.join(dir, 'yaml'))) ?? null;
-    } catch {
-      where = 'unknown';
-    }
+    // The probe is a read of its own, and one that can fail two ways (R3-5, R4-7): `statSync` throws under Node's
+    // permission model and for a folder this user may not read, and `existsSync` would answer `false` to both of those
+    // as readily as to a folder that is not there. Absence is the one answer that names the install step, so it is
+    // read from the error's code; anything else is reported as the lookup it was, with what it could not establish.
+    const { where, unknown } = probe(from);
     if (where) {
       throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and yaml is installed, so it could not be read`, { cause: error });
+    }
+    if (unknown) {
+      throw new Error(`resolving yaml/package.json failed with ${error?.code ?? error?.name}, and whether yaml is installed could not be read`, { cause: error });
     }
     throw new Error('the pinned yaml is not installed, so npm ci has not run in this checkout: run it, then this file again');
   }
@@ -831,6 +855,52 @@ test('--check reports a lookup whose package probe could not read, and no probe 
   assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'a probe that read nothing established no absence, so the install step is a claim it cannot make');
   assert.match(result.stderr, /Then run this check again/u, 'the report must close with the command that reads again, and never with the write');
   assert.doesNotMatch(result.stderr, /commit what changes/u, 'no file was compared, so there is no diff to commit');
+
+  // **And the step it names is the read, not an install** (R4-8). A report that says the state is unknown and then
+  // sends the maintainer to `npm ci` or to replacing the package names two things that clear nothing: nothing npm does
+  // gives this command a read it was refused. Neither claim about the install may be in it either.
+  assert.match(result.stderr, /Give this command read access to the folders the lookup searched/u, 'the report must name the read that was refused as what clears this');
+  assert.doesNotMatch(result.stderr, /Repair the install/u, 'an install repairs a package that was read, and this read was refused');
+  assert.doesNotMatch(result.stderr, /and yaml is installed in /u, 'nothing read whether the package is there, so the report must not say that it is');
+  assert.doesNotMatch(result.stderr, /is not installed/u, 'nothing read whether the package is there, so the report must not say that it is not');
+
+  // And the write refuses the same state with its own follow-up, which is the check and never itself.
+  const written = vendorWrite(root, [...node, permission, ...allowed]);
+  assert.equal(written.status, 1, 'the write must refuse a lookup whose probe could not read');
+  assert.match(written.stderr, /Give this command read access to the folders the lookup searched/u, 'the write must name the refused read too');
+  assert.match(written.stderr, /Do not repeat this write to clear this/u, 'the write must say that repeating it is not what clears this');
+});
+
+// **A folder that may not be read is no evidence that the package is absent** (R4-7). The probe asked `existsSync`,
+// which answers `false` for a folder this user cannot read exactly as it does for one that is not there, so a denied
+// `node_modules` read as an empty machine: the report named the install step, and `npm ci` is not what clears a
+// permission. The folder here is real and holds the package; only its mode is the fault.
+test('--check tells a folder it may not read from one with no package in it', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, (t) => {
+  const { root, node } = fixtureRoot(t, PINNED, { installed: false });
+  const modules = path.join(root, 'node_modules');
+  mkdirSync(path.join(modules, 'yaml'), { recursive: true });
+  writeFileSync(path.join(modules, 'yaml/package.json'), `${JSON.stringify({ name: 'yaml', version: PINNED })}\n`);
+  chmodSync(modules, 0o000);
+  t.after(() => existsSync(modules) && chmodSync(modules, 0o700));
+  assert.throws(() => statSync(path.join(modules, 'yaml')), { code: 'EACCES' }, 'this user can read the folder, so nothing below is denied');
+
+  const result = check(root, node);
+  // The mode goes back before anything is asserted: the fixture's own folder is removed after this case, and a folder
+  // nobody may enter cannot be removed, so a failing row would otherwise end the run on an ENOTEMPTY of its own.
+  chmodSync(modules, 0o700);
+  assert.equal(result.status, 1, 'a lookup into a folder that cannot be read must fail the check');
+  assert.doesNotMatch(result.stderr, /is not installed/u, 'a folder that could not be read was reported as a machine with nothing installed');
+  assert.doesNotMatch(result.stderr, /^Run npm ci in this checkout/mu, 'the install step answers an absence this read never established');
+  assert.match(result.stderr, /whether yaml is installed could not be read|is unknown here/u, 'the report must say that whether the package is there could not be read');
+  assert.match(result.stderr, /Give this command read access/u, 'the report must name the read that was refused as what clears this');
+  assert.doesNotMatch(result.stderr, /^\s+at /mu, 'the refusal must be reported, never thrown: no stack frame belongs in it');
+
+  // And this file's own probe answers the same way, since it is the same read written out twice and the readers of it
+  // here would otherwise fall through to the install step for a folder nobody could read.
+  chmodSync(modules, 0o000);
+  const answer = probe({ resolve: Object.assign(() => '', { paths: () => [modules] }) });
+  chmodSync(modules, 0o700);
+  assert.deepEqual(answer, { unknown: true }, 'a folder that could not be read answered as a folder with no package in it');
 });
 
 // **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases
@@ -841,8 +911,7 @@ test('--check reports a lookup whose package probe could not read, and no probe 
 // the repository's own source line and never an error's message (scripts/run-failures.mjs), so the words have to be on
 // the line that throws -- and that is asserted through `formatSummary` itself, clipping and all, rather than against a
 // length written out here.
-test('a checkout with nothing installed is answered with the install step, on the line a run summary prints', async () => {
-  const { failureOf, formatSummary } = await import('../scripts/run-failures.mjs');
+test('a checkout with nothing installed is answered with the install step, on the line a run summary prints', () => {
   const loaderError = () => Object.assign(new Error("Cannot find module 'yaml/package.json'"), { code: 'MODULE_NOT_FOUND' });
   // A resolver that fails, and the folders it says it searched: `holding` is the real `node_modules` the pinned
   // package is in, so what the helper asks of those folders it asks of a package that is really there.

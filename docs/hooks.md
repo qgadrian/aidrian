@@ -3002,8 +3002,8 @@ runs on it at all; and this check names no review step on a caused stop even whe
 What that leaves is an obligation nothing has consumed, and no promise that anything names it later.
 Whether it is named again depends on its source still naming it at some later settled stop, which is not guaranteed.
 An open `dispatch_owed` row stays in the log, but a later settled stop reads that log only when nothing it is given
-names a step still pending, and not at all once the record is full, so the row is a source that outlives the turn
-rather than a reread any stop promises.
+names a step still pending, and once the record is full that read still happens and withholds every row it finds, so
+the row is a source that outlives the turn rather than a reread any stop promises.
 A step only the turn held is gone once a new turn begins, and a step only the payload held returns only while the host
 still supplies it.
 A session that replies again after the announce send-back and goes idle inside that turn may also reach no further

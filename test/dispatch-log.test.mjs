@@ -74,10 +74,11 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 test('a rotated part that changed only inside a millisecond is a part that changed', (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-partid-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  // The project is this folder and its state folder lies inside it, so the log the case writes is the log it reads and
-  // nothing of it is written where another project keeps its own.
+  // The project is this folder and its state folder lies inside it, by an absolute path, so the log the case writes is
+  // the log it reads wherever the temporary folder lies -- a relative one resolves from the main checkout, which is this
+  // repository's when TMPDIR is inside it -- and nothing of it is written where another project keeps its own.
   const project = { root: dir };
-  const config = { ...DEFAULTS, state: { ...DEFAULTS.state, dir: 'state' } };
+  const config = { ...DEFAULTS, state: { ...DEFAULTS.state, dir: path.join(dir, 'state') } };
   const file = logPath(project, config);
   assert.equal(file, path.join(dir, 'state', 'dispatch-log.jsonl'));
   const rotated = file.replace(/\.jsonl$/u, '.1.jsonl');

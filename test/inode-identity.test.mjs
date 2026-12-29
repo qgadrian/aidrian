@@ -117,11 +117,13 @@ test('a read the scan cannot bind is exact only where the file stats nothing pla
   assert.deepEqual(scanSource(injected.replace(', { bigint: true }', '')).map((site) => site.from), ['plain', 'plain'],
     'the same call without them, whatever else the file stats');
   assert.deepEqual(scanSource(`${injected}const probe = (f) => lstatSync(f);\n`).map((site) => site.from), ['unresolved', 'unresolved']);
-  // A wrapper of this file's own keeps its options where they belong, inside it, so a call of it asks for nothing here.
-  const wrapper = (options) => `const fileStat = (file) => statSync(file${options});\nconst { dev, ino } = fileStat(f);\nreturn \`\${dev}:\${ino}\`;\n`;
-  assert.deepEqual(scanSource(wrapper(', { bigint: true }')).map((site) => [site.receiver, site.from]),
-    [['{ } = fileStat()', 'bigint'], ['{ } = fileStat()', 'bigint']], 'the wrapper asks for the exact values');
-  assert.deepEqual(scanSource(wrapper('')).map((site) => site.from), ['plain', 'plain'], 'and answers for them when it does not');
+  // The stated residual: a wrapper of this file's own, whose options are inside it, reads the same way, because which
+  // function a name holds is not something the scan reads. It asks for the options at the call, or for the read to be
+  // listed -- and the plugin has no such wrapper.
+  const wrapper = 'const fileStat = (file) => statSync(file, { bigint: true });\nconst { dev, ino } = fileStat(f);\nreturn `${dev}:${ino}`;\n';
+  assert.deepEqual(scanSource(wrapper).map((site) => [site.receiver, site.field, site.from]),
+    [['{ } = fileStat()', 'dev', 'plain'], ['{ } = fileStat()', 'ino', 'plain']],
+    'the call says nothing about the stat behind it, whichever way that stat reads');
   // An existence probe throws its answer away, so it can reach no identity read and counts as no plain stat.
   const probed = `${handed}function seen(f) {\n  try {\n    lstatSync(f);\n  } catch {\n    return false;\n  }\n  return true;\n}\n`;
   assert.deepEqual(scanSource(probed).map((site) => site.from), ['bigint', 'bigint']);

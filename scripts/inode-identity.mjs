@@ -15,11 +15,14 @@
 // array literal, `const [one, other] = [statSync(a), statSync(b)]`, takes the weaker of the two calls for both names,
 // since which call fills which name is more than the scan reads.
 // SHORTCUT: it resolves one step. A stat a helper of this file returns, or one handed in from another module, is read
-// through the file-wide rule above, not followed; `test/inode-identity.test.mjs` holds the sites either way. What it does
-// not see at all: an identity read by a computed name, `stat['ino']`, which the tokenizer offers as a string of unknown
-// text, and a stat reached under a name this file never writes, as a property of an imported object (`fs.statSync`) or
-// an alias made by anything but `import { statSync as other }`. Each would be a way around the check, and each is as far
-// from how this plugin reads a stat as a reviewer can tell at a glance.
+// through the file-wide rule above, not followed; `test/inode-identity.test.mjs` holds the sites either way. A call of a
+// name this file bound to a stat of its own, whose options are inside it, therefore reads as plain where that file also
+// stats plainly: the plugin has no such wrapper, and telling one from a stat handed in would mean resolving a name to a
+// body in its own scope and reading what that body returns, which is a parser. Ask at the call, or list the read.
+// What it does not see at all: an identity read by a computed name, `stat['ino']`, which the tokenizer offers as a string
+// of unknown text, and a stat reached under a name this file never writes, as a property of an imported object
+// (`fs.statSync`) or an alias made by anything but `import { statSync as other }`. Each would be a way around the check,
+// and each is as far from how this plugin reads a stat as a reviewer can tell at a glance.
 
 import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -109,16 +112,6 @@ function discarded(tokens, match, index) {
 function boundNames(tokens, match, index) {
   let at = index - 1;
   let group;
-  // `const fileStat = (file) => statSync(file, { bigint: true })`: the name holds a wrapper that answers with this stat,
-  // not the stat itself, so a call of that name elsewhere is as exact as this call is.
-  if (tokens[at]?.value === '=>') {
-    at -= 1;
-    if (CLOSERS.has(tokens[at]?.value)) at = (match.get(at) ?? 1) - 1;
-    else if (tokens[at]?.type === 'word') at -= 1;
-    const named = tokens[at - 1];
-    if (tokens[at]?.value !== '=' || named?.type !== 'word') return { names: [], fields: [] };
-    return { names: [], fields: [], wrapper: named.value };
-  }
   // A call inside an array literal: `const [one, other] = [statSync(a), statSync(b)]`. The walk back to the `[` stops at
   // the statement it would leave, so a call that merely follows a comma, as an argument does, costs a step or two.
   if (tokens[at]?.value === ',' || tokens[at]?.value === '[') {
@@ -176,33 +169,29 @@ export function scanSource(source) {
   // binding of its name above it, which is that function's own.
   const bindings = [];
   const sites = [];
-  // The names this file binds to a stat of its own, `const read = (f) => statSync(f, { bigint: true })`, with whether
-  // every such binding asks for the exact values.
-  const wrappers = new Map();
   let plainCalls = 0;
   tokens.forEach((token, index) => {
     if (token.type !== 'word' || !stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
     const open = index + 1;
     const big = asksBigint(tokens, match, open, match.get(open) ?? tokens.length);
     if (!big && !discarded(tokens, match, index)) plainCalls += 1;
-    const { names, fields, group, wrapper } = boundNames(tokens, match, index);
+    const { names, fields, group } = boundNames(tokens, match, index);
     for (const name of names) bindings.push({ name, index, big, group });
     for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from: big ? 'bigint' : 'plain' });
-    if (wrapper !== undefined) wrappers.set(wrapper, big && (wrappers.get(wrapper) ?? true));
   });
-  // `const { dev, ino } = stat(file, { bigint: true })`, where `stat` is a stat this file was handed, as a test's: the
-  // call is no stat call the scan knows, so it has to ask for `{ bigint: true }` **itself** to count as exact, and then
-  // only where no plain stat of this file could be the one handed in. A call of a wrapper this file wrote keeps the
-  // wrapper's own answer instead: its options are inside it, where they belong.
+  // `const { dev, ino } = stat(file, { bigint: true })`, where `stat` is a stat this file was handed, as lib/confine-guard.mjs
+  // takes a test's: the call is no stat call the scan knows, so it has to ask for `{ bigint: true }` **itself** to count
+  // as exact, and then only where no plain stat of this file could be the one handed in. Which function a name holds is
+  // not something the scan reads, so a call of a **wrapper** of this file's own, whose options are inside it, reads here
+  // as plain: ask at the call, or list the read in test/inode-identity.test.mjs with that reason. The plugin has no such
+  // wrapper today, and a rule that told one from an injected stat would have to resolve a name to a body in its own scope
+  // and read what the body returns, which is a parser, not this.
   tokens.forEach((token, index) => {
     if (token.type !== 'word' || stats.has(token.value) || tokens[index + 1]?.value !== '(') return;
     const { fields } = boundNames(tokens, match, index);
     if (fields.length === 0) return;
     const big = asksBigint(tokens, match, index + 1, match.get(index + 1) ?? tokens.length);
-    const wrapped = wrappers.get(token.value);
-    const from = wrapped === undefined
-      ? (big ? (plainCalls === 0 ? 'bigint' : 'unresolved') : 'plain')
-      : (wrapped ? 'bigint' : 'plain');
+    const from = big ? (plainCalls === 0 ? 'bigint' : 'unresolved') : 'plain';
     for (const field of fields) sites.push({ line: token.line, receiver: `{ } = ${token.value}()`, field, from });
   });
   // The weaker of a pair bound in one array literal answers for both its names.

@@ -7,8 +7,10 @@
 //
 //   node scripts/inode-identity.mjs [dir]   scan every .mjs file under dir, plugins/aidrian by default
 //
-// It exits 1 while any read is not proven exact, whatever the reason, and knows no exception of its own: the one site
-// that stays rounded is listed in `test/inode-identity.test.mjs`, which is the check, so this command exits 1 today.
+// It exits 1 while any read it found is not proven exact, whatever the reason, and knows no exception of its own: the
+// one site that stays rounded is listed in `test/inode-identity.test.mjs`, which is the check, so this command exits 1
+// today. Exit 0 says every read **this scan found** is exact, which is not the same as every read there is: what it
+// cannot see is named below.
 //
 // A read is `stat.ino`, `statSync(file).ino`, or the `ino` of a destructuring of a stat, `const { dev, ino } = ...`,
 // and each is `plain` when the name it reads from was bound to a stat call of this file that was not asked for
@@ -237,9 +239,10 @@ export function identitySites(dir = DEFAULT_DIR) {
   });
 }
 
-// Prints every site, worst first, and exits 1 when any read is not proven exact -- `unresolved` as much as `plain`, since
-// an unproven read is not a read this scan can answer for. It knows no exception: `test/inode-identity.test.mjs` is where
-// one is listed with its reason, so this command's exit 0 means every read in the plugin is exact and nothing else does.
+// Prints every site, worst first, and exits 1 when any read is not proven exact -- `unresolved`, which says the scan
+// could not trace the value, as much as `plain`, which says it traced it to a stat that asked for no exact values. It
+// knows no exception: `test/inode-identity.test.mjs` is where one is listed with its reason. Exit 0 therefore says every
+// read it found is exact, and nothing about a read it cannot see (this file's head).
 function main([dir = DEFAULT_DIR] = []) {
   const sites = identitySites(dir);
   const rank = { plain: 0, unresolved: 1, bigint: 2 };
@@ -248,8 +251,8 @@ function main([dir = DEFAULT_DIR] = []) {
   }
   const inexact = sites.filter((site) => site.from !== 'bigint');
   const plain = inexact.filter((site) => site.from === 'plain').length;
-  process.stdout.write(`inode-identity: ${sites.length} identity reads, ${inexact.length} not from a { bigint: true } stat`
-    + ` (${plain} of a stat this scan read as a plain one)\n`);
+  process.stdout.write(`inode-identity: ${sites.length} identity reads, ${inexact.length} not proven to come from a`
+    + ` { bigint: true } stat (${plain} from a stat this scan traced to a plain one)\n`);
   return inexact.length === 0 ? 0 : 1;
 }
 

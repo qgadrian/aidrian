@@ -166,11 +166,11 @@ test('the scan exits 1 for a read it cannot prove exact, and 0 when every read i
   };
   const exact = scan('const s = statSync(f, { bigint: true });\nexport const key = `${s.dev}:${s.ino}`;\n');
   assert.equal(exact.status, 0, exact.stdout);
-  assert.match(exact.stdout, /2 identity reads, 0 not from a \{ bigint: true \} stat \(0 of a stat this scan read as a plain one\)/u);
+  assert.match(exact.stdout, /2 identity reads, 0 not proven to come from a \{ bigint: true \} stat \(0 from a stat this scan traced to a plain one\)/u);
   // No read here is plainly rounded, and none is proven: the stat the place is handed could be the plain one below it.
   const unproven = scan('const place = (stat) => `${stat.dev}:${stat.ino}`;\nconst probe = (f) => lstatSync(f);\n');
   assert.equal(unproven.status, 1, unproven.stdout);
-  assert.match(unproven.stdout, /2 not from a \{ bigint: true \} stat \(0 of a stat this scan read as a plain one\)/u);
+  assert.match(unproven.stdout, /2 not proven to come from a \{ bigint: true \} stat \(0 from a stat this scan traced to a plain one\)/u);
   assert.match(unproven.stdout, /^unresolved: .*reader\.mjs:1: stat\.dev$/mu);
 });
 

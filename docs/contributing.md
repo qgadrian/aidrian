@@ -112,10 +112,11 @@ process, and counts a row only when the program it runs is `node` or `npm`, so a
 words is no test run (`test/wait-for-quiet.test.mjs`). It judges each visible process row on its own and reads no
 checkout and no working directory, so an `npm test` or a `node --test` anywhere on the machine counts, another
 repository's as much as this one's: that is the point of waiting on a machine rather than on a branch, and it also means
-another project's suite can hold the wait to its timeout. It counts the rows whose program it can read, and `ps` gives
-no boundary between a program and its arguments: a `node` or an `npm` installed under a path with a space in it, such as
-`/Volumes/Dev Tools/node/bin/node --test test/a.test.mjs`, reads as a program of its own and is missed, so a lane whose
-only run is that one is told the machine is quiet. Those two rows are all it knows, and it knows them wherever they are:
+another project's suite can hold the wait to its timeout. It reads a row's program as its first word, since `ps` gives
+no boundary between a program and its arguments, so a space inside the program's own path can lose the row: of
+`/Volumes/Dev Tools/node/bin/node --test test/a.test.mjs` the first word is `/Volumes/Dev`, which runs nothing it knows.
+Of `/Volumes/node tools/bin/node --test test/a.test.mjs` it is `/Volumes/node`, which counts, since it ends in `node`.
+Where the space falls decides it, so a lane whose only run is under such a path may be told the machine is quiet. Those two rows are all it knows, and it knows them wherever they are:
 a wrapper is seen through the rows of what it starts, never through its own. So `npm run test:<name>`, `pnpm test`, or
 `make test` counts from the moment it has a readable `npm test` or `node --test` of its own below it, and not before — a
 `make test` whose `npm test` drives Jest counts by that `npm test` row, though no `node --test` ever appears, and what

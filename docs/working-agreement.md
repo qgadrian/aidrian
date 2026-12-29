@@ -28,6 +28,13 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   are blocked, name the blocker for each. Report progress, check remaining scope and continue independent authorized
   work in the same turn. None grants new permission. Stop when the assignment is complete, paused, cancelled
   or blocked, including when all remaining work needs approval.
+- Never end a turn naming an action that is not dispatched. Before ending one, read the message back for an action in
+  future tense — "sending it for review next", "HAL9K will report when the shards land" — and either its call goes in
+  the same turn, or it is already running and the sentence says so rather than naming it as what comes next, or the
+  sentence comes out. The turn that relays several background results is where a named dispatch
+  slides past, because relaying them reads as the deliverable; and "tell the user what you launched and end the
+  response" covers the turn that launched something, never the turn that only named it.
+  The [announce check](hooks.md#announced-work) catches the phrasings it can, on every host; the sentence is the rule.
 - When a decision drops an approach, reconcile owned drafts, dependent work and the parent issue before continuing.
   A pause or recommendation alone leaves drafts open. Keep the branch, evidence and unmet criteria intact.
 - Edit agents in `agents-src/`, `providers/`, or `agent-addons/`, then `npm run build`.

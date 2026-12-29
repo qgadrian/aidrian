@@ -111,14 +111,17 @@ const section = (doc, heading) => doc.split(`\n## ${heading}\n`)[1]?.split(/^## 
 // What the guard section says a default install does not run, one phrase for each blocking route the option admits and
 // a default install leaves unregistered (`SESSION_GUARDS` beyond `GUARDS`). The map is listed here and checked against
 // the routes, so a route added to the option with no phrase in the section fails instead of going unsaid.
-const SCRIPT_PHRASES = {
-  'hook-bash.mjs': 'Bash rule',
-  'hook-write.mjs': 'write rule',
-  'hook-mcp-github.mjs': 'GitHub',
-  'hook-tracker-pre.mjs': 'tracker',
-  'hook-agent-gates.mjs': 'agent gate',
-  'hook-subagent-stop.mjs': 'child-Stop',
+// Keyed by route and not by script: a second route of an existing script, such as one on another event, is a check of
+// its own and needs a phrase of its own, which a map keyed by script would let in unsaid.
+const ROUTE_PHRASES = {
+  'PreToolUse hook-bash.mjs': 'Bash rule',
+  'PreToolUse hook-write.mjs': 'write rule',
+  'PreToolUse hook-mcp-github.mjs': 'GitHub',
+  'PreToolUse hook-tracker-pre.mjs': 'tracker',
+  'PreToolUse hook-agent-gates.mjs': 'agent gate',
+  'SubagentStop hook-subagent-stop.mjs': 'child-Stop',
 };
+const routeKey = (row) => `${row.event} ${row.script}`;
 // The Bash rules the section names by name, the ones that matter most where nobody attends the session: a private word
 // kept out of public GitHub text, and the three that hold a merge and a ready mark. Each is read back from the hook's
 // own `RULES` table, so a renamed rule fails here rather than leaving the section naming nothing.
@@ -127,7 +130,7 @@ const HOOK_BASH = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-bas
 
 test('a default OpenCode install registers no blocking route, as the guard section says', () => {
   const extra = SESSION_GUARDS.filter((row) => !GUARDS.includes(row));
-  assert.deepEqual([...new Set(extra.map((row) => row.script))].sort(), Object.keys(SCRIPT_PHRASES).sort());
+  assert.deepEqual([...new Set(extra.map(routeKey))].sort(), Object.keys(ROUTE_PHRASES).sort());
   // The claim the section rests on: without the option, the event those routes need is not in the install's events.
   assert.deepEqual(Object.keys(eventsFor(GUARDS)).filter((event) => extra.some((row) => row.event === event)), []);
   assert.deepEqual([...new Set(extra.map((row) => row.event))].sort().filter((event) => Object.hasOwn(eventsFor(SESSION_GUARDS), event)),
@@ -137,8 +140,8 @@ test('a default OpenCode install registers no blocking route, as the guard secti
 test('each recipe says which OpenCode session-guard install state it leaves, and what that state does not run', () => {
   const guards = section(DOC, 'Session guards on OpenCode');
   assert.ok(guards, 'docs/config-recipes.md has no "Session guards on OpenCode" section');
-  for (const [script, phrase] of Object.entries(SCRIPT_PHRASES)) {
-    assert.ok(guards.includes(phrase), `the guard section names nothing for ${script}`);
+  for (const [route, phrase] of Object.entries(ROUTE_PHRASES)) {
+    assert.ok(guards.includes(phrase), `the guard section names nothing for ${route}`);
   }
   for (const rule of NAMED_RULES) {
     assert.ok(guards.includes(`\`${rule}\``), `the guard section does not name ${rule}`);
@@ -176,29 +179,90 @@ test('the setup flow offers the session guards on OpenCode, names each check the
 
   const offer = section(SETUP, GUARD_QUESTION);
   assert.ok(offer, `the setup reference has no "${GUARD_QUESTION}" section`);
-  // What the option buys, in the offer's own words: one phrase for every blocking route it admits, so a route added to
-  // the option with nothing said of it here fails instead of being offered as "extra safety".
-  for (const [script, phrase] of Object.entries(SCRIPT_PHRASES)) {
-    assert.ok(offer.includes(phrase), `the offer names nothing for ${script}`);
-  }
-  for (const rule of NAMED_RULES) {
-    assert.ok(offer.includes(`\`${rule}\``), `the offer does not name ${rule}`);
-    assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);
-  }
-  assert.ok(offer.includes('config guard'), 'the offer does not name the config guard');
-  // And what it costs, so the choice can be made from the prompt alone.
-  assert.match(offer, /Code Mode/u, 'the offer does not say what the checks refuse');
-  assert.match(offer, /no merge and no unattended work/u, 'the offer does not say the checks authorize neither');
   // Two choices, the default first, as Claude Code's question tool takes them.
   const choices = offer.match(/\d\. \*\*/gu) ?? [];
   assert.equal(choices.length, 2, `the offer gives ${choices.length} choices`);
   assert.match(offer, /1\. \*\*Keep the default\*\* \(recommended\)/u, 'the default is not the first, recommended choice');
   assert.match(offer, /`"sessionGuards": true`/u, 'the offer does not name the option the plugin consumes');
+  // What the option buys, read from the "turn them on" choice alone: choice one carries the same phrases as the
+  // negative list of what a default install does not run, so a loop over the whole section passes on a choice two that
+  // promises nothing but "extra safety". One phrase per blocking route the option admits.
+  const turnOn = offer.slice(offer.indexOf('2. **Turn the session guards on**'));
+  assert.ok(turnOn, 'the offer has no "turn them on" choice');
+  for (const [route, phrase] of Object.entries(ROUTE_PHRASES)) {
+    assert.ok(turnOn.includes(phrase), `the "turn them on" choice names nothing for ${route}`);
+  }
+  for (const rule of NAMED_RULES) {
+    assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);
+    assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);
+  }
+  assert.ok(turnOn.includes('config guard'), 'the "turn them on" choice does not name the config guard');
+  // A check a project key has to arm is promised with that key beside it, never as something the option delivers by
+  // itself: for three of the four recipes this same flow offers, the three below do nothing until the key is set.
+  for (const [key, phrase] of Object.entries(CONFIG_GATED)) {
+    assert.match(turnOn, new RegExp(`${phrase}[^.]*${key.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u'), `the offer promises ${phrase} with no key beside it`);
+  }
+  // And what it costs, so the choice can be made from the prompt alone.
+  assert.match(turnOn, /Code Mode/u, 'the cost does not name the wrapper whose calls are refused');
+  assert.match(turnOn, /standard name the bridge cannot read is refused[^.]*session move/u, 'the cost does not name the unknown-tool refusal and the session move');
+  assert.match(turnOn, /extra model turn/u, 'the cost does not name the extra model turn a child correction costs');
+  assert.match(turnOn, /no merge and no unattended work/u, 'the cost does not say the checks authorize neither');
   // A setup nobody attends answers nothing, so the question may never be one that blocks it.
   assert.match(offer, /nobody there to answer[^.]*keep the default/u, 'the offer blocks a setup with nobody there');
   assert.match(offer, /never blocks a setup/u, 'the offer does not say it never blocks a setup');
   assert.match(offer, /not asked/u, 'the offer does not have the report say the question went unasked');
   assert.doesNotMatch(offer, /guards are (?:live|running|active|registered)/u, 'the offer claims a live guard');
+});
+
+// The checks the option admits that a project key still has to arm, each with the key and the words the offer promises
+// it in. The write rule's refusal and `public-text` are read back from the code below, so a check that stops being
+// config-gated, or starts being, fails here instead of leaving the offer promising what a default project never gets.
+const CONFIG_GATED = {
+  '`agents`': 'agent gate',
+  '`git.mainCheckout.guard: true`': 'write rules',
+  '`github.publicText.patterns`': '`public-text`',
+  '`tracker`': 'tracker',
+};
+
+test('the offer promises no check a default project never gets, and the keys it names are the ones that arm them', () => {
+  const publicText = readFileSync(path.join(ROOT, 'plugins/aidrian/lib/rules/github/public-text.mjs'), 'utf8');
+  assert.match(publicText, /if \(!patterns\.length && !words\.length\) continue;/u, '`public-text` is no longer armed by patterns and words alone');
+  assert.match(publicText, /config\?\.github\.publicText\.patterns \?\? \[\]/u, 'the patterns `public-text` reads are no longer github.publicText.patterns');
+  // The per-agent gates come from the `agents` key, which the gate hook's own first line states.
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-agent-gates.mjs'), 'utf8').split('\n')[0],
+    /per-agent tool gates, `agents` in config\.json/u, 'the agent gate no longer reads the `agents` key');
+  // Three of the four recipes this flow offers set none of the three keys a recipe could set, so a promise with no key
+  // beside it would be false for most of what the flow writes.
+  const unset = names.filter((name) => !has(recipe(name), 'git.mainCheckout.guard'));
+  assert.deepEqual(unset.sort(), ['autopilot', 'full-autonomy', 'full-autonomy-solo'],
+    'the recipes that leave the main-checkout guard unset changed, so what the offer may promise changed with them');
+  for (const name of names) {
+    for (const key of ['agents', 'github.publicText.patterns', 'tracker']) {
+      assert.equal(has(recipe(name), key), false, `the ${name} recipe sets ${key}`);
+    }
+  }
+});
+
+// The gate may not rest on the clause a project with no project folder never sees. The check there stops at "no project
+// folder", before any warning, and step 1 runs before any write, so a gate waiting for "asks for none of them" skips
+// every project being onboarded from nothing, which is most of what the flow exists for.
+test('the session-guard question still fires for a project with no project folder, where onboarding starts', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-greenfield-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  execFileSync('git', ['init', '-q', dir]);
+  const { stdout, stderr } = spawnSync(CLI, ['check'], { cwd: dir, encoding: 'utf8', env: { ...process.env, XDG_STATE_HOME: XDG } });
+  const printed = stdout + stderr;
+  assert.match(printed, /no project folder at or above/u, 'the check no longer stops at the missing project folder');
+  assert.doesNotMatch(printed, /asks for (?:none of )?them/u, 'the check now says what the install asks for with no project folder');
+
+  const row = SKILL.split('\n').find((line) => line.startsWith('| Q8 Session guards'));
+  const held = row.split('|')[2];
+  assert.doesNotMatch(held, /asks for none of them/u, 'the question is skipped on a clause a project with no project folder never sees');
+  assert.match(held, /asks for them/u, 'the question is not skipped on the one clause that means the opt-in is already made');
+  const offer = section(SETUP, GUARD_QUESTION);
+  assert.match(offer, /never rests on the clause "This install asks for none of them"/u, 'the offer does not say which clause the gate may not wait for');
+  assert.match(offer, /project with no project folder yet[^.]*unread, not off/u, 'the offer does not read a check that could not run as the unknown it is');
+  assert.match(offer, /goes straight to step 6, which\s+asks nothing/u, 'the offer does not say where a set-up project meets the choice instead');
 });
 
 for (const name of names) {

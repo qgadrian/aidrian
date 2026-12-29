@@ -9,7 +9,7 @@ disable-model-invocation: true
 Before you start, follow the `knowledge` skill.
 
 Take a project from no aidrian setup to a checked one, or, on a set-up project, say what to fix.
-It writes no project file itself: `harness-librarian` makes every setup write; in step 6, the owner the fix table names.
+It writes no project file itself: `harness-librarian` makes every setup write; in step 6, the fix table's owner.
 It never commits, pushes, opens a pull request, or files an issue.
 It never sets `AIDRIAN_ALLOW_MAIN_WRITE` or adds a `git.mainCheckout.allowWrites` entry. No dispatch passes a model or effort.
 When a librarian dispatch returns `blocked`, such as a config guard denying a config write,
@@ -53,7 +53,7 @@ AskUserQuestion in Claude Code, one question in the reply in Codex.
 | Q4 Names | config.json or `.aidrian.local.json` sets `names` | Two names and a scope, asked as written below; default `the Human` and the host's name | Team: config.json `names`. One developer: the git-ignored `.aidrian.local.json`. Default: nothing written. |
 | Q7 Working style | config.json sets `decisions.maxMode` | As `references/recipes.md` asks it; default none | That file |
 | Q5 Main-checkout guard | config.json has `git.mainCheckout.guard: true`, or Q7 is hands-on (yes) | Turn it on? Default no | `git.mainCheckout.guard: true`, the last write of the run. |
-| Q8 Session guards, OpenCode only | R5 printed no OpenCode "asks for none of them" warning | As `references/recipes.md` asks it; default keep | Nothing written: the report prints its lines. |
+| Q8 Session guards, OpenCode only | no OpenCode install this run saw, or a check here said it asks for them | As `references/recipes.md` asks it; default keep | Nothing written: the report prints them. |
 | Q6 Team install, Claude Code only | `.claude/settings.json` has both keys of the setup block | Commit `.claude/settings.json` so Claude Code offers the plugin to everyone? Default yes | The settings block of `references/setup-files.md`. In Codex, not asked: the report prints that file's Codex install link. |
 
 Never show a question's `Q` label. Ask Q4 as `references/names-question.md` writes it.

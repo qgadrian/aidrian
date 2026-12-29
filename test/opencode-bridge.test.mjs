@@ -1593,9 +1593,8 @@ test('a declined or unasked session-guard offer delivers the default install`s r
   }
   assert.deepEqual(await delivered({ sessionGuards: true }), [...unoffered, 'execute.before'].sort(),
     'the answer the offer defaults away from is the only one that adds a blocking route');
-  // The scripts those callbacks run: the seven a default install has, which the offer leaves untouched.
-  assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs',
-    'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-stop.mjs', 'hook-tracker-post.mjs']);
+  // The scripts those callbacks run are pinned by the case that owns them, 'the bridge can run the session start and
+  // the after-hooks of the tools the leaf names alone on OpenCode': DELIVERED is a module constant no call here moves.
 });
 
 test('server setup ignores additional arguments from the host', async () => {

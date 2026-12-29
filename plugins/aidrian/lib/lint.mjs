@@ -83,7 +83,12 @@ export const commands = {
         skills: () => lintSkills(dirs.length ? dirs : projectFolders('skills').map(at), config.skills),
         agents: () => lintAgents(dirs.length ? dirs.map(namedFolder) : projectAgentFolders().map(({ folder, models }) => ({ dir: at(folder), models })), config.skills),
         paths: () => lintPaths(project.root, values.staged),
-        budget: () => checkBudgets(project.root, buckets, config.knowledge.budgets),
+        // An index that did not load is reported as what it is, never as docs that are gone: a budget read off a partial
+        // index would name pins to drop that the unread bucket still indexes. `aidrian check` reports the same errors.
+        budget: () => {
+          const budget = checkBudgets(project.root, buckets, config.knowledge.budgets, { complete: !errors.length });
+          return { ...budget, problems: [...errors, ...budget.problems] };
+        },
         terms: () => lintTerms(project, config, values.staged, values.rule ?? null),
         review: () => lintReview(project, config),
         personas: () => lintPersonas(project, buckets),

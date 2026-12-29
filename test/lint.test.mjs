@@ -401,6 +401,23 @@ test('knowledge.budgets.baseline ratchets down: under "fail" a shrunk doc must r
   assert.equal(regrown.stderr, `budget: ${over(40)}, and past its pin in knowledge.budgets.baseline (30); a pinned doc may only shrink: ${why}\n`);
 });
 
+test('aidrian lint budget reports an index it could not read, and judges no pin by the docs that index would have named', async (t) => {
+  const dir = tempDir(t);
+  mkdirSync(path.join(dir, '.aidrian/knowledge'), { recursive: true });
+  mkdirSync(path.join(dir, 'kb'));
+  writeFileSync(path.join(dir, 'kb/a.md'), 'a'.repeat(40));
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 20, enforce: 'fail', baseline: { 'kb/a.md': 40 } } } }));
+  const lint = () => cliCall(['lint', 'budget', '--project', dir], { cwd: dir });
+  assert.equal((await lint()).status, 0, 'the pin is its doc\'s size, so the budget passes while the index loads');
+
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), '{ not json');
+  const unread = await lint();
+  assert.equal(unread.status, 1, 'an index that did not load is a problem of its own');
+  assert.match(unread.stderr, /^budget: \.aidrian\/knowledge\/kb\.json: /mu, 'it names the read that failed');
+  assert.doesNotMatch(unread.stderr, /drop the pin|not an indexed doc/u, 'the doc of an unread index is not reported as gone');
+});
+
 test('aidrian lint review: dead flow globs, a missing invariants doc, and a bad cite are errors; no invariants is a warning', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-lint-review-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

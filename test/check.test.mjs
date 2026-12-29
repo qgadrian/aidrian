@@ -1032,6 +1032,21 @@ test('check fails on an index whose dir does not exist, apart from one outside t
   assert.deepEqual([status, stderr], [1, `.aidrian/knowledge/product.json: "dir": "docs/gone" does not exist (relative to ${dir})\n`]);
 });
 
+test('check reports an index it could not read, and calls no pin of that index a doc that is gone', async (t) => {
+  const dir = exampleRepo(t);
+  // The largest tagged doc, so it alone is over the budget below, pinned at its size: nothing but the unread index
+  // can decide either run.
+  const doc = 'docs/knowledge/engineering/branches-and-reviews.md';
+  const bytes = statSync(path.join(dir, doc)).size;
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: bytes - 1, enforce: 'fail', baseline: { [doc]: bytes } } } }));
+  assert.deepEqual([(await run(['check'], dir)).status, errorLines((await run(['check'], dir)).stderr)], [0, []], 'the pinned doc passes while its index loads');
+  writeFileSync(path.join(dir, '.aidrian/knowledge/engineering.json'), '{ not json');
+  const unread = await run(['check'], dir);
+  assert.equal(unread.status, 1);
+  assert.match(errorLines(unread.stderr).join('\n'), /^\.aidrian\/knowledge\/engineering\.json: /mu, 'it names the read that failed');
+  assert.doesNotMatch(unread.stderr, /drop the pin|not an indexed doc/u, 'the pinned doc of an unread index is not reported as gone');
+});
+
 test('check fails on an index whose dir is not a folder inside the project', async (t) => {
   const dir = exampleRepo(t);
   const file = path.join(dir, '.aidrian/knowledge/product.json');

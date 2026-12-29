@@ -307,9 +307,12 @@ export function indexedPaths(buckets) {
 // within budget or no longer indexed, is an error under "fail" too, and a warning under "warn", so under "fail" every
 // pin states its doc's size now: a pin left above its doc is headroom to grow back to the old pin, which is the ratchet
 // going slack, and `lint budget --pin` lowers and drops pins to close it.
+// `complete` is whether `buckets` is every bucket the project indexes: false when an index could not be read, and then a
+// pin whose doc no loaded bucket names is left unjudged, since the bucket that did not load may be the one that names it.
+// The caller reports that read failure; this check never reads an unreadable index as a doc that is gone.
 // Returns { problems, warnings, summary, always, pins }: `always` is { bytes, budget, buckets: { <id>: bytes } }, for
 // aidrian report docs, and `pins` the baseline that pins every doc over budget now, at its size, for `lint budget --pin`.
-export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untaggedDocBytes = null, enforce = 'warn', baseline = {} }) {
+export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untaggedDocBytes = null, enforce = 'warn', baseline = {} }, { complete = true } = {}) {
   const size = (doc) => fileBytes(path.resolve(root, doc)) ?? 0;
   const fail = enforce === 'fail';
   const perBucket = buckets.map((bucket) => [bucket.id, bucket.always.reduce((sum, doc) => sum + size(doc), 0)]);
@@ -349,6 +352,7 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
   }
   // Same headroom, where the doc fell under its budget or left the index: the pin would cap it at the old size again.
   for (const doc of Object.keys(baseline).filter((each) => !pinned.has(each))) {
+    if (!docs.has(doc) && !complete) continue;
     const state = docs.has(doc) ? 'is within its budget' : 'is not an indexed doc';
     (fail ? problems : warnings).push(`knowledge.budgets.baseline pins ${doc}, which ${state}: drop the pin; ${repin}`);
   }

@@ -3,8 +3,8 @@
 Start with the failure a user would notice. Run the smallest case that reproduces it before the fix,
 then run the same case after it. Record the command, the wrong result and the corrected result.
 A setup error is not proof of the bug. A skipped case, an empty selection or a missing measurement
-is not a pass or a measured zero. The selection a case name filters is the one that empties silently, and
-[Keep the evidence of a run](#keep-the-evidence-of-a-run) holds the command form that refuses it.
+is not a pass or a measured zero. A mutation that edited nothing is no mutation, either.
+[Keep the evidence of a run](#keep-the-evidence-of-a-run) holds the two commands that refuse to report on nothing.
 Attribute the failure before it counts: read why the case failed, and shape the fixture so only the guard
 under test can decide it. A case can fail for a missing import rather than for the behaviour, and it can pass
 with its guard removed because something else refused the same thing — a write-boundary case seeded the limits
@@ -46,8 +46,15 @@ claims about `aidrian pr checks`.
   `git status --porcelain` prints nothing. A restore from the index takes the session's own uncommitted work
   along with the mutation, and a case that then fails because the fix is gone reads exactly like one that
   fails for the reason under test: what such a restore costs is the evidence, not the work, which is why the
-  clean tree comes first. This repository ships no mutation helper, so the run a session writes for one task
-  carries the rule.
+  clean tree comes first.
+- Make the mutation with `node scripts/mutate.mjs --file <path> --from '<literal>' [--to '<text>'] -- <check>`, which
+  replaces every occurrence of the literal, reads the file back, runs the check, and restores the file from HEAD. It
+  refuses the clean-tree rule above for you, and exits 0 only when the file really changed **and** the check failed; 1
+  when the check passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated, so
+  nothing ran. A mutation is itself an untested claim, and a mutation that edited nothing reports a verdict all the
+  same: on one branch three did, two because the sentence they targeted wraps across lines, which the helper names as
+  such, and one because it stripped a single mention and left nine others, which replacing every occurrence prevents.
+  The case then passed and read as a weak assertion, and a correct assertion was nearly rewritten on that reading.
 - Run one case by name as `node scripts/run-tests.mjs --test-name-pattern '<words>' test/<file>.test.mjs`, or the same
   words after `npm test --`, never as `node --test --test-name-pattern '<words>' <file>`. Node has no mode that fails
   on an empty selection: a pattern that matches no case leaves it running every file it was given, counting each file
@@ -59,6 +66,10 @@ claims about `aidrian pr checks`.
   count from is refused as well, saying which read it has none from: a file left without its test block registers no
   case and leaves no count, which is the other half of the same blindness
   ([the run summary](contributing.md#build-and-check)).
+  These two refusals are one rule read in the same minute, because a proof mutates and then runs the filtered case: an
+  edit that changed nothing and a filter that selected nothing both let a tool answer with confidence about nothing, and
+  both end up quoted in a pull request body. `mutate.mjs` refuses a check that is a bare `node --test` with a name
+  filter for that reason, rather than carrying a second copy of the count.
 - After a write, a script that edits several files included, re-read what was written and check that it holds
   what was intended before reporting it done.
 

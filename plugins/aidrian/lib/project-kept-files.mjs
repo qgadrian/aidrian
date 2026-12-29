@@ -54,9 +54,11 @@ export function takeKeptFiles({ candidate, cache, baselineGit, guards, policy, i
       made.push(dir);
     }
     const classified = classifyKept({ candidate, scratch, baselineGit, guards, budget, policy: checkedPolicy });
-    if (classified.needsPolicy || inspectOnly) {
+    if (classified.unavailableIndex || classified.needsPolicy || inspectOnly) {
       classified.verify?.();
-      offer = { attempt, needsPolicy: classified.needsPolicy === true };
+      offer = classified.unavailableIndex
+        ? { attempt, why: classified.why, ...(inspectOnly ? { unavailableIndex: true } : {}) }
+        : { attempt, needsPolicy: classified.needsPolicy === true };
       try { remove(scratch, { recursive: true, force: true }); }
       catch (error) { cleanupFailed = true; throw error; }
       made.splice(made.indexOf(scratch), 1);
@@ -101,11 +103,15 @@ export function takeKeptFiles({ candidate, cache, baselineGit, guards, policy, i
   }
   if (cleanupFailed) return { problem: 'unfinished-file recovery cleanup failed; no issue session may start' };
   if (policyFailed) return { problem: 'recovery policy changed before publication; no issue session may start' };
+  if (offer?.unavailableIndex) {
+    try { budget.time(); }
+    catch (error) { return { attempt, why: error.message }; }
+  }
   return offer;
 }
 
 // Exact UTF-8 serialized size, before allocating the manifest. Paths cannot turn escaping into an uncharged expansion.
-function jsonBytes(value) {
+export function jsonBytes(value) {
   if (typeof value === 'string') {
     let size = 2;
     for (const character of value) {

@@ -861,7 +861,7 @@ export function latestHalt(found) {
 // hold snapshot.json before the lock is taken, so a missing run gets no folder or lock file. Throws jsonl.mjs's LOCKED when another holds the lock
 // past `waitMs`, jsonl.mjs's wait by default. With `lock: false` it reads and appends with no lock, for a row no other
 // writer's rows depend on, so it never meets a ledger another process holds.
-export function appendToRun(state, run, build, { waitMs, lock = true } = {}) {
+export function appendToRun(state, run, build, { waitMs, lock = true, beforeAppend = () => {} } = {}) {
   const missing = runProblem(state, run);
   if (missing) return { problem: missing };
   const file = ledgerFile(state, run);
@@ -874,6 +874,7 @@ export function appendToRun(state, run, build, { waitMs, lock = true } = {}) {
     const adding = built.rows.reduce((sum, row) => sum + Buffer.byteLength(`${JSON.stringify(row)}\n`), 1) + (built.reserve ?? 0);
     if (size + adding > LEDGER_CAP) return { problem: `the ledger of run ${run} would pass ${LEDGER_CAP} bytes, the most a run reads, so nothing is written` };
     // One write for every row, so a transition's rows land together (an issue's result and its state).
+    beforeAppend(built.rows);
     appendRowsAtOnce(file, built.rows);
     return built;
   };

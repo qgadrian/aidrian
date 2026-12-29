@@ -494,6 +494,17 @@ export function prepareAttempt({ project, state, run, found, key, attempt, branc
     if (disposition.inspect) {
       const inspected = takeKeptFiles({ candidate, cache, baselineGit: gitFolder, guards, budget, inspectOnly: true });
       if (inspected?.problem) return gone(inspected.problem);
+      if (inspected?.unavailableIndex) {
+        // Successful target cleanup precedes attendance. Never re-run gone/remove after this boundary.
+        try {
+          remove();
+          budget.time();
+          const pending = recovery({ remote, binding, budget, unavailableIndex: true, needsPolicy: false });
+          return { halt: `${inspected.why}; ${pending.problem ?? 'unfinished-file offer unavailable; no session started'}; preserved source ${JSON.stringify(path.join(candidate.folder, 'work'))}` };
+        } catch (error) {
+          return { problem: `recovery unavailable transition refused: ${error.code ?? error.message}` };
+        }
+      }
       if (inspected?.why) return gone(inspected.why);
       else disposition = recovery({ remote, binding, budget, needsPolicy: inspected?.needsPolicy === true });
     }

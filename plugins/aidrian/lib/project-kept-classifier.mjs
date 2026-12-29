@@ -16,6 +16,7 @@ const ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const SETTINGS = ['core.attributesFile=/dev/null', 'core.excludesFile=/dev/null', 'core.autocrlf=false', 'gc.auto=0', 'maintenance.auto=false', 'protocol.allow=never'];
 const digest = (body, format) => createHash(format).update(body).digest();
 const framed = (type, body) => Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]);
+class UnavailableIndex extends Error {}
 
 function pathDepth(value) {
   let depth = 1;
@@ -81,7 +82,7 @@ export function recoveryIndex(body, format, budget) {
   const width = format === 'sha256' ? 32 : 20;
   const end = body.length - width;
   if (end < 12 || body.toString('ascii', 0, 4) !== 'DIRC' || ![2, 3].includes(body.readUInt32BE(4))
-    || !digest(body.subarray(0, end), format).equals(body.subarray(end))) throw new Error('unsupported or malformed recovery index');
+    || !digest(body.subarray(0, end), format).equals(body.subarray(end))) throw new UnavailableIndex('unsupported or malformed recovery index');
   const count = body.readUInt32BE(8);
   const entries = new Map();
   const spelling = uniquePaths(budget);
@@ -90,23 +91,23 @@ export function recoveryIndex(body, format, budget) {
   for (let n = 0; n < count; n += 1) {
     budget.entry();
     const start = at;
-    if (at + 42 + width > end) throw new Error('short recovery index');
+    if (at + 42 + width > end) throw new UnavailableIndex('short recovery index');
     const mode = body.readUInt32BE(at + 24);
     const oid = body.subarray(at + 40, at + 40 + width).toString('hex');
     const flags = body.readUInt16BE(at + 40 + width);
     at += 42 + width;
     let extended = 0;
     if (flags & 0x4000) {
-      if (body.readUInt32BE(4) !== 3 || at + 2 > end) throw new Error('unsupported extended index flags');
+      if (body.readUInt32BE(4) !== 3 || at + 2 > end) throw new UnavailableIndex('unsupported extended index flags');
       extended = body.readUInt16BE(at);
-      if (extended & ~0x6000) throw new Error('unsupported extended index flags');
+      if (extended & ~0x6000) throw new UnavailableIndex('unsupported extended index flags');
       at += 2;
     }
-    if (flags & 0x3000) throw new Error('unmerged recovery index');
-    if (![0o100644, 0o100755, 0o120000, 0o160000].includes(mode)) throw new Error('unsupported recovery index mode');
+    if (flags & 0x3000) throw new UnavailableIndex('unmerged recovery index');
+    if (![0o100644, 0o100755, 0o120000, 0o160000].includes(mode)) throw new UnavailableIndex('unsupported recovery index mode');
     const zero = body.indexOf(0, at);
-    if (zero < at || zero >= end) throw new Error('unterminated recovery index path');
-    if ((flags & 0xfff) !== Math.min(zero - at, 0xfff)) throw new Error('recovery index path length mismatch');
+    if (zero < at || zero >= end) throw new UnavailableIndex('unterminated recovery index path');
+    if ((flags & 0xfff) !== Math.min(zero - at, 0xfff)) throw new UnavailableIndex('recovery index path length mismatch');
     const file = recoveryPath(body.subarray(at, zero), budget);
     const name = body.subarray(at, zero);
     if (previous && Buffer.compare(previous, name) >= 0) throw new Error('unordered or duplicate recovery index path');
@@ -115,16 +116,16 @@ export function recoveryIndex(body, format, budget) {
     if (entries.has(file)) throw new Error('duplicate recovery index path');
     entries.set(file, { oid, mode, flags, extended });
     at = start + Math.ceil((zero + 1 - start) / 8) * 8;
-    if (at > end || body.subarray(zero, at).some((byte) => byte !== 0)) throw new Error('invalid recovery index padding');
+    if (at > end || body.subarray(zero, at).some((byte) => byte !== 0)) throw new UnavailableIndex('invalid recovery index padding');
   }
   const entriesEnd = at;
   let tree = false;
   while (at < end) {
     budget.entry();
-    if (at + 8 > end || tree || body.toString('ascii', at, at + 4) !== 'TREE') throw new Error('unsupported recovery index extension');
+    if (at + 8 > end || tree || body.toString('ascii', at, at + 4) !== 'TREE') throw new UnavailableIndex('unsupported recovery index extension');
     const size = body.readUInt32BE(at + 4);
     at += 8;
-    if (size > end - at) throw new Error('truncated recovery cache tree');
+    if (size > end - at) throw new UnavailableIndex('truncated recovery cache tree');
     validateCacheTree(body.subarray(at, at + size), width, budget);
     tree = true;
     at += size;
@@ -143,12 +144,12 @@ function validateCacheTree(body, width, budget) {
     parent.left -= 1;
     budget.entry();
     const zero = body.indexOf(0, at);
-    if (zero < at) throw new Error('invalid recovery cache tree name');
+    if (zero < at) throw new UnavailableIndex('invalid recovery cache tree name');
     const bytes = body.subarray(at, zero);
-    if (parent.root && bytes.length !== 0) throw new Error('invalid recovery cache tree root');
+    if (parent.root && bytes.length !== 0) throw new UnavailableIndex('invalid recovery cache tree root');
     const name = parent.root ? '' : recoveryPath(bytes, budget);
     if (parent.root) {
-      if (name !== '') throw new Error('invalid recovery cache tree root');
+      if (name !== '') throw new UnavailableIndex('invalid recovery cache tree root');
     } else {
       const key = foldPath(name.normalize('NFC'));
       if (name.includes('/') || parent.names.has(key)) throw new Error('invalid recovery cache tree child');
@@ -156,14 +157,14 @@ function validateCacheTree(body, width, budget) {
     }
     const nl = body.indexOf(10, zero + 1);
     const header = nl < 0 ? null : /^(-1|0|[1-9][0-9]*) (0|[1-9][0-9]*)$/u.exec(body.toString('ascii', zero + 1, nl));
-    if (!header) throw new Error('invalid recovery cache tree header');
+    if (!header) throw new UnavailableIndex('invalid recovery cache tree header');
     const children = Number(header[2]);
-    if (!Number.isSafeInteger(children) || !Number.isSafeInteger(Number(header[1]))) throw new Error('invalid recovery cache tree count');
+    if (!Number.isSafeInteger(children) || !Number.isSafeInteger(Number(header[1]))) throw new UnavailableIndex('invalid recovery cache tree count');
     at = nl + 1 + (header[1] === '-1' ? 0 : width);
-    if (at > body.length) throw new Error('short recovery cache tree object');
+    if (at > body.length) throw new UnavailableIndex('short recovery cache tree object');
     if (children) stack.push({ left: children, names: new Set(), root: false });
   }
-  if (at !== body.length) throw new Error('trailing recovery cache tree data');
+  if (at !== body.length) throw new UnavailableIndex('trailing recovery cache tree data');
 }
 
 export function recoveryEnvironment(scratch) {
@@ -390,7 +391,15 @@ export function classifyKept({ candidate, scratch, baselineGit, guards, budget, 
   reader.pin(oldGit);
   const head = sourceHead(reader, oldGit, candidate.branch, budget);
   const format = head.length === 64 ? 'sha256' : 'sha1';
-  const index = recoveryIndex(reader.read(path.join(oldGit, 'index')).body, format, budget);
+  let index;
+  try {
+    index = recoveryIndex(reader.read(path.join(oldGit, 'index')).body, format, budget);
+  } catch (error) {
+    if (!(error instanceof UnavailableIndex)) throw error;
+    // Eligibility is data unavailability, never a filesystem/resource failure or a partial verification.
+    reader.verify();
+    return { unavailableIndex: true, why: error.message };
+  }
   const files = privateFiles(scratch, budget);
   for (const name of ['home', 'xdg', 'tmp', 'ignore', 'repository']) files.dir(path.join(scratch, name));
   const gitDir = path.join(scratch, 'repository');

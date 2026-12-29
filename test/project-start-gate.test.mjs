@@ -69,10 +69,59 @@ test('absent unknown-history inspection failure never implicitly starts over', t
   assert.match(answer.err + answer.out, /unsupported or malformed recovery index/u);
   assert.equal(fx.claude.starts().length, 1);
   assert.equal(fx.rows().filter(row => row.event === 'start').length, 2); // Original write-ahead and settlement only.
-  assert.equal(fx.rows().some(row => ['recovery-request', 'recovery-choice'].includes(row.event)), false);
+  const pending = recoveryState(fx.run()).request;
+  assert.equal(pending.version, 2);
+  assert.equal(pending.offer, 'unavailable');
+  assert.equal(pending.needsExclusionPolicy, false);
+  const pendingState = fx.run();
+  let built = false;
+  assert.throws(() => appendToRun(fx.state, 'launch', () => {
+    built = true;
+    return { rows: [{ event: 'halt', reason: 'must not append', at }] };
+  }, { beforeAppend: () => { assert.equal(built, true); throw new Error('recovery deadline exhausted'); } }), /deadline/u);
+  assert.deepEqual(fx.run().rows, pendingState.rows, 'final append check throws without writing any transition');
+  for (const change of [{ version: 3 }, { offer: undefined }, { offer: 'recoverable' }, { needsExclusionPolicy: true },
+    { observedBranch: { kind: 'present', head: 'a'.repeat(40) } }, { observedBranch: { kind: 'absent', head: 'a'.repeat(40) } }, { version: 1 }]) {
+    const rows = pendingState.rows.map(row => row.event === 'recovery-request' ? { ...row, ...change } : row);
+    assert.ok(recoveryState({ ...pendingState, rows }).problem, JSON.stringify(change));
+  }
+  assert.equal(fx.rows().some(row => row.event === 'recovery-choice'), false);
   assert.equal(existsSync(attemptFolder(fx.state, 'launch', 'ENG-1', 2)), false);
   assert.equal(readFileSync(path.join(old, 'work', 'source.js'), 'utf8'), 'unfinished\n');
   assert.deepEqual(readFileSync(index), bytes);
+  assert.notEqual(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  assert.equal(fx.rows().filter(row => row.event === 'recovery-request').length, 1);
+  const args = ['resume', 'launch', '--recovery-request', pending.requestId, '--recovery-action'];
+  assert.notEqual(fx.cmd([...args, 'recover'], { session: null }).exitCode, 0);
+  assert.notEqual(fx.cmd([...args, 'recover', '--recovery-exclusions-stdin'], { session: null, recoveryInputFd: -1 }).exitCode, 0);
+  assert.equal(fx.cmd([...args, 'start-over'], { session: null }).exitCode, 0);
+  assert.equal(fx.cmd([...args, 'start-over'], { session: null }).exitCode, 0);
+  assert.equal(fx.rows().filter(row => row.event === 'recovery-choice').length, 1);
+  const answered = fx.run();
+  for (const change of [{ action: 'recover' }, { version: 1 }, { policy: {} }]) {
+    const rows = answered.rows.map(row => row.event === 'recovery-choice' ? { ...row, ...change } : row);
+    const forged = { ...answered, rows };
+    assert.ok(recoveryState(forged).problem);
+    assert.ok(recoveryConsumption(forged, 'ENG-1', 'feat/eng-1-export', 2, pending.requestId));
+  }
+  for (const version of [1, 2]) {
+    const invalidated = recoveryState({ ...answered, rows: [...answered.rows,
+      { event: 'recovery-invalidate', version, requestId: pending.requestId, reason: 'remote-changed', at }] });
+    if (version === 1) assert.ok(invalidated.problem);
+    else assert.equal(invalidated.request, null);
+  }
+  const retry = fx.cmd(['start', 'launch', 'ENG-1']);
+  assert.equal(retry.exitCode, 0, retry.err.join('\n'));
+  assert.equal(fx.claude.starts().length, 2);
+  assert.equal(existsSync(path.join(attemptFolder(fx.state, 'launch', 'ENG-1', 2), 'cache', 'unfinished-files')), false);
+  assert.deepEqual(readFileSync(index), bytes);
+  assert.equal(readFileSync(path.join(old, 'work', 'source.js'), 'utf8'), 'unfinished\n');
+  assert.notEqual(fx.cmd([...args, 'start-over'], { session: null }).exitCode, 0);
+  const consumed = fx.run();
+  assert.ok(recoveryState(consumed).consumed.has(pending.requestId));
+  const lastStart = consumed.rows.findLast(row => row.event === 'start' && row.key === 'ENG-1');
+  assert.ok(recoveryConsumption({ ...consumed, rows: [...consumed.rows, { ...lastStart, outcome: 'void', at }] },
+    'ENG-1', 'feat/eng-1-export', 2, pending.requestId), 'void never refunds raw consumption');
 });
 
 test('present retry publishes one edit among fifty tracked files within the shared cap', t => {

@@ -16,6 +16,7 @@ import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 const emptyPolicy = () => ({ body: Buffer.alloc(0), verify() {} });
 
 test('one recovery budget charges repeated reads and writes and stops at the common boundaries', () => {
+  assert.deepEqual(RECOVERY_CAPS, { entries: 2000, file: 8 * 1024 * 1024, bytes: 64 * 1024 * 1024, milliseconds: 20_000 });
   let now = 0;
   const budget = recoveryBudget(() => now);
   for (let n = 0; n < RECOVERY_CAPS.entries; n += 1) budget.entry();
@@ -192,11 +193,79 @@ test('per-read checks use the relevant ancestor chain but publication rechecks e
   before = budget.counts().entries;
   reader.read(path.join(root, 'a', 'file'));
   assert.equal(budget.counts().entries - before, one);
-  assert.equal(one, 9, 'three two-parent checks and open/two descriptor inspections are charged');
+  assert.equal(one, 5, 'one two-parent check and open/two descriptor inspections are charged');
   writeFileSync(path.join(root, 'a', 'file'), 'changed');
   reader.read(path.join(root, 'b', 'file'));
   assert.throws(() => reader.verify(), /captured file changed/u);
 });
+
+test('six pinned ancestors cost nine actual inspections per full read, followed by full final verification', t => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'recovery-six-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'a/b/c/d/e');
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'file');
+  writeFileSync(file, 'original');
+  const budget = recoveryBudget(() => 0), reader = stableReader(root, budget);
+  reader.pin(dir);
+  let probes = 0, reads = 0;
+  for (const name of ['lstatSync', 'openSync', 'fstatSync']) {
+    const original = fs[name];
+    t.mock.method(fs, name, (...args) => { probes += 1; return original(...args); });
+  }
+  const read = fs.readSync;
+  t.mock.method(fs, 'readSync', (...args) => { reads += 1; return read(...args); });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const before = budget.counts().entries;
+  assert.equal(reader.read(file).body.toString(), 'original');
+  assert.equal(probes, 9);
+  assert.equal(budget.counts().entries - before, probes);
+  assert.equal(reads, 1, 'unchanged content is read in full');
+  reader.verify();
+  assert.equal(probes, 16, 'all six original parents and the captured leaf are inspected again');
+  assert.equal(budget.counts().entries - before, probes);
+});
+
+for (const boundary of ['before-open', 'after-open', 'during-read', 'before-verify', 'optional-absent']) {
+  test(`original ancestry rejects replacement at ${boundary}`, t => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'recovery-race-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const dir = path.join(root, 'parent'), moved = path.join(root, 'moved');
+    mkdirSync(dir);
+    const file = path.join(dir, 'file');
+    writeFileSync(file, 'original');
+    const reader = stableReader(root, recoveryBudget(() => 0));
+    reader.pin(dir);
+    let replaced = false;
+    const replace = () => {
+      if (replaced) return;
+      replaced = true;
+      renameSync(dir, moved);
+      mkdirSync(dir);
+      if (boundary !== 'optional-absent') writeFileSync(file, 'original');
+    };
+    if (boundary === 'after-open' || boundary === 'during-read') {
+      const name = boundary === 'after-open' ? 'openSync' : 'readSync';
+      const original = fs[name];
+      t.mock.method(fs, name, (...args) => {
+        const result = original(...args);
+        replace();
+        return result;
+      });
+      syncBuiltinESMExports();
+      t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    }
+    if (boundary === 'optional-absent') replace();
+    const check = () => {
+      reader.read(file, { optional: boundary === 'optional-absent', before: boundary === 'before-open' ? replace : () => {} });
+      if (boundary === 'before-verify') replace();
+      reader.verify();
+    };
+    assert.throws(check, /parent changed/u);
+    assert.equal(replaced, true);
+  });
+}
 
 function classifierFixture(t, format = 'sha1') {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'recovery-classifier-')));
@@ -737,6 +806,45 @@ test('one offer accounts observable IO before effects and shares exact preconsum
       }
     }
   }
+});
+
+test('only verified index-content refusal survives inspection cleanup as unavailable', t => {
+  const fx = offerFixture(t);
+  const index = path.join(fx.git, 'index');
+  const original = readFileSync(index);
+  for (const kind of ['checksum', 'unsupported']) {
+    const bytes = Buffer.from(original);
+    if (kind === 'checksum') bytes[bytes.length - 1] ^= 1;
+    else bytes.writeUInt32BE(4, 4);
+    writeFileSync(index, bytes);
+    const offered = takeKeptFiles({ ...fx.options, inspectOnly: true });
+    assert.equal(offered.unavailableIndex, true, JSON.stringify(offered));
+    assert.equal(offered.manifest, undefined);
+    assert.deepEqual(readFileSync(index), bytes);
+    assert.equal(existsSync(path.join(fx.options.cache, '.recovery-classifier')), false);
+    assert.equal(existsSync(path.join(fx.options.cache, '.recovery-stage')), false);
+    assert.equal(takeKeptFiles(fx.options).unavailableIndex, undefined, 'post-answer failure is never a new attended opportunity');
+  }
+  const failed = takeKeptFiles({ ...fx.options, inspectOnly: true, remove() { throw new Error('cleanup failed'); } });
+  assert.ok(failed.problem);
+  assert.equal(failed.unavailableIndex, undefined);
+  for (const dir of ['.recovery-classifier', '.recovery-stage']) rmSync(path.join(fx.options.cache, dir), { recursive: true, force: true });
+  let now = 0;
+  const expired = takeKeptFiles({ ...fx.options, inspectOnly: true, budget: recoveryBudget(() => now),
+    remove(...args) { rmSync(...args); now = 20_000; } });
+  assert.equal(expired.unavailableIndex, undefined);
+  assert.match(expired.why, /deadline/u);
+  const stat = fs.lstatSync;
+  let indexChecks = 0;
+  t.mock.method(fs, 'lstatSync', (file, ...args) => {
+    if (file === index && ++indexChecks === 1) writeFileSync(index, 'changed during failure verification');
+    return stat(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const changed = takeKeptFiles({ ...fx.options, inspectOnly: true });
+  assert.equal(changed.unavailableIndex, undefined);
+  assert.match(changed.why, /captured file changed/u);
 });
 
 test('metadata, budget and cleanup refusals publish nothing and retain the source', (t) => {

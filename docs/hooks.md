@@ -1928,6 +1928,13 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   write-ahead start; remote-change invalidation persists. Incomplete ledger/unsupported recovery state refuses.
   The pending gate survives generic resumes and unrelated halts. Explicit recovery-time pattern snapshots
   are the sole new classifier source; no arbitrary configuration reads or child grants are added.
+  A safely verified malformed/unsupported index on an absent unknown-history retry may create a version-2
+  unavailable-offer request, only after successful cleanup and within the original recovery budget.
+  Its command permits only `--recovery-action start-over`: recover and policy input refuse before input reads.
+  This still requires independent attendance and exact single-use authority; the initial refusal starts nothing.
+  Unsafe identity, policy, cleanup or exhausted-budget failures create no request. Repairing the index does not
+  promote an unavailable request. An answered retry parked unreconciled permanently retires that opportunity,
+  without consuming a start or passing its policy to unrelated work.
 - **The write allowlist of a session no Human attends** (`lib/unattended-write.mjs`). A session its own unattended
   mark holds, read by the hook payload's session id, and every subagent of it, writes only the places below. A call that
   writes anything and names a target that climbs with `..` from a folder it names, as `<worktree>/a/out/../x`,

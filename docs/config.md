@@ -3107,6 +3107,14 @@ An absent issue branch is not proof it was never published. When the exact sourc
 branch and the branch is now confirmed absent, unfinished files are suppressed as a reset, with source retained.
 Otherwise a qualifying absent retry waits for an attended **recover** or **start-over** choice. Remote read
 failure never counts as absence. Failed pre-request inspection blocks that retry; it is not start-over consent.
+There is one narrow attendance path for a malformed or unsupported retained index: after safely reading and
+verifying its bytes and original parents, successful scratch and unused-target cleanup, and with the original
+budget still available, the absent unknown-history retry records an **unavailable-offer** request. Its version-2
+record permits only attended **start-over**, never recover or exclusion input. The first call still fails without
+a child, consuming start or published files. The retained source stays intact. A later authenticated start-over
+omits only the unfinished-file offer and consumes the exact request once; repairing the index never upgrades
+that request. Unsafe identity, authority, policy, cleanup and exhausted-budget failures remain blocked with no
+new request. Request construction, serialization and the final locked append share the original budget.
 The request names this repository/run, issue/branch, exact source start/end/kept
 rows and next attempt; another source or a consumed start cannot reuse it, even if that start later becomes void.
 Observed remote changes invalidate the request persistently; unseen forge creation/deletion history is not proved.
@@ -3146,6 +3154,11 @@ authenticated answer its matching resume; malformed/incomplete relevant state gr
 must still be resolved separately. The consuming write-ahead start records the request before child launch.
 After an answer, the exact retry gets the first available planner slot only if already ready; dependencies,
 state, parallel limits and start caps still apply. Both `next` and the locked start checks use this ordering.
+If that answered retry is subsequently parked unreconciled on its bound branch, its exact recovery opportunity
+is permanently retired from the ordered ledger. Unrelated eligible work can proceed without inheriting its
+request or policy. Reopening the issue never revives the old answer; a new opportunity needs a new attended
+answer. Retirement writes no consuming start and removes no retained files. An unanswered request, a different
+issue's park, nonterminal blocking or an unrelated halt does not retire consent or relax eligibility.
 Legacy retained attempts can receive a new recovery-time choice/policy without rewriting historical starts.
 Use the updated driver/CLI for this workflow: older installed drivers may ignore these records; downgrade
 enforcement is not claimed.
@@ -3166,8 +3179,9 @@ uses its ordinary bounded lock wait, not that classifier clock. Metadata and sub
 spend that budget too. Paths support at most 4,096 encoded bytes and 128 components; composed paths have the same
 limits. Decoding and normalized prefix representation are conservatively charged before allocation against the
 same byte budget. Filename decoding preserves exact UTF-8 bytes, including a leading BOM.
-Each read checks its relevant trusted-root-to-parent chain, retaining the original pins; final publication checks
-all pinned parents and captured files. Every actual inspection is charged. A positive repository ignore match
+Each full read checks its relevant trusted-root-to-parent chain after no-follow open and before content,
+retaining original pins and both descriptor identity checks; final publication checks all pinned parents and
+captured files, including unchanged files and metadata. Every actual inspection is charged. A positive repository ignore match
 can prune a directory only when validated HEAD/index membership proves it contains no tracked descendants.
 This proof does not infer absence of external exclusions. Gitlinks are refused without descending into them or
 discarding eligible regular siblings. Individual ineligible files can be left out; exhaustion, unavailable classification or staging

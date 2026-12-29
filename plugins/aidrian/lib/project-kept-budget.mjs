@@ -71,7 +71,7 @@ export function stableReader(root, budget) {
     }
     return chain;
   };
-  const pin = (dir, optional = false) => {
+  const ensure = (dir, optional = false) => {
     const chain = chainOf(dir);
     for (const at of chain) {
       if (!parents.has(at)) {
@@ -82,7 +82,10 @@ export function stableReader(root, budget) {
             try {
               lstatSync(at);
             } catch (error) {
-              if (error.code === 'ENOENT') return false;
+              if (error.code === 'ENOENT') {
+                whole(chain.slice(0, chain.indexOf(at)));
+                return false;
+              }
               throw error;
             }
           }
@@ -91,11 +94,15 @@ export function stableReader(root, budget) {
         parents.add(at);
       }
     }
-    whole(chain);
+    return chain;
+  };
+  const pin = (dir, optional = false) => {
+    const chain = ensure(dir, optional);
+    if (chain) whole(chain);
     return chain;
   };
   const read = (file, { optional = false, before = () => {} } = {}) => {
-    const chain = pin(path.dirname(file), optional);
+    const chain = ensure(path.dirname(file), optional);
     if (!chain) {
       budget.entry();
       return null;
@@ -121,14 +128,17 @@ export function stableReader(root, budget) {
         at += got;
       }
       budget.entry();
-      if (identity(start) !== identity(fstatSync(fd, { bigint: true }))) throw new Error('recovery file changed during full read');
-      whole(chain);
+      const end = fstatSync(fd, { bigint: true });
+      if (!end.isFile() || end.nlink !== 1n || identity(start) !== identity(end)) throw new Error('recovery file changed during full read');
       const previous = captured.get(file);
       if (previous !== undefined && previous !== identity(start)) throw new Error('recovery captured file changed');
       captured.set(file, identity(start));
       return { body, mode: Number(start.mode) };
     } catch (error) {
-      if (optional && error.code === 'ENOENT') return null;
+      if (optional && error.code === 'ENOENT') {
+        whole(chain);
+        return null;
+      }
       const why = error.code ? `filesystem ${error.code}` : error.message;
       throw new Error(`recovery read refused: ${why}`, { cause: error });
     } finally {

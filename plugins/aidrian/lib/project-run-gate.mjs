@@ -89,7 +89,7 @@ import { decisionStoreFolder, decisionStoreFolders, readRecordedDecision } from 
 import { DECISION_SCOPE, recordedDecision, writeDecisionFile } from './project-decision.mjs';
 import { fenceFor, writeIssueFile } from './project-issue-text.mjs';
 import { keptLines, keptPrompt } from './project-kept.mjs';
-import { fileOfferLines, fileOfferPrompt } from './project-kept-files.mjs';
+import { fileOfferLines, fileOfferPrompt, jsonBytes } from './project-kept-files.mjs';
 import { appendToRun, attendedProblem, haltOf, latestHalt, issueBranch, planNext, planRun, readCapped, readRun, recordedHead, runFolder, runPlace, runsFolder, RUN_ID, SERIAL, withRunLock } from './project-run.mjs';
 import { RECOVERY_REQUEST, recoveryAction as validRecoveryAction, recoveryBinding, recoveryConsumption, recoveryInstructions, recoveryRequest, recoverySource, recoveryState, sameRecovery, sameObservation } from './project-recovery-choice.mjs';
 import { readRecoveryInput, storeRecoveryPolicy, loadRecoveryPolicy } from './project-recovery-policy.mjs';
@@ -1004,12 +1004,15 @@ function observeRecovery({ state, run, key, branch, attempt, observation, custod
     if (request && request.binding.key !== key) return { problem: recoveryInstructions(request) };
     if (request && (!sameObservation(request.observedBranch, observation.remote)
       || (observation.needsPolicy === true && current.choice?.action === 'recover' && !current.choice.policy))) {
-      rows.push({ event: 'recovery-invalidate', version: 1, requestId: request.requestId,
+      rows.push({ event: 'recovery-invalidate', version: request.version, requestId: request.requestId,
         reason: !sameObservation(request.observedBranch, observation.remote) ? 'remote-changed' : 'policy-needed', at: iso(Date.now()) });
       request = null;
     }
     if (observation.observeOnly) return { rows, disposition: {} };
     if (!binding) return { rows, disposition: {} };
+    if (observation.unavailableIndex && (observation.remote.kind !== 'absent' || observation.needsPolicy !== false || !budget)) {
+      return { problem: 'unavailable recovery requires verified absence and its original budget' };
+    }
     const source = recoverySource(fresh, key);
     if (observation.remote.kind === 'absent' && source.onForge === true) return { rows, disposition: { suppress: 'the previously published source branch is absent; retained files are preserved' } };
     if (request && current.choice) return { rows, disposition: {
@@ -1020,9 +1023,19 @@ function observeRecovery({ state, run, key, branch, attempt, observation, custod
     if (request) return { rows, disposition: { problem: recoveryInstructions(request) } };
     if (observation.needsPolicy === undefined && observation.remote.kind === 'absent') return { rows, disposition: { inspect: true } };
     if (observation.remote.kind === 'present' && !observation.needsPolicy) return { rows, disposition: {} };
-    const pending = recoveryRequest(binding, Date.now(), observation.remote, observation.needsPolicy);
+    const pending = recoveryRequest(binding, Date.now(), observation.remote, observation.needsPolicy, observation.unavailableIndex === true);
+    if (observation.unavailableIndex) {
+      // Bound the ledger-cap stringify, append stringify/row strings, join, final string and UTF-8 write.
+      // Include existing append metadata/open/read/write probes, without changing ordinary callers.
+      const size = jsonBytes([...rows, pending]) + 2;
+      budget.file(size);
+      budget.bytes(size * 6);
+      for (let n = 0; n < 8; n += 1) budget.entry();
+      budget.time();
+    }
     return { rows: [...rows, pending], disposition: { problem: recoveryInstructions(pending) } };
-  }, { waitMs: budget ? Math.min(1000, budget.time()) : 1000 });
+  }, { waitMs: budget ? Math.min(1000, budget.time()) : 1000,
+    ...(observation.unavailableIndex ? { beforeAppend: () => budget.time() } : {}) });
   if (written.problem) return { problem: written.problem };
   const disposition = written.disposition;
   if (disposition.policyDescriptor) {
@@ -1038,6 +1051,7 @@ function answerRecovery({ project, opened, run, requestId, action, session, elig
   if (current.problem) return refuse(current.problem);
   const request = current.request;
   if (!request || request.requestId !== requestId) return refuse('the recovery request is stale, consumed or unavailable');
+  if (request.version === 2 && (action !== 'start-over' || exclusions)) return refuse('the unfinished-file offer is unavailable; only start-over without policy is permitted');
   if (current.choice && (exclusions || current.choice.action !== action)) return refuse('the recovery request already has a different answer');
   if (endedIn(opened.found)) return refuse(`the run ${run} ended`);
   const unrelated = latestHalt(opened.found);
@@ -1065,7 +1079,7 @@ function answerRecovery({ project, opened, run, requestId, action, session, elig
     const halt = latestHalt(fresh);
     if (halt && halt.kind !== 'recovery') return { problem: 'another halt appeared while answering recovery' };
     if (!sameObservation(request.observedBranch, observation)) return {
-      rows: [{ event: 'recovery-invalidate', version: 1, requestId, reason: 'remote-changed', at: iso(now) }],
+      rows: [{ event: 'recovery-invalidate', version: request.version, requestId, reason: 'remote-changed', at: iso(now) }],
       invalidated: true,
     };
     let policy;
@@ -1076,7 +1090,7 @@ function answerRecovery({ project, opened, run, requestId, action, session, elig
         return { rows: [], already: true };
       }
       if (body !== undefined) policy = storeRecoveryPolicy({ state: opened.state, folder: runFolder(opened.state, run), requestId, body, budget });
-      const answer = { event: 'recovery-choice', version: 1, requestId, action, actor: session, at: iso(now), ...(policy ? { policy } : {}) };
+      const answer = { event: 'recovery-choice', version: request.version, requestId, action, actor: session, at: iso(now), ...(policy ? { policy } : {}) };
       budget.bytes(Buffer.byteLength(JSON.stringify(answer)));
       budget.time();
       return { rows: [answer] };

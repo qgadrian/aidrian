@@ -165,20 +165,28 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  // The branch the plan resolved through is kept for the `review` section, which runs after it and ties a pull request
-  // to this plan by it (session-snapshot-review.mjs tiedTo); it is no key of the `progress` section itself. A progress
-  // read that failed leaves it null, so no review is ever tied to a plan the section could not finish reading.
-  const plan = { branch: null };
-  section('progress', () => {
-    const found = progressSection(ctx, planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors), errors);
-    plan.branch = found?.branch ?? null;
-    return shownProgress(found);
-  });
-  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), plan.branch)));
+  planSections(ctx, { section, errors, changes, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
   return { ...out, ticket: out.tickets?.[0] ?? null, errors: SECTIONS.filter((name) => errors.has(name)) };
+}
+
+// The `progress` and `review` sections, which run in that order and share one value: the branch of the checkout the
+// plan resolved to, which `review` ties its pull request to that plan by (session-snapshot-review.mjs tiedTo). It is no
+// key of the `progress` section itself, and it is read only here, so the two sections stay independent reads of
+// independent sources — a plan of a checkout, the newest pull request of the ledger — with the one thing that says
+// whether they are the same task passed between them.
+// A progress read that failed, or a plan resolved through a checkout on no branch, leaves it null, and `tied` is then
+// false: no review is ever tied to a plan the section could not finish reading.
+function planSections(ctx, { section, errors, changes, groups }) {
+  let branch = null;
+  section('progress', () => {
+    const found = progressSection(ctx, groups(), errors);
+    branch = found?.branch ?? null;
+    return shownProgress(found);
+  });
+  if (changes) section('review', () => shownReview(reviewSection(ctx, changes(), branch)));
 }
 
 // The tickets ticketsOf gives (lib/session-links.mjs), each key through displayText, from the change requests the prs

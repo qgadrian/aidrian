@@ -106,7 +106,7 @@ test('the read is one bounded tail, with no cursor beside its order and no size 
     assert.ok(url.includes(`limit=${ROWS}`), `the read lost its bound: ${url}`);
   }
   // The measurement behind the number those assertions pin: on 2.7.0 five pages that really held 100 entries answered
-  // 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, against the 8 MB the shared reader spends on a whole session, while
+  // 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, against the 8 MiB the shared reader spends on a whole session, while
   // this tail answered 5 to 20 KB. A few rows is what a hook can afford, and the route caps `limit` at 200 anyway.
   assert.ok(messageRoute('http://127.0.0.1:49374', 'a/b').includes('a%2Fb'));
 });

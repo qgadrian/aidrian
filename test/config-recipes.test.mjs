@@ -8,6 +8,11 @@ import test from 'node:test';
 
 import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { cliCall } from './cli-call.mjs';
+import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { decide } from '../plugins/aidrian/lib/rules/main-checkout/checkout.mjs';
+import { check as publicText } from '../plugins/aidrian/lib/rules/github/public-text.mjs';
+import { judgeTrackerWrite } from '../plugins/aidrian/lib/tracker-guard.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const RECIPES = path.join(ROOT, 'plugins/aidrian/recipes');
@@ -235,29 +240,67 @@ const CONFIG_GATED = {
 // the offer promises it in, and the words it may not be promised in behind a key.
 const TRACKER_FIRST_RULE = /whatever `tracker\.enabled` says\s+lets no session merge or mark a pull request ready through a tracker's own tool/u;
 
+// A project at `dir` whose config.json is `config`, for a guard called in this process.
+function projectWith(t, config) {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-gated-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, ...config }));
+  return dir;
+}
+
+// What each named key is worth, from the guard's own answer rather than from its source. Every row calls the guard
+// twice, once with the key and once without, so a key that stops gating, or starts, fails here. The main-checkout row
+// asserts the direction the offer's claim rests on, that nothing happens without the key; the refusal it gives with the
+// key is owned by the hook cases that build a real checkout.
+test('each prerequisite the offer names is the one the guard itself waits on, from its own answer', (t) => {
+  const names = { human: 'the Human', agent: 'the agent' };
+  const call = { session_id: 'gate-1', agent_id: 'a1b2c3', agent_type: 'aidrian:explorer', tool_name: 'Bash', tool_input: { command: 'ls' }, cwd: '/' };
+  const gate = (agents) => gateDenial(call, { agents, names }, { root: '/', state: '/' })?.reason ?? null;
+  assert.equal(gate({}), null, 'with no `agents` key the per-agent gate judges nothing');
+  assert.match(gate({ '*': { deny: ['Bash'] } }) ?? '', /Bash/u, 'with the key the gate refuses the tool it names');
+
+  // A real main checkout, because the write rule answers from git: without one it returns null whatever the key says,
+  // so a fixture with no repository could not tell the key's two states apart at all.
+  const checkout = projectWith(t, { git: { mainCheckout: { guard: true } } });
+  // process-proof: the write rule compares the checkout git reports with the project's main one, so only a repository
+  // git made can put the key's two answers side by side.
+  execFileSync('git', ['init', '-q', checkout]);
+  writeFileSync(path.join(checkout, 'README.md'), '# widgets\n');
+  const guardKey = (guard) => writeFileSync(path.join(checkout, '.aidrian/config.json'), JSON.stringify({ version: 1, git: { mainCheckout: { guard } } }));
+  const write = () => decide(['README.md'], checkout, false, 'write');
+  assert.match(write() ?? '', /a tracked file in the main checkout/u, 'with the guard key on the write rule refuses a write in the main checkout');
+  guardKey(false);
+  assert.equal(write(), null, 'with the key off the same write in the same checkout is judged by nothing');
+
+  const plain = projectWith(t, {});
+  const watched = projectWith(t, { github: { publicText: { patterns: ['widgets'] } } });
+  const body = (dir) => { writeFileSync(path.join(dir, 'body.md'), 'widgets ship on Monday\n'); return `gh pr create --title t --body-file ${path.join(dir, 'body.md')}`; };
+  assert.equal(publicText(body(plain), { cwd: plain, env: {} }), null, 'with no patterns `public-text` judges no text');
+  assert.match(publicText(body(watched), { cwd: watched, env: {} }) ?? '', /`github\.publicText\.patterns` pattern `widgets`/u,
+    'with patterns it refuses the word they name');
+
+  const tracker = { provider: 'linear', workspace: { expect: 'https://linear.app/example' }, team: { key: 'ABC', values: ['Example team'] } };
+  const judged = (enabled) => {
+    const dir = projectWith(t, { tracker: { ...tracker, enabled } });
+    const { config } = loadConfig({ root: dir, paths: { config: '.aidrian/config.json' } });
+    return judgeTrackerWrite(config, 'mcp__linear__save_issue', { team: 'Example team' }, null)?.reason ?? null;
+  };
+  assert.equal(judged(false), null, 'with `tracker.enabled` false the judgement does not run, key and list and all');
+  assert.match(judged(true) ?? '', /workspace/u, 'with it true the call is judged against the session`s workspace record');
+});
+
 test('the offer promises no check a default project never gets, and the keys it names are the ones that arm them', () => {
-  const publicText = readFileSync(path.join(ROOT, 'plugins/aidrian/lib/rules/github/public-text.mjs'), 'utf8');
-  assert.match(publicText, /if \(!patterns\.length && !words\.length\) continue;/u, '`public-text` is no longer armed by patterns and words alone');
-  assert.match(publicText, /config\?\.github\.publicText\.patterns \?\? \[\]/u, 'the patterns `public-text` reads are no longer github.publicText.patterns');
-  // The per-agent gates come from the `agents` key, which the gate hook's own first line states.
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-agent-gates.mjs'), 'utf8').split('\n')[0],
-    /per-agent tool gates, `agents` in config\.json/u, 'the agent gate no longer reads the `agents` key');
-  // The main-checkout write refusal is behind the project's own guard key, and the tracker's write-tools judgement
-  // behind its key, while the tracker hook's first rule binds whatever that key says. Without these three reads the
-  // offer could name a key for a check that stopped needing one, and this case would stay green.
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/lib/rules/main-checkout/checkout.mjs'), 'utf8'),
-    /if \(!config\.git\.mainCheckout\.guard\) return null;/u, 'the main-checkout write refusal no longer waits on the guard key');
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/lib/tracker-guard.mjs'), 'utf8'),
-    /if \(!tracker\.writeTools\.some\(/u, 'the tracker judgement no longer reads tracker.writeTools');
-  // The hook returns before that judgement for any `enabled` but exactly true, so the key alone is not the whole
-  // prerequisite: a tracker half configured, or disabled, carries the list and gets none of the checks.
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-tracker-pre.mjs'), 'utf8'),
-    /if \(!project \|\| config\.tracker\.enabled !== true\) return;/u, 'the tracker hook no longer returns early on an enabled flag that is not true');
+  // What each key is worth is asserted from the guards' own answers, in the case above. Read here is only the thing no
+  // guard answer can give: the words the offer quotes of the tracker hook's first rule, which it promises
+  // unconditionally and so may not have taken from a rule the key governs.
   const trackerHook = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-tracker-pre.mjs'), 'utf8').replace(/\s+/gu, ' ');
   assert.match(trackerHook, /First, whatever the working copy's `tracker\.enabled` says, the project run rule/u,
     'the tracker hook`s first rule now waits on tracker.enabled, so the offer may no longer promise it unconditionally');
   assert.match(trackerHook, /no session merges or marks a pull request ready through a tracker's tool/u,
     'that first rule no longer holds a merge or a ready mark, which is what the offer promises of it');
+  assert.match(trackerHook, /if \(!project \|\| config\.tracker\.enabled !== true\) return;/u,
+    'the tracker hook no longer returns before the judgement on an enabled flag that is not true');
   // Three of the four recipes this flow offers set none of the three keys a recipe could set, so a promise with no key
   // beside it would be false for most of what the flow writes.
   const unset = names.filter((name) => !has(recipe(name), 'git.mainCheckout.guard'));

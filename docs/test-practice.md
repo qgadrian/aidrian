@@ -67,8 +67,8 @@ request needs a merge commit. Push and release check the latest commit only, not
 version files. Missing history or an unreadable input fails the check, and such a run opens with that
 failing read and names no commit: it never gets as far as the report. A checkout without the history the
 running mode asks for fails before it reads any module, which locally is a merge base with
-`origin/main` and in Actions HEAD's first parent, both parents for a pull request, so a checkout cut to a
-depth that keeps those still passes; a module's own read can fail after it has read others. Run the focused test explicitly when
+`origin/main` and in Actions HEAD's first parent, both parents for a pull request. Keeping that history is
+what lets the guard go on to the modules, where a module's own read can still fail after it has read others. Run the focused test explicitly when
 the changed-test selection omits it.
 
 The guard checks added lines where a token starts, from the callee through the closing parenthesis,

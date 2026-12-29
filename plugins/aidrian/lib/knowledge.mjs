@@ -312,9 +312,9 @@ export function indexedPaths(buckets) {
 // within budget or no longer indexed, is an error under "fail" too, and a warning under "warn", so under "fail" every
 // pin states its doc's size now: a pin left above its doc is headroom to grow back to the old pin, which is the ratchet
 // going slack, and `lint budget --pin` lowers and drops pins to close it.
-// `complete` is whether `buckets` is every bucket the project indexes: false when an index could not be read, and then no
-// pin is called stale, since the bucket that did not load may name the doc or tag it. The caller reports that read
-// failure; this check never reads an unreadable index as a doc that is gone or as one within a budget it is not held to.
+// `complete` is whether `buckets` is every bucket the project indexes: false when an index could not be read, and then
+// only the `always` totals are reported, since the bucket that did not load may name a doc or carry the tags that decide
+// which budget a doc is held to. The caller reports that read failure; this check judges no doc off a partial index.
 // Returns { problems, warnings, summary, always, pins }: `always` is { bytes, budget, buckets: { <id>: bytes } }, for
 // aidrian report docs, and `pins` the baseline that pins every doc over budget now, at its size, for `lint budget --pin`.
 export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untaggedDocBytes = null, enforce = 'warn', baseline = {} }, { complete = true } = {}) {
@@ -335,7 +335,11 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
   const pins = {};
   const pinned = new Set();
   const repin = 'run aidrian lint budget --pin';
-  for (const [doc, tags] of docs) {
+  // While a bucket is missing, no doc and no pin below is judged. That bucket may name a doc, and it may carry the tags
+  // that decide which budget a doc is held to, so every verdict here would be read off an index this check knows is
+  // partial: a doc within its tagged budget would be judged against the untagged one, and a pin the project needs would
+  // be named as one to drop. The caller reports the read that failed, which is the one thing to fix first.
+  for (const [doc, tags] of complete ? docs : []) {
     const bytes = size(doc);
     const [key, limit, why] = tags.length
       ? ['taggedDocBytes', taggedDocBytes, `every route to ${tags.join(', ')} reads it whole: split it into a short rule card and a reference, or drop its tags so only search finds it`]
@@ -356,8 +360,6 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
     else warnings.push(`${over}, pinned in knowledge.budgets.baseline: ${why}`);
   }
   // Same headroom, where the doc fell under its budget or left the index: the pin would cap it at the old size again.
-  // While a bucket is missing no pin is judged here at all: that bucket may name the doc, or carry the tags that decide
-  // which budget it is held to, so a pin this list called stale could be a pin the project still needs.
   for (const doc of complete ? Object.keys(baseline).filter((each) => !pinned.has(each)) : []) {
     const state = docs.has(doc) ? 'is within its budget' : 'is not an indexed doc';
     (fail ? problems : warnings).push(`knowledge.budgets.baseline pins ${doc}, which ${state}: drop the pin; ${repin}`);

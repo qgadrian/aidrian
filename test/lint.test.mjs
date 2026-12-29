@@ -418,7 +418,7 @@ test('aidrian lint budget reports an index it could not read, and judges no pin 
   assert.doesNotMatch(unread.stderr, /drop the pin|not an indexed doc/u, 'the doc of an unread index is not reported as gone');
 
   // Two buckets may index one doc, and its budget uses the tags of both: with the bucket that tags it unread, the doc
-  // is still named, by the bucket that loaded, and would read as untagged and so within the unlimited untagged budget.
+  // is still named, by the bucket that loaded, and reads as untagged, so another budget would decide it.
   writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
   writeFileSync(path.join(dir, '.aidrian/knowledge/plain.json'), JSON.stringify({ dir: 'kb', description: 'The same doc, with no tag.', docs: { 'a.md': { summary: 'A.' } } }));
   assert.equal((await lint()).status, 0, 'the two buckets together keep the doc tagged, at its pin');
@@ -426,6 +426,13 @@ test('aidrian lint budget reports an index it could not read, and judges no pin 
   const halfRead = await lint();
   assert.equal(halfRead.status, 1);
   assert.doesNotMatch(halfRead.stderr, /drop the pin|is within its budget/u, 'a pin is not called stale while the bucket that tags its doc is unread');
+
+  // The same doc, where the untagged budget is the stricter one: judged as untagged it would be over a budget it is not
+  // held to, and its pin asked to come down to a size the tagged budget never objected to.
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 50, untaggedDocBytes: 10, enforce: 'fail', baseline: { 'kb/a.md': 40 } } } }));
+  const stricter = await lint();
+  assert.equal(stricter.status, 1);
+  assert.doesNotMatch(stricter.stderr, /over knowledge\.budgets\./u, 'no doc is judged over a budget while the bucket that tags it is unread');
 
   // A folder with no project folder lints the default budget, as it did before index errors became problems here.
   const bare = tempDir(t);

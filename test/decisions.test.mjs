@@ -673,7 +673,12 @@ test('the review rules\' fix-cost stop resolves to decide under decide-reversibl
     return found.slice(1);
   });
   assert.deepEqual(named[1], named[0], 'the doc names the rules\' command');
-  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/skills/pr-review-loop/SKILL.md'), 'utf8'), /cost stop is a `scope` decision for `aidrian decisions resolve`/u);
+  // The loop meets the stop as a status now (lib/review/scope-stop.mjs), so its SKILL.md names that status and its
+  // own reference, and that reference names the status, its exit code, and the same resolve command.
+  assert.match(readFileSync(path.join(ROOT, 'plugins/aidrian/skills/pr-review-loop/SKILL.md'), 'utf8'), /\| `scope_decision` \|.*`references\/review-plan\.md`/u);
+  const plan = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/pr-review-loop/references/review-plan.md'), 'utf8');
+  assert.match(plan, /`scope_decision` \(exit 12\)/u, 'the loop\'s reference names the status and its exit code');
+  assert.deepEqual(plan.match(command)?.slice(1), named[0], 'and the same resolve command');
   const [domain, kind, words] = named[0];
   const keys = Object.keys(loadVocab().reversibility);
   const reversible = Object.fromEntries(words.split(',').map((word, i) => [keys[i], word === 'yes']));

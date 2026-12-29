@@ -371,6 +371,10 @@ read could not read.
 The row holds no reason, doc path, or doc text.
 The log has no way to take a row back, so a repeated `resolve` writes a second row, with the same `key`, and the report counts one decision per `key`.
 
+`aidrian pr review` reads these rows: a `decision_made` row of domain `backlog` and class `backlog-rank`, logged at or
+after a [Proportion stop](review.md#the-proportion-stop) was raised, is what clears that stop. It is the one place a row
+of this log decides a command's answer, so a project that turns `telemetry` off raises no such stop.
+
 ### `decision_confirmed` and `decision_overridden`: when the Human answers
 
 `aidrian decisions set` and `undo` write one row once the doc changed: `decision_confirmed` for `set confirmed`,

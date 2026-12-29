@@ -1320,6 +1320,55 @@ The limit: the plan reads the merge-base diff, so a file whose conflict a merge 
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path
 selects no flow.
 
+### The Proportion stop
+
+Nine rounds of fixes cost more than the findings they answer. The review rules' § Proportion says to stop and price the
+rest when the fixes outgrow the change or a finding comes back at a spot already fixed, and `aidrian pr review` now
+returns that stop as a status instead of leaving it to a session to notice while it dispatches fixes.
+
+Every round that would be `fix_required` reads the same mechanical signals the [extra-round](#extra-rounds) check reads
+(`converging`, `looping`, `drifting`, `bloating`), from the same round history, and carries them in the result as
+`proportion`: `signals`, `unknown`, `reasons`, `evidence`, and `stopping`. A round before the second one reads none:
+no finding can have come back, and the only fix measured would be the change under review. `converging` and `drifting`
+are reported and stop nothing. `looping` and `bloating` do:
+
+- **`bloating`**, the fixes since round 1 past `BLOAT_PERCENT` of the lines of code the pull request first added.
+- **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
+  itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
+  is open work the review has not closed, and the signal reports it without stopping anything. A round in between whose
+  findings are not itemized, such as one that passed, cannot say either way, so it stops nothing.
+  `proportion.evidence.returned` lists the loops that do stop, each with its two rounds, file, and line.
+
+The status is `scope_decision` (exit 12). It carries everything `fix_required` carries, the findings and flows to fix
+included, so nothing is lost: the stop asks for a decision before the next fix pass, not instead of one.
+
+**How it clears.** Only a recorded scope decision clears it, never a flag an agent passes. The session runs § Proportion's
+own command, which the status prints as `proportion.record`:
+
+```bash
+aidrian decisions resolve --domain backlog --class backlog-rank --reversible no,no,no,no
+```
+
+Under `decide` that command logs a [`decision_made` row](dispatch-log.md#decision_made-and-decision_escalated-when-resolve-answers),
+and the next call proceeds to `fix_required`. The row names no pull request, so what ties it to this stop is its time:
+the stop is raised first, on this pull request's record (`state.scope`, with the head and round it fired on), and only a
+row of that domain and class logged at or after it counts. Two pull requests stopped at once in one project therefore
+share one decision, which is the known limit. Once cleared, the stop stays cleared for the pull request: one decision
+covers the rest of the review, and every later round reports the signals and goes on, with `proportion.cleared` naming
+the row. The record of the stop is this machine's own, as the round cap's cause is: no copy posts it, and a machine that
+continues the review from the posted record reads the signals itself and asks for the decision again.
+
+Under `decisions.mode` `"ask"`, the default, `resolve` answers `ask` and logs `decision_escalated`, which clears nothing:
+the Human decides, as § Proportion says. Two of its three options need no clearance, since each ends the `fix_required`
+round by itself — the open findings whose disposition is `accepted_residual` recorded as accepted residuals, or the pull
+request split. With `telemetry.enabled` false nothing can log the row at all, so no stop is raised: the signals are
+reported, `proportion.not_enforced` says why, and the round goes on. A dispatch log that cannot be read keeps the stop
+and says which read failed, in `proportion.decision_unread`.
+
+The stop changes nothing about what blocks a merge: `scope_decision` is no finished outcome, so the
+[merge guard](hooks.md#merge-guard) refuses the head as it does for `fix_required`. The round cap and its extra rounds
+are unchanged too.
+
 ### Earlier heads of the branch
 
 A pass on a head after the first one reviewed, by a command or an agent, is told that no earlier head of the branch was

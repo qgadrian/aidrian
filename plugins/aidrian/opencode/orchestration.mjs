@@ -56,6 +56,12 @@ export function projectSpecialistId(id) {
   return typeof id === 'string' && /^[a-z0-9][a-z0-9-]*$/u.test(id);
 }
 
+// A profile name a session can record. It sits here, beside the other shared validators, because the row that reads a
+// routing record's name and the apply that writes one have to agree on it, and they live in different modules.
+export function validProfileName(name) {
+  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name);
+}
+
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function customId(id, catalog = {}) {
   const nativeOnly = typeof id === 'string' && /^[a-z][a-z0-9_-]{0,79}$/u.test(id);
@@ -441,7 +447,10 @@ function choiceModel(choices, id) {
 }
 
 // Routing only, on a root that confirmed no restriction: set a listed packaged specialist's model and refuse nothing.
-// The catalog-bound gate makes a key from any other writer, such as a hand-edited metadata, inert rather than routable.
+// The catalog-bound gate binds which agent IDs a record may route, never which model values it may carry or who wrote
+// it: a key naming anything but a packaged catalog specialist is inert whoever wrote it, while a key naming one is
+// routed on the shape check in `reference` alone, with no availability, provider-allowlist or consent check behind it.
+// What such a record can and cannot reach is stated in full in docs/providers/opencode.md#named-model-profiles.
 function routeFromRecord(event, catalog, record) {
   const input = event.input;
   if (input.sessionID !== undefined || input.model !== undefined) return;

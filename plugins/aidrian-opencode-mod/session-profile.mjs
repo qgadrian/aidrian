@@ -1,9 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import { setTimeout as delay } from 'node:timers/promises';
 import { sessionId } from '../aidrian/lib/hosts/opencode-dispatch.mjs';
-import { coordinator, nativeConsent, nativeName, reference } from '../aidrian/opencode/orchestration.mjs';
+import { coordinator, nativeConsent, nativeName, reference, validProfileName } from '../aidrian/opencode/orchestration.mjs';
 import { planTable, routingTable } from './assignment-table.mjs';
-import { validProfileName } from './rows.mjs';
 
 // The routing half of a profile, which only an assignments-only apply writes and only a non-coordinator root uses.
 // It is in the key set below, so a coordinator apply, which rewrites that whole set, removes a stale record.

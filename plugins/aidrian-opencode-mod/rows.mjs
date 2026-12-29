@@ -1,4 +1,4 @@
-import { coordinator } from '../aidrian/opencode/orchestration.mjs';
+import { coordinator, validProfileName } from '../aidrian/opencode/orchestration.mjs';
 
 // Keep theme lookup in the view so an open cockpit follows theme changes.
 function span(text, tone = 'base', bold = false) {
@@ -93,10 +93,6 @@ export function rows(snapshot, detail = false, settings = {}) {
   if (settings.audits !== false && audits?.untriaged) result.push([span(`🔎 Untriaged findings: ${audits.untriaged}`)]);
   if (settings.progress !== false) result.push(...progressRows(progress, detail));
   return result;
-}
-
-export function validProfileName(name) {
-  return typeof name === 'string' && /^[a-z][a-z0-9-]{0,47}$/u.test(name);
 }
 
 // Which half of a profile governs a root is the root's own agent: a dispatch from another primary is routed from the

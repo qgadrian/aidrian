@@ -4,11 +4,13 @@
 //
 // The route is the background service's `GET /api/session/{id}/message`. The service records itself in
 // `<XDG_STATE_HOME>/opencode/service.json`, so the only thing a reader needs from its environment is a home folder.
-// Two things this proof does NOT do, both deliberate:
+// Three things this proof does NOT do, all three deliberate:
 //
 // - It never runs `opencode api`. That command starts a background service when the state folder records none
 //   (`opencode serve --service`), so a hook that shelled out to it could start a server as a side effect of a read.
 //   A plain `fetch` reads the service that is there and nothing else.
+// - It never pages. One read of a bounded tail answers the question it asks, and following the cursor would both make
+//   every request one the route refuses beside an order and cost more than a hook can spend (ROWS, and messageRoute).
 // - It never keeps a message's text. `projectRows` carries the type, the id and the time of each entry and drops
 //   every other field, because the route returns the Human's typed prompt and every tool result with it
 //   (lib/hosts/opencode-transcript.mjs holds the same rule for the shared reader).
@@ -23,8 +25,14 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-export const PAGE = 100;
-// One page, bounded as the shared reader's pages are (lib/hosts/opencode-history.mjs reads with ms: 10000). A service
+// The rows one read asks for, and the whole of what bounds its size: this proof reads a bounded tail of a session and
+// never pages. On 2.7.0 a read asking for 100 entries answered 196 KB for the 26 one session had, and about 885 KB
+// where 100 were there, so a long session runs past the shared reader's own bounds
+// (lib/hosts/opencode-transcript.mjs: 20 pages, 8 MB) inside one conversation, while this tail answered 5 to 17 KB.
+// Reachability is the question here, and a tail answers it: the newest entries are also what a reader of attendance
+// would want, since `typedSince` asks what happened last.
+export const ROWS = 3;
+// One read, bounded as the shared reader's pages are (lib/hosts/opencode-history.mjs reads with ms: 10000). A service
 // that recorded itself and then stopped leaves the record behind, so a read of it must end rather than hang.
 export const READ_MS = 10000;
 const text = (value) => typeof value === 'string' && value.length > 0 && value.length <= 4096;
@@ -71,13 +79,17 @@ export function serviceRoute(file) {
 export const TYPES = Object.freeze(['agent-switched', 'model-switched', 'location-switched', 'user', 'synthetic',
   'system', 'skill', 'shell', 'assistant', 'compaction', 'idle']);
 
-// One page of a session's messages, oldest first, or the page after `cursor`, of one entry type when `type` names one.
-// A type the route does not know is refused with 400 rather than ignored, so an unknown one is left out here.
-// The order is carried onto the page after a cursor as well: no run here has paged, live or in tests, so a later page
-// must not quietly ask for a different order than the first.
-export function messageRoute(origin, sessionID, { limit = PAGE, cursor, type } = {}) {
-  const query = new URLSearchParams({ limit: String(limit), order: 'asc' });
-  if (text(cursor)) query.set('cursor', cursor);
+// The tail of a session's messages, newest first, of one entry type when `type` names one. A type the route does not
+// know is refused with 400 rather than ignored, so an unknown one is left out here.
+// It takes no cursor and no size, and a caller that passes either gets this request anyway. Both are deliberate:
+// - The route refuses a cursor beside an order, `400 InvalidCursorError: Cursor cannot be combined with order`.
+//   Asking for both is therefore not a read this proof can make at all, and a cursor here would make every read one.
+//   A reader that must have every entry drops the order on the pages after the first instead — that is the shape
+//   lib/hosts/opencode-transcript.mjs visitMessages uses — and this proof is not that reader.
+// - The size is the bound, so it is not the caller's to raise. The route caps `limit` at 200
+//   (`400 InvalidRequestError: Expected a value less than or equal to 200`), which is no bound a hook can afford.
+export function messageRoute(origin, sessionID, { type } = {}) {
+  const query = new URLSearchParams({ limit: String(ROWS), order: 'desc' });
   if (TYPES.includes(type)) query.set('type', type);
   return `${origin}/api/session/${encodeURIComponent(sessionID)}/message?${query}`;
 }
@@ -94,7 +106,10 @@ export function projectRows(page) {
   }));
 }
 
-// What the run reports: how many entries of each type the page held, and the first and last time in it. No text.
+// What the run reports: how many entries of each type the read held, the oldest and newest time in it, and whether the
+// session holds more than the tail asked for. No text. The two times are the smallest and largest, not the first and
+// last row, so they say the same thing whichever order the route was asked for — the read above asks for the newest
+// first, where a row's position is the reverse of its age.
 // `rows: null` is the shape of a read that gave no page — a refusal, a status the reader cannot use, or a service that
 // did not answer — and is never a page of none: an empty page reports `count: 0`. A caller that collapsed the two
 // would read a session the service refused or never answered for as a session nobody has typed into.
@@ -103,13 +118,17 @@ export function describe(rows, { status, cursor } = {}) {
   const types = {};
   for (const row of rows) types[row.type ?? 'unknown'] = (types[row.type ?? 'unknown'] ?? 0) + 1;
   const times = rows.map((row) => row.time).filter((time) => time !== null);
-  return { status, count: rows.length, types, first: times.at(0) ?? null, last: times.at(-1) ?? null, more: text(cursor) };
+  return { status, count: rows.length, types, oldest: times.length ? Math.min(...times) : null,
+    newest: times.length ? Math.max(...times) : null, more: text(cursor) };
 }
 
-// One authenticated read of one page, with no child process and no retry. A service that recorded itself and then
-// stopped, a read that outruns its bound, and a body that is not a page each answer `status: 'unreachable'` with no
+// One authenticated read of one bounded tail, with no child process, no retry and no second request. The cursor the
+// route answers with is reported and never sent back: following it is what the order this read asks for refuses, and
+// what the size of a page makes unaffordable. A caller reads it as "the session holds more than this", nothing else.
+// A service that recorded itself and then stopped, a read that outruns its bound, and a body that is not a page each
+// answer `status: 'unreachable'` with no
 // rows, which is a failed read and not an absence of entries. Nothing here throws, so no caller is left with a
-// rejection in place of the shape it branches on. The bound is `ms`, READ_MS unless a caller shortens it, which is
+// rejection in place of the shape it branches on. The bound on time is `ms`, READ_MS unless a caller shortens it, which is
 // what lets a test hold it against a service that accepts a connection and then answers nothing: a stopped service is
 // refused at once and never reaches the bound, so that case alone leaves it unexercised.
 export async function readPage(route, sessionID, { ms = READ_MS, ...query } = {}, call = fetch) {
@@ -133,7 +152,7 @@ export async function readPage(route, sessionID, { ms = READ_MS, ...query } = {}
 }
 
 // `node scripts/opencode-service-route-proof.mjs <sessionID> [type]` from any process of the account that runs
-// OpenCode. It reads one page of that session, of one entry type when a known one is named, and prints the shape alone.
+// OpenCode. It reads the tail of that session, of one entry type when a known one is named, and prints the shape alone.
 // Its four refusals are distinct on purpose: no session id, no such entry type, no record to read, and a record whose
 // service did not answer are four different things, and only the last is a failed read of a service that is there.
 export async function main(argv = process.argv.slice(2), env = process.env) {

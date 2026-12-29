@@ -226,8 +226,8 @@ export default {
   },
   // A marked call reads under its standard name, as the shell tool reads as Bash and the file tools as Edit and Write.
   hookInput: (input) => (payloadMark(input) ? standardPayload(input) : input),
-  // Its file tools and their inputs, from the tool schemas of OpenCode 2.4.1's source (core/src/tool/plugin/), not from a
-  // recorded live payload: `write` { path, content }, `edit` { path, oldString, newString, replaceAll }, and `patch`
+  // Its file tools and their inputs, as its own tool schemas declare them and not as a recorded live payload shows
+  // them: `write` { path, content }, `edit` { path, oldString, newString, replaceAll }, and `patch`
   // { patchText } in the `*** Begin Patch` format. A call reaches a hook as Edit or Write with its input as OpenCode
   // gave it, and lib/hosts/index.mjs fileEditOf reads it by `raw_tool_name`, the name this list holds.
   fileEditTools: ['edit', 'write', 'patch'],

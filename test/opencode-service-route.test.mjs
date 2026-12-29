@@ -10,7 +10,7 @@ import { promisify } from 'node:util';
 // Above the probe on purpose: a module that launches for its effects does so while the probe is imported, which is
 // before any test body runs. `atImport` is what the probe's own import started, and must be nothing.
 import { launches, resetLaunches } from './launch-spy.mjs';
-import { describe as shapeOf, main, messageRoute, projectRows, readPage, READ_MS, serviceFile, serviceRoute, TYPES }
+import { describe as shapeOf, main, messageRoute, projectRows, readPage, READ_MS, ROWS, serviceFile, serviceRoute, TYPES }
   from '../scripts/opencode-service-route-proof.mjs';
 
 const atImport = launches.slice();
@@ -54,9 +54,12 @@ test('a projected row carries the type, the id and the time, and no message text
   assert.equal(projectRows(null), null);
 });
 
-test('the reported shape counts the entries of each type and the span of the page alone', () => {
-  assert.deepEqual(shapeOf(projectRows(PAGE), { status: 200, cursor: 'cur_next' }),
-    { status: 200, count: 2, types: { user: 1, assistant: 1 }, first: 1798539937834, last: 1798539941928, more: true });
+test('the reported shape counts the entries of each type and the span of the read alone', () => {
+  const span = { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928, more: true };
+  assert.deepEqual(shapeOf(projectRows(PAGE), { status: 200, cursor: 'cur_next' }), span);
+  // The read asks for the newest entry first, so the span must not be taken from the page's own order: the same two
+  // rows reversed are the same two times. A positional first and last would report them the other way round.
+  assert.deepEqual(shapeOf(projectRows(PAGE).reverse(), { status: 200, cursor: 'cur_next' }), span);
   assert.deepEqual(shapeOf(null, { status: 404 }), { status: 404, rows: null });
 });
 
@@ -89,21 +92,31 @@ test('the record is found from the command environment alone, XDG_STATE_HOME inc
   assert.equal(serviceFile({}, '/home'), '/home/.local/state/opencode/service.json');
 });
 
-test('the route asks for one ascending page, then follows the cursor', () => {
+test('the read is one bounded tail, with no cursor beside its order and no size a caller can raise', () => {
   assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one'),
-    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc');
-  // The order is carried onto the page after a cursor too. No run has paged, live or in tests, so a later page asking
-  // for a different order than the first would be a difference nothing here would notice.
-  assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { cursor: 'cur_next', limit: 2 }),
-    'http://127.0.0.1:49374/api/session/ses_one/message?limit=2&order=asc&cursor=cur_next');
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=3&order=desc');
+  // Both halves of the request, against every option a caller can pass. On 2.7.0 the route answered a cursor beside
+  // an order with 400 InvalidCursorError, so a request carrying both is one this proof could never make; and the size
+  // is the bound, so a caller cannot raise it past what a hook can spend. Either coming back fails here.
+  for (const options of [undefined, {}, { type: 'user' }, { cursor: 'cur_next' }, { cursor: 'cur_next', type: 'user' },
+    { limit: 200 }, { limit: 200, cursor: 'cur_next' }]) {
+    const url = messageRoute('http://127.0.0.1:49374', 'ses_one', options);
+    assert.ok(!url.includes('cursor'), `a cursor reached the route: ${url}`);
+    assert.ok(url.includes('order=desc'), `the read lost its order: ${url}`);
+    assert.ok(url.includes(`limit=${ROWS}`), `the read lost its bound: ${url}`);
+  }
+  // The bound itself, with the measurement behind it: on 2.7.0 a read asking for 100 entries answered 196 KB for the
+  // 26 one session held and about 885 KB where 100 were there, against the 8 MB the shared reader spends on a whole
+  // session. A few rows is what a hook can afford, and the route caps `limit` at 200 whatever this asks for.
+  assert.ok(ROWS > 0 && ROWS <= 10, `the read asks for ${ROWS} rows`);
   assert.ok(messageRoute('http://127.0.0.1:49374', 'a/b').includes('a%2Fb'));
 });
 
 test('one entry type can be asked for alone, and only a type the route knows', () => {
   assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { type: 'user' }),
-    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc&type=user');
-  assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { cursor: 'c', type: 'synthetic' }),
-    'http://127.0.0.1:49374/api/session/ses_one/message?limit=100&order=asc&cursor=c&type=synthetic');
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=3&order=desc&type=user');
+  assert.equal(messageRoute('http://127.0.0.1:49374', 'ses_one', { type: 'synthetic' }),
+    'http://127.0.0.1:49374/api/session/ses_one/message?limit=3&order=desc&type=synthetic');
   // The route refuses an unknown type with 400 rather than ignoring it, so one never reaches it from here.
   for (const type of ['notatype', '', null, 'USER', 'user; drop']) {
     assert.ok(!messageRoute('http://127.0.0.1:49374', 'ses_one', { type }).includes('type='), `${type} reached the route`);
@@ -169,16 +182,18 @@ test('a page reaches the probe only with the service header, and a refusal reads
   const { port, env, asked } = await stub(t);
 
   assert.deepEqual(await main(['ses_one'], env),
-    { status: 200, count: 2, types: { user: 1, assistant: 1 }, first: 1798539937834, last: 1798539941928, more: true });
+    { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928, more: true });
 
   // The Human's own prompts asked for apart, which is the read that leaves every other entry's text unrequested.
   assert.equal((await main(['ses_one', 'user'], env)).status, 200);
 
   const wrong = { origin: `http://127.0.0.1:${port}`, authorization: 'Basic wrong' };
   assert.deepEqual(await readPage(wrong, 'ses_one'), { status: 401, rows: null, cursor: undefined });
-  assert.deepEqual(asked.map(call => call.url), ['/api/session/ses_one/message?limit=100&order=asc',
-    '/api/session/ses_one/message?limit=100&order=asc&type=user',
-    '/api/session/ses_one/message?limit=100&order=asc']);
+  // Three runs, three requests, and each one the bounded tail: the fixture page answers with a `cursor.next`, which
+  // `more: true` above reports and no run follows. A paging loop added here would show up as a fourth request.
+  assert.deepEqual(asked.map(call => call.url), ['/api/session/ses_one/message?limit=3&order=desc',
+    '/api/session/ses_one/message?limit=3&order=desc&type=user',
+    '/api/session/ses_one/message?limit=3&order=desc']);
 
   // No session id, an entry type the route does not know, and no service record where the command can read it each
   // report the absence rather than reading.
@@ -201,7 +216,7 @@ test('a session the service does not hold reads as no rows, and a session with n
   // A page of none is the other thing, and must not read the same: the service answered, and the answer is zero.
   assert.deepEqual(await readPage(route, 'ses_empty'), { status: 200, rows: [], cursor: null });
   assert.deepEqual(await main(['ses_empty'], env),
-    { status: 200, count: 0, types: {}, first: null, last: null, more: false });
+    { status: 200, count: 0, types: {}, oldest: null, newest: null, more: false });
 });
 
 test('a record whose service has stopped is a failed read, not an absence, and never a rejection', async t => {

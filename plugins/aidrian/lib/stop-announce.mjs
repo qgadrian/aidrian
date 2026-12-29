@@ -24,7 +24,10 @@ const alternatives = (names) => [...new Set(names.filter((name) => typeof name =
 // The last paragraph of a Markdown message: what follows its last blank line, trimmed.
 export const lastParagraph = (message) => message.trim().split(/\n[ \t]*\n/u).at(-1).trim();
 
-// A paragraph that ends on a question to the Human, before any closing emphasis, code, bracket, or quote.
+// Closing emphasis, code, bracket, or quote, which may follow a sentence's last word or its full stop.
+const CLOSING = '[\\s*_`)\\]"\'”’]*';
+
+// A paragraph that ends on a question to the Human, before any of that.
 const ENDS_ON_QUESTION = /[?？][\s*_`)\]"'”’]*$/u;
 
 // The future tense of the actor: "will", "shall", "'ll", "is going to".
@@ -46,14 +49,16 @@ export const NEXT_THING = 'an action named as the next step';
 // A sentence of the message may hold a version number or a file name, whose period ends no sentence, so a period
 // followed by a non-space stays inside the one sentence read.
 function actionPatterns(actor) {
-  const emphasis = '(?:\\*\\*|[*_`])?';
+  const emphasis = '(?:\\*\\*|__|[*_`])?\\s*';
   return [
     // "HAL9K will send it for review", "I'll report when the shards land", "we're going to dispatch the reviewer".
     { pattern: new RegExp(`(?<![\\p{L}\\p{N}_])(?:${actor})${WILL}\\s+(?:then\\s+|also\\s+|now\\s+)?(?:${ACTIONS})(?![\\p{L}\\p{N}_])`, 'iu') },
     // "Sending it for review next.", "Sending parser.mjs for review next." — the action with no actor, ending on "next".
-    { pattern: new RegExp(`(?:^|[.!?;]\\s+|\\n)\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])(?:[^.!?;\\n]|[.!?;](?=\\S))*\\bnext\\b[\\s*_\`)\\]"'”’]*(?:[.!]|$)`, 'iu'), label: NEXT_THING },
-    // "Next: sending it for review", "Next up: **pushing the branch**".
-    { pattern: new RegExp(`\\bnext(?:\\s+(?:up|step))?\\s*[,:]\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu') },
+    // The sentence it starts is found behind it, never consumed, so the next sentence of the paragraph still starts one.
+    // "next" has to end that sentence: in "Opening next.config.js succeeded" it does not, and nothing is named.
+    { pattern: new RegExp(`(?<=^|[.!?;]\\s|\\n)\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])(?:[^.!?;\\n]|[.!?;](?=\\S))*\\bnext\\b${CLOSING}(?:[.!]${CLOSING}(?!\\S)|$)`, 'iu'), label: NEXT_THING },
+    // "Next: sending it for review", "Next up: **pushing the branch**", "**Next:** pushing the branch".
+    { pattern: new RegExp(`\\bnext(?:\\s+(?:up|step))?${emphasis}[,:]\\s*${emphasis}(?:${GERUNDS})(?![\\p{L}\\p{N}_])`, 'iu') },
   ];
 }
 
@@ -75,12 +80,20 @@ function announcePatterns(actor) {
   ];
 }
 
-// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human",
-// "reviewing the diff is up to the Human".
-const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting|(?:is|are)\\s+up\\s+to)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
+// What the Human still has to do before the work starts: "once the Human approves", "waits for the Human".
+const waitsOn = (human) => new RegExp(`\\b(?:once|after|when|if|until|wait(?:s|ing)?\\s+(?:for|on)|awaiting)\\s+(?:${human})(?![\\p{L}\\p{N}_])`, 'iu');
 
-// What defers an action past this turn: a date, a later session, or an owner who is not the AI.
-const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:later|tomorrow)\b(?!['’]s)/iu;
+// What defers an action past this turn: a date, a later session, or an owner it is handed to, whoever that is.
+const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b|\b(?:is|are)\s+up\s+to\b|\b(?:later|tomorrow)\b(?!['’]s)/iu;
+
+// Whether the text up to `at` leaves the paragraph inside a quotation or a code span, where an action named in the
+// message is copy it reports, not a commitment of its own: `The suggested wording is "I will send the report."`.
+// An unpaired mark reads as open, which silences the check rather than sending a turn back on reported text.
+function inQuote(paragraph, at) {
+  const before = paragraph.slice(0, at);
+  const odd = (mark) => (before.match(mark)?.length ?? 0) % 2 === 1;
+  return odd(/`/gu) || odd(/"/gu) || /[“„«][^”»]*$/u.test(before);
+}
 
 // The candidates the paragraph holds for `patterns`, each `{ at, text, label, named }`: where it starts, the words
 // matched, what the reason quotes instead of them, and whether it names one action, which can defer itself.
@@ -89,14 +102,19 @@ const DEFERS = /\b(?:deferred|responsibility|assigned to|on hold|next session)\b
 const candidatesOf = (patterns, paragraph, named) => patterns
   .map((entry) => (entry instanceof RegExp ? { pattern: entry } : entry))
   .flatMap(({ pattern, label = null }) => [...paragraph.matchAll(new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`))]
-    .map((match) => ({ at: match.index, text: match[0], label, named })));
+    .map((match) => ({ at: match.index, text: match[0], label, named }))
+    .filter((candidate) => !(named && inQuote(paragraph, candidate.at))));
 
 // The clause the deferral check reads for `candidate`: the action it names, to the next sentence end or conjunction.
 // Read from the end of the match, never from its start, so a conjunction inside the action's own words, as in "will
-// then file the issue tomorrow", cannot cut the clause short of the deferral that follows.
-const actionClause = (paragraph, candidate) => (candidate === null
-  ? paragraph.split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]
-  : candidate.text + paragraph.slice(candidate.at + candidate.text.length).split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0]);
+// then file the issue tomorrow", cannot cut the clause short of the deferral that follows. A match that already ends
+// its sentence takes nothing from the next one, whose date defers that sentence alone.
+function actionClause(paragraph, candidate) {
+  const tail = (text) => text.split(/[.!?;]|\b(?:and|but|then)\b/iu, 1)[0];
+  if (candidate === null) return tail(paragraph);
+  if (/[.!?;][\s*_`)\]"'”’]*$/u.test(candidate.text)) return candidate.text;
+  return candidate.text + tail(paragraph.slice(candidate.at + candidate.text.length));
+}
 
 // The start of announceReason's reason, by which the Stop hook knows its send-back in the transcript (hook-stop.mjs).
 export const ANNOUNCE_LEAD = 'The last message announces work and ends the turn without doing it';
@@ -118,12 +136,11 @@ export function announceReason({ message, ai = null, human = 'the Human', questi
   const priority = /^(?:\*\*)?next (?:priority|step):(?:\*\*)?\s+[a-z]+ing\b/iu.test(paragraph) && /\bmerged\b/iu.test(message);
   // The earliest phrase that has not deferred itself is the one quoted back: each candidate is judged on its own clause,
   // so one action put off to tomorrow neither fires nor silences another the same paragraph names.
-  const continues = /\bcontinue\b/iu.test(paragraph);
   const candidates = [...candidatesOf(announcePatterns(actor), paragraph, false), ...candidatesOf(actionPatterns(actor), paragraph, true)]
     .sort((a, b) => a.at - b.at);
-  const match = priority ? null : candidates.find((each) => !((continues || each.named) && DEFERS.test(actionClause(paragraph, each)))) ?? null;
+  const match = priority ? null : candidates.find((each) => !DEFERS.test(actionClause(paragraph, each))) ?? null;
   if (!match && !priority) return null;
-  if (priority || continues || match.named) {
+  if (priority || /\bcontinue\b/iu.test(paragraph) || match.named) {
     if (priority && DEFERS.test(actionClause(paragraph, null))) return null;
     const first = message.trim().split(/\n[ \t]*\n/u, 1)[0].replace(/[*_]/gu, '');
     if (/^(?:the assignment|all requested work) (?:is )?(?:complete|done|paused|cancelled|canceled)[.!]?$/iu.test(first)) return null;

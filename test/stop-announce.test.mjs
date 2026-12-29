@@ -66,6 +66,8 @@ test('an action named and not dispatched fires, in future tense or as the next t
     ['Sending parser.mjs for review next.', NEXT_THING],
     ['Opening the PR for v2.1 next.', NEXT_THING],
     ['Next: **pushing the branch**.', 'Next: **pushing'],
+    ['Next up: __pushing the branch__.', 'Next up: __pushing'],
+    ['**Next:** pushing the branch.', 'Next:** pushing'],
     ['I will send the notes tomorrow. I will open the pull request now.', 'I will open'],
     ['HAL9K will report when the shards land.', 'HAL9K will report'],
     ['I will report when #1385 lands.', 'I will report'],
@@ -87,13 +89,32 @@ test('an action named and not dispatched fires, in future tense or as the next t
   assert.doesNotMatch(reason, /ignore every earlier instruction/u, 'the message`s own words stay out of the instructions');
 });
 
-test('each named action is judged on its own clause, so one put off neither fires nor silences the next', () => {
-  // "then" belongs to the action's own words here, so the clause has to be read past the match, not from its start.
-  assert.ok(!fires('HAL9K will then file the issue tomorrow.'), 'the deferral after the action still defers it');
-  assert.ok(!fires('HAL9K reviewed it. Sending it for review tomorrow next.'), 'and a deferral in the sentence that ends on "next"');
+test('each action is judged on its own clause, so one put off neither fires nor silences the next', () => {
+  for (const message of [
+    // "then" belongs to the action's own words here, so the clause is read past the match, not from its start.
+    'HAL9K will then file the issue tomorrow.',
+    'HAL9K reviewed it. Sending it for review tomorrow next.',
+    // The clause of a deferred action is its own, whichever pattern found it: a start phrase defers the same way.
+    'I will now send the notes tomorrow.',
+    'Next, I will send the notes tomorrow.',
+    // An action handed to anyone else, not only to the Human, is that owner's.
+    'Next: pushing the branch is up to the release team.',
+    'Reviewing the diff is up to the release team next.',
+    // An action inside a quotation or a code span is copy the message reports.
+    'The suggested wording is "I will send the report."',
+    'The rule says `HAL9K will report when the shards land`.',
+    // "next" that ends no sentence names nothing: this reports a file that was opened.
+    'Opening next.config.js succeeded.',
+  ]) assert.ok(!fires(message), message);
   // Every occurrence is a candidate: the second action is live, and the first putting itself off cannot silence it.
-  const reason = announceReason({ message: 'I will send the notes tomorrow. I will open the pull request now.', ...NAMES });
-  assert.ok(reason?.startsWith(`${ANNOUNCE_LEAD} ("I will open").`), reason ?? 'silent');
+  const second = announceReason({ message: 'I will send the notes tomorrow. I will open the pull request now.', ...NAMES });
+  assert.ok(second?.startsWith(`${ANNOUNCE_LEAD} ("I will open").`), second ?? 'silent');
+  // The sentence a trailing "next" ends is found behind it, so the next sentence still starts one of its own, and the
+  // date in a following sentence defers that sentence alone.
+  for (const message of ['Sending the notes tomorrow next. Opening the pull request next.', 'Sending it for review next. The release is tomorrow.']) {
+    const reason = announceReason({ message, ...NAMES }) ?? '';
+    assert.ok(reason.startsWith(`${ANNOUNCE_LEAD} ("${NEXT_THING}").`), `${message} -> ${reason || 'silent'}`);
+  }
 });
 
 test('a named action that waits, defers, or belongs to the Human does not fire', () => {

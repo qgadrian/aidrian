@@ -16,13 +16,14 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 
 // The production loader, so a doc's path is normalized as the command normalizes it and no spelling of a bucket's `dir`
 // can make this test disagree with the command. Only the repository's own source is passed, never a developer's
-// `.aidrian.local.json` one, so neither its docs nor a malformed index of its own can decide this file's result.
+// `.aidrian.local.json` one, so its docs never reach the terms below.
+// Index validity is `aidrian check`'s, which `npm run check:static` runs; this file judges terms alone and asserts
+// nothing about `errors`, because those also carry the local file's own problems, which no committed index can fix.
+// A committed index this cannot read loses the pages the rows name, which the last case reports.
 function ownBuckets() {
   const project = findProject(ROOT);
   const own = project.sources.filter((source) => !source.local);
-  const { buckets, errors } = loadKnowledge({ ...project, sources: own });
-  assert.deepEqual(errors, [], "this repository's own knowledge indexes must be valid");
-  return buckets;
+  return loadKnowledge({ ...project, sources: own }).buckets;
 }
 
 const docsOf = (buckets) => buckets.flatMap((bucket) => bucket.docs);

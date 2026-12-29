@@ -90,10 +90,11 @@ check that the queries a session asks still reach the page that now owns the ans
 test: `test/knowledge-terms.test.mjs` does that for this repository, and `aidrian test changed` runs it for every edit
 under `.aidrian/knowledge/`.
 
-`aidrian check` warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets).
+`aidrian check` warns when the `always` docs together, a tagged doc, or an untagged doc where `untaggedDocBytes` is set,
+pass the [knowledge budgets](config.md#knowledge-budgets).
 Under `knowledge.budgets.enforce` `"fail"`, as here, the `always` total above `alwaysBytes` is an error outright, and a
-doc above its own budget is an error unless it is pinned in `knowledge.budgets.baseline` and still at or under its pin.
-A pin reaches that doc's own budget alone: it never excuses the combined `always` total, which a pinned `always` doc
+doc above its own cap is an error unless it is pinned in `knowledge.budgets.baseline` and still at or under its pin.
+A pin reaches that doc's own cap alone: it never excuses the combined `always` total, which a pinned `always` doc
 still counts toward.
 To find a leak, run `aidrian report docs --since 30d`, described in [the dispatch log](dispatch-log.md#doc-reads).
 The docs at the top of its list cost the most context, and a doc that every reader opens costs as much as an `always` doc.
@@ -210,10 +211,10 @@ with the closest one when the tag looks like a typo, and on a `description` stil
 A note counts the docs with no tags that are not `always`: no agent routes to them.
 It also fails when a `.md` file in a bucket has no entry in `docs`, because no agent would ever find it,
 when a summary is empty, longer than 160 characters, or more than one line, and when an `always` doc has no entry in `docs`.
-It warns when the `always` docs or a tagged doc pass the [knowledge budgets](config.md#knowledge-budgets),
-and fails when the `always` docs pass twice theirs. Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each
-of those warnings is an error instead ([enforcing the budgets](config.md#enforcing-the-budgets)), and the two budgets
-part ways:
+It warns when the `always` docs together, a tagged doc, or an untagged doc where `untaggedDocBytes` is set, pass the
+[knowledge budgets](config.md#knowledge-budgets), and fails when the `always` docs pass twice theirs.
+Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warnings is an error instead
+([enforcing the budgets](config.md#enforcing-the-budgets)), and the two budgets part ways:
 
 - A doc above its own budget, tagged or untagged, is an error, unless it is pinned in `knowledge.budgets.baseline` and
   still at or under its pin, where it stays a warning and the check passes. It is an error once it grows past the pin,

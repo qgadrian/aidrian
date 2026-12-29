@@ -55,11 +55,11 @@ test('a projected row carries the type, the id and the time, and no message text
 });
 
 test('the reported shape counts the entries of each type and the span of the read alone', () => {
-  const span = { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928, more: true };
-  assert.deepEqual(shapeOf(projectRows(PAGE), { status: 200, cursor: 'cur_next' }), span);
+  const span = { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928 };
+  assert.deepEqual(shapeOf(projectRows(PAGE), { status: 200 }), span);
   // The read asks for the newest entry first, so the span must not be taken from the page's own order: the same two
   // rows reversed are the same two times. A positional first and last would report them the other way round.
-  assert.deepEqual(shapeOf(projectRows(PAGE).reverse(), { status: 200, cursor: 'cur_next' }), span);
+  assert.deepEqual(shapeOf(projectRows(PAGE).reverse(), { status: 200 }), span);
   assert.deepEqual(shapeOf(null, { status: 404 }), { status: 404, rows: null });
 });
 
@@ -105,10 +105,9 @@ test('the read is one bounded tail, with no cursor beside its order and no size 
     assert.ok(url.includes('order=desc'), `the read lost its order: ${url}`);
     assert.ok(url.includes(`limit=${ROWS}`), `the read lost its bound: ${url}`);
   }
-  // The bound itself, with the measurement behind it: on 2.7.0 a read asking for 100 entries answered 196 KB for the
-  // 26 one session held and about 885 KB where 100 were there, against the 8 MB the shared reader spends on a whole
-  // session. A few rows is what a hook can afford, and the route caps `limit` at 200 whatever this asks for.
-  assert.ok(ROWS > 0 && ROWS <= 10, `the read asks for ${ROWS} rows`);
+  // The measurement behind the number those assertions pin: on 2.7.0 five pages that really held 100 entries answered
+  // 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, against the 8 MB the shared reader spends on a whole session, while
+  // this tail answered 5 to 20 KB. A few rows is what a hook can afford, and the route caps `limit` at 200 anyway.
   assert.ok(messageRoute('http://127.0.0.1:49374', 'a/b').includes('a%2Fb'));
 });
 
@@ -182,15 +181,15 @@ test('a page reaches the probe only with the service header, and a refusal reads
   const { port, env, asked } = await stub(t);
 
   assert.deepEqual(await main(['ses_one'], env),
-    { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928, more: true });
+    { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928 });
 
   // The Human's own prompts asked for apart, which is the read that leaves every other entry's text unrequested.
   assert.equal((await main(['ses_one', 'user'], env)).status, 200);
 
   const wrong = { origin: `http://127.0.0.1:${port}`, authorization: 'Basic wrong' };
   assert.deepEqual(await readPage(wrong, 'ses_one'), { status: 401, rows: null, cursor: undefined });
-  // Three runs, three requests, and each one the bounded tail: the fixture page answers with a `cursor.next`, which
-  // `more: true` above reports and no run follows. A paging loop added here would show up as a fourth request.
+  // Three runs, three requests, and each one the bounded tail: the fixture page answers with a `cursor.next` and no
+  // run follows it. A paging loop added here would show up as a fourth request.
   assert.deepEqual(asked.map(call => call.url), ['/api/session/ses_one/message?limit=3&order=desc',
     '/api/session/ses_one/message?limit=3&order=desc&type=user',
     '/api/session/ses_one/message?limit=3&order=desc']);
@@ -216,7 +215,22 @@ test('a session the service does not hold reads as no rows, and a session with n
   // A page of none is the other thing, and must not read the same: the service answered, and the answer is zero.
   assert.deepEqual(await readPage(route, 'ses_empty'), { status: 200, rows: [], cursor: null });
   assert.deepEqual(await main(['ses_empty'], env),
-    { status: 200, count: 0, types: {}, oldest: null, newest: null, more: false });
+    { status: 200, count: 0, types: {}, oldest: null, newest: null });
+});
+
+test('a page short of what was asked still carries a cursor, and the report claims nothing from it', async t => {
+  const { env, state } = await stub(t);
+  const route = serviceRoute(join(state, 'opencode', 'service.json'));
+  // Why the fixture is that shape, rather than a value a stub made up: read on 2026-12-29 on 2.7.0, `limit=200&
+  // order=desc` answered 87, 93 and 109 rows on three sessions -- every entry each of them had, well short of the
+  // limit -- and every one of those pages carried `cursor.next` all the same. Following one answered 200 with no rows,
+  // 50 bytes, and `cursor.next: null`. So a cursor comes back for any non-empty page, and a report that read one as
+  // "the session holds more" was false for every session whose entries all fit in one read.
+  assert.ok(PAGE.data.length < ROWS, 'the fixture page is not short of what the read asks for');
+  assert.equal(typeof (await readPage(route, 'ses_one')).cursor, 'string');
+  const shape = await main(['ses_one'], env);
+  assert.deepEqual(shape, { status: 200, count: 2, types: { user: 1, assistant: 1 }, oldest: 1798539937834, newest: 1798539941928 });
+  assert.ok(!('more' in shape), 'the report claims the session holds more than it read');
 });
 
 test('a record whose service has stopped is a failed read, not an absence, and never a rejection', async t => {

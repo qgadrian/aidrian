@@ -2883,10 +2883,12 @@ this obligation: a caused stop runs a check only where the turn's own transcript
 ([send-backs per turn](#send-backs-per-turn)), so on a host that writes none, or with no transcript to read, no check
 runs on it at all; and this check names no review step on a caused stop even where one does run.
 What that leaves is an obligation nothing has consumed, and no promise that anything names it later.
-Whether it is named again depends on its source still naming it at some later settled stop, which is not guaranteed:
-an open `dispatch_owed` row stays in the log and is read again at the next settled stop of that session, while a step
-only the turn held is gone once a new turn begins, and a step only the payload held returns only while the host still
-supplies it.
+Whether it is named again depends on its source still naming it at some later settled stop, which is not guaranteed.
+An open `dispatch_owed` row stays in the log, but a later settled stop reads that log only when nothing it is given
+names a step still pending, and not at all once the record is full, so the row is a source that outlives the turn
+rather than a reread any stop promises.
+A step only the turn held is gone once a new turn begins, and a step only the payload held returns only while the host
+still supplies it.
 A session that replies again after the announce send-back and goes idle inside that turn may also reach no further
 stop at all until something wakes it.
 So the obligation is not consumed, and it may still never be named: that is what telling checks apart by their own

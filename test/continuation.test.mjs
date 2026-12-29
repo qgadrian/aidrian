@@ -649,7 +649,9 @@ test('the stop an announce send-back caused names no obligation, and the next se
   const caused = await stop({ stop_hook_active: true, last_assistant_message: 'Still thinking about it.' });
   assert.deepEqual([caused.status, caused.stderr], [0, '']);
   assert.equal(readReviewNote(store(state), 'ses_root'), null, 'nothing is consumed on a caused stop either');
-  // The row is untouched, so the next settled stop names it: the obligation is deferred by one stop, never lost.
+  // The row is untouched and this stop is given nothing else, so it reads the log and names it. That is this fixture's
+  // own path and no promise of a later naming: a stop given a step still pending reads no log, a full record stops the
+  // read, and a session that goes idle inside that turn may reach no further stop at all.
   const settled = await stop();
   assert.equal(settled.status, 2);
   assert.match(settled.stderr, /requested a reviewer for #42\./u);

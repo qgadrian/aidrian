@@ -1442,9 +1442,23 @@ own plan ([The tie](#the-tie)), and a branch git would refuse, or one that reads
 `feat/👩‍💻`, whose zero-width joiner is a hidden character — ties nothing and is never compared; but a numbered pull
 request resolves by its number, so its state, its checks, and its ticket references stay rather than go with the name.
 Such a name shows as **null**: `headBranch` is the one key of the entry a reader can look a ref up by, and the hidden
-character spelled out, `feat/👩💻`, is a ref git resolves to another branch or to nothing, as a name cut at the 100 code
-points a displayed name keeps is. So the entry says the branch is unknown, which is what the tie reads it as, rather
-than a name that reads as another branch's.
+character spelled out, `feat/👩💻`, is a ref git resolves to another branch or to nothing. So the entry says the branch
+is unknown rather than a name that reads as another branch's, and the tie reads it as unknown too: both readers refuse
+that spelling.
+
+A name longer than the **100 code points a displayed name keeps** shows as null as well, and there the two readers
+part: the cap is on this displayed field alone, while [the tie](#the-tie) compares the ref the forge reported, whole. A
+cut name is another distinct ref again, so the field carries none of it; comparing a cut name would tie a plan to
+another branch, so the comparison takes the whole one. A branch git takes that is longer than the cap therefore gives
+`headBranch: null` and `review.tied: true` in one snapshot, and that pair is **no contradiction**: null in this field
+says the entry reports no name, not that the snapshot could not read one, and `tied` is itself what says the snapshot
+matched this entry's branch against the plan's own.
+The cap is kept on the field, rather than lifted for a ref, as the one gate every string either output passes: the
+comparison is already held to git's own 255 bytes, so this is no bound, and the only name it costs is a branch between
+100 code points and that limit, which no real branch carries, against making this key the one exception to the gate.
+What the cap never does is **cut** a ref — it nulls it — so no name that resolves to another branch leaves either
+output, whichever reader asked for it.
+
 The same call also names the repository that branch lives in, the entry's `headRepo`, which [the tie](#the-tie) reads
 and `prs` never shows, as `closes` is read and never shown: a branch name alone names a branch in every repository.
 Like every other number the section reads, both are as fresh as the cache's own minute, so they can be one push behind.

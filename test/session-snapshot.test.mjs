@@ -1793,6 +1793,18 @@ test('review: a head branch no reader may compare ties nothing, shows as null, a
   writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [{ ...stored.value.rows[0], headBranch: long }] } }), { mode: 0o600 });
   const cut = env.run(['--session', ID]).json;
   assert.deepEqual([cut.prs[0].number, cut.prs[0].headBranch, cut.errors], [7, null, []], 'the row stays, and its branch is no cut spelling of a ref');
+  // And there the two readers part: the cap is on this shown field alone, while the tie compares the ref headBranchOf
+  // validated, **whole**. So the same snapshot reports `headBranch: null` and `review.tied: true` for a branch git takes
+  // that the cap would cut — no contradiction: null in that field says the entry reports no name, not that the snapshot
+  // could not read one (docs/handoff.md#the-snapshot).
+  // process-proof: only git can put the checkout on that branch, and the branch the tie reads is the one git lists for it
+  git(env.dir, 'branch', '-m', long);
+  writeFileSync(plan, planText({ worktree: env.dir, branch: long, slices: ['complete', 'complete'] }));
+  const tied = env.run(['--session', ID]).json;
+  assert.deepEqual([tied.prs[0].number, tied.prs[0].headBranch, tied.errors], [7, null, []], 'the field carries no cut spelling of that ref either');
+  assert.equal(tied.review.tied, true, 'while the tie compared the whole ref and held: the checkout is on it and the plan names it');
+  assert.equal(env.run(['--session', ID, '--line']).stdout, 'PR ✓1 ✗0 ⏳0 · #7 · 📋 in review · round 1 · 3 open\n',
+    'so the row draws the review measure for a branch no output of this command prints');
 });
 
 // Which row of `prs` the record is read for, over the rows the prs section hands the section, newest first. The

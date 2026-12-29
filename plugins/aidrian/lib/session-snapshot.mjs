@@ -315,10 +315,19 @@ const capped = (cap) => (value) => (typeof value === 'string' ? displayText(valu
 // displayText leaves it whole, and **null** for every other value. It is the one shown key a reader can look a ref up
 // by, and displayText spells a hidden character out rather than refusing the text, which is right for a title or a path
 // and wrong for a ref: `feat/👩‍💻` would go out as `feat/👩💻`, which git takes as a **distinct** ref, so a consumer of
-// `--json` would look up a branch this pull request is not on; a name past the display cap would go out cut, which is
-// another distinct ref again. The tie already reads such a name as unknown (docs/handoff.md#the-tie), and the JSON says
-// the same rather than a name that reads as another branch. The rest of the row stays: a numbered pull request resolves
-// by its number, never by its branch.
+// `--json` would look up a branch this pull request is not on. headBranchOf refuses that spelling too, so the tie reads
+// it as unknown and the shown row says the same.
+// **The display cap is on this shown field alone.** A name past it would go out cut, which is another distinct ref
+// again, so the field carries none of it; but the tie compares the ref headBranchOf validated, **whole**, since
+// comparing a cut name would tie a plan to another branch. So a branch git takes that is longer than the cap gives
+// `headBranch: null` with `review.tied: true` in one snapshot, and that pair is no contradiction: null here says this
+// field reports no name, not that the snapshot could not read one (docs/handoff.md#the-snapshot).
+// The cap stays on it for one reason, and it is not a bound: isRefName already holds every compared ref to git's own
+// 255 bytes, so nothing here is unbounded either way. It stays because displayText is the one gate every string this
+// command prints passes, and the only name it costs is a branch between 100 code points and that limit, which no real
+// branch carries — against a key that would then be the one exception to that gate. What matters is that the cap never
+// **cuts** a ref: it nulls it, so no ref that resolves elsewhere ever leaves this command, whichever reader asked.
+// The rest of the row stays: a numbered pull request resolves by its number, never by its branch.
 const shownBranch = (value) => {
   const branch = headBranchOf({ headBranch: value });
   return branch !== null && displayText(branch) === branch ? branch : null;

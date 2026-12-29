@@ -28,9 +28,10 @@
 //     is `ready` as before.
 // A row from a superseded run of the same workflow file on the same head, and a skipped matrix template row (`${{ ... }}`
 // in its name), are left out before any of these (currentRows).
-// A draft whose verdict is `ready` is the one answer that says nothing is left to do, so the line and the `--json`
-// object add what it still owes under `github.reviewLoop` "auto": `review_loop_owed`, the same sentence the line ends
-// with, present only then. `draft` carries the state the verdict was computed with, always. Neither changes the exit.
+// A draft whose verdict is `ready` or `unproven` has nothing left to wait for, so the line and the `--json` object add
+// what it still owes under `github.reviewLoop` "auto": `review_loop_owed`, the same sentence the line ends with, present
+// only then. `draft` carries the state the verdict was computed with, always, which with `--wait` is the state at the
+// last poll and not at the first read. Neither changes the exit.
 // The policy is this checkout's, so `-R` may name only a repository that is a remote of this checkout, by its host and
 // full path (namesRemote; a bare `owner/repo`, an SSH alias remote, or a local remote compares the path alone): for a
 // pull request in another repository, run the command from that repository's checkout.
@@ -60,8 +61,12 @@ const MARK_READY = 'mark it ready for the checks a draft holds back to run, then
 // rides the verdict it already prints: it is a statement of what the draft owes, not a refusal, and the exit is
 // unchanged. It says nothing about who opened the draft, so it reads the same inside the loop's own ready step as it
 // does to a session that stopped at the draft.
+// It is owed on `ready` and on `unproven` alike: `unproven` already asks for the ready step, which under
+// `github.markReady` "auto" follows a review that signed off, so naming the review after it would read as the step
+// after marking ready. A `failing` or `pending` draft owes its checks first, and says so itself.
 const REVIEW_LOOP_OWED = 'still a draft: config.json github.reviewLoop is "auto", so this pull request owes a '
-  + 'pr-review-loop run and the ready step github.markReady names; green checks leave it in draft.';
+  + 'pr-review-loop run before the ready step github.markReady names; checks alone end nothing.';
+const OWES_REVIEW = new Set(['ready', 'unproven']);
 
 // The rows that still speak for the head, before any policy: a row from an older run of the same workflow file and event
 // than the newest one listed is from a superseded run, such as the run started while the pull request was a draft, and a
@@ -343,10 +348,10 @@ export async function runChecks(
       if (again.error) return fail(`the head could not be read (${again.error})`);
       if (again.sha !== first.sha) return moved(first.sha, again.sha);
     }
-    // A draft the checks pass on is the one verdict that tells the session nothing is left to do, which is exactly the
-    // state a draft nobody reviewed sits in; `unproven` already names its own next step (MARK_READY).
-    const owed = first.draft && result.verdict === 'ready' && config.github.reviewLoop === 'auto' ? REVIEW_LOOP_OWED : null;
-    const named = { ...result, number: first.number, head: first.sha, draft: first.draft, ...(owed ? { review_loop_owed: owed } : {}) };
+    // `latest.draft`, the state this verdict was computed with, not the first read's: with `--wait` a pull request can
+    // be marked ready, or sent back to draft, while the checks are pending, without its head moving.
+    const owed = latest.draft && OWES_REVIEW.has(result.verdict) && config.github.reviewLoop === 'auto' ? REVIEW_LOOP_OWED : null;
+    const named = { ...result, number: first.number, head: first.sha, draft: latest.draft, ...(owed ? { review_loop_owed: owed } : {}) };
     console.log(asJson ? JSON.stringify(named)
       : `${result.verdict}: ${result.reason} (#${first.number} head ${first.sha})${owed ? ` — ${owed}` : ''}`);
     return EXIT_BY_VERDICT[result.verdict];

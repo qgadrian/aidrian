@@ -282,7 +282,8 @@ test('the draft state comes from the head read, costs no call of its own, and a 
   assert.deepEqual(views, [['7', 'number,headRefOid,isDraft', { repo: 'acme/notes' }]], 'one read gives the head, the number, and the draft state');
   assert.equal(lines.at(-1), 'unproven: 0 pass, and none proves this draft; not run on the draft, judged once it is marked ready: E2E; '
     + 'no check that must pass has passed here (E2E); mark it ready for the checks a draft holds back to run, then judge them again '
-    + '(#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa)');
+    + '(#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) — still a draft: config.json github.reviewLoop is "auto", so this pull '
+    + 'request owes a pr-review-loop run before the ready step github.markReady names; checks alone end nothing.');
   assert.equal(await runChecks(['7'], config, forge(skipped, false)), 1, 'a ready pull request');
   assert.equal(await runChecks(['7'], config, forge(skipped, new Error('gh: HTTP 502'))), 3, 'an unreadable view is no verdict');
   assert.equal(lines.at(-1), 'error: the head could not be read (gh: HTTP 502)');
@@ -291,37 +292,6 @@ test('the draft state comes from the head read, costs no call of its own, and a 
   views.length = 0;
   assert.equal(await runChecks(['7'], config, forge([row('E2E', 'SUCCESS')], true)), 0, 'a draft its required check passed on');
   assert.deepEqual(views.map((call) => call[1]), ['number,headRefOid,isDraft', 'number,headRefOid,isDraft'], 'the ready verdict reads the head again, and nothing else');
-});
-
-test('a green draft is told what it still owes under github.reviewLoop "auto", and the exit is unchanged', async (t) => {
-  // The incident: six drafts were opened with a bare `gh pr create --draft`, pushed green, and sat unreviewed, because
-  // the Stop hook's review-loop check derives a draft from a transcript and OpenCode reads none
-  // (docs/hooks.md#review-loop-check). This command is what every host runs the same way, and a draft whose checks pass
-  // is the one verdict that says nothing is left to do, so it is where the obligation is named.
-  const lines = [];
-  t.mock.method(console, 'log', (line) => lines.push(line));
-  const forge = (rows, isDraft) => ({ checks: () => rows, change: () => ({ number: 7, headRefOid: 'a'.repeat(40), isDraft }) });
-  const green = [row('e2e', 'SUCCESS')];
-  const policy = (reviewLoop) => ({ github: { ...DEFAULTS.github, requiredChecks: ['e2e'], reviewLoop } });
-  const owed = 'still a draft: config.json github.reviewLoop is "auto", so this pull request owes a pr-review-loop run '
-    + 'and the ready step github.markReady names; green checks leave it in draft.';
-
-  assert.equal(await runChecks(['7'], policy('auto'), forge(green, true)), 0, 'the obligation is no refusal');
-  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${'a'.repeat(40)}) — ${owed}`);
-  assert.equal(await runChecks(['7', '--json'], policy('auto'), forge(green, true)), 0);
-  assert.deepEqual(JSON.parse(lines.at(-1)).review_loop_owed, owed, '--json carries the same sentence');
-  assert.equal(JSON.parse(lines.at(-1)).draft, true, 'the state the verdict was computed with');
-
-  // Nothing is owed off the draft, where the loop is off, or where the verdict already names its own next step.
-  assert.equal(await runChecks(['7'], policy('auto'), forge(green, false)), 0);
-  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${'a'.repeat(40)})`, 'a pull request that is no draft');
-  assert.equal(await runChecks(['7'], policy('ask'), forge(green, true)), 0);
-  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${'a'.repeat(40)})`, 'github.reviewLoop "ask"');
-  assert.equal(await runChecks(['7'], policy('auto'), forge([row('e2e', 'SKIPPED')], true)), 4);
-  assert.match(lines.at(-1), /^unproven: /u);
-  assert.doesNotMatch(lines.at(-1), /still a draft:/u, 'unproven already names the step it needs');
-  assert.equal(await runChecks(['7'], policy('auto'), forge([row('e2e', 'FAILURE')], true)), 1);
-  assert.doesNotMatch(lines.at(-1), /still a draft:/u, 'a failing draft owes a fix first');
 });
 
 test('-R works only for a remote of this checkout, whose config.json holds the policy; another repository is an error', async (t) => {
@@ -553,6 +523,60 @@ test('--wait polls while the checks are pending, and reports the pending verdict
     assert.equal(await runChecks(args, policy(), forgeHead([])), 3, args.join(' '));
     assert.match(lines.at(-1), /needs a number of seconds above 0/u);
   }
+});
+
+const OWED = 'still a draft: config.json github.reviewLoop is "auto", so this pull request owes a pr-review-loop run '
+  + 'before the ready step github.markReady names; checks alone end nothing.';
+const loop = (reviewLoop) => ({ github: { ...DEFAULTS.github, requiredChecks: ['e2e'], reviewLoop } });
+
+test('a draft with nothing left to wait for is told what it still owes under github.reviewLoop "auto", and the exit is unchanged', async (t) => {
+  // The incident: six drafts were opened with a bare `gh pr create --draft`, pushed green, and sat unreviewed, because
+  // the Stop hook's review-loop check derives a draft from a transcript and two of the three hosts read none
+  // (docs/hooks.md#review-loop-check). This command is what every host runs the same way, and a draft whose checks have
+  // nothing left to report is the state such a draft sits in, so it is where the obligation is named.
+  const lines = capture(t);
+  const green = [row('e2e', 'SUCCESS')];
+
+  assert.equal(await runChecks(['7'], loop('auto'), forgeHead(green, { isDraft: true })), 0, 'the obligation is no refusal');
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD}) — ${OWED}`);
+  assert.equal(await runChecks(['7', '--json'], loop('auto'), forgeHead(green, { isDraft: true })), 0);
+  assert.deepEqual(JSON.parse(lines.at(-1)).review_loop_owed, OWED, '--json carries the same sentence');
+  assert.equal(JSON.parse(lines.at(-1)).draft, true, 'the state the verdict was computed with');
+  // An unproven draft is asked for the review before the ready step its own reason names, never after it.
+  assert.equal(await runChecks(['7'], loop('auto'), forgeHead([row('e2e', 'SKIPPED')], { isDraft: true })), 4);
+  assert.equal(lines.at(-1), 'unproven: 0 pass, and none proves this draft; not run on the draft, judged once it is marked ready: e2e; '
+    + 'no check that must pass has passed here (e2e); mark it ready for the checks a draft holds back to run, then judge them again '
+    + `(#7 head ${HEAD}) — ${OWED}`);
+
+  // Nothing is owed off the draft, where the loop is off, or while the checks still have something to say.
+  assert.equal(await runChecks(['7'], loop('auto'), forgeHead(green)), 0);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`, 'a pull request that is no draft');
+  assert.equal(await runChecks(['7'], loop('ask'), forgeHead(green, { isDraft: true })), 0);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`, 'github.reviewLoop "ask"');
+  assert.equal(await runChecks(['7'], loop('auto'), forgeHead([row('e2e', 'FAILURE')], { isDraft: true })), 1);
+  assert.doesNotMatch(lines.at(-1), /still a draft:/u, 'a failing draft owes a fix first');
+  assert.equal(await runChecks(['7'], loop('auto'), forgeHead([row('e2e', 'PENDING')], { isDraft: true })), 2);
+  assert.doesNotMatch(lines.at(-1), /still a draft:/u, 'a pending draft is not done being judged');
+});
+
+test('under --wait the draft state reported is the one the verdict was judged with, at the last poll', async (t) => {
+  // A pull request can be marked ready, or sent back to draft, while the checks are pending, and its head does not
+  // move: the verdict already reads the state again at each poll, so the line and `--json` must read the same one.
+  const lines = capture(t);
+  const seams = { sleep: async () => {}, now: () => 0 };
+  const polls = (states, drafts) => forgeHead(() => [row('e2e', states.shift() ?? 'SUCCESS')], { isDraft: () => drafts.shift() ?? false });
+
+  // Marked ready during the wait: the verdict is of a pull request that is no draft, so nothing is owed.
+  assert.equal(await runChecks(['7', '--wait'], loop('auto'), polls(['PENDING', 'SUCCESS'], [true, false, false]), () => [], seams), 0);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`, 'the first read saw a draft; the verdict did not');
+  assert.equal(await runChecks(['7', '--wait', '--json'], loop('auto'), polls(['PENDING', 'SUCCESS'], [true, false, false]), () => [], seams), 0);
+  assert.equal(JSON.parse(lines.at(-1)).draft, false);
+
+  // Sent back to draft during the wait: the verdict is of a draft, so the obligation is named.
+  assert.equal(await runChecks(['7', '--wait'], loop('auto'), polls(['PENDING', 'SUCCESS'], [false, true, true]), () => [], seams), 0);
+  assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD}) — ${OWED}`);
+  assert.equal(await runChecks(['7', '--wait', '--json'], loop('auto'), polls(['PENDING', 'SUCCESS'], [false, true, true]), () => [], seams), 0);
+  assert.equal(JSON.parse(lines.at(-1)).draft, true);
 });
 
 test('a pull request given as a URL or owner/repo#n is refused as data, with what the command takes instead', async (t) => {

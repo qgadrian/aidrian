@@ -76,8 +76,8 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   the pull request's Conventional Commit title calls for ([Versions](contributing.md#versions)).
 - `aidrian test changed` passes before a push; CI runs the commands of `npm run check` on the pushed head, the tests in
   six jobs a Node version ([Build and check](contributing.md#build-and-check)), and every `Check (Node N)` is green before ready.
-- On every host, the session that opens a pull request owns it to the end: it runs the review loop and marks it ready,
-  whatever opened the draft, `pr-write` or a bare `gh pr create --draft`, and leaves none in draft.
+- On every host, the session that opens a pull request owns it to the end: it runs the review loop and marks it ready as
+  [`github.markReady`](config.md#keys) says, whatever opened the draft, `pr-write` or a bare `gh pr create --draft`.
   On Claude Code and Codex it then merges it through `pr-auto-merge` once every review signed off and every check is
   `SUCCESS`, without asking Adrian; where merging is barred outright, as on OpenCode, it reports the reviewed head for
   Adrian to merge.

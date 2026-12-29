@@ -793,7 +793,8 @@ test('the ownership rule obliges the review loop and the ready step on every hos
   const merge = rule.indexOf('On Claude Code and Codex it then merges it through `pr-auto-merge`');
   assert.ok(merge > 0, 'the merge half still names the hosts that may merge, and the gate it goes through');
   const duty = rule.slice(0, merge);
-  assert.match(duty, /it runs the review loop and marks it ready, whatever opened the draft, `pr-write` or a bare `gh pr create --draft`, and leaves none in draft\./u);
+  assert.match(duty, /it runs the review loop and marks it ready as \[`github\.markReady`\]\(config\.md#keys\) says, whatever opened the draft, `pr-write` or a bare `gh pr create --draft`\./u,
+    'who marks ready is the key\'s answer, so a skill the key leaves to the Human, such as `autopilot` on OpenCode, is no contradiction');
   // The half that obliges review and the ready step names no host, so a host the plugin takes on next inherits it.
   for (const host of ['Claude Code', 'Codex', 'OpenCode']) assert.doesNotMatch(duty, new RegExp(host, 'u'), `the duty is not scoped to ${host}`);
   assert.match(rule.slice(merge), /where merging is barred outright, as on OpenCode, it reports the reviewed head for Adrian to merge\./u,
@@ -807,7 +808,7 @@ test('github.reviewLoop follows a draft however it was opened, not pr-write havi
   assert.ok(row, 'the key still has its row');
   assert.match(row, /What a draft pull request owes, however it was opened\./u);
   assert.match(row, /A draft opened with a bare `gh pr create --draft`, which ends no skill, owes the loop from the moment it exists/u);
-  assert.match(row, /its line ends with that sentence and its `--json` carries it as `review_loop_owed`/u,
+  assert.match(row, /on a draft whose verdict is `ready` or `unproven` under `"auto"`[^|]*its line ends with that sentence and its `--json` carries it as `review_loop_owed`/u,
     'the command every host runs the same way is what says so');
 });
 

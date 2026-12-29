@@ -44,13 +44,15 @@ greenfield run that is not on OpenCode. The question writes nothing and nothing 
 ask it last, before the report.
 
 That check names one of four install states, in the five shapes its output takes, and the question branches on which.
+Read each quoted sentence as a clause inside the warning, never as its end: the warning puts the same closing
+guidance after every clause, to work only in a task worktree and never merge from it.
 Report the decision apart from the state: a decision nobody made is not a setting that is off, so neither line stands
 for the other.
 
 | What the step 4 check printed | State | The question | The report |
 | --- | --- | --- | --- |
-| The OpenCode warning, ending "This install asks for none of them." | off | ask it | `session guards: <answer>; install off` |
-| The OpenCode warning, ending "This install asks for them, which no config file can show took effect." | opted in | skip it | `session guards: not asked; install opted in already` |
+| The OpenCode warning, with the clause "This install asks for none of them." in it | off | ask it | `session guards: <answer>; install off` |
+| The OpenCode warning, with the clause "This install asks for them, which no config file can show took effect." in it | opted in | skip it | `session guards: not asked; install opted in already` |
 | The OpenCode warning, saying its config "could not be read, so whether this install asks for them is unknown" | unread, install named | ask it: unread is not off | `session guards: <answer>; install state unread, <the files it named>` |
 | A `host.config:` warning that a config could not be read whole, and no OpenCode warning | unread, install unnamed | skip it: no entry can be located in a file the check could not read | `session guards: not asked; install state unread, <the file>`, then that warning's own fix, to read or remove the file and run the check again |
 | Neither warning | no install named | skip it | `session guards: not asked; no OpenCode install named` |

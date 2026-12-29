@@ -364,7 +364,20 @@ test('the step 4 check names each install state the question branches on, and th
     // Each state the offer's table names is read from the check's own words, so a reworded clause fails here and not
     // in a session that silently takes the wrong branch.
     if (clause) assert.ok(offer.includes(clause.replace(/\.$/u, '')), `${state}: the offer's table does not quote ${JSON.stringify(clause)}`);
+    // Where the clause is in the warning, not merely that it is there: the warning closes with the same guidance after
+    // every clause, so a table calling the clause the warning's ending matches neither ordinary state, the default
+    // install among them, and a session reading it literally would skip the very question the state calls for.
+    if (line !== null && clause) {
+      const after = line.slice(line.indexOf(clause) + clause.length);
+      assert.match(after, /Work there only in a task worktree, and never merge from it/u,
+        `${state}: the clause is no longer followed by the warning's closing guidance:\n${line}`);
+    }
     assert.ok(offer.includes(state), `the offer's table names no "${state}" state`);
+    // And the table may not describe a mid-warning clause as the warning's end.
+    if (clause) {
+      const row = offer.slice(offer.indexOf(clause) - 120, offer.indexOf(clause));
+      assert.doesNotMatch(row, /ending$|ending "$|ends with/u, `${state}: the table calls the clause the warning's ending`);
+    }
   }
   // The two states that print no OpenCode warning are distinct, and the offer sends them down different branches: one
   // has a config it could not read, the other has no entry of this plugin at all.

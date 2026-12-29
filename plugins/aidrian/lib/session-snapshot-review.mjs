@@ -18,9 +18,12 @@
 // The file name comes from the `prs` row the snapshot already read, through the same `repoKey` every
 // writer of that name uses, so nothing here calls recordProblem, recordNames, readdirSync, or opendirSync: that folder
 // holds every pull request this machine ever reviewed, plus lock and backup entries, and a per-render listing of it is
-// the cost this section exists to avoid.
+// the cost this section exists to avoid. What holds that of the **reader** as well is reviewSection's guard on a row
+// whose own repository no reader may compare: the reader answers such a name by listing the folder, so the section
+// refuses the row instead of asking (docs/handoff.md#review-stage).
 
 import { recordsFolder } from './project.mjs';
+import { repoName } from './remotes.mjs';
 import { FINISHED, foreignRecords, openCount, owed, readLocalState, sameCommit } from './review/state.mjs';
 import { headBranchOf, headRepoOf } from './session-prs.mjs';
 import { ownPath, ownState } from './session-snapshot-state.mjs';
@@ -138,6 +141,15 @@ export function reviewSection(ctx, rows, plan = {}) {
   // The records folder is resolved again and must lie inside no checkout, as every folder this snapshot reads below
   // the state folder is; the reader builds the one file name under the state folder it is given.
   ownPath(ctx, recordsFolder(ownState(ctx)));
+  // **A row whose own repository no reader may compare has no record here.** `row.repo` is bounded text and nothing
+  // more (isChangeRow), so a cached row can carry `notes`, which repoName reads as no repository at all. The reader
+  // answers such a name with the newest record of that *number* from **any** repository, by listing this folder
+  // (lib/review/state.mjs localState, recordsOf): the row's `headRepo` is what the tie reads (tiedTo), so a row with a
+  // comparable head branch and source repository would tie, and another repository's stage and round would be drawn
+  // under this plan's phase word — the one reading no surface may give (docs/handoff.md#the-tie) — from the per-render
+  // listing this section exists to avoid. Unknown is **no record**, the direction the tie already takes on the origin
+  // side, and it is what keeps the header's claim above true of this module's reachable calls, not only of its text.
+  if (repoName(row.repo) === null) return null;
   // The reader is given **no** origin repository (foreignRecords' null), so the record of this row's repository is the
   // one keyed `pr-<N>-review-<owner>--<name>.json`, plus an old-name record that names that repository itself. An
   // old-name record that names *no* repository is read for nobody here: it belongs to whichever repository that folder's

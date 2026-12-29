@@ -1744,6 +1744,24 @@ test('review: a pull request whose head branch lives in another repository, or a
   assert.deepEqual(cached(null), [false, 7, []], 'null: what the adapter writes when the forge names none');
   assert.deepEqual(cached(undefined), [false, 7, []], 'a cache an older plugin wrote names none at all');
   assert.deepEqual(cached(7), [null, null, ['prs', 'review']], 'a value that is no text is no row');
+  // The row's **own** `repo` is bounded text and nothing more, so a cached row can carry `notes`, which names no
+  // repository at all. The reader answers such a name with the newest record of that *number* from any repository,
+  // which it finds by listing the folder, and the tie reads `headRepo` rather than this field, so the row that tied
+  // above would tie with it too: another repository's stage and round would be drawn under this plan's phase word.
+  // The section refuses the row instead — unknown is no record, as unknown is no tie above.
+  rmSync(path.join(recordsOf(env), 'pr-7-review-acme--notes.json'));
+  writeRecord(env, record({ repo: 'other/fork', rounds: [{ head: HEAD, at: AT, open: 5 }], outcome: { status: 'fix_required', head: HEAD, at: AT } }), 'pr-7-review-other--fork.json');
+  const unnamed = { ...stored.value.rows[0], headRepo: 'acme/notes', repo: 'notes' };
+  assert.deepEqual([unnamed.headBranch, unnamed.headRepo], ['feat/x', 'acme/notes'], 'the tie`s own two values are the pair that tied above');
+  writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [unnamed] } }), { mode: 0o600 });
+  const refused = env.run(['--session', ID]).json;
+  assert.deepEqual([refused.review, refused.errors], [null, []], 'no record for a row repository no reader may compare: not another repository`s, and no failed read');
+  assert.deepEqual([refused.prs[0].number, refused.prs[0].repo], [7, 'notes'], 'the row itself still shows: its number names the pull request');
+  assert.ok(env.run(['--session', ID, '--line']).stdout.trim().endsWith('📋 in review · 2/2 complete'), 'so the row keeps the plan`s own fraction, and draws no other repository`s round');
+  // The same row with a repository a reader may compare reads this machine's record of **that** repository.
+  writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [{ ...unnamed, repo: 'other/fork' }] } }), { mode: 0o600 });
+  const named = env.run(['--session', ID]).json;
+  assert.deepEqual([named.review.repo, named.review.stage, named.review.open, named.errors], ['other/fork', 'open', 5, []]);
 });
 
 // Origin is the repository half of the tie, and the review section never reads it itself: it takes the answer the
@@ -1952,8 +1970,17 @@ test('review: the record read adds no child process and lists no folder under re
   assert.ok(without.git > 0, `the snapshot's own git calls were counted, so the comparison below is of real numbers: ${without.git}`);
   assert.deepEqual([withRecord.git, withRecord.gh], [without.git, without.gh],
     `the record read starts no child process: ${withRecord.git} git and ${withRecord.gh} gh, against ${without.git} and ${without.gh}`);
+  // And the one path that would list it: a row whose own `repo` names no repository sends the reader to its newest
+  // record of that number from any repository, which it finds by listing this folder (lib/review/state.mjs localState).
+  // The section refuses such a row before the reader is called, so this listing never happens either.
+  const cache = path.join(env.folder, PRS_CACHE.name);
+  const stored = JSON.parse(readFileSync(cache, 'utf8'));
+  writeFileSync(cache, JSON.stringify({ ...stored, value: { ...stored.value, rows: [{ ...stored.value.rows[0], repo: 'notes' }] } }), { mode: 0o600 });
+  const malformed = counted();
   assert.deepEqual(listed.filter((at) => at.includes(`${path.sep}reviews`)), [], listed.join(', '));
   assert.ok(listed.length > 0, 'the listings of the other sections were seen, so the filter above is not reading an empty log');
+  assert.deepEqual([malformed.review, malformed.errors], [null, []], 'the row is refused, so the record this folder holds is not read for it');
+  assert.deepEqual([malformed.git, malformed.gh], [without.git, without.gh], `and it starts no child process either: ${malformed.git} git and ${malformed.gh} gh`);
 });
 
 // Where the plan resolved through the checkout origin was read in, the tie's repository costs no call either: origin

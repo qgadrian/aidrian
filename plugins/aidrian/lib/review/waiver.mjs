@@ -46,7 +46,7 @@ import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle: pr-auto-merge.mjs imports merge-review.mjs, which imports this file. It is benign while each module uses the
 // other's exports only inside functions, never while it loads: keep it that way.
 import { branchPolicies, refusingBranches, soloOn, trailPaths, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
-import { isObject } from '../fs.mjs';
+import { isObject, SESSION_ID } from '../fs.mjs';
 import { stateFolders } from '../handoff-guard.mjs';
 import { appendToRun, readRun } from '../project-run.mjs';
 import { mayFollowTeamDefault } from '../project.mjs';
@@ -149,9 +149,6 @@ function itemProblem(item, stageOf) {
 
 // The agent a waiver's judge is, as a host names it in the dispatch log: the plugin's code-reviewer, or a project's.
 const JUDGE_TYPE = /^(?:aidrian[:-])?code-reviewer$/u;
-// A session id as a refusal prints it: a host's ids are letters, digits, and dashes.
-const SESSION_SHAPE = /^[A-Za-z0-9][A-Za-z0-9-]{0,127}$/u;
-
 // Why the verdict `entry` names no judge this session dispatched, or null: the recording session's dispatch log
 // (`config`'s state folder) must hold a `dispatch` row of that session for the agent id `entry.judge_id`, a
 // code-reviewer, at or after the cap's outcome and at or before the verdict. `aidrian pr auto-merge` and the merge guard
@@ -168,15 +165,38 @@ export function judgeProblem({ project, config, state, entry }) {
   } catch {
     return 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed';
   }
-  const dispatched = rows.some((row) => {
-    if (row?.event !== 'dispatch' || row.session_id !== entry.session || row.agent_id !== entry.judge_id || !JUDGE_TYPE.test(String(row.agent_type ?? ''))) return false;
+  // A code-reviewer this session dispatched between the cap and the verdict, by `key`: the agent id `--judge` takes, or,
+  // for the hint below, the agent type. Nothing but `key` differs, so the hint names a dispatch the match itself weighed.
+  const judging = (key) => rows.filter((row) => {
+    if (row?.event !== 'dispatch' || row.session_id !== entry.session || row[key] !== entry.judge_id || !JUDGE_TYPE.test(String(row.agent_type ?? ''))) return false;
     const at = Date.parse(row.ts ?? '');
     return !Number.isNaN(since) && !Number.isNaN(at) && at >= since && at <= until;
   });
   const judge = JUDGE_ID.test(entry.judge_id) ? entry.judge_id : '(an id of no known shape)';
-  const session = SESSION_SHAPE.test(entry.session) ? entry.session : '(an id of no known shape)';
-  return dispatched ? null : `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
+  // The session by SESSION_ID, the one shape the plugin reads a host's ids by, so a dashed id (Claude Code's UUID) and a
+  // prefixed one (OpenCode's `ses_…`) both print. A shape of this file's own refused the latter, so the refusal blamed
+  // the session for a judge id that did not match, and the record could not be closed on that host (lesson fd3f8b86).
+  const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
+  if (judging('agent_id').length) return null;
+  const why = `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
+  // Only when some dispatch of that type carries an agent id `--judge` would take: a row the host returned no id for,
+  // which the writer records as null (dispatch-rows.mjs), is no evidence that an id to retry with exists, and the rule
+  // would then send the caller after one the log says it never got (R4-6).
+  const gave = judging('agent_type').some((row) => typeof row.agent_id === 'string' && JUDGE_ID.test(row.agent_id));
+  return `${why}${gave ? TYPED_JUDGE : ''}`;
 }
+
+// What judgeProblem's refusal adds when `--judge` named the judge's agent type and not its agent id: the rule, and
+// nothing else. A host whose ids are not the agent's name, as OpenCode's are the child session's, makes the two easy to
+// confuse, and a refusal that only says nothing matches leaves no way to tell which of the two ids was wrong
+// (lesson fd3f8b86). It names no id at all. A `dispatch` row carries no pull request (dispatch-rows.mjs) and the log is
+// the project's, so a dispatch of that type may be another pull request's judge: the caller's own dispatch result is
+// the only place the right id is, and three review rounds of this one sentence each found another way for a list built
+// from the log to name the wrong id or drop the right one — ordering, rotation, a resume, a bound. The rule is the part
+// that was missing and the part that is always true, so it is the whole of it. Its one condition is `gave` above: that
+// the host returned an id for such a dispatch at all.
+const TYPED_JUDGE = ', though this session dispatched that agent type between the cap and the verdict:'
+  + ' `--judge` takes the agent id the host returned for the dispatch that returned this verdict, not that agent type';
 
 // Why what stopped the review at the cap keeps a judge's verdict from standing for `head`, or null. It reads the cap's
 // cause, which the review step keeps on the outcome (review/run.mjs capCause): a verdict stands only when open findings

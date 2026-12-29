@@ -99,9 +99,14 @@ const probe = (from) => {
       return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : code;
     }
   };
-  const decided = folders.map((dir) => [dir, answer(dir)]).find(([, read]) => read !== 'absent');
-  if (!decided) return {};
-  return decided[1] === 'there' ? { where: decided[0] } : { unknown: decided[1] };
+  // Stops at the first folder that decides it, as the script's own does: a read after that one asks what has been
+  // answered, and a search path on a stalled mount would hold a reader behind a diagnosis there already is (R6-12).
+  for (const dir of folders) {
+    const read = answer(dir);
+    if (read === 'there') return { where: dir };
+    if (read !== 'absent') return { unknown: read };
+  }
+  return {};
 };
 
 // **Only an absent package is that step, and the code does not say whether it is absent** (R1-3). `MODULE_NOT_FOUND`
@@ -880,7 +885,7 @@ test('--check reports a lookup whose package probe could not read, and no probe 
 // which answers `false` for a folder this user cannot read exactly as it does for one that is not there, so a denied
 // `node_modules` read as an empty machine: the report named the install step, and `npm ci` is not what clears a
 // permission. The folder here is real and holds the package; only its mode is the fault.
-test('--check tells a folder it may not read from one with no package in it', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, (t) => {
+test('--check tells a folder it may not read from one with no package in it', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}folder modes that bind this user` }, async (t) => {
   const { root, node } = fixtureRoot(t, PINNED, { installed: false });
   const modules = path.join(root, 'node_modules');
   mkdirSync(path.join(modules, 'yaml'), { recursive: true });
@@ -924,9 +929,32 @@ test('--check tells a folder it may not read from one with no package in it', { 
   assert.deepEqual(answer, { unknown: 'EACCES' }, 'a folder that could not be read answered as a folder with no package in it');
 
   // **And a folder nobody could read is never settled by a readable copy further up** (R4-8): Node would have resolved
-  // the nearer one, so the denial is the answer and a report built on the later folder names the wrong install.
-  const masked = denied(() => probe({ resolve: Object.assign(() => '', { paths: () => [modules, installedModules()] }) }));
-  assert.deepEqual(masked, { unknown: 'EACCES' }, 'a readable copy further up masked a folder the lookup would have read first');
+  // the nearer one, so the denial is the answer and a report built on the later folder names the wrong install. Asked
+  // of **both** probes, the script's and this file's, since the order lives in each of them (R6-11), and the readable
+  // folder is the fixture's own: a case about a checkout with nothing installed may not need something installed.
+  const fallback = path.join(root, 'readable-node-modules');
+  mkdirSync(path.join(fallback, 'yaml'), { recursive: true });
+  const searched = { resolve: Object.assign(() => '', { paths: () => [modules, fallback] }) };
+  assert.deepEqual(probe({ resolve: Object.assign(() => '', { paths: () => [fallback] }) }), { where: fallback },
+    'the readable folder must read as one that holds the package, or the rows below prove nothing');
+  const { packageFolder } = await import('../scripts/vendor-yaml.mjs');
+  for (const [whose, read] of [['the script`s probe', packageFolder], ['this file`s own probe', probe]]) {
+    assert.deepEqual(denied(() => read(searched)), { unknown: 'EACCES' },
+      `${whose}: a readable copy further up masked a folder the lookup would have read first`);
+
+    // **And no folder is read after the answer is decided** (R6-12): one search path on a stalled mount would hold the
+    // whole report behind a diagnosis there already is. Which folders were asked for is what shows it, so the list is
+    // handed over through a proxy that records each index as it is taken.
+    const asked = [];
+    const watched = new Proxy([modules, fallback], {
+      get(folders, key) {
+        if (typeof key === 'string' && /^\d+$/u.test(key)) asked.push(folders[key]);
+        return folders[key];
+      },
+    });
+    denied(() => read({ resolve: Object.assign(() => '', { paths: () => watched }) }));
+    assert.deepEqual(asked, [modules], `${whose}: a folder was read after the answer was decided`);
+  }
 });
 
 // **And this file's own reads of the package name that step, instead of Node's loader naming this file.** Nine cases

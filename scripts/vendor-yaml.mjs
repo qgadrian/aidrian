@@ -115,10 +115,14 @@ export function packageFolder(read) {
   } catch (error) {
     return { unknown: error?.code ?? error?.name ?? 'no code' };
   }
-  const decided = folders.map((dir) => [dir, holdsPackage(dir)]).find(([, answer]) => answer !== 'absent');
-  if (!decided) return {};
-  const [dir, answer] = decided;
-  return answer === 'there' ? { where: dir } : { unknown: answer };
+  // And it stops at the first folder that decides it (R6-12): every read after that one asks a question already
+  // answered, and one search path on a stalled mount would hold the whole report behind a diagnosis it already has.
+  for (const dir of folders) {
+    const answer = holdsPackage(dir);
+    if (answer === 'there') return { where: dir };
+    if (answer !== 'absent') return { unknown: answer };
+  }
+  return {};
 }
 
 // Where the installed `yaml` package is, by Node's own resolution rather than a guessed path: { from } or the one line

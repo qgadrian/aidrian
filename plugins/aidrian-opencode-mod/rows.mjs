@@ -110,9 +110,9 @@ export function rows(snapshot, detail = false, settings = {}) {
 // A root started from the configured default agent records no agent at all, and which half governs it then depends on
 // the caller the hook pairs with that unset value: the coordinator under `"default_agent": "aidrian-coordinator"`,
 // where the pair never matches and neither half governs anything, and the primary itself under any other default,
-// where the record routes. Both halves cannot be read as the one in force, so a root carrying either name reports
-// `unknown` rather than half a record; where neither half carries a name, every reading agrees that no profile
-// governs it, and the row says so.
+// where the record routes. This row reads no configured default — the Apply default profile command resolves one from
+// the terminal's own data store — so a root carrying either name reports `unknown` rather than half a record; where
+// neither half carries a name, every reading agrees that no profile governs it, and the row says so.
 function governing(session) {
   if (session.agent === coordinator) return { recorded: session.metadata?.coordinatorProfile, scope: '' };
   const routed = session.metadata?.aidrianRouting?.profile;
@@ -122,9 +122,8 @@ function governing(session) {
 }
 
 // The profile the root session launched with or had applied, and the note its label adds. A saved default does not
-// reach sessions already open. No `name` means no profile governs that root; `(unavailable)` means the cockpit cannot
-// read the root, cannot read the name of the profile that governs it, or cannot tell which half of a profile governs
-// it at all.
+// reach sessions already open. No `name` means no profile governs that root; `(unavailable)` means this row cannot
+// read the root, cannot read the name of the profile that governs it, or does not resolve which half governs it.
 export function rootProfile(sessions, id) {
   const root = id && sessions?.root(id);
   const session = root && sessions.get(root);

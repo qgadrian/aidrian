@@ -84,8 +84,8 @@ const OWES_REVIEW = new Set(['ready', 'unproven']);
 // other. A head carries a matrix workflow and a single-job workflow at once, and when a shard of the matrix is
 // cancelled by the infrastructure its aggregator reports FAILURE while the single-job sibling reports success for the
 // same commit. A rule that took a head's newest run, or the run with a passing result, for the head's answer would then
-// drop every row of the matrix: green where `requiredChecks` names only what the surviving workflow reports, and
-// pending where it names the matrix rows, their failure lost either way. Every row the matrix reported is judged here.
+// drop every row of the matrix: pending where `requiredChecks` names those rows, and green where it names only what the
+// surviving workflow reports, the failure lost either way. Every row the matrix reported is judged here.
 export function currentRows(rows) {
   const newest = new Map();
   // A workflow id is unique only within one GitHub installation, so the run's host and repository scope it.
@@ -235,11 +235,11 @@ export function headReader(forge, prNumber, repo) {
 
 // Why a pull request GitHub cannot merge has no `pull_request` check to read, or null when its fields do not say that:
 // GitHub computes a merge ref for every open pull request and runs each `pull_request` workflow on it, so a pull request
-// that conflicts with its base has no ref for them to run on and none of them starts. It says nothing of the other
-// events, none of which the conflict stops, since none runs on that ref: a `push` workflow, a `pull_request_target` one,
-// which GitHub runs in the base repository's context rather than on this head, and a dispatch on a ref of its own. Nor
-// does it say nothing ever ran: a `pull_request` workflow that ran before the base advanced into the conflict keeps its
-// rows. It is why the event's workflows cannot start now. The two fields that say so are `mergeable`
+// that conflicts with its base has no ref for them to run on and none of them starts. It is about that event and no
+// other: a `push` workflow runs on the pushed ref and a `pull_request_target` one in the base repository's context, so
+// the conflict stops neither, and neither is evidence about this head either. Nor does it say nothing ever ran: a
+// `pull_request` workflow that ran before the base advanced into the conflict keeps its rows. It is why the event's
+// workflows cannot start now. The two fields that say so are `mergeable`
 // CONFLICTING and `mergeStateStatus` DIRTY, and either alone is the answer, since GitHub fills them from the same merge
 // attempt and a view may be read between the two. `mergeable` UNKNOWN is GitHub still computing that attempt, as it is
 // for the first seconds after a push, so it says nothing either way and this says nothing with it: the caller then
@@ -259,20 +259,20 @@ export function conflictsWithBase(view) {
 // costs no gh call for it; and a mergeability read that itself fails leaves `fallback`, which is what keeps a genuine gh
 // or network failure saying so. The two stay distinguishable because one names a branch the operator rebases and the
 // other names the command that would not run.
-// `sha` and `number` are the head and the pull request the verdict is about, as the caller's own read established them,
-// and the view is of that pull request, by number rather than by the branch a second lookup would resolve again, and
-// must be of that head. Without both there is no conflict to claim and `fallback` stands: another pull request of the
-// branch has another base to rebase onto, and another head's conflict is that commit's, not this one's. A head the
-// view establishes and that is not this one is the head having moved between the two reads, which is the refusal the
-// caller retries rather than the hard stop an unreadable check read is, so it is reported as the move it is.
+// `prNumber` and `sha` are the pull request and the head the verdict is about, as the caller's own read established
+// them, and the view must be of both: it is asked for by number, never for the branch a second lookup would resolve
+// again, since a branch may come to name another pull request and two of them may share a head, and that one's base is
+// another branch to rebase onto. Without either there is no conflict to claim and `fallback` stands. A head the view
+// establishes and that is not this one is the head having moved between the two reads, which is the refusal the caller
+// retries rather than the hard stop an unreadable check read is, so it is reported as the move it is.
 // `failedRead` is gh's own line when the checks read threw rather than answering with nothing: a conflicting pull
 // request whose checks read failed for a network fault owes the operator both, so the conflict leads and that line
 // rides with it, rather than one of the two being dropped for the other.
-const noChecks = (forge, prNumber, repo, { sha, number, fallback, failedRead = null }) => {
-  if (!SHA.test(String(sha ?? '')) || !Number.isInteger(number)) return { error: fallback };
+const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null }) => {
+  if (!SHA.test(String(sha ?? '')) || !Number.isInteger(prNumber)) return { error: fallback };
   let view;
   try {
-    view = forge.change(number, 'mergeable,mergeStateStatus,baseRefName,headRefOid', { repo });
+    view = forge.change(prNumber, 'mergeable,mergeStateStatus,baseRefName,headRefOid', { repo });
   } catch {
     return { error: fallback };
   }
@@ -288,19 +288,19 @@ const noChecks = (forge, prNumber, repo, { sha, number, fallback, failedRead = n
 // permissive answer is `false`, which judges a draft by the rules of a pull request that is no longer one and so can
 // read `ready` where the truth is `unproven`, and a caller that never read the draft state has no head either
 // (headNow errors on a missing `isDraft`), so there is no case where falling back to a value beats saying which read
-// failed (docs/working-agreement.md). `sha` and `number` are that read's head and pull request, which only a read with
-// no rows uses (noChecks), and which is also the one case that answers `{ movedTo }` instead of either.
-export function verdictNow(forge, prNumber, repo, github, { draft, sha = null, number = null } = {}) {
+// failed (docs/working-agreement.md). `sha` is that read's head, which only a read with no rows uses, together with
+// `prNumber` (noChecks); that read is also the one case answering `{ movedTo }` instead of either.
+export function verdictNow(forge, prNumber, repo, github, { draft, sha = null } = {}) {
   if (typeof draft !== 'boolean') return { error: 'the draft state was not read, so no verdict is given' };
   let rows;
   try {
     rows = forge.checks(prNumber, { repo });
   } catch (error) {
     const failedRead = String(error?.message ?? error).split('\n')[0];
-    return noChecks(forge, prNumber, repo, { sha, number, failedRead, fallback: `could not read the checks with gh (${failedRead})` });
+    return noChecks(forge, prNumber, repo, { sha, failedRead, fallback: `could not read the checks with gh (${failedRead})` });
   }
   if (!Array.isArray(rows) || rows.length === 0) {
-    return noChecks(forge, prNumber, repo, { sha, number, fallback: 'gh returned no checks for this pull request' });
+    return noChecks(forge, prNumber, repo, { sha, fallback: 'gh returned no checks for this pull request' });
   }
   return { result: computeVerdict(rows, github, { draft }) };
 }
@@ -389,14 +389,17 @@ export async function runChecks(
   const moved = (from, to) => fail(`the head moved while the checks were read (${from} → ${to})`);
   const problem = argumentProblem(options, remotes);
   if (problem) return fail(problem);
-  const head = headReader(forge, prNumber, repo);
-  const first = head();
+  const first = headReader(forge, prNumber, repo)();
   if (first.error) return fail(`the head could not be read (${first.error})`);
   if (options.head && options.head !== first.sha) return moved(options.head, first.sha);
+  // Every read after that first one asks for the pull request by the number it gave, never for the branch again: a
+  // branch may come to name another pull request between two reads, and two pull requests may share a head, so a
+  // second lookup of the branch could answer about the other one while every check of identity here still held.
+  const head = headReader(forge, first.number, repo);
   const deadline = now() + options.timeoutSec * 1000;
   let latest = first;
   for (;;) {
-    const read = verdictNow(forge, prNumber, repo, config.github, { draft: latest.draft, sha: first.sha, number: first.number });
+    const read = verdictNow(forge, first.number, repo, config.github, { draft: latest.draft, sha: first.sha });
     // A head the checks read's own follow-up found instead of this one is the moving branch, told apart from an
     // unreadable read here as everywhere else in this command, so the caller retries rather than stopping.
     if (read.movedTo) return moved(first.sha, read.movedTo);

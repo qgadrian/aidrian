@@ -173,7 +173,10 @@ test('a checks read with no row names the conflict that left the head without on
   // A forge whose head read always answers (that read is the one asking for `isDraft`), and whose mergeability read
   // answers `view`; an Error for `view` is a mergeability read that throws, as a network fault makes it.
   const forge = (checks, view) => ({
-    checks: () => (typeof checks === 'function' ? checks() : checks),
+    checks: (ref) => {
+      asked.push([ref, 'checks']);
+      return typeof checks === 'function' ? checks() : checks;
+    },
     change: (ref, fields) => {
       asked.push([ref, fields]);
       if (fields.includes('isDraft')) return { number: 7, headRefOid: head, isDraft: false };
@@ -181,7 +184,8 @@ test('a checks read with no row names the conflict that left the head without on
       return view;
     },
   });
-  const about = { draft: false, sha: head, number: 7 };
+  const about = { draft: false, sha: head };
+  const mergeability = 'mergeable,mergeStateStatus,baseRefName,headRefOid';
   const conflicted = { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', baseRefName: 'main', headRefOid: head };
   const named = 'the pull request conflicts with main, so GitHub starts no pull_request workflow for this head: '
     + 'rebase onto main and push';
@@ -220,27 +224,26 @@ test('a checks read with no row names the conflict that left the head without on
   }
   assert.deepEqual(verdictNow(forge([], { mergeable: 'MERGEABLE', headRefOid: elsewhere }), 7, null, {}, about), { movedTo: elsewhere },
     'whatever that head`s own mergeability says: the move is what this read found');
-  // With no head or no pull request established, nothing is asked of gh and nothing is claimed about either.
+  // With no head or no pull request to claim it for, nothing is asked of gh and nothing is claimed about either: a
+  // lookup of the branch could answer about another pull request of it, whose base is another branch to rebase onto.
   asked.length = 0;
   for (const sha of [null, '', 'HEAD', head.slice(1)]) {
-    assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, { draft: false, sha, number: 7 }), { error: 'gh returned no checks for this pull request' }, String(sha));
+    assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, { draft: false, sha }), { error: 'gh returned no checks for this pull request' }, String(sha));
   }
   for (const number of [null, '7', 7.5]) {
-    assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, { draft: false, sha: head, number }), { error: 'gh returned no checks for this pull request' }, String(number));
+    assert.deepEqual(verdictNow(forge([], conflicted), number, null, {}, about), { error: 'gh returned no checks for this pull request' }, String(number));
   }
-  assert.deepEqual(asked, [], 'and no mergeability read is made for a head or a pull request no read established');
+  assert.deepEqual(asked.filter(([, fields]) => fields === mergeability), [], 'no mergeability read for a head or a pull request no read established');
   // The mergeability is read on a read with no answer alone: a head that reported checks costs no gh call for it.
-  assert.equal(verdictNow(forge([row('lint', 'SUCCESS')], conflicted), 7, null, {}, about).result.verdict, 'ready');
-  assert.deepEqual(asked, [], 'no mergeability read while the rows answer');
-  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, about), { error: named });
-  assert.deepEqual(asked, [[7, 'mergeable,mergeStateStatus,baseRefName,headRefOid']], 'and one read, of those fields, when they do not');
-  // That read names the pull request the head read established, never the branch a second lookup would resolve again:
-  // a branch may resolve to another pull request, whose base is another branch to rebase onto, at the same head.
   asked.length = 0;
-  assert.deepEqual(verdictNow(forge([], conflicted), null, null, {}, about), { error: named }, 'with no number on the command line either');
-  assert.deepEqual(asked, [[7, 'mergeable,mergeStateStatus,baseRefName,headRefOid']], 'the number comes from the read, not from the argument');
-  // The fields alone, with no forge: what each combination means. The sentence is about the event whose workflows run
-  // on the merge ref, since a push or pull_request_target workflow runs on the head itself and is unaffected.
+  assert.equal(verdictNow(forge([row('lint', 'SUCCESS')], conflicted), 7, null, {}, about).result.verdict, 'ready');
+  assert.deepEqual(asked, [[7, 'checks']], 'no mergeability read while the rows answer');
+  asked.length = 0;
+  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, {}, about), { error: named });
+  assert.deepEqual(asked, [[7, 'checks'], [7, mergeability]], 'and one read, of those fields, when they do not');
+  // The fields alone, with no forge: what each combination means. The sentence is about the one event whose workflows
+  // the conflict stops: a `push` workflow runs on the pushed ref, and a `pull_request_target` one in the base
+  // repository's context, so neither is stopped by the conflict and neither is evidence about this head either.
   assert.equal(conflictsWithBase({ mergeable: 'MERGEABLE', mergeStateStatus: 'BEHIND', baseRefName: 'main' }), null);
   assert.equal(conflictsWithBase({ mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' }), null, 'GitHub is still computing the merge: no answer either way');
   assert.equal(conflictsWithBase(null), null);
@@ -257,6 +260,12 @@ test('a checks read with no row names the conflict that left the head without on
   // And a head that moved under the read prints the move this command words apart, so the caller retries it.
   assert.equal(await runChecks(['7'], config, forge([], { ...conflicted, headRefOid: elsewhere })), 3);
   assert.equal(lines.at(-1), `error: the head moved while the checks were read (${head} → ${elsewhere})`);
+  // With no number on the command line the first read resolves the branch, and every read after it names the pull
+  // request that read gave: nothing asks the branch twice, so no later read can answer about another pull request of it.
+  asked.length = 0;
+  assert.equal(await runChecks([], config, forge([], conflicted)), 3);
+  assert.equal(lines.at(-1), `error: ${named}`);
+  assert.deepEqual(asked, [[undefined, 'number,headRefOid,isDraft'], [7, 'checks'], [7, mergeability]]);
 });
 
 test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {
@@ -358,16 +367,16 @@ test('two workflows of one head are judged side by side: a green one-job sibling
   // And what the green sibling proves on its own, which is why it may not stand in for the matrix: nothing of it.
   assert.equal(computeVerdict([sibling], policy, { draft: false }).verdict, 'pending');
   assert.equal(proves([sibling], policy.requiredChecks), false);
-  // What a head-grouped verdict would make of this head, which is why the rule is per workflow file. Under a policy
-  // whose required checks the sibling satisfies - one that names the one-job workflow alone, as a project with no
-  // matrix in its list has - the matrix rows drop out and the sibling reads `ready`: the false green of the incident.
-  // Under this repository's own policy, which names every matrix row, they drop out as required checks that never
-  // reported and the failure is lost to `pending` instead. Both are wrong about the same head, in the two ways a
-  // policy can be wrong about it, and the verdict gives neither: every row the matrix reported is judged.
+  // What a head-grouped verdict would make of this head, which is why the rule is per workflow file: it keeps the
+  // sibling alone, and what that then reads depends on the policy. Under the incident's own, this repository's, which
+  // names every matrix row, those rows read as required checks that never reported, so the failure is lost to
+  // `pending`. Under a policy whose required checks the sibling satisfies - one naming the one-job workflow alone, as
+  // a project with no matrix in its list has - it reads `ready`, a green head nothing tested. The incident was the
+  // first; the second is what the same grouping costs a project of the second kind. The verdict gives neither.
   const siblingOnly = { requiredChecks: ['Conventional Commit title'] };
+  assert.equal(computeVerdict([sibling], policy, { draft: false }).verdict, 'pending', 'the incident policy: the failure is lost, not turned green');
+  assert.equal(computeVerdict([sibling], siblingOnly, { draft: false }).verdict, 'ready', 'a one-job policy: the same loss reads green');
   assert.equal(computeVerdict(rows, siblingOnly, { draft: false }).verdict, 'failing', 'whatever the policy names, the shard and the aggregators decide');
-  assert.equal(computeVerdict([sibling], siblingOnly, { draft: false }).verdict, 'ready', 'while the sibling alone, all a head-grouped read would keep, is green');
-  assert.equal(computeVerdict([sibling], policy, { draft: false }).verdict, 'pending', 'and under the whole list the same read loses the failure instead');
   // The cancelled shard decides on its own too, without the aggregators, and no routine-cancel entry exempts it:
   // `ignoreCancelledChecks` never covers a check that must pass, whatever its name matches.
   const withoutAggregators = rows.filter((each) => !each.name.startsWith('Check (Node'));
@@ -450,7 +459,9 @@ test('-R works only for a remote of this checkout, whose config.json holds the p
   const remotes = () => [identity('acme/notes'), identity('upstream-org/notes')];
   assert.equal(await runChecks(['7', '-R', 'Acme/Notes'], config, gh, remotes), 0);
   assert.equal(await runChecks(['7', '-R', 'github.com/upstream-org/notes'], config, gh, remotes), 0, 'a fork upstream is the same project');
-  assert.deepEqual(calls.at(-1), ['7', { repo: 'github.com/upstream-org/notes' }], 'the -R value goes to the forge as given');
+  // The `-R` value goes to the forge as given; the pull request goes as the number the head read established, which is
+  // what every read after that first one names, rather than as the text the argument carried.
+  assert.deepEqual(calls.at(-1), [7, { repo: 'github.com/upstream-org/notes' }]);
   const before = calls.length;
   assert.equal(await runChecks(['7', '-R', 'other/app'], config, gh, remotes), 3);
   assert.equal(calls.length, before, 'gh is never asked about another repository');

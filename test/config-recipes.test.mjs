@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { eventsFor, GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 import { cliCall } from './cli-call.mjs';
+import { hookCall } from './hook-call.mjs';
 import { SEND_BACK_CAUSES } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { gateDenial } from '../plugins/aidrian/lib/agent-gates.mjs';
@@ -222,18 +223,7 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   assert.match(turnOn, /the hook writes no file, because this host gives its stop no transcript path/u,
     'the offer still promises the hook writes a handoff the agent omitted');
   assert.match(turnOn, /that file stays the agent's to write/u, 'the offer does not say who owns the handoff file here');
-  // The hook pushes a reason for each trigger separately, and they ask for different things: the claimed file is the
-  // subagent's to write, correct or explain, while the final-message handoff answers only an unwritten brief handoff.
-  // Giving one correction for both would send a child to write a handoff the hook never asked it to write.
-  const stop = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), 'utf8');
-  assert.match(stop, /if \(missing\.length\) \{[\s\S]{0,400}?if the path is wrong, correct your report; if you removed it on purpose, say so/u,
-    'the correction for a file the report names changed');
-  assert.match(stop, /if \(unwritten\.length\) \{/u, 'the unwritten-handoff trigger is no longer separate from the missing-file one');
   assert.match(turnOn, /two triggers and a correction for each/u, 'the offer gives the delivery check one correction for both triggers');
-  assert.match(turnOn, /report names as\s+written that is not there, it is told to write it now, correct the path, or say it removed it/u,
-    'the offer does not give the claimed file its own correction');
-  assert.match(turnOn, /did not write, it is told to return the handoff in its final message/u,
-    'the offer does not keep the final-message correction to the handoff it answers');
   assert.doesNotMatch(turnOn, /which writes the `Handoff file:`/u, 'the offer still claims the hook writes the brief`s handoff file');
   for (const rule of NAMED_RULES) {
     assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);
@@ -484,6 +474,55 @@ test('the offer reads no config of its own, and says where the entry is instead'
   assert.match(offer, /someone believes they are on/u, 'the offer does not name the false belief a duplicate leaves');
   assert.ok(GUIDE.includes('loaded one of them without a word'), 'the guide no longer records the silent selection this points at');
   assert.ok(GUIDE.includes('Duplicate plugin ID: aidrian'), 'the guide no longer records the duplicate the commands report');
+});
+
+// Each delivery-check trigger, run through the hook, so what the offer promises of them is read from the corrections
+// the subagent really receives. Three rounds of this finding were answered with a better sentence and assertions on
+// source fragments, which would stay green while the correction itself changed. A transcript-free input is this host's
+// shape: the markers arrive in `handoff_request`, and `reportRequest` ignores any input carrying a transcript key.
+async function deliveryCorrections(t) {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-delivery-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, 'repo');
+  mkdirSync(path.join(base, 'tmp'), { recursive: true });
+  mkdirSync(dir, { recursive: true });
+  for (const entry of ['.aidrian', 'docs', '.gitignore']) cpSync(path.join(EXAMPLE, entry), path.join(dir, entry), { recursive: true });
+  const env = { ...process.env, XDG_STATE_HOME: path.join(base, 'state'), TMPDIR: path.join(base, 'tmp') };
+  const hook = (input) => hookCall(path.join(ROOT, 'plugins/aidrian/scripts/hook-subagent-stop.mjs'), { input: JSON.stringify(input), env });
+  const shared = { cwd: dir, agent_type: 'aidrian:explorer', stop_hook_active: false };
+  const claimed = await hook({ ...shared, agent_id: 'd1', last_assistant_message: 'Wrote out/handoff.json.' });
+  const { stdout } = await cliCall(['state'], { cwd: dir, env });
+  const owed = path.join(stdout.trim(), 'dispatch', 'task-explorer.json');
+  mkdirSync(path.dirname(owed), { recursive: true });
+  const unwritten = await hook({ ...shared, agent_id: 'd2', last_assistant_message: '', handoff_request: { started_at: 1, markers: [owed] } });
+  return { claimed, unwritten, owed };
+}
+
+test('the offer describes each delivery-check correction as the subagent receives it', async (t) => {
+  const { claimed, unwritten, owed } = await deliveryCorrections(t);
+  const turnOn = section(SETUP, GUARD_QUESTION).slice(section(SETUP, GUARD_QUESTION).indexOf('2. **Turn the session guards on**'));
+
+  // A file the report claims: the subagent is told to write it, correct the path, or say it removed it.
+  assert.equal(claimed.status, 2, claimed.stderr);
+  assert.match(claimed.stderr, /If you meant to write it, write it now; if the path is wrong, correct your report; if you removed it on purpose, say so/u,
+    `the correction for a claimed file changed:\n${claimed.stderr}`);
+  assert.match(turnOn, /it is told to write it now, correct the path, or say it removed it on purpose/u,
+    'the offer does not give the claimed file the correction the hook sends');
+
+  // An unwritten brief handoff, with no transcript, as this host stops: return it in the final message, and the hook
+  // writes nothing. Its correction names the file and promises no write.
+  assert.equal(unwritten.status, 2, unwritten.stderr);
+  assert.ok(unwritten.stderr.includes(owed), `the correction no longer names the handoff it owes:\n${unwritten.stderr}`);
+  assert.match(unwritten.stderr, /Return the machine handoff in the final message and identify any file still missing/u,
+    `the final-message correction changed:\n${unwritten.stderr}`);
+  assert.match(unwritten.stderr, /The hook will not write it\./u, `the correction no longer says the hook writes nothing:\n${unwritten.stderr}`);
+  assert.doesNotMatch(unwritten.stderr, /Write the handoff JSON there now/u, 'the transcript-free stop now tells the agent the hook writes it');
+  assert.match(turnOn, /it is told to return the handoff in its final message and name any\s+file still missing/u,
+    'the offer does not give the unwritten handoff the correction the hook sends');
+
+  // And the two corrections are not interchangeable: neither trigger emits the other's instruction.
+  assert.doesNotMatch(claimed.stderr, /Return the machine handoff in the final message/u, 'a claimed file now draws the handoff correction');
+  assert.doesNotMatch(unwritten.stderr, /if you removed it on purpose, say so/u, 'an unwritten handoff now draws the claimed-file correction');
 });
 
 // The gate may not rest on the clause a project with no project folder never sees. The check there stops at "no project

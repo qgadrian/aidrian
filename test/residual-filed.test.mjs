@@ -158,6 +158,31 @@ test('aidrian pr file-residuals prints the brief, records it, then records the s
   await assert.rejects(fileResiduals(t, project, ['--brief'], { trail }), /the judge's brief of head abcdef1 was issued already/u);
 });
 
+// The two refusals the judge-brief reminder's sha256 wording rests on (lib/stop-judge-brief.mjs, which tells a session
+// meeting them that no retry reaches the reservation and to end the turn). Neither touches a repository's hash: both
+// are string checks on a head against SHA_REF, 7 to 40 hex (lib/review/state.mjs), so no sha256 repository is needed
+// to drive either. A change that let the command take such a head would leave that wording telling a session to stop
+// for a reason no longer true, which is what these two hold.
+test('a 64-hex head is refused as an argument and as the head the forge gives, before the mark is taken', async (t) => {
+  const r = repo(t, team());
+  const project = optIn(r, true);
+  const trail = passedTrail(r);
+  r.record(received());
+  const long = 'a'.repeat(64);
+  // The argument check is the first statement of runFileResiduals, so this throws before the forge, the record or the
+  // mark: nothing of the run below is reached, and no judge is spent.
+  await assert.rejects(fileResiduals(t, project, ['--brief', '--head', long], { trail }),
+    /--head must be a commit SHA/u);
+  // The same rule applied to the head the forge answers with, through the fixture's own `change` stub: readCurrent
+  // refuses it, so a repository whose heads are sha256 reaches no reservation even with no --head given at all.
+  await assert.rejects(fileResiduals(t, project, ['--brief'],
+    { trail, over: { change: () => ({ number: 7, headRefOid: long, baseRefName: 'main', url: 'https://github.com/acme/notes/pull/7' }) } }),
+    /cannot read the pull request's head: the answer binds to one head/u);
+  // Both refused before anything was spent: no reservation, and no row.
+  assert.equal(briefFor(readLocalState(r.project, 7), long), null);
+  assert.equal(readLog(project, loadConfig(project).config).rows.some((row) => row?.event === 'judge_brief'), false);
+});
+
 // The command's own guarantee that its main thread ran it is lib/rules/findings-filed.mjs, a blocking Bash deny that a
 // host on its default nonblocking route never runs, so the row carries the answer instead, as the owed row does.
 test('the judge brief`s row carries main_thread as the owed row stamps it: the main thread`s true, a subagent`s false', async (t) => {

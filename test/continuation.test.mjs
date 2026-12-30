@@ -1076,9 +1076,11 @@ test('the judge-brief reason asks for one fresh judge with the printed brief\'s 
   assert.match(reason, new RegExp(`Where the reservation is unprinted, run \`aidrian pr file-residuals 42 --brief --head ${HEAD}\` again`, 'u'));
   assert.doesNotMatch(reason, /--brief` again/u, 'no retry is printed without the head bound');
   assert.match(reason, /spend that head's one judge instead/u);
-  // A 64-hex head is refused by the command's own argument check and again by the head it reads from the forge
-  // (review/state.mjs SHA_REF, applied in review/delegation.mjs readCurrent), so there is no unbound retry to offer:
-  // the reason says the reservation cannot be reached and routes to the Human instead of a recovery that fails.
+  // A 64-hex head is refused by the command's own argument check and again by the head it reads from the forge, so
+  // there is no unbound retry to offer: the reason says the reservation cannot be reached and routes to the Human
+  // instead of a recovery that fails. Both refusals are held by a case of their own rather than read from the source
+  // — test/residual-filed.test.mjs, "a 64-hex head is refused as an argument and as the head the forge gives" — so a
+  // change that let the command take such a head fails there and this wording is re-read.
   assert.match(reason, /sha256[\s\S]*dropping `--head` recovers nothing\. End the turn there and leave it to Adrian/u);
   assert.doesNotMatch(reason, /run it without `--head`/u, 'no recovery is offered that the CLI refuses');
   // The repository caution, composed from the three fields alone: with no `--repo` the command takes the repository

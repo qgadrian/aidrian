@@ -1821,7 +1821,8 @@ of a pull request whose branch has meanwhile settled what the first read raised 
 `--supersede` is how a run says its product-manager read replaces the earlier one. Each `product-manager` item the earlier read
 found, this run did not find again, and nobody has decided is marked with this read, as `superseded`, `{ at, head }`, and `status`
 owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, so the record still reads as the audit trail of
-every read, and `items` gives its `state` as `superseded` with the mark beside it, so a reader tells a superseded read from the live one.
+every read, and `items` gives its `state` as `superseded`, with `items --json` giving the mark itself beside it, so a reader tells
+a superseded read from the live one.
 An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a supersede writes
 no decision and removes none, so it is no way around the refusal `aidrian audits record` makes over the Human's own answer.
 A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
@@ -1863,8 +1864,8 @@ comparison whose findings it retires. Each one below is that property seen from 
 condition and none closes by comparing a further value, which would be the next round of the same edge. What is at stake is the
 product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status` drops a retired item from
 `owed` exactly as it drops an answered one, so a wrong retirement is invisible to the gate. It is not invisible to a reader:
-`items` keeps the item, gives its state as `superseded`, and gives the read that retired it, so that command is where a
-retirement is checked and `status` is not. Simplifying the mechanism instead was weighed and not taken: the mark already carries
+`items` keeps the item and gives its state as `superseded`, and `items --json` gives the read that retired it, so that command,
+with `--json`, is where a retirement is checked and `status` is not. Simplifying the mechanism instead was weighed and not taken: the mark already carries
 `{ at, head }`, so a reader could hold it to the head it names with no new data, and that retires nothing past the next push,
 asking a fresh product read after every one.
 

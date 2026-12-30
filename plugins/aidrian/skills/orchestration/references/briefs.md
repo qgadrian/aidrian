@@ -106,8 +106,9 @@ A notice is not the only reading of a dispatch, and silence is no reading at all
 request it left, from rows already written, with nothing to wait for. Read it before you report what your dispatches
 are doing, before you treat a quiet one as working, and before you redispatch. One it shows unsettled is unlanded work
 whatever it reported: a commit the remote does not have, an uncommitted change in its worktree, or a draft nobody
-marked ready is a dispatch waiting to be landed, not one in flight. A dispatch with no branch and no pull request an
-hour in has produced nothing, and its brief needs sending again or its agent replacing.
+marked ready is a dispatch waiting to be landed, not one in flight. A dispatch with no branch and no pull request
+recorded an hour in may have pushed nothing yet rather than done nothing, since a branch is recorded from its first
+push: ask that agent what it has done, and read its worktree, before you send its brief again.
 Check every obligation against any combined answer. For urgent retractions or corrections, follow
 [Retracting or replacing a brief](#retracting-or-replacing-a-brief) immediately.
 

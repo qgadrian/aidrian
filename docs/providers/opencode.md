@@ -4637,12 +4637,24 @@ command is ever handed to a person to fill in.
 **What the notice reaches, and what it does not.** Both narrowings a configured install adds — the gate on every path,
 and a pass taken immediately before the merge about the commit being merged — live in that notice, so they reach the
 steps this install delivers and nothing else. The install skips a skill whose ID a project already supplies, so **a
-project that ships its own copy of a merge skill receives no notice**: that copy stands as written, with the shared
-behaviour and neither narrowing, exactly as a skill of a project's own stands here for every other skill. The gate
-still answers whatever that copy asks of it, and every refusal it returns still stands, so what the project loses is
-the two narrowings and not a single row of the gate. Moving either narrowing where it would reach that copy means
-changing the gate itself or the shared steps, which changes merge authority on Claude Code and Codex too — a decision
-for a [quorum](../agents-and-skills.md#skills), not for this host's installer.
+project that ships its own copy of a merge skill receives no notice** and that copy stands as written. That is the
+same precedent the attended-skills list below states per skill: a project `pr-auto-merge` wins over the plugin's and
+ships without the limits, the replaced body and `autoinvoke: false`.
+
+**What that costs is one slice, not a class: a merge a person asked for, in a session a Human attends, run from that
+copy.** The other routes are held by rules a project's own copy does not replace:
+
+- An unattended run already waits for every check, runs the command again right before the merge, and stops unless it
+  still exits 0 on the same head and base — [shared merge documentation](../config.md#auto-merge), not this notice.
+- For a session no Human attends the [merge guard](../hooks.md#merge-guard) reads the gate's policy at the merge call
+  whichever body issued it — `gh pr merge` is read "like any other" there — and refuses when that read fails.
+- The one person-asked route that runs unattended, [a project run's driver](../config.md#auto-merge), counts as a
+  session no Human attends whether it was asked or not, so it takes that read too.
+- On every route the gate's own answer, its binding to the head, and every refusal it returns still stand.
+
+Reaching the remaining slice means extending a merge-time policy read to **every attended merge on all three hosts**,
+which [the working agreement](../working-agreement.md#rules-for-every-change) forbids as a gate for every case. A
+[quorum](../agents-and-skills.md#skills) decided this: the mechanism stays, the residual stays stated, at this width.
 
 **One accepted residual of the delivered text.** A configured install delivers `pr-auto-merge` with the shared skill's
 own model invocation, because the shared skill carries no `disable-model-invocation` and every other host offers it

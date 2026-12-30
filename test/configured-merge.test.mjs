@@ -547,15 +547,27 @@ test('the rule answers provenance and shape as two questions, and names no chara
   // handed-over reference and sent resolution to a forge query whose own number and repository come from that same
   // reference - circular, and `pr-auto-merge` spends its argument in the gate call before any view runs. A rule nobody
   // can obey is worse than a stated residual, so this one divides where the steps divide.
-  assert.ok(configuredNotice.includes('The FIRST command may take the number and the repository from\nthe argument this run was given, checked for shape before it goes anywhere'),
-    'the rule gives the first command no value it may act on, which is the circle again');
-  assert.ok(configuredNotice.includes('everything after it uses what the forge\nreturned'), 'the rule does not say what the later commands carry');
+  // And naming a POSITION was wrong too: the literal first command of the shared steps is `gh auth status`, which
+  // resolves nothing, and the two default-target reads after it answer with a repository name or a number alone. The
+  // rule names the command that resolves the target, says what it answers with, and covers every command before it.
+  assert.ok(configuredNotice.includes('THE COMMAND THAT RESOLVES THE TARGET is the view of the pull\nrequest itself, which answers with its canonical number and url, and with the base and head the later steps compare.'),
+    'the rule names a position in the list again, or does not say what the resolving command answers with');
+  assert.ok(configuredNotice.includes('That view, and every command before it - the authentication check, which resolves nothing; the default-target reads,\nwhich answer with a repository name or a number alone; and the gate call the other skill makes before any view - take\ntheir number and repository from the argument this run was given, checked for shape before they go anywhere.'),
+    'the rule gives the commands before the view no value they may act on, which is the circle again');
+  assert.ok(configuredNotice.includes('Everything\nafter that view uses what it returned'), 'the rule does not say what the later commands carry');
+  assert.doesNotMatch(configuredNotice, /The FIRST command may take/u, 'the rule names a position again, and that position is the authentication check');
+  // The steps really are in that order, and the three commands the rule describes really answer what it says they do.
+  const green = read(`plugins/aidrian/skills/${GREEN}/SKILL.md`);
+  assert.match(green, /```bash\ngh auth status\ngh repo view --json nameWithOwner -q \.nameWithOwner {3}# when the argument names no repository\ngh pr view --json number -q \.number {19}# <n>, when the argument names no pull request\ngh pr view <n> --repo <owner>\/<repo> --json number,url,/u,
+    'the preflight no longer opens with the authentication check and the two default-target reads, so re-read the division');
+  assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'), /1\. Stop and report why unless this run marked this pull request ready/u,
+    'the other skill no longer runs a step before the gate call, so re-read what the rule says comes before the view');
   assert.ok(configuredNotice.includes("Carry the forge's answer onward, never the text a person or a tracker handed over, and echo that text nowhere - not in\na command, not in a report"),
     'the rule no longer forbids carrying or echoing the handed-over text');
   // The shape half stands beside the division, and the cross-check that the gate-on-every-path makes available is
   // still named — against what the first command returned, which is the only thing there is to check it against.
   assert.ok(configuredNotice.includes("The steps check the head commit's shape before any forge call"), 'the checked value is not named');
-  assert.ok(configuredNotice.includes("check the pull request, the repository and the base of the gate's answer against what that first command returned"),
+  assert.ok(configuredNotice.includes("check the pull request, the repository and the base of the gate's answer against what\nthat view returned"),
     'the cross-check the gate on every path makes available is not named');
   assert.doesNotMatch(configuredNotice, /report it as given/u, 'the wording that authorised an unresolved reference is back');
   assert.doesNotMatch(configuredNotice, /reaches the first command unchecked/u, 'the stated permission is back');
@@ -563,7 +575,6 @@ test('the rule answers provenance and shape as two questions, and names no chara
   assert.doesNotMatch(configuredNotice, /A reference is RESOLVED before it is used/u, 'the circular rule is back: the first query needs the argument it forbids');
   // The division is what the steps do: the view takes `<n>` and `<owner>/<repo>` as arguments and returns the canonical
   // identity, and the gate call before it takes the argument too. A rule that forbade either would forbid the steps.
-  const green = read(`plugins/aidrian/skills/${GREEN}/SKILL.md`);
   assert.match(green, /gh pr view <n> --repo <owner>\/<repo> --json number,url,/u,
     'the shared steps no longer take the number and repository as arguments, so re-read the division');
   assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'), /Run `aidrian pr auto-merge <n> --check --json`/u,
@@ -618,17 +629,59 @@ test('a project that supplies a merge skill is delivered no notice, and the noti
   // Both surfaces state it in their own words, so a reader of either knows what their own copy does and does not get.
   assert.ok(configuredNotice.includes('Both narrowings live in this notice, so they reach the steps this install delivers and nothing else.'),
     'the notice claims a reach it does not have');
-  assert.ok(configuredNotice.includes('Where a project\nsupplies its own copy of a merge skill, that copy stands as written, with the shared behaviour and neither narrowing'),
+  assert.ok(configuredNotice.includes('Where a project\nsupplies its own copy of a merge skill, that copy stands as written'),
     'the notice does not state the project-skill residual');
-  assert.ok(configuredNotice.includes('The gate still answers whatever that copy asks of it, and every\nrefusal it returns still stands.'),
+  // THE WIDTH, which a quorum settled after five rounds of this finding: the mechanism stays, and the residual is one
+  // slice rather than the class the first wording claimed. On the unattended route a project's own copy gains nothing,
+  // because the freshness requirement is shared documentation and the merge guard reads the gate's policy at the merge
+  // call whichever body issued it, so the loss is the attended, person-asked merge from that copy and nothing more.
+  assert.ok(configuredNotice.includes('What that costs is ONE SLICE: a merge a person asked for, in a session a Human attends, run from that copy.'),
+    'the notice states the residual wider than the evidence supports');
+  assert.ok(configuredNotice.includes('An unattended run already waits for every check, runs the\ncommand again right before the merge, and stops unless it still exits 0 on the same head and base - that requirement is\nshared, not this notice\u2019s.'.replace('\u2019', "'")),
+    'the notice does not say that the unattended route keeps the freshness requirement without it');
+  assert.ok(configuredNotice.includes("For a session no Human attends, a project run's driver included, which counts as one whether\nasked or not, the merge guard reads the gate's policy at the merge call, whichever body issued it, and refuses when\nthat read fails."),
+    'the notice does not say what holds a session no Human attends, whatever body issued the merge');
+  assert.ok(configuredNotice.includes("And on every route the gate still answers whatever that copy asks of it, with its own binding to the\nhead, and every refusal it returns still stands."),
     'the notice does not say what such a project keeps');
+  // Each of those three claims is a rule that lives outside this notice, so the narrowing rests on shared behaviour.
+  assert.match(read('docs/config.md'), /An unattended run waits for every check, runs the command again right before the merge, and stops unless it still\nexits 0 on the same head and base\./u,
+    'the shared documentation no longer requires the unattended re-run, so the residual is wider than the notice says');
+  assert.match(read('docs/hooks.md'), /\[Auto-merge\]\(config\.md#auto-merge\) goes through this guard: the rule reads its `gh pr merge` like any other\./u,
+    'the merge guard no longer reads every body`s merge alike, so the residual is wider than the notice says');
+  assert.match(read('docs/config.md'), /the driver counts as a session no\n  Human attends, asked or not/u,
+    'a project run`s driver no longer counts as a session no Human attends, which was the one person-asked unattended route');
   const guide = flat(read('docs/providers/opencode.md'));
   assert.ok(guide.includes('a project that ships its own copy of a merge skill receives no notice'),
     'the host page does not state the project-skill residual');
-  assert.ok(guide.includes('what the project loses is the two narrowings and not a single row of the gate'),
-    'the host page does not bound the residual');
-  assert.ok(guide.includes('changing the gate itself or the shared steps, which changes merge authority on Claude Code and Codex too'),
+  assert.ok(guide.includes('What that costs is one slice, not a class: a merge a person asked for, in a session a Human attends, run from that copy.'),
+    'the host page states the residual wider than the evidence supports');
+  // The host page lists what holds each other route, bullet by bullet, because a reader of it never sees the notice.
+  for (const [what, sentence] of [
+    ['the unattended re-run', 'An unattended run already waits for every check, runs the command again right before the merge, and stops unless it still exits 0 on the same head and base'],
+    ['the guard`s read at the merge call', "For a session no Human attends the [merge guard](../hooks.md#merge-guard) reads the gate's policy at the merge call whichever body issued it"],
+    ['the one person-asked unattended route', "counts as a session no Human attends whether it was asked or not, so it takes that read too"],
+    ['what stands on every route', "On every route the gate's own answer, its binding to the head, and every refusal it returns still stand."],
+  ]) {
+    assert.ok(guide.includes(sentence), `the host page does not name ${what} among what holds the routes outside the slice`);
+  }
+  assert.ok(guide.includes('Reaching the remaining slice means extending a merge-time policy read to **every attended merge on all three hosts**'),
     'the host page does not say why the residual is not closed here');
+  assert.ok(guide.includes('forbids as a gate for every case'), 'the host page does not name the rule that forbids closing it');
+  // The precedent is the attended-skills entry, which is documented per skill. The readiness page's sentence about a
+  // packaged body's roles is NOT the precedent: a quorum found it is about which body a report reads to enumerate
+  // roles, and gives an overridden merge skill no authority, so nothing here may rest on it.
+  assert.ok(guide.includes("a project `pr-auto-merge` wins over the plugin's and ships without the limits, the replaced body and `autoinvoke: false`"),
+    'the host page does not name the precedent the residual rests on');
+  assert.ok(guide.includes("A project `pr-auto-merge` wins over the plugin's, so it ships without these limits"),
+    'the attended-skills entry that is the precedent is gone');
+  // Scoped to the residual's own text, not to the whole page: the readiness sentence still belongs where it is, for
+  // what it is actually about.
+  const section = guide.slice(guide.indexOf('What the notice reaches, and what it does not'), guide.indexOf('One accepted residual of the delivered text'));
+  for (const [where, text] of [['the notice', configuredNotice], ['the host page section', section],
+    ['the installer comment', read('plugins/aidrian/opencode/install.mjs')]]) {
+    assert.doesNotMatch(text, /packaged body.s roles/u, `${where} rests on the readiness sentence a quorum found irrelevant`);
+  }
+  assert.ok(section.length > 500 && section.includes('one slice'), 'the host page section the scope reads is not the residual`s');
   // And the skip is the installer's own line, not a guess about it.
   assert.match(read('plugins/aidrian/opencode/install.mjs'), /if \(editor\.get\(id\)\) continue;/u,
     'the install no longer skips a project-supplied ID, so this residual may be closed or may have moved');
@@ -829,12 +882,33 @@ test('the recipe says what each key actually does, and claims no key that turns 
     'the fromProjects row does not state the requirement');
   assert.ok(rows.includes('a team that lists the run\u2019s repository on the default branch alone is refused at the base'.replace('\u2019', "'")),
     'the fromProjects row does not say what happens to a team that grants it on one branch');
+  const gate = read('plugins/aidrian/lib/pr-auto-merge.mjs');
+  // R8-20: that refusal is not unconditional, and the row stated it as though it were. `branchPolicies` reuses the one
+  // config for both reads when the pull request's base IS the default branch, so a grant there passes for such a pull
+  // request and is refused only for one that targets another branch. Both the row and the skill's line say so now.
+  assert.ok(rows.includes('refused at the base of a pull request that targets any other branch, while one based on the default branch reads that same config twice (`base === main ? policy` in `branchPolicies`) and passes'),
+    'the fromProjects row refuses a one-branch grant unconditionally, which the gate does not');
+  assert.match(gate, /const basePolicy = base === main \? policy : branchConfig\(/u,
+    'the policy reader no longer reuses the default branch`s config for a pull request based on it, so re-read both qualifications');
+  assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'),
+    /Where the pull request targets that default\n\s*branch the one config answers both reads, so the grant there is enough; where it targets any other branch, a\n\s*grant on the default branch alone is refused at the base\./u,
+    'the shared skill still refuses a one-branch grant unconditionally');
+  // R8-21: the lift the row promises is off for a merge from another project, in the gate and in the merge guard both.
+  assert.ok(rows.includes("for a merge of this project's own pull request alone: on [a merge from another project](#a-merge-from-another-project) the gate turns that lift off (`!from && includesPolicyFiles`), and the merge guard's own paths check does the same"),
+    'the row promises the policy-file lift on a merge from another project, where the gate turns it off');
+  assert.match(gate, /includePolicy = !from && includesPolicyFiles\(policies\);/u,
+    'the gate no longer turns the policy-file lift off for a merge from another project, so re-read the row');
+  assert.match(read('plugins/aidrian/lib/rules/github/merge-review.mjs'), /includePolicyFiles: !from && includesPolicyFiles\(policies\)/u,
+    'the merge guard no longer turns the same lift off, so the row names one reader too many');
+  // And the guarded-path half is NOT turned off there, so the row must not claim that it is.
+  assert.match(gate, /includeGuarded = includesGuardedPaths\(policies\);/u,
+    'the gate now conditions the guarded-path lift on the merge`s origin too, so the row is short of a branch again');
   assert.doesNotMatch(rows, /narrower half of the same requirement/u, 'the backwards wording is back: one branch is weaker, not narrower');
   // The gate really reads both branches, and the skill's line now names both, so no reader is sent to configure one.
   assert.match(read('plugins/aidrian/lib/review/from-projects.mjs'), /\[\[main, policy\], \[base \?\? main, basePolicy\]\]/u,
     'the gate no longer reads fromProjects from both committed branches, so re-read the row');
   assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'),
-    /grants by listing this run's repository in `github\.autoMerge\.fromProjects`\n\s*on both its default branch and the pull request's base; on the default branch alone the gate refuses at the base\./u,
+    /grants by listing this run's repository in `github\.autoMerge\.fromProjects`\n\s*on both its default branch and the pull request's base\./u,
     'the shared skill still sends a team to grant it on the default branch alone');
   // R7-17: the includeGuardedPaths row said no policy file ever passes. With `includePolicyFiles` committed beside it
   // on the same two branches the `paths` check does let one through, and what refuses it then is the policy check over
@@ -843,7 +917,6 @@ test('the recipe says what each key actually does, and claims no key that turns 
     'the includeGuardedPaths row denies a path the gate allows');
   assert.ok(rows.includes('what still refuses it is the gate\u2019s policy checks over the head'.replace('\u2019', "'")),
     'the row names the lift without naming what still refuses the change');
-  const gate = read('plugins/aidrian/lib/pr-auto-merge.mjs');
   assert.match(gate, /policies\.policy\.github\.autoMerge\.includePolicyFiles === true && policies\.basePolicy\.github\.autoMerge\.includePolicyFiles === true;/u,
     'the lift no longer needs both branches, so re-read the row');
   assert.match(gate, /which includePolicyFiles never lets a pull request change by itself/u,

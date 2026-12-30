@@ -64,17 +64,24 @@ export function verify(mode, root, events, children, receipts, steps, markers = 
 // OpenCode puts its own prose between the opening tag and the summary ("The following is a summary and
 // serialized record of earlier conversation."), and adds blocks of its own after the recent context:
 // 2.6.7 had neither extra, 2.7.0 names `<subagents>` in that prose and closes with a `<subagents>` list.
-// So the preamble is read as prose that may name a tag, bounded by whitespace on both sides, and the
-// tail as sibling blocks of any other name. Both are host text a release may add or omit, and neither
-// may stand between the checkpoint and its summary: `<other><summary>` has no whitespace before the
-// summary and is refused, as is a summary nested in another `<summary>` or in the recent context.
-const CHECKPOINT = /<conversation-checkpoint>(?:\s[^<]*(?:<[a-z-]+>[^<]*)*\s)?<summary>([^<]*)<\/summary>\s*<recent-context>.*?<\/recent-context>(?:\s*<([a-z-]+)>.*?<\/\2>)*\s*<\/conversation-checkpoint>/su;
+// Both are host text a release may add or omit, so the preamble is prose of any length, a single
+// newline included, and the tail is sibling blocks of any other name. What the prose may name is only a
+// block this checkpoint has: a name with no block is a stray opening tag rather than prose, wherever
+// whitespace puts it. A summary nested in another `<summary>` or in the recent context never matches.
+const CHECKPOINT = /<conversation-checkpoint>(?<preamble>[^<]*(?:<[a-z-]+>[^<]*)*)<summary>(?<text>[^<]*)<\/summary>\s*<recent-context>.*?<\/recent-context>(?<tail>(?:\s*<(?<block>[a-z-]+)>.*?<\/\k<block>>)*)\s*<\/conversation-checkpoint>/su;
+
+const openingTags = text => [...text.matchAll(/<([a-z-]+)>/gu)].map(match => match[1]);
 
 function checkpointSummary(content) {
   const checkpoint = content.match(CHECKPOINT);
+  if (!checkpoint) return undefined;
   // The match accounts for one opening and closing tag of each kind. Reject any others.
-  if (checkpoint) assert.equal(content.match(/<\/?(?:conversation-checkpoint|summary|recent-context)\b/gu).length, 6);
-  return checkpoint?.[1];
+  assert.equal(content.match(/<\/?(?:conversation-checkpoint|summary|recent-context)\b/gu).length, 6);
+  const blocks = new Set(openingTags(checkpoint.groups.tail));
+  for (const name of openingTags(checkpoint.groups.preamble)) {
+    assert.ok(blocks.has(name), `Stray opening tag in the checkpoint preamble: <${name}>`);
+  }
+  return checkpoint.groups.text;
 }
 
 export function summaryMarker(content, [child, marker]) {
@@ -109,6 +116,23 @@ function inRecentContext(content, match) {
     match.index > open + '<recent-context>'.length - 1 && match.index + match[0].length <= close;
 }
 
+const ENVELOPE = /<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u;
+
+// Compaction ahead of every result leaves the first one inside the delivered summary's recent context,
+// and every later request of that timing must still carry it there. This reads its marker out of the
+// request at hand and refuses a request that lost it, so the filename a root builds from two results
+// comes from what that request carried and never from what an earlier one delivered.
+export function carriedReceipt(messages, child) {
+  const carriers = messages.filter(({ role, content }) => role === 'user' && typeof content === 'string'
+    && content.includes('<conversation-checkpoint>'));
+  assert.equal(carriers.length, 1, 'Expected one delivered summary in history');
+  const { content } = carriers[0];
+  const quoted = [...content.matchAll(new RegExp(ENVELOPE, 'gu'))].filter(match => inRecentContext(content, match));
+  assert.equal(quoted.length, 1, 'The delivered summary no longer carries the first result');
+  assert.equal(quoted[0][1], child, 'The delivered summary carries another child\'s result');
+  return quoted[0][2];
+}
+
 function receiptInHistory(messages, expected, first, before) {
   let receipt, checkpoint;
   for (const message of messages) {
@@ -136,7 +160,7 @@ function receiptInHistory(messages, expected, first, before) {
     const count = content.match(/<background-result\b/gu)?.length ?? 0;
     if (!count) continue;
     assert.ok(count === 1, 'Multiple child receipts in one message');
-    const match = content.match(/<background-result kind="subagent" sessionID="(ses_\w+)" state="completed"[^>]*>\n(\w+)\n<\/background-result>/u);
+    const match = content.match(ENVELOPE);
     // A summary written before every result keeps the receipt that arrived with it in its own recent
     // context while the next one arrives outside: that one is the delivery already taken, so it is read
     // past here rather than counted again. Between the results compaction leaves no such pair.
@@ -167,6 +191,9 @@ function receiptInHistory(messages, expected, first, before) {
   if (receipt && (before ? !first : Boolean(first))) {
     assert.ok(checkpoint === receipt, 'Receipt expected with the delivered summary');
   }
+  // Once compaction has preceded every result, the first one stays inside that summary for the rest of
+  // the run. A request that reaches here without it is refused rather than read as a bare second result.
+  if (before && first && checkpoint) assert.equal(carriedReceipt(messages, first[0]), first[1]);
   return receipt;
 }
 
@@ -257,10 +284,11 @@ export function trial(mode, markers = defaults, overlap, before = false) {
         delivered.resolve();
         return answer('READY');
       }
-      // Between the results the first marker survives only in the summary, so it is read back from
-      // there. Before them the summary carries none — `delivery` has required that of every request of
-      // this timing — so the first marker comes from the receipt that arrived inside that summary.
-      const retained = before ? receipts[0][1] : summaryMarker(last.content, receipts[0]);
+      // Both timings read the first marker out of the request that carries the second, never out of what
+      // an earlier request delivered: between the results from the summary's own tag, before them from
+      // the receipt still quoted in that summary's recent context, since the summary names none. The
+      // child is the one its own request identified, so neither read goes back to the receipt recorded.
+      const retained = before ? carriedReceipt(messages, children[roles[1]]) : summaryMarker(last.content, receipts[0]);
       const path = `${receipt[1]}-${retained}.txt`;
       assert.equal(path, file);
       steps.push(path);

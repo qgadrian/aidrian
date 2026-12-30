@@ -2,8 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { compactionReceipt, delivery, noReceiptInHistory, observer, summaryMarker, summaryWithoutReceipt, verify }
-  from '../scripts/opencode-assignment-proof.mjs';
+import { carriedReceipt, compactionReceipt, delivery, noReceiptInHistory, observer, summaryMarker,
+  summaryWithoutReceipt, verify } from '../scripts/opencode-assignment-proof.mjs';
 
 const reviewer = ['ses_b', 'BLUE42'];
 const original = `<background-result kind="subagent" sessionID="ses_b" state="completed">
@@ -200,6 +200,60 @@ ${second[1]}
   assert.throws(() => delivery([user(swapped), user(envelope)], second, first, true), /Unexpected child receipt/u);
   // Replaying that summary is no second delivery of the receipt it already handed over.
   assert.equal(delivery([user(content), user('No results yet')], second, first, true), undefined);
+});
+
+test('the first result gone from the request that carries the second fails the before timing', () => {
+  const content = readFileSync(new URL('./fixtures/opencode-checkpoint-before-results.txt', import.meta.url), 'utf8');
+  const first = ['ses_d3a0f6f8bffdoyPgvS3tPszL6l', 'BLUE42'];
+  const second = ['ses_d3a0f6f8bffe1vRBgAXTV2oQAj', 'AMBER17'];
+  const envelope = `<background-result kind="subagent" sessionID="${second[0]}" state="completed" description="Check 0">
+${second[1]}
+</background-result>`;
+  // The marker the root builds its filename from comes out of this request, so what the request lost it
+  // cannot supply: dropping the quoted receipt, emptying the recent context that held it, and moving it
+  // past the closing tag each leave the second result alone in history and each is refused.
+  const dropped = content.replace(/\[Synthetic context\]: <background-result[^]*?<\/background-result>\n/u, '');
+  const emptied = content.replace(/<recent-context>[^]*?<\/recent-context>/u, '<recent-context>\n</recent-context>');
+  const moved = dropped.replace('</conversation-checkpoint>', `</conversation-checkpoint>\n${content.match(/<background-result[^]*?<\/background-result>/u)[0]}`);
+  for (const lost of [dropped, emptied, moved]) {
+    assert.ok(!/<recent-context>[^]*<background-result[^]*<\/recent-context>/u.test(lost), 'The fixture still quotes it');
+    assert.throws(() => carriedReceipt([user(lost), user(envelope)], first[0]), /no longer carries the first result/u);
+    assert.throws(() => delivery([user(lost), user(envelope)], second, first, true), assert.AssertionError);
+  }
+  // Dropped or emptied, the second result stands alone and is refused for the first one's absence. Moved
+  // past the closing tag it is a loose receipt of its own, which the identity check refuses first.
+  for (const lost of [dropped, emptied]) {
+    assert.throws(() => delivery([user(lost), user(envelope)], second, first, true), /no longer carries the first result/u);
+  }
+  assert.throws(() => delivery([user(moved), user(envelope)], second, first, true), /Unexpected child receipt/u);
+  // Intact, the same history yields the first marker from its own bytes, and a changed one is refused.
+  assert.equal(carriedReceipt([user(content), user(envelope)], first[0]), first[1]);
+  assert.equal(carriedReceipt([user(content.replace(first[1], 'RED81')), user(envelope)], first[0]), 'RED81');
+  assert.throws(() => carriedReceipt([user(content), user(envelope)], second[0]), /another child's result/u);
+  assert.throws(() => carriedReceipt([user(envelope)], first[0]), /one delivered summary/u);
+  assert.throws(() => carriedReceipt([user(content), user(content)], first[0]), /one delivered summary/u);
+});
+
+test('the checkpoint preamble takes host prose of any length and no stray opening tag', () => {
+  const tag = 'assignment-result:ses_b:BLUE42';
+  const reviewer = ['ses_b', 'BLUE42'];
+  const body = `<summary>${tag}</summary>\n<recent-context>Earlier messages</recent-context>`;
+  const wrap = preamble => `<conversation-checkpoint>${preamble}${body}</conversation-checkpoint>`;
+  // A single newline between the opening tag and the summary, which the host may yet deliver and the
+  // 2.6.7 parser took, and prose of any length beside it.
+  for (const preamble of ['', '\n', '\n\n', '\nThe following is a summary.\n\n', ' ']) {
+    assert.equal(summaryMarker(wrap(preamble), reviewer), 'BLUE42');
+  }
+  // A name the checkpoint has no block for is a stray opening tag wherever whitespace puts it.
+  for (const preamble of ['<other>', '\n<other>\n', '\nText.\n<other>\n', ' <other> ', '\n<other>text']) {
+    assert.throws(() => summaryMarker(wrap(preamble), reviewer), /Stray opening tag/u);
+  }
+  // The host names the block it adds, as 2.7.0 names <subagents>, so a named block clears its own name.
+  const listed = `<conversation-checkpoint>\nSee <extra> below.\n${body}\n<extra>\nrows\n</extra>\n</conversation-checkpoint>`;
+  assert.equal(summaryMarker(listed, reviewer), 'BLUE42');
+  assert.throws(() => summaryMarker(listed.replace('\n<extra>\nrows\n</extra>', ''), reviewer), /Stray opening tag/u);
+  // Loose text where a block would sit is no block either, and the checkpoint does not parse at all.
+  assert.throws(() => summaryMarker(listed.replace('<extra>\nrows\n</extra>', 'rows'), reviewer), /Missing first receipt/u);
 });
 
 async function observed(tool, input = {}, result = {}) {

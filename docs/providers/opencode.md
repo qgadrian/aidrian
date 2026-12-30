@@ -2974,10 +2974,18 @@ summary's recent context. Before either result, the ceiling is reported while bo
 so the summary is written from a history with no receipt at all and names none — the host's own
 `<subagents>` list shows the second child still running — and the **first** receipt is the one that
 arrives inside that summary's recent context. That is a delivery on the request carrying the summary,
-not replayed history, and the probe reads the first marker from the receipt rather than from the
-summary, which holds none. The timing leaves two receipts in one history on the next request, the
-first still quoted inside the checkpoint and the second outside it, where the between-results reading
-leaves exactly one. On OpenCode 2.7.0 both timings verified for Build and `aidrian-coordinator`, each
+not replayed history. The timing leaves two receipts in one history on the next request, the first
+still quoted inside the checkpoint and the second outside it, where the between-results reading leaves
+exactly one.
+
+Either timing reads the first marker out of the request that carries the second, never out of what an
+earlier request delivered: between the results from the summary's own tag, before them from the receipt
+still quoted in that summary's recent context, since that summary names none. So a request that reached
+the root without the first result is refused rather than completed from a marker the probe remembered,
+and the probe can fail for the reason it exists. What a live host would do with a first result it
+dropped is not established here: no loopback provider can take a result out of a request the host
+builds, so that case is held at the reader over the captured delivery and not by a live run.
+On OpenCode 2.7.0 both timings verified for Build and `aidrian-coordinator`, each
 with the reversed completion order, one completed compaction in context and the authorized read.
 `test/fixtures/opencode-checkpoint-before-results.txt` holds the summary-carrying request of the
 second timing verbatim.

@@ -32,6 +32,10 @@ const CHECK = [
   '',
 ].join('\n');
 
+// A source longer than one read of the file: the command reads an open file in chunks until a read answers with
+// nothing, so a file of several chunks is what shows that it joins them in order and leaves none out.
+const LONG = [`export const first = '${NEEDLE} a run of its own';`, `export const padding = '${'x'.repeat(150_000)}';`, ''].join('\n');
+
 // A repository holding the source and the check, both committed, so the tree starts clean.
 function repo(t) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-mutate-')));
@@ -77,6 +81,9 @@ function repo(t) {
   // path are all as they were, and the file behind them is another file.
   writeFileSync(path.join(dir, 'swapped.mjs'), ["import { renameSync, writeFileSync } from 'node:fs';", `writeFileSync('src/fresh.mjs', ${JSON.stringify(SOURCE)});`, "renameSync('src/fresh.mjs', 'src/app.mjs');", 'process.exit(0);', ''].join('\n'));
   writeFileSync(path.join(dir, 'takes.mjs'), ["import { readFileSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) writeFileSync('src/app.mjs', 'export const theirs = 1;\\n');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // The long source, and a check that reads it: the same shape as `check.mjs`, over the file of several chunks.
+  writeFileSync(path.join(dir, 'src/long.mjs'), LONG);
+  writeFileSync(path.join(dir, 'reads-long.mjs'), ["import { readFileSync } from 'node:fs';", `const seen = readFileSync('src/long.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, 'process.exit(seen ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
   // Two tracked paths holding one file's bytes: a write through either changes both, while a checkout replaces one.
@@ -151,6 +158,19 @@ test('a target given by its absolute path, and one a checkout filter rewrites, m
     assert.equal(readFileSync(path.join(dir, 'seen.txt'), 'utf8'), '0', 'the check saw the file with every occurrence gone');
     assert.equal(source(), attributes ? before.replaceAll('\n', '\r\n') : before, `${file}: restored byte for byte`);
   }
+});
+
+test('a file of more than one read is mutated and put back whole, every chunk of it', (t) => {
+  // process-proof: the file is read and written through one handle of a real file, and only a run of its own has one.
+  const { dir } = repo(t);
+  const long = path.join(dir, 'src/long.mjs');
+  assert.ok(readFileSync(long).length > 2 * 64 * 1024, 'the fixture is longer than two reads');
+  // process-proof: the verdict is the check's own exit status over the long file, which is a run of its own.
+  const ran = mutate(dir, ['--file', 'src/long.mjs', '--from', NEEDLE, '--', process.execPath, 'reads-long.mjs']);
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /^mutate: replaced 1 occurrence in src\/long\.mjs, none left$/mu);
+  assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place/mu);
+  assert.equal(readFileSync(long, 'utf8'), LONG, 'every chunk is back, in order');
 });
 
 test('a mutation that changes nothing reports no verdict at all, and names which of the empty edits it was', (t) => {

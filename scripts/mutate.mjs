@@ -160,20 +160,24 @@ const mutated = Buffer.from(after, 'utf8');
 
 // The whole of an open file, read from its start whatever the handle's position is, and the whole of a buffer written
 // over it. Both loop, because one read or one write answers with how much it did and no rule says that is all of it.
-// The read goes on to the file's end rather than to the size a stat gave, which is a sample of a moment: a file that
-// grew after it would otherwise come back as the prefix the sample asked for, and a prefix of the bytes this run read
-// compares equal to nothing, where it would pass for the file itself. What no read in one process can close is the
-// race under it, another writer appending between any two of these calls; what it can do is never mistake part of a
-// file for the whole of it. The worktree rule is what keeps that writer away (docs/test-practice.md).
+// The read asks no stat how long the file is and reads to its end instead: a size is a sample of a moment, and a file
+// that grew after it would come back as the prefix that sample asked for, where a prefix would pass for the file
+// itself. With no size in it, every file is read the same way, which is the way all of this file's cases read one.
+// What no read in one process can close is the race under it, another writer appending between any two of these
+// calls; what it can do is never mistake part of a file for the whole of it, whatever any stat said. The worktree
+// rule is what keeps that writer away (docs/test-practice.md).
+const CHUNK = 64 * 1024;
+
 function contents(fd) {
-  let buffer = Buffer.alloc(Number(fstatSync(fd, { bigint: true }).size) + 1);
-  let read = 0;
-  for (let got = -1; got !== 0;) {
-    if (read === buffer.length) buffer = Buffer.concat([buffer, Buffer.alloc(buffer.length)]);
-    got = readSync(fd, buffer, read, buffer.length - read, read);
-    read += got;
+  const parts = [];
+  // A read answers with how much it did, and a short one is no end of file: only a read of nothing is, which is why
+  // the loop ends on that and nowhere else.
+  for (let at = 0, got = 0; ; at += got) {
+    const chunk = Buffer.alloc(CHUNK);
+    got = readSync(fd, chunk, 0, CHUNK, at);
+    if (got === 0) return Buffer.concat(parts);
+    parts.push(chunk.subarray(0, got));
   }
-  return buffer.subarray(0, read);
 }
 
 function put(fd, data) {

@@ -4513,7 +4513,8 @@ without a `data` array or with more than 100 entries, a decoded `null`, `false`,
 a row the reader refuses on any page, with history left or not, `cursor-missing` for a page with neither a next cursor
 nor `null` for the end, `cursor-repeated` for a cursor an earlier page named, and `incomplete` only for the 20-page
 bound reached with a cursor left. That cursor names a page that could not be checked, not proof that history remains:
-the route answers a cursor on a final page too, whose follow can be an empty page. The reason is the one
+the route answers a cursor on a final page too, whose follow can be an empty page. `error` is the reader's own name,
+passed on unchanged, for a throw inside its pass that none of the others names. The reason is the one
 `visitMessages` reports from its own pass, through its optional `onStop` listener, so nothing replays or re-measures a
 page; the client keeps only its counts and first failure, never a page, and `pages` and `bytes` say how far it got.
 One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
@@ -4526,7 +4527,7 @@ tokens on the session record, each read in under half a second:
 
 | Cumulative tokens | Pages | Bytes | Time | Outcome |
 | --- | --- | --- | --- | --- |
-| 23.9 M | 20 | 8,513,675 | 423 ms | `incomplete`: past the 8 MiB budget at the twentieth page, with history left. Taken before the streaming byte limit, and not taken again: that limit closes the twentieth page unread, so the read now fails as `too-large` with 19 pages counted |
+| 23.9 M | 20 | 8,513,675 | 423 ms | `incomplete` then: past the 8 MiB budget at the twentieth page, a stop that showed nothing about whether history was left. Taken before the streaming byte limit, and not taken again: that limit closes the twentieth page unread, so the read now fails as `too-large` with 19 pages counted |
 | 9.6 M | 8 | 3,595,881 | 302 ms | `incomplete` then: refused an errored reply on page 8, which this module now names `rejected` |
 | 2.5 M | 9 | 6,602,055 | 350 ms | `read`: complete, 547 lines, the last page empty at 50 bytes |
 | 0.8 M | 9 | 4,807,241 | 384 ms | `incomplete` then: refused an errored reply on page 9, which this module now names `rejected` |

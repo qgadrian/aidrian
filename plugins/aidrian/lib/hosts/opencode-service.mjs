@@ -207,6 +207,7 @@ const STOPS = { 'session-id': 'rejected', 'page-bound': 'incomplete' };
 // - `incomplete`: the reader reached its 20-page bound with a cursor left. The page that cursor names was never
 //   checked, and may hold no rows at all: the route answers a cursor on a final page too, so a cursor left is a page
 //   that could not be checked, not proof that history remains.
+// - `error`: the reader's own name, passed on unchanged, for a throw inside its pass that none of the above names.
 // `pages` and `bytes` say how far the read got.
 export async function readServiceUsage(sessionID, { env = process.env, home = homedir(), ms = READ_MS, call = send,
   signal } = {}) {

@@ -61,27 +61,36 @@ export function verify(mode, root, events, children, receipts, steps, markers = 
   assert.deepEqual(steps, [mode, ...order, file, 'read-ok']);
 }
 
-// OpenCode puts its own prose between the opening tag and the summary ("The following is a summary and
-// serialized record of earlier conversation."), and adds blocks of its own after the recent context:
-// 2.6.7 had neither extra, 2.7.0 names `<subagents>` in that prose and closes with a `<subagents>` list.
-// Both are host text a release may add or omit, so the preamble is prose of any length, a single
-// newline included, and the tail is sibling blocks of any other name. What the prose may name is only a
-// block this checkpoint has: a name with no block is a stray opening tag rather than prose, wherever
-// whitespace puts it. A summary nested in another `<summary>` or in the recent context never matches.
-const CHECKPOINT = /<conversation-checkpoint>(?<preamble>[^<]*(?:<[a-z-]+>[^<]*)*)<summary>(?<text>[^<]*)<\/summary>\s*<recent-context>.*?<\/recent-context>(?<tail>(?:\s*<(?<block>[a-z-]+)>.*?<\/\k<block>>)*)\s*<\/conversation-checkpoint>/su;
+// The blocks a checkpoint must have, in the order it must have them.
+const REQUIRED = ['conversation-checkpoint', 'summary', 'recent-context'];
 
-const openingTags = text => [...text.matchAll(/<([a-z-]+)>/gu)].map(match => match[1]);
-
+// Read the checkpoint by those blocks rather than by a description of the host's text. OpenCode puts
+// prose of its own between the opening tag and the summary ("The following is a summary and serialized
+// record of earlier conversation.") and adds blocks of its own after the recent context: 2.6.7 had
+// neither, 2.7.0 names `<subagents>` in that prose and closes with a `<subagents>` list. Three
+// successive patterns tried to say what such text may look like and each was defeated by a shape the
+// next release or the next case had. So nothing here describes prose: the blocks must be present once
+// each and in order, the summary must hold no tag of its own, and nothing but whitespace may stand
+// between it and the recent context, which is where a summary wrapped in another element is refused.
+// Everything else inside the checkpoint is prose whatever it names, and no name anywhere gives another
+// one a place. Two shapes are prose by that reading and were refused by the patterns: an element
+// opening in the prose and closing past the recent context, which no preamble that admits arbitrary
+// prose can tell from prose, and loose text where a trailing block would sit. The marker still comes
+// from the one summary of the one checkpoint in either, which is all this read claims.
 function checkpointSummary(content) {
-  const checkpoint = content.match(CHECKPOINT);
-  if (!checkpoint) return undefined;
-  // The match accounts for one opening and closing tag of each kind. Reject any others.
-  assert.equal(content.match(/<\/?(?:conversation-checkpoint|summary|recent-context)\b/gu).length, 6);
-  const blocks = new Set(openingTags(checkpoint.groups.tail));
-  for (const name of openingTags(checkpoint.groups.preamble)) {
-    assert.ok(blocks.has(name), `Stray opening tag in the checkpoint preamble: <${name}>`);
+  const bounds = [];
+  for (const name of REQUIRED) {
+    const open = [...content.matchAll(new RegExp(`<${name}>`, 'gu'))];
+    const close = [...content.matchAll(new RegExp(`</${name}>`, 'gu'))];
+    if (open.length !== 1 || close.length !== 1) return undefined;
+    bounds.push(open[0].index, close[0].index);
   }
-  return checkpoint.groups.text;
+  const [checkpoint, checkpointEnd, summary, summaryEnd, recent, recentEnd] = bounds;
+  const order = [checkpoint, summary, summaryEnd, recent, recentEnd, checkpointEnd];
+  if (order.some((at, index) => index > 0 && at <= order[index - 1])) return undefined;
+  const text = content.slice(summary + '<summary>'.length, summaryEnd);
+  if (text.includes('<') || content.slice(summaryEnd + '</summary>'.length, recent).trim()) return undefined;
+  return text;
 }
 
 export function summaryMarker(content, [child, marker]) {
@@ -191,9 +200,11 @@ function receiptInHistory(messages, expected, first, before) {
   if (receipt && (before ? !first : Boolean(first))) {
     assert.ok(checkpoint === receipt, 'Receipt expected with the delivered summary');
   }
-  // Once compaction has preceded every result, the first one stays inside that summary for the rest of
-  // the run. A request that reaches here without it is refused rather than read as a bare second result.
-  if (before && first && checkpoint) assert.equal(carriedReceipt(messages, first[0]), first[1]);
+  // Once compaction has preceded every result, the delivered summary and the first result inside it stay
+  // in history for the rest of the run. Asking only where a checkpoint is still present would let the
+  // request that lost the whole checkpoint through as a bare second result, so this asks on every such
+  // request and `carriedReceipt` refuses a history with no delivered summary in it at all.
+  if (before && first) assert.equal(carriedReceipt(messages, first[0]), first[1]);
   return receipt;
 }
 

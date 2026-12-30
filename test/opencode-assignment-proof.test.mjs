@@ -230,30 +230,63 @@ ${second[1]}
   assert.equal(carriedReceipt([user(content), user(envelope)], first[0]), first[1]);
   assert.equal(carriedReceipt([user(content.replace(first[1], 'RED81')), user(envelope)], first[0]), 'RED81');
   assert.throws(() => carriedReceipt([user(content), user(envelope)], second[0]), /another child's result/u);
-  assert.throws(() => carriedReceipt([user(envelope)], first[0]), /one delivered summary/u);
-  assert.throws(() => carriedReceipt([user(content), user(content)], first[0]), /one delivered summary/u);
 });
 
-test('the checkpoint preamble takes host prose of any length and no stray opening tag', () => {
+test('a request that lost the delivered summary itself is refused where the delivery is read', () => {
+  const content = readFileSync(new URL('./fixtures/opencode-checkpoint-before-results.txt', import.meta.url), 'utf8');
+  const first = ['ses_d3a0f6f8bffdoyPgvS3tPszL6l', 'BLUE42'];
+  const second = ['ses_d3a0f6f8bffe1vRBgAXTV2oQAj', 'AMBER17'];
+  const envelope = `<background-result kind="subagent" sessionID="${second[0]}" state="completed" description="Check 0">
+${second[1]}
+</background-result>`;
+  // Asserting on the reader alone would miss this: `delivery` is the path `trial` runs, and a history
+  // with no checkpoint at all once took that path and handed back the second result.
+  const bare = [user('Dispatch both checks.'), user(envelope)];
+  assert.throws(() => delivery(bare, second, first, true), /one delivered summary/u);
+  assert.throws(() => delivery([user(envelope)], second, first, true), /one delivered summary/u);
+  assert.throws(() => delivery([user(content), user(content), user(envelope)], second, first, true),
+    assert.AssertionError);
+  // The same history is a delivery for the between-results timing, which keeps no summary in history,
+  // so the refusal belongs to this timing and is not the reader turning every request away.
+  assert.deepEqual(delivery(bare, second), second);
+  assert.deepEqual(delivery([user(content), user(envelope)], second, first, true), second);
+});
+
+test('the checkpoint is read by its required blocks, once each and in order, and not by its prose', () => {
   const tag = 'assignment-result:ses_b:BLUE42';
   const reviewer = ['ses_b', 'BLUE42'];
-  const body = `<summary>${tag}</summary>\n<recent-context>Earlier messages</recent-context>`;
-  const wrap = preamble => `<conversation-checkpoint>${preamble}${body}</conversation-checkpoint>`;
-  // A single newline between the opening tag and the summary, which the host may yet deliver and the
-  // 2.6.7 parser took, and prose of any length beside it.
-  for (const preamble of ['', '\n', '\n\n', '\nThe following is a summary.\n\n', ' ']) {
-    assert.equal(summaryMarker(wrap(preamble), reviewer), 'BLUE42');
+  const summary = `<summary>${tag}</summary>`;
+  const recent = '<recent-context>Earlier messages</recent-context>';
+  const wrap = body => `<conversation-checkpoint>${body}</conversation-checkpoint>`;
+  // Prose of any length on either side, a single newline and none included, and a tag named in it: each
+  // is host text a release may add or omit, and none of it is described.
+  for (const body of [`${summary}\n${recent}`, `\n${summary}\n${recent}`, ` ${summary} ${recent} `,
+    `\nThe following is a summary. <subagents> lists them.\n\n${summary}\n${recent}\n<subagents>\n- one\n</subagents>\n`,
+    `\n${summary}\n${recent}\nloose text where a block would sit\n`,
+    // An element opening in the prose and closing past the recent context: prose by this reading, and
+    // the residual no preamble that admits arbitrary prose can tell apart. The marker is still the one
+    // summary's of the one checkpoint, which is all the read claims.
+    `<extra>${summary}\n${recent}</extra>`,
+    // The round-two case: a name repeated later gives the earlier one no place, because no name has one.
+    `<extra>${summary}\n${recent}\n<extra>rows</extra>`]) {
+    assert.equal(summaryMarker(wrap(body), reviewer), 'BLUE42', `Expected prose: ${JSON.stringify(body)}`);
   }
-  // A name the checkpoint has no block for is a stray opening tag wherever whitespace puts it.
-  for (const preamble of ['<other>', '\n<other>\n', '\nText.\n<other>\n', ' <other> ', '\n<other>text']) {
-    assert.throws(() => summaryMarker(wrap(preamble), reviewer), /Stray opening tag/u);
+  // Once each, in order, no tag inside the summary, and nothing but whitespace before the recent
+  // context, which is where an element wrapping the summary alone closes.
+  for (const body of [`<other>${summary}</other>${recent}`, `${summary}<other>text</other>${recent}`,
+    recent + summary, `<recent-context>${summary}</recent-context>`,
+    `${summary}<summary></summary>${recent}`, `<summary><summary>${tag}</summary></summary>${recent}`,
+    // A tag inside the summary itself. The two that crowd the marker are refused by its own boundary
+    // too; the third leaves the marker cleanly delimited, so only the summary's no-tag rule turns it
+    // away, which is what makes that rule a check here rather than a sentence.
+    `<summary>${tag}<other>x</other></summary>\n${recent}`, `<summary>${tag}<br></summary>\n${recent}`,
+    `<summary>${tag}\n<other>x</other></summary>\n${recent}`,
+    summary, recent]) {
+    assert.throws(() => summaryMarker(wrap(body), reviewer), /Missing first receipt/u, `Expected refusal: ${body}`);
   }
-  // The host names the block it adds, as 2.7.0 names <subagents>, so a named block clears its own name.
-  const listed = `<conversation-checkpoint>\nSee <extra> below.\n${body}\n<extra>\nrows\n</extra>\n</conversation-checkpoint>`;
-  assert.equal(summaryMarker(listed, reviewer), 'BLUE42');
-  assert.throws(() => summaryMarker(listed.replace('\n<extra>\nrows\n</extra>', ''), reviewer), /Stray opening tag/u);
-  // Loose text where a block would sit is no block either, and the checkpoint does not parse at all.
-  assert.throws(() => summaryMarker(listed.replace('<extra>\nrows\n</extra>', 'rows'), reviewer), /Missing first receipt/u);
+  for (const content of [summary, summary + recent, wrap(`${summary}\n${recent}`) + wrap(`${summary}\n${recent}`)]) {
+    assert.throws(() => summaryMarker(content, reviewer), /Missing first receipt/u);
+  }
 });
 
 async function observed(tool, input = {}, result = {}) {

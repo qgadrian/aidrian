@@ -2982,9 +2982,12 @@ Either timing reads the first marker out of the request that carries the second,
 earlier request delivered: between the results from the summary's own tag, before them from the receipt
 still quoted in that summary's recent context, since that summary names none. So a request that reached
 the root without the first result is refused rather than completed from a marker the probe remembered,
-and the probe can fail for the reason it exists. What a live host would do with a first result it
-dropped is not established here: no loopback provider can take a result out of a request the host
-builds, so that case is held at the reader over the captured delivery and not by a live run.
+and the probe can fail for the reason it exists. That read is asked of every request of the timing once
+a result has been delivered, not only of a request that still shows a checkpoint, so a request that
+lost the delivered summary itself is refused rather than taken for a bare second result. What a live
+host would do with a first result it dropped is not established here: no loopback provider can take a
+result out of a request the host builds, so that case is held where `delivery` reads the captured
+delivery, and not by a live run.
 On OpenCode 2.7.0 both timings verified for Build and `aidrian-coordinator`, each
 with the reversed completion order, one completed compaction in context and the authorized read.
 `test/fixtures/opencode-checkpoint-before-results.txt` holds the summary-carrying request of the
@@ -3156,10 +3159,19 @@ On OpenCode 2.7.0 that checkpoint grew two parts the 2.6.7 reading has none of, 
 for 2.6.7 gave up on both: the prose now names a tag of its own, "`<subagents>` lists this session's
 direct subagent sessions", and a `<subagents>` block listing each child and its status follows
 `</recent-context>` inside the closing tag. `test/fixtures/opencode-checkpoint-subagent-list.txt` holds
-one such delivery verbatim. So the parsers read the preamble as prose that may name a tag, bounded by
-whitespace on either side, and the tail as blocks of any other name, because each is host text a
-release may add or omit, while a checkpoint, a summary and a recent context stay one each and nothing
-may stand between the checkpoint and its summary; nothing here is claimed for any other version.
+one such delivery verbatim.
+
+The parser no longer describes that text at all. Three successive patterns tried to say what the host's
+prose may look like, and each was defeated by a shape the next release or the next case had, which is
+the same way the 2.6.7 parser went stale. So the checkpoint is read by the blocks it must have: a
+checkpoint, a summary and a recent context, once each and in that order, the summary holding no tag of
+its own and nothing but whitespace standing between it and the recent context. Everything else inside
+the checkpoint is prose whatever it names, and no name anywhere gives another one a place, so prose, a
+block or a tag name that a release adds on either side is read as it stands and nothing is claimed for
+any particular version. Two shapes are prose by that reading where a pattern refused them: an element
+opening in the prose and closing past the recent context, which no preamble admitting arbitrary prose
+can tell from prose, and loose text where a trailing block would sit. An element wrapping the summary
+alone is still refused, at the whitespace rule, because its closing tag falls between the two blocks.
 
 A result inside the recent context counts as a delivery only on the request that carries that
 checkpoint, and `delivery` decides that by the receipt being the request's last message, since the

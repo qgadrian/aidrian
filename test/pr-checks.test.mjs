@@ -426,18 +426,31 @@ test('a repository that declares it runs no check on the forge reads apart from 
       + 'which says nothing about whether this pull request can merge)');
   }
   // A field that is no string says nothing, where stringifying it would read the word it holds as the state it names.
-  for (const mergeable of [['MERGEABLE'], ['UNKNOWN'], { state: 'MERGEABLE' }, 7]) {
+  for (const mergeable of [['MERGEABLE'], ['UNKNOWN'], { state: 'MERGEABLE' }, 7, '']) {
     assert.equal(await runChecks(['7'], config, forge([], none, false, { mergeable }), () => [], agrees), 3, JSON.stringify(mergeable));
     assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the read answered no mergeable field, '
       + 'which says nothing about whether this pull request can merge)');
   }
   assert.equal(conflictsWithBase({ mergeable: ['CONFLICTING'], baseRefName: 'main' }), null, 'nor does it read as a conflict');
-  // A base commit that differs only in case is the same commit, as every other commit comparison here reads it.
+  // A base commit that differs only in case is the same commit, as every other commit comparison here reads it, and a
+  // value of another type is no commit, where stringifying a one-element array would read the id it holds.
   assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefOid: commit.toUpperCase() }), () => [], agrees), 0);
-  // A read that gave no base branch establishes neither a retarget nor a branch to hold to.
-  assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefName: null }), () => [], agrees), 3);
-  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the read gave no base branch for this '
-    + 'pull request, so nothing says which branch its declaration is from)');
+  for (const baseRefOid of [[commit.toUpperCase()], [commit], { oid: commit }]) {
+    assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefOid }), () => [], agrees), 3, JSON.stringify(baseRefOid));
+    assert.match(errors.at(-1), /the read gave no commit for main, so nothing says the declaration still comes from the commit it merges into/u);
+  }
+  // A read that gave no base branch establishes neither a retarget nor a branch to hold to, on either side of the
+  // comparison: an empty name is no destination to report a move to, and none is no origin to report one from.
+  for (const baseRefName of [null, '', 7]) {
+    assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefName }), () => [], agrees), 3, JSON.stringify(baseRefName));
+    assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the read gave no base branch for this '
+      + 'pull request, so nothing says which branch its declaration is from)');
+  }
+  assert.deepEqual(verdictNow(forge([], { ...none, baseRefName: '' }, false, { baseRefName: 'main' }), 7, null, declared,
+    { ...counted, confirm: () => ({ declined: null, at: commit, branch: '' }) }),
+  { error: 'gh returned no checks for this pull request (the read that took the declaration gave no base branch, so '
+      + 'nothing says which branch it was read on: run the command again)' },
+  'and a declaration read on a view with no base name says that, rather than a move to the branch the last read gave');
   // And the wait does poll that pending out: one poll, one policy read, and the verdict once GitHub has computed it.
   let polls = 0;
   let policyReads = 0;
@@ -481,7 +494,8 @@ test('a repository that declares it runs no check on the forge reads apart from 
     },
   };
   const retargetedRun = await runChecks(['7', '--wait', '--timeout-sec', '70'], config, retargeted, () => [], {
-    baseDeclines: (pull) => { cached += 1; return { declined: null, at: commit, branch: pull.baseRefName }; },
+    // The production answer's shape: `declined` and `at` alone, so what names the branch is the run's own cache.
+    baseDeclines: () => { cached += 1; return { declined: null, at: commit }; },
     sleep: async () => { turn += 1; },
     now: () => turn * 30_000,
   });

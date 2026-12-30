@@ -358,7 +358,17 @@ export function headReader(forge, prNumber, repo) {
 // reports the read that failed, which is true of a conflict it could not yet see as well.
 // One of these forge enums as a word, or null for a field that is no string: an array holding "CONFLICTING", say,
 // would otherwise stringify into the word itself and read as the state it names.
-export const enumWord = (value) => (typeof value === 'string' ? value.toUpperCase() : null);
+export const enumWord = (value) => (typeof value === 'string' && value !== '' ? value.toUpperCase() : null);
+
+// A branch name a read gave, or null for a field that is no name: an empty string names no branch, and a value of
+// another type names nothing at all.
+const refName = (value) => (typeof value === 'string' && value !== '' ? value : null);
+
+// A commit a read gave, lowercased, or null: a one-element array would stringify into the id it holds.
+const commitId = (value) => {
+  const id = typeof value === 'string' ? value.toLowerCase() : '';
+  return SHA.test(id) ? id : null;
+};
 
 export function conflictsWithBase(view) {
   const mergeable = enumWord(view?.mergeable);
@@ -434,8 +444,12 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   }
   const now = String(again?.headRefOid ?? '').toLowerCase();
   if (now !== String(sha).toLowerCase()) return SHA.test(now) ? { movedTo: now } : { error: fallback };
-  if (typeof again?.baseRefName === 'string' && again.baseRefName !== view.baseRefName) {
-    return { error: `${fallback} (the pull request moved to ${again.baseRefName} while its policy was read: run the command again)` };
+  // Both names, each read before it is compared: an empty or absent one on either side names no branch, so it is no
+  // destination to report a move to and no origin to report one from.
+  const wasBase = refName(view.baseRefName);
+  const nowBase = refName(again?.baseRefName);
+  if (nowBase !== null && wasBase !== null && nowBase !== wasBase) {
+    return { error: `${fallback} (the pull request moved to ${nowBase} while its policy was read: run the command again)` };
   }
   // Every state this verdict rests on, read again after the network read it waited on: a deploy app can post a check,
   // and a push to the base can make the pull request unmergeable, each with this head and this base unchanged.
@@ -456,17 +470,20 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // Three states that read alike and are not: a pull request now merging into another branch than the one its policy
   // was read on, which a `--wait` poll can see where the within-call comparison above cannot; a read that gave no base
   // commit, which establishes nothing; and that branch having moved since.
-  const baseNow = typeof again.baseRefName === 'string' && again.baseRefName !== '' ? again.baseRefName : null;
-  if (baseNow === null) return { error: `${fallback} (the read gave no base branch for this pull request, so nothing says which branch its declaration is from)` };
-  if (typeof branch === 'string' && branch !== baseNow) {
-    return { error: `${fallback} (the pull request now merges into ${baseNow}, and its declaration was read on ${branch}: run the command again)` };
+  if (nowBase === null) return { error: `${fallback} (the read gave no base branch for this pull request, so nothing says which branch its declaration is from)` };
+  const readOn = refName(branch);
+  if (branch !== undefined && readOn === null) {
+    return { error: `${fallback} (the read that took the declaration gave no base branch, so nothing says which branch it was read on: run the command again)` };
   }
-  const baseCommit = String(again.baseRefOid ?? '').toLowerCase();
-  if (!SHA.test(baseCommit)) {
-    return { error: `${fallback} (the read gave no commit for ${baseNow}, so nothing says the declaration still comes from the commit it merges into)` };
+  if (readOn !== null && readOn !== nowBase) {
+    return { error: `${fallback} (the pull request now merges into ${nowBase}, and its declaration was read on ${readOn}: run the command again)` };
   }
-  if (baseCommit !== String(at ?? '').toLowerCase()) {
-    return { error: `${fallback} (${baseNow} moved to ${baseCommit.slice(0, 7)} `
+  const baseCommit = commitId(again.baseRefOid);
+  if (baseCommit === null) {
+    return { error: `${fallback} (the read gave no commit for ${nowBase}, so nothing says the declaration still comes from the commit it merges into)` };
+  }
+  if (baseCommit !== commitId(at)) {
+    return { error: `${fallback} (${nowBase} moved to ${baseCommit.slice(0, 7)} `
       + 'while this pull request was read, so the declaration came from a commit it no longer merges into: run the command again)' };
   }
   const mergeableNow = enumWord(again.mergeable);

@@ -6,14 +6,13 @@
 import { existsSync } from 'node:fs';
 
 import { baseBranchTip } from './config-committed.mjs';
-import { GIT_TIMEOUT_MS, runGit } from './git.mjs';
+import { GIT_TIMEOUT_MS, mainRoot, runGit } from './git.mjs';
 import { projectCheckouts } from './project.mjs';
 import { readableBranch } from './report-dispatches.mjs';
 import { existingSessionFolder } from './session-folder.mjs';
-import { isWorktreeRow, LINKS, LINKS_MAX_BYTES } from './session-links-writer.mjs';
 import { readLedger } from './session-prs.mjs';
-import { readRows } from './session-rows.mjs';
 import { originOf } from './session-snapshot-state.mjs';
+import { listWorktrees } from './worktree.mjs';
 
 // What one call of this view gives git. A view is a reader: a call past its limit is stopped and the read it belongs to
 // answers null, rather than holding the command.
@@ -21,27 +20,34 @@ const READ = Object.freeze({ timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' });
 
 // `(sessionId) => rows | null`: the pull request ledger of a session folder under `state`, as the snapshot reads
 // another session's (lib/session-links.mjs), or null when the folder or the file is refused. A session with no folder
-// yet has written no row, which is an empty ledger and no failure. `name` reads the worktree record instead.
-export function ledgerReader(project, state, name = null) {
+// yet has written no row, which is an empty ledger and no failure.
+export function ledgerReader(project, state) {
   const checkouts = projectCheckouts(project);
   return (sessionId) => {
     if (state === null || !Array.isArray(checkouts)) return null;
     const { folder, refused } = existingSessionFolder(state, sessionId, { checkouts });
     if (folder === null) return refused ? null : [];
-    return name === LINKS ? readRows(folder, LINKS, { maxBytes: LINKS_MAX_BYTES }) : readLedger(folder);
+    return readLedger(folder);
   };
 }
 
-// `(sessionId) => rows | null`: the worktrees the session recorded creating, `links.jsonl`'s `worktree` rows, which
-// carry a branch and a folder and no agent (docs/hooks.md#session-ledger).
-export const worktreeReader = (project, state) => {
-  const read = ledgerReader(project, state, LINKS);
-  return (sessionId) => {
-    const rows = read(sessionId);
-    // The writer's own check for a row of this file, so the view reads only rows it could have written.
-    return rows === null ? null : rows.filter(isWorktreeRow);
+// `() => [{ branch, cwd }] | null`: the checkouts of this repository git lists now, each with the branch it is on, the
+// main checkout left out. It is git's own list and not a record of what was created, so a worktree removed and made
+// again at another path is read where it is now, and one made by any means at all is read, not only one
+// `aidrian worktree new` recorded. Null when git could not list them, which the view reports as a read it has none from.
+export function worktreeReader(project, { git = runGit } = {}) {
+  return () => {
+    const main = mainRoot(project.root, READ);
+    if (typeof main !== 'string') return null;
+    try {
+      return listWorktrees(main, { timeoutMs: READ.timeout, killSignal: READ.killSignal })
+        .filter((tree) => !tree.main && typeof tree.branch === 'string')
+        .map((tree) => ({ branch: tree.branch, cwd: tree.path ?? null }));
+    } catch {
+      return null;
+    }
   };
-};
+}
 
 // `git rev-list --count <range>` in `root`, or null when git did not answer.
 function countCommits(range, root, git) {
@@ -86,15 +92,21 @@ export function branchReader(project, { git = runGit, base, origin } = {}) {
   const ours = origin === null ? null : `${origin.host}/${origin.path}`;
   return ({ branch, cwd, repo = null }) => {
     if (!readableBranch(branch)) return null;
-    if (repo !== null && ours !== null && repo !== ours) return { local: null, pushed: null, unpushed: null, dirty: null, behind: null, worktree: null, foreign: true, failed: false };
+    // An artifact of another repository: origin's refs say nothing about what that remote holds, so the commits it has
+    // are unread. The worktree and the local branch are this checkout's own facts, so they are still read: a branch
+    // pushed to a fork can hold uncommitted work here just the same.
+    const foreign = repo !== null && ours !== null && repo !== ours;
     const head = `refs/heads/${branch}`;
     const remote = `refs/remotes/origin/${branch}`;
-    const pushed = hasRef(remote, root, git);
+    const pushed = foreign ? null : hasRef(remote, root, git);
     const local = hasRef(head, root, git);
-    if (local !== true) return { local, pushed, unpushed: null, dirty: null, behind: null, worktree: null, foreign: false, failed: local === null || pushed === null };
+    if (local !== true) {
+      const { dirty, applies } = dirtyTree(cwd, git);
+      return { local, pushed, unpushed: null, dirty, behind: null, worktree: applies ? cwd : null, foreign, failed: local === null || (!foreign && pushed === null) || (applies && dirty === null) };
+    }
     // With no remote branch of that name, every commit the branch holds past the base is unpushed.
     const range = pushed === true ? `${remote}..${head}` : base && `${base}..${head}`;
-    const unpushed = pushed === null || !range ? null : countCommits(range, root, git);
+    const unpushed = foreign || pushed === null || !range ? null : countCommits(range, root, git);
     const behind = base ? countCommits(`${head}..${base}`, root, git) : null;
     const { dirty, applies } = dirtyTree(cwd, git);
     return {
@@ -104,10 +116,11 @@ export function branchReader(project, { git = runGit, base, origin } = {}) {
       dirty,
       behind,
       worktree: applies ? cwd : null,
-      foreign: false,
+      foreign,
       // Every read this one attempted: the two refs, the commits the remote lacks, how far behind the base it is, and
-      // the worktree's own status where there is a worktree to ask about.
-      failed: pushed === null || unpushed === null || behind === null || (applies && dirty === null),
+      // the worktree's own status where there is a worktree to ask about. A foreign artifact's remote reads are not
+      // attempted at all, and the view keeps such a dispatch unsettled by `foreign` itself.
+      failed: !foreign && (pushed === null || unpushed === null || behind === null || (applies && dirty === null)),
     };
   };
 }

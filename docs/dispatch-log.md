@@ -539,10 +539,11 @@ with no recorded number included, since the adapter resolves a branch to its pul
 Every ref of every dispatch goes in **one** forge call. No transcript is read, and nothing is written: the worktree's
 own status is read with `--no-optional-locks`, since the folder is another agent's live checkout.
 
-**What ends a dispatch.** A `stop` row of its agent at or after the dispatch itself, which the agent was not
-[sent back](hooks.md#send-back-causes) at, or a call the host reported as finished, with a `completed` status or a wall
-time. A stop the hook sent the agent back at ended nothing, and a resumed agent keeps its id and writes another
-`dispatch` row, so the earlier turn's stop never ends the later turn.
+**What ends a dispatch.** A `stop` row the agent was not [sent back](hooks.md#send-back-causes) at that belongs to this
+dispatch, or a call the host reported as finished, with a `completed` status or a wall time. A resumed agent keeps its
+id and writes another `dispatch` row, so each stop belongs to the newest dispatch of that agent at or before it, and the
+first stop that belongs to a dispatch is the one that ended it: an earlier turn's stop never ends a later one, and a
+later turn's stop never ends a dispatch that was left with none.
 
 **The state of each dispatch**, worst first: `unpushed`, a branch holding commits the remote does not have or a worktree
 holding uncommitted work; `unknown`, an artifact of its own that could not be read; `draft`, everything pushed and an
@@ -552,12 +553,15 @@ unlanded work as one that never reported, so both are listed. A dispatch is **se
 row ended it and its state is `none` or `pushed`. Ties are broken by a dispatch with no stop row first, then by the
 longest quiet: the age of the last row the dispatch wrote, which is never a reading of whether it runs.
 
-**The worktrees line** holds the branches the sessions recorded creating, in `links.jsonl`
-([Session ledger](hooks.md#session-ledger)), that hold unpushed commits or uncommitted work and that no dispatch above
-names: the ledger records a branch from its first push or a `gh pr` call, so an agent that created a worktree,
-committed, and stopped before pushing leaves no row of its own, and this is the one line its work shows in. A worktree
-row carries no agent, so which dispatch made one is not knowable here, which is why they sit under the list rather than
-in it. A branch whose work is all pushed is in no line at all.
+**The worktrees line** holds the checkouts of this repository git lists now, by the branch each one is on, that hold
+unpushed commits or uncommitted work and that no dispatch above names: the ledger records a branch from its first push
+or a `gh pr` call, so an agent that created a worktree, committed, and stopped before pushing leaves no row of its own,
+and this is the one line its work shows in. It is git's own list, so a checkout made by any means is read, and one
+removed and made again elsewhere is read where it is now. Which dispatch a checkout belongs to is not knowable from it,
+which is why they sit under the list rather than in it, and the repository has only one `origin`, so no line names it.
+A branch whose work is all pushed is in no line at all; one git could not read keeps a line, since a read that failed
+is no reading of a clean tree. The worst 10 are named, by uncommitted work and then by commits no remote has, and the
+line counts them all.
 
 - `--session ID` reads one session's dispatches, as a dispatcher reads its own; with none, every session's in the
   window, and the line counts them. `--since` is `6h` by default, the hours a dispatcher's own turn covers, and the
@@ -565,8 +569,10 @@ in it. A branch whose work is all pushed is in no line at all.
 - A dispatch whose dispatcher was a subagent is left out: those are that subagent's to reconcile. A `dispatch` row
   written before `main_thread` existed carries none and stays.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
-  repository's own, so each is named with its repository, and an artifact of a repository other than origin's is
-  reported without reading this checkout's same-named branch.
+  repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
+  repository the forge answered with, which for a fork's branch is the parent. A branch of a repository other than
+  origin's keeps its local facts — the branch here, and its worktree's own state — while origin's refs say nothing
+  about what that remote holds, so its commits are unread and such a dispatch is never settled.
 - Every text a row carries — a description, an agent type, an id — is printed without the characters no display text
   keeps, so a newline or an escape sequence in one cannot forge a row of this report.
 - `--json` prints `session`, `sessions`, `dispatches`, each with its `state`, `ended`, `ended_at`, `quiet_ms`,
@@ -577,7 +583,9 @@ dispatch of that session `unknown` rather than "no branch and no pull request re
 never reads as pushed, a commit count or a worktree status git did not answer leaves that dispatch unsettled, a forge
 call that fails leaves every pull request unread rather than not a draft, and `unread` and the `Partial:` line name each
 kind of read the view has none from. A branch the forge resolves to no pull request is a branch without one, which is no
-failure: only the call failing is. The ledger carries only what its own writer could record
+failure: only the call failing is, and a ref the adapter's own cap left out of the call is unread rather than answered.
+Every time a row carries is printed in the form this view parsed it, since `Date.parse` takes some strings holding a
+newline. The ledger carries only what its own writer could record
 ([Session ledger](hooks.md#session-ledger)), so an agent that pushed in a way no row names has no branch here, and a
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as

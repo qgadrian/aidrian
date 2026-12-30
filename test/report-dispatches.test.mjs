@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { branchReader } from '../plugins/aidrian/lib/report-dispatch-reads.mjs';
-import { formatDispatches, LOOSE, settled, STATES, summarizeDispatches } from '../plugins/aidrian/lib/report-dispatches.mjs';
+import { formatDispatches, LOOSE, MAX_WORKTREES, settled, STATES, summarizeDispatches } from '../plugins/aidrian/lib/report-dispatches.mjs';
 
 const NOW = Date.parse('2026-12-30T13:23:00.000Z');
 const SESSION = 'ses_dispatcher';
@@ -180,47 +180,85 @@ test('a branch and a number that name one pull request print once', () => {
   assert.deepEqual(find(summary, 'ses_atthedoor').changes.map((each) => each.number), [1423]);
 });
 
-test('an artifact of another repository keeps its own identity, and its commits are not read here', () => {
+test('an artifact of another repository keeps its own identity, and settles nothing', () => {
   const ledger = [
     pushRow('ses_stranded', 'fix/hooks-refusal', '2026-12-30T09:38:00.000Z'),
     row('pushed', 'ses_atthedoor', '2026-12-30T10:29:00.000Z', { branch: 'fix/hooks-refusal', path: 'someone/fork', cwd: '/w/two' }),
   ];
   const summary = summaryOf({
     ledger: () => ledger,
-    branch: ({ repo }) => (repo === REPO ? pushed({ unpushed: 1 }) : { ...pushed(), local: null, pushed: null, unpushed: null, dirty: null, behind: null, worktree: null, foreign: true }),
+    branch: ({ repo }) => (repo === REPO ? pushed({ unpushed: 1 }) : pushed({ pushed: null, unpushed: null, behind: null, foreign: true })),
+    changes: () => [null, null],
   });
   assert.equal(find(summary, 'ses_stranded').state, 'unpushed');
-  assert.equal(find(summary, 'ses_atthedoor').state, 'pushed');
+  // Origin's refs say nothing about what that other remote holds, so the dispatch is unread rather than pushed.
+  assert.equal(find(summary, 'ses_atthedoor').state, 'unknown');
+  assert.equal(settled({ ...find(summary, 'ses_atthedoor'), ended: true }), false);
   const text = textOf(summary);
   assert.match(text, /fix\/hooks-refusal \(github\.com\/someone\/fork\): another repository, so its commits are not read here/u);
   assert.match(text, /fix\/hooks-refusal \(github\.com\/owner\/name\): 1 commit the remote does not have/u);
 });
 
+test('a pull request a fork\'s branch resolved to is named by the repository it is in', () => {
+  const ledger = [row('pushed', 'ses_atthedoor', '2026-12-30T10:29:00.000Z', { branch: 'fix/mutate-restore', path: 'someone/fork', cwd: '/w/two' })];
+  const summary = summaryOf({
+    ledger: () => ledger,
+    branch: () => pushed({ pushed: null, unpushed: null, behind: null, foreign: true }),
+    changes: (refs) => refs.map(() => ({ ...change(1423), host: 'github.com', repo: 'owner/name' })),
+  });
+  assert.deepEqual(find(summary, 'ses_atthedoor').changes.map((each) => [each.repo, each.number, each.branch]), [['github.com/owner/name', 1423, 'fix/mutate-restore']]);
+  assert.match(textOf(summary), /pull request 1423 \(github\.com\/owner\/name\): open, draft/u);
+});
+
+test('a ref the forge was never asked about is unread, never a branch without a pull request', () => {
+  // The adapter cuts the refs it sends at its own cap, so an answer shorter than the list says nothing about the rest.
+  const summary = summaryOf({ changes: () => [] });
+  assert.equal(find(summary, 'ses_atthedoor').state, 'unknown');
+  assert.match(textOf(summary), /the forge did not answer/u);
+});
+
 test('a worktree holding work that no dispatch accounts for is listed under them', () => {
   // The ledger records a branch only from a push or a `gh pr` call, so an agent that committed and stopped before its
-  // first push has no row of its own: its worktree is the only record that the work exists.
+  // first push has no row of its own: the checkout git lists is the only record that the work exists.
   const summary = summaryOf({
     worktrees: () => [
-      { at: '2026-12-30T09:25:00.000Z', kind: 'worktree', host: 'github.com', path: 'owner/name', branch: 'fix/never-pushed', cwd: '/w/three' },
-      { at: '2026-12-30T09:26:00.000Z', kind: 'worktree', host: 'github.com', path: 'owner/name', branch: 'fix/hooks-refusal', cwd: '/w/one' },
-      { at: '2026-12-30T09:27:00.000Z', kind: 'worktree', host: 'github.com', path: 'owner/name', branch: 'fix/all-landed', cwd: '/w/four' },
+      { branch: 'fix/never-pushed', cwd: '/w/three' },
+      { branch: 'fix/hooks-refusal', cwd: '/w/one' },
+      { branch: 'fix/all-landed', cwd: '/w/four' },
+      { branch: 'fix/unreadable', cwd: '/w/five' },
     ],
     branch: ({ branch }) => {
       if (branch === 'fix/never-pushed') return pushed({ pushed: false, unpushed: 2, worktree: '/w/three' });
       if (branch === 'fix/all-landed') return pushed({ worktree: '/w/four' });
+      if (branch === 'fix/unreadable') return pushed({ unpushed: null, behind: null, failed: true });
       return pushed({ unpushed: 1, behind: 9, worktree: '/w/one' });
     },
   });
-  assert.deepEqual(summary.worktrees.map((each) => each.branch), ['fix/never-pushed']);
+  // The dispatch's own branch is in its own line, the landed one in none, and a read that failed keeps its line.
+  assert.deepEqual(summary.worktrees.map((each) => each.branch), ['fix/never-pushed', 'fix/unreadable']);
   const text = textOf(summary);
-  assert.match(text, /Worktrees holding work no dispatch above accounts for, from the branch each one was created for: 1/u);
-  assert.match(text, /fix\/never-pushed \(github\.com\/owner\/name\): never pushed, 2 commits of its own/u);
+  assert.match(text, /Worktrees holding work no dispatch above accounts for, from the branch each one is on: 2/u);
+  assert.match(text, /fix\/never-pushed: never pushed, 2 commits of its own/u);
+  assert.match(text, /fix\/unreadable: git could not read it/u);
 });
 
-test('a worktree record that could not be read is named, never read as no worktrees', () => {
+test('the worktrees line names the worst, and counts the rest', () => {
+  const many = Array.from({ length: MAX_WORKTREES + 3 }, (_, index) => ({ branch: `fix/held-${index}`, cwd: `/w/${index}` }));
+  const summary = summaryOf({
+    worktrees: () => many,
+    branch: ({ branch }) => pushed({ unpushed: Number(branch.slice('fix/held-'.length)) || 0, dirty: branch === 'fix/held-0' }),
+  });
+  const text = textOf(summary);
+  assert.match(text, new RegExp(`accounts for, from the branch each one is on: ${MAX_WORKTREES + 3}, the worst ${MAX_WORKTREES}`, 'u'));
+  // Worst first: the dirty tree, then the most commits no remote has.
+  assert.deepEqual(summary.worktrees.slice(0, 3).map((each) => each.branch), ['fix/held-0', 'fix/held-12', 'fix/held-11']);
+  assert.equal(text.split('\n').filter((line) => line.includes('fix/held-')).length, MAX_WORKTREES);
+});
+
+test('a worktree list git could not give is named, never read as no worktrees', () => {
   const summary = summaryOf({ worktrees: () => null });
   assert.deepEqual(summary.worktrees, []);
-  assert.match(textOf(summary), /Partial: a worktree record could not be read/u);
+  assert.match(textOf(summary), /Partial: .*the worktree list could not be read/u);
 });
 
 test('a description cannot forge a row of this report', () => {
@@ -299,12 +337,13 @@ test('the git reader refuses a branch name git would refuse, and asks git nothin
   assert.deepEqual(calls, []);
 });
 
-test('a branch of another repository is answered without reading this checkout', () => {
-  const { calls, read } = gitReader(() => says('c0ffee'));
-  assert.deepEqual(read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' }), {
-    local: null, pushed: null, unpushed: null, dirty: null, behind: null, worktree: null, foreign: true, failed: false,
-  });
-  assert.deepEqual(calls, []);
+test('a branch of another repository keeps its local facts and asks origin nothing', () => {
+  const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
+  // Origin holds no copy of that remote's branch, so the commits it has are unread; the local branch is read as ever.
+  assert.deepEqual([facts.foreign, facts.local, facts.pushed, facts.unpushed, facts.failed], [true, true, null, null, false]);
+  assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
+  assert.ok(calls.includes('rev-parse --verify --quiet refs/heads/fix/one^{commit}'), calls.join('; '));
 });
 
 test('a branch no longer in this checkout is read as gone, not as pushed', () => {

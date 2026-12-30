@@ -26,7 +26,7 @@
 // hole in the same proof, so one command refuses both rather than two that each cover half.
 
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync, writeFileSync } from 'node:fs';
+import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { nameFilters } from './run-failures.mjs';
@@ -90,8 +90,11 @@ if (/^node(?:\.exe)?$/u.test(program) && command.includes('--test') && nameFilte
 // brought back by a checkout of HEAD, and a symlink would take the write to wherever it points and give back the link
 // rather than the text, so neither can be restored at all.
 let kind;
+let real;
 try {
   kind = lstatSync(file);
+  // Where the path leads, parents and all: read again before the write, it says whether the path still leads there.
+  real = realpathSync(file);
 } catch (error) {
   refuse(`${file} could not be read (${error.code ?? error.message})`);
 }
@@ -104,12 +107,16 @@ if (paths.length !== 1) refuse(`${file} names ${paths.length === 0 ? 'no file gi
 // folder of its own, is this one path to git, and the object to read is named by git's spelling of it.
 const tracked = paths[0];
 
-let before;
+let bytes;
 try {
-  before = readFileSync(file, 'utf8');
+  bytes = readFileSync(file);
 } catch (error) {
   refuse(`${file} could not be read (${error.code ?? error.message})`);
 }
+const before = bytes.toString('utf8');
+// A literal is text, and so is what replaces it, so the file is written back as UTF-8: a file whose own bytes do not
+// come back from that is not one this can mutate, and a comparison of its text would pass where its bytes differ.
+if (!Buffer.from(before, 'utf8').equals(bytes)) refuse(`${file} is not UTF-8 text, so writing its text back would not write its bytes`);
 
 // A text with every run of whitespace as one space, and, in the file, with what starts a wrapped comment line gone:
 // a literal the file holds only this way is one whose sentence wraps across lines, which is how two of the three no-op
@@ -173,8 +180,18 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
 const committed = git('cat-file', '--filters', `--path=${tracked}`, `HEAD:${tracked}`);
 if (committed.status !== 0) refuse(`HEAD holds no copy of ${file} to restore it from (${(committed.stderr || '').trim() || `exit ${committed.status}`})`, { ran: true });
 if (committed.stdout !== before) refuse(`${file} does not hold what a checkout of HEAD would put there, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk`, { ran: true });
-const now = lstatSync(file);
+let now;
+let leads;
+try {
+  now = lstatSync(file);
+  leads = realpathSync(file);
+} catch (error) {
+  refuse(`${file} could not be read after the check ran (${error.code ?? error.message}), which removed or renamed it`, { ran: true });
+}
 if (!now.isFile() || now.nlink > 1) refuse(`${file} is ${now.isFile() ? 'shared with another path' : 'no regular file'} now, which the check that just ran made it: a write would not reach the file a restore replaces`, { ran: true });
+// Parents and all: a folder on the way turned into a link would take the write elsewhere, while the restore stays on
+// the tracked path.
+if (leads !== real) refuse(`${file} leads to another file now than before the check ran: a write would land there, where a restore replaces the tracked path`, { ran: true });
 
 // A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
 try {

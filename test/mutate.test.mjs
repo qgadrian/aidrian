@@ -46,6 +46,9 @@ function repo(t) {
   writeFileSync(path.join(dir, 'scripts/run-tests.mjs'), 'process.exit(0);\n');
   // A check that passes and, while it runs, gives the target a second path holding its bytes.
   writeFileSync(path.join(dir, 'links.mjs'), "import { linkSync } from 'node:fs';\nlinkSync('src/app.mjs', 'src/copy.mjs');\nprocess.exit(0);\n");
+  // Checks that pass and, while they run, take the target away or move the folder on the way to it behind a link.
+  writeFileSync(path.join(dir, 'removes.mjs'), "import { rmSync } from 'node:fs';\nrmSync('src/app.mjs');\nprocess.exit(0);\n");
+  writeFileSync(path.join(dir, 'swaps.mjs'), "import { renameSync, symlinkSync } from 'node:fs';\nrenameSync('src', 'elsewhere');\nsymlinkSync('elsewhere', 'src');\nprocess.exit(0);\n");
   // A check that takes the folder's write permission away between the write and the restore, so the file cannot be put
   // back: it passes first, like any check that has to, and fails once the mutation is in place.
   writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src', 0o500);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
@@ -93,6 +96,33 @@ test('a mutation that changed the file and a check that failed is the one result
     assert.match(ran.stderr, verdict, args.join(' '));
     assert.equal(readFileSync(path.join(dir, 'seen.txt'), 'utf8'), seen, 'what the check saw of the needle while it ran');
     assert.equal(source(), before, 'the file is restored from the commit');
+  }
+});
+
+test('a target given by its absolute path, and one a checkout filter rewrites, mutate and restore like any other', (t) => {
+  // process-proof: git's own filter decides what a checkout of this path puts on disk, which only a real checkout has.
+  const { dir, source } = repo(t);
+  const before = source();
+  for (const [file, attributes] of [[path.join(dir, 'src/app.mjs'), null], ['src/app.mjs', '* text=auto eol=crlf']]) {
+    if (attributes) {
+      // The committed object keeps its line feeds and the working tree gets carriage returns, so the bytes on disk are
+      // not the bytes stored: what a restore would put there is read through the same filter, or nothing would match.
+      writeFileSync(path.join(dir, '.gitattributes'), `${attributes}\n`);
+      for (const args of [['add', '-A'], ['commit', '-q', '-m', 'crlf'], ['checkout', '--', 'src/app.mjs']]) {
+        // The file is gone before the checkout, so git writes it again and the filter runs over it.
+        if (args[0] === 'checkout') rmSync(path.join(dir, 'src/app.mjs'));
+        // process-proof: only git applies the filter, and only to a path it checks out again.
+        const ran = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@example.com', '-c', 'user.name=Tester', ...args], { cwd: dir, encoding: 'utf8' });
+        assert.equal(ran.status, 0, `${args.join(' ')}: ${ran.stderr}`);
+      }
+      assert.match(source(), /\r\n/u, 'the working tree holds what the filter put there');
+    }
+    // process-proof: the whole run shows the mutation landing on the file git names and coming back from its commit.
+    const ran = mutate(dir, ['--file', file, '--from', NEEDLE, ...CHECKS_SOURCE]);
+    assert.equal(ran.status, 0, `${file}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, /^mutate: replaced 3 occurrences in .*app\.mjs, none left$/mu, String(file));
+    assert.equal(readFileSync(path.join(dir, 'seen.txt'), 'utf8'), '0', 'the check saw the file with every occurrence gone');
+    assert.equal(source(), attributes ? before.replaceAll('\n', '\r\n') : before, `${file}: restored byte for byte`);
   }
 });
 
@@ -175,6 +205,25 @@ test('a target the restore could not reproduce is refused at the write, after th
     assert.match(ran.stderr, says, check.join(' '));
     assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
     assert.equal(source(), held, `${check.join(' ')}: every byte on disk is left as it was, the local edit included`);
+  }
+});
+
+test('a check that takes the target away, or moves the folder on the way to it, is refused before the write', (t) => {
+  for (const [check, says] of [
+    ['removes.mjs', /^mutate: src\/app\.mjs could not be read after the check ran \(ENOENT\), which removed or renamed it\. Nothing was mutated$/mu],
+    ['swaps.mjs', /^mutate: src\/app\.mjs leads to another file now than before the check ran: a write would land there, where a restore replaces the tracked path\. Nothing was mutated$/mu],
+  ]) {
+    // process-proof: each of these checks leaves the tree it ran in rearranged, so each needs a repository of its own.
+    const { dir } = repo(t);
+    // process-proof: what the path leads to is read again after the check, which only a check of its own can change.
+    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, check]);
+    assert.equal(ran.status, 2, `${check}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, says, check);
+    assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
+    // Whatever the check left is what is there: the mutation reached none of it.
+    const left = path.join(dir, 'src/app.mjs');
+    assert.equal(existsSync(left), check === 'swaps.mjs', check);
+    if (existsSync(left)) assert.equal(readFileSync(left, 'utf8'), SOURCE, check);
   }
 });
 

@@ -82,7 +82,7 @@ echo "exit $?"
 
 | Exit | Verdict | Next |
 | --- | --- | --- |
-| 0 | `ready`, or `unchecked`, which no forge check proves | step 2 with `<sha>`, the `head` the command printed |
+| 0 | `ready`, or `unchecked` under § Project setup | step 2 with `<sha>`, the `head` the command printed |
 | 1 | `failing` | stop with the line it printed (step 4) |
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
 | 4 | `unproven` | step 0's `gh pr ready` has not landed: re-read its `gh pr view` and stop. Never merge on 4 |

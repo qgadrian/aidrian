@@ -634,6 +634,29 @@ test('pr-merge-when-green step 1 has a row for every exit the verdict gives, and
   for (const exit of expected.filter((each) => each !== '0')) assert.doesNotMatch(rows[exit], /step 2/u, `exit ${exit} does not reach the merge`);
 });
 
+test('an unchecked head reaches the merge only with the run that proves it, and never reads as green', () => {
+  // Review round 2, R1-1: exit 0 sends `unchecked` to the merge step, and the Human's request authorises that merge
+  // without establishing that the project's own CI passed for the pinned commit — the one evidence the forge cannot
+  // show in such a repository, and the one a request made before that run finished, or after it failed, lacks. The
+  // step goes on at the verdict, since no forge check will ever arrive to wait for, and asks for the run instead.
+  const row = step1Of(mergeSkill()).split('\n').find((line) => /^\| 0 \|/u.test(line));
+  assert.match(row, /`unchecked`/u, 'the exit-0 row names the verdict');
+  assert.match(row, /§ Project setup/u, 'and sends the reader to the condition on it');
+  const setup = readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/references/project-setup.md'), 'utf8').replace(/\s+/gu, ' ');
+  assert.match(setup, /Before step 2, the Human must have named the passing run of the project's own CI for `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 1600));
+  assert.match(setup, /you ask for it in one question and stop until it is answered/u, 'and what to do when nobody named it');
+  assert.match(setup, /never calls that head green, checked, or verified/u, 'and what the report may not say');
+  // The judge at the round cap reads the same two verdicts, with the same run bound to the same commit: a brief that
+  // made `ready` the only condition would stop at the cap with a passing local run in hand, and one that named the
+  // other verdict without the run would land on no evidence at all.
+  const land = readFileSync(path.join(PLUGIN, 'lib/review/extension.mjs'), 'utf8').replace(/\s+/gu, ' ');
+  assert.match(land, /exits 0 with one of exactly two verdicts for the reviewed head/u);
+  // The brief is built from several string literals, so each phrase is read inside one of them, and the source escapes
+  // its apostrophes.
+  assert.match(land, /`land` on it only with a passing run of this project.{0,2}s own CI for that/u);
+  assert.match(land, /same SHA, named in the reason, and never on the verdict alone/u);
+});
+
 test('pr-merge-when-green step 1 tells a moved head from a head it could not read', () => {
   const step = step1Of(mergeSkill());
   const rows = Object.fromEntries(step.split('\n').filter((line) => /^\| \d \|/u.test(line)).map((line) => [line[2], line]));

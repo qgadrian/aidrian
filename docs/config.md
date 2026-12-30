@@ -314,16 +314,25 @@ repository waiting to be configured.
 - The declaration is the whole of how the two are told apart. A repository whose workflows are merely late to register
   answers exactly as a repository with none, so the key is the only thing that distinguishes them; nothing is inferred
   from a branch, a workflow file, or how long the wait has been.
-- It is read from the checkout the command runs in, as the three check lists are, and counted only where the base
-  branch commits it too — origin's default branch, read from refs a working copy cannot set, at two git calls and no
-  network. Every other value of this policy can only hold a head back; this one lifts a refusal, so a branch that wrote
-  it alone would exempt its own head from the gate that judges it, so it is read from the base branch and not from the
-  head that would benefit — the reason [ceiling keys](#ceiling-keys) are read there, though this key is not one of them
-  and no auto-merge row turns on it.
+- It is read from the checkout the command runs in, as the three check lists are, and counted only where the branch this
+  pull request merges into commits it too. Every other value of this policy can only hold a head back; this one lifts a
+  refusal, so it is read from the branch the head is judged against and not from the head that would benefit — the
+  reason [ceiling keys](#ceiling-keys) are read there, though this key is not one of them and no auto-merge row turns
+  on it. What is read, once the forge has reported no check for the head:
+  - `refs/remotes/origin/<base>`, the base branch of this very pull request as its own view names it, so a pull request
+    onto a release branch is confirmed against that release branch, which may expect checks while the default branch
+    declares none. A working copy cannot set that ref, and a local branch of the name never stands in, so the whole
+    read is two git calls and no network.
+  - only when this checkout's `origin` serves the repository the pull request is in. A clone with a fork and an
+    upstream has a branch of that name on each, and gh's default repository can be the other one, so a pull request of
+    another repository is declined with the checkout to run it from.
+  - that commit's own `.aidrian.json` pointer, never the working copy's, and the file it names parsed strictly: one
+    that does not parse, is of another version, or holds the contradicting pair below says so rather than reading as a
+    branch that did not declare the key.
   A base branch that has not taken the key yet behaves as before, so the pull request that adds it is judged by the old
   rule rather than refusing every call: the empty read is then exit 3 again, with
-  `(config.json github.checks is "none" here, and <why>)` naming why the key did not count. A base branch read that
-  failed says so and does not count either.
+  `(config.json github.checks is "none" here, and <why>)` naming why the key did not count, which is the read that
+  failed where one did. An unreadable base is never a base that agrees.
 - Even under it the zero is read positively. The one `gh pr view` this path already makes for the mergeability also
   carries `statusCheckRollup`, and only a view of this very head whose rollup is an empty list is a forge reporting no
   check. A rollup with a row in it, or a view that could not be read, keeps exit 3: two reads that disagree are a checks
@@ -338,8 +347,9 @@ repository waiting to be configured.
   check. The session reports the reviewed head and a person merges.
 - No flow reads the verdict as proof. A judge's `land`, a sign-off, a pull request body line, and a reply each name the
   project's own CI as the evidence instead, and `unchecked` is never written as checked, green, or verified. The
-  `pr-merge-when-green` step that merges goes on at it, because that skill merges only on the Human's explicit request
-  and no forge check will ever arrive to wait for; what it may not do is report the head as green.
+  `pr-merge-when-green` step that merges goes on at it rather than waiting for a check that will never come, and asks
+  for one thing more than a `ready` verdict needs: the passing run of the project's own CI for that very commit, named
+  in the session before the merge. A judge's `land` at the round cap asks for the same run and the same commit.
 - Marking the draft ready is unaffected: with no check on the head, the [ready checks hold](hooks.md#ready-checks) has
   nothing pending to wait for and lifts 30 seconds after the draft was opened or its text last changed.
 

@@ -75,14 +75,15 @@ in config.json (docs/config.md § Naming a check), and there is nothing to fix i
 declares `github.checks` `"none"` runs its checks somewhere else, so that head owes the forge nothing and is proven by
 nothing there either. The ready step goes on at it, as it does at exit 0 and 4, and the report names the verdict by that
 word and the project's own CI as the evidence; it never calls such a head checked, green, or verified on this verdict,
-and no step that claims proof — a judge's `land`, a sign-off, a body line, a reply — rests on it. Where a step would
-merge, the Human's explicit request is the only authority, as it always is: nothing merges on this verdict unasked,
-since auto-merge stays off in such a repository for naming no required check (docs/config.md § Auto-merge).
+and no step that claims proof — a judge's `land`, a sign-off, a body line, a reply — rests on it. Each of those names
+the passing run of that CI for this very commit instead. Where a step would merge, the Human's explicit request is the
+only authority, as it always is, and that run is named before the merge: nothing merges on this verdict unasked, since
+auto-merge stays off in such a repository for naming no required check (docs/config.md § Auto-merge).
 It is no draft rule, so it does not arrive as `unproven`: a head with no row at all never reaches the rules above.
 Without that declaration the same head is exit 3, the read with no answer it has always been — a repository whose
 workflows are merely late to register answers exactly as one that has none, so only the declaration tells them apart.
 No step infers it, and no branch grants it to itself: the command takes the key from the checkout it runs in, as it
-takes the three check lists, and counts it only where the base branch commits it too.
+takes the three check lists, and counts it only where the branch this pull request merges into commits it too.
 
 ## A ready pull request
 

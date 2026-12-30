@@ -22,19 +22,31 @@ gate is required apart from the shards whose names it is a part of (docs/config.
 When a run stops on an unexpected skip that looks routine, ask the user before adding it to `conditionalChecks`.
 Never add an entry on your own during a merge run.
 
+## An `unchecked` verdict
+
 `github.checks` says whether the forge reports this repository's checks at all. `"expected"`, the default: a head with
 no check row is a read with no answer, and `aidrian pr checks` exits 3. `"none"`: the repository runs its checks
 somewhere else, such as a pre-push hook that runs the suite, so such a head is `unchecked`, exit 0 — nothing on the
-forge holds it up, and nothing there proves it either. Step 1 goes on to the merge at that verdict, because hard rule 1
-already makes the Human's explicit request the only authority for a merge here and no forge check will ever arrive to
-wait for; what the report may never do is call that head green, checked, or verified. Quote the verdict line as
-printed, which says the forge reports no check and the project's own CI is the evidence. A merge no Human asked for
-cannot reach it at all: auto-merge stays off in such a repository, since its `checks` condition is the default branch
-naming a required check, and this key names none — so `requiredChecks` must be empty beside it, which is a config error
-when it is not. Only the declaration tells a repository with no checks from one whose workflows are merely late to
-register, so never infer it from a wait; and no branch grants it to itself, since the command counts it only where the
-base branch commits it too. A check the forge does report there, such as a deploy app's status, is judged by these
-lists as always (docs/config.md § No forge checks).
+forge holds it up, and nothing there proves it either.
+
+Step 1 goes on at that verdict rather than stopping, since no forge check will ever arrive to wait for; the merge in
+step 2 then needs one thing more than a `ready` verdict does:
+
+- **The run that proves this head, named in this session.** Before step 2, the Human must have named the passing run of
+  the project's own CI for `<sha>` — the pre-push hook's run of the suite, say — or you ask for it in one question and
+  stop until it is answered. A merge request made before that run finished, or after it failed, is exactly what the
+  forge cannot see here. Hard rule 1 still holds beside it: the Human's explicit request authorises the merge, and this
+  says what the merge is standing on.
+- **The report never calls that head green, checked, or verified.** Quote the verdict line as printed, which says the
+  forge reports no check, and name the run beside it.
+
+A merge no Human asked for cannot reach any of this: auto-merge stays off in such a repository, since its `checks`
+condition is the default branch naming a required check, and this key names none — so `requiredChecks` must be empty
+beside it, which is a config error when it is not. Only the declaration tells a repository with no checks from one
+whose workflows are merely late to register, so never infer it from a wait; and no branch grants it to itself, since
+the command counts it only where the branch this pull request merges into commits it too, in that commit's own project
+folder. A check the forge does report there, such as a deploy app's status, is judged by these lists as always
+(docs/config.md § No forge checks).
 
 ## Auto-merge
 

@@ -59,10 +59,10 @@
 //     the forge proved: it is the word for a head the forge says nothing about.
 
 import { namesCheck } from './check-names.mjs';
-import { baseBranchTip, committedConfig } from './config-committed.mjs';
+import { strictConfigFromText } from './config-committed.mjs';
 import { forgeFor, remoteIdentity, repoIdentity } from './forges/index.mjs';
-import { runGit } from './git.mjs';
-import { findProject } from './project.mjs';
+import { readOriginUrl, runGit } from './git.mjs';
+import { committedConfigFile, findProject } from './project.mjs';
 
 const NON_TERMINAL = new Set(['IN_PROGRESS', 'QUEUED', 'PENDING', 'WAITING', 'REQUESTED', 'EXPECTED']);
 const HARD_FAIL = new Set(['FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
@@ -96,33 +96,62 @@ const REVIEW_LOOP_OWED = 'still a draft: config.json github.reviewLoop is "auto"
 // session back to the loop and the ready step at all.
 const OWES_REVIEW = new Set(['ready', 'unproven', 'unchecked']);
 
-// Why the working copy's `github.checks` "none" does not count, or null when it does: the base branch must commit it
-// too. The rest of this command's policy is the working copy's, which can only hold a head back - a check list a branch
-// edits names more to pass, or fewer, and a head with no proving check is `unproven` there, never ready. This key is
-// the one that lifts a refusal, so it is read as a ceiling key is (docs/config.md#ceiling-keys): a branch that declared
-// it alone would exempt its own head from the gate that judges it. The base is origin's default branch, from refs a
-// working copy cannot set (baseBranchTip), so the read costs two git calls and no network, and a repository whose base
-// has not taken the key yet behaves as it did before - the pull request that adds the key is judged by the old rule,
-// rather than every call of it refusing. A read that failed says so and the declaration does not count: an unreadable
-// base is never a base that agrees.
-export function baseDeclinesNoChecks(project, { tip = baseBranchTip, read = committedConfig } = {}) {
+// Why the working copy's `github.checks` "none" does not count for this pull request, or null when it does: the branch
+// it is merging into must commit it too. The rest of this command's policy is the working copy's, which can only hold a
+// head back - a check list a branch edits names more to pass, or fewer, and a head with no proving check is `unproven`
+// there, never ready. This key is the one that lifts a refusal, so it is read from the branch the head is judged
+// against and not from the head that would benefit: a branch that declared it alone would exempt its own head.
+// `baseRefName` and `url` are the pull request's own, from the view that found no check (noChecks), so the answer is
+// about that pull request and not about whichever branch this checkout calls its default: a pull request onto a release
+// branch is confirmed against that release branch, which may expect checks while the default branch declares none.
+//   - The ref is `refs/remotes/origin/<base>`, which a working copy cannot set, so the read is two git calls and no
+//     network. A local branch of that name never stands in: it can hold commits no one reviewed.
+//   - `url` must name the repository this checkout's `origin` serves. A clone with a fork and an upstream has a base
+//     branch of that name on each, and gh's default repository can be the other one, so a pull request of another
+//     repository is declined rather than confirmed against this one's branch of the same name.
+//   - The config file is the one that commit's own project-folder pointer names (committedConfigFile), never the one
+//     the working copy holds, and it is parsed strictly: a file that does not parse, is of another version, or holds the
+//     contradicting pair is a policy nobody can read as the team meant it, and says so instead of reading as a base
+//     that did not declare it.
+// A base that has not taken the key yet behaves as it did before - the pull request that adds the key is judged by the
+// old rule, rather than every call of it refusing. Every read that failed says which read it was: an unreadable base is
+// never a base that agrees.
+export function baseDeclinesNoChecks(project, { baseRefName, url } = {}, seams = {}) {
+  const { git = runGit, configFile = committedConfigFile, parse = strictConfigFromText, origin = readOriginUrl } = seams;
   if (!project) return 'no project folder here, so the base branch cannot be read';
-  let commit;
-  try {
-    commit = tip(project.root);
-  } catch (error) {
-    return `the base branch could not be read (${String(error?.message ?? error).split('\n')[0]})`;
+  const base = typeof baseRefName === 'string' ? baseRefName.trim() : '';
+  if (!base) return 'the pull request named no base branch to read it from';
+  const remote = origin(project.root);
+  const served = remoteKey(typeof remote === 'string' ? remote.trim() : '');
+  const pull = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+/iu.exec(String(url ?? ''));
+  const names = pull ? `${pull[1]}/${pull[2]}`.toLowerCase() : null;
+  if (!names || !served || names !== served) {
+    return `this checkout's origin does not serve ${names ?? 'the pull request\'s repository'}, whose ${base} the declaration must be committed on: `
+      + 'run aidrian pr checks from a checkout of that repository';
   }
-  if (!commit) return 'this checkout has no base branch to read it from';
-  const errors = [];
-  let base;
-  try {
-    base = read(project, commit, errors);
-  } catch (error) {
-    return `the base branch's config.json could not be read (${String(error?.message ?? error).split('\n')[0]})`;
+  const ref = `refs/remotes/origin/${base}`;
+  const found = git(['show-ref', '--verify', '--hash', '--', ref], project.root);
+  if (found.status !== 0 && found.status !== 1) {
+    return `${ref} could not be read (${String(found.stderr ?? '').split('\n').find((line) => line.trim()) ?? `git exited ${found.status}`})`;
   }
-  if (errors.length) return `the base branch's config.json has errors (${errors[0]})`;
-  return base?.github?.checks === NO_CHECKS ? null : 'the base branch does not commit it, and a branch does not lift this gate by itself';
+  const commit = found.status === 0 ? found.stdout.trim() : '';
+  if (!SHA.test(commit)) return `this checkout has no ${ref}: fetch it, or run the command from a checkout that tracks ${base}`;
+  let file;
+  try {
+    file = configFile(project, commit);
+  } catch (error) {
+    return `the project folder ${base} commits could not be read (${String(error?.message ?? error).split('\n')[0]})`;
+  }
+  if (!file) return `${base} commits no project folder that this plugin reads, so it declares nothing`;
+  const shown = git(['show', `${commit}:${file}`, '--'], project.root);
+  if (shown.status !== 0) return `${base} commits no ${file}, so it declares nothing`;
+  let committed;
+  try {
+    committed = parse(shown.stdout, file, (error) => error.includes('github.checks'));
+  } catch (error) {
+    return `${base}'s ${file} could not be read (${String(error?.message ?? error).split('\n')[0]})`;
+  }
+  return committed?.github?.checks === NO_CHECKS ? null : `${base} does not commit github.checks "none", and a branch does not lift this gate by itself`;
 }
 
 // The verdict for a head the forge reports no check of in a repository whose config.json declares `github.checks`
@@ -347,20 +376,22 @@ export function readFailure(error) {
 // request whose checks read failed for a network fault owes the operator both, so the conflict leads and that line
 // rides with it, rather than one of the two being dropped for the other.
 // `declared` is the working copy's config.json `github.checks` "none", the statement that this repository runs no check
-// on the forge, and `counts` is that statement confirmed against the base branch (baseDeclinesNoChecks); `declined` is
-// why it was not, for the one error where it would have changed the answer. `declared` adds `statusCheckRollup` and
-// `isDraft` to this one view and nothing else: the answer is then `{ result: UNCHECKED }`, but only for a view that was
-// read, that is of this head, that names no conflict, whose rollup is an empty list, and whose declaration counts. A
-// rollup with a row in it means the two reads disagree, which is a checks read with no answer and not a forge reporting
-// none, so it keeps the error, and the `declined` clause is not added to it either: it is the error it would have been
-// with no declaration at all. `draft` is that same view's draft state, the freshest there is, for a verdict no draft
-// rule entered. The declaration never reaches the three answers above it: a head that moved is still the move, and a
+// on the forge, and `confirm` is the read that says whether the branch this pull request merges into commits it too,
+// called with that same view's `baseRefName` and `url` (baseDeclinesNoChecks): the confirmation is about this pull
+// request, so it happens here, where the pull request's own base is known, rather than against whichever branch the
+// checkout calls its default. `declared` adds `statusCheckRollup`, `isDraft`, and `url` to this one view and nothing
+// else: the answer is then `{ result: UNCHECKED }`, but only for a view that was read, that is of this head, that names
+// no conflict, whose rollup is an empty list, and whose declaration the base confirms. A rollup with a row in it means
+// the two reads disagree, which is a checks read with no answer and not a forge reporting none, so it keeps the error,
+// and the reason the declaration did not count is not added to that one either: it is the error it would have been with
+// no declaration at all. `draft` is that same view's draft state, the freshest there is, for a verdict no draft rule
+// entered. The declaration never reaches the three answers above it: a head that moved is still the move, and a
 // conflict is still the rebase, because a pull request GitHub cannot merge is a condition to clear in any repository.
-const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, declared = false, counts = false, declined = null }) => {
+const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, declared = false, confirm = () => null }) => {
   if (!SHA.test(String(sha ?? '')) || !Number.isInteger(prNumber)) return { error: fallback };
   let view;
   try {
-    view = forge.change(prNumber, `mergeable,mergeStateStatus,baseRefName,headRefOid${declared ? ',statusCheckRollup,isDraft' : ''}`, { repo });
+    view = forge.change(prNumber, `mergeable,mergeStateStatus,baseRefName,headRefOid${declared ? ',statusCheckRollup,isDraft,url' : ''}`, { repo });
   } catch {
     return { error: fallback };
   }
@@ -368,10 +399,10 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   if (seen !== String(sha).toLowerCase()) return SHA.test(seen) ? { movedTo: seen } : { error: fallback };
   const conflict = conflictsWithBase(view);
   if (conflict !== null) return { error: failedRead === null ? conflict : `${conflict} (the checks read failed too: ${failedRead})` };
-  const empty = declared && Array.isArray(view?.statusCheckRollup) && view.statusCheckRollup.length === 0;
-  if (empty && counts) return { result: UNCHECKED, draft: typeof view.isDraft === 'boolean' ? view.isDraft : null };
-  if (empty && declined !== null) return { error: `${fallback} (config.json github.checks is "none" here, and ${declined})` };
-  return { error: fallback };
+  if (!declared || !Array.isArray(view?.statusCheckRollup) || view.statusCheckRollup.length !== 0) return { error: fallback };
+  const declined = confirm({ baseRefName: view.baseRefName, url: view.url });
+  if (declined !== null) return { error: `${fallback} (config.json github.checks is "none" here, and ${declined})` };
+  return { result: UNCHECKED, draft: typeof view.isDraft === 'boolean' ? view.isDraft : null };
 };
 
 // The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,
@@ -381,13 +412,13 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
 // (headNow errors on a missing `isDraft`), so there is no case where falling back to a value beats saying which read
 // failed (docs/working-agreement.md). `sha` is that read's head, which only a read with no rows uses, together with
 // `prNumber` (noChecks); that read is also the one case answering `{ movedTo }` instead of either.
-export function verdictNow(forge, prNumber, repo, github, { draft, sha = null, declared = false, counts = false, declined = null } = {}) {
+export function verdictNow(forge, prNumber, repo, github, { draft, sha = null, declared = false, confirm } = {}) {
   if (typeof draft !== 'boolean') return { error: 'the draft state was not read, so no verdict is given' };
   // The declaration is read on the path with no rows alone, so it changes no verdict over rows that answered: a
   // repository that declares none and whose forge reports a check anyway, such as a deploy app's status, has that check
-  // judged by the lists as always, and a FAILURE there still fails. Its three values are the caller's, since confirming
-  // it against the base branch is a read of the checkout and no question for the forge (runChecks).
-  const none = { declared, counts, declined };
+  // judged by the lists as always, and a FAILURE there still fails. `declared` and `confirm` are the caller's, since
+  // confirming the key against the pull request's base is a read of the checkout and no question for the forge.
+  const none = { declared, ...(confirm ? { confirm } : {}) };
   let rows;
   try {
     rows = forge.checks(prNumber, { repo });
@@ -475,7 +506,7 @@ export async function runChecks(
   config,
   forge = forgeFor(undefined),
   remotes = () => checkoutRepos(process.cwd()),
-  { sleep = pause, now = Date.now, baseDeclines = () => baseDeclinesNoChecks(findProject(process.cwd())) } = {},
+  { sleep = pause, now = Date.now, baseDeclines = (pull) => baseDeclinesNoChecks(findProject(process.cwd()), pull) } = {},
 ) {
   const options = parseCliArgs(argv);
   const { prNumber, repo, asJson } = options;
@@ -493,12 +524,18 @@ export async function runChecks(
   // branch may come to name another pull request between two reads, and two pull requests may share a head, so a
   // second lookup of the branch could answer about the other one while every check of identity here still held.
   const head = headReader(forge, first.number, repo);
-  // The declaration, read once: the working copy's word, and whether the base branch confirms it. The base is read only
-  // where the working copy declares it, so no other repository pays for the key, and only once, since a poll cannot
-  // change what a commit holds.
+  // The declaration: the working copy's word, and the read that confirms it against the branch this pull request merges
+  // into. The confirmation runs only where the working copy declares it and only where the forge reported no check at
+  // all, so no other repository pays for the key, and its answer is remembered for the run, since a poll cannot change
+  // what a commit holds.
   const declared = config.github.checks === NO_CHECKS;
-  const declined = declared ? baseDeclines() : null;
-  const none = { declared, counts: declared && declined === null, declined };
+  let asked = false;
+  let confirmed = null;
+  const confirm = (pull) => {
+    if (!asked) [confirmed, asked] = [baseDeclines(pull), true];
+    return confirmed;
+  };
+  const none = { declared, confirm };
   const deadline = now() + options.timeoutSec * 1000;
   let latest = first;
   for (;;) {

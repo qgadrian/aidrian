@@ -3409,8 +3409,28 @@ and its pnpm, yarn, and bun forms, `node --test`, vitest, jest, pytest, `go test
 redirects dropped. A project's own script, such as `npm run check`, counts once `testing.fullSuite` names it.
 Runs through `xargs` never count, even when `testing.fullSuite` or `testing.changedCommand` names them: they write
 no check-run row, count as no full suite for push first, and supply no quoted or bare pass-claim key.
+Configuration whose first pipeline-connected component contains `xargs` grants no key to its feeder either.
+Only `|` and `|&` connect that component; a separately configured ordinary command remains eligible.
 An unrecognized statement is not verified evidence. A later ordinary test command on the same line still records
 its own run; quoted claims still read only the first command that is not a directory change.
+A line containing a top-level normalized `xargs` invocation gives no ordinary row its shared pass or fail counts,
+even when the row is the only eligible one or runs in another project. An established successful exit with only
+`&&` separators can still establish the ordinary command's uncounted pass; without that evidence it stays unjudged.
+An uncounted pass supports no claim of five tests, or any other stated count.
+
+The execution record, not inference from prose, is authoritative. A bare suite occurrence associated with an
+`xargs` token in the same raw shell segment, inside quoted or escaped literal data, or lacking a reliable source
+interval remains **unverified**, even if another occurrence of the same suite has a matching successful run.
+Opening parentheses and absolute paths do not hide that association. An unknown prose lead-in does not grant
+credit, and `and` or `but` does not prove that a second command ran. Independent shell segments and separate list
+items retain their ordinary evidence requirements. Each ambiguous occurrence remains unresolved; a supported
+occurrence cannot erase it. State an independent direct claim with its own finished-run evidence.
+This is not a claim that the command failed, nor that no ordinary run exists.
+The raw boundaries belong to each complete list item, joined paragraph or synthesized table row before clause
+splitting and outside-source attribution; removing text cannot turn literal data into a verified command.
+These unresolved occurrences follow the existing pull request body and first subagent-stop checks. Unchanged
+old body lines retain their exemption, and an unreadable record retains the existing no-judgment behavior, not
+certification. No new ledger schema, universal prose parser or later quoted-command discovery is involved.
 A key past 300 characters keeps its first 300 and a digest of the whole, so a run of other files is never its run.
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.
 A call stopped, started in the background, or moved there at its timeout records nothing: no hook sees it end.
@@ -3441,7 +3461,8 @@ started in and the host sends the home folder as its cwd, the run goes only to t
 There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any
 config of the line, the defaults included, reads on it counts once, by its command and folder, so a run in no project,
-or one only another project's config reads, withholds the count.
+or one only another project's config reads, withholds the count. An excluded `xargs` invocation also withholds it:
+removing its eligibility does not transfer its output to another command.
 
 Claude Code runs the hook only for a call that exited 0, so there a run passed unless its counts show a failure, when
 the line's status is the run's: no separator but `&&` before or after it. After `;` or `||` the run may not have run,

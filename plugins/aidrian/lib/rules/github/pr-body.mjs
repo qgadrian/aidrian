@@ -592,8 +592,9 @@ function judgeEvidence(body, call, { config, project, folder, readRuns, listOpen
   const own = ownBranch(call, folder, listOpenPrs);
   if (!own) return null;
   if (own.body !== null) {
-    const old = new Set(passClaims(own.body, { testing: config.testing }).map(({ clause, key }) => `${key}\n${clause}`));
-    claims = claims.filter(({ clause, key }) => !old.has(`${key}\n${clause}`));
+    const identity = ({ clause, key, unresolved }) => JSON.stringify([key, clause, unresolved ?? null]);
+    const old = new Set(passClaims(own.body, { testing: config.testing }).map(identity));
+    claims = claims.filter((claim) => !old.has(identity(claim)));
   }
   const revision = (spec) => {
     const read = runGit(['rev-parse', '--verify', '--quiet', spec], folder);
@@ -615,6 +616,7 @@ function judgeEvidence(body, call, { config, project, folder, readRuns, listOpen
   const namedCommit = (claim) => claim.commits.filter((id) => /[a-f]/u.test(id) || treeAt(id) !== null).at(-1) ?? null;
   const claimTree = (claim) => treeAt(namedCommit(claim) ?? 'HEAD');
   const missing = claims.filter((claim) => {
+    if (claim.unresolved) return true;
     const tree = claimTree(claim);
     return tree !== null && unsupportedClaims([claim], runs, { tree }).length > 0;
   });
@@ -622,7 +624,11 @@ function judgeEvidence(body, call, { config, project, folder, readRuns, listOpen
   const commitOf = commitsByTree(folder);
   const namedId = (claim) => (namedCommit(claim) === null ? null : fullId(namedCommit(claim)));
   const facts = missing.slice(0, FACTS_SHOWN)
-    .map((claim) => `For \`${claim.key}\`, ${claimFacts(claim, runs, { tree: claimTree(claim), commitOf, named: () => namedId(claim) })}`);
+    .map((claim) => `For \`${claim.key}\`, ${claimFacts(claim, runs, { tree: claim.unresolved ? null : claimTree(claim), commitOf, named: () => namedId(claim) })}`);
+  if (missing.every((claim) => claim.unresolved)) {
+    return deny(`${claimProblem(missing, runs, { where: 'the `## Tests run` section', byTree: true })} ` +
+      `Unverified lines: ${missing.map(({ clause }) => `"${excerpt(clause)}"`).join(', ')}.\n\n${facts.join(' ')}`);
+  }
   return deny(`${claimProblem(missing, runs, { where: 'the `## Tests run` section', byTree: true })} The run must be of the files of HEAD ` +
     `(tree ${String(treeAt('HEAD') ?? 'unknown').slice(0, 12)}), or of the commit the line names, such as "at <commit id>". ` +
     `Unclaimed lines: ${missing.map(({ clause }) => `"${excerpt(clause)}"`).join(', ')}.\n\nWhat the record shows: ${facts.join(' ')}`);

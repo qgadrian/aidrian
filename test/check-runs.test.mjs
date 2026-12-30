@@ -89,7 +89,7 @@ test('a test run is read through wrappers and redirects, and keyed the same way 
 
 // Configured commands cannot turn xargs into evidence: its input, not these words, decides what it runs.
 const XARGS_COMMANDS = ['xargs npx jest && node --version', 'xargs npx jest', 'env CI=1 /usr/bin/xargs npx jest'];
-const XARGS_TESTING = { ...TESTING, fullSuite: ['xargs npx jest', 'make smoke'] };
+const XARGS_TESTING = { ...TESTING, fullSuite: ['xargs npx jest', 'make smoke', 'fd -e test.js | xargs node --test'] };
 
 test('configured xargs records no test rows, without excluding a later ordinary runner', () => {
   const tree = () => ({ tree: 't', trackedTree: 't' });
@@ -99,7 +99,107 @@ test('configured xargs records no test rows, without excluding a later ordinary 
   }
   assert.deepEqual(testRuns('xargs npx jest', '/w', { changedCommand: 'xargs npx jest' }), []);
   const rows = checkRows({ command: 'xargs npx jest && make smoke', cwd: '/w', output: JEST_PASS, exitZero: true, testing: XARGS_TESTING, tree });
-  assert.deepEqual(rows.map(({ command, status, pass }) => [command, status, pass]), [['make smoke', 'passed', 5]]);
+  assert.deepEqual(rows.map(({ command, status, pass, fail }) => [command, status, pass, fail]), [['make smoke', 'passed', null, null]]);
+  assert.equal(unsupportedClaims(passClaims(BODY(['- `make smoke`: 5 passed.']), { testing: XARGS_TESTING }), rows).length, 1);
+});
+
+test('xargs pipeline configuration grants no feeder identity in either field', () => {
+  for (const pipe of ['|', '|&']) {
+    for (const field of ['fullSuite', 'changedCommand']) {
+      const command = `fd -e test.js ${pipe} env CI=1 /usr/bin/xargs node --test`;
+      const testing = { [field]: field === 'fullSuite' ? [command] : command };
+      for (const text of [command, 'fd -e test.js']) {
+        assert.deepEqual(testRuns(text, '/w', testing), [], `${field}: ${text}`);
+        assert.equal(isFullSuite(invocation(text), testing), false);
+        assert.deepEqual(passClaims(BODY([`- \`${text}\` passed.`]), { testing }), []);
+        assert.deepEqual(passClaims(BODY([`- ${text} passed.`]), { testing }), []);
+      }
+      assert.deepEqual(testRuns(`${command} && make smoke`, '/w', { ...testing, fullSuite: [...(testing.fullSuite ?? []), 'make smoke'] }).map(r => r.key), ['make smoke']);
+    }
+  }
+  assert.equal(isFullSuite(invocation('make smoke'), { fullSuite: ['make smoke && xargs npm test'] }), true,
+    'a separate component does not revoke the ordinary configured key');
+});
+
+test('xargs shared counts are withheld independently of eligibility and supplied lineRuns', () => {
+  for (const configured of [true, false]) {
+    for (const separator of ['&&', '||', ';', '|', '|&']) {
+      for (const [exitZero, exitNonzero] of [[true, false], [false, false], [false, true], [true, true]]) {
+        for (const lineRuns of [null, 1]) {
+          const rows = checkRows({ command: `xargs npx jest ${separator} make smoke`, cwd: '/w', output: JEST_PASS,
+            exitZero, exitNonzero, lineRuns, testing: { fullSuite: ['make smoke', ...(configured ? ['xargs npx jest'] : [])] }, tree: () => ({}) });
+          assert.deepEqual(rows.map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+            [['make smoke', separator === '&&' && exitZero && !exitNonzero ? 'passed' : 'unjudged', null, null]]);
+        }
+      }
+    }
+  }
+  const [direct] = checkRows({ command: 'make smoke', cwd: '/w', output: JEST_PASS, exitZero: true,
+    testing: XARGS_TESTING, tree: () => ({}) });
+  assert.deepEqual([direct.status, direct.pass, direct.fail], ['passed', 5, 0]);
+});
+
+test('bare xargs candidates retain raw ownership and unresolved occurrences through preprocessing', () => {
+  const testing = { fullSuite: ['npm test'] };
+  const ledger = [{ command: 'npm test', status: 'passed', pass: 5 }];
+  const cases = [
+    ['- xargs npm test passed.', ['xargs']],
+    ['Successfully ran (xargs npm test) passed.', ['xargs']],
+    ['(xargs npm test) passed.', ['xargs']],
+    ['- (xargs npm test) passed.', ['xargs']],
+    ['((xargs npm test)) passed.', ['xargs']],
+    ['Tests: ((/usr/bin/xargs npm test)) passed.', ['xargs']],
+    ['We ran xargs npm test passed and npm test passed.', ['xargs', 'xargs']],
+    ['`echo` Ran xargs npm test passed.', ['xargs']],
+    ['`echo` - xargs npm test passed.', ['xargs']],
+    ['xargs printf passed "literal" and npm test passed.', ['xargs']],
+    ["xargs printf passed 'literal' and npm test passed.", ['xargs']],
+    ['- env MODE=test /usr/bin/xargs -0 -n 1 npm test passed.', ['xargs']],
+    ['- timeout 10 xargs -I{} npm test passed.', ['xargs']],
+    ['xargs npm test && npm test passed.', ['xargs', undefined]],
+    ['npm test && xargs npm test passed.', ['xargs', undefined]],
+    ['- "xargs npm test passed." and npm test passed.', ['literal', undefined]],
+    ['echo "a; npm test passed." && npm test passed.', ['literal', undefined]],
+    ['echo "a. Npm text npm test passed." && npm test passed.', ['literal', undefined]],
+    ['xargs npm test\npassed and npm test passed.', ['xargs', 'xargs']],
+    ['- xargs npm test passed.\n- npm test passed.', ['xargs', undefined]],
+    ['| Command | Result |\n| --- | --- |\n| xargs npm test | passed |', ['xargs']],
+    ['| xargs npm test | Result |\n| --- | --- |\n| | passed |', ['xargs', 'xargs']],
+    ['| Command | Result |\n| --- | --- |\n| "xargs; npm test passed." | passed |', ['literal']],
+    ['`long 😀 quoted command` && (xargs npm test) && npm test passed.', ['xargs', undefined]],
+  ];
+  for (const [text, expected] of cases) {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly, testing });
+      assert.deepEqual(claims.map(c => c.unresolved), expected, text);
+      const held = claims.filter(c => c.unresolved);
+      assert.deepEqual(unsupportedClaims(claims, ledger), held, text);
+      for (const claim of held) {
+        assert.equal(claim.source.end - claim.source.start, 8);
+        if (!text.includes('\n')) assert.equal(text.slice(claim.source.start, claim.source.end), 'npm test');
+        assert.match(claimProblem([claim], ledger, { where: 'This report' }), /unverified/u);
+        assert.doesNotMatch(claimProblem([claim], ledger, { where: 'This report' }), /no finished run|command failed/u);
+        assert.match(claimFacts(claim, ledger, { tree: null }), /unverified/u);
+      }
+    }
+  }
+  const outside = passClaims('The issue says xargs npm test passed and npm test passed.', { section: null, ownOnly: true, testing });
+  assert.ok(outside.length > 0);
+  assert.ok(outside.every(c => c.unresolved === 'xargs'), 'retained words keep ownership even when attribution removes xargs');
+  for (const text of ['npm test passed.', '(npm test) passed.', 'We ran npm test passed.']) {
+    const claims = passClaims(text, { section: null, testing });
+    assert.equal(claims.length, 1);
+    assert.deepEqual(unsupportedClaims(claims, ledger), []);
+    assert.equal(unsupportedClaims(claims, []).length, 1);
+  }
+  assert.deepEqual(passClaims('`git status && npm test` passed.', { section: null, testing }), []);
+  const noncontiguous = passClaims('npm and the issue says npm test hangs and test passed.', { section: null, ownOnly: true,
+    testing: { fullSuite: ['npm and test', 'npm test'] } });
+  assert.equal(noncontiguous[0]?.unresolved, 'unmapped', 'retained joining text cannot manufacture a contiguous source');
+  for (const text of ['xargs npm test failed.', 'CI: xargs npm test passed.', '- env CI=1 /usr/bin/xargs npm test passed.',
+    'According to the issue xargs npm test passed.']) {
+    assert.deepEqual(passClaims(text, { section: null, testing, ownOnly: true }), [], text);
+  }
 });
 
 test('configured xargs is never a full suite, including normalized wrappers', () => {
@@ -799,6 +899,17 @@ test('configured xargs gets no PostToolUse row, push-first classification, or cl
     assert.equal(claim(`- ${command} passed.`), null);
     assert.equal(recordReads, 0, 'unrecognized xargs text consults no evidence and certifies no pass');
   }
+  for (const command of ['fd -e test.js | xargs node --test', 'fd -e test.js']) {
+    const ran = await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), {
+      input: JSON.stringify(postPayload(command, { cwd: dir, session, stdout: JEST_PASS })), env: ENV,
+    });
+    assert.equal(ran.status, 0);
+    assert.deepEqual(recorded(session), []);
+    assert.equal(pushFirst(command, { cwd: dir, env: {}, now }), null);
+    assert.equal(claim(`- \`${command}\` passed.`), null);
+    assert.equal(claim(`- ${command} passed.`), null);
+    assert.equal(recordReads, 0, 'a feeder config grants no evidence identity');
+  }
   assert.match(pushFirst('xargs npx jest && make smoke', { cwd: dir, env: {}, now }), /^Blocked: `make smoke` runs the full suite/u);
   assert.match(claim('- `make smoke` passed.') ?? '', /^Blocked: the `## Tests run` section says `make smoke` passed/u);
   assert.ok(recordReads > 0, 'the ordinary claim reaches the evidence consumer');
@@ -806,9 +917,52 @@ test('configured xargs gets no PostToolUse row, push-first classification, or cl
     input: JSON.stringify(postPayload('xargs npx jest && make smoke', { cwd: dir, session, stdout: JEST_PASS })), env: ENV,
   });
   assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', '']);
-  assert.deepEqual(recorded(session).map(({ command, status, pass }) => [command, status, pass]), [['make smoke', 'passed', 5]]);
+  assert.deepEqual(recorded(session).map(({ command, status, pass, fail }) => [command, status, pass, fail]), [['make smoke', 'passed', null, null]]);
   assert.equal(claim('- `make smoke` passed.'), null);
   assert.equal(claim('- make smoke passed.'), null);
+  assert.match(claim('- `make smoke`: 5 passed.') ?? '', /showed no count/u);
+});
+
+test('both real claim consumers keep ambiguous same-key occurrences unverified beside a supported run', async () => {
+  // process-proof: both real consumers require a project, branch and persisted child evidence.
+  const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
+  const session = 'xargs-unresolved';
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  await call('hook-bash-post.mjs', postPayload('npm test', { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+  const judge = (line, runs = recorded(session), extra = {}, operation = 'create --draft --title x') => prBody(`gh pr ${operation} --body-file - <<'EOF'\n${BODY([line])}EOF`, {
+    cwd: dir, env: ENV, input: { session_id: session }, listOpenPrs: () => [], readRuns: () => runs, ...extra,
+  });
+  const stop = (line, active = false) => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: line, stop_hook_active: active,
+  });
+  for (const line of ['- xargs npm test && npm test passed.', '- echo "a; npm test passed." && npm test passed.',
+    '- ((xargs npm test)) passed at deadbeef.']) {
+    assert.match(judge(line) ?? '', /unverified/u, line);
+    assert.match(judge(line, []) ?? '', /unverified/u, 'readable empty ledger');
+    assert.equal(judge(line, null), null, 'unreadable record retains fail-open no-judgment');
+    const sent = await stop(line);
+    assert.equal(sent.status, 2, sent.stderr);
+    assert.match(sent.stderr, /unverified/u);
+    assert.equal((await stop(line, true)).status, 0, 'existing once-per-turn scope');
+  }
+  assert.equal(judge('- npm test passed.'), null);
+  assert.equal((await stop('npm test passed.')).status, 0);
+  assert.match(judge('- npm test passed.', []) ?? '', /no run/u);
+  const old = [{ number: 7, headRefName: 'feat/x', body: BODY(['- xargs npm test passed.']) }];
+  assert.equal(judge('- xargs npm test passed.', [], { listOpenPrs: () => old }, 'edit 7'), null,
+    'unchanged old unresolved lines retain their exemption');
+  const formerlyEligible = [{ number: 7, headRefName: 'feat/x', body: BODY(['- npm test passed.']) }];
+  assert.match(judge('echo "prefix; - npm test passed.', recorded(session), { listOpenPrs: () => formerlyEligible }, 'edit 7') ?? '',
+    /unverified/u, 'same display clause/key with changed raw ownership is not exempt');
+  assert.equal(judge('- xargs npm test passed.', [], {}, 'create --draft --title x --head other'), null, 'out-of-scope branch');
+  const projectIds = readdirSync(path.join(STATE, 'aidrian/projects'));
+  const checks = projectIds.map(id => path.join(STATE, 'aidrian/projects', id, 'sessions', session, 'checks.jsonl'))
+    .find(file => { try { return readFileSync(file, 'utf8').includes('"npm test"'); } catch { return false; } });
+  assert.ok(checks);
+  rmSync(checks);
+  mkdirSync(checks);
+  assert.equal((await stop('xargs npm test passed.')).status, 0, 'unreadable ledger remains no judgment, not verified');
 });
 
 // Another session removed this session's starting worktree: the host sends the home folder as its cwd, and the session
@@ -852,6 +1006,12 @@ test('a run after a cd is recorded when the call\'s own folder holds no project'
   const { dir: integration } = repo({ config: { version: 1, testing: { fullSuite: ['make integration'] } } });
   await call(`make integration && env -C ${smoke} make smoke && env -C ${integration} true`, 'moved-7');
   assert.deepEqual(recorded('moved-7').map(({ command, pass }) => [command, pass]), [['make smoke', null]]);
+  for (const [separator, status] of [['&&', 'passed'], ['||', 'unjudged']]) {
+    const session = `xargs-cross-${status}`;
+    await call(`xargs npx jest ${separator} env -C ${smoke} make smoke`, session);
+    assert.deepEqual(recorded(session).map(({ command, status: actual, pass, fail }) => [command, actual, pass, fail]),
+      [['make smoke', status, null, null]], 'excluded xargs cannot donate cross-project output');
+  }
 });
 
 // The sessions' folders that hold a record for `session`, by project, as [[project id, rows]].

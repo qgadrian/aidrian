@@ -29,7 +29,7 @@ import { runGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
-import { aidrianArgs, lexPipeline, readInvocation, shellPlain, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, lexPipeline, readInvocation, shellPlain, sourceOf, walkCommands } from './shell-lex.mjs';
 
 // The record's name in the session folder (lib/session-folder.mjs APPENDED_FILES), and the most it grows: a write that
 // would pass it keeps the newest rows within half of it.
@@ -134,11 +134,18 @@ export function isTestRun(invocation, testing = {}) {
   return [...TEST_PREFIXES, ...configured].some((prefix) => prefix && startsWith(key, prefix));
 }
 
-// The whole key of a command written as text, such as a config entry: its first command's (fullKey).
+// The first configured command's key, unless its pipeline-connected component contains xargs. A separate component
+// does not revoke the key: configuration for an ordinary runner remains independent.
 function keyOfText(text) {
-  const [segment] = lexPipeline(String(text)).segments;
-  return segment ? fullKey(readInvocation(segment)) : '';
+  const { segments, separators } = lexPipeline(String(text));
+  for (let index = 0; index < segments.length; index += 1) {
+    if (xargsInvocation(segments[index])) return '';
+    if (!['|', '|&'].includes(separators[index])) break;
+  }
+  return segments[0] ? fullKey(readInvocation(segments[0])) : '';
 }
+
+const xargsInvocation = (segment) => startsWith(fullKey(readInvocation(segment)), 'xargs');
 
 // Whether the readInvocation result runs one of `testing.fullSuite` as written, with no more arguments: `npm test -- f`
 // runs one file, and is no full suite.
@@ -367,13 +374,15 @@ export function checkRows({
   if (!runs.length) return [];
   const text = outputText(output, persisted);
   const counts = runCounts(text);
+  const shared = lexPipeline(command).segments.some(xargsInvocation);
   const trees = new Map();
   return runs.flatMap(({ key, folder, carries }) => {
     if (!keep(folder, key)) return [];
     if (!trees.has(folder)) trees.set(folder, folder === null ? {} : tree(folder) ?? {});
     const { tree: full = null, trackedTree = null, untrackedCode = [] } = trees.get(folder);
-    // One count for the line: with two runs on it, only the one whose status the line carries is judged by its exit.
-    const own = (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
+    // Excluded xargs can still produce output: neither a lone eligible row nor a caller's lineRuns transfers it.
+    // Without owned counts, only a run whose status the line carries is judged by that exit.
+    const own = !shared && (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
     // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
     const verdict = runStatus(own, exitZero && carries);
     // `aidrian test changed` and `aidrian test run`, whose own words the key leaves out, state the exit last: a nonzero
@@ -601,6 +610,9 @@ const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\
 // `testing.fullSuite` command, also as plain words.
 // Each is { clause, key, counts, commits }: `key` the command's (commandKey), `counts` the pass counts it states, and
 // `commits` the commit ids it names, such as "at 056c3c2", which the pull request body rule reads the tree of.
+// An unresolved bare occurrence additionally has `unresolved` and `source` (a half-open interval within its original
+// units output, or null when discontinuous/unmapped). Its key is display context, never evidence identity. Each
+// unresolved occurrence survives independently of eligible-key deduplication.
 // `ownOnly` leaves out what the text quotes from another: block quote lines, and what an outside source governs
 // (ownClause). Words in double quotes are the writer's, as "reported \"126/126 pass\"" quotes its own run. A whole report
 // (`section` null) with a machine handoff's JSON object is read a string value at a time (reportTexts). A subagent's
@@ -620,43 +632,128 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
   if (ownOnly) lines = lines?.map((line) => (BLOCK_QUOTE.test(line) ? '' : line));
   const claims = [];
   for (const unit of units(lines ?? [])) {
-    for (const written of unit.split(/;\s+|\.\s+(?=[A-Z`])/u)) {
-      const clause = ownOnly ? ownClause(written, own) : written;
+    const syntax = bareOwnership(unit);
+    for (const [start, end] of splitRanges(unit, /;\s+|\.\s+(?=[A-Z`])/gu)) {
+      const written = unit.slice(start, end);
+      const retained = ownOnly ? ownClause(written, own) : [[0, written.length]];
+      const ranges = [];
+      let clause = '';
+      for (const [from, to] of retained) {
+        ranges.push({ from: clause.length, to: clause.length + to - from, origin: start + from });
+        clause += written.slice(from, to);
+      }
       if (!PASS_WORD.test(clause) || FAIL_WORD.test(clause) || CI_WORD.test(clause)) continue;
       const keys = [...clause.matchAll(/`([^`\n]+)`/gu)].flatMap(([, code]) => {
         const [segment] = lexPipeline(code).segments.filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
         const invocation = segment ? readInvocation(segment) : null;
         return invocation && isTestRun(invocation, testing) ? [commandKey(invocation)] : [];
       });
-      const bare = clause.replace(/`[^`\n]*`/gu, ' ');
-      for (const suite of suites) if (new RegExp(`(?:^|[\\s(])${escape(suite)}(?=$|[\\s:,.)])`, 'u').test(bare)) keys.push(capped(suite));
       const counts = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
       const commits = [...clause.matchAll(COMMIT_ID)].map((match) => match[0]);
+      const bare = clause.replace(/`[^`\n]*`/gu, (text) => ' '.repeat(text.length));
+      for (const suite of suites) {
+        for (const match of bare.matchAll(new RegExp(`(^|[\\s(])(${escape(suite)})(?=$|[\\s:,.)])`, 'gu'))) {
+          const at = match.index + match[1].length;
+          const source = originalRange(ranges, at, at + suite.length);
+          const unresolved = bareReason(syntax, source);
+          if (unresolved) claims.push({ clause: clause.trim(), key: capped(suite), counts, commits, unresolved, source });
+          else keys.push(capped(suite));
+        }
+      }
       for (const key of new Set(keys)) claims.push({ clause: clause.trim(), key, counts, commits });
     }
   }
   return claims;
 }
 
-// The part of `clause` that is the writer's own: '' when it opens with "according to" an outside source, else its parts,
+// Private unit-local source ranges: splitting/removing prose never re-lexes it or guesses which repeated text survived.
+function splitRanges(text, separator) {
+  const ranges = [];
+  let start = 0;
+  for (const match of text.matchAll(separator)) {
+    ranges.push([start, match.index]);
+    start = match.index + match[0].length;
+  }
+  ranges.push([start, text.length]);
+  return ranges;
+}
+
+function originalRange(ranges, start, end) {
+  let first = null;
+  let next = null;
+  let covered = start;
+  for (const range of ranges) {
+    const from = Math.max(start, range.from);
+    const to = Math.min(end, range.to);
+    if (from >= to) continue;
+    const origin = range.origin + from - range.from;
+    if (from !== covered || (next !== null && origin !== next)) return null;
+    first ??= origin;
+    next = origin + to - from;
+    covered = to;
+  }
+  return covered === end && first !== null ? { start: first, end: next } : null;
+}
+
+// Association is deliberately not execution inference. Even an unknown prose lead-in cannot make an xargs target
+// borrow an ordinary run. Quotes and separators belong to the raw unit, before clause/attribution transformations.
+function bareOwnership(unit) {
+  const { segments, spans } = lexPipeline(unit);
+  return segments.map((tokens, index) => {
+    const [start, end] = spans[index];
+    let cursor = start;
+    let mapped = true;
+    const words = [];
+    for (const token of tokens) {
+      const source = sourceOf(token);
+      if (source === null) {
+        if (!token.operator && !token.fd && !token.fdDup) mapped = false;
+        continue;
+      }
+      const at = unit.indexOf(source, cursor);
+      if (at < cursor || at + source.length > end) { mapped = false; continue; }
+      cursor = at + source.length;
+      words.push({ start: at, end: cursor, literal: source !== token.text });
+    }
+    const xargs = tokens.some((token) => typeof token.text === 'string' &&
+      path.posix.basename(token.text.replace(/^\(+/u, '')) === 'xargs');
+    return { start, end, mapped, words, xargs };
+  });
+}
+
+function bareReason(syntax, source) {
+  if (!source) return 'unmapped';
+  const segment = syntax.find((each) => source.start >= each.start && source.end <= each.end);
+  const words = segment?.words.filter((word) => source.start < word.end && source.end > word.start) ?? [];
+  if (!segment?.mapped || !words.length) return 'unmapped';
+  if (words.some((word) => word.literal)) return 'literal';
+  return segment.xargs ? 'xargs' : null;
+}
+
+// The original ranges of `clause` that are the writer's own: [] when it opens with "according to" an outside source,
+// else its parts,
 // split at a coordinating "and", but those in which an outside source says the command (`said`). A dropped part that
 // ends at its list of commands (`ends`) carries the saying into the next part, whose predicate is the source's:
 // "the PR body says `npm test` and `vitest run` passed" is all the body's, while in "the issue says `npm test` hangs,
 // and `vitest run` passed 3/3" the second part is the writer's. "Fixed the issue reported in the ticket and `npm test`
 // passed" keeps its claim.
 function ownClause(clause, { said, ends }) {
-  if (ACCORDING.test(clause)) return '';
-  const parts = clause.split(/(,?\s+and\s+)/iu);
+  if (ACCORDING.test(clause)) return [];
+  const parts = splitRanges(clause, /,?\s+and\s+/giu);
   const kept = [];
   let carried = false;
-  for (let index = 0; index < parts.length; index += 2) {
-    const part = parts[index];
+  for (let index = 0; index < parts.length; index += 1) {
+    const [start, end] = parts[index];
+    const part = clause.slice(start, end);
     const dropped = carried || said.test(part);
     carried = dropped && ends.test(part);
     // A joining "and" stays before a kept part that follows another kept one.
-    if (!dropped) kept.push(kept.length ? parts[index - 1] : '', part);
+    if (!dropped) {
+      if (kept.length && index > 0) kept.push([parts[index - 1][1], start]);
+      kept.push([start, end]);
+    }
   }
-  return kept.join('');
+  return kept;
 }
 
 const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s/u;
@@ -739,7 +836,7 @@ const COUNT_UNREAD = 'A run of it passed but showed no count the record can read
 
 // The claims no row of `runs` supports (supports).
 export function unsupportedClaims(claims, runs, { tree = null } = {}) {
-  return claims.filter((claim) => !runs.some((run) => supports(run, claim, tree)));
+  return claims.filter((claim) => claim.unresolved || !runs.some((run) => supports(run, claim, tree)));
 }
 
 // What a pull request body is told of a run no foreground call can hold. A subagent's own report is not told it: the row
@@ -749,6 +846,14 @@ const OUTLASTS = 'For a run that outlasts the host\'s limit on one call, start `
 // What a report is told about `missing` claims: what was looked for and what the record holds. `byTree` says the claims
 // are held to a tree, so a run whose folder is unknown is one to run again.
 export function claimProblem(missing, runs, { where, byTree = false }) {
+  const unresolved = missing.filter((claim) => claim.unresolved);
+  if (unresolved.length) {
+    const ordinary = missing.filter((claim) => !claim.unresolved);
+    return `${where} contains ${unresolved.length} unverified test-claim occurrence(s): ` +
+      `${[...new Set(unresolved.map((claim) => claim.unresolved))].join(', ')} association. ` +
+      'A matching ordinary run cannot verify an ambiguous or literal occurrence. State an independent direct claim with its own finished-run evidence.' +
+      (ordinary.length ? ` ${claimProblem(ordinary, runs, { where, byTree })}` : '');
+  }
   const named = [...new Set(missing.map(({ key }) => `\`${key}\``))].join(', ');
   const held = runs.filter((run) => missing.some(({ key }) => run.command === key));
   const counted = (run) => (run.pass === null && run.fail === null ? '' : ` (pass ${run.pass ?? 'unknown'}, fail ${run.fail ?? 'unknown'})`);
@@ -797,7 +902,8 @@ function placeless(run) {
   if (unplaced(run)) return { fact: 'its folder could not be told from its command', advice: RUN_PLACED };
   return run.filesChanged ? { fact: 'its files changed while it ran', advice: RUN_STILL } : null;
 }
-export function claimFacts({ key }, runs, { tree, commitOf = () => null, named = () => null }) {
+export function claimFacts({ key, unresolved }, runs, { tree, commitOf = () => null, named = () => null }) {
+  if (unresolved) return `this occurrence is unverified (${unresolved} association), not a failed run. State an independent direct claim with its own evidence.`;
   const own = runs.filter((run) => run.command === key);
   const passed = (run) => run.status === 'passed' && run.pass !== 0;
   const runner = key.split(' ')[0];

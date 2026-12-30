@@ -1936,6 +1936,32 @@ test('a verdict never replaces the Human\'s answer on a persona item either, and
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', 'the doc is wrong'], { files: DECIDING }).code, 0, 'the Human changes their own');
 });
 
+// A carry gives the item a new key between the read and the write. The decision has to land under the key the record
+// holds then, the one `status` reads, and not under the key the item left, where nothing would ever look again. The
+// `now` seam runs between the two, so it stands in for the other invocation, as the decided case above does.
+test('answer records a persona decision under the key the record holds when it writes, not the one a carry left', (t) => {
+  // process-proof: the carry has to be a run of `record` against the same record this answer writes, from one checkout.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'The older words')]);
+  const later = { view: { headRefOid: LATER } };
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+      const carried = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], later);
+      assert.equal(carried.code, 0, carried.err.join('\n'));
+      assert.equal(recordOf(r).items[0].audit_key, key(NEXT, 'F1'), 'the carry re-keyed the item');
+    }
+    return new Date();
+  };
+  const answered = run(t, r, ['answer', '7', 'PF1', 'fix-now'], later, { now });
+  assert.ok(meanwhile, 'the carry ran between the read and the write');
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(readTriage(r.audits).reports[NEXT]?.F1?.decision, 'fix-now', 'the decision is under the key the record holds');
+  assert.equal(status(t, r, later).json.reason, 'not_rechecked', 'so status reads the fix-now, and owes only its re-check');
+});
+
 // An item the Human's own entry leaves owed is still open: the protected answer is the one the item counts, by the table
 // of itemState, so a `defer` the Human gave a minor item with no reason never locks the command `status` prints.
 test('an entry of the Human\'s that answers nothing leaves the item open to whoever the team lets decide', (t) => {

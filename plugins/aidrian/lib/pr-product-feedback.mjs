@@ -803,9 +803,11 @@ function replacedProblem(item, current, { by }) {
 // `answer`: decided only on a held item, the Human's standing answer (replacedProblem), decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
 // time sets it apart from a decision the record found under the key, so the item can count again: it is after the item's
 // `adopted_at`, by a millisecond when the clock reads the same or earlier.
-// The checks run again on the decision read under the lock the write takes: another `answer` may release a hold or give
-// a final decision between the first read and the write, and a `decided` checked against the first read would then
-// replace that final decision and leave the item owed.
+// The checks run again on the item and the decision read under the lock the write takes: another `answer` may release a
+// hold or give a final decision between the first read and the write, and a `decided` checked against the first read
+// would then replace that final decision and leave the item owed. A persona item's key is read under that lock too, and
+// the record's lock is taken before the triage's, the order `record` takes them: a carry that gives the item a new key
+// meanwhile would otherwise leave the decision under the key the record has left, where `status` never looks again.
 function answer({ argv: [value, id, decision], values, project, forge, remotes, now }) {
   const pr = pullRequest(value, { forge, remotes });
   const state = writingState(project);
@@ -813,26 +815,37 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   const file = recordPath(state, pr.repo, pr.number);
   const item = findItem(readRecord(file, pr), id, pr);
   const triage = item.source === PERSONA ? readTriage(audits) : null;
-  const adopted = Date.parse(item.adopted_at ?? '');
-  const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
-  const entry = { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
-  const refuse = (current) => {
-    const problem = notFinalProblem(item, decision, current) ?? replacedProblem(item, current, entry) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
+  // The entry's time sets it apart from a decision the record found under the item's key, so it is read from the item
+  // the write is of: a carry that adopted the key again moved that time.
+  const entryFor = (found) => {
+    const adopted = Date.parse(found.adopted_at ?? '');
+    const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
+    return { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
+  };
+  const refuse = (found, entry, current) => {
+    const problem = notFinalProblem(found, decision, current) ?? replacedProblem(found, current, entry) ?? decisionProblem(entry) ?? openProblem(found, decision, current) ?? tableProblem(found, entry);
     if (problem) throw new Error(`nothing was recorded: ${problem}`);
   };
-  refuse(decisionOf(item, triage));
+  refuse(item, entryFor(item), decisionOf(item, triage));
   if (item.source === PERSONA) {
-    const [, report, findingId] = AUDIT_KEY.exec(item.audit_key);
     mkdirSync(audits, { recursive: true });
-    // recordDecision takes this same lock, which withLocks lets it hold again inside.
-    withLocks([path.join(audits, TRIAGE_FILE)], () => {
-      refuse(decisionOf(item, readTriage(audits)));
-      recordDecision(audits, [{ report, id: findingId }], entry);
+    withLocks([file], () => {
+      const current = findItem(readRecord(file, pr), id, pr);
+      const [, report, findingId] = AUDIT_KEY.exec(current.audit_key);
+      const entry = entryFor(current);
+      // recordDecision takes this same lock, which withLocks lets it hold again inside.
+      withLocks([path.join(audits, TRIAGE_FILE)], () => {
+        // The refusal is this table's (replacedProblem), read from the decision under this lock and written under it:
+        // what answers a feedback item is no question the triage store can answer, so its own refusal stands aside.
+        refuse(current, entry, decisionOf(current, readTriage(audits)));
+        recordDecision(audits, [{ report, id: findingId }], entry, { replaces: true });
+      });
     });
   } else {
     updateRecord(file, pr, (found) => {
       const current = findItem(found, id, pr);
-      refuse(current.answer ?? null);
+      const entry = entryFor(current);
+      refuse(current, entry, current.answer ?? null);
       current.answer = entry;
     });
   }

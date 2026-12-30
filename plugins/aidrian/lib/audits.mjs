@@ -67,9 +67,10 @@ export function allowedDecisions(item) {
 export const untriaged = (item) => !FINAL.includes(item.decision?.decision);
 
 // The decision the Human made, which nobody else replaces, or null: a final one `by: human`. A `decided` is none; it
-// releases a held verdict and leaves the item waiting for a final outcome, which an agent may then give. Both commands
-// that write a decision read it before they write: `aidrian audits record` (audits-cli.mjs) and `aidrian pr
-// product-feedback answer`, through the answer a feedback item counts (feedback-record.mjs humanAnswer).
+// releases a held verdict and leaves the item waiting for a final outcome, which an agent may then give. recordDecision
+// holds it for every writer of a triage entry, under its own lock, and `aidrian pr product-feedback answer` reads it
+// ahead of that through the answer a feedback item counts (feedback-record.mjs humanAnswer), to refuse with the item's
+// own words. So no agent's decision and no session's takes the Human's place, wherever the write comes from.
 export const humanDecision = (entry) => (entry?.by === 'human' && FINAL.includes(entry.decision) ? entry : null);
 export const TRIAGE_FILE = 'triage.json';
 
@@ -338,13 +339,23 @@ export function readTriage(dir) {
 // and the file replaced in one rename, so a bulk record lands whole or not at all. A decision keeps the item's priority
 // and verdict; a priority or a verdict keeps its decision and each other: they are set apart. `decided --by human`
 // settles a verdict, keeping the decision on it and its time, so it holds nothing back through later decisions.
-export function recordDecision(dir, targets, entry) {
+export function recordDecision(dir, targets, entry, { replaces = false } = {}) {
   const file = path.join(dir, TRIAGE_FILE);
   mkdirSync(dir, { recursive: true });
   return withLocks([file], () => {
     const triage = readTriage(dir);
     for (const { report, id } of targets) {
       const before = triage.reports[report]?.[id] ?? {};
+      // An answer the Human gave is theirs to change (humanDecision), and this read of it is the one under the lock, so
+      // no decision written between a caller's own read and this one is replaced. It throws, with the target it is of
+      // and no id in the message, before anything is written, so a batch of keys lands whole or not at all. `--by
+      // human` is the Human's own word, and an entry with no decision, such as a priority or a verdict, replaces none.
+      // `replaces` is for the one caller that judged the standing decision itself, inside this same lock: whether a
+      // decision answers a product feedback item is that table's question, not this one's (feedback-record.mjs
+      // humanAnswer), since an entry this read calls the Human's can leave their item owed, and open to whoever decides it.
+      if (!replaces && entry.decision && entry.by !== 'human' && humanDecision(before)) {
+        throw Object.assign(new Error(`the Human answered it already, with ${before.decision}; only the Human changes that answer, with --by human`), { target: { report, id } });
+      }
       const settled = entry.decision === 'decided' && entry.by === 'human' && before.verdict ? { verdict: { ...before.verdict, settled: { reason: entry.reason, date: entry.date, at: entry.at ?? null } } } : {};
       const kept = { ...(before.priority ? { priority: before.priority } : {}), ...(before.verdict ? { verdict: before.verdict } : {}) };
       const next = entry.decision ? { ...entry, ...kept, ...settled } : { ...before, ...entry };

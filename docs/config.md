@@ -1510,10 +1510,10 @@ every other decision there stays the Human's, either way.
   already made. Once the Human answered an item, every write path refuses another answerer on it: `answer` refuses a
   `--by product-manager` verdict and a session's decision alike, `aidrian audits record` refuses the same over the
   Human's decision on a persona finding, which is the same entry, and the run's gate keeps no hand-over verdict over
-  it either. Only `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal holds
-  nothing back: the Human's answer stands, so `status` still reads the item as answered. An item the Human's own entry
-  leaves owed, such as a `defer` on a minor item with no reason, is still open, and whoever the team lets decide may
-  answer it.
+  it either. Only `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal takes
+  nothing away: the decision the Human made stands, and whatever it still owes stays owed, as a `fix-now` owes its
+  re-check. An item the Human's own entry leaves owed, such as a `defer` on a minor item with no reason, is still open,
+  and whoever the team lets decide may answer it.
 - A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
   which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
   The verdicts: a `defect` takes `fix-now`, then its re-check, or `defer` with a reason; a `minor` item takes `defer` with

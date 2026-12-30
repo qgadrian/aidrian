@@ -1,6 +1,7 @@
 # Test processes
 
-How many child processes a test file may start, and how a test runs a command in its own process instead of starting one.
+How many child processes a test file may start, how a test gives the code the time it says instead of racing a real
+deadline, and how a test runs a hook or a command in its own process instead of starting one.
 The rest of how the suite runs is in [contributing.md](contributing.md#build-and-check).
 
 ## Child-process budget
@@ -89,7 +90,7 @@ count even so: the seconds still follow the machine, as the rows above show, and
 answers — only writes in that folder do, which is why the rows name both.
 
 A file over its budget has two ways out. Run its commands and hooks in the test's process
-([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
+([Commands](#commands-in-the-tests-process), [Hooks](#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.
 
 ## Where a case bounds processor time
@@ -111,6 +112,47 @@ this process's user time, so a constant that wide bounds only gross per-byte cos
 it counts instead, and the counts are identical on every runner: the bytes its descriptor reads pin one forward pass
 ([the file-backed Stop](hooks.md#review-loop-check)), and the `JSON.parse` counts of
 `test/stop-transcript-cost.test.mjs` pin which fold walked the session.
+
+## Load-independent deadlines
+
+A full local run loads the machine, and a test that races a real deadline then fails at random.
+A test that does not test the deadline itself gives the code the time the test says:
+
+- In process, through the rule's clock seam, such as the ready hold's `now` (`deadlineForge`, `FROZEN` in
+  `test/ready-hold.test.mjs`), or a `Date.now` mock that steps 1 ms a read, which still ends a lock's wait
+  (`test/hook-bash-post.test.mjs`).
+- For a hook run as a program, under a test-owned preload: `test/fixtures/frozen-clock.mjs` stands `Date.now` at the
+  process's start, so the ready hold gives each `gh` call its 3.5 s; `test/fixtures/frozen-performance.mjs` stands
+  `performance.now`, the guards' clock (`lib/deadline.mjs`), at `FROZEN_PERFORMANCE_MS` from the hook's start (`late`
+  in `test/guard-budget.test.mjs`). The plugin reads no test switch: a real session's hook keeps its whole deadline.
+- `node --import test/fixtures/gh-spawns.mjs <cli>` records each `gh` call in the command's process before the spawn,
+  with the time limit and signal asked for, and in `<GH_SPAWN_LOG>.exits` the status and signal it ended with.
+  Assert what was asked, never the wall time from it.
+- `node --import test/fixtures/waits.mjs <hook>` with `WAIT_LOG` set records each sleep and `Atomics.wait` it starts:
+  "at once" is no wait at all.
+- A "fast" claim bounds processor time: `process.cpuUsage()` around an in-process call, or
+  `node --import test/fixtures/cpu-used.mjs <cli>` with `CPU_USED_LOG`, which counts that process alone.
+  Over a large fixture that bound is wide and belongs to the runners, not to one machine: derive its constant, and
+  count what can be counted beside it, as [Where a case bounds processor time](#where-a-case-bounds-processor-time) does.
+- A kill a test gives a run it starts, such as spawnSync's `timeout`, stops a run that never ends and asserts nothing.
+  Set it far above any time the run can take, never at the deadline the code races: that kill counts node's own start
+  and every read before the code under test, which a loaded machine stretches while the work stays the same, so it fails
+  for a busy machine and passes for an idle one on the same code (`HANG_STOP` in `test/guard-budget.test.mjs`).
+  `node --import test/fixtures/slow-start.mjs <hook>` with `SLOW_START_MS` blocks a hook's start for that long, which is
+  how a loaded machine's slow start is reproduced; it spends no processor time, so a processor-time bound measures the
+  same work with it as without.
+- A kill far out is still the clock: a 120 second one killed a hook whose work costs 600 ms on a machine running ten
+  suites at once. A case that bounds the work a command costs the guards runs in this process instead, with the clock
+  held at their start, so no kill and no wall time takes part and the guards read the whole command however loaded the
+  machine is (the chain and glob cases in `test/guard-budget.test.mjs`). Keep a real process for what only a program
+  shows, such as a delayed start. On the real clock such a case also stops measuring what it names: under load the
+  budget cuts the guards off, the hook refuses the call for the load, and a case that asserts no answer counts that
+  refusal as a pass. Assert the answer the case claims, which the held clock makes load-independent.
+
+A test of the deadline itself keeps the real clock, and no production deadline changes for a test.
+A hook's own answer time is wall clock, so no test bounds it: what says a hook answers inside the host's timeout is its
+deadline ending inside that timeout, checked against `hooks.json`, and the work it does before the deadline, bounded in
+processor time.
 
 ## What a run did not run
 
@@ -204,6 +246,45 @@ direct Git calls and Git plus other starts: removing 24 stop and 10 feedback lau
 save at least 72 and 30 respectively in **both** counts. Account for other starts separately. The table excludes
 descendants, so moving work to a child is not a saving. These two files do not measure suite speed.
 
+## Hooks in the test's process
+
+Each hook script exports its body as `handle`, and runs it only as the main script. A test calls a hook with
+`await hookCall(script, { input, cwd, env })` (`test/hook-call.mjs`), which runs `handle` in the test's own process and
+returns spawnSync's `{ status, stderr, stdout }`, without starting a node process for each call. Calls run one at a
+time: `callHook` (`lib/hook-io.mjs`) swaps in the call's folder and environment, and each call starts with no stopped
+git call and no clone anchor, as a host's fresh process does. A hook with a time budget counts it from the call's start.
+
+`runGit` (`lib/git.mjs`) keeps the answers to the questions the plugin asks most, for as long as the process lives, a
+test file's or a host's: where a checkout's folders are, a config value, the commit a ref names, a file at a commit.
+`lib/git-answers.mjs` gives one again only after it reads every file the answer came from and finds the same text, so a
+test may still change a repository between two calls, and a new kind of question joins that module only with the files its
+answer depends on and a case in `test/git-answers.test.mjs`, which holds each kept answer against a real git after every
+kind of change. A test that counts git calls passes its own spawn, `stubGitSpawn(spawnSync)`, which every call then
+reaches, or calls `forgetGitAnswers()` where a host would start a new process.
+
+A lib call outside `withGitFacts` (`lib/git.mjs`) looks at the repository every time, so a test may change it between two
+calls, such as with `git remote add`. Inside one, a checkout's roots, its prefix, origin's URL, and the remote URLs are
+each read once per folder, until the call ends. A review step runs inside one (`lib/review/run.mjs` reviewStep), so a
+test that changes a repository's remotes or folders does it between steps, or during the bot wait: that wait runs in
+`withoutGitFacts`, which asks git for each read and makes the step forget every answer once the wait ends. Outside a review
+step, one read or write of the review record (`lib/review/state.mjs` readLocalState and writeLocalState,
+`lib/review/record.mjs` recordPass) opens one for that call alone, and inside one it shares the step's, so a test changes
+the remotes between two such calls. The forge reading a record write may ask for runs in `withoutGitFacts` too.
+Two guard reads open one for that call alone as well: the places of a session no Human attends
+(`lib/unattended-write.mjs` unattendedPlaces) and the whole list of a project's state folders (`lib/handoff-guard.mjs`
+stateFolders without `lazy`, whose iterator opens none), so a test changes a repository between two such calls.
+`test/git-call-log.mjs` logs the git calls a test makes: `factReads` gives the fact reads of a call in the test's process,
+and `gitLog` a PATH value for an environment the test hands a call.
+Nothing opens one for a whole process, a hook's or a command's: only an answer checked against its files lasts that long.
+
+A test still starts the script as a program where only a process shows the behaviour: its stdin reading, a `timeout`
+or signal it relies on, exit timing, or a deadline it measures. Keep at least one such run for each hook script a file
+covers, so the script's own entry stays tested. A hook body that reads the clock under `Date.now` can be held still
+in process by replacing `Date.now` around the call, as `test/ready-hold.test.mjs` does.
+
+The tests' git config holds a user identity: without one, git guesses an email from the machine's host name, and on a
+machine whose name does not resolve each clone, checkout, or commit waits about 5 seconds for that lookup.
+
 ## Commands in the test's process
 
 `bin/aidrian` starts `lib/cli.mjs`, which sets the process's exit code to `await runCli(argv)`, its export that holds
@@ -214,9 +295,10 @@ module was started, so a run that misses the check still runs the command. A tes
 `await cliCall(args, { cwd, env })` (`test/cli-call.mjs`), which calls `runCli` in the test's own process and returns
 spawnSync's `{ status, stdout, stderr }`, without starting a node process for each call. It swaps in the call's folder and
 environment, keeps what the command writes to `process.stdout` and `process.stderr`, and starts and ends the call with no
-stopped git call and no clone anchor, as `hookCall` ([Hooks in the test's process](contributing.md#hooks-in-the-tests-process)) does; afterwards the folder, the environment, both writes, and
-`process.exitCode` are as they were, whether the command returned or threw. Calls run one at a time, and a second call
-while one runs throws. An error `runCli` does not handle reaches the test, where a process prints it and exits 1, and a
+stopped git call and no clone anchor, as `hookCall` ([Hooks in the test's process](#hooks-in-the-tests-process)) does;
+afterwards the folder, the environment, both writes, and `process.exitCode` are as they were, whether the command returned or threw.
+Calls run one at a time, and a second call while one runs throws.
+An error `runCli` does not handle reaches the test, where a process prints it and exits 1, and a
 command that calls `process.exit` throws to the test instead of ending the test run. A write from outside the call,
 such as the test runner reporting an earlier test, goes to the stream as before. A command that reads stdin, with
 `readFileSync(0)` or `readFileSync('/dev/stdin')`, reads the call's `input`, text alone, once, and nothing after, as from a pipe. With none it throws to the test: the test

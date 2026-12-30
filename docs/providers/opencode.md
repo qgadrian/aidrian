@@ -4552,7 +4552,8 @@ get it from this route.
 **The bridge reads it at every measured root idle that ends on a completed reply.** With no client of its own, which
 is every entry but the [embedded one](#hooks), the bridge calls `readServiceUsage` for the root session at the idle
 where it would otherwise take only a context sample: a root's idle with no send-back of the bridge's own active, whose
-last message is a reply finished with `stop` that reports its tokens, the reply `contextSample` measures. An idle that
+last message is a reply finished with `stop` that reports its tokens, the reply `contextSample` measures. The embedded
+entry reads its supplied client with `readClientUsage` at the same idles and no others. On either entry, an idle that
 ends any other way, on a compaction alone, a reply cut off before it reported usage, or an errored reply, reads no
 history: the history's last call would be an earlier idle's, which Stop would measure again at a new compaction
 boundary. The bridge finds the record from the service process's own environment, `XDG_STATE_HOME` or else `HOME`, and
@@ -4566,8 +4567,8 @@ reads none when that environment names neither. Which trigger reaches the sessio
 
 The reason a read failed goes no further than the bridge: no payload, trace line or notice carries it.
 `test/opencode-bridge.test.mjs` drives each row through the idle call and the real Stop hook over a fixture service,
-shows that an idle ending on no completed reply reads nothing and fires nothing, and shows a page sent after
-1.5 seconds still read, which the reader's one-second default would have dropped. On OpenCode 2.7.0, on 2026-12-30,
+shows that an idle ending on no completed reply reads nothing and fires nothing, from the service or a supplied
+client, and shows a page sent after 1.5 seconds still read, which the reader's one-second default would have dropped. On OpenCode 2.7.0, on 2026-12-30,
 the same call from a plain process against the running service answered `read` for a live root session in 22 ms: 2 pages, 371,165 bytes, 38 calls. That a bridge the service loaded delivers the resulting
 cost-ratio reminder to a live session is not verified.
 

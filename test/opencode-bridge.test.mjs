@@ -3525,7 +3525,9 @@ test('root idle without a client re-arms the real token reminder after compactio
 test('root idle sends only usage lines to the real Stop reminder and skips the send-back idle', { skip: WITHOUT_POSIX }, async () => {
   const directory = guardedCheckout('usage-stop');
   writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
-  const context = fakeContext({ sessions: { ses_usage: { location: { directory } } } });
+  // The idle ends on a completed reply, the only idle whose history read belongs to it.
+  const context = fakeContext({ sessions: { ses_usage: { location: { directory } } },
+    messages: { ses_usage: [{ type: 'assistant', id: 'msg_private', finish: 'stop', tokens: { input: 12000, cache: { read: 0, write: 0 } } }] } });
   const requests = [];
   const client = { message: { list(page, { signal }) {
     requests.push([page, signal instanceof AbortSignal]);
@@ -3706,8 +3708,9 @@ test('a session whose latest reply errored gets neither usage nor a sample, as t
 // The history's usage belongs to the idle only when that idle ends on a completed primary reply, the condition the
 // context sample keeps: otherwise its last call is an earlier idle's, or one the provider document's table sends
 // nothing for, and the real Stop hook would measure it. Each idle checked below ends without such a reply while its
-// history holds a call past the ceiling, and nothing may fire on it.
-test('an idle that ends on no completed reply takes no usage from the service history', { skip: WITHOUT_POSIX }, async (t) => {
+// history holds a call past the ceiling, and nothing may fire on it. `source` reads that history from the running
+// service, as every entry but the embedded one does, or from a supplied client, as the embedded entry does.
+async function staleIdles(t, source) {
   const scripts = path.join(PLUGIN, 'scripts');
   const over = serviceReply('msg_a', 20000);
   const cases = {
@@ -3719,15 +3722,19 @@ test('an idle that ends on no completed reply takes no usage from the service hi
     // An errored reply that still reports usage: the reader keeps it, and the provider document's table sends nothing.
     'errored reply with usage': { history: [{ ...over, finish: 'error' }] },
   };
-  for (const [name, { primed = false, history }] of Object.entries(cases)) {
+  // A subtest per case, so each one passes or fails on its own.
+  for (const [name, { primed = false, history }] of Object.entries(cases)) await t.test(name, async (t) => {
     const slug = name.replace(/\W/gu, '-');
-    const directory = guardedCheckout(`service-stale-${slug}`);
+    const directory = guardedCheckout(`${source}-stale-${slug}`);
     writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
     const page = { data: [over], cursor: { next: null } };
-    const { asked, env } = await fixtureService(t, () => page);
+    const read = source === 'client'
+      ? (() => { const asked = []; return { asked, env: HOOK_ENV, client: { message: { list(query) { asked.push(query); return page; } } } }; })()
+      : await fixtureService(t, () => page);
+    const { asked, env, client } = read;
     const messages = [];
     const context = fakeContext({ sessions: { ses_stale: { location: { directory } } }, messages: { ses_stale: messages } });
-    const { calls, idle } = await stopBridge(`service-stale-${slug}`, { context, spawn: realStop(scripts), scripts, env });
+    const { calls, idle } = await stopBridge(`${source}-stale-${slug}`, { context, client, spawn: realStop(scripts), scripts, env });
     if (primed) {
       messages.push(completedReply('msg_a', 20000));
       await idle('ses_stale');
@@ -3743,15 +3750,17 @@ test('an idle that ends on no completed reply takes no usage from the service hi
     assert.equal(sent(calls.at(-1)).usage_lines, undefined, `${name}: and supplies no lines`);
     assert.equal(sent(calls.at(-1)).context_sample, undefined, `${name}: nor a sample`);
     assert.equal(context.synthetics.length, before.fired, `${name}: so nothing fires on it`);
-    if (!primed) continue;
+    if (!primed) return;
     // The boundary's firing is still there for the first reply after it.
     page.data = [...history, serviceReply('msg_b', 20000)];
     messages.push(completedReply('msg_b', 20000));
     await idle('ses_stale');
     assert.ok(sent(calls.at(-1)).usage_lines, `${name}: the next completed reply reads the history`);
     assert.equal(context.synthetics.length, 2, `${name}: and the new boundary's reminder fires on it`);
-  }
-});
+  });
+}
+test('an idle that ends on no completed reply takes no usage from the service history', { skip: WITHOUT_POSIX }, (t) => staleIdles(t, 'service'));
+test('an embedded idle that ends on no completed reply takes no usage from the supplied client', { skip: WITHOUT_POSIX }, (t) => staleIdles(t, 'client'));
 
 // An environment that names neither a state folder nor a home names no service record, so the bridge reads none
 // rather than the account's: os.homedir() would otherwise find this process's own home.

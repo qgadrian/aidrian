@@ -380,15 +380,15 @@ function toolSteps(runner, hook, given) {
 // and its record is found from the service's own environment alone: one with neither a state folder nor a home names
 // no record, so it reads none rather than the account's. Every failed read is null, never zero usage, and its reason
 // goes no further: the caller sends the context sample instead, and a payload carries no word of the service's.
-// The service is read only for an idle that ends on a completed primary reply, which `completed`, the idle's own
+// Either source is read only for an idle that ends on a completed primary reply, which `completed`, the idle's own
 // contextSample, says: any other idle (a compaction alone, a reply cut off before its usage, an errored reply) would
-// hand Stop an earlier idle's call or one the provider document sends nothing for, so it gets what it got before the
-// service read existed. Accepted residual: this read runs on every such root idle, before Stop's own earlier exits,
+// hand Stop an earlier idle's call or one the provider document sends nothing for, so it reads no history and Stop gets
+// neither lines nor a sample. Accepted residual: this read runs on every such root idle, before Stop's own earlier exits,
 // bounded by the route's ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled
 // handoff check.
 async function usageOf(runner, sessionID, completed) {
-  if (runner.historyClient) return readClientUsage(runner.historyClient, sessionID);
   if (!completed) return null;
+  if (runner.historyClient) return readClientUsage(runner.historyClient, sessionID);
   const { env } = runner;
   const named = (value) => typeof value === 'string' && value !== '';
   if (!named(env.XDG_STATE_HOME) && !named(env.HOME)) return null;

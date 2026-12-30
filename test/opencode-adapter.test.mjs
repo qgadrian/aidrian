@@ -16,7 +16,7 @@ import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { GUARD_CLAIM_VAR, GUARD_SETUP_VAR, hostGuardReceipt, INSTALL_BASE, MERGE_GUARD_SCRIPTS, noteGuardFiring } from '../plugins/aidrian/lib/guard-receipt.mjs';
 import { blockingChildren, dispatchRow, runningChildren, wakingChildren } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
-import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, projectAgentFolders, protectedFile, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { nestedProtected as anyHostNested, credentialStores, fileEditOf, fileReadOf, HOSTS, nestedGlobs, otherPlaceholders, packagePrograms, projectAgentFolders, promptReader, protectedFile, trustedTranscript as hostTrustedTranscript, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode, { NO_SESSION, PROJECT_AGENT_FOLDER } from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { laterPlugins, sessionGuardsOption } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { readings, unwrapped } from '../plugins/aidrian/lib/package-runner.mjs';
@@ -165,6 +165,49 @@ test('its capabilities: no transcripts, no handoff route, a push it cannot judge
   assert.equal(capabilities.mergeGuard, false);
   assert.match(capabilities.trackerGuard.evidence, /checking tracker writes requires sessionGuards: true and successful guard setup/u);
   assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }]);
+});
+
+// The transcript fields this adapter declares none of, as its decision record names them. `capabilities.transcripts`
+// above stays false whatever the adapter declares beside it, and the guide's citation of that boolean follows the
+// boolean (test/opencode-capability-guide.test.mjs), so declaring `humanPrompt` and `ownTranscript` would turn the Stop
+// hook's transcript-dependent checks on here with no case failing anywhere. The absence is the decision, so the absence
+// is what is held, and the message below gives the reasoning rather than a refusal: the next session to consider
+// declaring one will have found this host's own session export, and the answer to that is why each field stays off.
+const TRANSCRIPT_ADR = 'docs/adr/0002-declare-no-transcript-fields-on-opencode.md';
+const TRANSCRIPT_FIELDS = ['ownTranscript', 'humanPrompt', 'entryTime', 'trustedTranscript'];
+const DECLARING_THEM = `${TRANSCRIPT_ADR} decided that this adapter declares none of these, and that the absence is the `
+  + 'settled state rather than a gap waiting on work. Each field is about a transcript the host itself keeps: '
+  + '`ownTranscript` vouches for a path the payload carried, which this bridge never carries, and for a location the '
+  + 'session cannot write, which no file the plugin derives is, the more so with `state.dir` able to put that folder '
+  + 'inside the repository; `trustedTranscript` finds such a path from the command`s own environment; `entryTime` is '
+  + 'read only through the reader the first pair opens; and `humanPrompt` would answer over stored rows where a '
+  + 'dispatched prompt is a `user` entry like a typed one, which marks an agent-dispatched session attended. A command '
+  + 'that prints a session as JSON supplies neither a host-kept path nor that separator, so it reopens nothing: the '
+  + 'record`s Consequences name the two things that do, and only together. Read it before declaring any of these.';
+
+// The record's Decision section, over text in either line ending: a checkout with git's conversion on holds
+// `## Decision\r\n`, and a heading matched with the carriage return still attached finds no section, which would read
+// here as a record that no longer names the fields - a failure about the checkout, not about the decision.
+const decisionSection = (text) => text.replace(/\r\n?/gu, '\n').split(/^## /mu).find((section) => section.startsWith('Decision\n'));
+
+test('it declares none of the transcript fields its decision record names, so the Stop hook`s transcript checks stay off', () => {
+  // The names come from the record, not from a reader of it, and from the adapter that declares all four, so a renamed
+  // field fails here instead of leaving an absence pinned under a name nothing would declare again.
+  const record = readFileSync(path.join(import.meta.dirname, '..', TRANSCRIPT_ADR), 'utf8');
+  const decision = decisionSection(record);
+  assert.ok(decision, `${TRANSCRIPT_ADR} has no Decision section, so these field names rest on nothing`);
+  assert.equal(decisionSection(record.replace(/\r?\n/gu, '\r\n')), decision, 'the same section in a CRLF checkout');
+  assert.deepEqual(TRANSCRIPT_FIELDS.filter((name) => !decision.includes(`\`${name}\``)), [],
+    `the Decision section of ${TRANSCRIPT_ADR} no longer names every field held absent below`);
+  assert.deepEqual(TRANSCRIPT_FIELDS.filter((name) => typeof claudeCode[name] !== 'function'), [],
+    'Claude Code declares all four, so a name missing there is a rename, and the absence below would hold nothing');
+
+  assert.deepEqual(TRANSCRIPT_FIELDS.filter((name) => Object.hasOwn(opencode, name)), [], DECLARING_THEM);
+  assert.equal(opencode.transcriptFolders, undefined, `${TRANSCRIPT_ADR}: and it names no folder in transcriptFolders`);
+  // The two readers the fields are for, each answering as the record says it does, so the pin holds the consequence and
+  // not only the shape: a payload transcript reader, and the path a Stop hook would trust.
+  assert.equal(promptReader(opencode, '/transcripts/ses_a.jsonl', 'ses_a'), null, 'no prompt reader for this host');
+  assert.equal(hostTrustedTranscript(opencode, { session: 'ses_a', cwd: '/x', env: {}, home: '/home' }), null);
 });
 
 // The claim a setup of this installed copy publishes: both merge-guard scripts, digested as they are on disk.

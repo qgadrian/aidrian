@@ -740,6 +740,11 @@ test('--supersede names the head and the base its read was of, and is refused wh
   const overtaken = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], {}, { gh: meanwhile });
   assert.equal(overtaken.code, 3);
   assert.match(overtaken.err.join('\n'), /the record of #7 was written while this run read the head, so nothing was recorded/u);
+  // The way out it names is the whole point of the refusal: a session told to record the same read again would
+  // supersede the item that other session added, which this read never saw. So the instruction is asserted, not only
+  // the refusal, and reverting it to "record the read again" fails here.
+  assert.match(overtaken.err.join('\n'), /run items to read what it holds now, and take the product-manager read again over those items before superseding any of them/u);
+  assert.doesNotMatch(overtaken.err.join('\n'), /record the read again/u);
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1', 'PF9'], 'the other session\'s record stands, with nothing of this run in it');
   assert.ok(recordOf(r).items.every(({ superseded }) => superseded === undefined), 'and nothing of it was retired');
   assert.equal(lockedDuringRead, false, 'the forge read is taken without the record\'s lock, so gh never holds it');

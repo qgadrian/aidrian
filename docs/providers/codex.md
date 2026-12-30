@@ -93,8 +93,9 @@ export PATH="${aidrian_dir}bin:$PATH"
   continuation prompt: both come from the schema and messages the 0.167.0 binary embeds, and no live session has run them.
   So the [announce check](../hooks.md#announced-work) sends a Codex main session back once, naming `request_user_input`
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
-  the [review-loop check](../hooks.md#review-loop-check), the [merge hand-back check](../hooks.md#merge-hand-back-check),
-  and the session-length reminder read Claude Code transcripts only and stay quiet.
+  the [review-loop check](../hooks.md#review-loop-check) and the [merge hand-back check](../hooks.md#merge-hand-back-check)
+  read Claude Code transcripts only and stay quiet, and the session-length reminder stays quiet too: Codex supplies
+  neither a usage history nor a context sample.
 - Whether Codex saves long tool output in a file, or gives a session a scratch folder, is unknown: no live check looked, and
   the adapter names neither, so it declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields). The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
   folder, `~/.codex`, is refused to an unattended session's writes as a dot entry of the home folder.

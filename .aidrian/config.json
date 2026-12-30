@@ -72,6 +72,7 @@
   "session": {
     "handoff": {
       "mode": "auto",
+      "maxTokens": 150000,
       "maxChain": "unlimited"
     }
   },

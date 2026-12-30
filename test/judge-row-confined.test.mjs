@@ -237,6 +237,11 @@ test('the hook writes no row for a prompt, a caller, a session, a reservation, o
     ['a mark below the first line', `Judge this.\n${brief}`],
     ['no prompt', undefined, { tool_input: {} }],
     ['a subagent', undefined, { agent_id: 'sub-1', agent_type: 'aidrian:implementer' }],
+    // An agent id a truthiness test would let through. The row's `main_thread: true` rests on this refusal, and
+    // `owedRow` calls an agent absent only for null or undefined, so a row written here would be stamped `true` where
+    // the same answer makes `owedRow`'s `false` — one rule read as two (lib/dispatch-owed.mjs owedRow).
+    ['an empty agent id', undefined, { agent_id: '', agent_type: 'aidrian:implementer' }],
+    ['an agent id of 0', undefined, { agent_id: 0, agent_type: 'aidrian:implementer' }],
     ['another issue session', undefined, { session_id: SIBLING }],
     ['a session of no project run', undefined, { session_id: 'abcd1234-0000-4000-8000-00000000b1f3' }],
     ['no reservation', undefined, {}, reserved((briefs) => briefs.pop())],

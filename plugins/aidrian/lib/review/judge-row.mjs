@@ -65,7 +65,13 @@ export function writeJudgeRow(input, project, config, { now = Date.now, deadline
   const { session_id: session, agent_id: caller, tool_input: call } = input;
   const mark = briefMark(call?.prompt);
   const named = readJudgeMark(mark);
-  if (!named || caller || typeof session !== 'string' || session === '') return 'none';
+  // The agent id is refused by presence, never by truth, so this writer's `main_thread` below and `owedRow`'s own
+  // stamp are one rule and not two: `owedRow` reads an agent as absent only for null or undefined
+  // (dispatch-owed.mjs), so a host answering `agent_id: ''` or `0` would pass a truthiness test here and mint a row
+  // stamped `main_thread: true` that the same answer would make `false` there. A subagent's shell shares the root
+  // session's id, so such a row would reach the root session's stop as the root's own. Refusing it writes no row, the
+  // dispatch goes on, and the log then proves no judge for that head, which is this module's own stated direction.
+  if (!named || caller !== null && caller !== undefined || typeof session !== 'string' || session === '') return 'none';
   const held = readUnattendedMark(session);
   if (!held || held.pending || typeof held.issue !== 'string') return 'none';
   const hash = createHash('sha256').update(call.prompt).digest('hex');
@@ -78,8 +84,8 @@ export function writeJudgeRow(input, project, config, { now = Date.now, deadline
   const pull = pullOf(named, held, deadline, forge);
   if (pull !== 'own') return pull === 'unread' ? 'unread' : 'none';
   if (!takeJudged(project, config, mark)) return 'none';
-  // `main_thread` is true here with nothing to read: the check above refused every call carrying an `agent_id`, so the
-  // row is the session's main thread's own, stamped as owedRow stamps it (dispatch-owed.mjs).
+  // `main_thread` is true here with nothing to read: the check above refused every call carrying an `agent_id` at all,
+  // by presence as owedRow reads it, so the row is the session's main thread's own (dispatch-owed.mjs).
   appendEvent(project, config, { event: 'judge_brief', ts: stamp(now()), session_id: session, main_thread: true, brief_mark: mark, prompt_sha256: hash });
   return 'wrote';
 }

@@ -678,12 +678,14 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   // as long as gh takes, past the wait another writer gives the same lock.
   // What it reads is the record's bytes, which is narrower than whether anything wrote: a `post` that edits its own
   // comment and is given the same id writes the same bytes back, and reads here as no write at all.
-  // The accepted residual is a push, or a retarget, that lands while this run waits for the lock. The wait is what
-  // opens that window, and any refusing command opens one: `updateRecord` throws under the lock before it writes,
-  // `answer` refuses there over the Human's own answer, and on this path two concurrent supersedes produce it
-  // themselves, since the byte comparison below throws under the lock too. So the two are not independent rarities
-  // that must coincide — the holder makes the window, and the longer it holds the likelier the push lands inside it,
-  // bounded by the five seconds jsonl.mjs gives a waiter. The retarget half is mitigated by nothing: the comparable
+  // The accepted residual is a push, or a retarget, that lands between this read and the write. The window opens here
+  // and closes at the write, so it is wider than the wait for the lock: past the lock come mergeItems, the forge call
+  // teamDecider makes for a carry, and the wait for the triage lock, and none of them reads the head or base again.
+  // A lock another command holds lengthens it, and any refusing command holds one: `updateRecord` throws under the
+  // lock before it writes, `answer` refuses there over the Human's own answer, and on this path two concurrent
+  // supersedes produce it themselves, since the byte comparison below throws under the lock too. So the two are not
+  // independent rarities that must coincide — a holder lengthens the window, and the five seconds jsonl.mjs gives a
+  // waiter bounds that part alone. The retarget half is mitigated by nothing: the comparable
   // interval auto-merge accepts is accepted because the merge names the head the gate judged
   // (`--match-head-commit`, docs/config.md § When it is on), and no route binds a retarget that way, while this
   // interval runs on through the merge and the nested triage lock below. Closing it belongs with the diff artifact

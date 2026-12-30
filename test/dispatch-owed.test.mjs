@@ -131,6 +131,23 @@ test('the reader answers no obligation for every read it cannot stand behind, an
   assert.deepEqual(s.read(), NOTHING);
 });
 
+// The `dispatch_owed` row's head stays 40 hex, where a judge obligation's is 40 or 64 (lib/handoff-markers.mjs
+// isObligation). It has to: the obligation refusal sits above the per-pull-request supersession in the walk below, so
+// a row it refuses is invisible and the walk keeps looking at older rows. Widened for this kind, a 64-hex row would
+// instead join `superseded`, be closed by nothing, be recorded by nothing — the review-loop check records only from
+// the branch that names a step — and be returned, where that check's own 40-hex test refuses it again and the stop
+// falls silent, one such row masking every other owed row of the session until it left the day's window.
+test('a 64-hex owed row names no obligation and masks no older owed row of another pull request', (t) => {
+  const s = owedState(t);
+  const LONG = 'd'.repeat(64);
+  s.write(owed({ pr: 7, head: OTHER, ts: new Date(NOW - 120_000).toISOString() }), owed({ pr: 42, head: LONG }));
+  assert.deepEqual(s.read(), { obligation: { kind: 'dispatch', pr: 7, head: OTHER }, unread: null },
+    'the older 40-hex row is still answered behind the 64-hex one');
+  // Alone, it answers nothing rather than an obligation the review-loop check would refuse without a word.
+  s.write(owed({ pr: 42, head: LONG }));
+  assert.deepEqual(s.read(), NOTHING);
+});
+
 test('an owed row pushed beyond the tail window yields no obligation, and a partial first line is dropped', (t) => {
   const s = owedState(t);
   const filler = { event: 'stop', ts: new Date(NOW - 50_000).toISOString(), session_id: SESSION, agent_id: 'a',
@@ -234,6 +251,8 @@ test('the owed window and the continuation record name the same day', () => {
   const markers = read('plugins/aidrian/lib/handoff-markers.mjs');
   assert.match(markers, /^const DAY = 24 \* 60 \* 60 \* 1000;$/mu);
   assert.match(markers, /AGES = \{[^}]*\breview: DAY\b/u);
+  // The judge note keeps its suppression entry for the same day, and the judge-brief check reads the same window.
+  assert.match(markers, /AGES = \{[^}]*\bjudge: DAY\b/u);
   assert.match(read('plugins/aidrian/lib/dispatch-owed.mjs'), /^export const OWED_WINDOW_MS = 24 \* 60 \* 60 \* 1000;$/mu);
   assert.equal(OWED_WINDOW_MS, 24 * 60 * 60 * 1000);
 });

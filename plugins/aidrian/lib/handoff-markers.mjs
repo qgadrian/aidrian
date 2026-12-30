@@ -84,8 +84,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, dispatch: DAY };
-const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|dispatch)-/u;
+const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, judge: DAY, dispatch: DAY };
+const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|judge|dispatch)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -99,7 +99,7 @@ export const PLAIN_NAME = /^[\w .@:\u00b7-]{1,100}$/u;
 const MODE = /^[A-Za-z]{1,32}$/u;
 // The names of the files the store writes, and of its temporary files: the sweep deletes nothing else.
 const BRIEF_PART = String.raw`\d{4}-\d{2}-\d{2}-[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.md`;
-const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review|dispatch)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
+const STORE_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|tasks|started|claim|from|gone|ending|stopping|follow|review|judge|dispatch)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
 // The names of the files whose forgery would arm or deliver a continuation, or grant a session a worktree to write:
 // lib/handoff-guard.mjs refuses a subagent's write of one in any folder it cannot place.
 export const ARMING_FILE = new RegExp(String.raw`^(?:(?:(?:armed|ready|taken|gone|started|claim)-${SESSION_PART}|cancelled-[0-9a-f]{64}|claim-[0-9a-f]{32}\.settled|checked-${BRIEF_PART}|(?:taken-${SESSION_PART}\.\d+|worktree-${SESSION_PART})\.[0-9a-f]{12})\.json|continued-[0-9a-f]{64}\.md)$`, 'u');
@@ -286,11 +286,36 @@ const isChecked = (value) => isObject(value) && typeof value.sha256 === 'string'
 // (lib/continuation.mjs). `seen` holds at most OBLIGATION_CAP of them, oldest first, and nothing but the three fields
 // that name one, so no brief, repository or reviewer name ever reaches the store.
 export const OBLIGATION_CAP = 8;
-const OBLIGATION_KINDS = ['dispatch', 'running'];
-const isObligation = (value) => isObject(value) && Object.keys(value).length === 3 && OBLIGATION_KINDS.includes(value.kind)
-  && Number.isSafeInteger(value.pr) && value.pr > 0 && typeof value.head === 'string' && /^[a-f0-9]{40}$/u.test(value.head);
-const isReviewNote = (value) => isObject(value) && Number.isFinite(value.at) && Array.isArray(value.seen)
-  && value.seen.length > 0 && value.seen.length <= OBLIGATION_CAP && value.seen.every(isObligation);
+// The head each kind of obligation may carry, and the only list of the kinds. This guard is the whole contract: the
+// obligation reader (lib/continuation.mjs obligationOf) builds `{ kind, pr, head }` and asks this about it rather than
+// repeating a head test of its own, so the two holders of the contract are one and cannot drift.
+//
+// The grammar is per kind, not one grammar for all of them. `judge` takes the 40 or 64 hex a judge mark's own grammar
+// admits (lib/review/judge-mark.mjs MARK); `dispatch` and `running` keep 40. Widening `dispatch` would change the
+// shipped owed walk, where `obligationOf`'s refusal sits above the per-pull-request supersession
+// (lib/dispatch-owed.mjs): a 64-hex `dispatch_owed` row is invisible there today, and widened it would be returned,
+// refused again by the review-loop check's own 40-hex step test, and so mask every other owed row of that session
+// until it left the day's window, in silence. test/dispatch-owed.test.mjs holds that.
+const HEAD_40 = /^[a-f0-9]{40}$/u;
+const HEAD_40_OR_64 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
+const OBLIGATION_HEADS = Object.freeze({ dispatch: HEAD_40, running: HEAD_40, judge: HEAD_40_OR_64 });
+export const OBLIGATION_KINDS = Object.freeze(Object.keys(OBLIGATION_HEADS));
+export const isObligation = (value) => isObject(value) && Object.keys(value).length === 3
+  && typeof value.kind === 'string' && Object.hasOwn(OBLIGATION_HEADS, value.kind)
+  && Number.isSafeInteger(value.pr) && value.pr > 0
+  && typeof value.head === 'string' && OBLIGATION_HEADS[value.kind].test(value.head);
+// A note of obligations, of the kinds `kinds` and no others. The kind set is part of each note's own shape, not left
+// to its callers: the two notes exist so that neither obligation can starve the other at the cap
+// (scripts/hook-stop.mjs stops each read at its own note's), and a write of the wrong kind into either note would
+// recreate exactly that starvation, quietly, by spending one note's entries on the other's obligations. So a
+// misdirected write fails closed here instead. Every kind of OBLIGATION_KINDS belongs to exactly one note, which
+// test/continuation.test.mjs holds by asking both guards about each kind, so a kind added to no note is refused by
+// both rather than silently sharing one.
+const noteOf = (kinds) => (value) => isObject(value) && Number.isFinite(value.at) && Array.isArray(value.seen)
+  && value.seen.length > 0 && value.seen.length <= OBLIGATION_CAP
+  && value.seen.every((each) => isObligation(each) && kinds.includes(each.kind));
+const isReviewNote = noteOf(['dispatch', 'running']);
+const isJudgeNote = noteOf(['judge']);
 
 // The obligations `session` was already told about in the last day, as { seen, at }, or null when the store holds none
 // it can use (readMarker). A note that cannot be read suppresses nothing: the obligation is owed again.
@@ -302,6 +327,21 @@ export const readReviewNote = (store, session, { now = Date.now() } = {}) =>
 export function noteReview(store, session, seen, { now = Date.now() } = {}) {
   const value = { seen: seen.slice(-OBLIGATION_CAP), at: now };
   return isReviewNote(value) ? writeMarker(store, sessionFile('review', session), value) : null;
+}
+
+// The judge obligations `session` was already told about, in a note of its own, `judge-<session>.json`, beside the
+// review note and under the same rules: one day, the same cap, and a note it cannot read suppresses nothing. Its shape
+// is the review note's but for the kinds it takes, which are the judge kind alone. One note each, because the Stop hook stops a read entirely once a note holds OBLIGATION_CAP entries
+// (scripts/hook-stop.mjs): sharing a note would let either obligation silence the other's reminder outright, and would
+// let one kind's entries evict the other's, where an evicted entry reads as never told and comes back in a circle.
+export const readJudgeNote = (store, session, { now = Date.now() } = {}) =>
+  readMarker(store, sessionFile('judge', session), { now, field: 'at', shape: isJudgeNote });
+
+// Records `seen`, the judge obligations `session` has been told about, over the note written before. Returns the file,
+// or null when the store is refused or the obligations have a wrong shape.
+export function noteJudge(store, session, seen, { now = Date.now() } = {}) {
+  const value = { seen: seen.slice(-OBLIGATION_CAP), at: now };
+  return isJudgeNote(value) ? writeMarker(store, sessionFile('judge', session), value) : null;
 }
 
 // A dispatch note's records: the dispatches the session was already told about (lib/continuation.mjs). `sent` holds at

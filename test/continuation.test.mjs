@@ -2,19 +2,24 @@
 // already announced, which outlives the host process that supplied them (lib/continuation.mjs, docs/hooks.md#review-loop-check).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync,
+  writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, OBLIGATION_CAP, obligationOf,
-  pendingDispatches, pendingObligation, recordDispatches, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
-import { MARKER_CAP, openStore, readDispatchNote, readReviewNote } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, judgeObligationsHeld,
+  OBLIGATION_CAP, OBLIGATION_KINDS, obligationOf, obligationsHeld, pendingDispatches, pendingJudgeObligation,
+  pendingObligation, recordDispatches, recordJudgeObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
+import { MARKER_CAP, noteJudge, noteReview, openStore, readDispatchNote, readJudgeNote, readReviewNote,
+  sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
+// The 64-hex head a judge mark admits beside a 40-hex one (lib/review/judge-mark.mjs MARK).
+const LONG = 'c'.repeat(64);
 
 function base(t, prefix) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
@@ -33,6 +38,16 @@ function take(state, session, evidence) {
   if (pending) recordObligation(open, session, pending);
   return pending;
 }
+
+// The same, over the judge note: what the judge-brief check does when its own send-back names the obligation.
+function takeJudge(state, session, evidence) {
+  const open = store(state);
+  const pending = pendingJudgeObligation(open, session, evidence);
+  if (pending) recordJudgeObligation(open, session, pending);
+  return pending;
+}
+
+const noteFile = (state, name) => path.join(state, 'handoffs', '.continue', name);
 
 test('an obligation is read from the review evidence alone', () => {
   assert.deepEqual(obligationOf({ kind: 'dispatch', pr: 42, head: HEAD }), { kind: 'dispatch', pr: 42, head: HEAD });
@@ -146,6 +161,131 @@ test('an unusable record never suppresses an obligation', (t) => {
   // A refused store keeps the obligation too: a session that cannot record one still hears about it.
   assert.deepEqual(pendingObligation({ refused: true }, 'ses_root', evidence), evidence);
   assert.equal(take(state, '../escape', evidence), evidence);
+});
+
+// The head grammar of the obligation, per kind (lib/handoff-markers.mjs isObligation). A judge brief's mark admits a
+// 40 or a 64 hex head, so the judge obligation takes both; `dispatch` and `running` keep 40, because the owed walk
+// refuses a 64-hex row above its own supersession and a row it refuses must stay invisible
+// (test/dispatch-owed.test.mjs holds that half). The kinds are read from the module rather than listed here, so a kind
+// added without a head pattern of its own fails on its own refusal instead of inheriting one.
+test('the obligation head is checked per kind: judge takes 40 or 64 hex, dispatch and running 40', () => {
+  assert.deepEqual(obligationOf({ kind: 'judge', pr: 42, head: LONG }), { kind: 'judge', pr: 42, head: LONG });
+  assert.deepEqual(obligationOf({ kind: 'judge', pr: 1, head: HEAD }), { kind: 'judge', pr: 1, head: HEAD });
+  for (const kind of ['dispatch', 'running']) assert.equal(obligationOf({ kind, pr: 42, head: LONG }), null);
+  assert.deepEqual([...OBLIGATION_KINDS].sort(), ['dispatch', 'judge', 'running']);
+  // What no kind takes: a head of the wrong length, one in upper case, a pull request that is no positive integer, and
+  // a kind the list does not hold, including one inherited from Object's own prototype.
+  for (const kind of OBLIGATION_KINDS) {
+    for (const head of ['', 'short', 'a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(40),
+      HEAD.toUpperCase(), LONG.toUpperCase(), ` ${HEAD}`, `${HEAD}\n`]) {
+      assert.equal(obligationOf({ kind, pr: 42, head }), null, `${kind} must refuse ${JSON.stringify(head)}`);
+    }
+    for (const pr of [0, -1, 1.5, '42', null, Number.MAX_SAFE_INTEGER + 2]) {
+      assert.equal(obligationOf({ kind, pr, head: HEAD }), null);
+    }
+  }
+  for (const kind of ['merge', 'constructor', 'toString', '__proto__', '', null, 42]) {
+    assert.equal(obligationOf({ kind, pr: 42, head: HEAD }), null);
+    assert.equal(obligationOf({ kind, pr: 42, head: LONG }), null);
+  }
+  // Still the three fields alone, whatever else the evidence carried.
+  assert.deepEqual(Object.keys(obligationOf({ kind: 'judge', pr: 42, head: LONG, repo: 'private/repo',
+    brief: 'private brief' })), ['kind', 'pr', 'head']);
+});
+
+// The judge obligation's own note, and the one rule it exists for: each note is counted on its own, so a session full
+// of one kind still hears the other. A shared note would let the cap the Stop hook stops each read at
+// (scripts/hook-stop.mjs) be reached by entries of the other kind, and would let one kind's entries evict the other's.
+test('a judge obligation is recorded in a note of its own, and neither note is counted against the other', (t) => {
+  const state = base(t, 'aidrian-continuation-judge-');
+  const judge = { kind: 'judge', pr: 42, head: LONG };
+  assert.deepEqual(takeJudge(state, 'ses_root', judge), judge);
+  assert.equal(takeJudge(state, 'ses_root', judge), null, 'the note on disk refuses the repeat');
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, [judge]);
+  assert.ok(existsSync(noteFile(state, 'judge-ses_root.json')));
+  // The review note was neither written nor read for it, and the two reminders are independent of each other.
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  assert.deepEqual(take(state, 'ses_root', { kind: 'dispatch', pr: 42, head: HEAD }),
+    { kind: 'dispatch', pr: 42, head: HEAD });
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, [judge]);
+  assert.equal(judgeObligationsHeld(store(state), 'ses_root'), 1);
+  assert.equal(obligationsHeld(store(state), 'ses_root'), 1);
+  // A note filled to the cap with one kind leaves the other kind's count at what that kind put there: the read the
+  // hook gates on that count is therefore still open for the other obligation.
+  for (let pr = 1; pr <= OBLIGATION_CAP + 1; pr += 1) takeJudge(state, 'ses_root', { kind: 'judge', pr, head: LONG });
+  assert.equal(judgeObligationsHeld(store(state), 'ses_root'), OBLIGATION_CAP);
+  assert.equal(obligationsHeld(store(state), 'ses_root'), 1, 'judge entries are not counted as review ones');
+  assert.deepEqual(take(state, 'ses_root', { kind: 'dispatch', pr: 99, head: HEAD }),
+    { kind: 'dispatch', pr: 99, head: HEAD });
+  for (let pr = 1; pr <= OBLIGATION_CAP + 1; pr += 1) take(state, 'ses_root', { kind: 'dispatch', pr, head: OTHER });
+  assert.equal(obligationsHeld(store(state), 'ses_root'), OBLIGATION_CAP);
+  assert.equal(judgeObligationsHeld(store(state), 'ses_root'), OBLIGATION_CAP, 'review entries evicted no judge entry');
+  assert.deepEqual(takeJudge(state, 'ses_other', judge), judge, 'and another session owes its own');
+  assert.equal(judgeObligationsHeld(store(state), 'ses_other'), 1);
+});
+
+// The separation the two notes exist for is held by each note's own shape, not by its callers: a write of the wrong
+// kind into either note would spend one obligation's entries on the other's and recreate the starvation at the cap,
+// which is what the two notes answer. Every kind belongs to exactly one note, asked of the guards themselves, so a
+// kind added to no note is refused by both rather than quietly sharing one.
+test('each note takes its own kinds alone, so a write of the other kind fails closed', (t) => {
+  const state = base(t, 'aidrian-continuation-note-kinds-');
+  const open = store(state);
+  const judge = { kind: 'judge', pr: 42, head: HEAD };
+  const dispatch = { kind: 'dispatch', pr: 42, head: HEAD };
+  assert.equal(noteJudge(open, 'ses_root', [dispatch]), null, 'a review obligation is no judge note entry');
+  assert.equal(noteJudge(open, 'ses_root', [judge, dispatch]), null, 'nor beside one that is');
+  assert.equal(noteReview(open, 'ses_root', [judge]), null, 'a judge obligation is no review note entry');
+  assert.equal(noteReview(open, 'ses_root', [dispatch, judge]), null);
+  const dir = path.join(state, 'handoffs', '.continue');
+  assert.deepEqual(existsSync(dir) ? readdirSync(dir)
+    .filter((name) => name.startsWith('judge-') || name.startsWith('review-')) : [], [], 'and nothing was written');
+  // Each kind the contract holds belongs to exactly one of the two notes, derived from the guards and not from a list
+  // written here: the obligation of a new kind has a note or it has none, never half of one.
+  for (const kind of OBLIGATION_KINDS) {
+    const entry = [{ kind, pr: 42, head: HEAD }];
+    const notes = [noteJudge(open, `ses_${kind}`, entry), noteReview(open, `ses_${kind}`, entry)].filter(Boolean);
+    assert.equal(notes.length, 1, `${kind} belongs to exactly one note`);
+  }
+  // A note on disk holding the other kind's entry is read as no note at all, so it suppresses nothing: the entries
+  // counted against a cap are only ever that note's own.
+  const file = noteFile(state, 'judge-ses_mixed.json');
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${JSON.stringify({ seen: [dispatch], at: Date.now() })}\n`);
+  assert.equal(readJudgeNote(store(state), 'ses_mixed'), null);
+  assert.equal(judgeObligationsHeld(store(state), 'ses_mixed'), 0);
+  assert.deepEqual(takeJudge(state, 'ses_mixed', judge), judge);
+});
+
+test('an unusable judge note never suppresses a judge obligation', (t) => {
+  const state = base(t, 'aidrian-continuation-judge-broken-');
+  const dir = path.join(state, 'handoffs', '.continue');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'judge-ses_root.json');
+  const judge = { kind: 'judge', pr: 42, head: LONG };
+  for (const text of ['', 'not json', '{}', JSON.stringify({ seen: [], at: Date.now() }),
+    JSON.stringify({ seen: [judge] }), JSON.stringify({ seen: [{ kind: 'merge', pr: 42, head: LONG }], at: Date.now() }),
+    JSON.stringify({ seen: [judge], at: Date.now() - 3 * 24 * 60 * 60 * 1000 })]) {
+    writeFileSync(file, text);
+    assert.deepEqual(takeJudge(state, 'ses_root', judge), judge);
+    rmSync(file, { force: true });
+  }
+  assert.deepEqual(pendingJudgeObligation({ refused: true }, 'ses_root', judge), judge);
+  assert.equal(judgeObligationsHeld({ refused: true }, 'ses_root'), 0);
+  assert.equal(takeJudge(state, '../escape', judge), judge);
+});
+
+// The note lives a day like the review note, so the sweep that removes the one removes the other: a store file the
+// sweep does not know is one that outlives its own obligation and is never cleared.
+test('the sweep removes a judge note past its day and leaves a fresh one', (t) => {
+  const state = base(t, 'aidrian-continuation-judge-sweep-');
+  takeJudge(state, 'ses_old', { kind: 'judge', pr: 42, head: LONG });
+  takeJudge(state, 'ses_new', { kind: 'judge', pr: 43, head: LONG });
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  utimesSync(noteFile(state, 'judge-ses_old.json'), old, old);
+  sweep(store(state));
+  assert.deepEqual(readdirSync(path.join(state, 'handoffs', '.continue')).filter((name) => name.startsWith('judge-')),
+    ['judge-ses_new.json']);
 });
 
 // What the hook does when the review-loop check names the dispatches in a send-back. Each call opens the store afresh,

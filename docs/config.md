@@ -1544,7 +1544,8 @@ every other decision there stays the Human's, either way.
 ```sh
 aidrian pr product-feedback status <PR> [--json]
 aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager]
-                                        [--supersede --read-head <sha> [--read-by product-manager]] [--diff <file>]
+                                        [--supersede --read-head <sha> --read-base <branch> [--read-by product-manager]]
+                                        [--diff <file>]
 aidrian pr product-feedback answer <PR> <item> <decision> [--by <who>] [--reason <text>] [--issue <key>] [--url <url>] [--doc <path#section>]
 aidrian pr product-feedback recheck <PR> <item> confirmed|reopened [--note <text>]
 aidrian pr product-feedback post <PR> --body-file <file>
@@ -1836,10 +1837,14 @@ without one: items with `source` `product-manager`, or `--read-by product-manage
 beside a `--report` too, and which `--none-found` gives for a run that found nothing at all. A run that walked personas and took
 no product read may not give it. It marks no persona item either: a persona read is one walk's personas, and an item another walk
 never reached is no evidence about it, so a later report accounts for an earlier finding through its sidecar's `carried_forward`.
-Since a supersede retires items, it also names the head its read was of, `--read-head <sha>`, held to the head gh reports now
-exactly as a sidecar's `head` is: a read taken before a push would otherwise retire the items of a read of the head that push
-made, and the record's lock orders the writes but can tell nothing about the input. The two go together, and neither is taken
-alone. The refusal names both heads, as the sidecar's does, and the read of the new head is the way on.
+Since a supersede retires items, it also names what its read was of, `--read-head <sha>` and `--read-base <branch>`, both held
+to what gh reports now: a read taken before a push, or before a retarget, would otherwise retire the items of a read of the diff
+that push or retarget made, and the record's lock orders the writes but can tell nothing about the input.
+Both, because a read is of a diff and a diff is a base against a head: a retarget leaves the head alone, so the head by itself
+passes for a read of a comparison that is gone. It is [`handedStands`](#in-an-issue-session)' rule, which counts a handed read
+only while it is of that head against that base branch, applied to a read the session took itself.
+All three go together, and neither flag is taken without `--supersede`. The refusal names both readings, as the handed read's
+`stale_read` does, and the read of the new diff is the way on.
 That head is read from the forge once more right before the record's lock, and refused there by the same line: between the first
 read of it and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock itself, and a session
 that recorded a read of a newer head in that window would have its items retired by this older read.
@@ -1851,23 +1856,25 @@ hold the record for as long as gh takes, past the wait another writer gives the 
 In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 
-**Residuals, stated rather than fixed.** `--read-head` binds the read to a commit id and to nothing else, so two things it
-cannot tell stay open. A pull request retargeted to another base keeps its head, so a read of the old comparison still passes;
-and the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a read may be of a
-patch another call has since overwritten. Both are properties of what `diff` writes and of a read's own evidence, which this
-flag does not change: closing them takes an immutable diff artifact carrying its base and head, as an issue session's
-`product-feedback-<head>-<hash>.patch` already is, validated at record time. Until then a supersede trusts the session's word
-that its read is of the diff it names.
+**Residuals, stated rather than fixed.** The two flags bind the read to a base and a head, and to nothing else, so what stays
+open is the patch itself: the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a
+read may be of a patch another call has since overwritten, and `record` cannot tell. That is a property of what `diff` writes,
+which these flags do not change. Closing it takes the artifact an issue session already gets,
+`product-feedback-<head>-<hash>.patch`, whose name is the hash of its own bytes and whose first line says what it is of, read
+back at record time as [`diffRead`](#in-an-issue-session) reads it. Until the standalone `diff` writes one too, a supersede
+trusts the session's word that its read is of the patch it names, and the skill says to read the one this run took.
 
-The third is the window the two checks above leave between them: a push that lands after the second head read while the run
-waits for the lock, where the record's bytes did not change, so the push goes unseen. What the lock compares is those bytes
-and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and
-reads here as no write at all, so such a holder leaves that window open. A head read inside the lock closes it and holds the
-record for as long as gh takes, past the five seconds another writer waits for the same lock, which is the trade this pair of
-checks is the settled side of.
-Closing it for good takes two things together, neither a write-time race: the diff artifact above, so a read carries which
-comparison it was of, and a reader that holds a mark to the head it names, so a mark never clears a gate on a revision the
-read it stands for never saw.
+The second is the window the two checks leave between them: a push that lands while the run waits for the record's lock. The
+wait is what opens that window, and any refusing command opens one: `updateRecord` throws under the lock before it writes,
+`answer` refuses there over the Human's own answer, and two concurrent supersedes make it themselves, since the byte
+comparison throws under the lock too. So these are not two rare events that must coincide; the holder makes the window, the
+longer it holds the likelier a push lands inside it, and the five seconds a waiter gives the lock is the bound. What the lock
+compares is bytes and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same
+bytes back, and reads as no write at all. A head read inside the lock closes this and holds the record for as long as gh takes,
+past that five seconds, which is the trade this pair of checks is the settled side of.
+Closing it belongs with the artifact above, so a read carries which patch it was of and no write-time race decides anything.
+The mark already carries `{ at, head }`, so a reader could hold it to the head it names with no new data; that is deliberately
+not taken, because it would retire nothing past the next push and so ask for a fresh product read after every one.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

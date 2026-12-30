@@ -15,19 +15,21 @@ product-manager read replaced the earlier one.
 ## The command
 
 ```sh
-aidrian pr product-feedback record '<pr>' --items <items file> --supersede --read-head <head>
+aidrian pr product-feedback record '<pr>' --items <items file> --supersede --read-head <head> --read-base <base>
 ```
 
-- `--read-head <head>` is the `head` from `items --json`, the head step 2's read was of. `record` refuses when gh
-  reports another head, which means the pull request changed under the read: start again from step 1, as step 3 says.
-  It reads that head once more right before it writes, so the refusal can also come after the walk, and it refuses too
-  when another session changed the record in that window, saying to read what the record holds now and record again.
-  A write that left the record as it was, such as a comment edit, passes: the refusal needs changed contents.
-  `--supersede` and `--read-head` go together; neither is taken alone. Take the head once, before step 1, and give that
-  same value here: a head read again after the walk would say nothing about what the product manager read.
-  What it binds is the commit id, and not which diff the read was of: a retarget to another base keeps the head, and
-  `diff.patch` is one file a later `diff` call replaces. So take the diff in step 2 of this run and read that one, and
-  do not reuse a patch from an earlier run (docs/config.md § Product feedback states this residual).
+- `--read-head <head>` and `--read-base <base>` are what step 2's read was of: the `head` from `items --json`, and the
+  pull request's base branch. `record` refuses when gh reports either differently, which means the pull request changed
+  under the read: start again from step 1, as step 3 says. Both, because a read is of a diff and a diff is a base
+  against a head, so a retarget that leaves the head alone still moves the read. Take both once, before step 1, and
+  give those same values here: a reading taken after the walk would say nothing about what the product manager read.
+  `--supersede`, `--read-head`, and `--read-base` go together; no flag is taken without `--supersede`.
+  `record` reads the pull request once more right before it writes, so the refusal can also come after the walk, and it
+  refuses too when another session changed the record in that window, saying to read what the record holds now and
+  record again. A write that left the record as it was, such as a comment edit, passes: the refusal needs changed
+  contents.
+  What they do not bind is the patch: `diff.patch` is one file a later `diff` call replaces. So read the diff step 2 of
+  this run wrote, never one from an earlier run (docs/config.md § Product feedback states this residual).
 - `--report <report file>` goes with it as on a first run, and `--items` lists the persona findings as well.
 - `--read-by product-manager` says this run's product read found nothing, which a run carrying a persona report gives
   beside its `--report`. Without a report and with nothing found at all, the run is

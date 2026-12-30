@@ -3283,8 +3283,9 @@ This does not launch a host, enable transcript trust, or change guards, routes o
 server probe found no `message.list`, `client.message.list` or `session.message.list` on the
 server plugin context. With a supplied client, on a root idle with no send-back active, the bridge
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
-compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies nothing. No history is saved or
-passed to conversation checks. A failed or timed-out reader does not fall back to a context sample.
+compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies no usage lines. No history is saved or
+passed to conversation checks. A failed, refused or timed-out read falls back to the context sample described below, so
+`maxTokens` can still fire; the cost ratio cannot.
 
 The default server entry has no reader and checks `maxTokens` from the last completed assistant response at
 root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the

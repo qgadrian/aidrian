@@ -3485,8 +3485,11 @@ test('embedded entry limits the reader to root usage and keeps the ordinary entr
   assert.equal(stops.length, 5);
   assert.doesNotMatch(JSON.stringify(stops), /private-body|private-error|transcript_path/u);
   for (const stop of stops.slice(1)) assert.equal(stop.usage_lines, undefined);
-  for (const stop of stops.slice(0, 4)) assert.equal(stop.context_sample, undefined);
-  assert.equal(stops[4].context_sample.tokens, 12000);
+  // The sample is keyed to the usage read answering nothing, not to the client's absence. So the read that gave lines
+  // and the muted idle that measured nothing carry none, while the throwing read, the read left past the deadline and
+  // the entry with no client each leave the session the sample its ceiling fires on.
+  for (const stop of stops.slice(0, 2)) assert.equal(stop.context_sample, undefined, 'lines, then an idle that measured nothing');
+  assert.deepEqual(stops.slice(2).map((stop) => stop.context_sample?.tokens), [12000, 12000, 12000], 'a throwing read, a read past the deadline, and no client at all');
 });
 
 test('root idle without a client re-arms the real token reminder after compaction', { skip: WITHOUT_POSIX }, async () => {
@@ -3543,6 +3546,31 @@ test('root idle sends only usage lines to the real Stop reminder and skips the s
   assert.equal(requests.length, 2);
   assert.equal(sent(calls[2]).usage_lines, undefined);
   assert.equal(context.synthetics.length, 1);
+});
+
+// A declared client that cannot read must not cost the session the trigger it has today: the bridge keys the context
+// sample to the usage read coming back with nothing, not to the client's absence, because hook-stop.mjs returns when it
+// has neither. Driven through the idle call and the real Stop hook: a case at the reader passes while that suppression
+// stays green, since the reader itself is right either way.
+test('a declared client whose read fails still sends the context sample, and the real reminder fires on it', { skip: WITHOUT_POSIX }, async () => {
+  const directory = guardedCheckout('failed-read-stop');
+  writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
+  const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 9000, cache: { read: 1000, write: 0 } } };
+  const context = fakeContext({ sessions: { ses_failed: { location: { directory } } }, messages: { ses_failed: [reply] } });
+  const requests = [];
+  const client = { message: { list(page) { requests.push(page); throw new Error('private-error'); } } };
+  const scripts = path.join(PLUGIN, 'scripts');
+  const spawn = fakeSpawn((child, call) => {
+    hookCall(path.join(scripts, 'hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })
+      .then((result) => answers(child, result));
+  });
+  const { calls, idle } = await stopBridge('failed-read', { context, client, spawn, scripts, env: HOOK_ENV });
+  await idle('ses_failed');
+  assert.deepEqual(requests, [{ sessionID: 'ses_failed', limit: 100, order: 'asc' }], 'the client was declared and asked, so only the sample`s own suppression can decide this case');
+  assert.equal(sent(calls[0]).usage_lines, undefined, 'a read that answered nothing supplies no lines');
+  assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null }, 'the sample survives the failed read');
+  assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, 'and session.handoff.maxTokens fires on it');
+  assert.doesNotMatch(JSON.stringify(sent(calls[0])), /private-error/u, 'the read`s own error reaches no payload');
 });
 
 // The session start and the plugin's text: the bridge set up with the start routes of the generated list, on a fake

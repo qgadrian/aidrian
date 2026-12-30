@@ -318,6 +318,13 @@ blocking route at all: root Stop and the hooks that only observe a call run, and
 (`eventsFor` in `plugins/aidrian/opencode/routes.mjs`).
 The choice is at the install line and not in `.aidrian/config.json`
 ([optional session guards](providers/opencode.md#optional-session-guards)).
+The `harness-setup` skill offers it as a question of its own, on every onboarding run whose `aidrian check` finds an
+OpenCode install that has not already opted in, so a project meets the choice while it is being set up rather than in a
+warning afterwards. It asks that question last, from the check it runs after writing the project folder, because only
+that run reads OpenCode's config files, and it reads them whichever host the session is on. An install state the check
+could not read is asked about rather than skipped. A project already set up asks nothing, there or anywhere: the
+warning and this page are where its choice stands. The default is unchanged either way: declining writes nothing, and a
+run with nobody there to answer keeps the default and reports the question as unasked.
 
 What a default install there does not run, on any recipe below:
 
@@ -344,8 +351,8 @@ The checks are scoped to attended work in a task worktree: they authorize neithe
 `aidrian check` tells three install states apart, reading OpenCode's config files alone, so each says what the install
 asks for and never that a callback is live:
 
-- **The default**, which every recipe here leaves: no entry asks for the option, and the warning adds
-  "This install asks for none of them."
+- **The default**, which every recipe here leaves, and where a declined or unasked setup question leaves it too:
+  no entry asks for the option, and the warning adds "This install asks for none of them."
 - **Opted in**: an entry carries `"sessionGuards": true`, and the warning adds "This install asks for them, which no
   config file can show took effect."
 - **Opted in, with nothing registered**: read as the opt-in it is written as, since no config file shows a registration

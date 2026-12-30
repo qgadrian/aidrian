@@ -1573,6 +1573,30 @@ test('only boolean true enables session guards and plugin options cannot replace
   }
 });
 
+// Offering the session guards is not enabling them. The offer itself is text in the `harness-setup` skill, which
+// test/config-recipes.test.mjs holds to its words; this case holds the other half, that an offer declined, or never
+// answered because nobody was there, leaves exactly the install a consumer who was never offered the choice has. It
+// runs the published entry for every shape such an answer leaves on it, and pins both the callbacks it registers and
+// the scripts they run. Only the boolean the plugin consumes adds the blocking callback.
+test('a declined or unasked session-guard offer delivers the default install`s routes, and only true adds the blocking one', async () => {
+  const delivered = async (options) => {
+    const context = fakeContext();
+    if (options !== undefined) context.options = options;
+    await server.setup(context);
+    return Object.keys(context.hooks).sort();
+  };
+  const unoffered = ['compaction', 'context', 'create.before', 'execute.after', 'experimental.idle', 'prompt'];
+  assert.deepEqual(await delivered(undefined), unoffered, 'the entry `opencode plugin add` writes, which asks nothing');
+  assert.deepEqual(await delivered({}), unoffered, 'an entry with options and no answer among them');
+  for (const sessionGuards of [false, 'false', 'true', 'no', 'off', 0, 1, null, {}, []]) {
+    assert.deepEqual(await delivered({ sessionGuards }), unoffered, `sessionGuards: ${JSON.stringify(sessionGuards)}`);
+  }
+  assert.deepEqual(await delivered({ sessionGuards: true }), [...unoffered, 'execute.before'].sort(),
+    'the answer the offer defaults away from is the only one that adds a blocking route');
+  // The scripts those callbacks run are pinned by the case that owns them, 'the bridge can run the session start and
+  // the after-hooks of the tools the leaf names alone on OpenCode': DELIVERED is a module constant no call here moves.
+});
+
 test('server setup ignores additional arguments from the host', async () => {
   assert.deepEqual(Object.keys(server), ['id', 'setup']);
   assert.equal(server.id, 'aidrian');

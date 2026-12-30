@@ -929,7 +929,7 @@ test('the agent gate hook refuses an unattended session`s OpenCode edit of a pro
   for (const [tool, input] of hostFiles) {
     const refused = await run('hook-agent-gates.mjs', MARKED, tool, input);
     assert.equal(refused.status, 2, `${tool}: ${refused.stderr}`);
-    assert.match(refused.stderr, /a host file a later session/u, tool);
+    assert.match(refused.stderr, /a host file a later session/u, `${tool}: ${refused.stderr}`);
   }
   const outside = await run('hook-agent-gates.mjs', MARKED, ...editOf(path.join(main, 'README.md')));
   assert.equal(outside.status, 2, outside.stderr);

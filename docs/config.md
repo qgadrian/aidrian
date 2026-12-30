@@ -1866,14 +1866,20 @@ In a project run's issue session both flags are refused: that session hands the 
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 
 **Residuals, stated rather than fixed.** They share one cause: the write is bound to values read before it, never to the
-comparison whose findings it retires. Each one below is that property seen from a different side, so each reopens on its own
-condition and none closes by comparing a further value, which would be the next round of the same edge. What is at stake is the
-product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status` drops a retired item from
-`owed` exactly as it drops an answered one, so a wrong retirement is invisible to the gate. It is not invisible to a reader:
-`items` keeps the item and gives its state as `superseded`, and `items --json` gives the read that retired it, so that command,
-with `--json`, is where a retirement is checked and `status` is not. Simplifying the mechanism instead was weighed and not taken: the mark already carries
-`{ at, head }`, so a reader could hold it to the head it names with no new data, and that retires nothing past the next push,
-asking a fresh product read after every one.
+comparison whose findings it retires. Each one below is that property seen from a different side, and each reopens on its own
+condition. They do not all close the same way. The first is **local**: what it compares, the items the read was over, is in the
+record, and every cooperating writer needs the record's own lock, so a comparison under that lock cannot be interleaved with and
+closes it, the way the triage check beside it already works. The other two are **of the forge**: a head, a base, and a patch all
+live outside the record, so no value read before the write settles them, and comparing one more would be the next round of the
+same edge.
+What is at stake is the product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status`
+drops a retired item from `owed` exactly as it drops an answered one, so a wrong retirement is invisible to the gate. A reader
+has more than the gate, though not proof: `items` keeps the item and gives its state as `superseded`, and `items --json` gives
+the mark, the `at` and `head` of the read that retired it. That shows **that** an item was retired and by a read of which head;
+it does not show that the retirement was right, since the mark carries no base and no patch identity, so a retarget at the same
+head leaves a mark that reads exactly like a sound one.
+Simplifying the mechanism instead was weighed and not taken: the mark already carries `{ at, head }`, so a reader could hold it
+to the head it names with no new data, and that retires nothing past the next push, asking a fresh product read after every one.
 
 - **The patch a read was of.** The two flags bind a base and a head, so what stays open is the patch itself: `diff.patch` beside
   the record is one file a later `diff` call replaces, so a read may be of a patch another call has since overwritten, and
@@ -1915,7 +1921,11 @@ The base branch's *commit* is not compared, which is no new hole: the handed rea
 words, where a base that takes in commits the head has too moves the merge base forward, as when a pull request this one is
 stacked on lands with a merge commit ([In an issue session](#in-an-issue-session)). That acceptance is unconditional for the
 merge-base-forward case; only its rewritten-base half asks for `projectRun.forgeProtectionAccepted` or a base that is not the
-default branch, which an attended `record` does not inherit.
+default branch, which an attended `record` does not inherit. An attended `--supersede` is wider than either, and not by those
+keys: it compares the head's commit and the base branch's *name*, so a base rewritten under it, by a force push to that branch,
+changes the comparison while both values stay as they were, and the run can retire findings of the comparison that is gone.
+It reads the same as the merge-base-forward case from here, whatever a forge rule holds, since no reading it takes would tell
+the two apart.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

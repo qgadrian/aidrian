@@ -52,7 +52,9 @@ needs no change to the run. Only the quoting changes; the value given is always 
 
 - Each product-manager item the earlier read found, this run did not find again, and nobody has decided is marked with
   this read and owed nothing. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
-  read under `superseded`, so the comment and the reply can tell a superseded read from the live one.
+  read under `superseded`, so the comment and the reply can tell a superseded read from the live one. That mark says
+  which head retired the item and not that retiring it was right: it carries no base and no patch, so report it as what
+  this read found settled, never as proof the item was.
 - Nothing is dropped. Every item stays in the record, and the mark names the read that first retired the item; a later
   read that does not find it either leaves that mark as it is. The record keeps the mark that stands, not a history of
   every read: a read that finds the item again takes the mark off, so a retirement after that names only its own read.

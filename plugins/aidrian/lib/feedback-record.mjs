@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { allowedDecisions, FINAL, held } from './audits.mjs';
+import { allowedDecisions, FINAL, held, humanDecision } from './audits.mjs';
 import { isObject, isWithin } from './fs.mjs';
 
 export const RECORD_VERSION = 1;
@@ -82,6 +82,14 @@ export function openDecisions(item, entry) {
   const verdict = heldFor(item, entry);
   return allowedDecisions({ decision: verdict ? { ...entry, verdict: { value: verdict } } : entry });
 }
+
+// The answer the Human gave on this item, which only the Human replaces, or null: the Human's own decision
+// (humanDecision) where it answers this item, by the table of itemState. So it is never one the item does not count,
+// such as a decision the record found under the item's key and did not copy there (`unasked_decision`), or a `defer`
+// on a minor item with no reason: an item still owed is still open for whoever the team lets decide it.
+// Both write paths read it before they write: `answer` refuses any other answerer over it (replacedProblem), and a
+// hand-over's verdicts leave it alone (applyVerdicts). Delegating who decides an open item never delegates the Human's.
+export const humanAnswer = (item, entry) => (humanDecision(entry) && itemState(item, entry) !== 'unanswered' ? entry : null);
 
 // A re-check confirmed at another head than the one the item was found at. It reads no ancestry.
 const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confirmed' && typeof rechecked.head === 'string' && rechecked.head !== head;

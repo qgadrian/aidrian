@@ -1895,6 +1895,169 @@ test('answer --by product-manager settles a choice only where the team lets the 
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'product-manager', '--reason', 'Ship it']).code, 3, 'decided stays the Human\'s');
 });
 
+// review.productFeedback.decidedBy delegates who decides an item still open, never who may overwrite a decision already
+// made: both write paths read the Human's standing answer (humanAnswer) before they write, and only `--by human`
+// replaces it. Without the check, the late verdict took the Human's answer's place, under the same lock, on either path.
+test('a later verdict never replaces the answer the Human gave, on either write path, and the Human changes their own', (t) => {
+  // process-proof: the refusal must hold against the record `record` itself wrote, from git's own remotes and committed config.
+  const r = repo(t);
+  const title = 'Which time zone the export uses';
+  const items = itemsFile(r, [{ source: 'product-manager', title, kind: 'choice' }, { source: 'product-manager', title: 'The empty state could say more', kind: 'minor' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/product/export.md#Time zones']).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF2', 'drop', '--by', 'human', '--reason', 'it reads well enough']).code, 0);
+  const stood = recordOf(r).items.map(({ answer }) => [answer.decision, answer.by]);
+  for (const [argv, options] of [[['PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING }], [['PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], {}], [['PF2', 'defer', '--reason', 'next cycle'], { files: DECIDING }]]) {
+    const refused = run(t, r, ['answer', '7', ...argv], options);
+    assert.equal(refused.code, 3, argv.join(' '));
+    assert.match(refused.err.join('\n'), /the Human answered .* already, with (?:documented|drop): only the Human changes that answer, with --by human/u);
+    assert.deepEqual(recordOf(r).items.map(({ answer }) => [answer.decision, answer.by]), stood, 'the answer that stands is untouched');
+  }
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'nothing_open', 'the refusal holds nothing back: the Human answered it');
+  // The Human changes their own answer, on the same item, whoever else the team lets decide.
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'human'], { files: DECIDING }).code, 0);
+  assert.deepEqual(recordOf(r).items[0].answer.decision, 'issue');
+  // The run's gate's path reads the same answer: a hand-over's verdict on it is left out, and the record keeps the Human's.
+  handed(r, { items: [{ source: 'product-manager', title, kind: 'choice', verdict: { decision: 'drop', reason: 'not ours' } }] }, { decidedBy: 'product-manager' });
+  assert.deepEqual(recordOf(r).items[0].answer, { decision: 'issue', issue: 'ENG-9', url: null, reason: null, doc: null, by: 'human', date: today(), at: recordOf(r).items[0].answer.at });
+});
+
+// The persona path writes to triage.json, which the Audit inbox shares, so it takes the same refusal.
+test('a verdict never replaces the Human\'s answer on a persona item either, and records nothing in triage.json', (t) => {
+  // process-proof: the entry under guard is the one recordDecision wrote in triage.json beside a real record.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Known gaps']).code, 0);
+  const stood = readTriage(r.audits).reports[REPORT].F1;
+  const refused = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING });
+  assert.equal(refused.code, 3);
+  assert.match(refused.err.join('\n'), /the Human answered "A rule to decide" already, with documented: only the Human changes that answer, with --by human/u);
+  assert.deepEqual(readTriage(r.audits).reports[REPORT].F1, stood, 'triage.json is untouched');
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', 'the doc is wrong'], { files: DECIDING }).code, 0, 'the Human changes their own');
+});
+
+// A verdict given after the Human's own fix-now holds nothing back: `itemState` counts that decision whatever a verdict
+// says, so `status` prints the re-check command, and `recheck` has to take the same view of one item as `status` does.
+test('a verdict given after the Human\'s own fix-now leaves its re-check, which status and recheck read the same way', (t) => {
+  // process-proof: status prints the command here, and recheck answers it, so both must run against one record of a checkout.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'Something is broken')]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now', '--by', 'human']).code, 0);
+  decide(r, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const later = { view: { headRefOid: LATER } };
+  const owed = status(t, r, later);
+  assert.deepEqual([owed.json.reason, owed.json.owed[0].command], ['not_rechecked', 'aidrian pr product-feedback recheck 7 PF1 <outcome>']);
+  const rechecked = run(t, r, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(rechecked.code, 0, rechecked.err.join('\n'));
+  assert.equal(status(t, r, later).json.reason, 'nothing_open');
+  // A session's fix-now on a held item still has nothing to re-check: the Human decides that one first.
+  // process-proof: the refusal is of the record a run of `record` wrote, with the verdict in the triage beside it.
+  const held = repo(t);
+  recorded(t, held, [finding('F1', 'Something else is broken')]);
+  assert.equal(run(t, held, ['answer', '7', 'PF1', 'fix-now']).code, 0);
+  decide(held, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const refused = run(t, held, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(refused.code, 3);
+  assert.match(refused.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+  // Nor does a fix-now the record only found under the key when it adopted it, which answers the item for nobody
+  // (itemState): a re-check of it would outlive the hold into the decision the Human has yet to give.
+  // process-proof: only a real record run adopts the key with the Human's earlier word still under it.
+  const adopted = repo(t);
+  decide(adopted, REPORT, 'F1', { decision: 'fix-now', by: 'human' });
+  recorded(t, adopted, [finding('F1', 'Something older is broken')]);
+  decide(adopted, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const unasked = run(t, adopted, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(unasked.code, 3, unasked.out.join('\n'));
+  assert.match(unasked.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+  assert.equal(recordOf(adopted).items[0].rechecked, null, 'a refused re-check records nothing');
+});
+
+// The merge reads the decisions outside the triage lock, so under it that read must still hold, whole: a decision
+// recorded in between would be left under a key the record no longer points at, replaced by the copy of an older one, or
+// adopted as the item's own answer though nothing copied it there. The `now` seam runs between the read and the lock.
+test('record writes nothing when a decision reaches the audits between the read its merge takes and the write', (t) => {
+  // process-proof: the record under test is the one a real run would write, from the sidecar and the triage beside it.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'The older words')]);
+  sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+  const before = recordOf(r);
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      decide(r, NEXT, 'F1', { decision: 'drop', by: 'human', reason: 'the newer words read well enough' });
+    }
+    return new Date();
+  };
+  const carried = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], { view: { headRefOid: LATER } }, { now });
+  assert.ok(meanwhile, 'the decision landed between the read and the write');
+  assert.equal(carried.code, 3);
+  assert.match(carried.err.join('\n'), /a decision was recorded in the audits while this run read them, so nothing was recorded: run record again/u);
+  assert.deepEqual(recordOf(r), before, 'the record is untouched');
+  assert.equal(readTriage(r.audits).reports[NEXT].F1.decision, 'drop', 'and so is the decision that landed');
+  // Run again, on the audits as they stand now: the carry takes the item onto that key and keeps the decision it found
+  // there as the word nobody asked for, so the item is owed, as any key the record adopts with a decision under it is.
+  const again = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], { view: { headRefOid: LATER } });
+  assert.equal(again.code, 0, again.err.join('\n'));
+  const item = recordOf(r).items[0];
+  assert.deepEqual([item.audit_key, item.unasked_decision.decision, item.unasked_decision.by], [key(NEXT, 'F1'), 'drop', 'human']);
+  assert.equal(status(t, r, { view: { headRefOid: LATER } }).json.reason, 'unanswered');
+});
+
+// A carry gives the item a new key between the read and the write. The decision has to land under the key the record
+// holds then, the one `status` reads, and not under the key the item left, where nothing would ever look again. The
+// `now` seam runs between the two, so it stands in for the other invocation, as the decided case above does.
+test('answer records a persona decision under the key the record holds when it writes, not the one a carry left', (t) => {
+  // process-proof: the carry has to be a run of `record` against the same record this answer writes, from one checkout.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'The older words')]);
+  const later = { view: { headRefOid: LATER } };
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+      const carried = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], later);
+      assert.equal(carried.code, 0, carried.err.join('\n'));
+      assert.equal(recordOf(r).items[0].audit_key, key(NEXT, 'F1'), 'the carry re-keyed the item');
+    }
+    return new Date();
+  };
+  const answered = run(t, r, ['answer', '7', 'PF1', 'fix-now'], later, { now });
+  assert.ok(meanwhile, 'the carry ran between the read and the write');
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(readTriage(r.audits).reports[NEXT]?.F1?.decision, 'fix-now', 'the decision is under the key the record holds');
+  assert.equal(status(t, r, later).json.reason, 'not_rechecked', 'so status reads the fix-now, and owes only its re-check');
+});
+
+// An item the Human's own entry leaves owed is still open: the protected answer is the one the item counts, by the table
+// of itemState, so a `defer` the Human gave a minor item with no reason never locks the command `status` prints.
+test('an entry of the Human\'s that answers nothing leaves the item open to whoever the team lets decide', (t) => {
+  // process-proof: the command under test is the one status itself prints for that item, not one this test spells.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A tiny polish item', { severity: 'polish' })]);
+  decide(r, REPORT, 'F1', { decision: 'defer', by: 'human' });
+  const owed = status(t, r);
+  assert.deepEqual([owed.json.reason, owed.json.owed[0].command], ['unanswered', "aidrian pr product-feedback answer 7 PF1 defer --reason '<why>'"]);
+  const answered = run(t, r, ['answer', '7', 'PF1', 'defer', '--reason', 'next cycle']);
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(status(t, r).json.reason, 'nothing_open');
+});
+
+// A decision the record found under a persona item's key, and did not copy there, answers nothing (itemState), so it
+// stands in nobody's way: the product manager settles such an item where the team lets it decide.
+test('a decision the record only adopted is no answer the Human gave, so a verdict still settles that item', (t) => {
+  // process-proof: only a real record run adopts a key that already holds a decision, which is the case under test.
+  const r = repo(t);
+  decide(r, REPORT, 'F1', { decision: 'documented', by: 'human', doc: 'docs/rules.md#Known gaps' });
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
+  assert.ok(recordOf(r).items[0].unasked_decision, 'the record adopted the key with a decision under it');
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'unanswered');
+  const verdict = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING });
+  assert.equal(verdict.code, 0, verdict.err.join('\n'));
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'nothing_open');
+});
+
 test('status gives a choice the product manager\'s command where the team lets the product manager decide, and the Human\'s elsewhere', (t) => {
   const r = repo(t);
   assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, [{ source: 'product-manager', title: 'Which time zone the export uses', kind: 'choice' }])]).code, 0);

@@ -8,7 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { parseReport } from '../plugins/aidrian/lib/audit-import.mjs';
-import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, searchLabels, sidecarProblems, trackerReportTitle, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
+import { auditNudge, evidenceProblem, issueLabels, listAudits, OWNER_WORDS, pendingGroups, proseProblems, proseShorthand, readTriage, recordDecision, searchLabels, sidecarProblems, trackerReportTitle, TRIAGE_FILE, TRIAGE_UNREADABLE } from '../plugins/aidrian/lib/audits.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -767,6 +767,59 @@ test('record: decided waits for a final outcome, documented cites a doc, rank se
   assert.equal(sidecar.findings[0].severity, 'blocker');
   noIds(text);
 });
+
+// The same entry `aidrian pr product-feedback answer` writes for a persona item: an answer the Human gave is theirs to
+// change, so no agent's decision and no session's records over it here either.
+test('record refuses any answerer but the Human over a decision the Human made, and a decided or a priority holds nothing', async (t) => {
+  const { audits, run } = project(t);
+  assert.equal((await run('import', NEW, '--not-rechecked', 'F2,F3', '--carried-forward', 'F1', '--write')).status, 0);
+  const entry = () => JSON.parse(readFileSync(path.join(audits, 'triage.json'), 'utf8')).reports[NEW].F6;
+  assert.equal((await run('record', NEW, 'F6', 'drop', '--reason', 'the words read well enough', '--by', 'human')).status, 0);
+  const stood = entry();
+  for (const argv of [['issue', '--issue', 'ABC-9', '--by', 'product-manager'], ['fix-now', '--by', 'ux-specialist'], ['drop', '--reason', 'not ours']]) {
+    const refused = await run('record', NEW, 'F6', ...argv);
+    assert.equal(refused.status, 1, argv.join(' '));
+    assert.match(refused.stderr, /^Nothing was recorded\. ".*": the Human answered it already, with drop; only the Human changes that answer, with --by human\n$/u);
+    assert.deepEqual(entry(), stood, 'the decision the Human made is untouched');
+  }
+  noIds((await run('record', NEW, 'F6', 'issue', '--issue', 'ABC-9', '--by', 'product-manager')).stderr);
+  assert.equal((await run('rank', NEW, 'F6', 'high', '--by', 'product-manager')).status, 0, 'a priority changes no decision');
+  assert.equal((await run('record', NEW, 'F6', 'issue', '--issue', 'ABC-9', '--by', 'human')).status, 0, 'the Human changes their own');
+  assert.equal(entry().decision, 'issue');
+  // A decided is no answer: it releases a held verdict and leaves the item waiting, so an agent may still give the outcome.
+  assert.equal((await run('verdict', NEW, 'F7', 'silent', '--by', 'product-manager', '--reason', 'searched the hours docs "the desk" docs/hours.md#opening')).status, 0);
+  assert.equal((await run('record', NEW, 'F7', 'decided', '--reason', 'block past times', '--by', 'human')).status, 0);
+  assert.equal((await run('record', NEW, 'F7', 'fix-now', '--by', 'ux-specialist')).status, 0, 'a decided holds no later decision');
+});
+
+// The read that refuses is recordDecision's own, under the lock it writes in, so a decision written between a caller's
+// read and that write is never replaced: every writer of a triage entry is held, wherever the call comes from.
+test('recordDecision refuses the write over the Human\'s own decision, by the entry it reads under its lock', (t) => {
+  const dir = auditsDir(t);
+  const file = path.join(dir, TRIAGE_FILE);
+  const target = [{ report: NEW, id: 'F1' }];
+  recordDecision(dir, target, { decision: 'drop', reason: 'the words read well enough', by: 'human', date: '2026-06-01' });
+  const stood = readFileSync(file, 'utf8');
+  for (const entry of [{ decision: 'issue', issue: 'ABC-9', by: 'product-manager' }, { decision: 'fix-now', by: null }]) {
+    assert.throws(() => recordDecision(dir, target, { ...entry, date: '2026-06-02' }), (error) => {
+      assert.match(error.message, /^the Human answered it already, with drop; only the Human changes that answer, with --by human$/u);
+      assert.deepEqual(error.target, target[0], 'it names the target it refused, for a caller that reads the item\'s own words');
+      return true;
+    }, JSON.stringify(entry));
+    assert.equal(readFileSync(file, 'utf8'), stood, 'nothing was written');
+  }
+  // A batch lands whole or not at all: the refusal comes before the write, so the other key is unwritten too.
+  assert.throws(() => recordDecision(dir, [{ report: NEW, id: 'F6' }, ...target], { decision: 'fix-now', by: 'ux-specialist', date: '2026-06-02' }), /answered it already/u);
+  assert.equal(readFileSync(file, 'utf8'), stood);
+  recordDecision(dir, target, { priority: { value: 'high', set_by: 'product-manager' } });
+  assert.deepEqual([readTriage(dir).reports[NEW].F1.decision, readTriage(dir).reports[NEW].F1.priority.value], ['drop', 'high'], 'an entry with no decision replaces none');
+  recordDecision(dir, target, { decision: 'issue', issue: 'ABC-9', by: 'human', date: '2026-06-02' });
+  assert.equal(readTriage(dir).reports[NEW].F1.decision, 'issue', 'the Human changes their own');
+  // `judged` is for the caller that read the standing decision itself, inside this same lock.
+  recordDecision(dir, target, { decision: 'drop', reason: 'its own table says so', by: 'product-manager', date: '2026-06-03' }, { over: 'judged' });
+  assert.equal(readTriage(dir).reports[NEW].F1.decision, 'drop', 'judged writes what its caller decided');
+});
+
 
 test('record takes the audit_key pending prints, so a walk and the run it replaces never mix up one id; several keys land whole or not at all', async (t) => {
   const { root, audits, run } = project(t);

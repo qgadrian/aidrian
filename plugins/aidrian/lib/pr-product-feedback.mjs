@@ -38,7 +38,7 @@ import { parseArgs } from 'node:util';
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today, TRIAGE_FILE } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
-import { appliedHandOver, askQuestion, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, labelOf, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
+import { appliedHandOver, askQuestion, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, humanAnswer, itemState, labelOf, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
 import { feedbackOwnShell, feedbackOwnShellHost } from './hosts/index.mjs';
 import { shellQuote } from './review/dispatch.mjs';
@@ -615,15 +615,29 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     const triage = needsTriage ? readTriage(audits) : null;
     const at = now().toISOString();
     const { items, copies } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at, once(() => teamDecider(forge, pr, ownFolder(project))));
-    for (const { key, entry } of copies) {
-      const [, report, id] = AUDIT_KEY.exec(key);
-      recordDecision(audits, [{ report, id }], entry);
-    }
     const next = {
       version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: noneFound ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, handed: earlier?.handed ?? [],
     };
-    writeRecord(file, next);
-    return next;
+    const write = () => {
+      for (const { key, entry } of copies) {
+        const [, report, id] = AUDIT_KEY.exec(key);
+        recordDecision(audits, [{ report, id }], entry);
+      }
+      writeRecord(file, next);
+      return next;
+    };
+    if (!needsTriage) return write();
+    // The merge read the decisions above outside the triage lock, since a carry may ask the forge who decides
+    // (teamDecider) and a lock held through that read would fail a write from the Audit inbox at its five-second wait.
+    // Under the lock that read must still hold, whole: a decision recorded in between would otherwise be left under a
+    // key this record no longer points at, or replaced by the copy of an older one, and an item adopted as answered
+    // would carry a decision the record never copied. Nothing is written, and the run is the Human's to make again.
+    return withLocks([path.join(audits, TRIAGE_FILE)], () => {
+      if (JSON.stringify(readTriage(audits)) !== JSON.stringify(triage)) {
+        throw new Error('a decision was recorded in the audits while this run read them, so nothing was recorded: run record again');
+      }
+      return write();
+    });
   });
   console.log(`recorded ${written.items.length} item${written.items.length === 1 ? '' : 's'} for #${pr.number} at ${pr.head.slice(0, 7)}: ${file}`);
   return 0;
@@ -665,13 +679,13 @@ export function recordHandedRead({ state, root, pr, limited, handOver, id, decid
 }
 
 // The product manager's verdicts and re-checks of a hand-over, on the merged `items`, in place (recordHandedRead). A
-// verdict the item's table refuses (tableProblem), or one on an item the Human answered, is left out; a gap found again
-// takes nothing from the verdict an earlier hand-over gave it. Left out too is a re-check of an item with no fix-now, or a
-// confirmation at the head the item was found at.
+// verdict the item's table refuses (tableProblem), or one on an item the Human answered (humanAnswer, the same read
+// `answer` takes), is left out; a gap found again takes nothing from the verdict an earlier hand-over gave it. Left out
+// too is a re-check of an item with no fix-now, or a confirmation at the head the item was found at.
 function applyVerdicts(items, handOver, pr, at) {
   for (const { title, verdict } of handOver.items) {
     const item = items.find((each) => each.source === PRODUCT_MANAGER && each.title === title);
-    if (!item || item.answer?.by === 'human') continue;
+    if (!item || humanAnswer(item, item.answer)) continue;
     const entry = { ...verdict, by: PRODUCT_MANAGER, via: HANDED, date: at.slice(0, 10), at };
     if (verdict && !tableProblem(item, entry)) item.answer = entry;
     else if (item.answer?.via === HANDED) item.answer = null;
@@ -789,12 +803,26 @@ function notFinalProblem(item, decision, entry) {
   return `decided is not final, so ${JSON.stringify(item.title)} would stay owed: record the Human's final decision with --by human instead, such as documented --doc '<path#section>' when a doc now records it, issue --issue <key>, or defer --reason '<why>'`;
 }
 
-// `answer`: decided only on a held item, decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
+// Why this answer may not take the place of the one that stands, or null: an answer the Human gave (humanAnswer) is the
+// Human's own to change, so only `--by human` replaces it. A product manager's verdict and a session's decision are
+// both refused, whatever review.productFeedback.decidedBy says: that key delegates who decides an item still open, never
+// who may overwrite a decision already made, and the record keeps one answer an item, with no second opinion beside it.
+// A refusal takes nothing away and gives nothing: the decision the Human made stands, and whatever it still owes stays
+// owed, as a fix-now owes its re-check.
+function replacedProblem(item, current, { by }) {
+  const stood = humanAnswer(item, current);
+  if (!stood || by === 'human') return null;
+  return `the Human answered ${JSON.stringify(item.title)} already, with ${stood.decision}: only the Human changes that answer, with --by human`;
+}
+
+// `answer`: decided only on a held item, the Human's standing answer (replacedProblem), decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
 // time sets it apart from a decision the record found under the key, so the item can count again: it is after the item's
 // `adopted_at`, by a millisecond when the clock reads the same or earlier.
-// The checks run again on the decision read under the lock the write takes: another `answer` may release a hold or give
-// a final decision between the first read and the write, and a `decided` checked against the first read would then
-// replace that final decision and leave the item owed.
+// The checks run again on the item and the decision read under the lock the write takes: another `answer` may release a
+// hold or give a final decision between the first read and the write, and a `decided` checked against the first read
+// would then replace that final decision and leave the item owed. A persona item's key is read under that lock too, and
+// the record's lock is taken before the triage's, the order `record` takes them: a carry that gives the item a new key
+// meanwhile would otherwise leave the decision under the key the record has left, where `status` never looks again.
 function answer({ argv: [value, id, decision], values, project, forge, remotes, now }) {
   const pr = pullRequest(value, { forge, remotes });
   const state = writingState(project);
@@ -802,26 +830,37 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   const file = recordPath(state, pr.repo, pr.number);
   const item = findItem(readRecord(file, pr), id, pr);
   const triage = item.source === PERSONA ? readTriage(audits) : null;
-  const adopted = Date.parse(item.adopted_at ?? '');
-  const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
-  const entry = { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
-  const refuse = (current) => {
-    const problem = notFinalProblem(item, decision, current) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
+  // The entry's time sets it apart from a decision the record found under the item's key, so it is read from the item
+  // the write is of: a carry that adopted the key again moved that time.
+  const entryFor = (found) => {
+    const adopted = Date.parse(found.adopted_at ?? '');
+    const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
+    return { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
+  };
+  const refuse = (found, entry, current) => {
+    const problem = notFinalProblem(found, decision, current) ?? replacedProblem(found, current, entry) ?? decisionProblem(entry) ?? openProblem(found, decision, current) ?? tableProblem(found, entry);
     if (problem) throw new Error(`nothing was recorded: ${problem}`);
   };
-  refuse(decisionOf(item, triage));
+  refuse(item, entryFor(item), decisionOf(item, triage));
   if (item.source === PERSONA) {
-    const [, report, findingId] = AUDIT_KEY.exec(item.audit_key);
     mkdirSync(audits, { recursive: true });
-    // recordDecision takes this same lock, which withLocks lets it hold again inside.
-    withLocks([path.join(audits, TRIAGE_FILE)], () => {
-      refuse(decisionOf(item, readTriage(audits)));
-      recordDecision(audits, [{ report, id: findingId }], entry);
+    withLocks([file], () => {
+      const current = findItem(readRecord(file, pr), id, pr);
+      const [, report, findingId] = AUDIT_KEY.exec(current.audit_key);
+      const entry = entryFor(current);
+      // recordDecision takes this same lock, which withLocks lets it hold again inside.
+      withLocks([path.join(audits, TRIAGE_FILE)], () => {
+        // The refusal is this table's (replacedProblem), read from the decision under this lock and written under it:
+        // what answers a feedback item is no question the triage store can answer, so its own refusal stands aside.
+        refuse(current, entry, decisionOf(current, readTriage(audits)));
+        recordDecision(audits, [{ report, id: findingId }], entry, { over: 'judged' });
+      });
     });
   } else {
     updateRecord(file, pr, (found) => {
       const current = findItem(found, id, pr);
-      refuse(current.answer ?? null);
+      const entry = entryFor(current);
+      refuse(current, entry, current.answer ?? null);
       current.answer = entry;
     });
   }
@@ -829,8 +868,10 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   return 0;
 }
 
-// `recheck`: whether a fix-now item's fix holds, at the head gh reports now. `confirmed` is the session's word. A fix-now
-// on a held verdict (heldFor) has nothing to re-check, so a re-check never outlives it into the Human's own decision.
+// `recheck`: whether a fix-now item's fix holds, at the head gh reports now. `confirmed` is the session's word. A
+// fix-now a held verdict (heldFor) does not count has nothing to re-check, so a re-check never outlives it into the
+// Human's own decision. A fix-now the Human gave this item (humanAnswer) counts whatever a verdict says, one given
+// after it included, so it takes its re-check: `status` prints that command, and the two never disagree about one item.
 function recheck({ argv: [value, id, word], values, project, forge, remotes }) {
   if (!RECHECKS.includes(word)) throw new Error(`a re-check is ${RECHECKS.join(' or ')}`);
   const pr = pullRequest(value, { forge, remotes });
@@ -840,7 +881,7 @@ function recheck({ argv: [value, id, word], values, project, forge, remotes }) {
   const triage = found.source === PERSONA ? readTriage(path.join(state, 'audits')) : null;
   const entry = decisionOf(found, triage);
   if (entry?.decision !== 'fix-now') throw new Error(`${JSON.stringify(found.title)} has no fix-now decision to re-check`);
-  if (heldFor(found, entry)) throw new Error(`the fix-now of ${JSON.stringify(found.title)} does not count yet: the Human decides first, with decided --by human`);
+  if (!humanAnswer(found, entry) && heldFor(found, entry)) throw new Error(`the fix-now of ${JSON.stringify(found.title)} does not count yet: the Human decides first, with decided --by human`);
   if (word === 'confirmed' && found.head === pr.head) throw new Error(`${JSON.stringify(found.title)} was found at this head, so confirming it needs a different head`);
   updateRecord(file, pr, (current) => {
     findItem(current, id, pr).rechecked = { status: word, head: pr.head, date: today(), ...(values.note ? { note: values.note } : {}) };

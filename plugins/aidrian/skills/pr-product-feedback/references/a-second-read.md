@@ -18,8 +18,10 @@ product-manager read replaced the earlier one.
 aidrian pr product-feedback record '<pr>' --items <items file> --supersede --read-head <head> --read-base '<base>'
 ```
 
-A branch name may hold a quote, a space, or a shell metacharacter, so `<base>` goes in single quotes in every command
-here, as `<pr>` does. When the name itself holds a `'`, end the run before any command, as the skill says of `<pr>`.
+A branch name may hold a space or a shell metacharacter, so `<base>` goes in single quotes in every command here, as
+`<pr>` does, and the whole value stays one argument. Git allows a `'` in a branch name too, such as `release/o'brien`:
+close the quote, escape that one character, and open it again, `'release/o'\''brien'`, which is still one argument and
+needs no change to the run. Only the quoting changes; the value given is always the base `pr resolve` reported.
 
 - `--read-head <head>` and `--read-base <base>` are what step 2's read was of: the `head` and `base` of one
   `aidrian pr resolve '<pr>'`, taken together, before step 1. Give those same values here: a reading taken after the
@@ -33,9 +35,10 @@ here, as `<pr>` does. When the name itself holds a `'`, end the run before any c
   `--supersede`, and append to a read it meant to replace, which is the trap this page exists for.
   `--supersede`, `--read-head`, and `--read-base` go together; no flag is taken without `--supersede`.
   `record` reads the pull request once more right before it writes, so the refusal can also come after the walk, and it
-  refuses too when another session changed the record in that window, saying to read what the record holds now and
-  record again. A write that left the record as it was, such as a comment edit, passes: the refusal needs changed
-  contents.
+  refuses too when another session changed the record in that window. Then read `items --json` again and take step 2's
+  product read again over the items it now lists, before superseding any of them: never re-send the read it refused,
+  which never saw whatever that other session added and would supersede an item it was never of.
+  A write that left the record as it was, such as a comment edit, passes: the refusal needs changed contents.
   What they do not bind is the patch: `diff.patch` is one file a later `diff` call replaces. So read the diff step 2 of
   this run wrote, never one from an earlier run (docs/config.md § Product feedback states this residual).
 - `--report <report file>` goes with it as on a first run, and `--items` lists the persona findings as well.

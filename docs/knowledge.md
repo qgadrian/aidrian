@@ -94,7 +94,10 @@ under `.aidrian/knowledge/`.
 `aidrian check` warns when the `always` docs together, a tagged doc, or an untagged doc where `untaggedDocBytes` is set,
 pass the [knowledge budgets](config.md#knowledge-budgets).
 Under `knowledge.budgets.enforce` `"fail"`, as here, the `always` total above `alwaysBytes` is an error outright, and a
-doc above its own cap is an error unless it is pinned in `knowledge.budgets.baseline` and still at or under its pin.
+doc above its own cap is an error unless it is pinned in `knowledge.budgets.baseline` at exactly the size it has now.
+A pin states that size and nothing else, so a doc past its pin and a doc under its pin are both errors: the first
+because a pinned doc may only shrink, the second because the bytes below a pin are room to grow back into, and the
+error names the pin to lower.
 A pin reaches that doc's own cap alone: it never excuses the combined `always` total, which a pinned `always` doc
 still counts toward.
 To find a leak, run `aidrian report docs --since 30d`, described in [the dispatch log](dispatch-log.md#doc-reads).
@@ -226,9 +229,13 @@ It warns when the `always` docs together, a tagged doc, or an untagged doc where
 Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warnings is an error instead
 ([enforcing the budgets](config.md#enforcing-the-budgets)), and the two budgets part ways:
 
-- A doc above its own budget, tagged or untagged, is an error, unless it is pinned in `knowledge.budgets.baseline` and
-  still at or under its pin, where it stays a warning and the check passes. It is an error once it grows past the pin,
-  so a pinned doc may only shrink. `docs/contributing.md` is such a doc here: over budget, pinned, and passing.
+- A doc above its own budget, tagged or untagged, is an error, unless it is pinned in `knowledge.budgets.baseline` at
+  exactly the size it has now, where it stays a warning and the check passes. A pin states that size and nothing else,
+  so both directions off it are errors: a doc past its pin, since a pinned doc may only shrink, and a doc under its pin,
+  since the bytes below a pin are room to grow back into, which is why the shrink and the lower pin land in one change.
+  A pin on a doc that came within budget, or that the index no longer names, is an error for the same reason.
+  `aidrian lint budget --pin` writes those lower pins and drops those stale ones, and never adds or raises a pin.
+  `docs/contributing.md` is such a doc here: over budget, pinned at its size, and passing.
 - The `always` total above `alwaysBytes` is an error with no exception. A pin reaches the pinned doc's own budget only,
   so a pinned `always` doc still counts in full toward that total, and the check fails on it even at its pin.
 The summary limit, [`knowledge.summaryChars`](config.md#keys), is no budget and `enforce` does not reach it: it is an

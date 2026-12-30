@@ -19,6 +19,7 @@ import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
+import { anchorSection } from './doc-sections.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
@@ -1122,6 +1123,27 @@ const AUTO_CASES = ['off', 'small-clear', 'hard-first', 'hard-review-later', 'ha
 const flat = (rel) => readFileSync(path.join(ROOT, rel), 'utf8').replace(/\s+/g, ' ');
 const AIDRIAN = path.join(PLUGIN, 'bin/aidrian');
 const RULE_FILE = `plugins/aidrian/skills/${DECISION_RULE}`;
+
+// A knowledge budget pin is stated in three places: `checkBudgets` in plugins/aidrian/lib/knowledge.mjs enforces it,
+// docs/config.md owns the rule, and docs/knowledge.md is where `aidrian-knowledge search budget pin` sends a session
+// that asks. Both budget sections of the guide once said a pinned doc "still at or under its pin" stays a warning and
+// the check passes, which is the opposite of what the other two say and of what the check does: a pin states its doc's
+// size now, so a doc under its pin is an error naming the pin to lower. A session routed to the guide alone kept a pin
+// the check was about to refuse. test/check.test.mjs holds the behaviour itself; this holds the pages to it.
+test('every page that states the budget pin gives the exact pin the check enforces, in both budget sections', () => {
+  const guide = readFileSync(path.join(ROOT, 'docs/knowledge.md'), 'utf8');
+  for (const anchor of ['shaping-buckets', 'checks']) {
+    const section = anchorSection(guide, anchor);
+    assert.ok(section !== null, `docs/knowledge.md answers for #${anchor}`);
+    const text = section.join(' ').replace(/\s+/g, ' ');
+    assert.match(text, /pinned in `knowledge\.budgets\.baseline` at exactly the size it has now/, anchor);
+    assert.match(text, /a pinned doc may only shrink/, anchor);
+    assert.match(text, /the bytes below a pin are room to grow back/, `#${anchor} says a doc under its pin is an error too`);
+    assert.doesNotMatch(text, /at or under its pin/, `#${anchor} no longer lets a doc under its pin pass`);
+  }
+  assert.match(flat('docs/config.md'), /a pin above its doc's size, or on a doc within budget or no longer indexed, is an error naming the pin to lower or drop/);
+  assert.match(flat('plugins/aidrian/lib/knowledge.mjs'), /lower the pin to \$\{bytes\}, since the bytes below a pin are room to grow back/);
+});
 
 test('no_written_answer applies only with open options, so a call with one viable option stays small', () => {
   assert.match(flat(RULE_FILE), /`no_written_answer`: with `open_options` `yes`, .*With `open_options` `no`, answer `no`/);

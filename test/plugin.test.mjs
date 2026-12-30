@@ -238,8 +238,11 @@ test('a reviewer whose verification writes is a writer, so it shares a worktree 
   assert.match(read(rules), /Review passes run in parallel only while every one of them stays read-only in what it runs/);
   assert.match(read(rules), /start no review pass that verifies by writing in a worktree where a fix round is live/);
   // Where the passes are dispatched, which is where "read-only" was read as a claim about what they run.
-  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /Read-only here is about what a pass decides and records/);
-  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /is a \*\*writer\*\* for the whole of that pass, so it never runs beside another writer in one worktree, a fix round included/);
+  // The condition is in the dispatch instruction itself, so a dispatcher reading only its first words runs no pair
+  // into one worktree, and the writers it lists are the same ones the section lists, tests that write included.
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /Run in parallel every pass that stays read-only in what it runs, one agent each; run any other alone\./);
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /Read-only is about what a pass decides and records/);
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /a mutation, a proof script, a formatter, a generator, a build, or a test that writes outside a disposable folder — is a \*\*writer\*\* for the whole of that pass, so it never runs beside another writer in one worktree, a fix round included/);
   // Every reviewer that may run such a verification carries the same classification.
   for (const agent of ['code-reviewer', 'critic', 'security-engineer']) {
     assert.match(read(`agents-src/review/${agent}.md`), /makes you that worktree's writer for the whole pass, whatever the dispatch calls the pass: never start one in a worktree another agent is editing/, agent);

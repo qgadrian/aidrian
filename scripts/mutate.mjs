@@ -170,6 +170,20 @@ function restore() {
     return false;
   }
   if (standing.equals(bytes)) return true;
+  // What the path is now, read as late as the bytes are: the check that ran with the mutation in place could have
+  // replaced the target with a link, or given it a second name, and a write through either lands where this run never
+  // read — outside the worktree, where a link leads, or on a path no restore of this one has any business touching.
+  // The bytes above can match through such a path, which is why they decide nothing by themselves.
+  try {
+    const target = lstatSync(file);
+    if (!target.isFile() || target.nlink > 1 || realpathSync(file) !== real) {
+      process.stderr.write(`mutate: ${file} is no longer the one regular file of its own that this run read, which the check that ran with the mutation in place made it, so nothing is written through it: a write would land where it leads now. Put it right by hand before anything else\n`);
+      return false;
+    }
+  } catch (error) {
+    process.stderr.write(`mutate: ${file} could not be read to put it back (${error.code ?? error.message}): put it right by hand before anything else\n`);
+    return false;
+  }
   if (!standing.equals(mutated)) {
     process.stderr.write(`mutate: ${file} holds neither this run's mutation nor the bytes it read, so something else wrote it after the mutation landed: it is left as it is, because this run's copy over it would take that write away. Put it right by hand before anything else\n`);
     return false;
@@ -186,6 +200,10 @@ function restore() {
 
 // A refusal after the file was written: it says whether the file came back, and a file left other than this run found
 // it has a status of its own, because the tree is then not as this run found it and no other exit says that.
+// Accepted residual: a write that throws after cutting the file short leaves it holding neither the mutation nor the
+// bytes this run read, which the restore leaves exactly as it is, as it leaves another writer's work. Both reach exit
+// 3 and the same line, `put it right by hand`, so nothing is reported as restored that is not; what the run cannot do
+// is tell its own half-written file from a write that arrived, and guessing is what loses a file for good.
 function undo(problem) {
   const back = restore();
   process.stderr.write(`mutate: ${problem}, and ${back ? 'was put back. Nothing was mutated' : 'is left as it is: put it right by hand before anything else'}\n`);
@@ -223,6 +241,14 @@ if (leads !== real) refuse(`${file} leads to another file now than before the ch
 // long enough for another agent holding this worktree to have written in it. A mutation worked out from text that is
 // no longer on disk would be written over whatever replaced it, and the restore after it would put this run's copy
 // back over that too, so neither the file nor the tree may have moved since this run read them.
+const since = git('status', '--porcelain');
+if (since.status !== 0) refuse(`git could not read the working tree again before the write (${(since.stderr || since.error?.message || '').trim() || `exit ${since.status}`})`, { ran: true });
+if (since.stdout.trim()) refuse(`the working tree changed while the check ran (${since.stdout.trim().split('\n')[0].trim()}), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation`, { ran: true });
+// The target's own bytes last of all, after git's walk of the tree: a status read is no instant of its own, so an edit
+// that lands after git has looked at this path and before it reports leaves the tree clean, and this read is the one
+// that still sees it. It catches, too, what status cannot see at all, as a path marked assume-unchanged holds. The
+// write that follows is a second instant again, which no read can close without a lock no git command offers; what the
+// order buys is that the narrowest window is the last one.
 let onDisk;
 try {
   onDisk = readFileSync(file);
@@ -230,9 +256,6 @@ try {
   refuse(`${file} could not be read again before the write (${error.code ?? error.message})`, { ran: true });
 }
 if (!onDisk.equals(bytes)) refuse(`${file} changed since this run read it, while the check ran: the mutation was worked out from the text that was there then, so writing it now would take that change away, and the restore after it would take it away again`, { ran: true });
-const since = git('status', '--porcelain');
-if (since.status !== 0) refuse(`git could not read the working tree again before the write (${(since.stderr || since.error?.message || '').trim() || `exit ${since.status}`})`, { ran: true });
-if (since.stdout.trim()) refuse(`the working tree changed while the check ran (${since.stdout.trim().split('\n')[0].trim()}), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation`, { ran: true });
 
 // A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
 try {
@@ -251,6 +274,10 @@ if (written !== after) undo(`${file} does not hold what was written to it`);
 const left = written.split(from).length - 1;
 process.stderr.write(`mutate: replaced ${found === 1 ? '1 occurrence' : `${found} occurrences`} in ${file}, ${left ? `${left} left in the text the replacement put there` : 'none left'}\n`);
 
+// Accepted residual: the verdict is about the two runs of the check, and the second of them can leave the repository
+// changed in ways no restore of one path undoes — a commit of its own, taking the mutation with it, or an edit to
+// another file that is why it failed. The verdict still stands for what it says, the check passing and then failing,
+// and the run holds the worktree against a second writer rather than policing what its own check does to the tree.
 const ran = spawnSync(command[0], command.slice(1), { stdio: 'inherit' });
 const restored = restore();
 const ended = ran.error ? `could not start (${ran.error.code ?? ran.error.message})` : ran.signal ? `was ended by ${ran.signal}` : `exited ${ran.status}`;

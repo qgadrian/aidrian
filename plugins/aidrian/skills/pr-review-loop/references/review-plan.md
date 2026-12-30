@@ -12,11 +12,12 @@ only after its answer, so the pull request stays a draft until the bot is clean.
 
 ## `dispatch`
 
-`dispatch[]` lists the agent passes of the current stage. Run them in parallel, one read-only agent each. Read-only
-here is about what a pass decides and records: it files no finding by editing the branch and commits nothing. It is no
-claim about what the pass runs. A pass whose verification runs a mutation, a proof script, a formatter, a generator, or
-a build is a **writer** for the whole of that pass, so it never runs beside another writer in one worktree, a fix round
-included: give it the worktree alone, give it one of its own at the reviewed head, or have it hand that run back
+`dispatch[]` lists the agent passes of the current stage. Run in parallel every pass that stays read-only in what it
+runs, one agent each; run any other alone. Read-only is about what a pass decides and records: it files no finding by
+editing the branch and commits nothing. It is no claim about what the pass runs. A pass whose verification writes in a
+checkout — a mutation, a proof script, a formatter, a generator, a build, or a test that writes outside a disposable
+folder — is a **writer** for the whole of that pass, so it never runs beside another writer in one worktree, a fix
+round included: give it the worktree alone, give it one of its own at the reviewed head, or have it hand that run back
 (the `orchestration` skill's `../orchestration/references/review-rules.md` § A writer in a worktree).
 
 - `agent`: the agent to run. Never the agent that wrote the change.

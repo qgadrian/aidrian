@@ -59,6 +59,14 @@ function repo(t) {
   // Checks that write once the mutation is in place, and fail there as the run's second check is meant to: one commits
   // the mutated file, so HEAD holds the mutation a checkout would bring back; one puts its own text in the target.
   writeFileSync(path.join(dir, 'commits.mjs'), ["import { execFileSync } from 'node:child_process';", "import { readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@example.com', '-c', 'user.name=Tester', 'commit', '-q', '-am', 'theirs']);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // A check that hides its write from `git status`, as a path marked assume-unchanged is hidden: the tree reads clean
+  // and only the target's own bytes say that it moved.
+  writeFileSync(path.join(dir, 'hides.mjs'), ["import { execFileSync } from 'node:child_process';", "import { appendFileSync } from 'node:fs';", "execFileSync('git', ['update-index', '--assume-unchanged', 'src/app.mjs']);", "appendFileSync('src/app.mjs', 'export const live = 1;\\n');", 'process.exit(0);', ''].join('\n'));
+  // Checks that leave the mutation's bytes reachable through the target's path while the path is no longer the file:
+  // one moves the file away and leaves a link to it, one gives it a second name. A write through either lands where
+  // this run never read.
+  writeFileSync(path.join(dir, 'relinks.mjs'), ["import { readFileSync, renameSync, symlinkSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) { renameSync('src/app.mjs', 'moved.mjs'); symlinkSync('../moved.mjs', 'src/app.mjs'); }", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  writeFileSync(path.join(dir, 'twins.mjs'), ["import { linkSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) linkSync('src/app.mjs', 'src/copy.mjs');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   writeFileSync(path.join(dir, 'takes.mjs'), ["import { readFileSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) writeFileSync('src/app.mjs', 'export const theirs = 1;\\n');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
@@ -257,13 +265,18 @@ test('a file that could not be put back is a status of its own, whatever the che
 });
 
 test('a write the check made while it ran stops the run before the mutation, and that write stays on disk', (t) => {
+  const changed = (entry) => new RegExp(`^mutate: the working tree changed while the check ran \\(${entry}\\), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation\\. Nothing was mutated$`, 'mu');
   for (const [check, says, left] of [
-    // The target itself, as a second agent editing the file under review leaves it: the mutation was worked out from
-    // the text that was there before, so writing it now would take the edit away, and so would the restore after it.
-    ['edits.mjs', /^mutate: src\/app\.mjs changed since this run read it, while the check ran: the mutation was worked out from the text that was there then, so writing it now would take that change away, and the restore after it would take it away again\. Nothing was mutated$/mu, `${SOURCE}export const live = 1;\n`],
+    // The target itself, as a second agent editing the file under review leaves it. The tree read sees it, since the
+    // target is a tracked file like any other, and names it.
+    ['edits.mjs', changed('M src/app\\.mjs'), `${SOURCE}export const live = 1;\n`],
     // Any other path of the worktree: the restore would not reach it, but the check judged a tree this run did not
     // find, and the clean-tree read at the start says nothing about work that arrived since.
-    ['writes.mjs', /^mutate: the working tree changed while the check ran \(\?\? src\/live\.mjs\), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation\. Nothing was mutated$/mu, SOURCE],
+    ['writes.mjs', changed('\\?\\? src/live\\.mjs'), SOURCE],
+    // A write `git status` cannot see at all, which is why the target's own bytes are read last of the three: the
+    // mutation was worked out from the text that was there before, so writing it now would take the edit away, and
+    // the restore after it would take it away again.
+    ['hides.mjs', /^mutate: src\/app\.mjs changed since this run read it, while the check ran: the mutation was worked out from the text that was there then, so writing it now would take that change away, and the restore after it would take it away again\. Nothing was mutated$/mu, `${SOURCE}export const live = 1;\n`],
   ]) {
     // process-proof: each of these checks leaves the tree it ran in changed, so each needs a repository of its own.
     const { dir, source } = repo(t);
@@ -274,6 +287,26 @@ test('a write the check made while it ran stops the run before the mutation, and
     assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
     assert.equal(source(), left, `${check}: the check's own write is still there`);
     if (check === 'writes.mjs') assert.equal(readFileSync(path.join(dir, 'src/live.mjs'), 'utf8'), 'export const live = 1;\n', 'the path the check added is untouched');
+  }
+});
+
+test('the restore writes through no path that stopped being the file this run read, whatever bytes it reaches', (t) => {
+  const mutation = SOURCE.replaceAll(NEEDLE, '');
+  for (const [check, holds] of [
+    // The check moves the mutated file away and leaves a link to it: the bytes reached through the path are still the
+    // mutation's, so only the path itself says that a write would land outside the folder this run read in.
+    ['relinks.mjs', (dir) => assert.equal(readFileSync(path.join(dir, 'moved.mjs'), 'utf8'), mutation, 'the file the link leads to is untouched')],
+    // The check gives the target a second name: a write through it would change both paths, where this run read one.
+    ['twins.mjs', (dir) => assert.equal(readFileSync(path.join(dir, 'src/copy.mjs'), 'utf8'), mutation, 'the second name still holds what the first does')],
+  ]) {
+    // process-proof: each of these checks rearranges the paths of the tree it ran in, so each needs a repository of its own.
+    const { dir, source } = repo(t);
+    // process-proof: the path is read again as the command ends, after a check that moved it, which is an order only a real run has.
+    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, check]);
+    assert.equal(ran.status, 3, `${check}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, /^mutate: src\/app\.mjs is no longer the one regular file of its own that this run read, which the check that ran with the mutation in place made it, so nothing is written through it: a write would land where it leads now\. Put it right by hand before anything else$/mu, check);
+    assert.equal(source(), mutation, `${check}: the bytes the path reaches are left as the check left them`);
+    holds(dir);
   }
 });
 

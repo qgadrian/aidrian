@@ -120,7 +120,10 @@ before writing, one concern per file and function, flat control flow, interfaces
 reading the facts before deciding, marked `SHORTCUT:` comments, and docs that state the contract.
 
 `aidrian-knowledge route code_style` lists it last, by its absolute path in the installed plugin, after every project doc
-tagged `code_style`. The project's docs win where the two conflict, so a project layers its own rules over the defaults,
+tagged `code_style`. That path has to be one a session can read off a route and open, so where the plugin is installed
+under a folder whose name holds a control character, `route` refuses the tag instead of printing a route without the doc,
+and `coverage` answers `error` rather than calling a session covered for a doc it could not name; `route` prints which
+doc and why. The project's docs win where the two conflict, so a project layers its own rules over the defaults,
 such as other size guidelines, without repeating the rest. A project with no `code_style` docs routes to the default alone.
 
 To turn it off, set [`knowledge.defaults.codeStyle`](config.md#keys) to `false` in `config.json`.
@@ -155,7 +158,8 @@ aidrian-knowledge index --json         # {"root":"…","docs":["…"]} for a rea
 aidrian-knowledge init docs            # draft .aidrian/knowledge/docs.json for the docs folder
 ```
 
-`route` fails on a tag that neither the plugin's agents nor the project's buckets use, so a typo never loads only the `always` docs.
+`route` fails on a tag that neither the plugin's agents nor the project's buckets use, so a typo never loads only the `always` docs,
+and on a tag whose shipped default doc this install cannot name, with nothing on stdout either way.
 A plugin tag the project does not define is fine: it loads nothing beyond the `always` docs.
 Then `route`, like `tags` with no tag in use, says so on stderr and still exits 0.
 

@@ -70,6 +70,9 @@ function repo(t) {
   // A check that puts another regular file holding the source's own bytes at the target's name: two names that resolve
   // to equal paths and hold equal bytes, and only a device and an inode tell the files apart.
   writeFileSync(path.join(dir, 'replaces.mjs'), ["import { readFileSync, renameSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, `if (!held) { writeFileSync('src/fresh.mjs', ${JSON.stringify(SOURCE)}); renameSync('src/fresh.mjs', 'src/app.mjs'); }`, 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // The same swap, made by a check that passes, so it lands before the write: the name, the bytes and the resolved
+  // path are all as they were, and the file behind them is another file.
+  writeFileSync(path.join(dir, 'swapped.mjs'), ["import { renameSync, writeFileSync } from 'node:fs';", `writeFileSync('src/fresh.mjs', ${JSON.stringify(SOURCE)});`, "renameSync('src/fresh.mjs', 'src/app.mjs');", 'process.exit(0);', ''].join('\n'));
   writeFileSync(path.join(dir, 'takes.mjs'), ["import { readFileSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) writeFileSync('src/app.mjs', 'export const theirs = 1;\\n');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
@@ -235,6 +238,9 @@ test('a check that takes the target away, or moves the folder on the way to it, 
   for (const [check, says] of [
     ['removes.mjs', /^mutate: src\/app\.mjs could not be read after the check ran \(ENOENT\), which removed or renamed it\. Nothing was mutated$/mu],
     ['swaps.mjs', /^mutate: src\/app\.mjs leads to another file now than before the check ran: a write would land there, where a restore replaces the tracked path\. Nothing was mutated$/mu],
+    // Another regular file of the same bytes at the same name: the name, the bytes and the resolved path all read as
+    // they did, and the handle the run opens is of a file it never read. Only a device and an inode say so.
+    ['swapped.mjs', /^mutate: src\/app\.mjs is not the one regular file of its own this run read any more, which the check that just ran made it: another file stands at that name\. Nothing was mutated$/mu],
   ]) {
     // process-proof: each of these checks leaves the tree it ran in rearranged, so each needs a repository of its own.
     const { dir } = repo(t);
@@ -245,7 +251,7 @@ test('a check that takes the target away, or moves the folder on the way to it, 
     assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
     // Whatever the check left is what is there: the mutation reached none of it.
     const left = path.join(dir, 'src/app.mjs');
-    assert.equal(existsSync(left), check === 'swaps.mjs', check);
+    assert.equal(existsSync(left), check !== 'removes.mjs', check);
     if (existsSync(left)) assert.equal(readFileSync(left, 'utf8'), SOURCE, check);
   }
 });

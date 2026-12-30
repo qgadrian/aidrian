@@ -53,7 +53,7 @@ test('knowledge.defaults.codeStyle is on by default, and false turns it off', (t
   assert.deepEqual(DEFAULTS.knowledge.defaults, { codeStyle: true });
   const off = loadConfig(project(t, { version: 1, knowledge: { defaults: { codeStyle: false } } }));
   assert.deepEqual(off.errors, []);
-  assert.deepEqual(off.config.knowledge, { budgets: DEFAULTS.knowledge.budgets, defaults: { codeStyle: false } });
+  assert.deepEqual(off.config.knowledge, { budgets: DEFAULTS.knowledge.budgets, summaryChars: DEFAULTS.knowledge.summaryChars, defaults: { codeStyle: false } });
 });
 
 test('git groups the git keys, and the old top-level keys are unknown', (t) => {

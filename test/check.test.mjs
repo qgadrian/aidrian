@@ -62,11 +62,14 @@ test('check passes on a copy of the example consumer in its own repository', asy
   const { status, stdout, stderr } = runProcess(['check'], path.join(dir, 'docs'));
   assert.deepEqual([status, ok(stdout), stderr], [0, 'ok: .aidrian (2 buckets, 8 docs)', '']);
   assert.match(stateLine(stdout), STATE);
+  // The two limits on what one session reads, a line each: the always-doc bytes, and the room left under
+  // knowledge.summaryChars, which is no budget and so is no part of the budget line.
   assert.match(stdout.split('\n')[2], /^budget: \d+ of 16384 always-doc bytes \(engineering \d+, product 0\)$/);
+  assert.match(stdout.split('\n')[3], /^summaries: longest \d+ of 160 characters \(docs\/knowledge\/\S+\.md, \d+ characters left\)$/);
   // The four things a session has before work: its knowledge above, then the specialists, skills, and model pins
   // this copy ships (lib/readiness.mjs).
-  assert.match(stdout.split('\n')[3], /^readiness: specialists claude \d+, codex \d+, opencode \d+; skills \d+; model pins 0 of 0$/);
-  assert.equal(stdout.split('\n').length, 5);
+  assert.match(stdout.split('\n')[4], /^readiness: specialists claude \d+, codex \d+, opencode \d+; skills \d+; model pins 0 of 0$/);
+  assert.equal(stdout.split('\n').length, 6);
 });
 
 test('check fails, and session start warns, when the running plugin is older than the version config.json requires', async (t) => {
@@ -97,7 +100,7 @@ test('check warns past the knowledge budgets, and fails when the always docs pas
   };
   const warned = await check({ alwaysBytes: always - 1, taggedDocBytes: largest - 1 });
   assert.equal(warned.status, 0);
-  assert.match(warned.stdout, new RegExp(`\nbudget: ${always} of ${always - 1} always-doc bytes \\(engineering ${always}, product 0\\)\nreadiness: [^\n]+\n$`));
+  assert.match(warned.stdout, new RegExp(`\nbudget: ${always} of ${always - 1} always-doc bytes \\(engineering ${always}, product 0\\)\nsummaries: longest \\d+ of 160 characters \\([^\n]+\\)\nreadiness: [^\n]+\n$`));
   assert.deepEqual(warned.stderr.split('\n'), [
     `warning: always docs: ${always} bytes, over knowledge.budgets.alwaysBytes (${always - 1}); every session and subagent reads them: ` +
       'keep one or two short docs, and move the rest behind tags or to search',

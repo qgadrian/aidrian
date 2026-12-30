@@ -60,7 +60,8 @@ Use one bucket per owner, so each team edits its own folder and its own index.
 - `always`: docs every agent reads, for every task. Keep this list short; each doc costs context on every run.
   Every `always` doc also needs its entry in `docs`.
 - `docs`: one entry per doc in the bucket.
-  - `summary`: one line, at most 160 characters, saying what the doc covers. Search matches it, so name the topics.
+  - `summary`: one line saying what the doc covers, at most [`knowledge.summaryChars`](config.md#keys) characters, 160 by
+    default. Search matches it, so name the topics.
   - `tags`: the tags whose agents should read this doc. Optional; a doc with no tags is found by search.
 
 Doc paths are relative to `dir` and must stay inside it.
@@ -210,7 +211,7 @@ It warns, and still passes, on a tag outside the [tags](../plugins/aidrian/skill
 with the closest one when the tag looks like a typo, and on a `description` still `Docs in <dir>.` from `init`.
 A note counts the docs with no tags that are not `always`: no agent routes to them.
 It also fails when a `.md` file in a bucket has no entry in `docs`, because no agent would ever find it,
-when a summary is empty, longer than 160 characters, or more than one line, and when an `always` doc has no entry in `docs`.
+when a summary is empty, longer than `knowledge.summaryChars`, or more than one line, and when an `always` doc has no entry in `docs`.
 It warns when the `always` docs together, a tagged doc, or an untagged doc where `untaggedDocBytes` is set, pass the
 [knowledge budgets](config.md#knowledge-budgets), and fails when the `always` docs pass twice theirs.
 Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warnings is an error instead
@@ -221,8 +222,14 @@ Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warn
   so a pinned doc may only shrink. `docs/contributing.md` is such a doc here: over budget, pinned, and passing.
 - The `always` total above `alwaysBytes` is an error with no exception. A pin reaches the pinned doc's own budget only,
   so a pinned `always` doc still counts in full toward that total, and the check fails on it even at its pin.
-The 160-character summary limit is no budget and `enforce` does not reach it: it is an index error either way, so
-`aidrian check` fails on a 161-character summary even with no `knowledge` block at all.
+The summary limit, [`knowledge.summaryChars`](config.md#keys), is no budget and `enforce` does not reach it: it is an
+index error either way, so `aidrian check` fails on a summary one character past it even with no `knowledge` block at all.
+Because it has no warn mode and nothing pinned, the check reports the room left under it on a `summaries:` line of its
+own, with the longest summary of every bucket, the limit, and the characters left: a summary is reworded whenever its
+doc gains a topic, often in a change that has nothing to do with the index, and that line is what tells such a change
+the limit is one word away.
+A summary at the limit has two ways on: a word already in the doc's path or in one of its tags needs no place in the
+summary, because search matches all three; or the project raises `knowledge.summaryChars`, which the error names.
 
 ## Indexing a repository that has docs but no buckets
 
@@ -237,7 +244,7 @@ wrote .aidrian/knowledge/docs.json: 3 docs in docs, each with a drafted summary 
 next: correct the summaries, add tags and "always" docs, then run aidrian check
 ```
 
-The bucket id is the folder's name. Each drafted summary is the doc's first heading and first sentence, cut to 160 characters:
+The bucket id is the folder's name. Each drafted summary is the doc's first heading and first sentence, cut to `knowledge.summaryChars`:
 
 ```json
 {

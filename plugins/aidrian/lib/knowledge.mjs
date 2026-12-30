@@ -9,8 +9,8 @@ import { fileBytes, insidePath, isDirectory, isFile, isObject, joinedInside, lin
 
 const BUCKET_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TAG = /^[a-z][a-z0-9_]*$/;
-// Every summary is read in search results and in the index, so it stays one short line.
-const SUMMARY_MAX = 160;
+// What to do instead of cutting a word out of a summary, since search reads the path and the tags as well (searchKnowledge).
+const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either needs no place in the summary';
 
 // Returns { config, buckets, errors, indexErrors, indexed, warnings } for a project from lib/project.mjs, reading every
 // knowledge source in order. `errors` also holds the problems of the root files and of config.json, so one call checks
@@ -38,7 +38,7 @@ export function loadKnowledge(project) {
     const ownWarnings = [];
     if (!source.local || localVersion(source, own)) {
       for (const name of indexFiles(source, own)) {
-        const bucket = loadBucket(source, name, own, ownWarnings);
+        const bucket = loadBucket(source, name, own, ownWarnings, config.knowledge.summaryChars);
         if (!bucket) continue;
         const shown = source.local ? `${source.label}/${source.index}/${name}` : `${source.index}/${name}`;
         if (owners.has(bucket.id)) {
@@ -85,7 +85,9 @@ function indexFiles(source, errors) {
 }
 
 // Paths in errors are relative to the source; a local source's docs leave with absolute paths.
-function loadBucket(source, name, errors, warnings = []) {
+// `summaryChars` is the project's `knowledge.summaryChars`, which holds for a local source's docs as well: one session
+// reads both in one search result.
+function loadBucket(source, name, errors, warnings = [], summaryChars = DEFAULTS.knowledge.summaryChars) {
   const root = source.base;
   const scope = source.local ? 'its source' : 'the project';
   const file = `${source.index}/${name}`;
@@ -119,7 +121,7 @@ function loadBucket(source, name, errors, warnings = []) {
   } else {
     for (const [doc, entry] of Object.entries(raw.docs)) {
       const rel = docPath(root, dir, doc, `${file}: "docs"`, docs.map((known) => known.path), errors);
-      if (rel) docs.push({ path: rel, ...docEntry(entry, `${file}: "docs": ${rel}`, errors) });
+      if (rel) docs.push({ path: rel, ...docEntry(entry, `${file}: "docs": ${rel}`, errors, summaryChars) });
     }
     if (Object.keys(raw.docs).length === 0) errors.push(`${file}: "docs" lists no docs`);
   }
@@ -234,7 +236,8 @@ function docPath(root, dir, doc, where, seen, errors) {
 }
 
 // Returns { summary, tags }, with only the valid parts, after adding any problem to `errors`.
-function docEntry(entry, where, errors) {
+// `summaryChars` is config.json `knowledge.summaryChars`, the longest summary this project allows.
+function docEntry(entry, where, errors, summaryChars) {
   if (!isObject(entry)) {
     errors.push(`${where} must be an object with "summary" and "tags"`);
     return { summary: '', tags: [] };
@@ -244,8 +247,8 @@ function docEntry(entry, where, errors) {
   if (typeof summary !== 'string' || summary.trim() === '' || /[\t\n\r]/.test(summary)) {
     errors.push(`${where} needs a one-line "summary" of what the doc covers`);
     summary = '';
-  } else if (summary.length > SUMMARY_MAX) {
-    errors.push(`${where}: "summary" is ${summary.length} characters; keep it to ${SUMMARY_MAX}`);
+  } else if (summary.length > summaryChars) {
+    errors.push(`${where}: "summary" is ${summary.length} characters, over knowledge.summaryChars (${summaryChars}): ${ROOM}`);
   }
   if (!Array.isArray(entry.tags ?? [])) {
     errors.push(`${where}: "tags" must be a list of tags`);
@@ -370,6 +373,18 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
   return { problems, warnings, summary, always: { bytes: total, budget: alwaysBytes, buckets: Object.fromEntries(perBucket) }, pins };
 }
 
+// The line `aidrian check` prints for config.json `knowledge.summaryChars`: the longest summary of every bucket, the
+// limit, and the characters left. A summary is an index validity error once it passes the limit, with no warn mode and
+// nothing pinned, so the room left is reported on every run: a summary is reworded whenever its doc gains a topic, often
+// in a change that has nothing to do with the index, and this line is what tells that change the cliff is one word away.
+export function summaryRoom(buckets, summaryChars) {
+  const docs = indexRows(buckets);
+  const longest = docs.reduce((most, doc) => (doc.summary.length > most.summary.length ? doc : most), { path: null, summary: '' });
+  const left = summaryChars - longest.summary.length;
+  const where = longest.path === null ? 'no doc indexed' : `${longest.path}, ${left} character${left === 1 ? '' : 's'} left`;
+  return `longest ${longest.summary.length} of ${summaryChars} characters (${where})`;
+}
+
 // The docs that match `words`, best first. A doc that matches more of the distinct words ranks first, wherever each one
 // matches, so a doc whose summary names every word beats one that names a single word in both path and summary. Among
 // docs that match as many words, each word scores 2 when it is part of a tag, 1 when it is part of the path, and 1 when
@@ -398,6 +413,7 @@ export function searchKnowledge(buckets, words, limit = 8) {
 // would land in a committed index; it is left out, with a warning.
 export function initBucket(project, folder) {
   const { root } = project;
+  const { summaryChars } = loadConfig(project).config.knowledge;
   const rel = insidePath(root, '', folder);
   if (rel && !existsSync(path.join(root, rel))) {
     throw new Error(`${folder}: no such folder in the project; create it and add your docs (mkdir ${rel}), or pass the folder that holds them`);
@@ -414,7 +430,7 @@ export function initBucket(project, folder) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
       continue;
     }
-    const summary = draftSummary(readFileSync(path.join(root, doc), 'utf8')) || path.basename(doc, '.md');
+    const summary = draftSummary(readFileSync(path.join(root, doc), 'utf8'), summaryChars) || path.basename(doc, '.md');
     docs[doc.slice(rel.length + 1)] = { summary, tags: [] };
   }
   if (Object.keys(docs).length === 0) throw new Error([...warnings, `${rel}: has no .md files`].join('\n'));
@@ -424,8 +440,8 @@ export function initBucket(project, folder) {
   return { file, dir: rel, docs: Object.keys(docs).length, warnings };
 }
 
-// "Heading: first sentence.", one line, cut to SUMMARY_MAX. A draft for a person to correct.
-function draftSummary(text) {
+// "Heading: first sentence.", one line, cut to `summaryChars`. A draft for a person to correct.
+function draftSummary(text, summaryChars) {
   let heading = '';
   let sentence = '';
   let fenced = false;
@@ -442,7 +458,7 @@ function draftSummary(text) {
     break;
   }
   const summary = [heading, sentence].filter(Boolean).join(': ').replace(/\s+/g, ' ');
-  return summary.length > SUMMARY_MAX ? `${summary.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : summary;
+  return summary.length > summaryChars ? `${summary.slice(0, summaryChars - 1).trimEnd()}…` : summary;
 }
 
 function writeJson(file, value) {

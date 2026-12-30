@@ -101,7 +101,7 @@ export const SCHEMA = {
   docs: { wrapLimit: 'zeroOrMore' },
   testing: { fullSuite: 'texts', changedCommand: 'textOrNull', changedAlso: 'testRules', changedLimit: 'zeroOrMore', pushFirstMinutes: 'zeroOrMore' },
   terms: { file: 'textOrNull' },
-  knowledge: { budgets: { alwaysBytes: 'positive', taggedDocBytes: 'positive', untaggedDocBytes: 'positiveOrNull', enforce: 'budgetEnforce', baseline: 'docBytes' }, defaults: { codeStyle: 'boolean' } },
+  knowledge: { budgets: { alwaysBytes: 'positive', taggedDocBytes: 'positive', untaggedDocBytes: 'positiveOrNull', enforce: 'budgetEnforce', baseline: 'docBytes' }, summaryChars: 'positive', defaults: { codeStyle: 'boolean' } },
   skills: { descriptionChars: 'positive', listingBytes: 'positive' },
   session: { handoff: { mode: 'handoffMode', costRatio: 'costRatio', maxTokens: 'zeroOrMore', continue: 'continueRoute', maxChain: 'positiveOrUnlimited', resumeTokens: 'positiveOrNull', models: 'handoffModels' } },
   lessons: { auto: 'boolean', maxOpen: 'zeroOrMore', maxAgeDays: 'zeroOrMore' },

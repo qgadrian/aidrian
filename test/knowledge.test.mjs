@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { indexedAlways, indexedPaths, initBucket, listTags, loadKnowledge as loadKnowledgeOf, routeKnowledge } from '../plugins/aidrian/lib/knowledge.mjs';
+import { indexedAlways, indexedPaths, initBucket, listTags, loadKnowledge as loadKnowledgeOf, routeKnowledge, searchKnowledge, summaryRoom } from '../plugins/aidrian/lib/knowledge.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -183,7 +183,9 @@ const bucketCases = [
   ['empty summary', (p) => bucket(p, docs({ 'rules.md': { summary: ' ' } })), /kb\/rules\.md needs a one-line "summary"/],
   ['summary on two lines', (p) => bucket(p, docs({ 'rules.md': { summary: 'The\nrules.' } })), /kb\/rules\.md needs a one-line "summary"/],
   ['summary with a tab', (p) => bucket(p, docs({ 'rules.md': { summary: 'The\trules.' } })), /kb\/rules\.md needs a one-line "summary"/],
-  ['summary over 160 characters', (p) => bucket(p, docs({ 'rules.md': { summary: 'x'.repeat(161) } })), /"summary" is 161 characters; keep it to 160/],
+  ['summary over 160 characters', (p) => bucket(p, docs({ 'rules.md': { summary: 'x'.repeat(161) } })), /"summary" is 161 characters, over knowledge\.summaryChars \(160\): search matches a word of the path/],
+  ['summary over a knowledge.summaryChars the project raised', (p) => { writeConfig(p, { version: 1, knowledge: { summaryChars: 200 } }); bucket(p, docs({ 'rules.md': { summary: 'x'.repeat(201) } })); }, /"summary" is 201 characters, over knowledge\.summaryChars \(200\)/],
+  ['knowledge.summaryChars that is not a whole number above 0', (p) => writeConfig(p, { version: 1, knowledge: { summaryChars: 0 } }), /"knowledge\.summaryChars"/],
   ['tags not a list', (p) => bucket(p, docs({ 'rules.md': { summary: 'The rules.', tags: 'testing' } })), /kb\/rules\.md: "tags" must be a list of tags/],
   ['bad tag name', (p) => bucket(p, docs({ 'rules.md': { summary: 'The rules.', tags: ['Not-Snake'] } })), /tag "Not-Snake" must be snake_case/],
   ['"always" as a tag', (p) => bucket(p, docs({ 'rules.md': { summary: 'The rules.', tags: ['always'] } })), /tag "always" must be snake_case and not "always"/],
@@ -361,6 +363,41 @@ function validProject(t) {
   bucket(project, {});
   return project;
 }
+
+test('the summary limit is knowledge.summaryChars: the limit itself passes, one character past it fails, and a project may raise it', (t) => {
+  const project = validProject(t);
+  // Only the summary's length changes between these runs: the doc, its path, its tags, and every other entry stay as
+  // they are, so nothing but the limit can decide any of them.
+  const at = (length, summaryChars) => {
+    writeConfig(project, { version: 1, ...(summaryChars === undefined ? {} : { knowledge: { summaryChars } }) });
+    bucket(project, docs({ 'rules.md': { summary: 'x'.repeat(length), tags: [] } }));
+    return loadKnowledge(project).errors;
+  };
+  assert.deepEqual(at(160), [], '160 characters, the default limit, is valid');
+  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either needs no place in the summary']);
+  assert.deepEqual(at(161, 161), [], 'a project that needs the room raises the limit, in one line a reviewer sees');
+  assert.equal(at(162, 161).length, 1, 'and the raised limit is a limit in turn');
+  // The way out the error names, read off the search it is about: a word in the path or a tag is found without being
+  // in the summary, so taking it out of a summary at the limit costs no route.
+  writeConfig(project, { version: 1 });
+  bucket(project, docs({ 'sub/testing.md': { summary: 'How to run them.', tags: ['testing'] } }));
+  const { buckets } = loadKnowledge(project);
+  assert.deepEqual(searchKnowledge(buckets, ['testing']).map((hit) => hit.path), ['kb/sub/testing.md'], 'the word is in the path and the tag, not the summary');
+});
+
+test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary of every bucket', (t) => {
+  const project = validProject(t);
+  const room = (summaryChars) => {
+    const { buckets, config } = loadKnowledge(project);
+    return summaryRoom(buckets, summaryChars ?? config.knowledge.summaryChars);
+  };
+  assert.equal(room(), 'longest 12 of 160 characters (kb/sub/testing.md, 148 characters left)');
+  bucket(project, docs({ 'rules.md': { summary: 'x'.repeat(160), tags: [] } }));
+  assert.equal(room(), 'longest 160 of 160 characters (kb/rules.md, 0 characters left)', 'at the limit the line says there is no room left');
+  bucket(project, docs({ 'rules.md': { summary: 'x'.repeat(159), tags: [] } }));
+  assert.equal(room(), 'longest 159 of 160 characters (kb/rules.md, 1 character left)');
+  assert.equal(room(300), 'longest 159 of 300 characters (kb/rules.md, 141 characters left)', 'the room is measured against the limit the project set');
+});
 
 function writeConfig(project, value) {
   writeFileSync(path.join(project, '.aidrian/config.json'), JSON.stringify(value));

@@ -13,6 +13,8 @@ import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatc
   pendingObligation, recordDispatches, recordJudgeObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
 import { MARKER_CAP, noteJudge, noteReview, openStore, readDispatchNote, readJudgeNote, readReviewNote,
   sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { JUDGE_BRIEF_LEAD, judgeBriefDue, judgeBriefOwed } from '../plugins/aidrian/lib/stop-judge-brief.mjs';
 import { reviewStepFeedback, reviewStepTold } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { hookCall } from './hook-call.mjs';
@@ -1025,13 +1027,26 @@ const ITEMS = '**For Adrian**\n- #42 needs a look.';
 // The switch and the capability, read from the function rather than from the doc that describes it. The hook asks this
 // before it reads the log, opens the store or calls git, which is what makes "off" free; the mutation named in the
 // slice's verification path takes the gate away and watches the "off" case below fire.
-test('the judge-brief check is due only with its switch on and a host that records the closing dispatch row', () => {
-  const host = { capabilities: { dispatchRows: true } };
+test('the judge-brief check is due only with its switch on and a host whose own CLI can issue the brief', () => {
+  const host = { capabilities: { judgeDispatch: true, dispatchRows: true } };
   assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, host), true);
   assert.equal(judgeBriefDue({ github: { judgeBrief: 'off' } }, host), false);
-  for (const capabilities of [{ dispatchRows: false }, { dispatchRows: 'yes' }, {}]) {
+  // The gate is `judgeDispatch`, the capability `--brief` itself is gated on, and not `dispatchRows`: a host
+  // declaring the second alone, as OpenCode's adapter does, refuses the brief before it reserves anything
+  // (review/waiver-stand.mjs judgeHostProblem), so it can hold no row of its own session and a check due there would
+  // read the log for a reminder that can never fire.
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, { capabilities: { dispatchRows: true } }), false,
+    'dispatch rows alone are not enough: that host cannot issue the brief');
+  for (const capabilities of [{ judgeDispatch: false }, { judgeDispatch: 'yes' }, { dispatchRows: false }, {}]) {
     assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, { capabilities }), false, JSON.stringify(capabilities));
   }
+  // Claude Code, the one adapter that declares it, is still due, and OpenCode is not: read from the adapters
+  // themselves, so a host that gains or loses the capability decides this case rather than a literal here.
+  assert.equal(claudeCode.capabilities.judgeDispatch, true);
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, claudeCode), true);
+  assert.notEqual(opencode.capabilities.judgeDispatch, true, 'OpenCode declares none, though it records dispatch rows');
+  assert.equal(opencode.capabilities.dispatchRows, true);
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, opencode), false);
   // It is its own switch: `github.reviewLoop` never names this obligation and is not consulted for it.
   assert.equal(judgeBriefDue({ github: { judgeBrief: 'on', reviewLoop: 'ask' } }, host), true);
   assert.equal(judgeBriefDue({ github: { reviewLoop: 'auto' } }, host), false, 'no key of its own is no');
@@ -1154,9 +1169,11 @@ test('github.judgeBrief "off" silences the check, and github.reviewLoop "ask" do
   assert.deepEqual([(await both.stop()).status, (await both.stop()).stderr], [0, '']);
 });
 
-// A host that records no `dispatch` row can never close a reservation, so reading the row there would remind a session
-// that did dispatch its judge. The gate is the capability the adapter declares, never the host's name.
-test('a host that records no dispatch row is never reminded of a judge brief', async (t) => {
+// A host whose adapter does not declare `judgeDispatch` can issue no brief at all: `--brief` refuses before it
+// reserves anything or writes a row (review/waiver-stand.mjs judgeHostProblem), so no session there holds a row of its
+// own and the check is not due. Codex declares neither that nor `dispatchRows`. The gate is the capability the adapter
+// declares, never the host's name.
+test('a host whose CLI cannot issue the brief is never reminded of a judge brief', async (t) => {
   const { stop, state, log } = owedProject(t);
   log(judgeRowOf());
   const codex = await stop({ turn_id: 'turn-7', last_assistant_message: 'The brief is printed.' });

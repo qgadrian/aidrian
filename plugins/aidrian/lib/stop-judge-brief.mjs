@@ -26,7 +26,7 @@
 export const JUDGE_BRIEF_LEAD = 'This session reserved the one judge of a pull request head and this log holds no dispatch of it.';
 
 // Whether this stop may read an open `judge_brief` row at all: config.json `github.judgeBrief` is "on", the default,
-// and the host's adapter declares it records the `dispatch` row that closes such a row. The Stop hook asks this
+// and the host's adapter declares `judgeDispatch`. The Stop hook asks this
 // **before** it reads the log, opens the continuation store or makes any git call, so with "off" this check reads
 // nothing: no log read, no store open and no git call of its own (scripts/hook-stop.mjs).
 //
@@ -35,9 +35,14 @@ export const JUDGE_BRIEF_LEAD = 'This session reserved the one judge of a pull r
 // with this switch off still pays for whatever another check owes; the two share one window read a stop, so turning
 // this one off removes its own read and never that one. Only with both off does a settled stop read nothing at all.
 //
-// The `dispatchRows` half is there for the same reason the owed read has it: a `dispatch` row
-// carrying the brief's mark is the only thing that closes the obligation, so on a host that writes none every row would
-// stay open and a session that did dispatch its judge would be reminded anyway. The capability is the adapter's own,
+// The capability half is `judgeDispatch`, the one the brief's own writer is gated on, and not `dispatchRows`, which
+// the owed read uses. `aidrian pr file-residuals --brief` refuses before it reserves anything or writes a row unless
+// the host declares `judgeDispatch` (review/waiver-stand.mjs judgeHostProblem, reached from
+// review/residual-filed.mjs standProblem), so a host without it can hold no `judge_brief` row of its own session at
+// all, and a check due there would read the log for a reminder that can never fire. It subsumes the closure reason
+// the owed read has, since `judgeDispatch` is "its hook writes a `dispatch` row with the agent id the host returned"
+// (docs/providers/adding-a-host.md) and so implies `dispatchRows` on every adapter that declares it: narrowing the
+// gate loses no coverage and leaves the check due only where a brief can exist. The capability is the adapter's own,
 // never the host's name, so no shared code branches on a host (test/host-coupling.test.mjs).
 //
 // The switch takes "on" or "off" and no third mode, validated by the config's existing `onOff` type: its Stop-check
@@ -45,7 +50,7 @@ export const JUDGE_BRIEF_LEAD = 'This session reserved the one judge of a pull r
 // default, either spelling mistake would silently leave this check on. docs/config.md#keys states the asymmetry on both
 // rows.
 export const judgeBriefDue = (config, host) =>
-  config?.github?.judgeBrief === 'on' && host?.capabilities?.dispatchRows === true;
+  config?.github?.judgeBrief === 'on' && host?.capabilities?.judgeDispatch === true;
 
 // Why the agent is sent back, or null. `obligation` is the `{ kind, pr, head }` an open `judge_brief` row of this
 // session named, `announced` records it as one the session has now been told of, and `told` is the caller's read of

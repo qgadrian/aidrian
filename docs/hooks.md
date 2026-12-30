@@ -3165,7 +3165,7 @@ nothing more. What the reader cannot tell apart, and why it reads no review reco
 fail-open list.
 
 - **Its switch is asked before any read.** `judgeBriefDue` is `github.judgeBrief` `"on"` together with the host
-  adapter's `dispatchRows`, and the hook asks it before it reads the log's window, opens the
+  adapter's [`judgeDispatch`](providers/adding-a-host.md#the-adapters-fields), and the hook asks it before it reads the log's window, opens the
   [continuation store](handoff.md#continue) or makes any git call, so with `"off"` this check reads nothing: no log
   read, no store open and no git call of its own. It does not make the stop read-free. The
   [review-loop check](#review-loop-check) reads the same bounded window for its own
@@ -3173,11 +3173,15 @@ fail-open list.
   [`github.reviewLoop`](config.md#keys) `"auto"`, the default, and opens the same store, and the two share one window
   read a stop, so turning this switch off removes this check's read and never that one. Only with both off does a
   settled stop read nothing at all. The
-  capability half is the owed read's own reason: a `dispatch` row carrying the brief's mark is the only thing that
-  closes the obligation, so on a host that writes none, as
-  [Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder) writes none, every row would stay open and a
-  session that did dispatch its judge would be reminded anyway. It reaches Claude Code and
-  [OpenCode](providers/opencode.md#hooks), the two hosts whose adapters declare it. The key takes `"on"` or `"off"` and
+  capability half is the one `aidrian pr file-residuals --brief` is itself gated on: that command refuses before it
+  reserves anything or writes a row unless the host declares `judgeDispatch`, so a host without it can hold no
+  `judge_brief` row of its own session and a check due there would read the log for a reminder that can never fire.
+  It also carries the owed read's closure reason, since `judgeDispatch` is the hook writing a `dispatch` row with the
+  host's own agent id and so implies `dispatchRows`: narrowing the gate to it loses no coverage and leaves the check
+  due only where a brief can exist. So it reaches **Claude Code alone**, the one adapter that declares it — on
+  [OpenCode](providers/opencode.md#hooks), which declares `dispatchRows` and not this, and on
+  [Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder), which declares neither, the check is not
+  due and the brief cannot be issued in the first place. The key takes `"on"` or `"off"` and
   no `"ask"`, where its neighbours `markReady` and `reviewLoop` take `"ask"` or `"auto"` and no `"off"`; an invalid
   value falls back to the default, so a value from the wrong row leaves the check on.
 - **Its source.** An open row of the stopping session, read by `judgeBriefObligation` (`lib/dispatch-owed.mjs`) beside

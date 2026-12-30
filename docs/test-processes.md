@@ -89,6 +89,24 @@ git calls and its 7 others together as the rule above counts them, rounded up to
 count even so: the seconds still follow the machine, as the rows above show, and processor load alone costs no
 answers — only writes in that folder do, which is why the rows name both.
 
+<a id="one-runs-loss-is-no-new-largest-count"></a>
+**One run's loss is no new largest count.** That loss is per call, so a run in which those writes keep landing can cost a
+file most of its kept answers at once, and the count it then reads is an order of magnitude past what the margin above
+covers. One selection of 40 files, run twice against the same tree at 1-minute load averages of 54.41 and 52.15, read
+3651 git calls for `test/config-guard.test.mjs` and 530 for `test/audits.test.mjs` in the first and 319 and 21 in the
+second, and a run of the same selection at 9.30 read 320 and 21.
+So a count more than twice the file's entry is read again before it becomes the largest count seen: run the same
+selection a second time, and take the larger of the two readings where the second reaches half the first, the second
+alone where it does not. Against an entry of 800, a first reading of 1800 and a second of 1700 confirm each other, and
+the rule above takes 1800 and puts the entry at 2700; a first of 3651 and a second of 319 do not, the rule takes 319,
+which is under the entry, so the entry stays where it is. What the rerun decides is the entry alone: the run that read
+3651 was over the entry it ran against and exited 1 for it either way, and no later reading takes that back. Both
+readings come from the same selection, since a file run alone and a file run beside 39 others are not the same
+measurement. A count within twice the entry needs no rerun.
+Which file a count belongs to is not what is in doubt. Each file's preload counts in that file's own process and writes
+its own row, so no row can hold what a file running beside it started; `test/test-state.test.mjs` holds one file's row
+to its own two processes while another file of the selection starts nine beside it.
+
 A file over its budget has two ways out. Run its commands and hooks in the test's process
 ([Commands](#commands-in-the-tests-process), [Hooks](#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.

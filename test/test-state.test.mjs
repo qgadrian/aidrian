@@ -12,6 +12,21 @@ const SETUP = path.join(import.meta.dirname, '../scripts/test-state.mjs');
 // With AIDRIAN_TEST_GIT=real, as CI's Node 22 job runs, no call is answered in process.
 const QUICK = { skip: process.env.AIDRIAN_TEST_GIT === 'real' ? `${SKIP_OFF}AIDRIAN_TEST_GIT=real`
   : process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` };
+// The case below starts `/bin/echo`, the cheapest program that is not git, so the row it reads is the preload's count
+// and not a git answer.
+const MARKERS = { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` };
+// Enough that a row holding both files' processes, 11, could not be mistaken for a row holding one file's own count.
+const NOISY = 9;
+
+// `env` for a nested `node --test`, which takes nothing from the run above it. NODE_TEST_CONTEXT and NODE_TEST_WORKER_ID
+// name this process as a test runner's child, and a nested runner that finds either defined warns that run() is
+// recursive and runs no file, so the log would hold no row at all; an empty value is still defined, so each is removed.
+// NODE_OPTIONS goes with them: a shard option there would leave the nested runner one of the two files and the other
+// waiting for a peer that never ran, and a reporter destination there would write over the outer run's own report.
+function runnerEnv(env) {
+  for (const name of ['NODE_TEST_CONTEXT', 'NODE_TEST_WORKER_ID', 'NODE_OPTIONS']) delete env[name];
+  return env;
+}
 
 // The variables a Claude session or a git hook sets around `npm test`. Every one changes what some test sees:
 // the agent name ends up in the hook_deny rows, and GIT_DIR sends a test's `git init --separate-git-dir` to the
@@ -153,6 +168,58 @@ test('with AIDRIAN_TEST_LOG the test setup appends the test file`s start, then i
   assert.deepEqual(start, { file: 'probe.test.mjs', started: true });
   assert.deepEqual({ file: row.file, git: row.git, other: row.other }, { file: 'probe.test.mjs', git: 3, other: 0 });
   assert.ok(Number.isInteger(row.ms) && row.ms > 0, JSON.stringify(row));
+});
+
+// Two test files of one selection, run at --test-concurrency=2 so both are alive at once: `noisy` starts many processes
+// and `quiet` starts two. Each waits for a marker the other wrote before it goes on, so `noisy` starts every one of its
+// processes while `quiet` is still running, and a run that lost that overlap fails here instead of passing on a count
+// nothing compared. A row that carried a neighbour's processes would send a session to raise a budget entry over a
+// number the file never reached (docs/test-processes.md, A count the machine moves).
+test('a file`s row of child processes carries only its own, while another file of the selection starts many beside it', MARKERS, (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-test-rows-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wait = [
+    "const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);",
+    // A marker the other file must have written, so neither goes on alone: 30 s is far past the markers' own cost.
+    "const await_ = (name) => { for (let left = 1500; left > 0; left -= 1) { if (existsSync(path.join(process.cwd(), name))) return; sleep(20); } throw new Error(`${name} never arrived`); };",
+  ];
+  writeFileSync(path.join(dir, 'noisy.test.mjs'), [
+    "import childProcess from 'node:child_process';",
+    "import { existsSync, writeFileSync } from 'node:fs';",
+    "import path from 'node:path';",
+    ...wait,
+    "await_('quiet-alive');",
+    `for (let i = 0; i < ${NOISY}; i += 1) childProcess.execFileSync('/bin/echo', [String(i)], { stdio: 'ignore' });`,
+    "writeFileSync(path.join(process.cwd(), 'noisy-done'), String(process.pid));",
+  ].join('\n'));
+  writeFileSync(path.join(dir, 'quiet.test.mjs'), [
+    "import childProcess from 'node:child_process';",
+    "import { existsSync, writeFileSync } from 'node:fs';",
+    "import path from 'node:path';",
+    ...wait,
+    "writeFileSync(path.join(process.cwd(), 'quiet-alive'), String(process.pid));",
+    "await_('noisy-done');",
+    "for (let i = 0; i < 2; i += 1) childProcess.execFileSync('/bin/echo', [String(i)], { stdio: 'ignore' });",
+  ].join('\n'));
+  const log = path.join(dir, 'files.jsonl');
+  // The preload counts only in a process it loads as the main test file, and only two files running at once can
+  // attribute a process to the wrong one, so the runner and the two files below it are real processes.
+  // process-proof: which file's row a child process lands in is observable in no single process.
+  const run = spawnSync(process.execPath, ['--test', '--import', SETUP, '--test-concurrency=2', 'noisy.test.mjs', 'quiet.test.mjs'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: runnerEnv({ ...process.env, AIDRIAN_TEST_LOG: log, AIDRIAN_TEST_STATE: '' }),
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const lines = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  // Every row, never the last one a file wrote: scripts/run-tests.mjs sums each row and judges each against the budget,
+  // so a row holding a neighbour's count fails the run even where a later, correct row for that file follows it.
+  const rows = lines.filter((line) => line.started !== true).map(({ file, git, other }) => ({ file, git, other }));
+  assert.deepEqual(rows.map(({ file }) => file).sort(), ['noisy.test.mjs', 'quiet.test.mjs'], 'one row a file');
+  assert.deepEqual(rows.find(({ file }) => file === 'quiet.test.mjs'), { file: 'quiet.test.mjs', git: 0, other: 2 }, 'its own two, and none of the neighbour`s');
+  assert.deepEqual(rows.find(({ file }) => file === 'noisy.test.mjs'), { file: 'noisy.test.mjs', git: 0, other: NOISY }, 'what it started itself');
+  const [noisy, quiet] = [readFileSync(path.join(dir, 'noisy-done'), 'utf8'), readFileSync(path.join(dir, 'quiet-alive'), 'utf8')];
+  assert.notEqual(noisy, quiet, 'the two files ran in processes of their own');
 });
 
 test('a timing log that cannot be written when the file exits leaves a passing test file`s exit status 0', (t) => {

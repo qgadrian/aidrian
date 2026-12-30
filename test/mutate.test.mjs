@@ -58,6 +58,8 @@ function repo(t) {
   writeFileSync(path.join(dir, 'src/twin.mjs'), SOURCE);
   linkSync(path.join(dir, 'src/twin.mjs'), path.join(dir, 'src/twinned.mjs'));
   writeFileSync(path.join(dir, 'ignored.txt'), `${NEEDLE}\n`);
+  // A tracked file whose bytes are no UTF-8 text: writing its text back would not write its bytes.
+  writeFileSync(path.join(dir, 'src/bytes.mjs'), Buffer.from([0x2f, 0x2f, 0x20, 0xff, 0x0a]));
   // An ignored file whose own name holds a `*`: as a pathspec it would match the tracked file beside it, and the file
   // written and the file checked out would be two different ones.
   writeFileSync(path.join(dir, 'src/ap*.mjs'), `${NEEDLE}\n`);
@@ -142,6 +144,8 @@ test('a mutation that changes nothing reports no verdict at all, and names which
     [['--file', 'src/nothing.mjs', '--from', NEEDLE], /^mutate: src\/nothing\.mjs could not be read \(ENOENT\)\. Nothing was mutated and nothing ran$/mu],
     // A file git does not track: a checkout of HEAD would not bring it back, so the mutation could not be undone.
     [['--file', 'ignored.txt', '--from', NEEDLE], /^mutate: ignored\.txt names no file git tracks in this worktree, so a restore from HEAD would not bring it back\. Nothing was mutated and nothing ran$/mu],
+    // A file whose bytes do not come back from the text they decode to: a literal is text, and so is the write.
+    [['--file', 'src/bytes.mjs', '--from', '//'], /^mutate: src\/bytes\.mjs is not UTF-8 text, so writing its text back would not write its bytes\. Nothing was mutated and nothing ran$/mu],
     // The same, for a name git would otherwise read as a pattern matching the tracked file beside it.
     [['--file', 'src/ap*.mjs', '--from', NEEDLE], /^mutate: src\/ap\*\.mjs names no file git tracks in this worktree, so a restore from HEAD would not bring it back\. Nothing was mutated and nothing ran$/mu],
     // A symlink would take the write to wherever it points, and give back the link rather than the text.

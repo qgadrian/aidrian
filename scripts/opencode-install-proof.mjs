@@ -13,6 +13,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, stream } from './opencode-proof.mjs';
+import { setupSteps } from './opencode-setup-trace.mjs';
 import { loaded, verifyReference } from './opencode-installed-catalog-proof.mjs';
 import { listeningURL } from './opencode-shell-create-proof.mjs';
 import { stopHost } from './opencode-inflight-proof.mjs';
@@ -83,8 +84,10 @@ export function verifyInstall(dir, paths, trace, results, pinnedRoot) {
       throw new ProbeFailure(`${script} failed`);
     }
   }
+  // A pinned root saw no setup of its own, so neither of the setup's rows is there; this install asks for no session
+  // guards, so the one it did write reports a receipt nothing can be read against.
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ...pinnedRoot ? [] : [['setup', undefined, 5]], ...hooks.map(script => ['run', script, 0]),
+    ...pinnedRoot ? [] : setupSteps(5, 'unregistered'), ...hooks.map(script => ['run', script, 0]),
   ], new ProbeFailure('unexpected hook trace'));
   const source = path.join(dir, 'source/plugins/aidrian/opencode/');
   const ids = Object.keys(readCatalog(pathToFileURL(source)));
@@ -163,7 +166,7 @@ export function verifyCandidate(dir, paths, trace, results) {
   let index = 0;
   const ordered = trace.map(row => row.step === 'run' ? runs[index++] : row);
   assert.deepEqual(ordered.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 6], ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
+    ...setupSteps(6, 'registered'), ['run', hooks[0], 0], ['run', gate, 0], ['run', bash, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', bash, 0], ['run', hooks[1], 0],
     ['run', gate, 2], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
     ['run', gate, 0], ['run', fileGuard, 2], ['refuse', undefined, 'hook'],
@@ -399,7 +402,7 @@ export function verifyStopCandidate(dir, paths, trace, observations) {
   assert.deepEqual(observations, [false, true], new ProbeFailure('unexpected Stop delivery'));
   const stop = stopGuard.script;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 5], ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
+    ...setupSteps(5, 'unregistered'), ['run', hooks[0], 0], ['run', stop, 2], ['send-back', undefined, 'stop'], ['run', stop, 0],
   ], new ProbeFailure('unexpected Stop trace'));
   verifyPackage(dir, paths, [hooks[0], stop, stop], ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
 }
@@ -421,7 +424,7 @@ export function verifyMode(dir, paths, trace, turns, mode) {
   const expected = sampleReminder(ceiling, { ...handoffSettings, mode }, null)?.reason;
   const history = [['user', 'Run the probe']];
   const scripts = [hooks[0], hooks[2]];
-  const steps = [['setup', undefined, 5], ['run', hooks[0], 0]];
+  const steps = [...setupSteps(5, 'unregistered'), ['run', hooks[0], 0]];
   if (mode !== 'off') {
     assert.ok(expected);
     history.push(['assistant', 'Checkpoint ready.'], ['user', expected]);
@@ -474,7 +477,7 @@ export function verifyReset({ sessionID, idle, requests, trace, verdict }) {
     return parts.reduce((count, part) => count + (part.type === 'text' ? part.text.split(expectedReminder).length - 1 : 0), 0);
   }), [0, 1, 0, 0, 1]);
 
-  const start = [['setup', undefined, 5], ['run', hooks[0], 0]];
+  const start = [...setupSteps(5, 'unregistered'), ['run', hooks[0], 0]];
   const clean = ['run', hooks[2], 0];
   const correction = [['run', hooks[2], 2], ['send-back', undefined, 'stop'], clean];
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [

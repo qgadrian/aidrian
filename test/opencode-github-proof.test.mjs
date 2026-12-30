@@ -10,12 +10,20 @@ import { mergeGuards } from '../scripts/opencode-merge-probes.mjs';
 import { childPlan, verifyChild, verifyCombined, verifyGithub } from '../scripts/opencode-github-proof.mjs';
 import { checkout } from '../scripts/opencode-proof.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
+import { observedSetupRows } from './opencode-setup-rows.mjs';
 
 const script = 'hook-mcp-github.mjs';
 const namespaces = ['github', 'plugin_github'];
-const trace = [{ step: 'setup', status: 2 }, ...namespaces.flatMap(() => [
+// Every trace this probe reads opens with the rows the bridge writes at setup, so these fixtures take them from a real
+// setup of plugins/aidrian/opencode/bridge.mjs instead of repeating the probe's expectation back to it: a row the
+// bridge adds, drops or reorders there fails the probe's own comparison here. Each of these setups routes the GitHub
+// guard on the blocking tool hook, which is what it publishes a guard receipt for (test/opencode-setup-rows.mjs).
+const setup = await observedSetupRows(2, 'registered');
+const combinedSetup = await observedSetupRows(6, 'registered');
+const refusals = namespaces.flatMap(() => [
   { step: 'run', script, status: 2 }, { step: 'refuse', status: 'hook' }, { step: 'run', script, status: 0 },
-])];
+]);
+const trace = [...setup, ...refusals];
 const received = namespaces.map((namespace) => ({ namespace, name: 'add_issue_comment',
   arguments: { owner: 'acme', repo: 'notes', issue_number: 7, body: 'probe control' } }));
 const results = [namespaces.flatMap((namespace) => [
@@ -77,7 +85,7 @@ test('a missing refusal, mistaken namespace or extra server call invalidates the
     name: 'merge_pull_request', arguments: sent[2].tool_input }]]) {
     assert.throws(() => verify(trace, sent, results, rows));
   }
-  assert.throws(() => verify(trace.slice(1), sent, results, received));
+  assert.throws(() => verify(trace.slice(setup.length), sent, results, received));
   for (const i of [0, 2]) {
     assert.throws(() => verify(trace, sent, [results[0].with(i, '{"error":{"message":"unknown"}}')], received));
     assert.throws(() => verify(trace, sent, [results[0].with(i + 1, 'failed')], received));
@@ -91,7 +99,7 @@ test('combined session guards must agree on each merge and comment in both names
   const run = (script, status = 0) => ({ step: 'run', script, status });
   const agent = run('hook-agent-gates.mjs');
   const tracker = run('hook-tracker-pre.mjs');
-  const steps = [{ step: 'setup', status: 6 }, run('hook-session-start.mjs'), ...namespaces.flatMap(() => [
+  const steps = [...combinedSetup, run('hook-session-start.mjs'), ...namespaces.flatMap(() => [
     tracker, agent, run(script, 2), { step: 'refuse', status: 'hook' },
     run(script), tracker, agent, run('hook-tracker-post.mjs'),
   ]), run('hook-stop.mjs')];
@@ -126,7 +134,7 @@ for (const kind of ['--child', '--resumed', '--nested']) {
     if (kind === '--nested') dispatches.push({ sessionID: parentID, id: parentID, parentID: 'ses_a', agent: 'general', tool: 'subagent' });
     const events = [...dispatches,
       ...sent.map(({ tool_name }) => ({ sessionID: 'ses_b', id: 'ses_b', parentID, agent: 'general', tool: tool_name }))];
-    const steps = [trace[0], ...trace.slice(1, 4).map(row => row.script ? { ...row, script: 'hook-bash.mjs' } : row), ...trace.slice(1)];
+    const steps = [...setup, ...refusals.slice(0, 3).map(row => row.script ? { ...row, script: 'hook-bash.mjs' } : row), ...refusals];
     const seen = [results[0][0], '(exit code 0)', ...results[0]];
     const run = (rows = events, calls = sent, log = steps, replies = seen, mcp = received, shell = 'pr view 7\n') =>
       verifyChild(rows, log, calls, [replies], mcp, shell, sent[0].cwd, kind);
@@ -146,7 +154,7 @@ for (const kind of ['--child', '--resumed', '--nested']) {
       }
       assert.throws(() => run(events, sent, steps, seen.with(i, '{}')));
     }
-    assert.throws(() => run(events, sent, steps.slice(1)));
+    assert.throws(() => run(events, sent, steps.slice(setup.length)));
     assert.throws(() => run(events, sent, steps, seen, [received[0]]));
     assert.throws(() => run(events, sent, steps, seen, [...received, received[1]]));
     assert.throws(() => run(events, sent, steps, seen, received, 'pr merge 7\npr view 7\n'));

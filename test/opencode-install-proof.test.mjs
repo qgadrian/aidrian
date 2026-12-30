@@ -15,6 +15,15 @@ import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { command, expectation, handoffCall, handoffReminder, installLauncher, knowledgeCall, observeHook, packageVersion, phaseResults,
   postVerdict, restartNotes, revisionPhases, verifyKnowledge, verifyMode, verifyReset, verifyResumed, verifyRevision, verifyRoots, verifyUpgrade, withInstallCleanup,
   stopVerdict, verifyCandidate, verifyDefaultAgents, verifyDelivery, verifyInstall, verifyPrompt, verifyStopCandidate, verifySummary } from '../scripts/opencode-install-proof.mjs';
+import { observedSetupRows } from './opencode-setup-rows.mjs';
+
+// Every trace these probes read opens with the rows the bridge writes at setup, so the fixtures below take them from a
+// real setup of plugins/aidrian/opencode/bridge.mjs instead of repeating the probe's expectation back to it: a row the
+// bridge adds, drops or reorders there fails the probe's own comparison here. A default install routes no tool guard,
+// so it publishes nothing a guard receipt can be read against; the session guards' install routes the blocking tool
+// hook and publishes one (test/opencode-setup-rows.mjs).
+const defaultSetup = await observedSetupRows(5, 'unregistered');
+const guardedSetup = await observedSetupRows(6, 'registered');
 
 const skills = ['skills/session-handoff/SKILL.md', 'skills/session-handoff/references/brief-template.md',
   'skills/session-handoff/references/brief-reread.md', 'skills/session-continue/SKILL.md'];
@@ -306,6 +315,9 @@ test('a resumed turn records a repeated session start and rejects another packag
   // Only a registration or a run of the start hook shows the installation initialised again.
   assert.equal(verifyResumed([setup], [], installed), 'setup');
   assert.equal(verifyResumed([setup, run('hook-session-start.mjs')], paths, installed), 'setup');
+  // The guard receipt a real setup writes beside that row says `unregistered` for a default install, which is also the
+  // name of the step for a hook OpenCode refused. A setup that published nothing is not a lost registration.
+  assert.equal(verifyResumed([...defaultSetup, run('hook-session-start.mjs')], paths, installed), 'setup');
   assert.equal(verifyResumed([run('hook-session-start.mjs')], paths, installed), 'run');
   // OpenCode 2.6.7 runs the names reminder in a resumed turn. It is not a repeated start.
   assert.equal(verifyResumed([run('hook-session-start.mjs'), run('names-reminder.mjs')], [...paths, ...helper], installed), 'run');
@@ -379,7 +391,7 @@ test('installed reset needs two clean corrections around a silent repeat and com
   }));
   Object.assign(idle[3], { type: 'compaction', status: 'completed' });
   const run = (script, status = 0) => ({ step: 'run', script, status });
-  const start = [{ step: 'setup', status: 5 }, run('hook-session-start.mjs')];
+  const start = [...defaultSetup, run('hook-session-start.mjs')];
   const clean = run('hook-stop.mjs');
   const correction = [run('hook-stop.mjs', 2), { step: 'send-back', status: 'stop' }, clean];
   const trace = [...start, ...correction, ...start, run('names-reminder.mjs'), clean, clean, ...start, ...correction];
@@ -654,7 +666,7 @@ for (const mode of ['auto', 'ask', 'off']) test(`installed ${mode} requires exac
   const enabled = mode !== 'off';
   const turns = enabled ? [first, retry(reason(mode))] : [first];
   const stop = status => ({ step: 'run', script: 'hook-stop.mjs', status });
-  const trace = [{ step: 'setup', status: 5 }, { step: 'run', script: 'hook-session-start.mjs', status: 0 }];
+  const trace = [...defaultSetup, { step: 'run', script: 'hook-session-start.mjs', status: 0 }];
   if (enabled) trace.push(stop(2), { step: 'send-back', status: 'stop' });
   trace.push(stop(0));
   const scripts = trace.filter(row => row.step === 'run').map(row => row.script);
@@ -674,7 +686,7 @@ for (const mode of ['auto', 'ask', 'off']) test(`installed ${mode} requires exac
     assert.throws(() => check([first]));
     for (const content of [reason(mode === 'ask' ? 'auto' : 'ask'), reason(mode).slice(1), reason(mode).repeat(2),
       Array(2).fill({ type: 'text', text: reason(mode) })]) assert.throws(() => check([first, retry(content)]));
-    assert.throws(() => check(turns, trace.with(2, stop(0))));
+    assert.throws(() => check(turns, trace.with(defaultSetup.length + 1, stop(0))));
   }
   writeFileSync(path.join(installed, 'lib/session-length.mjs'), 'changed');
   assert.throws(() => check(), /differs from Git/u);
@@ -683,8 +695,11 @@ for (const mode of ['auto', 'ask', 'off']) test(`installed ${mode} requires exac
 test('the installed Stop candidate requires one send-back followed by a clean idle', t => {
   const scripts = ['hook-session-start.mjs', 'hook-stop.mjs', 'hook-stop.mjs'];
   const { dir, paths } = packagePair(t, scripts, ['opencode/routes.mjs', 'lib/stop-announce.mjs']);
-  const trace = [{ step: 'setup', status: 5 }, ...scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }))];
-  trace.splice(3, 0, { step: 'send-back', status: 'stop' });
+  const runs = scripts.map((script, i) => ({ step: 'run', script, status: i === 1 ? 2 : 0 }));
+  runs.splice(2, 0, { step: 'send-back', status: 'stop' });
+  const trace = [...defaultSetup, ...runs];
+  // Each row after the setup by its place among the runs, so the fixture holds whatever rows the setup itself wrote.
+  const at = i => defaultSetup.length + i;
   const check = (steps = trace, seen = [false, true]) => verifyStopCandidate(dir, paths, steps, seen);
   writeFileSync(path.join(dir, 'verdict'), 'first\ninvalid\n');
   assert.throws(() => check(), /unexpected Stop version/u);
@@ -692,8 +707,8 @@ test('the installed Stop candidate requires one send-back followed by a clean id
   check();
   for (const seen of [[false], [false, false], [false, true, true]]) assert.throws(() => check(trace, seen));
   assert.throws(() => check(trace.slice(0, -1)));
-  assert.throws(() => check(trace.with(2, { ...trace[2], status: 0 })));
-  assert.throws(() => check(trace.with(3, { step: 'refuse', status: 'hook' })));
+  assert.throws(() => check(trace.with(at(1), { ...trace[at(1)], status: 0 })));
+  assert.throws(() => check(trace.with(at(2), { step: 'refuse', status: 'hook' })));
 });
 
 test('candidate requires both effects, model delivery and ordered installed hook runs', t => {
@@ -716,20 +731,23 @@ test('candidate requires both effects, model delivery and ordered installed hook
   const replies = [blocked, 'control-ok', refusal(`${agent}\n${trackedReason}`),
     blocked, 'Created file successfully: allowed.md', 'Read file tracked.txt, lines 1-1\n1: original',
     tracked, `Found 1 matches\n${tracked}:\n  Line 1: original`, skills[0]];
-  const trace = [{ step: 'setup', status: 6 }, ...scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }))];
-  for (const index of [11, 9, 4]) trace.splice(index, 0, { step: 'refuse', status: 'hook' });
+  const runs = scripts.map((script, i) => ({ step: 'run', script, status: [2, 6, 7, 9].includes(i) ? 2 : 0 }));
+  for (const index of [10, 8, 3]) runs.splice(index, 0, { step: 'refuse', status: 'hook' });
+  const trace = [...guardedSetup, ...runs];
+  // Each row after the setup by its place among the runs, so the fixture holds whatever rows the setup itself wrote.
+  const at = i => guardedSetup.length + i;
   const check = (results = replies, steps = trace, entries = paths) => verifyCandidate(dir, entries, steps, results);
   check();
-  check(replies, trace.toSpliced(2, 2, trace[3], trace[2]), paths.toSpliced(6, 2, paths[7], paths[6]));
+  check(replies, trace.toSpliced(at(1), 2, trace[at(2)], trace[at(1)]), paths.toSpliced(6, 2, paths[7], paths[6]));
   for (const i of replies.keys()) assert.throws(() => check(replies.with(i, '{}')));
   assert.throws(() => check(replies, trace.toSpliced(-2, 1)));
   assert.throws(() => check(replies.with(6, `${tracked}.other`)), /glob result/u);
   for (const partial of [agent, trackedReason, `${trackedReason}\n${agent}`]) {
     assert.throws(() => check(replies.with(2, refusal(partial))), /combined refusal/u);
   }
-  assert.throws(() => check(replies, trace.toSpliced(4, 1)));
-  assert.throws(() => check(replies, trace.with(8, { ...trace[8], status: 0 })));
-  assert.throws(() => check(replies, trace.toSpliced(3, 1)));
+  assert.throws(() => check(replies, trace.toSpliced(at(3), 1)));
+  assert.throws(() => check(replies, trace.with(at(7), { ...trace[at(7)], status: 0 })));
+  assert.throws(() => check(replies, trace.toSpliced(at(2), 1)));
   assert.throws(() => check(replies, trace, paths.with(1, '/other/hook-bash.mjs')));
   writeFileSync(tracked, 'changed');
   assert.throws(() => check());
@@ -763,7 +781,10 @@ test('Git install requires successful production runs from one unmodified cached
   for (const root of [source, installed]) {
     for (const [name, text] of Object.entries(catalog)) writeFileSync(path.join(root, name), text);
   }
-  const trace = [{ step: 'setup', status: 5 }, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
+  const trace = [...defaultSetup, ...scripts.map(script => ({ step: 'run', script, status: 0 }))];
+  // A pinned root saw no setup of its own, so the comparison drops every row that setup wrote, whichever they are.
+  const runs = trace.slice(defaultSetup.length);
+  const at = i => defaultSetup.length + i;
   const check = (entries = paths, steps = trace, result = ['installed-probe-ok']) => verifyInstall(dir, entries, steps, result);
   check();
   const revision = (steps, pinned) => verifyRevision(dir, paths, steps, ['installed-probe-ok'], pinned);
@@ -772,10 +793,10 @@ test('Git install requires successful production runs from one unmodified cached
   writeFileSync(path.join(dir, 'revisions'), '');
   observeHook(dir, paths[0]);
   revision(trace);
-  revision(trace.slice(1), installed);
-  assert.throws(() => revision(trace.slice(1), source), /tag install moved/u);
+  revision(runs, installed);
+  assert.throws(() => revision(runs, source), /tag install moved/u);
   assert.throws(() => revision(trace, installed), /unexpected hook trace/u);
-  assert.throws(() => revision(trace.slice(1)), /unexpected hook trace/u);
+  assert.throws(() => revision(runs), /unexpected hook trace/u);
   writeFileSync(path.join(source, files[0]), 'second');
   assert.throws(() => revision(trace), /hook-session-start.mjs differs/u);
   writeFileSync(paths[0], 'second');
@@ -787,8 +808,8 @@ test('Git install requires successful production runs from one unmodified cached
   writeFileSync(resolved, path.join(source, 'bin/aidrian'));
   assert.throws(() => revision(trace), /shell and hooks disagree/u);
   assert.throws(() => check(paths, trace, ['private output']), { message: 'unexpected shell result' });
-  assert.throws(() => check(paths, trace.slice(0, 2)), { message: 'unexpected hook trace' });
-  assert.throws(() => check(paths, trace.with(2, { ...trace[2], status: 1 })), { message: 'hook-bash-post.mjs failed' });
+  assert.throws(() => check(paths, trace.slice(0, at(1))), { message: 'unexpected hook trace' });
+  assert.throws(() => check(paths, trace.with(at(1), { ...trace[at(1)], status: 1 })), { message: 'hook-bash-post.mjs failed' });
   assert.throws(() => check(paths, [...trace, { step: 'run', script: 'hook-bash.mjs', status: 0 }]));
   assert.throws(() => check(files.map(name => path.join(source, name))));
   assert.throws(() => check(paths.with(1, path.join(source, files[1]))));

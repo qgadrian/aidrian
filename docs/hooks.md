@@ -3144,7 +3144,8 @@ When the main session ends a settled turn and the dispatch log holds an open
 [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row of that session, and config.json
 [`github.judgeBrief`](config.md#keys) is `"on"`, the default, the Stop hook sends it back once
 (`lib/stop-judge-brief.mjs`). `aidrian pr file-residuals <PR> --brief` reserves the one judge of a pull request head and
-writes that row before it prints the brief, so a session that reserved the judge and never dispatched it stalls with its
+writes that row before it prints the brief — outside a confined issue session, which writes none until the dispatch, as
+the last point below states — so a session that reserved the judge and never dispatched it stalls with its
 own record on disk and nothing reading it, and [the residual floor](config.md#the-residual-floor) makes the stall
 irreversible: the head's one judge is spent the moment the mark is taken, even on a failed append.
 
@@ -3195,6 +3196,16 @@ fail-open list.
   once-a-turn review map does not commit that map on it (`lib/stop-review-loop.mjs` `reviewStepTold`).
 - **It fails open.** Whatever the read cannot stand behind yields no obligation and the stop goes on: a hook never
   breaks a session, so a missed reminder is the direction every failed read takes.
+- **A confined issue session reaches it only once that session attempts the dispatch.** The reminder rests on a row
+  existing, and in a [project run](config.md#project-run)'s confined issue session the sandbox never lets the command
+  write the dispatch log: there `--brief` reserves the judge and prints the brief with no row at all, and the row is
+  written instead by the hook before the Agent call, when the session dispatches the judge
+  (`lib/review/judge-row.mjs`, [the row's page](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued),
+  [the writer path](config.md#the-residual-floor)). So in that one mode the case this check exists for — a brief
+  printed and the judge never dispatched — leaves nothing to read, and the check is silent. What still holds there is
+  the floor itself: a log with no row for that head proves no judge, so the verdict cannot be passed off as recorded
+  and the Human decides. Everywhere else the command writes the row when it reserves, before it prints, and the check
+  covers exactly that stall.
 
 ## Merge hand-back check
 

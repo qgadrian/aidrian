@@ -1008,6 +1008,11 @@ test('a host that records no dispatch row is never reminded from the log', async
 // `aidrian pr file-residuals <PR> --brief`, which reserved the one judge of that head and wrote the row before it
 // printed the brief, and then ended the turn without dispatching the judge. The row is the only durable record of the
 // reservation, and before this check nothing read it.
+//
+// Which session that is: one the command wrote a row for, which is every session but a project run's confined issue
+// session. There the sandbox lets the command write no log, so `--brief` prints with no row and the hook before the
+// Agent call writes one at the dispatch instead (lib/review/judge-row.mjs), and a brief printed and never dispatched
+// leaves this check nothing to read. These cases are the covered mode, and the limit is stated in docs/hooks.md.
 const MARK = `residual-judge acme/notes#42 ${HEAD}`;
 const judgeRowOf = (fields = {}) => ({ event: 'judge_brief', ts: new Date().toISOString(), session_id: 'ses_root',
   main_thread: true, brief_mark: MARK, prompt_sha256: 'f'.repeat(64), ...fields });

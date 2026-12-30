@@ -26,7 +26,11 @@
 // - The judge-brief check (lib/stop-judge-brief.mjs): under config.json `github.judgeBrief` "on", the default, an open
 //   `judge_brief` row of this session names a pull request head whose one judge the session reserved with
 //   `aidrian pr file-residuals <PR> --brief` and whose dispatch the log does not hold (lib/dispatch-owed.mjs
-//   judgeBriefObligation). The agent is sent back once to recheck the review record and dispatch that judge with the
+//   judgeBriefObligation). It rests on that row existing, so in a project run's confined issue session, where the
+//   command writes none and the hook before the Agent call writes it at the dispatch instead
+//   (lib/review/judge-row.mjs), a brief printed and never dispatched leaves nothing to read and this check is silent;
+//   the floor still proves no judge there (docs/hooks.md#judge-brief-check).
+//   The agent is sent back once to recheck the review record and dispatch that judge with the
 //   printed brief's own prompt, never re-rendered and never a second judge, or to end the turn again. It comes fourth,
 //   after the review-loop check and before the merge hand-back check: both are work the run still owes, and when both
 //   are owed the earlier workflow step is named first, with this one following at the next stop. Its switch is asked

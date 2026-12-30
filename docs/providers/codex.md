@@ -146,9 +146,11 @@ declares `dispatchRows` and nowhere else, for the same reason and with the same 
 stay open and a session that did dispatch its judge would be reminded anyway. The heading above still says
 "owed-review reminder" because other pages link to it by that anchor; the gate it describes now serves two checks, and
 the judge brief's own switch, [`github.judgeBrief`](../config.md#keys), is asked before that capability either way.
-The command still writes its row here, as `aidrian pr review` writes its own, so
-[the residual floor](../config.md#the-residual-floor) keeps proving the judge from the log on this host: what is off is
-the reminder, never the proof.
+The command still writes its row here, as `aidrian pr review` writes its own — outside a
+[project run](../config.md#project-run)'s confined issue session, where it writes none and the hook before the Agent
+call writes it at the dispatch instead, so a brief printed and never dispatched leaves no row at all
+([the limit](../hooks.md#judge-brief-check)) — so [the residual floor](../config.md#the-residual-floor) keeps proving
+the judge from the log on this host: what is off is the reminder, never the proof.
 
 The same holds for any host that dispatches agents without recording the row: the gate is the declared capability, never
 the host's name, so a host that gains the row declares it and is reminded with no change to shared code.

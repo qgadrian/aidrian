@@ -1794,9 +1794,13 @@ On `not_run` or `stale_read`, the session hands over its product-manager read, b
   commits the head has too, as when a pull request this one is stacked on lands with a merge commit. The diff then drops what that brought in, and may show
   as a change where the head undoes one of those commits, which the read's diff did not show. The head's content is the same.
   A base branch that gains only commits of its own changes no diff, and a rewritten one may change any of it. A run's
-  preflight and every start ask for a forge rule that holds the default branch to pull requests
-  ([`branch-protection`](project-run-setup.md#forge-rules)), which keeps the signed-in user from rewriting it. Accepted residual: where the team
-  set `projectRun.forgeProtectionAccepted`, or the pull request is based on another branch, a rewritten base branch makes no read stale.
+  Accepted residual: a rewritten base branch makes no read stale, whatever the configuration says. `handedStands`
+  compares the head's commit and the base branch's *name*, so a force push to that branch changes the comparison while
+  both values stay as they were, and the read goes on counting. A run's preflight and every start ask for a forge rule
+  that holds the default branch to pull requests ([`branch-protection`](project-run-setup.md#forge-rules)), which keeps
+  the signed-in user from rewriting it, and [`projectRun.forgeProtectionAccepted`](#keys) says whether a run may start
+  without that rule: both are about the run's own credential, and neither adds a staleness check, so whoever may
+  rewrite that branch makes this read stale with the key set or unset.
   An attended `record` replaces the handed-over read and keeps its own rules, as the Human's answers do: there only the hand-over's own verdicts go stale.
 - No answer of the Human's, `by: "human"`, is ever written from a hand-over.
 

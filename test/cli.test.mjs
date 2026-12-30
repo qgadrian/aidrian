@@ -185,7 +185,7 @@ test('a missing or unknown command, an unknown option, or a stray argument print
     const { status, stdout, stderr } = how === 'process' ? runProcess(args) : await run(args);
     assert.equal(status, 1, args.join(' '));
     assert.equal(stdout, '');
-    assert.match(stderr, /^usage: aidrian <command> \[args\]\n\n {2}aidrian check \[--project DIR\]\n(?: {6}.*\n)+ {2}aidrian init \[--project DIR\]\n(?: {6}.*\n)+ {2}aidrian state \[--project DIR\]\n/);
+    assert.match(stderr, /^usage: aidrian <command> \[args\]\n\n {2}aidrian check \[--project DIR\]\n(?: {6}.*\n)+ {2}aidrian init \[--project DIR\]\n(?: {6}.*\n)+ {2}aidrian state \[--project DIR\] \[--id\]\n/);
     if (expected) assert.match(stderr, expected, args.join(' '));
   }
 });

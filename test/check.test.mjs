@@ -9,6 +9,7 @@ import test from 'node:test';
 import { isNativeOnly, isScreenFile } from '../plugins/aidrian/lib/screen-check.mjs';
 import { isIgnored } from '../plugins/aidrian/lib/git.mjs';
 import { projectAgentWarnings } from '../plugins/aidrian/lib/agent-check.mjs';
+import { projectAt, projectId } from '../plugins/aidrian/lib/project.mjs';
 import { ATTENDED_CAVEAT, EXTERNAL_CAVEAT, PERMISSION_CAVEAT, PRECEDENCE_CAVEAT } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { TARGET_FOLDER } from '../plugins/aidrian/lib/hosts/opencode-agent-files.mjs';
@@ -678,6 +679,69 @@ test('state prints the state folder, with or without a project folder', async (t
   assert.match(stdout.trim(), STATE);
   assert.equal(stdout.trim(), stateLine((await run(['check'], dir)).stdout));
   assert.match((await run(['state'], tmpdir())).stdout.trim(), STATE);
+});
+
+// What the `lesson-triage` re-check step tells a session to run to prove which project a folder is
+// (plugins/aidrian/skills/lesson-triage/references/recheck.md). The two cases below take the command out of that text
+// and derive its answer from lib/project.mjs, so a renamed flag fails the first and a changed id the second.
+const RECHECK = path.join(ROOT, 'plugins/aidrian/skills/lesson-triage/references/recheck.md');
+const proofCommand = () => /`aidrian state --project <folder>([^`]*)`/u.exec(readFileSync(RECHECK, 'utf8'))?.[1].trim().split(' ') ?? [];
+
+test('state --id answers which project a folder is, where a configured state.dir keeps the id out of the folder path', async (t) => {
+  const flags = proofCommand();
+  assert.deepEqual(flags, ['--id'], 'the re-check step proves a folder with aidrian state --project <folder> --id');
+  const dir = exampleRepo(t);
+  const id = projectId(projectAt(dir));
+  assert.match(id, /^[a-z0-9-]+-[0-9a-f]{8}$/u, 'the id lib/project.mjs computes has the documented shape');
+  const asked = await run(['state', '--project', dir, ...flags]);
+  assert.deepEqual([asked.status, asked.stdout.trim(), asked.stderr], [0, id, ''], 'the command prints that id');
+  // The default folder ends in the id, which is why reading it off the path looked safe.
+  assert.equal(path.basename((await run(['state', '--project', dir])).stdout.trim()), id, 'the default folder ends in the id');
+
+  // With state.dir set, the folder is named by the config: its last segment is no project's id, so the old proof,
+  // which compared that segment, refused this folder, which is the right one. The asked id is unchanged.
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: '../moved-state' } }));
+  assert.equal(path.basename((await run(['state', '--project', dir])).stdout.trim()), 'moved-state', 'state.dir names the folder');
+  const moved = await run(['state', '--project', dir, ...flags]);
+  assert.deepEqual([moved.status, moved.stdout.trim(), moved.stderr], [0, id, ''], 'and the id is still the one the project has');
+  assert.notEqual(path.basename((await run(['state', '--project', dir])).stdout.trim()), moved.stdout.trim(), 'which the folder path no longer carries');
+});
+
+test('state --id prints no id for a folder that is not on this machine, where the folder form still answers', async (t) => {
+  const dir = exampleRepo(t);
+  const gone = path.join(dir, 'no-such-project');
+  const refused = await run(['state', '--project', gone, ...proofCommand()]);
+  assert.deepEqual([refused.status, refused.stdout], [1, ''], 'no id is printed, and the exit code says so');
+  assert.equal(refused.stderr, `cannot read the project id: ${gone} is not a folder on this machine\n`, 'and it names the read that failed');
+  // Attribution: the same path through the folder form answers, so the refusal above is the id read's own and not the
+  // command refusing the path.
+  const folder = await run(['state', '--project', gone]);
+  assert.deepEqual([folder.status, folder.stderr], [0, ''], 'the folder form answers for the same path');
+  // The folder checked is the folder looked up. A `..` after a link reaches one folder and collapses to another, and
+  // the lookup collapses it lexically, so the check has to collapse it the same way: `<dir>/link/../sibling` reaches
+  // `<dir>/under/sibling`, which is there, and collapses to `<dir>/sibling`, which is not.
+  mkdirSync(path.join(dir, 'under/sibling'), { recursive: true });
+  symlinkSync(path.join(dir, 'under/here'), path.join(dir, 'link'));
+  mkdirSync(path.join(dir, 'under/here'));
+  // Written out, not through path.join, which collapses the `..` itself: the command reads what argv holds.
+  const crossing = `${path.join(dir, 'link')}/../sibling`;
+  assert.equal(statSync(crossing).isDirectory(), true, 'the given path reaches a folder that is there');
+  assert.equal(existsSync(path.resolve(crossing)), false, 'and collapses to one that is not');
+  const crossed = await run(['state', '--project', crossing, ...proofCommand()]);
+  assert.deepEqual([crossed.status, crossed.stdout], [1, ''], 'no id is read for the folder the path collapses to');
+  assert.equal(crossed.stderr, `cannot read the project id: ${path.resolve(crossing)} is not a folder on this machine\n`, 'and the refusal names that folder');
+
+  // `--project ''` names no folder, and an empty path resolves to the session's own: a checkout variable left unset
+  // and passed quoted would otherwise be answered with the id of wherever the session happens to sit.
+  const blank = await run(['state', '--project', '', ...proofCommand()], dir);
+  assert.deepEqual([blank.status, blank.stdout], [1, ''], 'an empty --project is no folder, not this one');
+  assert.equal(blank.stderr, 'cannot read the project id: --project was given no folder\n', 'and it names what was missing');
+  assert.equal((await run(['state', ...proofCommand()], dir)).stdout.trim(), projectId(projectAt(dir)), 'while no --project at all still names this folder');
+
+  // The step that reads this command leaves such a folder unmatched rather than falling back to the folder path.
+  const text = readFileSync(RECHECK, 'utf8');
+  assert.doesNotMatch(text, /last segment of\s+`aidrian state --project <folder>` is that project's id/u, 'the step no longer reads the id off the state folder path');
+  assert.match(text, /leaves its fix\nunchecked/u, 'and an unmatched folder still leaves the fix unchecked');
 });
 
 test('check names the missing .gitignore line for the local sources file, and for a state folder inside the repository', async (t) => {

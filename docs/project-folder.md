@@ -839,6 +839,12 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 
 `aidrian state` prints the folder. Skills use it to find plans and handoff briefs, and to draft pull request bodies;
 the orchestrator uses it to name each background agent's handoff file.
+`aidrian state --project <folder> --id` prints that folder's `<project-id>` instead, as the plugin computes it, for a
+reader that has to tell which project a folder is: the default folder ends in the id, but `state.dir` names a folder of
+its own, so the id is no part of the path there and the folder's last segment identifies nothing. It writes nothing, and
+the id follows `origin` and the checkout alone, so no setting of `state.dir` moves it. A `--project` that is not a folder
+on this machine has no project to identify, so it prints no id and exits 1, where the folder form still answers, naming
+where that project's state would go whether or not the folder is there yet.
 `aidrian plan` marks a local plan and records outcomes in it ([Marking a plan](#marking-a-plan)).
 `aidrian lesson` adds, lists, resolves, and counts lessons in the inbox ([lessons.md](lessons.md)).
 `aidrian audits` lists the persona audits and records their triage ([personas.md](personas.md#triage)).

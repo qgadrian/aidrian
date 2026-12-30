@@ -3302,8 +3302,10 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   transcript only ([Resume tokens](handoff.md#resume-tokens)).
 
 Which host runs which is [handoff.md's table](handoff.md): Claude Code runs both from its transcript; OpenCode runs the
-reminder at root idle from the running service's history, which gives it the cost ratio too, and from a context sample,
-where only `maxTokens` applies, whenever that read answers nothing ([provider page](providers/opencode.md#the-usage-read-over-the-service)),
+reminder at a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the
+running service's history when its last call is that reply, which gives it the cost ratio too, and from a context sample
+of that reply, where only `maxTokens` applies, whenever that read answers nothing or ends on another call; an idle that
+ends any other way gets neither ([provider page](providers/opencode.md#the-usage-read-over-the-service)),
 and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
 mid-turn and reaches idle below `maxTokens` is not reminded by the token trigger. The cost ratio and the resume pricing
 need a complete usage history, and recording a resume sample needs a Claude Code transcript; with OpenCode's usage

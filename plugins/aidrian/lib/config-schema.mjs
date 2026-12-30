@@ -18,6 +18,21 @@ export const NO_REVIEWER = 'none';
 // rather than the error a read with no answer is (docs/config.md#no-forge-checks).
 export const NO_CHECKS = 'none';
 
+// Why `github.checks` and `github.requiredChecks` contradict each other in `github`, or null: a repository that runs no
+// check on the forge has no check that must pass there. Left to precedence, whichever won would be wrong in one
+// direction - honouring the declaration would read a required check that never reported as a declared absence, and
+// honouring the list would leave the declaration doing nothing - so the pair is an error.
+// Every reader of a config checks the pair here, the working copy's (config.mjs loadConfig) and a commit's alike
+// (config-committed.mjs configFromText), so the two agree on which policies are valid: the declaration is read from a
+// branch and confirmed against the base, and a pair one reader accepted and the other refused would be a policy that
+// counts at one end of that comparison and not the other.
+export function checksPairProblem(github, file) {
+  const required = Array.isArray(github?.requiredChecks) ? github.requiredChecks : [];
+  if (github?.checks !== NO_CHECKS || !required.length) return null;
+  return `${file}: github.checks is "none" while github.requiredChecks has ${required.length} ${required.length === 1 ? 'entry' : 'entries'}: `
+    + 'a repository that runs no check on the forge has no check that must pass there, so clear one of the two';
+}
+
 // The keys of the `git` group: the repository's branches, worktrees, checkout, and commits.
 const GIT_SCHEMA = {
   defaultBranch: 'text',

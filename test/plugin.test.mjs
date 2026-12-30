@@ -552,7 +552,12 @@ test('the rule for a draft and the rule off the draft are each stated once, so n
   // exit 0 on a label sweep, which the same section calls a repository that declares nothing that proves a head.
   const rules = readFileSync(path.join(PLUGIN, 'skills/orchestration/references/review-rules.md'), 'utf8');
   assert.doesNotMatch(rules, /only exit 0 says that head was proven/u, 'the unqualified claim contradicted the empty-requiredChecks case');
-  assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 says every check that must pass ran and passed/u);
+  // Exit 0 is no longer one verdict: `unchecked` shares it and says the forge reported no check of the head at all, so
+  // the sentence that reads proof off exit 0 names the verdict it belongs to, and states the other reading beside it
+  // rather than leaving it to a reader who sees only the number. The pin is the stronger one for that reason, not a
+  // relaxed one: it requires both halves where it required the unqualified claim.
+  assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 with `ready` says every check that must pass ran and passed/u);
+  assert.match(flat(rules), /exit 0 with `unchecked` says the opposite, that the forge reports no check of it at all/u);
   // "every row the forge reported passed" was false twice over. With a skip the policy allows, the verdict is `ready`
   // while that row did not pass: `computeVerdict` leaves it out of the count and names it under `skipped`. And
   // `currentRows` drops a row a later run of the same workflow replaced before the policy sees it, so a failed run with

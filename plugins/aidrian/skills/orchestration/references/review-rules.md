@@ -48,7 +48,9 @@ runs.
 | 4 | `unproven` | A draft no check that must pass has passed on, or one where a row such a check's entry names was held back while another row of it passed. Nothing failed, and nothing was proven either. |
 | 3 | error | No verdict at all: the head, the pull request, or the check rows could not be read. |
 
-Proof is the draft's rule. On a draft, exit 0 says every check that must pass ran and passed, so that head was proven.
+Proof is the draft's rule. On a draft, exit 0 with `ready` says every check that must pass ran and passed, so that head
+was proven; exit 0 with `unchecked` says the opposite, that the forge reports no check of it at all, so read the verdict
+word and never the exit alone.
 Off the draft it says every row it weighed
 passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head, so a row a
 later run of the same workflow replaced is not among them — which is not the same claim: a repository whose config.json
@@ -72,11 +74,15 @@ in config.json (docs/config.md § Naming a check), and there is nothing to fix i
 `unchecked` is the third of these states, and the only one where the forge reports no check at all: a repository that
 declares `github.checks` `"none"` runs its checks somewhere else, so that head owes the forge nothing and is proven by
 nothing there either. The ready step goes on at it, as it does at exit 0 and 4, and the report names the verdict by that
-word and the project's own CI as the evidence; it never calls such a head checked, green, or verified on this verdict.
+word and the project's own CI as the evidence; it never calls such a head checked, green, or verified on this verdict,
+and no step that claims proof — a judge's `land`, a sign-off, a body line, a reply — rests on it. Where a step would
+merge, the Human's explicit request is the only authority, as it always is: nothing merges on this verdict unasked,
+since auto-merge stays off in such a repository for naming no required check (docs/config.md § Auto-merge).
 It is no draft rule, so it does not arrive as `unproven`: a head with no row at all never reaches the rules above.
 Without that declaration the same head is exit 3, the read with no answer it has always been — a repository whose
-workflows are merely late to register answers exactly as one that has none, so only the key a person committed tells
-them apart, and no step may infer it.
+workflows are merely late to register answers exactly as one that has none, so only the declaration tells them apart.
+No step infers it, and no branch grants it to itself: the command takes the key from the checkout it runs in, as it
+takes the three check lists, and counts it only where the base branch commits it too.
 
 ## A ready pull request
 

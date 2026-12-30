@@ -25,11 +25,16 @@ Never add an entry on your own during a merge run.
 `github.checks` says whether the forge reports this repository's checks at all. `"expected"`, the default: a head with
 no check row is a read with no answer, and `aidrian pr checks` exits 3. `"none"`: the repository runs its checks
 somewhere else, such as a pre-push hook that runs the suite, so such a head is `unchecked`, exit 0 — nothing on the
-forge holds it up, and nothing there proves it either, so the report names the project's own CI as the evidence and
-never calls the head green. Only that committed key tells a repository with no checks from one whose workflows are
-merely late to register, so never infer it; and because it names no check that must pass, `requiredChecks` must be
-empty beside it, which keeps auto-merge off in such a repository (`checks`, below). A check the forge does report there,
-such as a deploy app's status, is judged by these lists as always (docs/config.md § No forge checks).
+forge holds it up, and nothing there proves it either. Step 1 goes on to the merge at that verdict, because hard rule 1
+already makes the Human's explicit request the only authority for a merge here and no forge check will ever arrive to
+wait for; what the report may never do is call that head green, checked, or verified. Quote the verdict line as
+printed, which says the forge reports no check and the project's own CI is the evidence. A merge no Human asked for
+cannot reach it at all: auto-merge stays off in such a repository, since its `checks` condition is the default branch
+naming a required check, and this key names none — so `requiredChecks` must be empty beside it, which is a config error
+when it is not. Only the declaration tells a repository with no checks from one whose workflows are merely late to
+register, so never infer it from a wait; and no branch grants it to itself, since the command counts it only where the
+base branch commits it too. A check the forge does report there, such as a deploy app's status, is judged by these
+lists as always (docs/config.md § No forge checks).
 
 ## Auto-merge
 

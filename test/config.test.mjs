@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { commandConfig, committedConfig, committedDecisions, committedQuorumProduct, CONFIG_ERROR, DEFAULTS, loadConfig, malformedGates, resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
+import { commandConfig, committedConfig, committedDecisions, committedQuorumProduct, CONFIG_ERROR, configFromText, DEFAULTS, loadConfig, malformedGates, resolveAutoMerge, strictConfigFromText } from '../plugins/aidrian/lib/config.mjs';
 import { CONTINUE_ROUTES, SCHEMA } from '../plugins/aidrian/lib/config-schema.mjs';
 import { linksOutside } from '../plugins/aidrian/lib/fs.mjs';
 import { loadVocab } from '../plugins/aidrian/lib/decisions.mjs';
@@ -160,6 +160,17 @@ test('github.checks: "expected" by default; "none" declares a repository whose C
   assert.match(one.errors[0], /has 1 entry:/u);
   assert.deepEqual(loadConfig(project(t, { version: 1, github: { requiredChecks: ['Check (Node 22)'] } })).errors, [],
     'a repository that expects checks and names one is the ordinary case');
+  // The same pair, in a config a commit holds: `aidrian pr checks` confirms a working copy's declaration against the
+  // base branch's commit, so a reader that accepted the pair there would confirm a declaration beside the very checks
+  // it contradicts. Both readers call the same check, and a reader whose errors are fatal throws on it.
+  const text = JSON.stringify({ version: 1, github: { checks: 'none', requiredChecks: ['Check (Node 22)', 'Lint'] } });
+  const committed = [];
+  configFromText(text, FILE, committed);
+  assert.deepEqual(committed, [both.errors[0]], 'the committed reader reports what the working copy`s reader reports');
+  assert.throws(() => strictConfigFromText(text, FILE, (error) => error.includes('github.checks')), /github\.checks is "none" while/u);
+  const alone = [];
+  configFromText(JSON.stringify({ version: 1, github: { checks: 'none' } }), FILE, alone);
+  assert.deepEqual(alone, [], 'the declaration alone is valid in a commit too');
 });
 
 test('github.autoMerge: the team ceiling is off by default, with no strategy and no cleanup', () => {

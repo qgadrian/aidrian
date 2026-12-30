@@ -56,9 +56,10 @@ that name too; the question `roles` answers is whether the role exists, before a
 plugin does not ship, such as a project's own, has no body to read here and gets no entry at all. A project that
 overrides a packaged skill still gets the packaged body's roles: the project's own copy is not read.
 
-`unsupported` is the explicit report. It names each capability this host does not offer, read from the adapter's own
-declarations (`capability transcripts`, `capability merge guard unless configured`, `capability handoff continuation`,
-`capability background sessions`, `capability confined project start`), then each required role of a selected skill the
+`unsupported` is the explicit report. It names each capability this host does not offer unconditionally, read from the
+adapter's own declarations (`capability transcripts`, `capability handoff continuation`, `capability background
+sessions`, `capability confined project start`), and one it offers only where an install configures it,
+`capability merge guard unless configured`, then each required role of a selected skill the
 directory's agent list does not offer, as `role aidrian-code-reviewer`. Every line names what is unsupported and nothing
 more: what a session would have been able to do with it is not a readiness fact, and a line that guessed at one would be
 read as a plan. A role reaches the list only from a list that was read.
@@ -4619,10 +4620,12 @@ not one row of the gate.
 So the consequence is worth naming out loud: **on a configured install, a session no person attends will merge once
 every other row passes.** That is what "the configuration decides" means. The machine switch that authorizes it is not
 that session's to write: the [config guard](../hooks.md#agent-gates) refuses the `github.autoMerge` write from a
-subagent and from a main session no Human attends, by a file tool and by a shell command alike, and it runs on every
-tool call of an install that asked for session guards, which is every configured install. What stays writable is an
-attended main session's own write, which is the person whose consent the file records
-([the three tiers](../review.md#merge-trust)).
+subagent and from a main session it **classifies** as unattended, by a file tool and by a shell command alike, and it
+runs on every tool call of an install that asked for session guards, which is every configured install.
+What stays writable is the own write of a main session that guard classifies as attended, which is the person whose
+consent the file records.
+That classification comes from the mark the thing that **started** the session filed, so walking away from an
+interactive session with no mark does not change it ([the three tiers](../review.md#merge-trust)).
 What stays refused whatever the configuration says: work here happens in a task worktree; the workflow and action
 folders at either root and the version script never merge; no host declares `capabilities.judgeDispatch` beside a
 receipt; no receipt state but `live` is exemptable; the `lesson-triage` body stays replaced in both configurations,
@@ -4638,11 +4641,14 @@ anything happens. `test/configured-merge.test.mjs` pins the invocation of both, 
 
 What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
 branches, this machine's own switch, the review record, the checks gate, the
-paths gate and `fromProjects` each still decide. [Merge trust](../review.md#merge-trust) belongs on that list only for a
-session with a **recorded hold**: the gate asks it of a session its unattended mark or driver mark holds, and of no
-other, so the very session the consequence above describes — one a person left, with no hold filed for it — is not asked
-for the bot's pass or the Human's sign-off at all. That is a property of the gate on every host, not of this one, and it
-is why `autopilot`'s shared body is not delivered here.
+paths gate and `fromProjects` each still decide. [Merge trust](../review.md#merge-trust) is on that list in two parts,
+and only one of them turns on a **recorded hold**. The bot limb does not: a settled answer in the review record refuses
+any session, attended or not, because that answer is the loop's word and no session merges on it unasked. The sign-off
+limb does: the gate asks for the Human's sign-off of each flow that wants one, and for the bot's pass on the forge, only
+of a session its unattended mark or driver mark holds — and the waiver path can return an owed sign-off before that
+check is reached. So the session the consequence above describes, one a person left with no hold filed for it, is still
+refused by a settled bot answer and is **not** asked for the sign-off, which is a property of the gate on every host and
+the reason `autopilot`'s shared body is not delivered here.
 A receipt is forgeable by the session it authorizes, since a host
 service and its shell tool run as one uid — it is a discipline boundary, not a security one. Two rules keep that
 contained: the receipt has exactly one reader, this row, and no host declares `capabilities.judgeDispatch` beside a

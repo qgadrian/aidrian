@@ -2184,10 +2184,12 @@ and no new one, and each does a different thing, so a recipe that lists them as 
 
 What a configured install rests on falls in
 three tiers. Proven against the forge, outside the session's reach: the head sha, the check conclusions, the review
-trail, the bot's pass, and both branches' committed `allow`. Proven against files a person wrote: the strategy,
-`requiredChecks`, `includeGuardedPaths`, `fromProjects`, and the machine switch. And accepted, not proven: the host row.
-`requiredChecks` sits in that second tier for what it names, and the gate's refusal of an empty or differing list is in
-the first: that one is read from the default branch on the forge.
+trail, the bot's pass, and the committed `allow`. Proven against files a person wrote: `includeGuardedPaths`,
+`fromProjects`, and the machine switch. And accepted, not proven: the host row.
+**Which branch each is read from differs, and the table above is the answer rather than one rule for all of them.**
+`allow` counts only when the default branch **and** the pull request's base both set it. The strategy and the three
+check lists are the **default branch's**, and the checkout's lists must match them, since `aidrian pr checks` reads the
+checkout's. None of them is read from the base alone, and none from this working copy.
 
 > Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
 > machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row
@@ -2197,10 +2199,17 @@ The second tier is consent and not a boundary: a session can write those files. 
 switch is the [config guard](hooks.md#agent-gates)'s `machineSwitchWriteDenial`, whose first switch is
 `github.autoMerge` itself, and which runs on every tool call of an install that asked for session guards - which is
 every configured install. Measured on this branch, for both a file tool and a shell command: a subagent's write of that
-switch is refused, and so is the write of a main session no Human attends, which is the kind of session a configured
-merge happens in. What stays writable is an **attended** main session's own write, which is the person whose consent
-the file records. Below that switch the committed policy, `allow` with its `strategy` and `requiredChecks`, is read from
-the base branch and so is not this checkout's to change at all.
+switch is refused, and so is the write of a main session the guard **classifies** as unattended, which is the kind of
+session a configured merge happens in.
+Two things that classification is not. It is not "a guard here blocks nothing": where an install registered its guards,
+these writes are refused like any other recognised write, and only a **default** install leaves them unjudged. And it is
+not a reading of whether a person is in the room: the classification comes from the unattended or driver mark the thing
+that **started** the session filed, so walking away from an interactive session with no mark leaves it classified
+attended and leaves its own write of the switch allowed. That remaining case is the person whose consent the file
+records, and it is also why no body that invites an operator to walk away is delivered here.
+Below that switch the committed policy is not this checkout's to change at all, and which branch each key is read from
+is the table above rather than one rule: `allow` on the default branch and the base both, the strategy and the check
+lists on the default branch.
 What this design stops is accidents, drift, and a session whose guards silently went away. Against a session that is
 trying to merge something it should not, the host row stops nothing; the review record, the checks, the paths gate and
 the committed consent are what stop it.

@@ -78,8 +78,8 @@ replaces the earlier one, with the head and base it was of, and it drops nothing
 
 A refusal names what to fix in the items file: fix it and run `record` again. A gh failure, such as "could not read who
 opened", ends the run with its line, with no retry. A refusal that the head or the base moved means the pull request
-changed under the walk: read it again with `aidrian pr resolve '<pr>'` and start again from step 1 on that reading,
-once; the old one only repeats the refusal. When it moves again, stop and report it.
+changed under the walk: read `aidrian pr resolve '<pr>'` and `items --json` again, then start again from step 1 on
+those, once; the old readings only repeat the refusal, or record as a first run. When it moves again, stop and report it.
 
 ### 4. Comment
 

@@ -377,8 +377,12 @@ const LAND_TEST =
   'Read every finding still open on the head, at the head\'s code, and its verdict from `aidrian pr disposition`. ' +
   'Verdict `land` only when every open finding is `accepted_residual`, `acceptable_as_is`, or `drop_unless_cited`, no ' +
   'flow has a `violated` or `unverified` invariant, the result has no `unreviewed_head`, and `aidrian pr checks <n>` ' +
-  'exits 0, the one verdict that says this head was checked: an `unproven` draft, where nothing failed and the checks ' +
-  'that must pass are not all proven on this head, is no ground to land. Give the evidence for each open finding: ' +
+  'exits 0 with one of exactly two verdicts for the reviewed head. `ready` is the one that says the head was checked. ' +
+  '`unchecked`, exit 0 as well, says the forge reports no check of it at all, which config.json `github.checks` "none" ' +
+  'declares: that verdict is no evidence, so `land` on it only with a passing run of this project\'s own CI for that ' +
+  'same SHA, named in the reason, and never on the verdict alone. Any other verdict is no ground to land, an ' +
+  '`unproven` draft included, where nothing failed and the checks that must pass are not all proven on this head. ' +
+  'Give the evidence for each open finding: ' +
   '`path:line` at the head, the round that raised it, and its ' +
   'disposition. The session records `land` and `stop` with `--judge`, naming your agent id.';
 

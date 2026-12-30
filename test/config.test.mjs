@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { commandConfig, committedConfig, committedDecisions, committedQuorumProduct, CONFIG_ERROR, DEFAULTS, loadConfig, malformedGates, resolveAutoMerge } from '../plugins/aidrian/lib/config.mjs';
+import { commandConfig, committedConfig, committedDecisions, committedQuorumProduct, CONFIG_ERROR, configFromText, DEFAULTS, loadConfig, malformedGates, resolveAutoMerge, strictConfigFromText } from '../plugins/aidrian/lib/config.mjs';
 import { CONTINUE_ROUTES, SCHEMA } from '../plugins/aidrian/lib/config-schema.mjs';
 import { linksOutside } from '../plugins/aidrian/lib/fs.mjs';
 import { loadVocab } from '../plugins/aidrian/lib/decisions.mjs';
@@ -138,6 +138,39 @@ test('github.judgeBrief: "on" by default; "off" turns the judge-brief check off;
   assert.match(doc.match(/^\| `github\.reviewLoop` \| (.*)$/mu)[1], /takes `"ask"` or `"auto"` and no `"off"`/u);
   assert.match(doc.match(/^### Changed defaults\n([\s\S]*?)^#{2,3} /mu)[1],
     /`github\.judgeBrief` is new, `"on"`/u);
+});
+
+test('github.checks: "expected" by default; "none" declares a repository whose CI is not on the forge, and names no required check', (t) => {
+  assert.equal(DEFAULTS.github.checks, 'expected', 'a project opts in: every repository is read as reporting its checks on the forge');
+  const { config, errors } = loadConfig(project(t, { version: 1, github: { checks: 'none' } }));
+  assert.deepEqual([errors, config.github.checks], [[], 'none']);
+  for (const checks of ['off', 'local', true, null]) {
+    const loaded = loadConfig(project(t, { version: 1, github: { checks } }));
+    assert.deepEqual(loaded.errors, ['.aidrian/config.json: "github.checks" must be "expected" or "none"'], String(checks));
+    assert.equal(loaded.config.github.checks, 'expected', 'a bad value keeps the default');
+  }
+  // The pair that contradicts itself: a repository that runs no check on the forge has no check that must pass there,
+  // and `aidrian pr checks` reads both keys. Left to precedence, either answer would be wrong in one direction - a
+  // required check that never reported read as a declared absence, or a declaration that does nothing - so it is an
+  // error here, where `aidrian check` reports it and every command that loads the config stops on it.
+  const both = loadConfig(project(t, { version: 1, github: { checks: 'none', requiredChecks: ['Check (Node 22)', 'Lint'] } }));
+  assert.deepEqual(both.errors, ['.aidrian/config.json: github.checks is "none" while github.requiredChecks has 2 entries: '
+    + 'a repository that runs no check on the forge has no check that must pass there, so clear one of the two']);
+  const one = loadConfig(project(t, { version: 1, github: { checks: 'none', requiredChecks: ['Check (Node 22)'] } }));
+  assert.match(one.errors[0], /has 1 entry:/u);
+  assert.deepEqual(loadConfig(project(t, { version: 1, github: { requiredChecks: ['Check (Node 22)'] } })).errors, [],
+    'a repository that expects checks and names one is the ordinary case');
+  // The same pair, in a config a commit holds: `aidrian pr checks` confirms a working copy's declaration against the
+  // base branch's commit, so a reader that accepted the pair there would confirm a declaration beside the very checks
+  // it contradicts. Both readers call the same check, and a reader whose errors are fatal throws on it.
+  const text = JSON.stringify({ version: 1, github: { checks: 'none', requiredChecks: ['Check (Node 22)', 'Lint'] } });
+  const committed = [];
+  configFromText(text, FILE, committed);
+  assert.deepEqual(committed, [both.errors[0]], 'the committed reader reports what the working copy`s reader reports');
+  assert.throws(() => strictConfigFromText(text, FILE, (error) => error.includes('github.checks')), /github\.checks is "none" while/u);
+  const alone = [];
+  configFromText(JSON.stringify({ version: 1, github: { checks: 'none' } }), FILE, alone);
+  assert.deepEqual(alone, [], 'the declaration alone is valid in a commit too');
 });
 
 test('github.autoMerge: the team ceiling is off by default, with no strategy and no cleanup', () => {

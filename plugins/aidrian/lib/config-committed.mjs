@@ -4,7 +4,7 @@
 import { cloneGitProblem } from './attempt-clone.mjs';
 import { DEFAULTS, deepFreeze } from './config-defaults.mjs';
 import { handoffContinueDefault, legacyHandoff, merge } from './config-merge.mjs';
-import { NO_REVIEWER, SCHEMA } from './config-schema.mjs';
+import { checksPairProblem, NO_REVIEWER, SCHEMA } from './config-schema.mjs';
 import { versionProblem } from './config-version.mjs';
 import { isObject } from './fs.mjs';
 import { runGit } from './git.mjs';
@@ -82,6 +82,12 @@ export function configFromText(text, file, errors = []) {
   const config = merge(SCHEMA, DEFAULTS, values, '', file, errors, []);
   config.session = { ...config.session, handoff: handoffContinueDefault(config.session.handoff, values) };
   if (config.github.reviewer === NO_REVIEWER) config.github = { ...config.github, reviewer: null };
+  // The same pair check the working copy's reader makes, so a commit cannot hold a check policy that only one of the
+  // two readers calls valid: `aidrian pr checks` confirms a working copy's `github.checks` "none" against the base
+  // branch's commit, and a reader that accepted the pair there would confirm a declaration beside the checks it
+  // contradicts. A reader whose errors are fatal (strictConfigFromText) then throws on it, as it does on any other.
+  const pair = checksPairProblem(config.github, file);
+  if (pair) errors.push(pair);
   return deepFreeze(config);
 }
 

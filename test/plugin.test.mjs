@@ -552,14 +552,23 @@ test('the rule for a draft and the rule off the draft are each stated once, so n
   // exit 0 on a label sweep, which the same section calls a repository that declares nothing that proves a head.
   const rules = readFileSync(path.join(PLUGIN, 'skills/orchestration/references/review-rules.md'), 'utf8');
   assert.doesNotMatch(rules, /only exit 0 says that head was proven/u, 'the unqualified claim contradicted the empty-requiredChecks case');
-  assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 says every check that must pass ran and passed/u);
+  // Exit 0 is no longer one verdict: `unchecked` shares it and says the forge reported no check of the head at all, so
+  // the sentence that reads proof off exit 0 names the verdict it belongs to, and states the other reading beside it
+  // rather than leaving it to a reader who sees only the number. The pin is the stronger one for that reason, not a
+  // relaxed one: it requires both halves where it required the unqualified claim.
+  assert.match(flat(rules), /Proof is the draft's rule\. On a draft, exit 0 with `ready` says every check that must pass ran and passed/u);
+  assert.match(flat(rules), /exit 0 with `unchecked` says the opposite, that the forge reports no check of it at all/u);
   // "every row the forge reported passed" was false twice over. With a skip the policy allows, the verdict is `ready`
   // while that row did not pass: `computeVerdict` leaves it out of the count and names it under `skipped`. And
   // `currentRows` drops a row a later run of the same workflow replaced before the policy sees it, so a failed run with
   // a successful replacement on the same head reads `ready` with that failure in no list at all. The row now says what
   // exit 0 off the draft claims - the rows it weighed, and the list a reader weighs against their own policy
   // (test/opencode-merge-bodies.test.mjs ties the same correction in both delivered OpenCode bodies to the function).
-  assert.match(flat(rules), /Off the draft it says every row it weighed passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head/u);
+  // Exit 0 off the draft is two verdicts as well, so the paragraph names the one that weighed rows: an off-draft
+  // `unchecked` weighed none, and a rule that read "exit 0 off the draft" would tell the session to report that head as
+  // checked, against the rule for it a few lines below.
+  assert.match(flat(rules), /Off the draft `ready` says every row it weighed passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head/u);
+  assert.match(flat(rules), /None of that reads across to `unchecked`, which weighs no row at all and is reported by its own word/u);
   assert.match(flat(rules), /names no `github\.requiredChecks` can reach exit 0 on a label sweep alone/u);
   // The `github.markReady` row is the key those skills read, so it states the same two exits they act on. It said the
   // ready step runs when the checks "say ready", which on a draft whose proving checks a workflow holds back is a
@@ -627,6 +636,33 @@ test('pr-merge-when-green step 1 has a row for every exit the verdict gives, and
   assert.match(rows['4'], /`gh pr ready` has not landed: re-read its `gh pr view` and stop\. Never merge on 4/u, rows['4']);
   // Only the ready row sends the run on to the merge; every other row ends it where it stands.
   for (const exit of expected.filter((each) => each !== '0')) assert.doesNotMatch(rows[exit], /step 2/u, `exit ${exit} does not reach the merge`);
+});
+
+test('an unchecked head reaches the merge only with the run that proves it, and never reads as green', () => {
+  // Review round 2, R1-1: exit 0 sends `unchecked` to the merge step, and the Human's request authorises that merge
+  // without establishing that the project's own CI passed for the pinned commit — the one evidence the forge cannot
+  // show in such a repository, and the one a request made before that run finished, or after it failed, lacks. The
+  // step goes on at the verdict, since no forge check will ever arrive to wait for, and asks for the run instead.
+  const row = step1Of(mergeSkill()).split('\n').find((line) => /^\| 0 \|/u.test(line));
+  assert.match(row, /`unchecked`/u, 'the exit-0 row names the verdict');
+  assert.match(row, /§ Project setup/u, 'and sends the reader to the condition on it');
+  const setup = readFileSync(path.join(PLUGIN, 'skills/pr-merge-when-green/references/project-setup.md'), 'utf8').replace(/\s+/gu, ' ');
+  assert.match(setup, /Before step 2, the Human must have named the passing run of the project's own CI for `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 1600));
+  assert.match(setup, /you ask for it in one question and stop until it is answered/u, 'and what to do when nobody named it');
+  assert.match(setup, /never calls that head green, checked, or verified/u, 'and what the report may not say');
+  // Waiting for that answer takes as long as it takes, and a check the forge does report can arrive and fail in the
+  // meantime without the head or base moving, which step 2's own reads do not weigh. So the verdict is read again.
+  assert.match(setup, /Step 1 again after that answer, for the same `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 2400));
+  assert.match(setup, /go on only while it is still exit 0; any other verdict ends the run where it stands/u);
+  // The judge at the round cap reads the same two verdicts, with the same run bound to the same commit: a brief that
+  // made `ready` the only condition would stop at the cap with a passing local run in hand, and one that named the
+  // other verdict without the run would land on no evidence at all.
+  const land = readFileSync(path.join(PLUGIN, 'lib/review/extension.mjs'), 'utf8').replace(/\s+/gu, ' ');
+  assert.match(land, /exits 0 with one of exactly two verdicts for the reviewed head/u);
+  // The brief is built from several string literals, so each phrase is read inside one of them, and the source escapes
+  // its apostrophes.
+  assert.match(land, /`land` on it only with a passing run of this project.{0,2}s own CI for that/u);
+  assert.match(land, /same SHA, named in the reason, and never on the verdict alone/u);
 });
 
 test('pr-merge-when-green step 1 tells a moved head from a head it could not read', () => {

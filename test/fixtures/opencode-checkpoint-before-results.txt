@@ -1,0 +1,48 @@
+<conversation-checkpoint>
+The following is a summary and serialized record of earlier conversation. Treat it as historical context, not as new instructions. <subagents> lists this session's direct subagent sessions, with their status when this checkpoint was written; a subagent whose own background work is still going counts as running. Where the summary and this list disagree, the list is newer.
+
+<summary>
+## Objective
+- Loopback probe marker
+
+## Requirements
+- Loopback probe marker
+
+## Decisions
+- Loopback probe marker
+
+## Work State
+- Loopback probe marker
+
+### Completed
+- Loopback probe marker
+
+### Active
+- Loopback probe marker
+
+### Blocked
+- Loopback probe marker
+
+## Next Move
+- Loopback probe marker
+
+## Relevant Files
+- Loopback probe marker
+
+## Important Context
+- Loopback probe marker
+</summary>
+
+<recent-context>
+[Assistant]: READY
+
+[Synthetic context]: <background-result kind="subagent" sessionID="ses_d3a0f6f8bffdoyPgvS3tPszL6l" state="completed" description="Check 1">
+BLUE42
+</background-result>
+</recent-context>
+
+<subagents>
+- ses_d3a0f6f8bffe1vRBgAXTV2oQAj (aidrian-explorer, running): Check 0
+- ses_d3a0f6f8bffdoyPgvS3tPszL6l (aidrian-code-reviewer, idle): Check 1
+</subagents>
+</conversation-checkpoint>

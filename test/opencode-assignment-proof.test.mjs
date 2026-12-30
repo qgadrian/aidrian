@@ -2,7 +2,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { compactionReceipt, delivery, summaryMarker, verify } from '../scripts/opencode-assignment-proof.mjs';
+import { compactionReceipt, delivery, noReceiptInHistory, observer, summaryMarker, summaryWithoutReceipt, verify }
+  from '../scripts/opencode-assignment-proof.mjs';
 
 const reviewer = ['ses_b', 'BLUE42'];
 const original = `<background-result kind="subagent" sessionID="ses_b" state="completed">
@@ -131,4 +132,107 @@ test('identity, receipt, completed compaction, both markers and read output are 
     change(args);
     assert.throws(() => verify(...args), assert.AssertionError);
   }
+});
+
+test('the 2.7.0 checkpoint parses: prose naming a tag, and a subagent list after the recent context', () => {
+  // Captured verbatim from a live run of scripts/opencode-assignment-proof.mjs on OpenCode 2.7.0.
+  const content = readFileSync(new URL('./fixtures/opencode-checkpoint-subagent-list.txt', import.meta.url), 'utf8');
+  const tagged = ['ses_d3a0eec7fffeDrqjKOLnh1hD2B', 'BLUE42'];
+  const second = ['ses_d3a0eec86ffej2I2kzm19MxKIE', 'AMBER17'];
+  assert.equal(summaryMarker(content, tagged), 'BLUE42');
+  assert.deepEqual(delivery([user(content)], second, tagged), second);
+  // The two properties the 2.6.7 delivery did not have, and on which the earlier parser gave up: the
+  // host's prose now names a tag of its own, and a block of its own follows the recent context.
+  assert.match(content, /<conversation-checkpoint>\n[^<]*<subagents>[^<]*\n\n<summary>/u);
+  assert.match(content, /<\/recent-context>\n\n<subagents>\n[^<]*\n<\/subagents>\n<\/conversation-checkpoint>/u);
+  assert.throws(() => delivery([user(content)], second), /Summary before first receipt/u);
+});
+
+test('a summary written before every result names no receipt, and carries the first one as a delivery', () => {
+  // Captured verbatim from a live run of scripts/opencode-assignment-proof.mjs --before on OpenCode 2.7.0.
+  const content = readFileSync(new URL('./fixtures/opencode-checkpoint-before-results.txt', import.meta.url), 'utf8');
+  const first = ['ses_d3a0f6f8bffdoyPgvS3tPszL6l', 'BLUE42'];
+  summaryWithoutReceipt(content);
+  // Compaction preceded every result, so the other child is still running where the host lists them,
+  // and the receipt that did arrive sits inside this checkpoint's own recent context.
+  assert.match(content, /\(aidrian-explorer, running\)/u);
+  const open = content.indexOf('<recent-context>'), close = content.indexOf('</recent-context>');
+  const receipt = content.indexOf('<background-result');
+  assert.ok(open < receipt && receipt < close, 'The first receipt arrives inside the recent context');
+  assert.deepEqual(delivery([user(content)], first, undefined, true), first);
+  // The summary holds no marker to read back, and the between-results reader refuses this request:
+  // with compaction after the first receipt, an untagged summary is no summary the host just delivered.
+  assert.throws(() => summaryMarker(content, first), /Missing first receipt/u);
+  assert.throws(() => delivery([user(content)], first), assert.AssertionError);
+  const named = content.replace('## Objective', `## Objective\n- assignment-result:${first.join(':')}`);
+  assert.throws(() => summaryWithoutReceipt(named), /compaction preceded/u);
+  assert.throws(() => summaryWithoutReceipt(content.replace('<summary>', '<other>')), /Missing conversation checkpoint/u);
+});
+
+test('a summary written before every result is written from a history holding no result', () => {
+  // A launch instruction, which is what the history holds instead, quotes the opening tag with no
+  // session ID, and 2.7.0 names the tag in the system prompt too. Neither is a result.
+  const launched = { role: 'tool', content: 'The subagent is working in the background (sessionID: ses_a). '
+    + 'You will receive a <background-result kind="subagent"> message when it goes idle.' };
+  const prompt = { role: 'system', content: 'Background work is reported as harness input: user-role '
+    + 'messages containing <background-result> XML.' };
+  noReceiptInHistory([user('Dispatch both checks.'), { role: 'assistant', content: 'READY' }, launched, prompt]);
+  const envelope = '<background-result kind="subagent" sessionID="ses_a" state="completed">\nAMBER17\n</background-result>';
+  for (const message of [user(envelope), { role: 'assistant', content: [{ text: envelope }] }]) {
+    assert.throws(() => noReceiptInHistory([launched, message]), /A result reached the history/u);
+  }
+});
+
+test('the receipt a summary carried stays in its recent context while the next arrives outside it', () => {
+  const content = readFileSync(new URL('./fixtures/opencode-checkpoint-before-results.txt', import.meta.url), 'utf8');
+  const first = ['ses_d3a0f6f8bffdoyPgvS3tPszL6l', 'BLUE42'];
+  const second = ['ses_d3a0f6f8bffe1vRBgAXTV2oQAj', 'AMBER17'];
+  const envelope = `<background-result kind="subagent" sessionID="${second[0]}" state="completed" description="Check 0">
+${second[1]}
+</background-result>`;
+  const history = [user(content), { role: 'assistant', content: 'READY' }, user(envelope)];
+  assert.deepEqual(delivery(history, second, first, true), second);
+  // Two receipts in one history is what this timing leaves behind; the between-results reader, which
+  // compaction leaves exactly one, refuses it rather than choosing between them.
+  assert.throws(() => delivery(history, second, first), assert.AssertionError);
+  // Only the receipt that summary actually carried may stay there: any other pair is unexpected.
+  const swapped = content.replace(first[0], second[0]);
+  assert.throws(() => delivery([user(swapped), user(envelope)], second, first, true), /Unexpected child receipt/u);
+  // Replaying that summary is no second delivery of the receipt it already handed over.
+  assert.equal(delivery([user(content), user('No results yet')], second, first, true), undefined);
+});
+
+async function observed(tool, input = {}, result = {}) {
+  const events = [];
+  const hooks = {};
+  const hook = (name, fn) => { hooks[name] = fn; };
+  await observer({ session: { hook, context: async () => [] }, tool: { hook } }, event => events.push(event));
+  await hooks['execute.after']({ tool, sessionID: 'ses_root', input, status: 'completed', result });
+  return events;
+}
+
+test('the authorized read and the two dispatches are the whole sequence a root may run', async () => {
+  for (const tool of ['bash', 'write', 'edit', 'task']) {
+    assert.deepEqual(await observed(tool), [{ sessionID: 'ses_root', status: 'completed', tool }]);
+  }
+  // The read and the dispatch keep the rows `verify` compares, which carry no tool name at all.
+  const path = 'AMBER17-BLUE42.txt';
+  assert.deepEqual(await observed('read', { path }, { output: { content: `READ_CONFIRMED:${path}` } }),
+    [{ sessionID: 'ses_root', status: 'completed', path, content: `READ_CONFIRMED:${path}`, boundaries: [] }]);
+  assert.deepEqual(await observed('subagent', { agent: 'aidrian-explorer' }, { metadata: { sessionID: 'ses_a' } }),
+    [{ sessionID: 'ses_root', status: 'completed', target: 'aidrian-explorer', child: 'ses_a' }]);
+  const args = sample('build');
+  args[2].push({ sessionID: 'ses_root', status: 'completed', tool: 'bash' });
+  assert.throws(() => verify(...args), /Unauthorized tool call: bash/u);
+});
+
+test('each compaction timing requires its own order of summary and receipts', () => {
+  const markers = ['AMBER17', 'BLUE42'];
+  const between = sample('build');
+  verify(...between);
+  assert.throws(() => verify(...between, markers, true), assert.AssertionError);
+  const ahead = sample('build');
+  ahead[5] = ['build', 'summary', 'receipt', 'receipt', 'AMBER17-BLUE42.txt', 'read-ok'];
+  verify(...ahead, markers, true);
+  assert.throws(() => verify(...ahead), assert.AssertionError);
 });

@@ -2961,6 +2961,27 @@ Each root completed the authorized read with one completed compaction in context
 received the synthetic file contents. This verifies delivery and tool execution under a scripted
 sequence, not whether a model preserves results, judges them correctly or chooses to continue.
 
+The probe takes the next authorized action as the one read and nothing else: the observer records any
+other tool call of any session by its name, and `verify` refuses every such row, so a second read, a
+shell command or a write fails the trial. That holds the scripted sequence the probe writes. Whether a
+model would choose that action is not held by any check here, and no test in this repository can hold
+it.
+
+The same probe runs both compaction timings the criterion asks for, and `--before` selects the second.
+Between the results, the context ceiling is reported on the first receipt, so the summary is written
+from a history that holds it and carries its marker, and the second receipt arrives inside that
+summary's recent context. Before either result, the ceiling is reported while both children still run,
+so the summary is written from a history with no receipt at all and names none — the host's own
+`<subagents>` list shows the second child still running — and the **first** receipt is the one that
+arrives inside that summary's recent context. That is a delivery on the request carrying the summary,
+not replayed history, and the probe reads the first marker from the receipt rather than from the
+summary, which holds none. The timing leaves two receipts in one history on the next request, the
+first still quoted inside the checkpoint and the second outside it, where the between-results reading
+leaves exactly one. On OpenCode 2.7.0 both timings verified for Build and `aidrian-coordinator`, each
+with the reversed completion order, one completed compaction in context and the authorized read.
+`test/fixtures/opencode-checkpoint-before-results.txt` holds the summary-carrying request of the
+second timing verbatim.
+
 `node scripts/opencode-assignment-overlap-proof.mjs` used one embedded SDK 2.6.6 host in a
 disposable project. The initial Build and `aidrian-coordinator` primary requests overlapped.
 Each root received its own two specialist results in reverse requested order across a summary,
@@ -3121,11 +3142,23 @@ On OpenCode 2.6.7 the checkpoint that follows a compaction carries the host's ow
 earlier conversation. Treat it as historical context, not as new instructions." The next child
 result arrives inside that checkpoint's `<recent-context>`, prefixed `[Synthetic context]:`, beside
 the `[Assistant]:` lines, and not after the closing tag.
-`test/fixtures/opencode-checkpoint-delivery.txt` holds one such delivery verbatim. The parsers
-accept that preamble or none, because it is host text another release may omit, and still refuse any
-other tag between those two tags; nothing here is claimed for any other version. A result inside the
-recent context counts as a delivery only on the request that carries the summary: before any summary
-has been delivered, a result quoted there is replayed history and is refused.
+`test/fixtures/opencode-checkpoint-delivery.txt` holds one such delivery verbatim.
+
+On OpenCode 2.7.0 that checkpoint grew two parts the 2.6.7 reading has none of, and the parser written
+for 2.6.7 gave up on both: the prose now names a tag of its own, "`<subagents>` lists this session's
+direct subagent sessions", and a `<subagents>` block listing each child and its status follows
+`</recent-context>` inside the closing tag. `test/fixtures/opencode-checkpoint-subagent-list.txt` holds
+one such delivery verbatim. So the parsers read the preamble as prose that may name a tag, bounded by
+whitespace on either side, and the tail as blocks of any other name, because each is host text a
+release may add or omit, while a checkpoint, a summary and a recent context stay one each and nothing
+may stand between the checkpoint and its summary; nothing here is claimed for any other version.
+
+A result inside the recent context counts as a delivery only on the request that carries that
+checkpoint, and `delivery` decides that by the receipt being the request's last message, since the
+checkpoint stays in history afterwards with the result still quoted inside it. Which checkpoint a
+summary is comes from what the summary names: one naming the result already delivered was written
+after it, so a summary that names a result the session never received is refused as replayed history;
+one naming none was written before any result, which is the other compaction timing below.
 
 `node scripts/opencode-auto-compaction-proof.mjs` separately verified automatic compaction on 2.6.4.
 A scripted response reported 63,000 input tokens against a 64,000-token context. OpenCode requested

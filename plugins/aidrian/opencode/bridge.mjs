@@ -401,7 +401,13 @@ function idleSteps(runner, hook) {
       const measure = who.agent === null && !active;
       const usage = measure && runner.historyClient && await readClientUsage(runner.historyClient, sessionID);
       const message = lastAssistantText(messages);
-      const sample = measure && !runner.historyClient && contextSample(messages);
+      // The ceiling, never silence, when a declared client answers nothing: readClientUsage returns null rather than a
+      // partial past visitMessages' byte budget or its deadline, and a stopped service, a refused credential and a
+      // session with no service file read the same way. hook-stop.mjs returns when it has neither the lines nor a
+      // sample, so keying the sample to the client alone would cost the longest sessions the only trigger they have
+      // today. The sample carries session.handoff.maxTokens alone: the cost ratio, the break-even estimate and the
+      // spend figure are unreachable without the lines.
+      const sample = measure && !usage && contextSample(messages);
       // A background task of this root's own is no reason to withhold the step: the idle where several task results land
       // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
       // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.

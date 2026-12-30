@@ -1134,20 +1134,30 @@ test('every page that states the budget pin gives the exact pin the check enforc
   const guide = readFileSync(path.join(ROOT, 'docs/knowledge.md'), 'utf8');
   // Each section's own verdict, not only its explanation: a guide that called either direction off a pin a warning
   // would read as one more wording of the same rule, which is how the drift this case exists for passed review.
-  for (const [anchor, verdict] of [
-    ['shaping-buckets', /a doc past its pin and a doc under its pin are both errors/],
-    ['checks', /both directions off it are errors: a doc past its pin, .*, and a doc under its pin/],
+  for (const [anchor, exception, verdict] of [
+    [
+      'shaping-buckets',
+      /is an error unless it is pinned in `knowledge\.budgets\.baseline` at exactly the size it has now/,
+      /a doc past its pin and a doc under its pin are both errors/,
+    ],
+    [
+      'checks',
+      /is an error, unless it is pinned in `knowledge\.budgets\.baseline` at exactly the size it has now, where it stays a warning and the check passes/,
+      /both directions off it are errors: a doc past its pin, .*, and a doc under its pin/,
+    ],
   ]) {
     const section = anchorSection(guide, anchor);
     assert.ok(section !== null, `docs/knowledge.md answers for #${anchor}`);
     const text = section.join(' ').replace(/\s+/g, ' ');
-    assert.match(text, /pinned in `knowledge\.budgets\.baseline` at exactly the size it has now/, anchor);
+    assert.match(text, exception, `#${anchor} lets a doc at exactly its pin pass`);
     assert.match(text, verdict, `#${anchor} calls both directions off a pin errors`);
     assert.match(text, /a pinned doc may only shrink/, anchor);
     assert.match(text, /the bytes below a pin are room to grow back/, `#${anchor} says why a doc under its pin is one`);
     assert.doesNotMatch(text, /at or under its pin/, `#${anchor} no longer lets a doc under its pin pass`);
   }
-  assert.match(flat('docs/config.md'), /a pin above its doc's size, or on a doc within budget or no longer indexed, is an error naming the pin to lower or drop/);
+  const config = flat('docs/config.md');
+  assert.match(config, /A pinned doc stays a warning while it is at its pin, and fails once it grows past it/);
+  assert.match(config, /a pin above its doc's size, or on a doc within budget or no longer indexed, is an error naming the pin to lower or drop/);
   // And the check itself, which the two pages answer to: under "fail" only a doc at its pin stays a warning, and a
   // reworded message cannot turn either direction into one. test/check.test.mjs runs the same rule through the CLI.
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-budget-pin-'));

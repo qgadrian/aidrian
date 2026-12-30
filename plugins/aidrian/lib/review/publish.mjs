@@ -951,6 +951,12 @@ export function fillWithheld(remote, local) {
     const same = isObject(theirs) && sameHead(result.head, theirs.head);
     if (same) {
       fillKeys(result, theirs, ['contracts', 'cross_notes', 'dropped', 'files']);
+    }
+    // Missing verdict fields belong to one recording, not merely to one pass on this head. Re-attesting can change
+    // its citations, so an older recording cannot supply evidence hidden from the newer copy.
+    const sameRecording = same && Object.hasOwn(result, 'recording') && Object.hasOwn(theirs, 'recording') &&
+      typeof result.recording === 'string' && result.recording.trim() !== '' && result.recording === theirs.recording;
+    if (sameRecording) {
       const localVerdicts = uniqueVerdicts(theirs.verdicts);
       for (const [key, verdict] of uniqueVerdicts(result.verdicts)) fillKeys(verdict, localVerdicts.get(key));
     }

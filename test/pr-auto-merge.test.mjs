@@ -1,5 +1,5 @@
 import '../scripts/test-state.mjs';
-import { privateSupportCopy, withCountedSupport, withDuplicateSupport } from './review-support-fixture.mjs';
+import { privateRerecordedSupport, privateSupportCopy, withCountedSupport, withDuplicateSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -243,6 +243,21 @@ test('ambiguous private restoration cannot clear auto-merge after citation withd
   const adopted = privateSupportCopy(state, ['src/app.js:1', 'src/app.js:2']);
   recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'backer', reviewer: 'backer',
     findings: 0, fixed: 0, verdictsText: JSON.stringify([state.passes.backer.verdicts[0]]), ...adopted });
+  const denied = run(t, r, ['7', '--check', '--json']);
+  assert.equal(denied.code, 1);
+  assert.equal(json(denied).reason, 'review');
+  assert.match(json(denied).why, /incomplete/u);
+  assert.equal(denied.calls.some(([method]) => /merge/iu.test(method)), false);
+});
+
+test('stale recording restoration cannot clear auto-merge after private adoption', (t) => {
+  // process-proof: committed policy and consent must allow before cross-recording adoption reaches the real gate.
+  const r = repo(t);
+  r.record((state) => { finished(state); withCountedSupport(state, HEAD); });
+  assert.equal(run(t, r, ['7', '--check', '--json']).code, 0);
+  const state = readLocalState(r.project, 7, 'acme/notes');
+  recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0,
+    verdictsText: JSON.stringify(state.passes.backer.verdicts), ...privateRerecordedSupport(state) });
   const denied = run(t, r, ['7', '--check', '--json']);
   assert.equal(denied.code, 1);
   assert.equal(json(denied).reason, 'review');

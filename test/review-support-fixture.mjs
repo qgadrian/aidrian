@@ -13,6 +13,13 @@ export function withDuplicateSupport(state, head) {
   return state;
 }
 
+export function privateRerecordedSupport(state) {
+  const newer = structuredClone(state);
+  newer.passes.backer.recording = 'new-backing-recording';
+  newer.passes.backer.verdicts[0].evidence = 'src/app.js:2';
+  return privateSupportCopy(newer, ['src/app.js:2']);
+}
+
 // Persisted authority for consumer and locked-write tests; review-carry-overrule exercises real completing steps.
 export function withCountedSupport(state, head, contaminated = false) {
   const pair = { flow: 'pay', invariant: 'total' };

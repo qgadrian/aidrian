@@ -1,5 +1,5 @@
 import '../scripts/test-state.mjs';
-import { privateSupportCopy, withCountedSupport, withDuplicateSupport } from './review-support-fixture.mjs';
+import { privateRerecordedSupport, privateSupportCopy, withCountedSupport, withDuplicateSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -209,6 +209,26 @@ test('ambiguous private restoration cannot clear the merge hook after citation w
   assert.equal(denied.status, 2, denied.stderr);
   assert.match(denied.stderr, /is `incomplete`/u);
   // process-proof: a refused real pre-tool hook cannot mutate the committed checkout.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+});
+
+test('stale recording restoration cannot clear the merge hook after private adoption', async (t) => {
+  // process-proof: the hook must allow the real committed head before adopting another recording's filtered evidence.
+  const r = repo(t);
+  r.record(5, (state) => withCountedSupport(state, r.commit));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  assert.equal((await hook()).status, 0);
+  const state = readLocalState(r.project, 5, 'acme/notes');
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0,
+    verdictsText: JSON.stringify(state.passes.backer.verdicts), ...privateRerecordedSupport(state) });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  // process-proof: refusal after cross-recording adoption must leave the disposable checkout's actual head intact.
   assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
 });
 

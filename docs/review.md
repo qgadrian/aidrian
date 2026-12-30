@@ -2630,8 +2630,11 @@ which the review step alone writes, are kept from the comment.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
     machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict
-    fields fill only when that flow/invariant/verdict identity occurs exactly once in both copies of the same-head
-    pass. Duplicate identities on either side leave missing citations unavailable: array position, order and a first
+    fields fill only when both copies explicitly hold the same nonempty string recording id on that same-head pass,
+    and the flow/invariant/verdict identity occurs exactly once on each side. Missing, invalid or different recording
+    ids cannot borrow an older attestation's citations. This restriction does not change restoration of unrelated
+    reports or require local evidence for fully available remote verdicts. Duplicate identities on either side leave
+    missing citations unavailable: array position, order and a first
     matching occurrence cannot identify withheld evidence. Surviving remote citations are never overwritten.
     Fully available duplicate verdicts remain usable; another available backer cannot replace an ambiguous mandatory
     backer. A

@@ -11,7 +11,76 @@ import { clean, OPEN, repo } from './review-run-fixture.mjs';
 const head = 'a'.repeat(40);
 const pair = { flow: 'booking', invariant: 'unspecified' };
 const answer = (evidence) => ({ ...pair, verdict: 'holds', evidence, reason: 'checked' });
-const record = (verdicts) => ({ passes: { backer: { head, verdicts } } });
+const record = (verdicts) => ({ passes: { backer: { head, recording: 'same-recording', verdicts } } });
+
+test('withheld verdict restoration requires explicit equal nonempty recording ids', () => {
+  const ids = [undefined, null, '', ' ', 7, false, {}, [], 'record-a', 'record-b'];
+  for (const localId of ids) for (const remoteId of ids) {
+    const local = record([answer('local-citation')]);
+    local.passes.backer.contracts = ['unchanged-report-rule'];
+    const remote = record([answer(undefined)]);
+    delete remote.passes.backer.verdicts[0].evidence;
+    for (const [state, id] of [[local, localId], [remote, remoteId]]) {
+      if (id === undefined) delete state.passes.backer.recording;
+      else state.passes.backer.recording = id;
+    }
+    const allowed = typeof remoteId === 'string' && remoteId.trim() !== '' && remoteId === localId;
+    const filled = fillWithheld(remote, local).passes.backer;
+    assert.equal(filled.verdicts[0].evidence, allowed ? 'local-citation' : undefined, `${JSON.stringify(localId)}/${JSON.stringify(remoteId)}`);
+    assert.equal(filled.evidenceWithheld === true, !allowed);
+    assert.deepEqual(filled.contracts, ['unchanged-report-rule'], 'unrelated same-head report restoration is unchanged');
+    const available = record([answer('remote-citation')]);
+    available.passes.backer.recording = remoteId;
+    assert.equal(fillWithheld(available, local).passes.backer.verdicts[0].evidence, 'remote-citation', 'available evidence never depends on local recording identity');
+  }
+  for (const side of ['local', 'remote']) {
+    const local = record([answer('local-citation')]);
+    const remote = record([answer(undefined)]);
+    delete remote.passes.backer.verdicts[0].evidence;
+    const result = (side === 'local' ? local : remote).passes.backer;
+    delete result.recording;
+    Object.setPrototypeOf(result, { recording: 'same-recording' });
+    assert.equal(fillWithheld(remote, local).passes.backer.evidenceWithheld, true, 'inherited identity is not explicitly present');
+  }
+});
+
+test('a later genuine completion cannot restore its withheld citation from an older recording', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'], require: ['agent:code-reviewer', 'agent:security-engineer'] } };
+  // process-proof: two real completions must mint distinct recording ids before stale-local private adoption.
+  const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 5 }, review: { flows } },
+    change: (write) => write('src/booking/a.js', 'one\ntwo\n') });
+  const first = await r.step({ exec: clean });
+  const citations = ['src/booking/a.js:1', 'src/booking/a.js:2'];
+  const backer = first.dispatch.find((p) => p.agent === 'code-reviewer');
+  const writeBacker = (evidence, more = {}) => recordPass(r.project, { pr: 7, repo: 'o/r', head: first.head,
+    pass: backer.pass, reviewer: backer.agent, findings: 0, fixed: 0, verdictsText: JSON.stringify([answer(evidence)]), ...more });
+  for (const pass of first.dispatch) recordPass(r.project, { pr: 7, repo: 'o/r', head: first.head, pass: pass.pass,
+    reviewer: pass.agent, findings: 0, fixed: 0,
+    verdictsText: JSON.stringify([{ ...answer(citations[0]), verdict: pass === backer ? 'holds' : 'violated' }]) });
+  await r.step({ exec: clean });
+  recordOverrule(r.project, { pr: 7, repo: 'o/r', ...pair, head: first.head, by: 'Tester', reason: 'caller checks' });
+  assert.equal((await r.step({ exec: clean })).status, 'received');
+  const older = readLocalState(r.project, 7);
+  writeBacker(citations[1]);
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete');
+  assert.equal((await r.step({ exec: clean })).status, 'received');
+  const newer = readLocalState(r.project, 7);
+  assert.notEqual(newer.passes[backer.pass].recording, older.passes[backer.pass].recording);
+  const file = recordFile(r.project, 7, 'o/r');
+  for (const mode of ['stale local', 'equal recording', 'fully available']) await t.test(mode, () => {
+    writeFileSync(file, JSON.stringify(mode === 'equal recording' ? newer : older));
+    const remote = { ...structuredClone(newer), revision: newer.revision + 100 };
+    const post = { ...OPEN, checker: { allows: (text) => mode === 'fully available' || text !== citations[1] } };
+    const comments = [{ id: 1, author_association: 'MEMBER', body: summaryBody(remote, null, 'received', post) }];
+    const adopted = readRecord(r.project, 7, comments, 'o/r', OPEN.reading).state;
+    assert.equal(adopted.revision, remote.revision);
+    writeBacker(mode === 'stale local' ? citations[0] : citations[1], { remote: comments, reading: OPEN.reading });
+    const saved = readLocalState(r.project, 7);
+    assert.equal(saved.outcome.status, mode === 'stale local' ? 'incomplete' : 'received', 'fresh recording continuity is allowed only with unchanged available evidence');
+    assert.equal(adopted.passes[backer.pass].verdicts[0].evidence, mode === 'stale local' ? undefined : citations[1]);
+    assert.notEqual(saved.passes[backer.pass].recording, newer.passes[backer.pass].recording, 'the positive replacement really minted another recording');
+  });
+});
 
 test('withheld verdict restoration requires one identity occurrence on both sides', () => {
   const cases = [

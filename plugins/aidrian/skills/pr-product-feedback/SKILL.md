@@ -71,6 +71,12 @@ item of step 2. Run `aidrian pr product-feedback record '<pr>' --report <report 
 `--report` when no persona ran. With no report and no item: `record '<pr>' --none-found --read-by product-manager`, only
 after a product-manager read actually ran in step 2. When it did not, record nothing, and end the run saying why.
 
+A second `record` **adds** to the earlier one's items, correcting no read: without `--supersede`, a fresh read of a
+branch that has meanwhile settled what the first read raised leaves more owed than before. So when `items --json` showed
+a record already, add `--supersede`, which needs this run's own product read: each product-manager item of the earlier
+read that this one did not find again, and nobody has decided, is marked and owed nothing. It drops nothing and touches
+no decision.
+
 A refusal names what to fix in the items file: fix it and run `record` again. A gh failure, such as "could not read who
 opened", ends the run with its line, with no retry. A refusal that the head moved means the
 pull request changed under the walk: start again from step 1, once; when it moves again, stop and report it.

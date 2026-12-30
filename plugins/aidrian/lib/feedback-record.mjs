@@ -94,8 +94,8 @@ export const humanAnswer = (item, entry) => (humanDecision(entry) && itemState(i
 // A re-check confirmed at another head than the one the item was found at. It reads no ancestry.
 const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confirmed' && typeof rechecked.head === 'string' && rechecked.head !== head;
 
-// Where an item stands, from its kind and its decision: `answered`, `unanswered`, or `not_rechecked`, a fix-now that
-// otherwise counts and has no confirmed re-check. A decision with no `by` is the session's. A decision the record found
+// Where an item stands, from its kind and its decision: `answered`, `unanswered`, `superseded`, or `not_rechecked`, a
+// fix-now that otherwise counts and has no confirmed re-check. A decision with no `by` is the session's. A decision the record found
 // under the item's key when it adopted it, and did not copy there itself, is no answer until another replaces it, and a
 // verdict it settled still holds (heldFor): a session's decision a held item cannot take, such as fix-now, does not count.
 // `decidedBy` is the team's review.productFeedback.decidedBy, as `status` reads it from GitHub: with `product-manager`,
@@ -103,9 +103,13 @@ const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confi
 // with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
 // defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
 // (HANDED) counts only with `product-manager`, so the opt-in off lets no session data answer, and with `handed` (handedStands).
+// `superseded` is a product-manager item a later read of the same pull request did not find again, which `record
+// --supersede` marked with that read (`superseded`, { at, head }): the fresh read stands for it, so it is owed no answer.
+// A decision outranks the mark, on every path: the mark is read only where there is no final decision, so it hides no
+// answer, keeps none from being written, and changes what humanAnswer reads for no item, which needs one to get this far.
 export function itemState(item, entry, { decidedBy = 'human', handed = false } = {}) {
   const decision = entry?.decision;
-  if (!FINAL.includes(decision)) return 'unanswered';
+  if (!FINAL.includes(decision)) return isObject(item.superseded) ? 'superseded' : 'unanswered';
   if (isObject(item.unasked_decision) && sameDecision(entry, item.unasked_decision)) return 'unanswered';
   const manager = decidedBy === PRODUCT_MANAGER;
   const counts = ({ via }) => via !== HANDED || (manager && handed);

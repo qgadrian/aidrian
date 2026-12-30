@@ -577,6 +577,76 @@ test('record keeps every unanswered item and never lowers a kind', (t) => {
   assert.equal(readFileSync(r.file, 'utf8'), '{ broken');
 });
 
+// The read a branch overtook: the docs did not settle three choices, the branch wrote the rules into the docs, and a
+// fresh read finds them settled and one new choice in their place. Without `--supersede` that second `record` adds its
+// items beside the first read's, which leaves more owed than before, so re-reading makes the gate worse. With it, the
+// fresh read replaces the earlier product-manager read: each item it did not find again is marked with this read and
+// owed nothing, and the record keeps every one of them.
+test('record --supersede marks the product-manager items a fresh read did not find again, and the record keeps them', (t) => {
+  const r = repo(t);
+  const choice = (title) => ({ source: 'product-manager', title, kind: 'choice' });
+  const first = [choice('Who may cancel a booking'), choice('What a cancelled table shows'), choice('When a refund is owed')];
+  assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, first)]).code, 0);
+  assert.equal(status(t, r).json.owed.length, 3, 'the docs settle none of the three');
+
+  // The branch wrote those rules into the docs. The fresh read finds one new choice, and none of the three.
+  const fresh = itemsFile(r, [choice('Which refund reaches a split bill')], 'fresh.json');
+  const added = run(t, r, ['record', '7', '--items', fresh, '--supersede']);
+  assert.equal(added.code, 0, added.err.join('\n'));
+  assert.match(added.out.join('\n'), /recorded 4 items for #7 at .*, superseding 3 the earlier read found/u);
+  const owed = status(t, r).json.owed;
+  assert.deepEqual(owed.map(({ id, title }) => [id, title]), [['PF4', 'Which refund reaches a split bill']], 'the fresh read is what is owed, and nothing beside it');
+  const after = recordOf(r);
+  assert.equal(after.items.length, 4, 'every item of the earlier read is kept: the record is the audit trail of both');
+  assert.deepEqual(after.items.map(({ superseded }) => superseded?.head ?? null), [HEAD, HEAD, HEAD, null]);
+  assert.equal(after.items[0].superseded.at, after.recorded_at, 'the mark names the read that replaced it');
+  assert.ok(!('superseded' in after.items[3]), 'an item this read found carries no mark at all');
+  const listed = run(t, r, ['items', '7', '--json']);
+  const read = JSON.parse(listed.out.join('\n')).items;
+  assert.deepEqual(read.map(({ state }) => state), ['superseded', 'superseded', 'superseded', 'unanswered']);
+  assert.deepEqual(read[0].superseded, after.items[0].superseded, 'a reader tells a superseded read from the live one');
+  assert.deepEqual([read[0].command, read[0].ask], [null, null], 'nothing to ask about a superseded item');
+
+  // A read that finds the gap again takes the mark off: this read did find it.
+  const again = itemsFile(r, [choice('Who may cancel a booking')], 'again.json');
+  assert.equal(run(t, r, ['record', '7', '--items', again]).code, 0);
+  assert.ok(!('superseded' in recordOf(r).items[0]), 'the mark goes off the item this read found again');
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1', 'PF4']);
+});
+
+test('--supersede never marks an item that holds a decision, and needs this run\'s own product-manager read', (t) => {
+  const r = repo(t);
+  const choice = (title) => ({ source: 'product-manager', title, kind: 'choice' });
+  const items = [choice('Who may cancel a booking'), choice('What a cancelled table shows')];
+  assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, items)]).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Cancelling']).code, 0);
+
+  // A read that found nothing supersedes the rest, and leaves the Human's answer exactly as it stands.
+  const none = run(t, r, [...NONE_FOUND, '--supersede']);
+  assert.equal(none.code, 0, none.err.join('\n'));
+  const after = recordOf(r);
+  assert.ok(!('superseded' in after.items[0]), 'an answered item is never marked');
+  assert.equal(after.items[0].answer.decision, 'documented', 'and keeps the answer the Human gave');
+  assert.equal(after.items[1].superseded.head, HEAD);
+  assert.equal(status(t, r).json.state, 'clear');
+
+  // A session's own decision is no answer on a choice, and is left alone too: a supersede writes none and removes none.
+  rewrite(r, (value) => { delete value.items[1].superseded; value.items[1].answer = { decision: 'drop', reason: 'gone', date: today() }; });
+  assert.equal(run(t, r, [...NONE_FOUND, '--supersede']).code, 0);
+  assert.ok(!('superseded' in recordOf(r).items[1]), 'a session\'s own decision is left alone too');
+  assert.equal(recordOf(r).items[1].answer.decision, 'drop');
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF2'], 'it stays owed, as the table reads it');
+
+  // The flag says a product-manager read replaced the earlier one, so it needs that read.
+  const bare = run(t, r, ['record', '7', '--items', itemsFile(r, items), '--supersede']);
+  assert.equal(bare.code, 0, 'items of its own are that read');
+  sidecar(r, REPORT, [finding('F1', 'The save button hides')]);
+  const walk = run(t, r, ['record', '7', '--report', REPORT, '--items', itemsFile(r, [{ audit_key: key(REPORT, 'F1') }], 'walk.json'), '--supersede']);
+  assert.equal(walk.code, 3);
+  assert.match(walk.err.join('\n'), /--supersede says this run's product-manager read replaces the earlier one/u);
+  assert.equal(recordOf(r).items.length, 2, 'and nothing was recorded');
+});
+
 test('a second record from a superseding sidecar keeps the open item under the new key with its decision copied, and adds no duplicate', (t) => {
   const r = repo(t);
   recorded(t, r, [finding('F1', 'Hidden save button'), finding('F2', 'Slow bookings list'), finding('F3', 'Confusing words')]);

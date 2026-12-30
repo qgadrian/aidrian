@@ -2142,7 +2142,8 @@ The same holds when a `team` or `paths` refusal is the primary one and this row'
 
 **What an identity check here does not establish.** Both the host's mark and the session id are read from the calling
 process's environment, which a session controls. An id of the right shape with no mark filed under it therefore reads as
-a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust. The
+a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust of
+the kind the hold governs — the paragraph below says which limbs those are, and which apply regardless. The
 refusals above remove the accidental case - an absent or unreadable identity - and not a forged one, and the host
 capability says that such a host delivers the guard, never that the guard ran for this process.
 **"An attended merge asks for no merge trust" is true of one limb and not of the check.** What the hold governs is the
@@ -2258,9 +2259,11 @@ check runs ([the table under Auto-merge](config.md#auto-merge) gives each place 
 `enabled: false` or no file, never a typo.
 
 What that switch still is not: the file sits inside the checkout, the main session writes it directly
-([the config guard](hooks.md#agent-gates) exempts the session with no agent of its own), and it records no issuer, no
+([the config guard](hooks.md#agent-gates) exempts a main session it classifies as attended, and no other), and it
+records no issuer, no
 time, and no expiry, so nothing tells a switch the Human wrote from one a session wrote for itself, and nothing makes it
-lapse. On OpenCode the guard over it blocks nothing ([OpenCode](providers/opencode.md#limits)). Deleting the file is a
+lapse. On OpenCode that guard runs where the install registered its guards and nowhere else: on a default install it
+blocks nothing, and on a configured one it refuses the write as on any host ([OpenCode](providers/opencode.md#limits)). Deleting the file is a
 withdrawal that holds; the file's presence is not proof of the Human's consent, and no check here reads it as proof.
 
 **The team's committed half.** `github.autoMerge.unattendedGrant.until` is a day the team commits in

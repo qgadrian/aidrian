@@ -1568,7 +1568,8 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   A glob's folder is read folded as text and where the system lands, so `sub/lnk/../alias*`, with `lnk` a link, is read
   from the folder the link's target is in too. Accepted residual: a `..` after the glob's first wildcard part is a plain
   part to the link walk, which cannot tell where it climbs from a link a wildcard matched.
-- A call without `agent_id` is the main session's, which may still change them.
+- A call without `agent_id` is a main session's, which may still change them — except the machine switches below,
+  which it may change only while the hook also classifies it as attended.
 - A block is [recorded](#recorded-blocks) as `config-guard`, with the file it changes as its reason.
 - With or without gates, no session, attended or not, nor any subagent, may write an [override](#overrides) into a
   host settings file whose `env` reaches every later session's hooks: a Write, Edit, or apply_patch whose input names

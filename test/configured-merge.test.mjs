@@ -321,7 +321,7 @@ test('the configured notice carries the safety rules of the bodies it replaces, 
   // And the opening clause warns a session before it reaches the argument section the rule narrows.
   assert.ok(configuredNotice.includes('the steps below are the shared ones, with one narrowing: the last rule of this notice\nsays where their pull request argument may come from'),
     'the opening clause calls the steps unchanged while a rule below narrows one of them');
-  assert.ok(configuredNotice.trimEnd().endsWith("one that fails the steps' own check stops the run."),
+  assert.ok(configuredNotice.trimEnd().endsWith("stop when the gate's answer names anything else."),
     'the rule the opening clause calls the last one is the last one');
   // And it is the adaptation, not the replaced bodies' form: forbidding substitution outright would contradict steps
   // whose job is to take a reference, and a notice that contradicts its own steps teaches a session to ignore it.
@@ -350,26 +350,42 @@ test('the configured notice carries the safety rules of the bodies it replaces, 
 // Each pattern must be a SOURCING sentence: one that says where the value comes from. A sentence that merely compares
 // the value, such as "the block's `worktree` line is `<path>`", is not one, and the `path` entry used to accept it.
 const GREEN = 'pr-merge-when-green';
+const AUTO = 'pr-auto-merge';
+// `at(keys, file, pattern)` gives each listed site its own entry citing the same sentence. Two sites may legitimately
+// cite one source - every `<n>` of a file comes from step 0's own read - but each site is listed, so a site added later
+// inherits nothing and has to be accounted for.
+const at = (keys, file, pattern) => Object.fromEntries(keys.map((key) => [key, [file, pattern]]));
+const VIEW_NUMBER = /gh pr view --json number -q \.number {19}# `?<n>`?, when the argument names no pull request/u;
+const VIEW_REPO = /gh repo view --json nameWithOwner -q \.nameWithOwner {3,}# when the argument names no repository/u;
 const SOURCED = {
-  [`${GREEN}/SKILL.md:n`]: ['SKILL.md', /gh pr view --json number -q \.number {19}# `?<n>`?, when the argument names no pull request/u],
-  [`${GREEN}/SKILL.md:owner`]: ['SKILL.md', /gh repo view --json nameWithOwner -q \.nameWithOwner {3,}# when the argument names no repository/u],
-  [`${GREEN}/SKILL.md:repo`]: ['SKILL.md', /gh repo view --json nameWithOwner -q \.nameWithOwner {3,}# when the argument names no repository/u],
-  [`${GREEN}/SKILL.md:url`]: ['SKILL.md', /# `?<url>`? from the view/u],
-  [`${GREEN}/SKILL.md:head`]: ['SKILL.md', /`<head>` is step 0's\n`headRefOid`, checked for shape before any gh call/u],
-  [`${GREEN}/SKILL.md:sha`]: ['SKILL.md', /step 2 with `<sha>`, the `head` the command printed/u],
-  [`${GREEN}/SKILL.md:strategy`]: ['SKILL.md', /Then settle the strategy and `keepBranch` as `references\/strategy\.md` says/u],
-  [`${GREEN}/SKILL.md:deadline`]: ['SKILL.md', /Compute the deadline once, `deadline=\$\(\( \$\(date \+%s\) \+ <cap> \* 60 \)\)`, and pass it to every call/u],
-  [`${GREEN}/SKILL.md:path`]: ['references/after-merge.md', /`<path>` is `git rev-parse --show-toplevel`, the session's own worktree/u],
-  [`${GREEN}/references/after-merge.md:head-owner`]: ['references/after-merge.md',
-    /`<head-owner>\/<head-repo>` is `headRepositoryOwner\.login`\/`headRepository\.name` from step 0/u],
-  [`${GREEN}/references/after-merge.md:head-repo`]: ['references/after-merge.md',
-    /`<head-owner>\/<head-repo>` is `headRepositoryOwner\.login`\/`headRepository\.name` from step 0/u],
-  [`${GREEN}/references/after-merge.md:encoded-head`]: ['references/after-merge.md', /`<encoded-head>` is `headRefName` URL-encoded/u],
-  // A reference file reusing its skill's own arguments: sourced where the skill sources them, named here so the reuse
-  // is a statement rather than a gap the scan happens not to notice.
-  [`${GREEN}/references/after-merge.md:n`]: ['SKILL.md', /gh pr view --json number -q \.number {19}# `?<n>`?, when the argument names no pull request/u],
-  [`${GREEN}/references/after-merge.md:owner`]: ['SKILL.md', /gh repo view --json nameWithOwner -q \.nameWithOwner {3,}# when the argument names no repository/u],
-  [`${GREEN}/references/after-merge.md:repo`]: ['SKILL.md', /gh repo view --json nameWithOwner -q \.nameWithOwner {3,}# when the argument names no repository/u],
+  ...at([`${GREEN}/SKILL.md:n#0`, `${GREEN}/SKILL.md:n#1`, `${GREEN}/SKILL.md:n#2`, `${GREEN}/SKILL.md:n#3`, `${GREEN}/SKILL.md:n#4`], 'SKILL.md', VIEW_NUMBER),
+  ...at([`${GREEN}/SKILL.md:owner#0`, `${GREEN}/SKILL.md:owner#1`, `${GREEN}/SKILL.md:owner#2`,
+    `${GREEN}/SKILL.md:repo#0`, `${GREEN}/SKILL.md:repo#1`, `${GREEN}/SKILL.md:repo#2`], 'SKILL.md', VIEW_REPO),
+  // The preflight's own uses cite the comment on the preflight line; the merge command's cite the comment on the merge
+  // line. Collapsing them is what let a change at the merge command pass while the preflight comment stood.
+  ...at([`${GREEN}/SKILL.md:url#0`, `${GREEN}/SKILL.md:url#1`], 'SKILL.md', /# `?<url>`? from the view/u),
+  ...at([`${GREEN}/SKILL.md:url#2`, `${GREEN}/SKILL.md:url#3`], 'SKILL.md', /--match-head-commit <sha> {3}# step 0's <url>/u),
+  [`${GREEN}/SKILL.md:head#0`]: ['SKILL.md', /`<head>` is step 0's\n`headRefOid`, checked for shape before any gh call/u],
+  [`${GREEN}/SKILL.md:sha#0`]: ['SKILL.md', /step 2 with `<sha>`, the `head` the command printed/u],
+  [`${GREEN}/SKILL.md:strategy#0`]: ['SKILL.md', /Then settle the strategy and `keepBranch` as `references\/strategy\.md` says/u],
+  [`${GREEN}/SKILL.md:deadline#0`]: ['SKILL.md', /Compute the deadline once, `deadline=\$\(\( \$\(date \+%s\) \+ <cap> \* 60 \)\)`, and pass it to every call/u],
+  [`${GREEN}/SKILL.md:path#0`]: ['references/after-merge.md', /`<path>` is `git rev-parse --show-toplevel`, the session's own worktree/u],
+  // A command named for a person to run rather than a value the steps substitute. Marked, not excluded, and the case
+  // requires such a site to be inline prose: one inside a fence would be a step, and would need a real source.
+  [`${GREEN}/SKILL.md:run-id#0`]: ['prose', /rerun a failed job with `gh run rerun <run-id>`, fix the test, or rebase/u],
+  ...at([`${GREEN}/references/after-merge.md:head-owner#0`, `${GREEN}/references/after-merge.md:head-owner#1`,
+    `${GREEN}/references/after-merge.md:head-repo#0`, `${GREEN}/references/after-merge.md:head-repo#1`],
+  'references/after-merge.md', /`<head-owner>\/<head-repo>` is `headRepositoryOwner\.login`\/`headRepository\.name` from step 0/u),
+  [`${GREEN}/references/after-merge.md:encoded-head#0`]: ['references/after-merge.md', /`<encoded-head>` is `headRefName` URL-encoded/u],
+  [`${GREEN}/references/after-merge.md:path#0`]: ['references/after-merge.md', /`<path>` is `git rev-parse --show-toplevel`, the session's own worktree/u],
+  // A reference file reusing its skill's own arguments: sourced where the skill sources them, named per site so the
+  // reuse is a statement rather than a gap the scan happens not to notice.
+  ...at([`${GREEN}/references/after-merge.md:n#0`], 'SKILL.md', VIEW_NUMBER),
+  ...at([`${GREEN}/references/after-merge.md:owner#0`, `${GREEN}/references/after-merge.md:repo#0`,
+    `${GREEN}/references/strategy.md:owner#0`, `${GREEN}/references/strategy.md:repo#0`], 'SKILL.md', VIEW_REPO),
+  // The sibling skill's own argument, from its Argument section: the invocation, which is a source like any other.
+  ...at([`${AUTO}/SKILL.md:n#0`, `${AUTO}/SKILL.md:n#1`], 'SKILL.md',
+    /The pull request: a number \(`12` or `#12`\) or a URL\. None: the current branch's\./u),
 };
 
 // Every fenced block of `text`, as its lines, by the same fence rules test/opencode-merge-bodies.test.mjs reads.
@@ -392,43 +408,73 @@ function fencedBlocks(text) {
   return out;
 }
 
-// Every use of a `<placeholder>` in the command blocks of the skill `id`, as `<id>/<file>:<token>`. One entry per file,
-// not one per token: a second use elsewhere is a second thing to source.
-function uses(id) {
+// Every SITE at which the skill `id` substitutes a `<placeholder>` into a command, as `<id>/<file>:<token>#<i>`, `i`
+// counting that token's sites in that file in document order. Per site, not per file and not per token: this is the
+// third shape of this scan, and each earlier one was a level short. Per token searched all prose for one match, so a
+// second use with a different source passed. Per file separated the files but collapsed repeated uses inside one, so
+// changing the source at the merge command left the preflight comment standing and the case still passed.
+// Inline commands count too: a command named in a backtick span is as much a site as one in a fence, and the
+// fenced-only scan missed those.
+function commandLines(text) {
+  const lines = fencedBlocks(text).flat().map((line) => ({ line, fenced: true }));
+  // A backtick span holding a command is as much a site as one in a fence, and the fenced-only scan missed every one:
+  // `gh run rerun <run-id>`, both of `pr-auto-merge`'s, and all of `references/strategy.md`.
+  for (const [, span] of text.matchAll(/`{1,2}([^`\n]+)`{1,2}/gu)) {
+    if (/^(?:gh|git|aidrian|node|npm)\s/u.test(span.trim())) lines.push({ line: span, fenced: false });
+  }
+  return lines;
+}
+
+function sites(id) {
   const folder = path.join(ROOT, 'plugins/aidrian/skills', id);
-  const found = new Set();
+  const found = new Map();
   for (const name of readdirSync(folder, { recursive: true }).map(String).filter((each) => each.endsWith('.md'))) {
-    for (const lines of fencedBlocks(read(`plugins/aidrian/skills/${id}/${name}`))) {
-      for (const line of lines) for (const [, token] of line.matchAll(/<([a-z][\w -]*)>/giu)) found.add(`${id}/${name}:${token}`);
+    const seen = new Map();
+    for (const { line, fenced } of commandLines(read(`plugins/aidrian/skills/${id}/${name}`))) {
+      for (const [, token] of line.matchAll(/<([a-z][\w -]*)>/giu)) {
+        const index = seen.get(token) ?? 0;
+        seen.set(token, index + 1);
+        found.set(`${id}/${name}:${token}#${index}`, { command: line.trim(), fenced });
+      }
     }
   }
   return found;
 }
 
-test('every use of a value the shared merge steps substitute is sourced by one of their own commands', () => {
-  const found = new Set([...uses('pr-merge-when-green'), ...uses('pr-auto-merge')]);
-  // Non-vacuous: the extraction really finds the uses, and the ones the enumerated wording left out are among them.
-  assert.ok(found.size >= 13, `only ${found.size} placeholder uses were extracted from the command blocks`);
-  for (const use of [`${GREEN}/SKILL.md:n`, `${GREEN}/SKILL.md:url`, `${GREEN}/SKILL.md:sha`,
-    `${GREEN}/references/after-merge.md:head-owner`, `${GREEN}/references/after-merge.md:encoded-head`,
-    `${GREEN}/references/after-merge.md:n`]) {
-    assert.ok(found.has(use), `${use} was not extracted, so the scan no longer reads the block that uses it`);
+test('every site at which the shared merge steps substitute a value is sourced by one of their own commands', () => {
+  const found = new Map([...sites(GREEN), ...sites(AUTO)]);
+  // Non-vacuous, and specifically against the two levels this scan was short by: repeated uses inside one file are
+  // separate sites, and an inline command is a site at all.
+  assert.ok(found.size >= 30, `only ${found.size} sites were extracted; the per-file scan saw 16`);
+  for (const site of [`${GREEN}/SKILL.md:url#0`, `${GREEN}/SKILL.md:url#2`, `${GREEN}/SKILL.md:n#4`,
+    `${GREEN}/SKILL.md:run-id#0`, `${GREEN}/references/strategy.md:owner#0`, `${AUTO}/SKILL.md:n#0`]) {
+    assert.ok(found.has(site), `${site} was not extracted, so the scan is a level short again`);
   }
-  // The same token used in two files is two entries, which is the collapse this case had and now does not.
-  assert.ok(found.has(`${GREEN}/SKILL.md:n`) && found.has(`${GREEN}/references/after-merge.md:n`),
-    'the scan no longer sees one token used in two files as two uses');
-  // Each use is sourced by the steps' own words, read from the file the entry names. A use with no entry is one the
-  // rule's source framing has never been checked against: it fails, and whoever added it says where its value comes from.
-  for (const use of found) {
-    const entry = SOURCED[use];
-    assert.ok(entry, `${use} is substituted into a command block and no step says where its value comes from`);
+  // The merge command's `<url>` and the preflight's are different sites with different sourcing sentences, which is
+  // exactly what the per-file version collapsed.
+  assert.notEqual(SOURCED[`${GREEN}/SKILL.md:url#0`][1].source, SOURCED[`${GREEN}/SKILL.md:url#2`][1].source,
+    'the preflight and the merge command cite one sentence again');
+  // Four sites are inline only, so the fenced-only scan would miss them entirely.
+  assert.ok(!found.get(`${GREEN}/references/strategy.md:owner#0`).fenced && !found.get(`${AUTO}/SKILL.md:n#0`).fenced,
+    'the inline sites are being read as fenced, so the scan is not reading spans');
+
+  for (const [site, { command, fenced }] of found) {
+    const entry = SOURCED[site];
+    assert.ok(entry, `${site} substitutes a value into \`${command}\` and no step says where it comes from`);
     const [file, sourcing] = entry;
-    const [id] = use.split('/');
+    const [id] = site.split('/');
+    if (file === 'prose') {
+      // A command handed to a person: the session substitutes nothing, so nothing sources it. It must be prose, since
+      // one inside a fence would be a step the session runs, and that needs a real source.
+      assert.equal(fenced, false, `${site} is marked as a command for a person and sits in a fenced block: \`${command}\``);
+      assert.match(read(`plugins/aidrian/skills/${id}/SKILL.md`), sourcing, `${site}: the sentence that hands it to a person is gone`);
+      continue;
+    }
     assert.match(read(`plugins/aidrian/skills/${id}/${file}`), sourcing,
-      `${use}: the sentence in ${file} that sources it is gone, so re-read what the steps consume`);
+      `${site}: the sentence in ${file} that sources \`${command}\` is gone, so re-read what the steps consume`);
   }
-  // Every entry is used: one left behind after its block went would excuse a use that no longer exists.
-  for (const use of Object.keys(SOURCED)) assert.ok(found.has(use), `${use} has a sourcing entry and no use`);
+  // Every entry has a site: one left behind after its command went would excuse a site that no longer exists.
+  for (const site of Object.keys(SOURCED)) assert.ok(found.has(site), `${site} has a sourcing entry and no site`);
   // The rule itself names the source and no set: no field list, no examples of what may be used, no open "such as".
   const rule = configuredNotice.slice(configuredNotice.indexOf('What these steps act on'));
   assert.ok(rule.includes("comes from their own commands: the argument this run was given, and the answers the `gh` and\n`aidrian` calls below return"), rule);
@@ -445,18 +491,50 @@ test('every use of a value the shared merge steps substitute is sourced by one o
   }
 });
 
+// R5-14, the high: every surface here says the gate is the only thing that decides, and the shared steps require exit 0
+// of an unattended run only. On the Human's path step 0 asks the gate for the choices it left out and step 2 re-asks it
+// only for an unattended run or a branch deletion, so those steps merge with no passing gate. The claim is the feature,
+// so the notice narrows the steps rather than the sentences being corrected.
+test('the configured notice requires a passing gate on every path, which the shared steps do not', () => {
+  assert.ok(configuredNotice.includes("is the only thing that permits a merge, and here it permits EVERY path, the\nHuman's own request included"),
+    'the notice no longer requires the gate on the Human`s path, while every surface says the gate decides');
+  assert.ok(configuredNotice.includes('run it, and merge only on exit 0, with the choices its answer gives'), 'the notice states no requirement to act on');
+  assert.ok(configuredNotice.includes('on this host that request is not enough,\nbecause the person who makes it need not be here when the merge runs'),
+    'the notice does not say why a request is not enough here');
+  // The narrowing is a real difference: the shared steps really do take the Human's request as an authority of its own,
+  // really ask the gate on that path for the optional choices, and really re-ask it only in two cases.
+  const green = read(`plugins/aidrian/skills/${GREEN}/SKILL.md`);
+  assert.match(green, /Merge only on the Human's explicit request to merge, made in this session, or in a run through the `pr-auto-merge` skill\n\s*after `aidrian pr auto-merge --check` exited 0: an unattended run\./u,
+    'the shared hard rule no longer takes the Human`s request as an authority of its own, so re-read the narrowing');
+  assert.match(green, /- The Human's run: they fill only the choices the Human left out\./u,
+    'the shared step 0 no longer uses the gate for the optional choices on that path');
+  assert.match(green, /1\. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again\./u,
+    'the shared step 2 no longer re-asks the gate in two cases only');
+  // And every surface that makes the claim still makes it, so the narrowing is what keeps them true rather than the
+  // claim being quietly dropped.
+  assert.ok(read('plugins/aidrian/scripts/hook-session-start.mjs').includes('is the only thing that decides it'), 'the start line dropped the claim');
+  assert.ok(flat(read('docs/providers/opencode.md')).includes('is the only thing that permits a merge'), 'the host page dropped the claim');
+});
+
 // R4-11: provenance and shape are two questions, and five wordings answered one at a time. The first replaced rule was
 // protecting the shape half - a pasted URL carried `&` to a shell as syntax, and a URL carried a credential - and each
 // rewrite traded more of it away, until the source framing permitted by provenance alone and let a merge URL the Human
 // pasted in good faith through with whatever was in it. The shape sentence stands beside the source one.
 test('the rule answers provenance and shape as two questions, and names no character or format for either', () => {
-  assert.ok(configuredNotice.includes('Provenance is not validation.'), 'the shape question is not asked at all');
-  assert.ok(configuredNotice.includes('Whatever a value came from, the argument a person pasted in good faith included, it is\nchecked for what it is before it reaches a command'),
-    'the shape rule does not cover a value by its provenance, which is the case that let a pasted URL through');
-  assert.ok(configuredNotice.includes("one that fails the steps' own check stops the run"), 'the shape rule names no consequence');
+  assert.ok(configuredNotice.includes('Provenance is not validation, and here is what is checked and what is not.'), 'the shape question is not asked at all');
+  // The first version deferred to "the steps' own check" and implied coverage of every value, while the steps check
+  // one: the head commit. It now says which are checked and which are not, because a rule that defers to checks that
+  // do not exist is the same defect as one that forbade what the steps require, pointing the other way.
+  assert.ok(configuredNotice.includes("The steps check the head commit's shape\nbefore any forge call"), 'the checked value is not named');
+  assert.ok(configuredNotice.includes('they check the pull request, the repository and the\nbase of its answer against the argument they were given'),
+    'the cross-check the gate on every path makes available is not named');
+  assert.ok(configuredNotice.includes('Not checked: the argument itself, before that first call, and\nthe host part of any reference'),
+    'the rule still implies the unchecked values are checked');
+  assert.ok(configuredNotice.includes("report it as given, and stop when the gate's answer names anything else"), 'the residual names no consequence');
+  assert.doesNotMatch(configuredNotice, /one that fails the steps' own check stops the run/u, 'the wording that implied coverage of every value is back');
   // Said once and generally: no character, no format, no length. Enumerating is the instrument that failed three times
   // on the provenance axis, and this axis is where the first replaced rule was right.
-  const shape = configuredNotice.slice(configuredNotice.indexOf('Provenance is not validation.'));
+  const shape = configuredNotice.slice(configuredNotice.indexOf('Provenance is not validation'));
   assert.doesNotMatch(shape, /[&|;$`]|metacharacter|regular expression|[0-9]{2,} characters|hexadecimal|sha-?1|sha-?256/iu,
     `the shape rule enumerates characters or formats: ${shape}`);
   // The steps' own check is what it defers to, and that check is really there.
@@ -664,6 +742,37 @@ test('the recipe says what each key actually does, and claims no key that turns 
     /With none chosen, or a null `strategy`, use the one allowed strategy,\nor with several, `squash`, then `merge`, then `rebase`\./u,
     'the merge steps no longer pick a fallback strategy, so re-read the recipe');
   assert.doesNotMatch(text, /Without it the gate refuses, so it is required, not optional/u, 'the strategy is presented as a refusal again');
+});
+
+// The review rules say the owner fixes every copy of a pattern, not only the flagged line, and four rounds fixed one
+// copy each. These are the four claims, searched for across the repository and held wherever they live - including the
+// orchestrator's OpenCode addon, which is the agent-prompt twin of the start line and said the unconditional thing for
+// four rounds while the start line was corrected twice.
+test('each of the four claims is qualified wherever it lives, not only where it was flagged', () => {
+  // 1. An attended merge asks for no merge trust: true of the limbs the hold governs, and of no others.
+  for (const [file, pattern] of [['docs/review.md', /an attended merge asks for no merge trust of\nthe kind the hold governs/u],
+    ['plugins/aidrian/lib/pr-auto-merge.mjs', /an attended merge asks for no merge trust OF THE KIND THE HOLD GOVERNS/u]]) {
+    assert.match(read(file), pattern, `${file} still says an attended merge asks for no merge trust at all`);
+  }
+  // 2. Every main session is exempt from the machine switches: true of an attended one only.
+  assert.match(read('plugins/aidrian/lib/config-guard.mjs'),
+    /except the machine switches of SWITCHES below, which machineSwitchWriteDenial refuses it too while the\n\/\/ caller classifies it as unattended/u,
+    'the config guard header still exempts every main session');
+  assert.match(read('docs/hooks.md'), /which it may change only while the hook also classifies it as attended/u,
+    'the hooks page still exempts every main session');
+  // 3. The guard here blocks nothing: true of a default install only.
+  assert.match(read('docs/review.md'), /On OpenCode that guard runs where the install registered its guards and nowhere else/u,
+    'the consent section still says the guard here blocks nothing');
+  assert.match(read('docs/review.md'), /exempts a main session it classifies as attended, and no other/u,
+    'the consent section still exempts the session with no agent of its own');
+  // 4. The Human merges here: true where no setup published its guards. The addon is generated, so both sides are held.
+  for (const file of ['plugins/aidrian/agent-addons/orchestrator.opencode.md', 'plugins/aidrian/opencode/agents/aidrian-orchestrator.md']) {
+    const text = read(file);
+    assert.match(text, /Where this install published no session guards, never merge a pull request on OpenCode/u,
+      `${file} still forbids every merge on this host unconditionally`);
+    assert.match(text, /Where it published them, `aidrian pr auto-merge\n--check --json` decides, on every path/u,
+      `${file} does not say what a configured install does`);
+  }
 });
 
 // R2-7 and R2-8: two pages answered their own questions two ways once a configured install existed.

@@ -380,10 +380,10 @@ function toolSteps(runner, hook, given) {
 // and its record is found from the service's own environment alone: one with neither a state folder nor a home names
 // no record, so it reads none rather than the account's. Every failed read is null, never zero usage, and its reason
 // goes no further: the caller sends the context sample instead, and a payload carries no word of the service's.
-// Either source is read only for the idle's own reply (idleReply), and its lines count only when their final row is
-// that reply: a history that ends on anything else, an earlier reply, a newer one, or a compaction boundary that
-// landed while the pages were read, would hand Stop a call or a boundary this idle did not see, so it is null as a
-// failed read is, and the caller sends the idle's sample.
+// Either source is read only for the idle's own reply (idleReply), and its lines count only when their final projected
+// row (the reader omits user messages and pending replies) is that reply: a history that ends on anything else, an
+// earlier reply, a newer one, or a compaction boundary that landed while the pages were read, would hand Stop a call
+// or a boundary this idle did not see, so it is null as a failed read is, and the caller sends the idle's sample.
 // Accepted residual: this read runs on every such root idle, before Stop's own earlier exits, bounded by the route's
 // ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled handoff check.
 async function usageOf(runner, sessionID, replyID) {
@@ -448,8 +448,8 @@ function idleSteps(runner, hook) {
       const message = lastAssistantText(messages);
       // The ceiling, never silence, when the usage read answers nothing: the reader returns null rather than a
       // partial past visitMessages' byte budget or its deadline, and a stopped service, a refused credential, a
-      // session with no service file, a history holding an errored reply with no tokens, and a history whose last call
-      // is not this idle's reply read the same way.
+      // session with no service file, a history holding an errored reply with no tokens, and a history whose final
+      // projected row (the reader omits user messages and pending replies) is not this idle's reply read the same way.
       // hook-stop.mjs returns when it has neither the lines nor a sample, so keying the sample to the read's source
       // would cost the longest sessions the only trigger they have today. The sample carries session.handoff.maxTokens alone: the cost ratio, the break-even estimate and the
       // spend figure are unreachable without the lines.

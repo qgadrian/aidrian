@@ -3286,16 +3286,16 @@ terminal reply, one finished with `stop` or at its output limit with `length` th
 reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). An idle that ends any other way, on a
 compaction alone, a reply cut off before its usage, or an errored reply, reads no history and sends Stop nothing.
 Only request ids, model names, token counts and compaction boundaries reach the shared reminder as `usage_lines`.
-An incomplete read supplies no usage lines, and neither does a history whose final row is not the idle's reply, such
-as an earlier or a newer reply, or a compaction boundary that landed during the read. No history is saved or passed to conversation checks.
+An incomplete read supplies no usage lines, and neither does a history whose final projected row (the reader omits
+user messages and pending replies) is not the idle's reply, such as an earlier or a newer reply, or a compaction boundary that landed during the read. No history is saved or passed to conversation checks.
 A failed, refused or timed-out read, or that mismatched history, falls back to the context sample described below, so
 `maxTokens` can still fire; the cost ratio cannot.
 
 The default server entry has no client of its own, so at the same root idles it reads the session's history from the
 running service instead ([The usage read over the service](#the-usage-read-over-the-service)), with that route's
-ten-second deadline, under the same reply and matching-call conditions. When that read answers nothing or ends on
-another call, it checks `maxTokens` from the idle's own reply, finished with `stop` or `length`. It counts input,
-cache reads and cache writes. A changed completed compaction ID resets the
+ten-second deadline, under the same reply and final-row conditions. When that read answers nothing, or a compaction
+boundary or another call follows the idle's reply, it checks `maxTokens` from the idle's own reply, finished with
+`stop` or `length`. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
 observation establishes a baseline. A compaction during that transition can go undetected.
@@ -4561,16 +4561,16 @@ active, whose last message is a reply finished with `stop`, or at its output lim
 tokens. One gate decides it, `contextSample`, unchanged, with a `length` reply measured as a `stop` one, so its sample
 is the same input and cache total. The embedded entry reads its supplied client with `readClientUsage` at the same
 idles and no others. On either entry, an idle that ends any other way, on a compaction alone, a reply cut off before
-it reported usage, or an errored reply, reads no history: the history's last call would be an earlier idle's, which
-Stop would measure again at a new compaction boundary. A history that is read counts only when its final row is the
-idle's reply: one that ends on anything else, an earlier reply, a newer one, or a compaction boundary that landed while
-its pages were read, is treated as a read that answered nothing. The bridge finds the record from the service process's own environment, `XDG_STATE_HOME`
+it reported usage, or an errored reply, reads no history: the history's final projected row would be an earlier
+idle's call, which Stop would measure again at a new compaction boundary. A history that is read counts only when its
+final projected row (the reader omits user messages and pending replies) is the idle's reply: one that ends on
+anything else, an earlier reply, a newer one, or a compaction boundary that landed while its pages were read, is treated as a read that answered nothing. The bridge finds the record from the service process's own environment, `XDG_STATE_HOME`
 or else `HOME`, and reads none when that environment names neither. Which trigger reaches the session then turns on
 what the read answers:
 
 | The read | What the Stop hook gets | What can fire |
 | --- | --- | --- |
-| `read`, with lines whose final row is the idle's reply | `usage_lines` | The cost ratio with its break-even estimate, and `maxTokens`, as on Claude Code |
+| `read`, with lines whose final projected row is the idle's reply | `usage_lines` | The cost ratio with its break-even estimate, and `maxTokens`, as on Claude Code |
 | `read`, empty, with lines that end on any other row, or any `failed` reason: no record, a stopped service, a 401, a 404, another status, the deadline, the budget, a refused row | `context_sample` of the idle's own reply | `maxTokens` alone |
 | No read: the idle ends on no terminal reply with its tokens, such as a compaction alone, a cut-off reply, or an errored one | Nothing | Nothing, until a later reply finishes |
 

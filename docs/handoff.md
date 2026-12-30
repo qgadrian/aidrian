@@ -17,7 +17,7 @@ Each host runs a different part of this, and only ever for the main session; a s
 | Host | Stop reminder | Plan offer |
 | --- | --- | --- |
 | Claude Code | Reads the transcript: the cost ratio and the `maxTokens` ceiling | Yes, at `ExitPlanMode` |
-| OpenCode | At a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the [running service's history](providers/opencode.md#the-usage-read-over-the-service), or an embedded host's own reader, when that history's last call is that reply: the cost ratio and the `maxTokens` ceiling. When that read answers nothing or ends on another call, from a [context sample](providers/opencode.md#hooks) of that reply, so only `maxTokens` applies. An idle ending any other way, such as on a compaction or an errored reply, gets neither | No: no plan-approval event |
+| OpenCode | At a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the [running service's history](providers/opencode.md#the-usage-read-over-the-service), or an embedded host's own reader, when that history's final projected row (the reader omits user messages and pending replies) is that reply: the cost ratio and the `maxTokens` ceiling. When that read answers nothing, or a compaction boundary or another call follows that reply, from a [context sample](providers/opencode.md#hooks) of that reply, so only `maxTokens` applies. An idle ending any other way, such as on a compaction or an errored reply, gets neither | No: no plan-approval event |
 | Codex | Nothing: its rollout is not read and it supplies no context sample | No |
 
 Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,

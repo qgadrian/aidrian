@@ -3706,11 +3706,12 @@ test('a session whose latest reply errored gets neither usage nor a sample, as t
 });
 
 // The history's usage belongs to the idle only when that idle ends on its own terminal reply, finished with `stop` or
-// at its output limit with its tokens, and the history's last call is that reply: otherwise its last call is an
-// earlier idle's, a newer one's, or one the provider document's table sends nothing for, and the real Stop hook would
-// measure it. Each such idle below has a call past the ceiling in its history, and nothing may fire on it; the
-// output-limited idles fire on their own call. `source` reads that history from the running service, as every entry
-// but the embedded one does, or from a supplied client, as the embedded entry does.
+// at its output limit with its tokens, and the history's final projected row (the reader omits user messages and
+// pending replies) is that reply: otherwise that row is an earlier idle's call, a newer one's, a compaction boundary
+// after it, or a call the provider document's table sends nothing for, and the real Stop hook would measure it. Each
+// such idle below has a call past the ceiling in its history, and nothing may fire on it; the output-limited idles
+// fire on their own call. `source` reads that history from the running service, as every entry but the embedded one
+// does, or from a supplied client, as the embedded entry does.
 async function staleIdles(t, source) {
   const scripts = path.join(PLUGIN, 'scripts');
   const over = serviceReply('msg_a', 20000);
@@ -3718,12 +3719,13 @@ async function staleIdles(t, source) {
     // A completed compaction after a reply that already fired: Stop resets the threshold at the new boundary, and the
     // earlier call would spend that boundary's one firing before the next reply.
     'compaction only': { primed: true, history: [over, { id: 'msg_compact', type: 'compaction', status: 'completed', time: { created: 2 } }] },
-    // A reply stopped before it reported usage: the reader skips it, so the history's last call is the earlier one.
+    // A reply stopped before it reported usage: the reader omits it, so the history's final projected row is the
+    // earlier call.
     'interrupted reply without usage': { history: [over, { id: 'msg_cut', type: 'assistant', time: { created: 2 } }] },
     // An errored reply that still reports usage: the reader keeps it, and the provider document's table sends nothing.
     'errored reply with usage': { history: [{ ...over, finish: 'error' }] },
-    // The idle's own reply is not the history's last call, so the history is not this idle's: Stop gets the idle's
-    // sample, below the ceiling, as a failed read gives it, and never the earlier or newer call past it.
+    // The idle's own reply is not the history's final projected row, so the history is not this idle's: Stop gets the
+    // idle's sample, below the ceiling, as a failed read gives it, and never the earlier or newer call past it.
     'history ends on an earlier reply': { history: [over], idle: [completedReply('msg_new', 1000)], sample: 1000 },
     'history ends on a newer reply': { history: [serviceReply('msg_small', 1000), serviceReply('msg_newer', 20000)],
       idle: [completedReply('msg_small', 1000)], sample: 1000 },

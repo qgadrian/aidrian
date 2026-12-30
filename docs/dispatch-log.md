@@ -238,7 +238,10 @@ an open row of the stopping session names, so that a session which reserved a he
 can be asked to look again instead of stalling with its own record on disk and nothing reading it. It is a reader of its
 own, not another arm of the owed one: this row carries no `repo`, `pr` or `head` field at all, so the repository, pull
 request and head come out of `brief_mark`, which only `readJudgeMark` spells
-(`lib/review/judge-mark.mjs`); the head may be 40 or 64 hex, where an owed row's is 40; and what closes it is the
+(`lib/review/judge-mark.mjs`); the head may be 40 or 64 hex, where an owed row's is 40 — though no `--brief` run
+produces a 64-hex one today, since the command refuses a head outside 7 to 40 hex both as an argument and as the head
+the forge gives it (`lib/review/state.mjs` `SHA_REF`, applied in `lib/review/delegation.mjs` `readCurrent`) before the
+mark is taken, so that arm of the grammar is reach the command does not have; and what closes it is the
 judge's own dispatch rather than any later one. A mark that module refuses names nothing, so the row yields nothing. Its
 whole answer is the three fields the continuation store validates, `kind`, `pr` and `head`, with no repository name, no
 mark and no text, so nothing a row carries reaches the model as words. The brief's kind, residual or security, is read

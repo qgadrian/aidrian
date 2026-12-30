@@ -1081,6 +1081,13 @@ test('the judge-brief reason asks for one fresh judge with the printed brief\'s 
   // the reason says the reservation cannot be reached and routes to the Human instead of a recovery that fails.
   assert.match(reason, /sha256[\s\S]*dropping `--head` recovers nothing\. End the turn there and leave it to Adrian/u);
   assert.doesNotMatch(reason, /run it without `--head`/u, 'no recovery is offered that the CLI refuses');
+  // The repository caution, composed from the three fields alone: with no `--repo` the command takes the repository
+  // the forge calls default (review-gate.mjs prRepo), which in a fork checkout is not this one, so an unflagged retry
+  // can spend another repository's head. It asks the session to pass or confirm, and names no repository itself,
+  // since the obligation carries none and nothing a row holds may reach the model as words.
+  assert.match(reason, /Pass the same `--repo` that reservation was made with, or confirm first/u);
+  assert.match(reason, /spends that head's one judge — a budget belonging to a project this session is not acting for/u);
+  assert.doesNotMatch(reason, /acme|notes|upstream\/|origin\//u, 'and it names no repository at all');
   // The exit where the printed brief is gone, and the Human it is left to, named as config.json `names` gives them.
   assert.match(reason, /no longer at hand in this session[\s\S]*end the turn again and leave it to Adrian/u);
   assert.doesNotMatch(reason, /\byou\b|\byour\b/u);

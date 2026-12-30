@@ -20,6 +20,11 @@
 // replaced after a file started: a lost row is never a file within its budget. A run that selected no test file passes.
 // With AIDRIAN_TEST_GIT=real, git answers every fixture call (quick-git.mjs), and no count is held to a budget.
 //
+// Name filter: a run given `--test-name-pattern`, in its arguments or NODE_OPTIONS, exits 1 when no test case ran at
+// all, because node counts each file it ran as one passing test of its own and so answers `pass` about nothing
+// (run-failures.mjs, emptyFilter). That is what makes `node scripts/run-tests.mjs --test-name-pattern '<words>'
+// test/<file>.test.mjs` the form that proves a case fails without its fix: plain `node --test` cannot refuse.
+//
 // Summary: the last lines on stderr name each failing file's first failure, what the budget check found, the cases the
 // run skipped, and the exit status (run-failures.mjs), so a run read through `tail` keeps why it failed and what it
 // never ran. A skipped case is counted by its class: one the run turned off, such as a host case under
@@ -31,7 +36,7 @@ import { availableParallelism, loadavg, platform, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { formatSummary, reporterArgs } from './run-failures.mjs';
+import { casesRan, emptyFilter, filterGiven, formatSummary, nameFilters, reporterArgs } from './run-failures.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
 const SHOWN = 10;
@@ -158,6 +163,10 @@ if (!process.env.CI && availableParallelism() > 3 && !args.some((arg) => arg ===
   args.unshift('--test-concurrency=2');
 }
 const reporters = reporterArgs(args, report, { env: process.env.NODE_OPTIONS, tty: process.stdout.isTTY, major: Number(process.versions.node.split('.')[0]) });
+// The name filters this run was given, read before it starts: with one, a run that ran no case at all has to say so.
+// COUNTING is false for a run that named its own reporter in place of the one that counts the cases.
+const FILTERS = nameFilters(args, process.env.NODE_OPTIONS ?? '');
+const COUNTING = reporters.length > 0;
 // Sample during the run: the final load alone can miss earlier contention.
 let maxLoad = loadavg()[0];
 const sampleLoad = () => { maxLoad = Math.max(maxLoad, loadavg()[0]); };
@@ -183,12 +192,16 @@ function attempt(what, step) {
   }
 }
 
-// The budget, judged only when the runner passed: a file over it, a file that left no row, a log that cannot be read,
-// or a budget that cannot be read fails the run. Gives the problems the summary repeats, or none.
-function judge(lines, unreadable) {
+// What the run judges of itself, only when the runner passed: a name filter that selected no test case, a file over its
+// budget, a file that left no row, a log that cannot be read, or a budget that cannot be read fails the run. Gives the
+// problems the summary repeats, or none. The filter is judged first and in every exit: a run whose filter selected
+// nothing proves nothing, whatever its processes cost.
+function judge(lines, unreadable, { cases, why }) {
+  const empty = emptyFilter(FILTERS, cases, { why });
+  if (empty.length) attempt('name what the name filter selected', () => process.stderr.write(['', ...empty, filterGiven(FILTERS), ''].join('\n')));
   if (unreadable) {
     attempt('name the log it could not read', () => process.stderr.write(`Could not read the test log ${log}: ${unreadable.message}\n`));
-    return ['The test log could not be read, so no budget was judged.'];
+    return [...empty, 'The test log could not be read, so no budget was judged.'];
   }
   const lost = rowsLost(lines);
   if (lost.length) attempt('name the files that left no row', () => process.stderr.write(`\n${lost.join('\n')}\n`));
@@ -199,23 +212,31 @@ function judge(lines, unreadable) {
     over = process.env.AIDRIAN_TEST_GIT === 'real' ? [] : overBudget(lines, budget);
   } catch (error) {
     attempt('name the budget it could not read', () => process.stderr.write(`Could not read the child-process budget ${BUDGET_FILE}: ${error.message}\n`));
-    return [...lost, `The child-process budget ${BUDGET_FILE} could not be read.`];
+    return [...empty, ...lost, `The child-process budget ${BUDGET_FILE} could not be read.`];
   }
   if (over.length) attempt('name the files over their budget', () => process.stderr.write(['', ...over, ...WAYS_OUT, ''].join('\n')));
-  return [...lost, ...over];
+  return [...empty, ...lost, ...over];
 }
 
-// The failures and the skipped cases the reporter wrote, or none of either when it wrote no file.
+// The failures, the skipped cases and the test cases the reporter counted, or none of them when it wrote no file.
+// `cases` stays null then, which is no count of zero: the run named its own reporter, or it could not write.
 function readReport() {
   let lines = [];
   try {
-    lines = parseLines(readFileSync(report, 'utf8')).filter((line) => typeof line?.file === 'string');
+    lines = parseLines(readFileSync(report, 'utf8'));
   } catch {
     // The reporter wrote no file: the run named its own, or it could not write.
   }
+  const named = lines.filter((line) => typeof line?.file === 'string');
+  const counts = lines.findLast((line) => Number.isInteger(line?.cases) && Number.isInteger(line?.files));
+  const cases = counts ? casesRan(counts) : null;
   return {
-    failed: lines.filter((line) => typeof line.kind === 'string'),
-    skipped: lines.filter((line) => typeof line.why === 'string'),
+    failed: named.filter((line) => typeof line.kind === 'string'),
+    skipped: named.filter((line) => typeof line.why === 'string'),
+    cases,
+    // Which read left no count, for the run to say rather than guess: no counting reporter, no count line, or no file
+    // that left a count of its own.
+    why: COUNTING ? (counts ? 'files' : 'unwritten') : 'reporter',
   };
 }
 
@@ -233,9 +254,9 @@ runner.on('exit', (code, signal) => {
     }
     const rows = lines.filter((line) => !isStart(line));
     attempt('print the table of test files', () => process.stderr.write(formatTable(rows)));
-    const problems = status === 0 ? judge(lines, unreadable) : [];
+    const { failed, skipped, ...counted } = readReport();
+    const problems = status === 0 ? judge(lines, unreadable, counted) : [];
     if (problems.length) status = 1;
-    const { failed, skipped } = readReport();
     attempt('close the test log', () => closeSync(held));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.

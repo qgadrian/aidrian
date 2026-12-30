@@ -37,6 +37,8 @@ const FILES = {
     '});',
   ],
   'quiet.test.mjs': ["import test from 'node:test';", "test('does nothing', () => {});"],
+  // Loads and registers no case at all, as a file a change left without its test block does.
+  'blank.test.mjs': ['export const nothing = true;'],
   // Passes, and skips one case a run turned off, one whose host is not there, one the machine cannot meet, one with an
   // untagged reason, and holds a todo.
   'hosts.test.mjs': [
@@ -348,7 +350,7 @@ test('a file one child process over its budget fails the run, naming the file, i
   assert.equal(run.stderr.split('\nRun summary:\n')[1], [
     'trio.test.mjs started 3 child processes (1 git, 2 other), over its budget of 2 in test/child-process-budget.json.',
     'ℹ fail 1',
-    'Result: exit 1, the tests passed and the child-process budget check failed',
+    'Result: exit 1, the tests passed and a check of the run failed',
     '',
   ].join('\n'));
   assert.equal(runStatus(runCounts(run.stdout + run.stderr), false), 'failed');
@@ -377,7 +379,7 @@ test('a file at its budget passes', (t) => {
   const run = runTests(folder(t, { default: 0, files: { 'trio.test.mjs': 3, 'quiet.test.mjs': 0 }, other: { default: 0, files: { 'trio.test.mjs': 2 } } }), ['trio.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.doesNotMatch(run.stderr, /over its budget/u);
-  assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the child-process budget passed\n$/u);
+  assert.match(run.stderr, /\nRun summary:\nResult: exit 0, the tests and the checks of the run passed\n$/u);
 });
 
 test('a run that skipped a host case says so, and tells one it turned off from a host that is not there', (t) => {
@@ -386,7 +388,7 @@ test('a run that skipped a host case says so, and tells one it turned off from a
   const run = runTests(where, ['hosts.test.mjs', 'quiet.test.mjs']);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stderr, /^Skipped: 1 turned off \(AIDRIAN_SKIP_HOSTS=1\), 1 host unavailable \(opencode is not on PATH\), 1 missing a prerequisite \(python3 with termios\.tcsetwinsize\), 1 for another reason \(hosts\.test\.mjs\)$/mu);
-  assert.match(run.stderr, /\nResult: exit 0, the tests and the child-process budget passed\n$/u, 'the skips are no failure of their own');
+  assert.match(run.stderr, /\nResult: exit 0, the tests and the checks of the run passed\n$/u, 'the skips are no failure of their own');
   // process-proof: a run with nothing skipped must say nothing, so the line only ever reports a real absence
   assert.doesNotMatch(runTests(where, ['quiet.test.mjs']).stderr, /Skipped/u);
 });
@@ -461,6 +463,63 @@ test('a run that selected no test file passes', (t) => {
     assert.equal(run.status, 0, run.stdout + run.stderr);
     assert.match(run.stdout, /tests 0/u, args.join(' '));
     assert.doesNotMatch(run.stderr, /Could not read the test log/u, args.join(' '));
+  }
+});
+
+// Why the check below exists, pinned to the node this suite runs on: `node --test` answers `pass` about a name filter
+// that selected nothing. When this case fails, node refuses an empty selection itself and the check can go.
+// The counts are read in either spelling node's own reporters give them, `ℹ tests 1` from spec and `# tests 1` from
+// tap, since which of them a bare run defaults to is the node version's and the terminal's to decide.
+test('node --test counts a file as one passing test when the name filter selected no case, which is why the run judges the filter', (t) => {
+  const { dir } = folder(t);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  // process-proof: only node's own runner shows what a filter matching nothing makes it report, which no fixture can state.
+  const ran = spawnSync(process.execPath, ['--test', '--test-name-pattern', 'zzz-no-such-case-zzz', 'quiet.test.mjs'], { cwd: dir, encoding: 'utf8', env });
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /^(?:ℹ|#) tests 1$/mu, 'the file itself is counted as a test');
+  assert.match(ran.stdout, /^(?:ℹ|#) pass 1$/mu);
+  assert.doesNotMatch(ran.stdout, /does nothing/u, 'and no case of the file ran at all');
+});
+
+test('a name filter that selected no test case fails a run whose runner passed, naming the filter and the way out', (t) => {
+  const where = folder(t);
+  const refused = /^The name filter selected no test case, so this run proves nothing about one: node counts each test file it ran as one passing test of its own\. Read the case name from the test file and filter on words it holds, or run the file with no filter \(docs\/test-practice\.md, Keep the evidence of a run\)\.$/mu;
+  const replaced = /^The test cases the name filter selected could not be counted, because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter\.$/mu;
+  const unfiled = /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either it selected no test file, or every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check that the selection names a file and that the file still holds the case, and run it with isolation on\.$/mu;
+  for (const [args, more, status, says] of [
+    [['--test-name-pattern=zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
+    [['--test-name-pattern', 'zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
+    [['--test_name_pattern=zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
+    [['quiet.test.mjs'], { NODE_OPTIONS: '--test-name-pattern=zzz-no-such-case-zzz' }, 1, refused],
+    // A filter and a file selection that between them ran nothing: no file left a count, so none of them says what ran.
+    [['--test-name-pattern=zzz-no-such-case-zzz', 'none/*.test.mjs'], {}, 1, unfiled],
+    // A file that registered no case leaves no count of its own, while node counts the file as one passing test: the
+    // run says so rather than read that one as a case, which is what a dropped test block would hide behind.
+    [['--test-name-pattern=does nothing', 'blank.test.mjs'], {}, 1, unfiled],
+    // One file of the run leaving a count that holds the case is enough, whatever the others left.
+    [['--test-name-pattern=does nothing', 'blank.test.mjs', 'quiet.test.mjs'], {}, 0, null],
+    // With isolation off node counts no file apart, so the run says which read it has no count from rather than take
+    // the root's count, which with isolation on would be the files themselves.
+    [['--experimental-test-isolation=none', '--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 1, unfiled],
+    // A run that names its own reporter writes no count, so an empty selection cannot be told from a real one.
+    [['--test-reporter=dot', '--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 1, replaced],
+    // A filter that selected a case, and a run that asked for none, pass.
+    [['--test-name-pattern=does nothing', 'quiet.test.mjs'], {}, 0, null],
+    [['quiet.test.mjs'], {}, 0, null],
+  ]) {
+    // process-proof: only the whole script shows that the filter it was given decides its exit status.
+    const run = runTests(where, args, [], more);
+    const given = `${args.join(' ')} ${more.NODE_OPTIONS ?? ''}`;
+    assert.equal(run.status, status, `${given}: ${run.stdout}${run.stderr}`);
+    if (says) assert.match(run.stderr, says, given);
+    if (says) assert.match(run.stderr, /^The name filter it was given: `[^`]+`\.$/mu, given);
+    if (says) assert.match(run.stderr, /\nℹ fail 1\nResult: exit 1, the tests passed and a check of the run failed\n$/u, given);
+    if (!says) assert.doesNotMatch(run.stderr, /name filter/u, given);
+    // The pattern is an argument of the run, which the summary carries none of: it is named above it instead.
+    const summary = run.stderr.split('\nRun summary:\n')[1] ?? '';
+    assert.doesNotMatch(summary, /zzz-no-such-case-zzz|does nothing/u, given);
+    assert.deepEqual(readdirSync(where.temp), [], given);
   }
 });
 

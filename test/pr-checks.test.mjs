@@ -292,14 +292,19 @@ test('a repository that declares it runs no check on the forge reads apart from 
   // The head read asks for `number,headRefOid,isDraft`; the read with no rows asks for the mergeability, and under the
   // declaration for the rollup and the draft state with it. They are told apart by the rollup, which only the second
   // asks for, since both now name `isDraft`.
-  const forge = (checks, view, draft = false) => ({
+  const forge = (checks, view, draft = false, last = {}) => ({
     checks: (ref) => {
       asked.push([ref, 'checks']);
       return typeof checks === 'function' ? checks() : checks;
     },
     change: (ref, fields) => {
       asked.push([ref, fields]);
-      if (!fields.includes('statusCheckRollup')) return { number: 7, headRefOid: head, isDraft: draft };
+      // The head read, then the read with no rows, then the read that confirms the base and head have not moved: the
+      // rollup field marks the second, and `number` the first.
+      if (fields.includes('number')) return { number: 7, headRefOid: head, isDraft: draft };
+      if (!fields.includes('statusCheckRollup')) {
+        return { baseRefName: (view instanceof Error ? null : view?.baseRefName) ?? 'main', headRefOid: head, isDraft: draft, ...last };
+      }
       if (view instanceof Error) throw view;
       return view;
     },
@@ -348,7 +353,8 @@ test('a repository that declares it runs no check on the forge reads apart from 
   // own, and a repository that expects checks asks for neither.
   asked.length = 0;
   assert.equal(verdictNow(forge([], none), 7, null, declared, counted).result.verdict, 'unchecked');
-  assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup,isDraft,url']]);
+  assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup,isDraft,url'],
+    [7, 'baseRefName,headRefOid,isDraft']], 'the rows, the view with no rows, and the read that the base and head have not moved');
   asked.length = 0;
   assert.deepEqual(verdictNow(forge([], none), 7, null, DEFAULTS.github, plain), { error: 'gh returned no checks for this pull request' });
   assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid']]);
@@ -367,14 +373,22 @@ test('a repository that declares it runs no check on the forge reads apart from 
   assert.deepEqual([named.verdict, named.number, named.head, named.draft], ['unchecked', 7, head, true]);
   assert.match(named.review_loop_owed, /^still a draft: config\.json github\.reviewLoop is "auto"/u,
     'a draft here has nothing to wait for from the moment it opens, so the line it rides on is the one that sends the session back');
-  // The draft state reported is that same read's, the freshest there is, for the one verdict no draft rule entered: a
-  // pull request marked ready between the head read and it keeps its head, and the line would otherwise owe a review
-  // loop for a draft it is no longer. A read that gave no draft state leaves the state the head read gave.
-  assert.equal(await runChecks(['7', '--json'], config, forge([], { ...none, isDraft: false }, true), () => [], agrees), 0);
+  // The draft state reported is the last read's, the freshest there is, for the one verdict no draft rule entered: a
+  // pull request marked ready while its branch policy was read keeps its head, and the line would otherwise owe a
+  // review loop for a draft it is no longer. A read that gave no draft state leaves the state the head read gave.
+  assert.equal(await runChecks(['7', '--json'], config, forge([], none, true, { isDraft: false }), () => [], agrees), 0);
   const fresher = JSON.parse(lines.at(-1));
-  assert.deepEqual([fresher.draft, fresher.review_loop_owed], [false, undefined], 'the rollup read says it is no longer a draft');
-  assert.equal(await runChecks(['7', '--json'], config, forge([], { ...mergeable, statusCheckRollup: [] }, true), () => [], agrees), 0);
-  assert.equal(JSON.parse(lines.at(-1)).draft, true, 'and with no draft state in that view, the head read`s state stands');
+  assert.deepEqual([fresher.draft, fresher.review_loop_owed], [false, undefined], 'the last read says it is no longer a draft');
+  assert.equal(await runChecks(['7', '--json'], config, forge([], none, true, { isDraft: null }), () => [], agrees), 0);
+  assert.equal(JSON.parse(lines.at(-1)).draft, true, 'and with no draft state in that read, the head read`s state stands');
+  // That read is also what keeps a retarget from resting on the former base's declaration: the head does not move when
+  // a pull request is retargeted, so nothing else here would see it.
+  assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefName: 'release/9' }), () => [], agrees), 3);
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the pull request moved to release/9 '
+    + 'while its policy was read: run the command again)');
+  const moved = 'f'.repeat(40);
+  assert.equal(await runChecks(['7'], config, forge([], none, false, { headRefOid: moved }), () => [], agrees), 3);
+  assert.equal(errors.at(-1), `error: the head moved while the checks were read (${head} → ${moved})`);
   // A repository that expects checks still errors on the same read, and reads no branch at all for the key.
   let reads = 0;
   const counting = { baseDeclines: () => { reads += 1; return null; } };
@@ -417,22 +431,30 @@ test('the no-checks declaration counts only where the branch the pull request me
   };
   assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: 'app/', read: reader({ checks: 'none' }) }), null,
     'the branch it merges into declares it, so the declaration counts');
-  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: undefined }, 'release/8', 'app/']],
-    'the repository and branch are the pull request`s own, and the project folder`s prefix rides with them');
-  assert.equal(baseDeclinesNoChecks(forge, pull, { read: reader({}) }),
+  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.com' }, 'release/8', 'app/']],
+    'the repository, host and branch are the pull request`s own, and the project folder`s prefix rides with them');
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: reader({}) }),
     'release/8 does not declare github.checks "none", and a branch does not lift this gate by itself');
-  assert.equal(baseDeclinesNoChecks(forge, pull, { read: reader({ checks: 'none', requiredChecks: ['Tests'] }) }), null,
-    'the pair is a config error of that branch, which its own readers report; this read answers the key it came for');
+  // The production read is the strict one, which throws on any error of that branch's config, the contradicting pair
+  // included, so a branch holding it declines rather than confirming a policy its own readers refuse.
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: () => { throw new Error('.aidrian/config.json: github.checks is "none" while github.requiredChecks has 1 entry: …'); } }),
+    'the release/8 branch of acme/notes could not be read (.aidrian/config.json: github.checks is "none" while github.requiredChecks has 1 entry: …)');
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: () => null }),
+    'release/8 of acme/notes commits no config this plugin reads, so it declares nothing');
+  // A project folder lookup that failed is no empty prefix: taking it for the repository root would read another
+  // project's policy.
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: null, read: reader({ checks: 'none' }) }),
+    "the project's folder in this repository could not be read, so no branch policy is read");
   // A forge on another host keeps its host, so the read asks that forge and not github.com.
   asked.length = 0;
-  baseDeclinesNoChecks(forge, { ...pull, url: 'https://github.acme.dev/acme/notes/pull/7' }, { read: reader({ checks: 'none' }) });
+  baseDeclinesNoChecks(forge, { ...pull, url: 'https://github.acme.dev/acme/notes/pull/7' }, { prefix: '', read: reader({ checks: 'none' }) });
   assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.acme.dev' }, 'release/8', '']]);
   // A read that failed is never a branch that agrees, and says which read it was.
-  assert.equal(baseDeclinesNoChecks(forge, pull, { read: () => { throw new Error('gh: HTTP 502\nmore'); } }),
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: () => { throw new Error('gh: HTTP 502\nmore'); } }),
     'the release/8 branch of acme/notes could not be read (gh: HTTP 502)');
   // And with no base branch or no repository to read it on, nothing is claimed either way.
   for (const given of [{}, { url: pull.url }, { baseRefName: 'main' }, { ...pull, url: 'https://github.com/acme/notes/issues/7' }, { ...pull, baseRefName: ' ' }]) {
-    assert.equal(baseDeclinesNoChecks(forge, given, { read: reader({ checks: 'none' }) }),
+    assert.equal(baseDeclinesNoChecks(forge, given, { prefix: '', read: reader({ checks: 'none' }) }),
       'the pull request named no base branch and repository to read the declaration on', JSON.stringify(given));
   }
 });

@@ -320,13 +320,21 @@ repository waiting to be configured.
   check of, a checkout that declares the key turns exit 3 into exit 0, which no other edit of that policy does, since
   such a head never reaches the rules an empty `requiredChecks` changes. So the branch the head is judged against has to
   declare it as well, and a branch does not lift this gate by editing itself.
+  Both halves are needed, so a checkout whose config predates or drops the key gets exit 3 even where the branch
+  declares it, and the reverse likewise.
   That branch is read through the reader [auto-merge](#auto-merge) already uses for its own policy: the branch's folder
-  pointer and then its `config.json`, as the forge serves `refs/heads/<base>` now, in the repository the pull request is
-  in, taken from its own url. No local ref, fetch state, or commit of the checkout's answers for it. A base branch that
-  has not taken the key yet behaves as before, so the pull request that adds it is judged by the old rule rather than
-  refusing every call: the empty read is then exit 3 again, with
-  `(config.json github.checks is "none" here, and <why>)`, where `<why>` is that branch not declaring it or the read
-  that failed. An unreadable branch is never a branch that agrees.
+  pointer and then its `config.json`, as the forge serves `refs/heads/<base>` now, at the host and repository the pull
+  request's own url names, and strictly — a pointer that names no config this plugin reads, a file that does not parse,
+  one of another version, and any value that failed its check, the contradicting pair below included, each decline
+  rather than fall back to a default that would confirm a policy that branch's own readers refuse. No local ref, fetch
+  state, or commit of the checkout's answers for it, and a project-folder lookup that failed declines rather than
+  reading the repository root's policy.
+  The pull request is then read once more, after that network read: a retarget keeps the same head, so the verdict is
+  given only for the same base and the same head, and that last read's draft state is the one reported.
+  A base branch that has not taken the key yet behaves as before, so the pull request that adds it is judged by the old
+  rule rather than refusing every call: the empty read is then exit 3 again, with
+  `(config.json github.checks is "none" here, and <why>)`, where `<why>` is that branch not declaring it, the read that
+  failed, or the retarget to run the command again for. An unreadable branch is never a branch that agrees.
 - It names no check that must pass, so a non-empty `github.requiredChecks` beside it is a config error, reported by
   `aidrian check` and by every command that loads the config, and by every reader of a config a commit holds, so the
   working copy and the base branch agree on which policies are valid. For the same reason [auto-merge](#auto-merge)

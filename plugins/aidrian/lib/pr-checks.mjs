@@ -111,17 +111,22 @@ const OWES_REVIEW = new Set(['ready', 'unproven', 'unchecked']);
 // A read that failed says so and the declaration does not count: an unreadable base is never a base that agrees. A base
 // that has not taken the key yet behaves as it did before, so the pull request that adds the key is judged by the old
 // rule rather than every call of it refusing.
-export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix = '', read } = {}) {
+export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix = null, read } = {}) {
   const base = typeof baseRefName === 'string' && baseRefName.trim() ? baseRefName.trim() : null;
   const pull = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+/iu.exec(String(url ?? ''));
   if (!base || !pull) return 'the pull request named no base branch and repository to read the declaration on';
-  const host = pull[1].toLowerCase() === 'github.com' ? undefined : pull[1];
+  // The project's folder in the repository, which the reader joins to every path it asks for. A lookup that failed
+  // answers null, and taking that for the root would read another project's policy, so it refuses instead.
+  if (typeof prefix !== 'string') return 'the project\'s folder in this repository could not be read, so no branch policy is read';
   let committed;
   try {
-    committed = read(forge, { repo: pull[2], host }, base, prefix);
+    // The pull request's own host, github.com included: dropping it lets the forge answer from whichever host the
+    // environment names, which in a checkout that uses both can be another repository of the same owner and name.
+    committed = read(forge, { repo: pull[2], host: pull[1] }, base, prefix);
   } catch (error) {
     return `the ${base} branch of ${pull[2]} could not be read (${String(error?.message ?? error).split('\n')[0]})`;
   }
+  if (committed === null) return `${base} of ${pull[2]} commits no config this plugin reads, so it declares nothing`;
   if (committed?.github?.checks === NO_CHECKS) return null;
   return `${base} does not declare github.checks "none", and a branch does not lift this gate by itself`;
 }
@@ -131,9 +136,18 @@ export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix 
 // that module; the prefix is the project folder's path from the top of the repository, which is what the reader takes.
 async function forgeConfirmer(forge, cwd = process.cwd()) {
   const { branchConfig } = await import('./pr-auto-merge.mjs');
+  const { strictConfigPathIn } = await import('./project.mjs');
+  const { strictConfigFromText } = await import('./config-committed.mjs');
   const root = findProject(cwd)?.root ?? cwd;
-  const prefix = knownPrefix(root) ?? '';
-  return (pull) => baseDeclinesNoChecks(forge, pull, { prefix, read: branchConfig });
+  // The strict pair of the reader's options, as the merge gate reads a head's own config: a pointer that does not name a
+  // config this plugin reads, a file that does not parse, one of another version, and any value that failed its check -
+  // the contradicting pair of `github.checks` and `github.requiredChecks` included - throw rather than falling back to a
+  // default that would confirm a declaration the branch's own readers refuse.
+  const strict = {
+    locate: strictConfigPathIn,
+    parse: (text, file) => (text === null ? null : strictConfigFromText(text, file, () => true)),
+  };
+  return (pull) => baseDeclinesNoChecks(forge, pull, { prefix: knownPrefix(root), read: (...args) => branchConfig(...args, strict) });
 }
 
 // The verdict for a head the forge reports no check of in a repository whose config.json declares `github.checks`
@@ -384,7 +398,23 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   if (!declared || !Array.isArray(view?.statusCheckRollup) || view.statusCheckRollup.length !== 0) return { error: fallback };
   const declined = confirm({ url: view.url, baseRefName: view.baseRefName });
   if (declined !== null) return { error: `${fallback} (config.json github.checks is "none" here, and ${declined})` };
-  return { result: UNCHECKED, draft: typeof view.isDraft === 'boolean' ? view.isDraft : null };
+  // The branch policy was read over the network, and the pull request can be retargeted or pushed while it is: a
+  // retarget keeps this head, so nothing above would see it, and the verdict would rest on the former base's
+  // declaration. So the pull request is read once more, and this verdict is given only for the same base and the same
+  // head. A head that moved is the move the caller retries, and this last read's draft state is the one reported, since
+  // it is the freshest of the three.
+  let again;
+  try {
+    again = forge.change(prNumber, 'baseRefName,headRefOid,isDraft', { repo });
+  } catch {
+    return { error: `${fallback} (the pull request could not be read again, so no verdict is given for this head)` };
+  }
+  const now = String(again?.headRefOid ?? '').toLowerCase();
+  if (now !== String(sha).toLowerCase()) return SHA.test(now) ? { movedTo: now } : { error: fallback };
+  if (again?.baseRefName !== view.baseRefName) {
+    return { error: `${fallback} (the pull request moved to ${String(again?.baseRefName ?? 'another base')} while its policy was read: run the command again)` };
+  }
+  return { result: UNCHECKED, draft: typeof again.isDraft === 'boolean' ? again.isDraft : null };
 };
 
 // The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,
@@ -538,9 +568,8 @@ export async function runChecks(
       if (latest.sha !== first.sha) return moved(first.sha, latest.sha);
       continue;
     }
-    // `unchecked` needs no read of its own here, though it exits 0 too: the view that established there is no check
-    // read this head's `headRefOid` after the rows, and answered for no other head (noChecks), which is the same two
-    // reads around the rows that this one makes.
+    // `unchecked` needs no read of its own here, though it exits 0 too: that path reads the pull request again itself,
+    // after the branch policy it waited on, and gives the verdict only for the same head and the same base (noChecks).
     if (result.verdict === 'ready') {
       const again = head();
       if (again.error) return fail(`the head could not be read (${again.error})`);

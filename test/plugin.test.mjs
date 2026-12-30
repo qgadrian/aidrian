@@ -17,7 +17,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
-import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
+import { INFERENCES, MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
@@ -1029,9 +1029,14 @@ test('quorum restarts the debate for an open ledger or a failed check at the cur
 });
 
 // A judge writes `inferences[].citations` from its brief alone, and `checkDecideEvidence` holds those citations to the
-// same `{kind, ref, quote}` form as every other, in all three modes. A brief that names only "citations" invites a bare
-// ref, which carries no quote, is dropped, and leaves a ruling that holds an inference invalid after it is written.
-test('every judge brief spells an inference citation as the same {kind, ref, quote} object', () => {
+// same form as every other, in all three modes. A brief that names only "citations" invites a bare ref, which carries no
+// quote, is dropped, and leaves a ruling that holds an inference invalid after it is written. The fields come from
+// INFERENCES, the schema the check holds the answer to, so a field added or renamed there fails this with the briefs.
+test('every judge brief spells an inference citation as the same object the schema requires', () => {
+  const entry = INFERENCES.items;
+  const citation = entry.properties.citations.items;
+  const shape = `"citations": [{${citation.required.map((field) => `"${field}"`).join(', ')}}]`;
+  const count = { 1: 'one', 2: 'two', 3: 'three', 4: 'four' }[citation.required.length];
   for (const [mode, from, to] of [
     ['decide', '- `inferences`: one entry per `inference:` line', 'Moderation:'],
     ['plan', '- `inferences`: one entry per `inference:` line', 'Moderation governs'],
@@ -1041,8 +1046,9 @@ test('every judge brief spells an inference citation as the same {kind, ref, quo
     const at = text.indexOf(from);
     assert.notEqual(at, -1, `${mode}: the ruling brief names inferences`);
     const bullet = text.slice(at, text.indexOf(to, at));
-    assert.match(bullet, /"citations": \[\{"kind", "ref", "quote"\}\]/u, mode);
-    assert.match(bullet, /same objects as every other citation, all three fields required/u, mode);
+    for (const field of entry.required) assert.ok(bullet.includes(`"${field}"`), `${mode}: the brief names "${field}"`);
+    assert.ok(bullet.includes(shape), `${mode}: the brief spells the citation as ${shape}`);
+    assert.ok(bullet.includes(`same objects as every other citation, all ${count} fields required`), mode);
     assert.match(bullet, /a bare ref carries no quote and is dropped/u, mode);
     assert.match(bullet, /"holds": true needs one citation that passes/u, mode);
   }

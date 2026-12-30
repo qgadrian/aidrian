@@ -140,6 +140,28 @@ test('github.judgeBrief: "on" by default; "off" turns the judge-brief check off;
     /`github\.judgeBrief` is new, `"on"`/u);
 });
 
+test('github.checks: "expected" by default; "none" declares a repository whose CI is not on the forge, and names no required check', (t) => {
+  assert.equal(DEFAULTS.github.checks, 'expected', 'a project opts in: every repository is read as reporting its checks on the forge');
+  const { config, errors } = loadConfig(project(t, { version: 1, github: { checks: 'none' } }));
+  assert.deepEqual([errors, config.github.checks], [[], 'none']);
+  for (const checks of ['off', 'local', true, null]) {
+    const loaded = loadConfig(project(t, { version: 1, github: { checks } }));
+    assert.deepEqual(loaded.errors, ['.aidrian/config.json: "github.checks" must be "expected" or "none"'], String(checks));
+    assert.equal(loaded.config.github.checks, 'expected', 'a bad value keeps the default');
+  }
+  // The pair that contradicts itself: a repository that runs no check on the forge has no check that must pass there,
+  // and `aidrian pr checks` reads both keys. Left to precedence, either answer would be wrong in one direction - a
+  // required check that never reported read as a declared absence, or a declaration that does nothing - so it is an
+  // error here, where `aidrian check` reports it and every command that loads the config stops on it.
+  const both = loadConfig(project(t, { version: 1, github: { checks: 'none', requiredChecks: ['Check (Node 22)', 'Lint'] } }));
+  assert.deepEqual(both.errors, ['.aidrian/config.json: github.checks is "none" while github.requiredChecks has 2 entries: '
+    + 'a repository that runs no check on the forge has no check that must pass there, so clear one of the two']);
+  const one = loadConfig(project(t, { version: 1, github: { checks: 'none', requiredChecks: ['Check (Node 22)'] } }));
+  assert.match(one.errors[0], /has 1 entry:/u);
+  assert.deepEqual(loadConfig(project(t, { version: 1, github: { requiredChecks: ['Check (Node 22)'] } })).errors, [],
+    'a repository that expects checks and names one is the ordinary case');
+});
+
 test('github.autoMerge: the team ceiling is off by default, with no strategy and no cleanup', () => {
   assert.deepEqual(DEFAULTS.github.autoMerge, { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unattendedGrant: { until: null }, unreviewedPaths: [], fromProjects: [] });
   assert.deepEqual(resolveAutoMerge(DEFAULTS.github, 'off'), { effective: false, reason: 'team' });

@@ -42,6 +42,7 @@ runs.
 | Exit | Verdict | What it says |
 | --- | --- | --- |
 | 0 | `ready` | No row is unfinished, failed, or skipped where no rule allows it, and on a draft every row an entry of config.json `github.requiredChecks` names ran and passed. |
+| 0 | `unchecked` | The forge reports no check for this head, and config.json `github.checks` is `"none"`: this repository runs its checks elsewhere, such as a pre-push hook. Nothing on the forge holds the head up, and nothing there proves it either, so the evidence is that run. |
 | 1 | `failing` | A check failed, or skipped where no rule allows it. |
 | 2 | `pending` | A check has not finished, or a required one has not reported yet. |
 | 4 | `unproven` | A draft no check that must pass has passed on, or one where a row such a check's entry names was held back while another row of it passed. Nothing failed, and nothing was proven either. |
@@ -67,6 +68,15 @@ proves a head, and one whose proving checks are all gated on the draft state can
 draft whatever that list names: in both, every draft reads `unproven` for good. That is the correct reading of those
 setups, not a misconfiguration, so report it as the state it is and go on; the fix for the first is to name those checks
 in config.json (docs/config.md § Naming a check), and there is nothing to fix in the second.
+
+`unchecked` is the third of these states, and the only one where the forge reports no check at all: a repository that
+declares `github.checks` `"none"` runs its checks somewhere else, so that head owes the forge nothing and is proven by
+nothing there either. The ready step goes on at it, as it does at exit 0 and 4, and the report names the verdict by that
+word and the project's own CI as the evidence; it never calls such a head checked, green, or verified on this verdict.
+It is no draft rule, so it does not arrive as `unproven`: a head with no row at all never reaches the rules above.
+Without that declaration the same head is exit 3, the read with no answer it has always been — a repository whose
+workflows are merely late to register answers exactly as one that has none, so only the key a person committed tells
+them apart, and no step may infer it.
 
 ## A ready pull request
 

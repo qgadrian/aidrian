@@ -38,6 +38,7 @@ In a group such as `github`, set only the keys you change; the others keep their
     "maxReviewRounds": 3,
     "extraRounds": "ask",
     "maxExtraRounds": 2,
+    "checks": "expected",
     "requiredChecks": [],
     "ignoreCancelledChecks": [],
     "conditionalChecks": [],
@@ -154,6 +155,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `github.maxReviewRounds` | The review rounds a pull request may get, 3 by default: the review loop and `aidrian pr await-review --request` stop there, unless `extraRounds` grants one more. They read it from the pull request's base branch, as the remote naming its repository has it ([The record](review.md#the-record)), so an edit to the working copy does not raise it; `aidrian pr await-review` without `--request` posts nothing and reads no base branch. A `--max-rounds` above it runs only with `AIDRIAN_ALLOW_EXTRA_ROUNDS=1`, and runs at exactly that count; a higher cap an earlier bot request recorded in its comment carries over only to a run with the variable set and no `--max-rounds`. The Human sets it in their own shell, or an agent sets it inline on the exact raise the Human approved by an answer, a typed grant, or the Human's own run of that raise in the session's prompt ([review.md](review.md#unattended-rulings)). The refusal names that run, and the answer and typed grant, only for a command the Bash rule accepts as a raise: `aidrian pr review`, or `aidrian pr await-review <PR> --request --max-rounds <N>` with at most one `--repo <owner>/<name>`. Any other form, such as a wait that requests nothing or one with `--reviewer`, `--head`, or `--timeout-sec`, is refused with the cap to report: the Human runs that command with the variable in their own shell. A wait with no reviewer reads no cap: it ends at once as `no_reviewer`. A Bash rule refuses it on any other ground, and any bot request made outside `aidrian pr`. |
 | `github.extraRounds` | What happens at that cap: [Extra rounds](review.md#extra-rounds). `"ask"`, the default: a read-only judge decides whether one more round is worth it, with any red flag of the round history (not converging, looping, drifting, bloating) as evidence, and the Human approves it. `"auto"`: the judge's word grants it, unless a red flag stands, when the Human approves it too, or, with the [unattended waiver](#unattended-waiver)'s switches on, the cap stands with no question. `"off"`: the cap stops, as `round_limit`. Read from the base branch, like the cap. |
 | `github.maxExtraRounds` | The most extra rounds `extraRounds` may grant one pull request, 2 by default; a hard ceiling, read from the base branch. `0` grants none. Only [the closing round](#the-closing-round) of full autonomy stands outside it. |
+| `github.checks` | Whether the forge reports this repository's checks at all. `"expected"`, the default: a head with no check row is a read with no answer, and `aidrian pr checks` exits 3. `"none"`: the repository runs its checks somewhere else, such as a pre-push hook that runs the suite, so such a head is `unchecked`, exit 0 ([No forge checks](#no-forge-checks)). It names no check that must pass, so it is an error beside a non-empty `requiredChecks`. An older plugin rejects the key as unknown, so set [`requires.aidrian`](#plugin-version) to the release that ships it. |
 | `github.requiredChecks` | Check names that must be present and pass before `aidrian pr checks` says ready, each a part of a name or, with a leading `=`, a whole one ([Naming a check](#naming-a-check)). It is also the project's one statement of what proves a head at all, since a check's name says nothing about what its job ran: on a draft that no check it names passed on, the verdict is `unproven`, never ready. [Auto-merge](#auto-merge) stays off until the default branch names one. |
 | `github.ignoreCancelledChecks` | Check names whose `CANCELLED` result is routine and not a failure, named as `requiredChecks` names them. |
 | `github.conditionalChecks` | Check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off, named as `requiredChecks` names them. A value here is the name of a skip the project accepts; the key names no value for "no check may skip", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |
@@ -297,6 +299,34 @@ and a head or a pull request no read of this command established. Where that rea
 command exits 3 with `the head moved while the checks were read (<a> → <b>)`, the refusal a caller retries, since the
 conflict it would have shown is that commit's. The error paths stay apart on purpose: one names a branch to rebase, one
 a branch that moved, and one a tooling or network fault that is nobody's branch.
+
+### No forge checks
+
+A repository that runs no check on the forge sets `"github": { "checks": "none" }`. Its CI is elsewhere — a pre-push
+hook that runs the whole suite, a runner that cannot build the project's images — and that is a supported setup, not a
+repository waiting to be configured.
+
+- `aidrian pr checks` then answers `unchecked`, exit 0, for a head the forge reports no check of:
+  `unchecked: no check on the forge, which config.json github.checks "none" declares this repository runs: nothing here
+  proves this head, so the project's own CI is the evidence`. Zero checks and a checks read that failed are different
+  states, and exit 3 is the second one alone. Nothing about the state is read as `ready`: the word says what it is, and
+  no flow reports such a head as checked.
+- The declaration is the whole of how the two are told apart. A repository whose workflows are merely late to register
+  answers exactly as a repository with none, so the key a person committed is the only thing that distinguishes them;
+  nothing is inferred from a branch, a workflow file, or how long the wait has been.
+- Even under it the zero is read positively. The one `gh pr view` this path already makes for the mergeability also
+  carries `statusCheckRollup`, and only a view of this very head whose rollup is an empty list is a forge reporting no
+  check. A rollup with a row in it, or a view that could not be read, keeps exit 3: two reads that disagree are a checks
+  read with no answer.
+- The conflict above is read first, so a pull request GitHub cannot merge still names the rebase here.
+- A check the forge does report, such as a deploy app's status, is judged by the lists as always: `checks` is read on
+  the path with no rows alone, and a `FAILURE` there still fails the head.
+- It names no check that must pass, so a non-empty `github.requiredChecks` beside it is a config error, reported by
+  `aidrian check` and by every command that loads the config. For the same reason [auto-merge](#auto-merge) stays off in
+  such a repository, whatever `allow` says: its `checks` condition is the default branch naming a required check. The
+  session reports the reviewed head and a person merges.
+- Marking the draft ready is unaffected: with no check on the head, the [ready checks hold](hooks.md#ready-checks) has
+  nothing pending to wait for and lifts 30 seconds after the draft was opened or its text last changed.
 
 ### Naming a check
 

@@ -34,7 +34,7 @@ Wait for every check on a pull request, judge them with `aidrian pr checks`, the
 ## Project setup
 
 Run this skill from a checkout of the pull request's repository. Read `references/project-setup.md`
-when a verdict surprises you or `aidrian pr auto-merge` says off. Never add an entry on your own during a merge run.
+when a verdict surprises you, `unchecked` included, or `aidrian pr auto-merge` says off.
 
 ## 0. Preflight
 
@@ -82,7 +82,7 @@ echo "exit $?"
 
 | Exit | Verdict | Next |
 | --- | --- | --- |
-| 0 | `ready` | step 2 with `<sha>`, the `head` the command printed |
+| 0 | `ready`, or `unchecked` | step 2 with `<sha>`, the `head` the command printed |
 | 1 | `failing` | stop with the line it printed (step 4) |
 | 2 | `pending` | run the call again; past the deadline, stop and name the checks still pending |
 | 4 | `unproven` | step 0's `gh pr ready` has not landed: re-read its `gh pr view` and stop. Never merge on 4 |

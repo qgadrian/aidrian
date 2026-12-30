@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
-import { checkoutRepos, computeVerdict, conflictsWithBase, currentRows, namesRemote, parseCliArgs, proves, readFailure, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
+import { checkoutRepos, computeVerdict, conflictsWithBase, currentRows, EXIT_BY_VERDICT, namesRemote, parseCliArgs, proves, readFailure, remoteRepo, runChecks, verdictNow } from '../plugins/aidrian/lib/pr-checks.mjs';
 
 const row = (name, state) => ({ name, state });
 const verdict = (rows, policy, options) => computeVerdict(rows, policy, options).verdict;
@@ -274,6 +274,99 @@ test('a checks read with no row names the conflict that left the head without on
   assert.equal(await runChecks([], config, forge([], conflicted)), 3);
   assert.equal(lines.at(-1), `error: ${named}`);
   assert.deepEqual(asked, [[undefined, 'number,headRefOid,isDraft'], [7, 'checks'], [7, mergeability]]);
+});
+
+test('a repository that declares it runs no check on the forge reads apart from one whose checks could not be read', async (t) => {
+  // The incident (lesson c12b8d8f): a project whose GitHub workflows are deliberately off, its whole suite run by the
+  // pre-push hook, pushed a green pull request. `gh pr checks` ends non-zero with "no checks reported" where there is
+  // no check at all, so every call answered exit 3, and the ready step, which goes on at exit 0 or 4, could not pass
+  // mechanically however green the local run had been: two pull requests were marked ready only because the Human
+  // asked for it by name. Zero checks and a checks read that failed are different states, and only the second is what
+  // exit 3 says. A project says which it is by writing the declaration: nothing is inferred from gh's failure, because
+  // a repository whose workflows are merely late to register answers exactly as this one does.
+  const head = 'c'.repeat(40);
+  const asked = [];
+  // The state the declaration is about: gh reporting no check for the head, by the two shapes it reports it in.
+  const silent = 'no checks reported on the fix/local-ci branch';
+  const empty = () => { throw Object.assign(new Error('Command failed: gh pr checks 7 --json name,state,workflow,event,link'), { stderr: `${silent}\n` }); };
+  const forge = (checks, view) => ({
+    checks: (ref) => {
+      asked.push([ref, 'checks']);
+      return typeof checks === 'function' ? checks() : checks;
+    },
+    change: (ref, fields) => {
+      asked.push([ref, fields]);
+      if (fields.includes('isDraft')) return { number: 7, headRefOid: head, isDraft: false };
+      if (view instanceof Error) throw view;
+      return view;
+    },
+  });
+  const about = { draft: false, sha: head };
+  const mergeable = { mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head };
+  // The view the forge gives for a head no check reported: the rollup is a list, and it is empty.
+  const none = { ...mergeable, statusCheckRollup: [] };
+  const declared = { ...DEFAULTS.github, checks: 'none', requiredChecks: [] };
+  const reason = 'no check on the forge, which config.json github.checks "none" declares this repository runs: '
+    + 'nothing here proves this head, so the project\'s own CI is the evidence';
+  // Both shapes of the empty read, on a repository that declares it runs none: a verdict, not an error.
+  for (const checks of [empty, []]) {
+    const read = verdictNow(forge(checks, none), 7, null, declared, about);
+    assert.deepEqual([read.result?.verdict, read.result?.reason, read.error], ['unchecked', reason, undefined], String(typeof checks));
+    assert.deepEqual([read.result.failing, read.result.pending, read.result.skipped, read.result.draft_skips], [[], [], [], []],
+      'there is no row to list, so every list of the verdict is empty');
+  }
+  // Without the declaration the same reads are the error they always were: a project whose checks are merely late to
+  // register has written no such key, so its empty read is never taken for a repository that has none.
+  assert.deepEqual(verdictNow(forge(empty, none), 7, null, DEFAULTS.github, about), { error: `could not read the checks with gh (${silent})` });
+  assert.deepEqual(verdictNow(forge([], none), 7, null, DEFAULTS.github, about), { error: 'gh returned no checks for this pull request' });
+  assert.equal(DEFAULTS.github.checks, 'expected', 'a project opts in: the default is the forge reporting this repository`s checks');
+  // The declaration is honoured only where the zero was read positively. A view that could not be read, one with no
+  // rollup field, and one whose rollup holds a row, each keep exit 3: the two reads disagreeing is a checks read with
+  // no answer, which is the state exit 3 is for.
+  for (const view of [new Error('gh: HTTP 502'), mergeable, { ...mergeable, statusCheckRollup: null }, { ...mergeable, statusCheckRollup: [{ name: 'Deploy' }] }]) {
+    assert.deepEqual(verdictNow(forge(empty, view), 7, null, declared, about), { error: `could not read the checks with gh (${silent})` },
+      view instanceof Error ? 'unreadable' : JSON.stringify(view.statusCheckRollup ?? null));
+  }
+  // Pull request 1393's case still answers as it did, in a repository that declares none too: a pull request GitHub
+  // cannot merge starts no `pull_request` workflow, and that is a condition to clear before anything else, so the
+  // conflict is read before the declaration and names the rebase rather than reading as a declared absence.
+  const conflicted = { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY', baseRefName: 'main', headRefOid: head, statusCheckRollup: [] };
+  assert.deepEqual(verdictNow(forge([], conflicted), 7, null, declared, about),
+    { error: 'the pull request conflicts with main, so GitHub starts no pull_request workflow for this head: rebase onto main and push' });
+  // And a head that moved is still the move the caller retries.
+  const elsewhere = 'd'.repeat(40);
+  assert.deepEqual(verdictNow(forge([], { ...none, headRefOid: elsewhere }), 7, null, declared, about), { movedTo: elsewhere });
+  // Rows that did answer are judged by the lists as always: the declaration is read on the path with no rows alone, so
+  // a check a deploy app posts on a repository that expects none still fails the head.
+  assert.equal(verdictNow(forge([row('Deploy', 'FAILURE')], none), 7, null, declared, about).result.verdict, 'failing');
+  assert.equal(verdictNow(forge([row('Deploy', 'SUCCESS')], none), 7, null, declared, about).result.verdict, 'ready');
+  // The rollup rides on the one view this path already makes, so the answer costs no gh call of its own, and a
+  // repository that expects checks asks for no rollup at all.
+  asked.length = 0;
+  assert.equal(verdictNow(forge([], none), 7, null, declared, about).result.verdict, 'unchecked');
+  assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup']]);
+  asked.length = 0;
+  assert.deepEqual(verdictNow(forge([], none), 7, null, DEFAULTS.github, about), { error: 'gh returned no checks for this pull request' });
+  assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid']]);
+  // What the ready step reads: exit 0, the verdict named on the line with the pull request and the head it is about,
+  // and on a draft the review loop it still owes, which in such a repository is the only thing left to do with it.
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  const config = { ...DEFAULTS, github: declared };
+  assert.equal(await runChecks(['7'], config, forge([], none), () => []), 0);
+  assert.equal(lines.at(-1), `unchecked: ${reason} (#7 head ${head})`);
+  const draftForge = {
+    checks: () => [],
+    change: (ref, fields) => (fields.includes('isDraft') ? { number: 7, headRefOid: head, isDraft: true } : none),
+  };
+  assert.equal(await runChecks(['7', '--json'], config, draftForge, () => []), 0);
+  const named = JSON.parse(lines.at(-1));
+  assert.deepEqual([named.verdict, named.number, named.head, named.draft], ['unchecked', 7, head, true]);
+  assert.match(named.review_loop_owed, /^still a draft: config\.json github\.reviewLoop is "auto"/u,
+    'a draft here has nothing to wait for from the moment it opens, so the line it rides on is the one that sends the session back');
+  // The verdict has an exit of its own in the table every skill`s rows are held against, and it is 0: nothing on the
+  // forge holds this head up. `github.reviewer` "none" ends `aidrian pr await-review` at exit 0 the same way.
+  assert.equal(EXIT_BY_VERDICT.unchecked, 0);
 });
 
 test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {

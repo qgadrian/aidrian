@@ -36,6 +36,10 @@ export const DEFAULTS = deepFreeze({
     // the Human; "auto" grants it on the judge's word; "off" stops. maxExtraRounds is the hard ceiling on grants.
     extraRounds: 'ask',
     maxExtraRounds: 2,
+    // Whether the forge reports this repository's checks: "expected", so a head with no check row at all is a read with
+    // no answer; or "none", the declaration of a repository whose CI is elsewhere, such as a pre-push hook that runs
+    // the suite, where that head is `unchecked` instead (lib/pr-checks.mjs).
+    checks: 'expected',
     requiredChecks: [],
     ignoreCancelledChecks: [],
     conditionalChecks: [],

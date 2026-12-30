@@ -13,6 +13,11 @@ export const ISSUE_HOURS_MAX = 24;
 // The `github.reviewer` that turns the review bot off, as null does.
 export const NO_REVIEWER = 'none';
 
+// The `github.checks` that declares a repository runs no check on the forge: its CI is elsewhere, such as a pre-push
+// hook that runs the suite. `aidrian pr checks` then answers `unchecked` for a head the forge reports no check of,
+// rather than the error a read with no answer is (docs/config.md#no-forge-checks).
+export const NO_CHECKS = 'none';
+
 // The keys of the `git` group: the repository's branches, worktrees, checkout, and commits.
 const GIT_SCHEMA = {
   defaultBranch: 'text',
@@ -77,6 +82,7 @@ export const SCHEMA = {
     maxReviewRounds: 'positive',
     extraRounds: 'extraMode',
     maxExtraRounds: 'zeroOrMore',
+    checks: 'checksMode',
     requiredChecks: 'checkNames',
     ignoreCancelledChecks: 'checkNames',
     conditionalChecks: 'checkNames',

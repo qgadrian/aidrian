@@ -13,7 +13,7 @@ import path from 'node:path';
 import { DEFAULTS, deepFreeze } from './config-defaults.mjs';
 import { localDecisions, splitUnknownKeys } from './config-local.mjs';
 import { checkAgents, checkModels, handoffContinueDefault, legacyHandoff, merge } from './config-merge.mjs';
-import { NO_REVIEWER, SCHEMA } from './config-schema.mjs';
+import { NO_CHECKS, NO_REVIEWER, SCHEMA } from './config-schema.mjs';
 import { older, pluginVersion, versionProblem } from './config-version.mjs';
 import { isFile, readJson } from './fs.mjs';
 import { checkLocalReview, checkLocalVisual } from './review/config.mjs';
@@ -22,7 +22,7 @@ export { baseBranchTip, committedAuthority, committedConfig, committedDecisions,
 export { DEFAULTS } from './config-defaults.mjs';
 export { localDecisions, machineSwitch, resolveAutoMerge, resolveUnattendedWaiver } from './config-local.mjs';
 export { handoffModelErrors } from './config-merge.mjs';
-export { AUDIT_LABEL_FIELDS, COMMIT_FIELDS, MAX_PLAN_OBJECTIONS, NO_REVIEWER, PR_FIELDS, VERSION } from './config-schema.mjs';
+export { AUDIT_LABEL_FIELDS, COMMIT_FIELDS, MAX_PLAN_OBJECTIONS, NO_CHECKS, NO_REVIEWER, PR_FIELDS, VERSION } from './config-schema.mjs';
 export { pluginRepository, pluginVersion, versionProblem } from './config-version.mjs';
 
 // Returns { config, errors, warnings, gateErrors, current }. `warnings` names each key of the local file the plugin does
@@ -46,6 +46,15 @@ export function loadConfig(project) {
   const config = merge(SCHEMA, DEFAULTS, values, '', file, errors, gateErrors);
   config.session = { ...config.session, handoff: handoffContinueDefault(config.session.handoff, values) };
   if (config.github.reviewer === NO_REVIEWER) config.github = { ...config.github, reviewer: null };
+  // The two `github` keys about checks that can contradict each other: a repository that declares it runs no check on
+  // the forge has no check that must pass there, so the pair is an error rather than a precedence to settle. Left to
+  // precedence, whichever won would be wrong half the time: honouring the declaration would read a required check that
+  // never reported as a declared absence, and honouring the list would leave the declaration doing nothing at all.
+  if (config.github.checks === NO_CHECKS && config.github.requiredChecks.length) {
+    const entries = config.github.requiredChecks.length === 1 ? 'entry' : 'entries';
+    errors.push(`${file}: github.checks is "none" while github.requiredChecks has ${config.github.requiredChecks.length} ${entries}: `
+      + 'a repository that runs no check on the forge has no check that must pass there, so clear one of the two');
+  }
   const local = [];
   if (project.localModels !== undefined) config.models = checkModels(project.localModels, project.paths.local, local, config.models);
   for (const [key, value] of [['names', project.localNames], ['telemetry', project.localTelemetry]]) {

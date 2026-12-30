@@ -135,6 +135,9 @@ export const TYPES = {
   handoffMode: [(value) => HANDOFF_MODES.includes(value), '"off", "ask", or "auto"'],
   continueRoute: [(value) => CONTINUE_ROUTES.includes(value), () => oneOf(CONTINUE_ROUTES)],
   readyMode: [(value) => ['ask', 'auto'].includes(value), '"ask" or "auto"'],
+  // Whether the forge reports this repository's checks at all: "expected", or "none" for a repository whose CI runs
+  // somewhere else, such as a pre-push hook (pr-checks.mjs NO_CHECKS).
+  checksMode: [(value) => ['expected', 'none'].includes(value), '"expected" or "none"'],
   extraMode: [(value) => ['off', 'ask', 'auto'].includes(value), '"off", "ask", or "auto"'],
   onOff: [(value) => ['on', 'off'].includes(value), '"on" or "off"'],
   mergeStrategy: [(value) => [null, 'squash', 'merge', 'rebase'].includes(value), 'null, "squash", "merge", or "rebase"'],

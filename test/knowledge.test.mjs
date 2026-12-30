@@ -513,7 +513,7 @@ test('the check line names a doc path as the other commands do, so a file name c
   assert.equal(summaryRoom([{ docs: [{ path: 'docs/a\u2028b.md', summary: 'x', tags: [] }] }], 160).includes('\u2028'), false, 'a Unicode line separator JSON leaves raw is escaped too');
 });
 
-test('a default doc this install cannot write one a line is left out of a route, and said', () => {
+test('a default doc this install cannot write one a line stops route and coverage, rather than being left out of either', () => {
   const tags = ['code_style'];
   assert.deepEqual(defaultDocs(tags).length, 1, 'this install routes its own code-style doc');
   assert.deepEqual(defaultDocProblems(tags), [], 'and says nothing about it');
@@ -525,6 +525,7 @@ test('a default doc this install cannot write one a line is left out of a route,
     'this plugin\'s own code_style doc is left out: it is installed at "/opt/plug\\tin/code-style.md", whose name has a control character, and a routed path is written one a line and opened as it is; install the plugin under a path without one',
   ]);
   assert.deepEqual(defaultDocs(tags, { codeStyle: false }, shipped), [], 'and a default the project turned off is simply off');
+  assert.deepEqual(defaultDocProblems(tags, { codeStyle: false }, shipped), [], 'with nothing to say about it');
 });
 
 test('indexedPaths gives each doc path once, in index order, when two buckets index one doc', () => {

@@ -81,6 +81,10 @@ function routed(buckets, config) {
   const known = [...new Set([...pluginTags(), ...listTags(buckets).map(([tag]) => tag)])].sort();
   const unknown = rest.filter((tag) => !known.includes(tag));
   if (unknown.length) fail(`unknown tag: ${unknown.join(', ')}\nknown tags: ${known.join(', ')}`);
+  // A default doc this install cannot write one a line is a route this command cannot give: it refuses, rather than
+  // printing the rest, since `coverage` would then call a session covered that never read the doc.
+  const problems = defaultDocProblems(rest, config.knowledge.defaults);
+  if (problems.length) fail(problems.join('\n'));
   return routeKnowledge(buckets, rest, config.knowledge.defaults);
 }
 
@@ -111,9 +115,7 @@ function run() {
   if (command === 'route') {
     const docs = routed(buckets, config);
     for (const doc of docs) console.log(line(doc));
-    // Keep diagnostics off the path stream, this one included: a default doc this install cannot route is said, never
-    // silently dropped. A plugin default counts as a tagged doc.
-    for (const problem of defaultDocProblems(rest, config.knowledge.defaults)) console.error(problem);
+    // Keep diagnostics off the path stream. A plugin default counts as a tagged doc.
     const projectTagged = buckets.some((bucket) => rest.some((tag) => Object.hasOwn(bucket.tags, tag) && bucket.tags[tag].length > 0));
     const tagged = projectTagged || defaultDocs(rest, config.knowledge.defaults).length > 0;
     if (!tagged) console.error(`no docs tagged ${rest.join(', ')}${docs.length ? '; printed only the "always" docs' : ', and no "always" docs'}`);

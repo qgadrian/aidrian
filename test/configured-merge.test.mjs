@@ -200,6 +200,10 @@ test('a registered setup is delivered the shared merge steps and the shared desc
     assert.match(read(`plugins/aidrian/skills/${id}/SKILL.md`), /^disable-model-invocation: true$/mu, id);
     assert.equal(context.entries.get(id).autoinvoke, false, id);
   }
+  // That one skill being model-invocable here is a deliberate residual rather than an oversight, so the host page
+  // records it: parity costs one skill a person did not name, and the gate refuses before anything happens.
+  assert.ok(read('docs/providers/opencode.md').includes('**One accepted residual of the delivered text.**'),
+    'the host page no longer records the model-invocable merge skill as an accepted residual');
   // The lesson-triage replacement is delivered under the same registration, with its own notice and `autoinvoke`.
   const triage = context.entries.get('lesson-triage');
   assert.equal(triage.content, `${limits['lesson-triage']}\n\n${read('plugins/aidrian/opencode/skill-bodies/lesson-triage.md')}`);

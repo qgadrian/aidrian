@@ -4627,7 +4627,7 @@ own model invocation, because the shared skill carries no `disable-model-invocat
 that way; the other two merge skills declare it and stay manual here as everywhere. So on this host that one skill may
 be loaded without a person naming it, and the configured notice still heads it. The alternative, setting it manual here
 alone, would be a second divergence to maintain for no gain: loading it authorizes nothing, and the gate refuses before
-anything happens. `test/configured-merge.test.mjs` pins both.
+anything happens. `test/configured-merge.test.mjs` pins the invocation of all three, and that this residual is recorded.
 
 What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
 branches, this machine's own switch, [merge trust](../review.md#merge-trust), the review record, the checks gate, the

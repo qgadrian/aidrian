@@ -3306,8 +3306,9 @@ reminder at root idle from a context sample, so only `maxTokens` applies there u
 reader, and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
 mid-turn and reaches idle below `maxTokens` is not reminded by the token trigger. The cost ratio and the resume pricing
 need a complete usage history, and recording a resume sample needs a Claude Code transcript; with OpenCode's usage
-history, Stop can price a resume from the eligible samples Claude Code saved for the project, after a set
-`resumeTokens` and only with 5 or more ([Resume tokens](handoff.md#resume-tokens)). A context sample gives only the
+history, Stop prices a resume at a set `resumeTokens` without reading the samples; otherwise at the median of the
+eligible samples Claude Code saved for the project, once there are 5 or more; otherwise at 44,000
+([Resume tokens](handoff.md#resume-tokens)). A context sample gives only the
 ceiling, so at the default `maxTokens` of 0 it never reminds.
 A subagent, a payload with neither a usage history nor a context sample, or one without `stop_hook_active`
 does nothing.

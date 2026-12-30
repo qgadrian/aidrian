@@ -1350,8 +1350,9 @@ Without `--session`, `handoff`, `prs`, `review`, `links`, and `worktrees.mergedN
 not name them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
 `progress` reads its first candidate, the checkout the session runs in, without a session: a plan belongs to a checkout
 and its branch, not to whoever reads it, so a call without `--session` resolves exactly what the checkout resolves. Its
-other candidates are the worktrees a session's own ledger says it created, so they are there only when a session is
-given, and without one the checkout answers alone ([Plan progress](#plan-progress)).
+other candidates are the worktrees a session's own ledger says it created and the plans the session, its `--member`
+sessions, or its handoff ancestors [marked](#marked-plans), so they are there only when a session is given, and without
+one the checkout answers alone ([Plan progress](#plan-progress)).
 A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `review`, `worktrees`, and `links` in
 `errors`.
 More than 32 ticket prefixes, or one that is not a letter and up to 15 letters or digits, make `tickets` null.
@@ -1858,7 +1859,9 @@ that section at once, as at a cache file or the ledger of the session's folder, 
 The progress section starts no process of any kind, so it moves neither arithmetic: it reads one directory listing, at
 most 512 heads of 4 KiB, and the one plan that resolved, whatever its candidate groups, and takes the session's checkout
 from the worktree list the `worktrees` section already read and the worktrees it created from the rows the `links`
-section reads, each file of them read once a snapshot however many sections ask for it.
+section reads, each file of them read once a snapshot however many sections ask for it. It also reads the
+`plans.jsonl` of the session, of each `--member` session, and of each handoff ancestor, each at most once a snapshot and
+only when groups 1–3 decided nothing and the scan holds a plan ([Marked plans](#marked-plans)).
 Matching those plans against those candidates asks the filesystem where a spelling lands **once a spelling a snapshot**,
 over every group and the whole-text recheck of the plan that matched, and a plan whose path is a candidate's own
 spelling asks nothing at all: a folder of retained plans against the worktrees a session created costs plans plus

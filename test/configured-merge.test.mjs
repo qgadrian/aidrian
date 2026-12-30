@@ -445,6 +445,20 @@ test('a configured install refuses the auto-merge switch to a subagent and to a 
   assert.match('.aidrian.local.json', POLICY_PATHS);
 });
 
+// The recipe presented the keys as one switch that turns merge on, which three of them do not do: the gate only reports
+// the grant, `requiredChecks` is not an auto-merge key at all, and `allow` counts on two branches rather than the base.
+test('the recipe says what each key actually does, and claims no key that turns merge on by itself', () => {
+  const text = flat(read('docs/review.md'));
+  assert.ok(text.includes('**in this release the gate reports it and nothing requires it**'), 'the grant is presented as a key that turns merge on');
+  assert.ok(text.includes('an absent or expired grant stops no merge'), 'the recipe does not say what an absent grant does');
+  assert.ok(text.includes('the project config, **not** under `autoMerge`'), 'requiredChecks is still grouped with the auto-merge keys');
+  assert.ok(text.includes('default branch and the pull request\u2019s base** both set it'.replace('\u2019', "'")), 'the recipe still reads the policy from the base alone');
+  // The gate really does only report the grant, so the recipe is not describing a check that exists: its own answer
+  // carries the state and no row refuses on it.
+  assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /unattendedGrant: consent/u, 'the gate no longer merely reports the grant');
+  assert.ok(text.includes('Without it the gate refuses, so it is required, not optional'), 'the strategy is presented as optional');
+});
+
 test('the host page states the switch rule as measured, and claims no residual that is not there', () => {
   const text = flat(read('docs/providers/opencode.md'));
   assert.ok(text.includes('refuses the `github.autoMerge` write from a subagent and from a main session no Human attends'), text.slice(0, 0));

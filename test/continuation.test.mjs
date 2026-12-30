@@ -1118,17 +1118,23 @@ test('the judge\'s own dispatch closes the row, and another session\'s or anothe
   assert.equal((await elsewhere.stop()).status, 0);
 });
 
-// The switch, through the hook and on a row that fires without it. Silence and an empty note are equally true of a
-// build that reads the log, opens the store and calls git first and asks the switch afterwards, and `readJudgeNote`
-// goes through this file's own opener, so it shows the hook wrote no note and never that it opened no store. What the
-// store's own folder shows is the ordering: `projectStore` creates `handoffs/` when it opens, and no other check on
-// this payload touches it, so a gate below the store open leaves the folder behind and fails this case.
+// The switch, through the hook and on a row that fires without it.
+//
+// What this case does **not** pin, stated here because a reader would otherwise take it for more: the order of the
+// switch against the reads. Silence, an empty judge note and an empty `handoffs/` folder are all equally true of a
+// build that reads the log's tail, opens the store and calls git first and consults the switch afterwards —
+// `openStore` computes paths and reads, and writes nothing at all, so opening the store creates no folder (proven by
+// calling `projectStore` on a fixture of this shape and listing its state folder, and by mutating the store thunk in
+// `hook-stop.mjs` to an eager open, which this case survived). What holds the order is `judgeBriefDue`'s own case
+// above, which reads the gate from the function, and the mutation in the slice's verification path, which shows the
+// gate is load-bearing. That the gate is asked *before* the read is held by code review and by the resolution trace
+// the security review ran, not by any case in this suite: see the residual in the pull request body.
 test('github.judgeBrief "off" silences the check, and github.reviewLoop "ask" does not', async (t) => {
   const off = owedProject(t, { github: { judgeBrief: 'off' } });
   off.log(judgeRowOf());
   const silent = await off.stop();
-  assert.deepEqual([silent.status, silent.stderr], [0, ''], 'the switch is off, so nothing is read and nothing fires');
-  assert.equal(existsSync(path.join(off.state, 'handoffs')), false, 'the switch was asked before the store was opened');
+  assert.deepEqual([silent.status, silent.stderr], [0, ''], 'the switch is off, so nothing fires');
+  assert.equal(existsSync(path.join(off.state, 'handoffs')), false, 'and the hook wrote no note of any name');
   assert.equal(readJudgeNote(store(off.state), 'ses_root'), null, 'and no continuation marker was left behind');
   // The same row with the review loop off instead: this check has a switch of its own, and `github.reviewLoop` is not it.
   const asked = owedProject(t, { github: { reviewLoop: 'ask' } });

@@ -146,6 +146,15 @@ function knowledgePaths({ docs = [], directory, root } = {}) {
   return resolved.length ? new Set(resolved) : undefined;
 }
 
+// The index a view counts against: the answer `from` the session's current directory, or no index
+// while that directory's answer is still on its way. A view that moved keeps the last answer until
+// the next arrives, and pairing it with the new directory would show the old project's Knowledge row,
+// and its unread notice, for a directory that may have no index at all.
+export function knowledgeIndex(answer, directory) {
+  if (!answer || answer.from !== directory) return { docs: [], directory };
+  return { docs: answer.docs ?? [], directory, root: answer.root, unavailable: answer.unavailable };
+}
+
 // Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own
 // bucket so the two never double-count. `/context/raw` lists them all; the bucketed reading reports
 // only the largest few items of each bucket, which cannot be matched against anything.

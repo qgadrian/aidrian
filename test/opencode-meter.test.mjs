@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -204,6 +204,15 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
   const unread = contextBreakdown({ parts: [part('chat', 100, 'hello')] }, docs);
   assert.deepEqual(unread.find(row => row.label === 'Knowledge'), { label: 'Knowledge', tokens: 0, percent: 0 });
   assert.equal(unread.reduce((total, row) => total + row.percent, 0), 100, 'and the rows still divide the reading whole');
+
+  // A view that moved keeps the last directory's answer until the next arrives. That answer counts
+  // only for the directory it came from, so the destination shows no Knowledge row or unread notice.
+  const answer = { root: '/p', docs: paths, from: '/p' };
+  const chat = { parts: [part('chat', 100, 'hello')] };
+  assert.deepEqual(contextBreakdown(chat, knowledgeIndex(answer, '/p')), unread, 'the answer counts in its own directory');
+  const moved = knowledgeIndex({ ...answer, unavailable: true }, '/q');
+  assert.equal(contextBreakdown(chat, moved).some(row => row.label === 'Knowledge'), false, 'and not in the next one');
+  assert.equal(moved.unavailable, undefined, 'nor does an unread answer say so there');
 
   // What is not a read of this project's doc, each of which leaves its tokens in Work.
   // An indexed project keeps its Knowledge row at 0, so a part left in Work reads as no tokens here.

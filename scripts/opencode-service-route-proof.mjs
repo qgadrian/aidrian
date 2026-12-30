@@ -8,7 +8,8 @@
 //
 // - It never runs `opencode api`. That command starts a background service when the state folder records none
 //   (`opencode serve --service`), so a hook that shelled out to it could start a server as a side effect of a read.
-//   A plain `fetch` reads the service that is there and nothing else.
+//   One GET reads the service that is there and nothing else, through the shared module's transport, which no
+//   environment proxy reaches (lib/hosts/opencode-service.mjs, send).
 // - It never pages. One read of a bounded tail answers the question it asks, and following the cursor would both make
 //   every request one the route refuses beside an order and cost more than a hook can spend (ROWS, and messageRoute).
 // - It never keeps a message's text. `projectRows` carries the type, the id and the time of each entry and drops
@@ -25,7 +26,7 @@
 // here — a knob beyond what this proof needs is the thing the tail was chosen to avoid.
 
 import path from 'node:path';
-import { messagePath, READ_MS, requestPage, serviceFile, serviceRoute } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
+import { messagePath, READ_MS, requestPage, send, serviceFile, serviceRoute } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 
 // The record lookup, the header and the bound on one read live in the shared service module, and this proof is one of
 // its callers. They are re-exported so test/opencode-service-route.test.mjs reads them here, where it always has.
@@ -97,12 +98,12 @@ export function describe(rows, { status } = {}) {
 // anyway; following one answered 200 with no rows, 50 bytes, and `cursor.next: null`. So a cursor comes back for any
 // non-empty page, which is what `count` already says, and nothing here reads it as the session holding more.
 // A service that recorded itself and then stopped, a read that outruns its bound, and a body that is not a page each
-// answer `status: 'unreachable'` with no
-// rows, which is a failed read and not an absence of entries. Nothing here throws, so no caller is left with a
+// answer `status: 'unreachable'` with no rows, and a body past the shared module's 8 MiB bound answers `too-large`,
+// closed unread: each is a failed read and not an absence of entries. Nothing here throws, so no caller is left with a
 // rejection in place of the shape it branches on. The bound on time is `ms`, READ_MS unless a caller shortens it, which is
 // what lets a test hold it against a service that accepts a connection and then answers nothing: a stopped service is
 // refused at once and never reaches the bound, so that case alone leaves it unexercised.
-export async function readPage(route, sessionID, { ms = READ_MS, ...query } = {}, call = fetch) {
+export async function readPage(route, sessionID, { ms = READ_MS, ...query } = {}, call = send) {
   const { status, page } = await requestPage(route, tail(sessionID, query), { ms }, call);
   if (!page) return { status, rows: null, cursor: undefined };
   return { status, rows: projectRows(page), cursor: page?.cursor?.next };

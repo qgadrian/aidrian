@@ -4336,7 +4336,7 @@ supplied.
 `node scripts/opencode-service-route-proof.mjs <sessionID>` reads the tail of a live session from any process of the
 account that runs OpenCode. It reaches the **background service**, which is where a default install keeps its sessions:
 the service records itself as `{ id, version, url, pid, password }` in `service.json` under the state folder, owner-read
-only, so the only thing the reader needs from its environment is a home folder. The request is a plain `fetch` of
+only, so the only thing the reader needs from its environment is a home folder. The request is one plain GET of
 `GET /api/session/{sessionID}/message?limit=3&order=desc`, authorized as HTTP Basic with the user name `opencode` and
 that password, and it takes neither a cursor nor a size from its caller. **It never pages, because the route refuses
 the paged form of this request:** a cursor beside an order answers `400 InvalidCursorError: Cursor cannot be combined
@@ -4484,15 +4484,27 @@ is the one consumer this leaves unserved, and no session row is written here for
 one bounded request, and a message client in the shape `readClientUsage` calls, `message.list(query, { signal })`. The
 proof above and the standalone history reader (`lib/hosts/opencode-history.mjs`) are its callers, and it starts no
 process: `test/opencode-service-client.test.mjs` holds that with the same launch spy, beside its own field-set case and
-a case that no value it returns, throws or writes carries the password or the header. The client passes the shared
-reader's query through verbatim, so the requests are `limit=100&order=asc` and then `limit=100&cursor=<next>`, and a
-cursor never travels beside an order. `readServiceUsage` runs that reader with the route's ten-second deadline, where
+a case that no usage result, thrown error or diagnostic output carries the password or the header. `readService` and
+`serviceRoute` do return the header, by design, for the caller to hold and hand back to the request; it is a
+non-enumerable property of the route, so a JSON dump of the route leaves it out. The client passes the shared reader's
+query through verbatim, so the requests are `limit=100&order=asc` and then `limit=100&cursor=<next>`, and a cursor
+never travels beside an order. `readServiceUsage` runs that reader with the route's ten-second deadline, where
 `readClientUsage` keeps `visitMessages`' one-second default, and with its budget unchanged: 20 pages and 8 MiB.
+
+The request is `node:http`'s, `node:https`'s for an https origin, on an agent of its own (`agent: false`), and never
+`fetch` or the global agent. With `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, Node 24 and 26 send both of those through
+`HTTP_PROXY` and `HTTPS_PROXY` and exempt no loopback address: 26.13 sent the proxy a plain GET carrying the header, and
+24.21 tunnelled through it with CONNECT. A service-wide credential has no business at a proxy, so this request never
+reads the environment's proxy settings, and it follows no redirect, which comes with the same choice. A body is read
+only while it fits in what is left of the 8 MiB budget: past it, the response is closed unread and the read fails as
+`too-large`, never a part of a page. The module mirrors the budget as `MAX_BYTES`, because `opencode-transcript.mjs`
+keeps its own private, and measures each page by its bytes as they came rather than by serialising it again.
 
 It answers `read` with the JSON Lines, empty for a history with no usage, or `failed` with the read that failed, never
 zero usage: `absent` or `unreadable` for the service record, `unauthorized` for a 401, `not-found` for a 404,
-`refused` for any other status, `unreachable` for no usable answer, `deadline` and `aborted` for time, `incomplete` when
-the reader stopped with history left, and `rejected` when every page came and the reader still refused the history.
+`refused` for any other status, `unreachable` for no usable answer, `too-large` for a body past what is left of the
+byte budget, `deadline` and `aborted` for time, `incomplete` when the reader stopped with history left, and `rejected`
+when every page came and the reader still refused the history.
 `incomplete` covers both the budget and a row the reader refuses mid-history; `pages` and `bytes` say how far it got.
 One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
 value less than or equal to 200`.

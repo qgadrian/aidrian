@@ -1,19 +1,25 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { execFile as execFileCallback } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createServer as createRawServer } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { promisify } from 'node:util';
 // Above the module on purpose: a sibling that launches for its effects does so while the module is imported, before
 // any test body runs. `atImport` is what that import started, and must be nothing.
 import { launches, resetLaunches } from './launch-spy.mjs';
-import { messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceClient, serviceRoute }
+import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceClient, serviceFile,
+  serviceRoute }
   from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
 
 const atImport = launches.slice();
 const MODULE = new URL('../plugins/aidrian/lib/hosts/opencode-service.mjs', import.meta.url);
+const SPY = new URL('./launch-spy.mjs', import.meta.url).href;
+const execFile = promisify(execFileCallback);
 const PASSWORD = 'service-password-not-a-real-one';
 const BASE64 = Buffer.from(`opencode:${PASSWORD}`).toString('base64');
 const HEADER = `Basic ${BASE64}`;
@@ -44,6 +50,8 @@ const CARRIED = ['the Human typed this prompt', 'the reply body', 'a file the se
 const stub = async (t) => {
   const asked = [];
   const held = [];
+  const huge = { sent: 0 };
+  huge.ended = new Promise((resolve) => { huge.closed = resolve; });
   const server = createServer((request, response) => {
     asked.push({ url: request.url, authorization: request.headers.authorization ?? null });
     const url = new URL(request.url, 'http://stub');
@@ -54,6 +62,21 @@ const stub = async (t) => {
     if (session === 'ses_unknown') return response.writeHead(404).end('{"error":"not found"}');
     if (session === 'ses_broken') return response.writeHead(500).end('{"error":"boom"}');
     if (session === 'ses_empty') return send({ data: [], cursor: { previous: null, next: null } });
+    // A first page past the whole byte budget, written in pieces so the test can count how much of it was sent.
+    if (session === 'ses_huge') {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.write('{"data":[{"id":"msg_big","type":"user","time":{"created":1},"text":"');
+      const piece = 'x'.repeat(64 * 1024);
+      const more = () => {
+        while (!response.destroyed && huge.sent < 2 * MAX_BYTES) {
+          huge.sent += piece.length;
+          if (!response.write(piece)) return response.once('drain', more);
+        }
+        if (!response.destroyed) response.end('"}],"cursor":{"previous":null,"next":null}}');
+      };
+      response.on('close', () => huge.closed());
+      return more();
+    }
     if (session === 'ses_long') {
       const n = Number(url.searchParams.get('cursor')?.slice(4) ?? 0);
       return send({ data: [{ id: `msg_${n}`, type: 'user', time: { created: n } }], cursor: { next: `cur_${n + 1}` } });
@@ -74,7 +97,7 @@ const stub = async (t) => {
   mkdirSync(join(state, 'opencode'));
   const file = join(state, 'opencode', 'service.json');
   writeFileSync(file, JSON.stringify({ id: 'svc', version: '2.7.0', url: `http://127.0.0.1:${port}`, pid: 1, password: PASSWORD }));
-  return { port, asked, file, env: { XDG_STATE_HOME: state }, route: serviceRoute(file) };
+  return { port, asked, huge, file, env: { XDG_STATE_HOME: state }, route: serviceRoute(file) };
 };
 
 test('the client passes the reader its query verbatim: ascending first, a bare cursor after, never both', async t => {
@@ -165,6 +188,59 @@ test('the deadline is the route\'s 10 seconds, and a held read ends at it as a f
   assert.ok(Date.now() - started < 3000, 'the read waited past its bound');
 });
 
+test('a page past the byte budget is closed where it passes it, never decoded, and is no partial read', async t => {
+  const { env, route, huge } = await stub(t);
+  const result = await readServiceUsage('ses_huge', { env });
+  assert.deepEqual(result, { status: 'failed', reason: 'too-large', pages: 0, bytes: 0 });
+  // The service was cut off partway: it never finished the 16 MiB body it was writing.
+  await huge.ended;
+  assert.ok(huge.sent < 2 * MAX_BYTES, `the reader took the whole body, ${huge.sent} bytes`);
+  // The bound is what is left of the budget, so a page that fits on its own still fails past what remains.
+  assert.equal((await requestPage(route, messagePath('ses_one'), { limit: 10 })).status, 'too-large');
+  const whole = await requestPage(route, messagePath('ses_empty'));
+  assert.equal(whole.bytes, Buffer.byteLength(JSON.stringify(whole.page)));
+});
+
+test('the request goes to the service directly, never through a proxy the environment names', { timeout: 20000 }, async t => {
+  const { env, asked } = await stub(t);
+  // A proxy that records what reaches it and refuses it with 502, so a request sent through it fails. Closing without
+  // an answer is not enough: Node 24 retries a tunnel the proxy drops, without end and past the request's signal.
+  const proxied = [];
+  const proxy = createRawServer((socket) => {
+    socket.once('data', (chunk) => {
+      proxied.push(chunk.toString('latin1'));
+      socket.end('HTTP/1.1 502 Bad Gateway\r\ncontent-length: 0\r\nconnection: close\r\n\r\n');
+    });
+    socket.on('error', () => {});
+  });
+  await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => proxy.close(resolve)));
+  const address = `http://127.0.0.1:${proxy.address().port}`;
+  const { port } = new URL(readService(serviceFile(env)).route.origin);
+  // The control is a plain `fetch` to the same service under another name, which a proxy-aware Node sends to the proxy.
+  const program = `const { readServiceUsage } = await import(${JSON.stringify(MODULE.href)});
+const usage = await readServiceUsage('ses_one', { env: { XDG_STATE_HOME: process.env.SERVICE_STATE } });
+try { await fetch(process.env.CONTROL_URL, { signal: AbortSignal.timeout(3000) }); } catch {}
+console.log(JSON.stringify({ status: usage.status, pages: usage.pages }));`;
+  const childEnv = { ...process.env, SERVICE_STATE: env.XDG_STATE_HOME, CONTROL_URL: `http://localhost:${port}/control`,
+    HTTP_PROXY: address, HTTPS_PROXY: address, http_proxy: address, https_proxy: address, NODE_USE_ENV_PROXY: '1' };
+  for (const name of ['NO_PROXY', 'no_proxy']) delete childEnv[name];
+  // process-proof: NODE_USE_ENV_PROXY takes effect only when a process starts, so only a fresh one has a proxy-aware fetch.
+  const { stdout, stderr } = await execFile(process.execPath, ['--import', SPY, '--input-type=module', '-e', program],
+    { env: childEnv, encoding: 'utf8', timeout: 15000 });
+  const result = JSON.parse(stdout.trim().split('\n').at(-1));
+  assert.deepEqual({ status: result.status, pages: result.pages }, { status: 'read', pages: 2 });
+  assert.ok(asked.some(call => call.url.startsWith('/api/session/ses_one/') && call.authorization === HEADER));
+  const reached = proxied.join('\n');
+  assert.ok(!reached.includes('127.0.0.1') && !reached.includes(BASE64), `the service request reached the proxy: ${reached}`);
+  // Where Node reads the environment's proxy for fetch, from 24 on, the control shows the proxy was live for the process.
+  if (Number(process.versions.node.split('.')[0]) >= 24) {
+    assert.ok(reached.includes(`localhost:${port}`), `the control never reached the proxy: ${reached}`);
+  }
+  // The child loaded the spy by flag, and the module started nothing in it.
+  assert.match(stderr, /launch-spy: 0 launch\(es\)/u);
+});
+
 test('no output path carries the password or the header it becomes, and nothing launches', async t => {
   assert.deepEqual(atImport, []);
   const { env, route, asked } = await stub(t);
@@ -200,6 +276,8 @@ test('no output path carries the password or the header it becomes, and nothing 
     });
     written.push(JSON.stringify(client));
     written.push(JSON.stringify(await requestPage({ origin: 'http://127.0.0.1:1', authorization: HEADER }, '/x')));
+    // The route holds the header by design, for the caller to hand back, and a dump of it leaves the header out.
+    written.push(JSON.stringify(route), JSON.stringify(readService(serviceFile(env))), String(route));
   } finally {
     restore();
   }
@@ -209,6 +287,7 @@ test('no output path carries the password or the header it becomes, and nothing 
   assert.ok(asked.some(call => call.authorization === HEADER));
   for (const { url } of asked) assert.ok(!url.includes(PASSWORD) && !url.includes(BASE64), url);
   assert.equal(route.authorization, HEADER);
+  assert.deepEqual(Object.keys(route), ['origin']);
   // No process, so no process argument can carry it either.
   assert.deepEqual(launches, []);
 });

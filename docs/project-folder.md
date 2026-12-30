@@ -738,7 +738,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   ├── prs.jsonl             the session's pull request ledger, one row per pull request a Bash call touched (hooks.md#session-ledger)
 │   ├── links.jsonl           the worktrees the session's aidrian worktree new calls created, one row each (hooks.md#session-ledger)
 │   ├── checks.jsonl          the session's check-run record, one row per test run a Bash call or aidrian finished (hooks.md#check-runs)
-│   ├── plans.jsonl           the local plans the session marked, one row per aidrian plan set or record that exited 0 (#marking-a-plan)
+│   ├── plans.jsonl           the local plans the session marked, one row per plan, written by its first aidrian plan set or record that exited 0 (#marking-a-plan)
 │   ├── prs-cache.json        the ledger's pull requests as the forge last answered, and when it was last asked
 │   ├── merged-heads-cache.json  the merged pull requests' head commits, and when the forge was last asked
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
@@ -1185,7 +1185,7 @@ A decision that changes what any slice must do is content, so it never goes in a
   checkout or created worktree resolves a plan, the plans the session marked resolve, then the plans of the sessions it
   was handed off from ([A marked group matches by file name](handoff.md#marked-plans)). A marked plan stays this
   session's until it is `complete`, so a session that marks a second live plan shows neither.
-- Exit 0 also appends `{ at, kind: "plan", plan }`, `plan` the plan's file name, to `plans.jsonl` in the folder of the session
+- Exit 0 also records the mark in `plans.jsonl`, as a row `{ at, kind: "plan", plan }`, `plan` the plan's file name, in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
   A plan the record already holds a row of gets no second one: the record keeps one row a plan, its first, whose `at`
   is what a handoff's cutoff reads, so marking one plan again and again never fills the file and compacts another live

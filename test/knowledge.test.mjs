@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -350,10 +351,13 @@ test('a local source whose folder name holds a control character adds no bucket:
   renameSync(source, moved);
   t.after(() => rmSync(moved, { recursive: true, force: true }));
   writeFileSync(path.join(project, '.aidrian.local.json'), JSON.stringify({ sources: [moved] }));
-  const { buckets, errors } = loadKnowledge(project);
+  const { buckets, errors, indexErrors, indexed } = loadKnowledge(project);
   const quoted = JSON.stringify(moved);
   assert.deepEqual(errors, [`${quoted}: the source folder, ${quoted}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`]);
   assert.equal(errors[0].includes('\t'), false, 'the line carries no control character of its own');
+  // The buckets of that source are left out, so the index this call gives is partial, and says so: a caller that judges
+  // the docs must not read every doc of the source as a doc that is gone.
+  assert.deepEqual([indexErrors, indexed], [errors, false], 'the refusal is an index error, and the index is incomplete');
   assert.deepEqual(buckets.map((bucket) => bucket.id), ['kb'], 'and the project bucket still loads');
   // The folder is judged before any index of it is read, so a source with no index at all is judged too.
   rmSync(path.join(moved, 'knowledge'), { recursive: true, force: true });
@@ -412,7 +416,7 @@ test('the summary limit is knowledge.summaryChars: the limit itself passes, one 
   assert.deepEqual(searchKnowledge(crowd('How to run them.'), ['testing'], 1).map((hit) => hit.path), ['kb/a.md'], 'and without it the doc is out of the default results');
 });
 
-test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary of every bucket', (t) => {
+test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary across all buckets', (t) => {
   const project = validProject(t);
   const room = (summaryChars) => {
     const { buckets, config } = loadKnowledge(project);
@@ -451,6 +455,33 @@ test('initBucket drafts a summary past CRLF frontmatter', (t) => {
   writeFileSync(path.join(dir, 'notes/a.md'), '---\r\ntitle: hidden\r\n---\r\n# Rules\r\nKeep it short.\r\n');
   const { file } = initBucket(findProject(dir), 'notes');
   assert.equal(JSON.parse(readFileSync(path.join(dir, file), 'utf8')).docs['a.md'].summary, 'Rules: Keep it short.');
+});
+
+test('initBucket reads the folder once, so no name can change between the names it refuses and the drafts it writes', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-kb-walk-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  mkdirSync(path.join(dir, 'notes/sub'), { recursive: true });
+  writeFileSync(path.join(dir, 'notes/rules.md'), '# Rules\n');
+  writeFileSync(path.join(dir, 'notes/sub/more.md'), '# More\n');
+  // A second walk is a second chance for a rename to put a name no index may hold into the index this writes, so the
+  // folders are counted: each is read once, whatever the files in it.
+  const reads = [];
+  const original = fs.readdirSync;
+  fs.readdirSync = function readdirSync(where, ...rest) {
+    reads.push(String(where));
+    return original.call(this, where, ...rest);
+  };
+  syncBuiltinESMExports();
+  try {
+    initBucket(findProject(dir), 'notes');
+  } finally {
+    fs.readdirSync = original;
+    syncBuiltinESMExports();
+  }
+  const own = reads.filter((where) => where.startsWith(path.join(dir, 'notes')));
+  assert.deepEqual(own.toSorted(), [path.join(dir, 'notes'), path.join(dir, 'notes/sub')], 'each folder of the bucket, once');
 });
 
 test('initBucket drafts within the project\'s knowledge.summaryChars, the file name it falls back to included, and refuses a config it cannot read whole', (t) => {

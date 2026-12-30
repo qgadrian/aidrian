@@ -2257,7 +2257,7 @@ Every session and subagent reads the `always` docs, and `aidrian-knowledge route
 One limit beside them is not a budget at all: `summaryChars`, the characters one index `summary` may have, 160 by
 default. A summary past it is an index validity error, like a summary on two lines, so `"enforce"` does not reach it and
 nothing is pinned: `aidrian check` fails at one character over, in whatever change reworded the summary. Two things keep
-that from being a cliff. The check prints a `summaries:` line of its own, with the longest summary of every bucket, the
+that from being a cliff. The check prints a `summaries:` line of its own, with the longest summary across all buckets, the
 limit, and the characters left under it, so a session sees the room before it spends it. And a project whose summaries need more room
 raises the key, in one line a reviewer sees, instead of cutting words that `aidrian-knowledge search` matches — though a
 word already in the doc's path or in one of its tags still matches without it, since search reads all three.

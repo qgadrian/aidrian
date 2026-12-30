@@ -234,7 +234,7 @@ Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warn
 The summary limit, [`knowledge.summaryChars`](config.md#keys), is no budget and `enforce` does not reach it: it is an
 index error either way, so `aidrian check` fails on a summary one character past it even with no `knowledge` block at all.
 Because it has no warn mode and nothing pinned, the check reports the room left under it on a `summaries:` line of its
-own, with the longest summary of every bucket, the limit, and the characters left: a summary is reworded whenever its
+own, with the longest summary across all buckets, the limit, and the characters left: a summary is reworded whenever its
 doc gains a topic, often in a change that has nothing to do with the index, and that line is what tells such a change
 the limit is one word away.
 A summary at the limit has two ways on: a word already in the doc's path or in one of its tags still matches without it,

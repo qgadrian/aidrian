@@ -45,8 +45,10 @@ export function loadKnowledge(project) {
     const ownWarnings = [];
     // A local source's docs leave with its own folder in front, and its label goes in every line about it: judged here,
     // before an index of it is read, so no line carries the raw name and a source with no index is judged as well.
+    // It goes to `indexErrors`, since the buckets of that source are left out: a caller that judges the docs must know
+    // the index it has is partial, rather than reading every doc of this source as a doc that is gone.
     if (source.local && (CONTROL.test(source.base) || CONTROL.test(source.label))) {
-      errors.push(`${quotedPath(source.label)}: the source folder, ${quotedPath(source.base)}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`);
+      indexErrors.push(`${quotedPath(source.label)}: the source folder, ${quotedPath(source.base)}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`);
       continue;
     }
     if (!source.local || localVersion(source, own)) {
@@ -406,7 +408,7 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
   return { problems, warnings, summary, always: { bytes: total, budget: alwaysBytes, buckets: Object.fromEntries(perBucket) }, pins };
 }
 
-// The line `aidrian check` prints for config.json `knowledge.summaryChars`: the longest summary of every bucket, the
+// The line `aidrian check` prints for config.json `knowledge.summaryChars`: the longest summary across all buckets, the
 // limit, and the characters left. A summary is an index validity error once it passes the limit, with no warn mode and
 // nothing pinned, so the room left is reported on every run: a summary is reworded whenever its doc gains a topic, often
 // in a change that has nothing to do with the index, and this line is what tells that change the cliff is one word away.
@@ -464,13 +466,16 @@ export function initBucket(project, folder) {
   if (existsSync(path.join(root, file))) throw new Error(`${file} already exists; edit it instead`);
   const docs = {};
   const warnings = [];
+  // One list for both the names this refuses and the drafts it writes: read twice, a rename between the two walks would
+  // leave a name in the index that no index may hold.
+  const files = markdownFiles(root, rel);
   // Nothing is written while a file name holds a control character: no index may name it, so an index written without it
   // would stop every knowledge command until the file is renamed, and this command could not be run again.
-  const unnameable = markdownFiles(root, rel).filter((doc) => CONTROL.test(doc));
+  const unnameable = files.filter((doc) => CONTROL.test(doc));
   if (unnameable.length) {
     throw new Error([...unnameable.map((doc) => `${quotedPath(doc)}: has a control character in its name, which no index may name: rename it`), 'nothing was written: rename those files and run this again'].join('\n'));
   }
-  for (const doc of markdownFiles(root, rel)) {
+  for (const doc of files) {
     if (linksOutside(root, doc, rel)) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
       continue;

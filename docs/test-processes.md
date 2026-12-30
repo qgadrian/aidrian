@@ -43,6 +43,19 @@ never kept, are the same in both. So a file whose count moves with the machine g
 its largest count, which covers load rather than growth; a count measured beside other suites is no baseline to compare
 a branch against.
 
+<a id="one-runs-loss-is-no-new-largest-count"></a>
+**One run's loss is no new largest count.** That loss is per call, so a run in which those writes keep landing can cost a
+file most of its kept answers at once, and the count it then reads is an order of magnitude past what the margin above
+covers. One selection of 40 files, run twice against the same tree at 1-minute load averages of 54.41 and 52.15, read
+3651 git calls for `test/config-guard.test.mjs` and 530 for `test/audits.test.mjs` in the first and 319 and 21 in the
+second, and a run of the same selection at 9.30 read 320 and 21. So a count far above the file's entry is read again
+before the entry is raised, and the entry follows the largest count a second run reproduces: an entry raised over a
+number one run alone reached stops holding the file to anything.
+Which file the count belongs to is not what is in doubt. Each file's preload counts in that file's own process and
+writes its own row, so no row can hold what a file running beside it started;
+`test/test-state.test.mjs` holds one file's row to its own two processes while another file of the selection starts
+sixty beside it.
+
 A file over its budget has two ways out. Run its commands and hooks in the test's process
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the
 same rule, in the same pull request, and say why in the pull request's description. A lowered count may lower its entry the same way.

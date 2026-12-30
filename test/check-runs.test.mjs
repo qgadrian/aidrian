@@ -17,11 +17,12 @@ import {
   workingTree, testFolders,
 } from '../plugins/aidrian/lib/check-runs.mjs';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { check as pushFirst, remoteCopy, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
-import { lexPipeline, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { lexPipeline, lexSteps, readInvocation, SUBSTITUTION_DEPTH_LIMIT } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { changeBase, literalPattern, needlesOf, testCommand, testRunner, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -346,8 +347,103 @@ const POTENTIAL_XARGS = [
   'npm test || /usr/bin/time xargs printf', 'npm test | /usr/bin/time xargs printf',
   'npm test && /usr/bin/time xargs printf', 'npm test && unknown-wrapper xargs printf',
   'npm test && $RUNNER xargs printf', 'npm test && printf "$(xargs printf)"',
+  "npm test && env -S 'unknown-wrapper xargs printf'",
 ];
 const groupedNegation = (dir) => `! (cd ${dir} && env -C ${dir} npm test && xargs printf)`;
+const HEREDOC_HAZARDS = [
+  'npm test || cat <<EOF\n$(xargs printf)\nEOF',
+  'npm test || cat <<EOF; printf end\n$(xargs printf)\nEOF',
+  'npm test; <<EOF\n$(xargs printf)\nEOF',
+];
+const OUTER_SUBSTITUTION_CLAIMS = [
+  'echo "$(xargs printf)" and `npm test` passed.',
+  'echo $(xargs printf) and npm test passed.',
+];
+const DATA_OPERAND_COMMANDS = ['make smoke > /tmp/xargs', 'env -u xargs make smoke'];
+const nestedSubstitution = (body, depth) => {
+  for (let at = 0; at < depth; at += 1) body = `echo "$(${body})"`;
+  return `npm test && ${body}`;
+};
+
+test('full-input step provenance retains expanding, intervening and trailing heredoc hazards', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of HEREDOC_HAZARDS) {
+    const steps = lexSteps(command);
+    const pipeline = lexPipeline(command);
+    assert.deepEqual(steps.filter(step => step.segment.length).map(step => step.segment), pipeline.segments);
+    assert.equal(pipeline.separators.length, pipeline.segments.length);
+    assert.equal(pipeline.spans.length, pipeline.segments.length);
+    assert.ok(steps.some(step => step.substitutions.includes('xargs printf')));
+    const rows = checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree, lineRuns: 1 });
+    assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]], command);
+  }
+  assert.equal(lexSteps(HEREDOC_HAZARDS[1]).at(-1).segment[0].text, 'printf', 'preserve execution order, not guessed opener');
+  assert.equal(lexSteps(HEREDOC_HAZARDS[2]).at(-1).segment.length, 0, 'trailing provenance has no invented command');
+  const quoted = "npm test || cat <<'EOF'\n$(xargs printf)\nEOF";
+  assert.ok(lexSteps(quoted).every(step => step.substitutions.length === 0));
+  assert.deepEqual(checkRows({ command: quoted, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+    .map(({ status, pass, fail }) => [status, pass, fail]), [['passed', 5, 0]], 'quoted data alone is no executable hazard');
+});
+test('full-input surrounding substitutions retain quoted and bare claim occurrences', () => {
+  for (const ownOnly of [false, true]) {
+    for (const text of OUTER_SUBSTITUTION_CLAIMS) {
+      const claims = passClaims(text, { section: null, ownOnly, testing: { fullSuite: ['npm test'] } });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, 'xargs');
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+    const literal = passClaims("echo '$(xargs printf)' and `npm test` passed.", { section: null, ownOnly });
+    assert.deepEqual(literal.map(claim => [claim.key, claim.unresolved]), [['npm test', undefined]]);
+  }
+});
+test('normalized data operands preserve configured identity without dropping claims', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of DATA_OPERAND_COMMANDS) {
+    const testing = { fullSuite: [command] };
+    assert.ok(isFullSuite(invocation(command), testing), command);
+    assert.deepEqual(testRuns(command, '/w', testing).map(run => [run.key, run.carries]), [['make smoke', true]]);
+    assert.deepEqual(checkRows({ command, cwd: '/w', testing, output: JEST_PASS, exitZero: true, tree })
+      .map(({ command: key, status, pass, fail }) => [key, status, pass, fail]), [['make smoke', 'passed', 5, 0]]);
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, ownOnly, testing });
+      assert.deepEqual(claims.map(claim => [claim.key, claim.unresolved]), [['make smoke', undefined]]);
+      assert.equal(unsupportedClaims(claims, []).length, 1, 'omission is not verification');
+    }
+  }
+});
+test('full-input substitution roles and depth limits preserve data but withhold unread execution', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  assert.deepEqual(testRuns('echo "$(npm test)"', '/w'), [], 'nested tests never become top-level rows');
+  assert.deepEqual(passClaims('`echo "$(npm test)"` passed.', { section: null }), [], 'nor positive quoted candidates');
+  for (const [command, safe] of [
+    ['npm test && echo "$(cat < xargs)"', true],
+    ['npm test && cat > "$(xargs printf)"', false],
+    ['npm test && env -u "$(xargs printf)" true', false],
+    ['npm test && A="$(xargs printf)" true', false],
+    [nestedSubstitution('xargs printf', SUBSTITUTION_DEPTH_LIMIT), false],
+    [nestedSubstitution('cat < xargs', SUBSTITUTION_DEPTH_LIMIT), true],
+    [nestedSubstitution('cat < xargs', SUBSTITUTION_DEPTH_LIMIT + 1), false],
+    ['npm test && echo "$(npm test -- xargs)"', true],
+  ]) {
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+      .map(({ status, pass, fail }) => [status, pass, fail]),
+    [[safe ? 'passed' : 'unjudged', safe ? 5 : null, safe ? 0 : null]], command);
+  }
+});
+test('residual control position cannot prove status, while ordinary arguments and owned failures remain', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const suffix of ['', ' && xargs printf']) {
+    const command = `time ! (cd /w && env -C /w npm test${suffix})`;
+    assert.equal(testRuns(command, '/w')[0]?.carries, false);
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: '', exitZero: true, tree })
+      .map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+  }
+  for (const command of ['time npm test', 'npm test && printf "!"']) {
+    assert.equal(testRuns(command, '/w')[0]?.carries, true);
+  }
+  assert.deepEqual(checkRows({ command: 'time ! (cd /w && env -C /w npm test)', cwd: '/w',
+    output: 'Tests: 1 failed, 1 total\n', exitZero: true, tree }).map(row => row.status), ['failed']);
+});
 
 for (const text of [...EXECUTABLE_LITERAL_CLAIMS, ...INERT_LITERAL_CLAIMS]) {
   test(`substitution-free literal proof: ${text}`, () => {
@@ -1204,7 +1300,8 @@ test('configured xargs gets no PostToolUse row, push-first classification, or cl
 
 test('both real claim consumers keep ambiguous same-key occurrences unverified beside a supported run', async (t) => {
   // process-proof: both real consumers require a project, branch and persisted child evidence.
-  const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test', '/usr/bin/time xargs printf'] } } });
+  const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test', 'make smoke', '/usr/bin/time xargs printf'] } } });
+  immutableBranchFact(t, dir);
   const session = 'xargs-unresolved';
   const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
   await call('hook-bash-post.mjs', postPayload('xargs printf && ! npm test', {
@@ -1278,6 +1375,7 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
     }
   }
   await t.test('shared attribution reaches independent real consumers and the production recorder', (t) => sharedAttributionConsumers(t, dir));
+  await t.test('full-input provenance reaches actual recorder and independent consumers', (t) => fullInputConsumers(t, dir));
   for (const text of CLOSED_CLAIMS) {
     await t.test(`PR preserves original literal: ${text}`, () => assert.match(judge(text) ?? '', /unverified/u));
     await t.test(`subagent preserves original literal: ${text}`, async () => {
@@ -1345,12 +1443,53 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
   assert.equal((await stop('xargs npm test passed.')).status, 0, 'unreadable ledger remains no judgment, not verified');
 });
 
+// Only this fixture's branch identity is immutable. Every tree snapshot, ledger operation and consumer still runs.
+// Read the real answer once per exact call context; changed HEAD, refs or config fail instead of replaying stale scope.
+function immutableBranchFact(t, dir) {
+  const gitDir = path.join(dir, '.git');
+  const fingerprint = () => {
+    const files = ['HEAD', 'config', ...readdirSync(path.join(gitDir, 'refs'), { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile()).map(entry => path.relative(gitDir, path.join(entry.parentPath, entry.name)))];
+    const packed = path.join(gitDir, 'packed-refs');
+    const packedRefs = readdirSync(gitDir).includes('packed-refs') ? readFileSync(packed, 'utf8') : null;
+    return [packedRefs, files.sort().map(file => [file, readFileSync(path.join(gitDir, file), 'utf8')])];
+  };
+  const before = fingerprint();
+  const answers = new Map();
+  let reused = 0;
+  stubGitSpawn((program, args, options) => {
+    if (program !== 'git' || options.cwd !== dir ||
+        args.slice(-4).join(' ') !== 'symbolic-ref --quiet --short HEAD')
+      // process-proof: retain each uncached recorder tree/history read through counted Git; reuse no such answer within the unchanged 750-process file cap.
+      return spawnSync(program, args, options);
+    assert.deepEqual(fingerprint(), before, 'branch facts cannot change inside this fixture');
+    const key = JSON.stringify([args, options]);
+    if (answers.has(key)) {
+      reused += 1;
+      return answers.get(key);
+    }
+    // process-proof: seed branch identity from successful real Git once per exact call context, then reuse it only while HEAD, refs and config stay unchanged.
+    const result = spawnSync(program, args, options);
+    assert.equal(result.status, 0, 'seed branch fact comes from successful real git');
+    assert.equal(result.stdout, 'feat/x\n');
+    answers.set(key, result);
+    return result;
+  });
+  t.after(() => {
+    stubGitSpawn();
+    assert.deepEqual(fingerprint(), before);
+    t.diagnostic(`Immutable branch fact reused ${reused} times; tree and ledger work not cached.`);
+  });
+}
+
 async function sharedAttributionConsumers(t, dir) {
   // process-proof: persisted PostToolUse rows, real branch/tree and both actual consumer handlers, no decision mocks.
   const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
   // Reuse the exact standalone row already produced above, not a second invocation of the same recording.
   const standalone = 'xargs-unresolved';
   assert.deepEqual(recorded(standalone).map(({ status, pass }) => [status, pass]), [['passed', 5]]);
+  const knownTree = recorded(standalone)[0].tree;
+  assert.match(knownTree, /^[0-9a-f]{40}$/u);
   const judge = (text, session) => prBody(`gh pr create --draft --title x --body-file - <<'EOF'\n${BODY([text])}EOF`, {
     cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
   });
@@ -1390,6 +1529,7 @@ async function sharedAttributionConsumers(t, dir) {
       await t.test(`production shared-attribution row: ${index}/${outputIndex}`, () => {
         assert.deepEqual(recorded(session).map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
           [['npm test', 'unjudged', null, null]]);
+        assert.equal(recorded(session)[0].tree, knownTree, 'same known source tree, independently recorded');
       });
       await t.test(`PR composite-only shared evidence: ${index}/${outputIndex}`, () => {
         assert.match(judge(text, session) ?? '', /unverified.*xargs/u);
@@ -1419,6 +1559,78 @@ async function sharedAttributionConsumers(t, dir) {
       assert.equal((await stop(`\`${command}\` passed.`, session)).status, 0);
       assert.equal((await stop(`\`${command}\` passed.`, 'shared-empty')).status, 2);
       if (index === 2) assert.equal((await stop(`\`${command}\` passed.`, standalone)).status, 2);
+    });
+  }
+}
+
+async function fullInputConsumers(t, dir) {
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  const judge = (text, session) => prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+    cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+  });
+  const stop = (text, session) => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: text, stop_hook_active: false,
+  });
+  assert.ok(recorded('xargs-unresolved').some(row => row.command === 'npm test' && row.status === 'passed'));
+  const knownTree = recorded('xargs-unresolved')[0].tree;
+  assert.match(knownTree, /^[0-9a-f]{40}$/u);
+  const cases = [
+    ...HEREDOC_HAZARDS.map(command => [command, 'npm test', false, JEST_PASS]),
+    ["npm test || cat <<'EOF'\n$(xargs printf)\nEOF", 'npm test', true, JEST_PASS],
+    ...DATA_OPERAND_COMMANDS.map(command => [command, 'make smoke', true, JEST_PASS]),
+    ['npm test && echo "$(cat < xargs)"', 'npm test', true, JEST_PASS],
+    ['npm test && cat > "$(xargs printf)"', 'npm test', false, JEST_PASS],
+    [`time ! (cd ${dir} && env -C ${dir} npm test && xargs printf)`, 'npm test', false, ''],
+    [`time ! (cd ${dir} && env -C ${dir} npm test)`, 'npm test', false, ''],
+  ];
+  for (const [index, [command, key, safe, stdout]] of cases.entries()) {
+    const session = `full-input-${index}`;
+    assert.equal((await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout }))).status, 0);
+    await t.test(`actual full-input recorder: ${index}`, () => {
+      const rows = recorded(session);
+      assert.deepEqual(rows.map(({ command: actual, status, pass, fail }) => [actual, status, pass, fail]),
+        [[key, safe ? 'passed' : 'unjudged', safe ? 5 : null, safe ? 0 : null]]);
+      assert.ok(rows[0].tree, 'not a missing-tree refusal');
+      assert.equal(rows[0].tree, knownTree, 'same known source tree, independently recorded');
+      assert.equal(rows[0].agentId, 'a1');
+    });
+    await t.test(`PR direct claim from only full-input record: ${index}`, () => {
+      const answer = judge(`\`${key}\` passed.`, session);
+      if (safe) assert.equal(answer, null);
+      else assert.match(answer ?? '', /no run/u);
+    });
+    await t.test(`subagent direct claim from only full-input record: ${index}`, async () =>
+      assert.equal((await stop(`\`${key}\` passed.`, session)).status, safe ? 0 : 2));
+    if (DATA_OPERAND_COMMANDS.includes(command) || index === 6) {
+      const text = `\`${command}\` passed.`;
+      await t.test(`PR preserves identifiable data-operand claim: ${index}`, () => {
+        assert.equal(passClaims(text, { section: null, testing: { fullSuite: ['make smoke'] } }).length, 1);
+        assert.equal(judge(text, session), null);
+        assert.match(judge(text, 'full-empty') ?? '', /no run/u);
+        if (key === 'make smoke') assert.match(judge(text, 'xargs-unresolved') ?? '', /no run/u);
+      });
+      await t.test(`subagent preserves identifiable data-operand claim: ${index}`, async () => {
+        assert.equal((await stop(text, session)).status, 0);
+        assert.equal((await stop(text, 'full-empty')).status, 2);
+        if (key === 'make smoke') assert.equal((await stop(text, 'xargs-unresolved')).status, 2);
+      });
+    }
+  }
+  for (const text of [...OUTER_SUBSTITUTION_CLAIMS, "echo '$(xargs printf)' and `npm test` passed."]) {
+    const unsafe = OUTER_SUBSTITUTION_CLAIMS.includes(text);
+    await t.test(`PR surrounding provenance with standalone evidence: ${text}`, () => {
+      if (unsafe) assert.match(judge(text, 'xargs-unresolved') ?? '', /unverified.*xargs/u);
+      else {
+        assert.equal(judge(text, 'xargs-unresolved'), null);
+        assert.match(judge(text, 'full-empty') ?? '', /no run/u);
+      }
+    });
+    await t.test(`subagent surrounding provenance with standalone evidence: ${text}`, async () => {
+      const sent = await stop(text, 'xargs-unresolved');
+      assert.equal(sent.status, unsafe ? 2 : 0);
+      if (unsafe) assert.match(sent.stderr, /unverified.*xargs/u);
+      else assert.equal((await stop(text, 'full-empty')).status, 2);
     });
   }
 }

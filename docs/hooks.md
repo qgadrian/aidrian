@@ -3418,11 +3418,14 @@ even when the row is the only eligible one or runs in another project. An establ
 `&&` separators can still establish a nonnegated ordinary command's uncounted pass; without that evidence it stays
 unjudged. A runner marked negated (`!`) cannot borrow the successful inverted shell exit. Its owned failure counts
 can still establish failure, but shared counts remain withheld.
+If normalization leaves `!` in command position, as after the shell keyword `time` before a negated group,
+status remains unproven too, with or without xargs. This does not reinterpret group extent or cancel negations;
+an ordinary argument such as `printf "!"` does not veto status.
 An uncounted pass supports no claim of five tests, or any other stated count.
 
-The execution record, not inference from prose, is authoritative. A suite occurrence associated with an
-`xargs` token in the same raw shell segment, inside quoted or escaped literal data, or lacking a reliable source
-interval remains **unverified**, even if another occurrence of the same suite has a matching successful run.
+The execution record, not inference from prose, is authoritative. A suite occurrence associated with a remaining
+executable/argument `xargs` token in the same original shell segment, inside quoted or escaped literal data, or
+lacking a reliable source interval remains **unverified**, even if another occurrence of the same suite has a matching successful run.
 Opening parentheses and absolute paths do not hide that association. An unknown prose lead-in does not grant
 credit, and `and` or `but` does not prove that a second command ran. Independent shell segments and separate list
 items retain their ordinary evidence requirements. Each ambiguous occurrence remains unresolved; a supported
@@ -3441,6 +3444,12 @@ A statically recognized built-in runner's ordinary argument named xargs is not a
 prefix alone cannot prove argument ownership. Claims and recordings share the distinction between ordinary arguments,
 actual normalized xargs and potential executable association. An unpeeled carrier such as external `time`,
 an unknown wrapper with an xargs argument, or xargs in an executable substitution remains potential, not ordinary.
+Normalized redirection targets and consumed wrapper operands are data: a configured `make smoke` retains its
+key, counts and claim when written as `make smoke > /tmp/xargs` or `env -u xargs make smoke`. These claims still
+require exact evidence; omitting a claim is not verification. Executable substitutions in such operands remain
+separate hazards. Thus `cat < xargs` inside a substitution contributes no xargs execution, while a redirect
+filename formed by `$(xargs printf)` does. Surrounding executable substitutions also withhold credit from both
+quoted and configured bare claims; single-quoted substitution text alone does not.
 Potential association stays unresolved even with only `&&`; external `time` is not normalized as the shell keyword.
 If the span contains actual normalized xargs (including supported wrappers and paths), every link throughout
 the span must be `&&`, with complete lexer metadata, and every original invocation must be static, certain and
@@ -3509,9 +3518,21 @@ also withholds both pass and fail counts, even when filtering leaves one eligibl
 not transfer its output to another command. Ordinary runner arguments, such as `npm test -- xargs`, retain their
 exact key and owned counts. Configuration cannot turn an unresolved carrier into a test run.
 
+Attribution reads both segment topology and execution-order substitutions from the same complete input.
+Display spans are not re-parsed to discover execution: expanding heredoc bodies can lie outside those spans,
+and their substitutions stay on the execution-order step the lexer supplies, even after an intervening segment.
+A trailing substitution-only step remains whole-command negative provenance, never an invented test run.
+Quoted heredoc delimiters contribute no executable substitution. Nested substitutions use the same normalized
+operand roles; unread children at the lexer's depth bound remain unknown. No nested test becomes a top-level row.
+The two lexer projections must agree on original token structure and sources, segment counts and ordered spans.
+Incomplete provenance grants neither successful status nor aggregate counts, and cannot grant an own-span
+exemption; an identifiable claim remains unresolved. This is not a new shell grammar or a guarantee against
+arbitrary non-xargs programs printing misleading summaries.
+
 Claude Code runs the hook only for a call that exited 0, so there a run passed unless its counts show a failure, when
-the line's status is the run's: complete `&&` links, no negated, dynamic or uncertain original invocation, and no
-potential executable xargs association. This is the same status proof used by own-span claims, before directory
+the line's status is the run's: complete provenance and `&&` links, no negated, dynamic, uncertain or residual
+command-position `!` invocation, and no potential executable xargs association. This is the same status proof used
+by own-span claims, before directory
 changes are skipped: absolute `env -C` proves a folder, not a successful inverted group. Known actual xargs can
 retain this all-`&&` status proof but never contributes owned counts. Without either status proof or owned counts,
 the ordinary row is `unjudged` with null counts, not a fabricated failure. Negation alone does not remove legitimately

@@ -24,12 +24,13 @@ import { createHash } from 'node:crypto';
 import { closeSync, constants, copyFileSync, fstatSync, mkdtempSync, openSync, readSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { runGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
-import { aidrianArgs, commandLines, lexPipeline, lexSubstitutions, readInvocation, shellPlain, sourceOf, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, lexPipeline, lexSteps, lexSubstitutions, readInvocation, shellPlain, sourceOf, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
 
 // The record's name in the session folder (lib/session-folder.mjs APPENDED_FILES), and the most it grows: a write that
 // would pass it keeps the newest rows within half of it.
@@ -150,7 +151,8 @@ function builtInRun(invocation) {
 // The first configured command's key, unless its pipeline-connected component contains xargs. A separate component
 // does not revoke the key: configuration for an ordinary runner remains independent.
 function keyOfText(text) {
-  const { segments, separators, invocations, associations } = commandAttribution(String(text));
+  const { segments, separators, invocations, associations, complete, trailingHazard } = commandAttribution(String(text));
+  if (!complete || trailingHazard) return '';
   for (let index = 0; index < segments.length; index += 1) {
     if (executableAssociation(associations[index])) return '';
     if (!['|', '|&'].includes(separators[index])) break;
@@ -160,48 +162,72 @@ function keyOfText(text) {
 
 const executableAssociation = (association) => association === 'actual' || association === 'potential';
 
-// Only negative provenance is taken from substitution bodies; they never become top-level run candidates.
-function substitutionXargs(substitutions) {
-  return substitutions.some((body) => commandLines(body).some((line) =>
-    lexPipeline(line).segments.some((tokens) => {
-      const invocation = readInvocation(tokens);
-      return hasXargs(tokens) || hasXargs(invocation.args) || startsWith(fullKey(invocation), 'xargs');
-    })));
-}
-
-function xargsAssociation(tokens, invocation, original) {
-  const substitutions = lexSubstitutions(original);
-  if (substitutionXargs(substitutions)) return 'potential';
-  if (startsWith(fullKey(invocation), 'xargs')) return invocation.dynamic || invocation.uncertain ? 'potential' : 'actual';
-  if (!hasXargs(tokens) && !hasXargs(invocation.args)) return 'none';
-  return !invocation.dynamic && !invocation.uncertain && builtInRun(invocation) &&
-    substitutions.length === 0 ? 'ordinary' : 'potential';
-}
-
-// Public invocation-only readers have no segment span; the retained argument sources still establish hazards.
+// Identity alone uses normalized executable/argument roles, never consumed wrapper operands or redirect targets.
+// Invocation-only readers cannot establish complete substitution provenance.
 function invocationAssociation(invocation) {
-  const tokens = [{ text: invocation.word }, ...invocation.args];
-  const original = [invocation.word, ...invocation.args.map((token) => sourceOf(token) ?? token.text)].join(' ');
-  return xargsAssociation(tokens, invocation, original);
+  if (!/\s/u.test(invocation.program) && startsWith(fullKey(invocation), 'xargs')) {
+    return invocation.dynamic || invocation.uncertain ? 'potential' : 'actual';
+  }
+  if (!hasXargs([{ text: invocation.word }, ...invocation.args])) return 'none';
+  return !invocation.dynamic && !invocation.uncertain && builtInRun(invocation) ? 'ordinary' : 'potential';
+}
+
+// Both projections read the same full input. Display spans deliberately need not include heredoc execution.
+function alignedProjection(text, { segments, separators, spans }, steps) {
+  const count = segments.length;
+  if (separators.length !== count || spans.length !== count || !Array.isArray(steps) ||
+      steps.length < count || steps.length > count + 1) return false;
+  let end = 0;
+  for (let index = 0; index < count; index += 1) {
+    const tokens = segments[index];
+    const step = steps[index];
+    const span = spans[index];
+    if (!Array.isArray(tokens) || !tokens.length || !Array.isArray(step?.segment) ||
+        !isDeepStrictEqual(tokens, step.segment) ||
+        tokens.some((token, at) => sourceOf(token) !== sourceOf(step.segment[at]))) return false;
+    if (!Array.isArray(span) || span.length !== 2 || !span.every(Number.isInteger) ||
+        span[0] < end || span[0] < 0 || span[0] >= span[1] || span[1] > text.length) return false;
+    end = span[1];
+  }
+  if (steps.length > count && (!Array.isArray(steps[count].segment) || steps[count].segment.length !== 0)) return false;
+  return steps.every((step) => Array.isArray(step.substitutions) && step.substitutions.every((body) => typeof body === 'string'));
+}
+
+// Recursion grants no nested run identity. Unread children at the lexer's existing depth bound are unknown.
+function substitutionHazard(bodies, depth) {
+  if (depth >= SUBSTITUTION_DEPTH_LIMIT) return bodies.length > 0;
+  return bodies.some((body) => commandAttribution(body, depth + 1).shared);
 }
 
 // Preserve original indices and source slices: skipped directory changes still govern status ownership.
-function commandAttribution(text) {
-  const parsed = lexPipeline(text);
+function commandAttribution(text, depth = 0) {
+  let parsed = { segments: [], separators: [], spans: [] };
+  let steps;
+  let complete = false;
+  try {
+    parsed = lexPipeline(text);
+    steps = lexSteps(text);
+    complete = alignedProjection(text, parsed, steps);
+  } catch {
+    // Retain any already readable invocation, but no successful status or output credit from unread provenance.
+  }
   const invocations = parsed.segments.map((segment) => readInvocation(segment));
-  const associations = parsed.segments.map((tokens, index) => {
-    const span = parsed.spans[index];
-    return span ? xargsAssociation(tokens, invocations[index], text.slice(...span)) : 'potential';
-  });
-  return { ...parsed, invocations, associations };
+  const identities = invocations.map(invocationAssociation);
+  const associations = identities.map((identity, index) =>
+    complete && substitutionHazard(steps[index].substitutions, depth) ? 'potential' : identity);
+  const trailing = complete && steps.length > invocations.length ? steps.at(-1).substitutions : [];
+  const trailingHazard = substitutionHazard(trailing, depth);
+  const shared = !complete || trailingHazard || associations.some(executableAssociation);
+  return { ...parsed, invocations, identities, associations, steps, trailing, trailingHazard, complete, shared };
 }
 
-function carriesStatus({ segments, separators, invocations, associations }) {
-  return segments.length > 0 && separators.length === segments.length && invocations.length === segments.length &&
+function carriesStatus({ segments, separators, invocations, associations, complete, trailingHazard }) {
+  return complete && !trailingHazard && segments.length > 0 && separators.length === segments.length && invocations.length === segments.length &&
     associations.length === segments.length && separators.at(-1) === null &&
     separators.slice(0, -1).every((separator) => separator === '&&') &&
     segments.every((segment) => segment.length > 0) &&
-    invocations.every((invocation) => invocation.program && !invocation.negated && !invocation.dynamic && !invocation.uncertain) &&
+    invocations.every((invocation) => invocation.program && invocation.program !== '!' &&
+      !invocation.negated && !invocation.dynamic && !invocation.uncertain) &&
     !associations.includes('potential');
 }
 
@@ -242,7 +268,7 @@ function attributedRuns(command, cwd, testing, parsed) {
     if (CHANGES_DIRECTORY.has(invocation.program)) return;
     const entry = entries[next];
     next += 1;
-    if (segment.length === 0 || invocation.uncertain || !attributedTest(invocation, testing, parsed.associations[index])) return;
+    if (segment.length === 0 || invocation.uncertain || !attributedTest(invocation, testing, parsed.identities[index])) return;
     const told = entry !== undefined && entry.folder === entry.chained;
     runs.push({ key: commandKey(invocation), folder: told ? entry.folder ?? null : null, carries });
   });
@@ -438,7 +464,7 @@ export function checkRows({
   if (!runs.length) return [];
   const text = outputText(output, persisted);
   const counts = runCounts(text);
-  const shared = parsed.associations.some(executableAssociation);
+  const shared = parsed.shared;
   const trees = new Map();
   return runs.flatMap(({ key, folder, carries }) => {
     if (!keep(folder, key)) return [];
@@ -715,7 +741,7 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
         const code = syntax.codes.find((span) => span.start === source?.start && span.end === source?.end);
         const parsed = code ?? claimCode(match[1]);
         const invocation = parsed.invocations[parsed.selected];
-        if (!invocation || !attributedTest(invocation, testing, parsed.associations[parsed.selected])) continue;
+        if (!invocation || !attributedTest(invocation, testing, parsed.identities[parsed.selected])) continue;
         const key = commandKey(invocation);
         const unresolved = code ? bareReason(syntax, source, code) : 'unmapped';
         if (unresolved) claims.push({ clause: clause.trim(), key, counts, commits, unresolved, source });
@@ -805,8 +831,9 @@ function bareOwnership(unit) {
     for (let at = start; at < end; at += 1) chars[at] = unit[at];
   }
   const ownershipText = chars.join('');
-  const { segments, spans } = lexPipeline(ownershipText);
-  const ownership = segments.map((tokens, index) => {
+  const parsed = commandAttribution(ownershipText);
+  const { segments, spans } = parsed;
+  const ownership = parsed.complete ? segments.map((tokens, index) => {
     const [start, end] = spans[index];
     let cursor = start;
     let mapped = true;
@@ -822,13 +849,13 @@ function bareOwnership(unit) {
       cursor = at + source.length;
       words.push({ start: at, end: cursor, literal: source !== token.text });
     }
-    const xargs = hasXargs(tokens);
+    const xargs = parsed.associations[index] !== 'none';
     const codeHazards = codes.filter((code) => code.start < end && code.end > start &&
       !literals.some((literal) => literal.start <= code.start && code.end <= literal.end && literal.substitutionFree) &&
-      code.associations.some((association) => association !== 'none'));
+      (!code.complete || code.trailingHazard || code.associations.some((association) => association !== 'none')));
     return { start, end, mapped, words, xargs, codeHazards };
-  });
-  return { projection, codes, ownership, literals };
+  }) : [];
+  return { projection, codes, ownership, literals, complete: parsed.complete, trailingHazard: parsed.trailingHazard };
 }
 
 // Original quote state, not the prose projection: a code wrapper cannot end an already-open literal.
@@ -870,13 +897,15 @@ function claimCode(content) {
 function independentOwnCode(code) {
   const { invocations, selected, associations } = code;
   const ordinary = invocations[selected];
-  if (!ordinary || ordinary.negated || ordinary.uncertain || ordinary.dynamic) return false;
+  if (!code.complete || code.trailingHazard || !ordinary || ordinary.negated || ordinary.uncertain || ordinary.dynamic) return false;
   return !associations.some(executableAssociation) || carriesStatus(code);
 }
 
 function bareReason(syntax, source, ownCode = null) {
   if (!source) return 'unmapped';
   if (syntax.literals.some((range) => source.start < range.end && source.end > range.start)) return 'literal';
+  if (!syntax.complete) return 'unmapped';
+  if (syntax.trailingHazard) return 'xargs';
   const segment = syntax.ownership.find((each) => source.start >= each.start && source.end <= each.end);
   const words = segment?.words.filter((word) => source.start < word.end && source.end > word.start) ?? [];
   if (!segment?.mapped || !words.length) return 'unmapped';

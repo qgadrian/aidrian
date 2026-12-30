@@ -23,13 +23,23 @@
 //   file its brief named, and the same send-back names them and the briefs issued before them, so a session whose
 //   compaction or whose host's restart dropped the dispatches can still read each file and retire the work a newer
 //   brief superseded. Several reach one idle, because a session may dispatch twice before it settles.
+// - The judge-brief check (lib/stop-judge-brief.mjs): under config.json `github.judgeBrief` "on", the default, an open
+//   `judge_brief` row of this session names a pull request head whose one judge the session reserved with
+//   `aidrian pr file-residuals <PR> --brief` and whose dispatch the log does not hold (lib/dispatch-owed.mjs
+//   judgeBriefObligation). The agent is sent back once to recheck the review record and dispatch that judge with the
+//   printed brief's own prompt, never re-rendered and never a second judge, or to end the turn again. It comes fourth,
+//   after the review-loop check and before the merge hand-back check: both are work the run still owes, and when both
+//   are owed the earlier workflow step is named first, with this one following at the next stop. Its switch is asked
+//   before the log is read, the store is opened or git is called, so "off" costs a stop nothing (sharedReads). The
+//   obligation is recorded in a note of its own, `judge-<session>.json`, so neither it nor the `dispatch_owed`
+//   reminder can starve the other at the continuation record's cap (lib/continuation.mjs).
 // - The merge hand-back check (lib/stop-handback.mjs mergeHandBack): an `aidrian pr auto-merge` run in the same turn
 //   refused a pull request because it changes a path the gate never merges, no merge of it ran after, and no report of
-//   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It comes fourth: before the hand-back
+//   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It comes fifth: before the hand-back
 //   check, whose rating it asks for too, so one send-back settles the item. It reads Claude Code transcripts only.
 // - The hand-back check (lib/stop-handback.mjs): the last message lists items for the Human, under a label such as
 //   "For Adrian", and an item says nothing of how critical it is. The agent is sent back to try each item, keep only
-//   real blocks, and rate each. It comes fifth: like the announce check, it is about the message the Human reads now.
+//   real blocks, and rate each. It comes sixth: like the announce check, it is about the message the Human reads now.
 // - The session-length reminder. Once continuing the main session costs config.json `session.handoff.costRatio` times
 //   what a fresh session started from a handoff brief would, or its context passes the optional `maxTokens` ceiling, the
 //   agent is sent back for one more turn to judge whether a handoff is worth it: in `ask` mode to ask the user, in `auto`
@@ -54,7 +64,7 @@
 // continuation gets after the merge hand-back send-back is asked for. The result hold runs
 // only on a stop no hook sent back, and its send-back is none of the checks', so the stop it causes runs none of them.
 // A payload without `stop_hook_active` (a host that does not send it) is never sent back, so nothing can loop: each stop
-// sends back at most once, for one of the six, and a chain of stops this hook caused at most once per check, and per
+// sends back at most once, for one of the seven, and a chain of stops this hook caused at most once per check, and per
 // refusal for the merge hand-back check, each of which needs a new gate run.
 // - The terminal hand-over (lib/terminal-replace.mjs endAfterTurn): on a stop no check sends back, sent back before or
 //   not, a session whose handoff gate asked to end itself once its turn ends does, so the terminal that ran it, or
@@ -77,6 +87,7 @@ import { recordResumeSample, resolvedHandoff, resumeState } from '../lib/resume-
 import { continuation, foldedReminder, foldUsage, newUsageFold, sampleReminder, stopMarkerPath, stopReminder } from '../lib/session-length.mjs';
 import { ANNOUNCE_LEAD, announcedWork, QUESTION_TOOL } from '../lib/stop-announce.mjs';
 import { HAND_BACK_LEAD, handBack, INBOX, inboxOwed, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
+import { JUDGE_BRIEF_LEAD, judgeBriefDue, judgeBriefOwed } from '../lib/stop-judge-brief.mjs';
 import { REVIEW_LOOP_LEAD, reviewLoopOwed, reviewStepFeedback } from '../lib/stop-review-loop.mjs';
 import { newResumeFold } from '../lib/transcript.mjs';
 import { SENT_BACK, sentBackLines, turnActionsFile } from '../lib/transcript-actions.mjs';
@@ -86,7 +97,7 @@ import { isGateRefusal } from '../lib/pr-auto-merge-verdicts.mjs';
 import { issueHeld, liftAttended, readUnattendedMark } from '../lib/unattended-mark.mjs';
 
 // The start of each check's reason, by which its send-back is known (sentBack).
-const MARKS = [ANNOUNCE_LEAD, REVIEW_LOOP_LEAD, MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD];
+const MARKS = [ANNOUNCE_LEAD, REVIEW_LOOP_LEAD, JUDGE_BRIEF_LEAD, MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD];
 // The checks whose send-back asks for items for the Human.
 const HAND_BACKS = new Set([MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD]);
 
@@ -125,12 +136,16 @@ async function stopWithTranscript(input, project, config, host, reader) {
   const settled = input.stop_hook_active === false;
   const caused = input.stop_hook_active === true;
   if (settled || caused) {
-    const review = await obligations(project, config, input, host);
+    // The continuation store and the log's one window, shared by the two checks that read them: opened and read on
+    // first use alone, so a stop where neither is due still pays for nothing (sharedReads).
+    const shared = await sharedReads(project, config, input, host);
+    const review = await obligations(project, config, input, host, shared);
+    const judge = await judgeOwed(project, config, input, shared);
     const transcript = host.capabilities.transcripts === false ? null : reader;
     const hasReply = typeof review.input.last_assistant_message === 'string' && review.input.last_assistant_message.trim();
     const payload = transcript && !hasReply
       ? { ...review.input, last_assistant_message: transcriptRead(() => lastReplyFile(transcript)) } : review.input;
-    const reason = checkReason(payload, transcript, config, host, review);
+    const reason = checkReason(payload, transcript, config, host, review, judge);
     if (reason) deny(reason);
   }
   const marker = stopMarkerPath(input.session_id);
@@ -187,6 +202,74 @@ function transcriptRead(read) {
 export const handle = withAttemptWarning('Stop', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
+// What the two log-backed checks share on one stop: the continuation store, the modules that read and write its notes,
+// and one bounded window of the dispatch log's tail. Null where neither check can run, so such a stop imports nothing,
+// opens no store, reads no window and makes no git call, exactly as it did before the judge-brief check existed.
+//
+// The order is the whole point of reading them here. `github.judgeBrief` is consulted through judgeBriefDue before any
+// of this is touched, so with the switch "off" the judge half reaches no read, no store and no git call at all; the
+// review half keeps its own `github.reviewLoop` gate, which no longer decides whether the judge row is read.
+//
+// Both halves are gated on a settled stop, as the owed read already was: a stop a hook caused reads neither row.
+async function sharedReads(project, config, input, host) {
+  const settled = input.stop_hook_active === false;
+  const reviewDue = settled && config.github.reviewLoop === 'auto';
+  const judgeDue = settled && judgeBriefDue(config, host);
+  if (!reviewDue && !judgeDue) return null;
+  const { projectStore } = await import('../lib/handoff-continue.mjs');
+  const continuation = await import('../lib/continuation.mjs');
+  // Opened on first use alone: projectStore asks git which checkouts the project has, so a stop with nothing supplied
+  // and nothing owed pays for no git call. Every read and write of either check shares this one store.
+  let opened;
+  let window;
+  return {
+    reviewDue,
+    judgeDue,
+    continuation,
+    store: () => (opened ??= projectStore(project, config)),
+    // One read of the log's tail a stop, for whichever of the two readers asks first, so adding the second check adds
+    // no second 512 KiB read. It is read only for a session a row could name, which is each reader's own first guard,
+    // so a payload with no session id still costs no read; `undefined` leaves a reader to read the window itself,
+    // which that guard then keeps it from doing (lib/dispatch-owed.mjs logWindow).
+    window: async () => {
+      if (typeof input.session_id !== 'string' || input.session_id === '') return undefined;
+      return (window ??= (await import('../lib/dispatch-owed.mjs')).logWindow(project, config));
+    },
+  };
+}
+
+// The obligation an open `judge_brief` row of the stopping session names, and the callbacks the check records it
+// through, as `{ obligation, announced, told }`. The obligation is null where the switch is off, where the host records
+// no closing `dispatch` row, where nothing is owed, or where this session's own judge note already holds it: the switch
+// and the capability are asked in sharedReads, before any read (lib/stop-judge-brief.mjs judgeBriefDue).
+//
+// The note is `judge-<session>.json`, not the review note, and its cap is counted on its own, so this obligation can
+// neither silence the `dispatch_owed` reminder at the cap nor be silenced by it (lib/continuation.mjs
+// judgeObligationsHeld). Whatever the read cannot stand behind yields no obligation and the stop goes on: `unread` is
+// ignored knowingly here, as it is for the owed read, because the only channel this hook has is the log it could not
+// read (docs/working-agreement.md).
+async function judgeOwed(project, config, input, shared) {
+  const none = { obligation: null, announced: null, told: null };
+  if (!shared?.judgeDue) return none;
+  const { judgeObligationsHeld, OBLIGATION_CAP, pendingJudgeObligation, recordJudgeObligation } = shared.continuation;
+  const told = (obligation) => pendingJudgeObligation(shared.store(), input.session_id, obligation) === null;
+  // The same rule the owed read follows at its own note's cap: one more reminder would evict the oldest entry, which
+  // then reads as never told, so a session whose judge note is full is read as owing nothing more from this log until
+  // that note expires. It is asked only about a row that is otherwise owed, so a stop with nothing owed opens no store.
+  const seen = (obligation) =>
+    judgeObligationsHeld(shared.store(), input.session_id) >= OBLIGATION_CAP || told(obligation);
+  let obligation = null;
+  try {
+    const { judgeBriefObligation } = await import('../lib/dispatch-owed.mjs');
+    obligation = judgeBriefObligation(project, config, input.session_id,
+      { seen, window: await shared.window() }).obligation;
+  } catch {
+    return none;
+  }
+  if (!obligation) return none;
+  return { obligation, announced: (owed) => recordJudgeObligation(shared.store(), input.session_id, owed), told };
+}
+
 // The payload the checks read, the callback that records the obligation it names, and the obligations the session was
 // told of before that this one does not supersede, as `{ input, announced, siblings }`. The review step is the
 // payload's `review_evidence`, which a host with no transcript to read it from supplies, else the one an open
@@ -202,22 +285,20 @@ if (isMain(import.meta.url)) await runHook(handle);
 // named again by the reminder a newer one earns; naming one records nothing, since it is in the record already.
 // Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
-async function obligations(project, config, input, host) {
+async function obligations(project, config, input, host, shared) {
   const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null, told: null };
-  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto') return none;
+  if (!shared?.reviewDue) return none;
   // With no step in the payload, the review step an open `dispatch_owed` row of this session names
   // (lib/dispatch-owed.mjs): the row `aidrian pr review` minted before it printed the step, which no later `dispatch`
   // row of the session's main thread closed. It is read before the record is, so a stop with nothing owed opens no
   // store, and `unread`, which says which read failed, is ignored knowingly: the only channel this hook has is the log
   // that read could not read. A row from an earlier turn is how this check sees an obligation at all, since the turn it
   // folds holds the current one alone.
-  const { projectStore } = await import('../lib/handoff-continue.mjs');
   const { blockedSiblings, earlierDispatches, obligationsHeld, OBLIGATION_CAP, pendingDispatches, pendingObligation,
-    recordDispatches, recordObligation } = await import('../lib/continuation.mjs');
-  // Opened on first use alone: projectStore asks git which checkouts the project has, so a stop with nothing supplied
-  // and nothing owed pays for no git call. Every read and write below shares this one store.
-  let opened;
-  const store = () => (opened ??= projectStore(project, config));
+    recordDispatches, recordObligation } = shared.continuation;
+  // The store both checks share, opened on first use alone, so a stop with nothing supplied and nothing owed still
+  // pays for no git call (sharedReads).
+  const store = shared.store;
   // The record is what the owed read selects against, so the row it answers is the newest obligation this session has
   // not been told of, never one the record already holds (lib/dispatch-owed.mjs). The review-loop check asks the same
   // predicate about the step it settles on, whichever source gave it, so an obligation the record holds is named no
@@ -252,7 +333,7 @@ async function obligations(project, config, input, host) {
   // supplying that step. The order is the whole fix: the same reads, asked in the order that lets an unseen obligation
   // through.
   const pendingPayload = input.review_evidence && !told(input.review_evidence) ? input.review_evidence : null;
-  const supplied = pendingPayload ?? (owedRead ? await owedStep(project, config, input, owedTold) : null);
+  const supplied = pendingPayload ?? (owedRead ? await owedStep(project, config, input, owedTold, shared) : null);
   // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
   // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
   // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings
@@ -288,18 +369,20 @@ async function obligations(project, config, input, host) {
 // the three fields the record's own shape validates, with no repository name and no text, so nothing a row carries
 // reaches the model as words (lib/review-dispatch.mjs). `told` says the session already heard an obligation, so the
 // answer is the newest one it has not. A read it cannot stand behind yields null, and the stop goes on.
-async function owedStep(project, config, input, told) {
+async function owedStep(project, config, input, told, shared) {
   try {
     const { owedObligation } = await import('../lib/dispatch-owed.mjs');
-    return owedObligation(project, config, input.session_id, { seen: told }).obligation;
+    // The one window this stop reads, shared with the judge-brief read, so two due reads cost one read of the log.
+    return owedObligation(project, config, input.session_id, { seen: told, window: await shared.window() }).obligation;
   } catch {
     return null;
   }
 }
 
-// The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
+// The reason of the first of the five checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is a captured descriptor reader, or null on a host without a transcript.
-function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [], told: null }) {
+function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [], told: null },
+  judge = { obligation: null, announced: null, told: null }) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
@@ -328,6 +411,8 @@ function checkReason(input, transcript, config, host, review = { announced: null
     [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced,
       siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch,
       told: review.told })],
+    [JUDGE_BRIEF_LEAD, () => judgeBriefOwed(input, { obligation: judge.obligation, announced: judge.announced,
+      told: judge.told, human: names.human })],
     [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, null, turn(), { human: names.human, unread })],
     [HAND_BACK_LEAD, () => handBack(input, null, { human: names.human }) ?? (unread() ? inboxOwed(input, null, { human: names.human }) : null)],
   ];

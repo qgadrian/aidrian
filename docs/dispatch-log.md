@@ -225,6 +225,13 @@ needs its adapter to answer one, not a weaker filter in whatever reads the row. 
 floor](config.md#the-residual-floor) reads this field not at all: it proves the judge from `brief_mark` and
 `prompt_sha256`, and from the `main_thread` of the `dispatch` row that follows.
 
+Its other effect is a reminder. **A `judge_brief` row can cause one Stop send-back, which holds a session in its turn,
+and any session that can write the state folder can mint one.** It gates, blocks and grants nothing beyond what the
+floor above already says it proves: the [judge-brief check](hooks.md#judge-brief-check) reads an open row of the
+stopping session, and the send-back asks that session to recheck the head in the review record and to dispatch the one
+judge with the printed brief's own prompt, never a second. The [continuation object](hooks.md#the-continuation-object)
+bounds it to one reminder an obligation, in a note of its own.
+
 **The reader of an open row.** `judgeBriefObligation` (`lib/dispatch-owed.mjs`), beside the reader of
 [`dispatch_owed`](#dispatch_owed-when-a-reviews-dispatch-step-is-printed) and by the same rules, answers the obligation
 an open row of the stopping session names, so that a session which reserved a head's one judge and never dispatched it

@@ -1287,7 +1287,9 @@ export function gateVerdict(argv, project, { forge = forgeFor(project.root), ses
   // RESIDUAL, recorded and narrowed rather than closed: neither check establishes that the host itself supplied what it
   // reads. Both the host's mark and the session id come from this process's environment, which a session controls, so an
   // id of the right shape with no mark filed under it reads as a session a Human attends on a host that declares the
-  // guard, and an attended merge asks for no merge trust. What these two refusals remove is the accidental case, an
+  // guard, and an attended merge asks for no merge trust OF THE KIND THE HOLD GOVERNS: the bot's pass on the head and
+  // the Human's sign-off of each flow. A settled bot answer in the record still refuses it, attended or not, and the
+  // unattended waiver can return an owed sign-off before the hold is read. What these two refusals remove is the accidental case, an
   // absent or unreadable identity; they do not remove a forged one. The guard receipt below is the evidence a guard
   // writes itself, and it narrows the host half of this: a host whose guards are conditional now has to show a judged
   // call rather than a capability alone. It does not close the residual either, because a session that can run a command

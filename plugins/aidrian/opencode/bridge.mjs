@@ -10,7 +10,9 @@
 // call.mjs finds the call's folders and who made it, output.mjs turns the scripts' answers into OpenCode's, and
 // session-hooks.mjs runs each session's start once and puts the plugin's text where it reaches the model. Through
 // environment.mjs it finds Node, writes the trace, and prepends the plugin's bin/ to every shell's PATH, so the `aidrian`
-// that reads a record is the copy whose hook wrote it, and to the PATH the start script names commands by.
+// that reads a record is the copy whose hook wrote it, and to the PATH the start script names commands by. A setup that
+// published its guards also gives the start script's own environment the setup identifier, because the start line words
+// what this session is told about merging from it; the guards' claim goes to the guards' processes alone.
 //
 // output.mjs spawns each script, pinned to Node resolved to an absolute file at setup, and reads its bounded answer. A
 // script missing when its call checks it, or gone when it exits 1, is a script that does not start: its route stays
@@ -57,7 +59,7 @@ import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
-import { absolute, addBin, addGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup } from './environment.mjs';
+import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
@@ -93,11 +95,15 @@ async function register(call) {
 // The plugin's setup on OpenCode's `context`. The seams stand in for Node's spawn, the process environment, the
 // plugin's scripts/ and bin/ folders, the generated route file (`routes`), the Node program (null for none found), the
 // event map (`events`), and the list the session's notices go to; OpenCode passes none. It resolves whatever fails.
+// It answers `registered` only when this setup published its guards - the blocking tool hook and the shell callback both
+// took a callback - and `unregistered` otherwise, including from the catch, which is fail-closed: a setup that threw
+// before it knew published nothing, so the installer must deliver the text of a host with no guards.
 export async function setup(context, seams) {
   try {
-    await registerAll(context, seams);
+    return await registerAll(context, seams);
   } catch {
     // A plugin that cannot set up leaves OpenCode as it would be without it.
+    return 'unregistered';
   }
 }
 
@@ -105,6 +111,8 @@ export async function setup(context, seams) {
 // hooks on `context.tool` and the others on `context.session`, then the PATH hook, then the `context` and `compaction`
 // hooks when a start route, a PreCompact route, or a notice gives them something to deliver. The `setup` trace line
 // counts the hooks registered. With no Node it registers no hook of a route, and says so once, in the notices.
+// It returns this setup's guard registration, `registered` or `unregistered`, the same word the `receipt` trace line
+// carries, which is the only thing install.mjs may key a configured delivery on.
 async function registerAll(context, seams) {
   const { spawn = nodeSpawn, env = process.env, scripts = fileURLToPath(new URL('../scripts', import.meta.url)),
     bin = fileURLToPath(new URL('../bin', import.meta.url)), node = nodeOf(env),
@@ -113,13 +121,18 @@ async function registerAll(context, seams) {
   const trace = tracer(env);
   // Only tests supplying a synthetic event map may exercise arbitrary scripts.
   const routes = routesOf(routesFile, scripts, events, trace, notices, seams?.events ? null : guards);
-  // The environment of a start script: the service's, with bin/ on its PATH as a shell has it.
-  const startEnv = { ...env };
+  // The environment of a start script: the service's, with bin/ on its PATH as a shell has it, and with any guard
+  // variable the service inherited taken out. It is put back below only if this setup publishes one, so a default
+  // install, or one whose hooks were refused, can never announce configured merge off a value it was handed.
+  const startEnv = withoutGuardSetup(env);
   addBin({ env: startEnv }, bin);
   const runner = {
     // Only the embedded entry supplies message.list.
     historyClient: typeof seams?.client?.message?.list === 'function' ? seams.client : null,
-    context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
+    // `env` is the guards' own environment, and it starts without an inherited identifier or claim for the same reason:
+    // a guard that ran under a setup which published nothing must write no record, and `noteGuardFiring` writes none
+    // without both. The publishing path below replaces it with one that carries this setup's own.
+    context, env: withoutGuardSetup(env), startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,
     observeShellCall: seams?.observeShellCall,
     shellWakeTurn: seams?.shellWakeTurn,
@@ -161,26 +174,48 @@ async function registerAll(context, seams) {
   // known hands out nothing in the meantime, and never anything for a setup that published nothing at all.
   let published = false;
   const shellHook = (event) => {
+    // Every shell is cleared first: one started from a service that inherited an identifier would otherwise carry it,
+    // and read a record of a setup that is not this one as its own. Only then is this setup's own put in, and only
+    // where the PATH took `bin`, since a shell that cannot run `aidrian` reaches no reader.
+    clearGuardSetup(event);
     if (addBin(event, bin) && published) addGuardSetup(event, setup);
   };
   const injected = await register(() => context.shell.hook('create.before', shellHook));
   if (!injected) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH, so no shell of this session can read a guard receipt as its own");
-  // The setup's identifier and claim go to the guards' processes only once both halves registered. A setup whose
-  // blocking hook was refused judges nothing, and one whose shell callback was refused reaches no reader, so either way
-  // the guards publish nothing, write no receipt, and no record of an earlier setup is read as this one's. The line is
-  // written on every setup, so its absence never has to be interpreted.
-  if (guardHook && injected) {
-    runner.env = withGuardSetup(env, setup, guardClaim(routes, context?.app?.version));
-    published = true;
-  }
-  const shellLost = guardHook && !injected;
-  const receipt = guardHook && injected ? 'registered' : 'unregistered';
-  trace('receipt', { status: shellLost ? 'shell' : receipt });
   // Even Stop alone listens for deletion and can lose the stream after setup.
   const start = absolute(node) && hooks.has('context');
   const compact = absolute(node) && hooks.has('compaction');
   const noticeOnly = !start && (runner.listening || notices.length > 0) ? noticeHook(runner) : null;
-  if (start || noticeOnly) await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  // Whether this session's start lines reach the model: the real start hook registered, not the notice-only stand-in.
+  let started = false;
+  if (start || noticeOnly) {
+    const accepted = await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+    started = Boolean(start && accepted);
+  }
+  // The setup's identifier and claim go to the guards' processes only once every half registered: the blocking hook,
+  // which judges the calls; the shell callback, without which no shell of this session can read a receipt as its own;
+  // and the context hook, which is how the start line reaches the model. Each is a reader or a judge, and a setup
+  // missing any of them publishes nothing, writes no receipt, and reads no record of an earlier setup as its own.
+  // The start hook is in that set because the configured skill text promises what only the start line always delivers:
+  // with it refused, a session would be handed the shared merge steps and the narrowings would reach it on no surface
+  // at all, which is the one case a project's own merge skill made unrecoverable. The line is written on every setup,
+  // so its absence never has to be interpreted.
+  if (guardHook && injected && started) {
+    runner.env = withGuardSetup(env, setup, guardClaim(routes, context?.app?.version));
+    // The start routes are a SECOND SPAWN SITE: session-hooks.mjs start() runs them with `runner.startEnv`, the copy
+    // taken above, and `withGuardSetup` returns a new object, so replacing `runner.env` never reached them. Without
+    // this line the session's own start line keys on an identifier no start script ever carries, and tells every
+    // session of every install never to merge - the answer the gate stopped giving. It is given the identifier and not
+    // the claim, as a shell is: the start script judges no call and writes no receipt, it only words the line.
+    // `startEnv` is mutated in place, so a start that already ran before this point carries none and reads the
+    // prohibition, which is the fail-closed answer and the same discipline `published` gives the shell callback.
+    addGuardSetup({ env: runner.startEnv }, setup);
+    published = true;
+  }
+  const shellLost = guardHook && !injected;
+  const startLost = guardHook && injected && !started;
+  const receipt = guardHook && injected && started ? 'registered' : 'unregistered';
+  trace('receipt', { status: shellLost ? 'shell' : (startLost ? 'start' : receipt) });
   if (start && !hooks.has('prompt')) {
     await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
   }
@@ -191,6 +226,9 @@ async function registerAll(context, seams) {
     await add(context.session, 'compaction', noticeOnly, "aidrian's notices do not reach the compaction request");
   }
   trace('setup', { status: registered });
+  // The one fact only this process learns, handed back for the installer to key its delivered skill text on: an install
+  // that asked for guards whose hook was refused is `unregistered`, like an install that asked for none at all.
+  return receipt;
 }
 
 // The callback of the OpenCode hook `hook` other than `context` and `compaction`: the idle hook's Stop routes, the

@@ -14,7 +14,12 @@ test('every source has a current OpenCode V2 subagent with its prompt and tool r
   assert.equal(files.size, agents.length);
   const coordinator = files.get('aidrian-orchestrator.md');
   assert.match(coordinator, /wait for the matching\s+completion notification before dependent work or sign-off/u);
-  assert.match(coordinator, /Never merge a pull request on OpenCode, even if a local merge skill is installed/u);
+  // Conditioned on the install, as the session's start line is: a configured install answers the merge with the gate,
+  // and only an install that published no guards forbids one outright. The unconditional form said the opposite of
+  // what the gate does for four rounds while the start line was corrected twice
+  // (test/configured-merge.test.mjs holds all four claims of that shape).
+  assert.match(coordinator, /Where this install published no session guards, never merge a pull request on OpenCode, even if a local merge skill is\ninstalled/u);
+  assert.match(coordinator, /Where it published them, `aidrian pr auto-merge\n--check --json` decides, on every path/u);
   assert.deepEqual(compareGenerated('opencode', files), []);
   for (const agent of agents) {
     const { meta, body, addons } = agent;

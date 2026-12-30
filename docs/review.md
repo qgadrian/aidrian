@@ -2142,9 +2142,15 @@ The same holds when a `team` or `paths` refusal is the primary one and this row'
 
 **What an identity check here does not establish.** Both the host's mark and the session id are read from the calling
 process's environment, which a session controls. An id of the right shape with no mark filed under it therefore reads as
-a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust. The
+a session a Human attends, on a host that declares the merge guard, and an attended merge asks for no merge trust of
+the kind the hold governs — the paragraph below says which limbs those are, and which apply regardless. The
 refusals above remove the accidental case - an absent or unreadable identity - and not a forged one, and the host
 capability says that such a host delivers the guard, never that the guard ran for this process.
+**"An attended merge asks for no merge trust" is true of one limb and not of the check.** What the hold governs is the
+ordinary forge-backed part: the bot's pass on the head and the Human's sign-off of each flow that wants one. A settled
+bot answer in the review record refuses any session, attended or not, because that answer is the review loop's word
+rather than the bot's pass; and the [unattended waiver](config.md#unattended-waiver) path can return an owed sign-off
+before the hold is read at all. So a session with no mark is refused by those two as readily as one with a mark.
 
 **The guard receipt, and exactly what it narrows.** A host whose guards are unconditional declares
 `capabilities.mergeGuard` and this row reads nothing else of it. A host whose guards are optional cannot declare that at
@@ -2169,6 +2175,56 @@ a session resumed after a restart without the plugin, and a shell opened before 
 rather than trusted by declaration. What a forged record would buy is one row of this gate; the team's `allow` on both
 branches, this machine's own switch, merge trust, the review record, the checks gate, the paths gate and `fromProjects`
 each still stand on their own.
+
+**Configured merge, and the sentence to read before switching it on.** A project turns this on with keys it already has
+and no new one, and each does a different thing, so a recipe that lists them as one switch misleads:
+
+| Key | Where | What it does |
+|---|---|---|
+| `options.sessionGuards: true` | the plugin entry in the host's own config | routes the tool guards, which is what lets the host row be answered at all |
+| `github.autoMerge.allow` | the project config | the team's half of consent. It counts only when the repository's **default branch and the pull request's base** both set it, read from GitHub, never from the checkout |
+| `github.autoMerge.strategy` | the project config | which merge the steps perform. The gate reports a null `strategy` rather than refusing for it, and [`strategy.md`](../plugins/aidrian/skills/pr-merge-when-green/references/strategy.md) then takes the one strategy the forge allows, or, with several, `squash`, then `merge`, then `rebase`. Setting it is how the team chooses rather than inherits that |
+| `github.autoMerge: "on"` | the git-ignored machine file | this machine's half. The machine file's word is also the only withdrawal |
+| `github.requiredChecks` | the project config, **not** under `autoMerge` | which check conclusions the gate requires. An **empty** list is a refusal, not a free pass: the gate stops on a default branch that names none, because a check that has not registered would read as passed. It also refuses while the checkout's `requiredChecks`, `conditionalChecks` or `ignoreCancelledChecks` differ from the default branch's, since `aidrian pr checks` reads the checkout's (`checksProblems` in `lib/pr-auto-merge.mjs`) |
+| `github.autoMerge.includeGuardedPaths` | the project config | whether the `paths` row lets a guarded path through, never a workflow or an action. A policy file needs `includePolicyFiles` with it, committed on the same two branches, and then the `paths` check does let it through, for a merge of this project's own pull request alone: on [a merge from another project](#a-merge-from-another-project) the gate turns that lift off (`!from && includesPolicyFiles`), and the merge guard's own paths check does the same — what still refuses it is the gate's policy checks over the head ([the policy-file floor](config.md#the-policy-file-floor)): a moved config, a changed pointer file, a raised [ceiling key](config.md#ceiling-keys). This key counts only when the repository's **default branch and the pull request's base** both set it, read from GitHub, so a pull request cannot grant itself the lift |
+| `github.autoMerge.fromProjects` | the project config | which other repositories' project-run drivers may merge a pull request of this one. The requirement is **both committed branches of the repository being merged into**, its default branch and the pull request's base (`fromProjectsProblems` in `lib/review/from-projects.mjs`); a team that lists the run's repository on the default branch alone is refused at the base of a pull request that targets any other branch, while one based on the default branch reads that same config twice (`base === main ? policy` in `branchPolicies`) and passes |
+| `github.autoMerge.unattendedGrant.until` | the project config | **in this release the gate reports it and nothing requires it**: `--check --json` carries it as `unattendedGrant`, and an absent or expired grant stops no merge. A release after this one makes an unattended merge need it, which is why it is worth committing now |
+
+What a configured install rests on falls in
+three tiers. Proven against the forge, outside the session's reach: the head sha, the check conclusions, the review
+trail, the bot's pass, and the committed keys the gate reads from GitHub — `allow`, the strategy, the check lists,
+`includeGuardedPaths` and `fromProjects`, each from the branches the table names and never from this checkout. What is
+left in the second tier is the machine switch alone, the one half of consent that lives in a file on this machine. And
+accepted, not proven: the host row.
+**Which branch each is read from differs, and the table above is the answer rather than one rule for all of them.**
+`allow` counts only when the default branch **and** the pull request's base both set it. The strategy and the three
+check lists are the **default branch's**, and the checkout's lists must match them, since `aidrian pr checks` reads the
+checkout's. None of them is read from the base alone, and none from this working copy.
+
+> Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
+> machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row
+> is a discipline marker that a session could write for itself.
+
+The second tier is consent and not a boundary: a session can write that file. What narrows that for the machine
+switch is the [config guard](hooks.md#agent-gates)'s `machineSwitchWriteDenial`, whose first switch is
+`github.autoMerge` itself, and which runs on every tool call of an install that asked for session guards - which is
+every configured install. Measured on this branch, for both a file tool and a shell command: a subagent's write of that
+switch is refused, and so is the write of a main session the guard **classifies** as unattended, which is the kind of
+session a configured merge happens in.
+Two things that classification is not. It is not "a guard here blocks nothing": where an install registered its guards,
+these writes are refused like any other recognised write, and only a **default** install leaves them unjudged. And it is
+not a reading of whether a person is in the room: this guard's classification is the unattended mark the thing that
+**started** the session filed, or the started-unattended state read from the continuation store when no mark exists
+yet, and nothing else. A driver mark is a different reader, kept separately and read by the merge gate's own hold rather
+than by this guard, so the two are not one classification. Either way, walking away from an interactive session with no
+mark leaves it classified attended and leaves its own write of the switch allowed. That remaining case is the person
+whose consent the file records, and it is also why no body that invites an operator to walk away is delivered here.
+Below that switch the committed policy is not this checkout's to change at all, and which branch each key is read from
+is the table above rather than one rule: `allow` on the default branch and the base both, the strategy and the check
+lists on the default branch.
+What this design stops is accidents, drift, and a session whose guards silently went away. Against a session that is
+trying to merge something it should not, the host row stops nothing; the review record, the checks, the paths gate and
+the committed consent are what stop it.
 
 Two rules hold that containment, and neither may be relaxed without a fresh security pass. The receipt has one reader,
 the row above, and nothing else in the harness reads one - not the guards that write it, not the unattended mark, not
@@ -2205,9 +2261,11 @@ check runs ([the table under Auto-merge](config.md#auto-merge) gives each place 
 `enabled: false` or no file, never a typo.
 
 What that switch still is not: the file sits inside the checkout, the main session writes it directly
-([the config guard](hooks.md#agent-gates) exempts the session with no agent of its own), and it records no issuer, no
+([the config guard](hooks.md#agent-gates) exempts a main session it classifies as attended, and no other), and it
+records no issuer, no
 time, and no expiry, so nothing tells a switch the Human wrote from one a session wrote for itself, and nothing makes it
-lapse. On OpenCode the guard over it blocks nothing ([OpenCode](providers/opencode.md#limits)). Deleting the file is a
+lapse. On OpenCode that guard runs where the install registered its guards and nowhere else: on a default install it
+blocks nothing, and on a configured one it refuses the write as on any host ([OpenCode](providers/opencode.md#limits)). Deleting the file is a
 withdrawal that holds; the file's presence is not proof of the Human's consent, and no check here reads it as proof.
 
 **The team's committed half.** `github.autoMerge.unattendedGrant.until` is a day the team commits in

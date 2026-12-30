@@ -120,3 +120,42 @@ export function addGuardSetup(event, setup) {
 // `env` with this setup's identifier and claim, the environment the bridge runs its guards with. Only the host process
 // writes it, which is what makes the claim the bridge's own.
 export const withGuardSetup = (env, setup, claim) => ({ ...env, [GUARD_SETUP_VAR]: setup, [GUARD_CLAIM_VAR]: JSON.stringify(claim) });
+
+// `env` without either variable, for every environment of a setup that publishes nothing. AN INHERITED VALUE IS THE
+// WHOLE REASON THIS EXISTS: the service may have been started from a shell some other setup gave an identifier to, and
+// a copy of the service environment then carries it. Left in place it would make a default install, or one whose hooks
+// OpenCode refused, announce configured merge in the session's own start line while the installer delivers the refusing
+// bodies, and a guard of such a setup could write a record a reader then matches, since the claim would be inherited
+// too. The publishing path overwrites both, so only the paths that publish nothing need this, and they need it on
+// every environment they hand out.
+//
+// THE INHERITANCE CASE, and what does NOT save it. The reader compares the identifier, the plugin version, the
+// installed copy and both digests, and the tempting reading is that an inherited identifier therefore fails one of
+// those. It does not, in the case that matters: a service started from a shell of an EARLIER SESSION OF THIS SAME
+// INSTALLED COPY inherits that setup's identifier and its PATH together, so the `aidrian` that reads is the same copy at
+// the same base and version with the same guard scripts on disk, and a record that setup wrote for a session id the new
+// service resumes reads `live`. Nothing about the record is wrong; what is wrong is that it attests a setup which is no
+// longer the one running. So the clearing here, and `clearGuardSetup` on each shell, is the whole of the mitigation -
+// not a digest, not a version. Where OpenCode refuses the shell callback there is nothing to clear a shell with, and
+// that shell keeps what the service handed it; it is also a shell this setup could not put `bin` on the PATH of, so the
+// reader it would reach is whatever `aidrian` the inherited PATH names rather than this copy's.
+export function withoutGuardSetup(env) {
+  const copy = { ...env };
+  delete copy[GUARD_SETUP_VAR];
+  delete copy[GUARD_CLAIM_VAR];
+  return copy;
+}
+
+// Takes either variable out of a shell's environment, as addGuardSetup puts one in, and returns normally whatever fails
+// inside it. Every shell of a setup that published nothing gets this, so a shell never inherits another setup's
+// identifier through the service.
+export function clearGuardSetup(event) {
+  try {
+    const vars = event?.env;
+    if (typeof vars !== 'object' || vars === null) return;
+    delete vars[GUARD_SETUP_VAR];
+    delete vars[GUARD_CLAIM_VAR];
+  } catch {
+    // A shell whose environment cannot be changed starts as it would without the plugin.
+  }
+}

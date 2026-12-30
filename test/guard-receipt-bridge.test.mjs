@@ -38,7 +38,12 @@ const digestOf = (name) => createHash('sha256').update(readFileSync(path.join(PL
 const DIGESTS = Object.fromEntries(MERGE_GUARD_SCRIPTS.map((name) => [name, digestOf(name)]));
 // The bridge routes the blocking hook only for a guard it admits, and the default guard list admits no tool guard at
 // all, so these cases set it up with the optional session guards.
-const BLOCKING = Object.freeze({ PreToolUse: 'execute.before' });
+// Publication takes three halves, so the event map every publishing case uses routes all three: the blocking hook that
+// judges the calls, the shell callback (registered unconditionally, not routed here), and the context hook the start
+// line arrives on. The real route table maps SessionStart to `context` on every install, so a map without it is a host
+// that refused the start, which the last case asks about.
+const BLOCKING = Object.freeze({ PreToolUse: 'execute.before', SessionStart: 'context' });
+const NO_START = Object.freeze({ PreToolUse: 'execute.before' });
 
 // A fake OpenCode context recording each registration: `refuse` names the hooks whose registration rejects, and a null
 // `app` is a context that exposes no version of the host, as one of an older plugin interface would.
@@ -83,13 +88,21 @@ const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim
 const receiptLine = (file) => traceLines(file).filter(({ step }) => step === 'receipt').map(({ status }) => status);
 
 // The bridge set up on a fake context and spawn, with the optional session guards unless `guards` says otherwise.
-async function bridge(name, { context = fakeContext(), guards = SESSION_GUARDS, events = BLOCKING, ...seams } = {}) {
+// `env` is the service's own environment, which a case may give variables of its own; the trace file is always this
+// run's, so a case that supplies one cannot silently take the trace away and leave `receipt()` empty.
+async function bridge(name, { context = fakeContext(), guards = SESSION_GUARDS, events = BLOCKING, env = ENV, ...seams } = {}) {
   const trace = path.join(ROOT, `trace-${name}.jsonl`);
   const notices = [];
   const spawn = fakeSpawn();
-  assert.equal(await bridgeSetup(context, { spawn: spawn.spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
-    node: '/opt/node22/bin/node', bin: BIN, guards, events, notices, ...seams }), undefined);
-  return { context, calls: spawn.calls, notices, trace, receipt: () => receiptLine(trace) };
+  // The word setup hands back is the one the installer keys its delivered skill text on, and it is the same word the
+  // `receipt` trace line carries: two reporters of one fact, which must never disagree.
+  const answer = await bridgeSetup(context, { spawn: spawn.spawn, env: { ...env, AIDRIAN_OPENCODE_TRACE: trace },
+    node: '/opt/node22/bin/node', bin: BIN, guards, events, notices, ...seams });
+  assert.ok(['registered', 'unregistered'].includes(answer), `setup answered ${JSON.stringify(answer)}`);
+  const traced = receiptLine(trace);
+  assert.deepEqual(traced.length ? [answer] : [], traced.map((status) => (status === 'registered' ? 'registered' : 'unregistered')),
+    'the returned registration and the traced one are the same fact');
+  return { context, calls: spawn.calls, notices, trace, registration: answer, receipt: () => receiptLine(trace) };
 }
 
 // The environment of a shell the bridge's create.before callback saw, or the event's own when it registered none.
@@ -102,8 +115,25 @@ function shellEnv(context, env = { PATH: '/usr/local/bin:/usr/bin' }) {
 // The environment a guard's process was spawned with, from a Bash call the blocking hook judged.
 async function guardEnv({ context, calls }) {
   await context.hooks['execute.before']({ tool: 'shell', sessionID: 'ses_main', id: 'call_b', input: { command: 'gh pr merge 7 --squash' } });
-  assert.ok(calls.length > 0, 'the blocking hook ran a guard');
-  return calls[0].options.env;
+  // The guard's own spawn, by name rather than by position: a tool call runs the session's start first where the start
+  // route is registered, so the first call is the start script, which gets the identifier and no claim.
+  const guard = calls.find((call) => MERGE_GUARD_SCRIPTS.some((script) => call.args[0].endsWith(script)));
+  assert.ok(guard, `the blocking hook ran a guard; spawned instead: ${JSON.stringify(calls.map((call) => path.basename(call.args[0])))}`);
+  return guard.options.env;
+}
+
+// The environment the SESSION START script was spawned with. It is a spawn site of its own: session-hooks.mjs runs the
+// start routes with `runner.startEnv`, never with the environment the guards get, so what a shell or a guard carries
+// says nothing about what the start script carries. The routes are the real generated ones, selected by the real
+// matcher, and the call is a real tool event, so nothing here injects a variable the host would not have supplied.
+// It goes through the `context` callback, which is the hook OpenCode itself delivers a session's first model step on,
+// so a setup whose blocking tool hook was refused still reaches its own start.
+const START_ROUTED = Object.freeze({ ...BLOCKING, SessionStart: 'context' });
+async function startEnv({ context, calls }) {
+  await context.hooks.context({ sessionID: 'ses_main', parts: [] });
+  const start = calls.find((call) => call.args[0].endsWith('hook-session-start.mjs'));
+  assert.ok(start, `the start script ran; spawned instead: ${JSON.stringify(calls.map((call) => path.basename(call.args[0])))}`);
+  return start.options.env;
 }
 
 test('the two sides name the same variables and the same merge-guard scripts', () => {
@@ -114,7 +144,7 @@ test('the two sides name the same variables and the same merge-guard scripts', (
   assert.equal(INSTALL_BASE, PLUGIN, 'the store records the installed copy it runs from');
 });
 
-test('a setup that registered both the blocking hook and the shell callback publishes its identifier and its claim', async () => {
+test('a setup that registered every half - the blocking hook, the shell callback and the start - publishes its identifier and its claim', async () => {
   const run = await bridge('published');
   assert.deepEqual(run.receipt(), ['registered']);
   const shell = shellEnv(run.context);
@@ -128,6 +158,92 @@ test('a setup that registered both the blocking hook and the shell callback publ
   // Each setup is told from the one before it, which is the whole of what the identifier does.
   const second = await bridge('published-again');
   assert.notEqual(shellEnv(second.context)[GUARD_SETUP_VAR], shell[GUARD_SETUP_VAR]);
+});
+
+// The high finding of the security review, which three documents had already asserted as behaviour: the start routes
+// run from a second spawn site, with a copy of the environment taken before the setup was minted, and the publishing
+// function returns a new object rather than changing that copy. So the configured start line was delivered to nobody,
+// on every install. The two cases that passed over it both supplied the identifier themselves - one injected it into
+// the hook's own process, the other called the helper with a literal environment - which proves the callback's output
+// given an environment and never that the host supplies one. This case asks the bridge for the spawn options.
+test('a setup that published its guards gives the start script the identifier its merge line is worded from', async () => {
+  const run = await bridge('start-published', { events: START_ROUTED });
+  assert.deepEqual(run.receipt(), ['registered']);
+  const start = await startEnv(run);
+  assert.match(start[GUARD_SETUP_VAR], SETUP_ID, 'the start script carries the identifier, so its merge line can key on it');
+  assert.equal(start[GUARD_SETUP_VAR], shellEnv(run.context)[GUARD_SETUP_VAR], 'the same setup the shells and the guards were told about');
+  // The claim is the bridge's statement to its own guards. The start script judges no call and writes no receipt, so
+  // it gets no claim, exactly as a shell does not.
+  assert.equal(start[GUARD_CLAIM_VAR], undefined, 'and not the claim, which only a guard`s process receives');
+  assert.equal(start.PATH, `${BIN}:${ENV.PATH}`, 'on the PATH a shell has, which is what startEnv is for');
+});
+
+test('a setup that published nothing leaves the start script no identifier, so its merge line stays the prohibition', async () => {
+  for (const [name, options] of [['start-no-guard', { context: fakeContext({ refuse: ['execute.before'] }), events: START_ROUTED }],
+    ['start-no-shell', { context: fakeContext({ refuse: ['create.before'] }), events: START_ROUTED }],
+    ['start-default', { guards: GUARDS, events: Object.freeze({ SessionStart: 'context' }) }]]) {
+    const run = await bridge(name, options);
+    assert.notDeepEqual(run.receipt(), ['registered'], name);
+    assert.equal((await startEnv(run))[GUARD_SETUP_VAR], undefined, name);
+  }
+});
+
+// The other half of the start-environment question, and the half a mutation that only adds the identifier can never
+// find: the environments a setup hands out are COPIES OF THE SERVICE'S, and a service started from a shell some other
+// setup gave an identifier to carries one. Left in place on a path that publishes nothing, it makes a default install,
+// or one whose hooks OpenCode refused, announce configured merge in the session's own start line while the installer
+// delivers the refusing bodies; and because the claim would be inherited too, a guard of such a setup could write a
+// record a reader then matches. Every path that publishes nothing therefore clears both variables.
+const INHERITED = Object.freeze({ ...ENV, [GUARD_SETUP_VAR]: 'e'.repeat(32), [GUARD_CLAIM_VAR]: JSON.stringify({ host: '9.9.9', scripts: DIGESTS }) });
+
+test('an inherited identifier is cleared on every path that publishes nothing, and replaced on the one that does', async () => {
+  // Refused blocking hook, refused shell callback, and a default install: each inherits both variables and must hand
+  // out neither, to the start script, to a shell, or to a guard's own process.
+  for (const [name, shellReached, options] of [['inherited-no-guard', true, { context: fakeContext({ refuse: ['execute.before'] }), events: START_ROUTED }],
+    ['inherited-no-shell', false, { context: fakeContext({ refuse: ['create.before'] }), events: START_ROUTED }],
+    ['inherited-default', true, { guards: GUARDS, events: Object.freeze({ SessionStart: 'context' }) }]]) {
+    const run = await bridge(name, { env: INHERITED, ...options });
+    assert.notDeepEqual(run.receipt(), ['registered'], name);
+    const start = await startEnv(run);
+    assert.equal(start[GUARD_SETUP_VAR], undefined, `${name}: the start script inherited an identifier`);
+    assert.equal(start[GUARD_CLAIM_VAR], undefined, `${name}: the start script inherited a claim`);
+    const shell = shellEnv(run.context, { ...INHERITED });
+    if (shellReached) {
+      // A shell of such a setup carries neither, whatever the service was started from.
+      assert.equal(shell[GUARD_SETUP_VAR], undefined, `${name}: a shell inherited an identifier`);
+      assert.equal(shell[GUARD_CLAIM_VAR], undefined, `${name}: a shell inherited a claim`);
+    } else {
+      // The one case the plugin cannot reach: with `create.before` refused there is no callback, so a shell starts
+      // exactly as the service handed it over, inherited variables and all. That is a limit of the host's registration
+      // and not something this fix can close, and it is why the start script is cleared at its own spawn site rather
+      // than relying on a shell callback that may never register. The reader of such a shell's receipt is the shell's
+      // own `aidrian`, which this setup also failed to put on its PATH, so nothing of this setup reaches it.
+      assert.equal(shell[GUARD_SETUP_VAR], INHERITED[GUARD_SETUP_VAR], `${name}: the refused callback changed a shell anyway`);
+      assert.match(run.notices.join('\n'), /create\.before hook/u, name);
+    }
+  }
+  // The blocking hook registered but the shell callback refused is the one of those three that still runs a guard, so
+  // its guard's own process must carry neither: with both inherited, `noteGuardFiring` would have written a record.
+  const lost = await bridge('inherited-no-shell-guard', { env: INHERITED, context: fakeContext({ refuse: ['create.before'] }) });
+  const guard = await guardEnv(lost);
+  assert.equal(guard[GUARD_SETUP_VAR], undefined, 'a guard of a setup that published nothing inherited an identifier');
+  assert.equal(guard[GUARD_CLAIM_VAR], undefined);
+  const state = { XDG_STATE_HOME: path.join(ROOT, 'inherited-state') };
+  assert.equal(noteGuardFiring('ses_inherited', { env: { ...guard, ...state } }), null, 'such a guard wrote a record');
+  assert.equal(existsSync(receiptFolder(state)), false);
+  // And the publishing path replaces the inherited value rather than keeping it: the identifier a shell, a guard and
+  // the start script carry is this setup's own, and none of them is the one that was handed down.
+  const published = await bridge('inherited-published', { env: INHERITED, events: START_ROUTED });
+  assert.deepEqual(published.receipt(), ['registered']);
+  const mine = shellEnv(published.context, { ...INHERITED })[GUARD_SETUP_VAR];
+  assert.match(mine, SETUP_ID);
+  assert.notEqual(mine, INHERITED[GUARD_SETUP_VAR], 'the inherited identifier was handed on as this setup`s own');
+  assert.equal((await startEnv(published))[GUARD_SETUP_VAR], mine);
+  // The claim is read from a setup that routes no start, so the first spawn of the blocking hook is the guard's own
+  // rather than the start script's: `guardEnv` takes the first call, and with a start routed that is the start.
+  const guarded = await bridge('inherited-published-guard', { env: INHERITED });
+  assert.deepEqual(JSON.parse((await guardEnv(guarded))[GUARD_CLAIM_VAR]), { host: APP.version, scripts: DIGESTS },
+    'the claim is this setup`s own reading, never the inherited one');
 });
 
 test('a setup that cannot say which host version it runs under writes unknown, never a guess', async () => {
@@ -154,6 +270,36 @@ test('a setup whose shell callback was refused publishes nothing, so no receipt 
   const env = { ...guard, XDG_STATE_HOME: path.join(ROOT, 'no-shell-state') };
   assert.equal(noteGuardFiring('ses_main', { env }), null);
   assert.equal(existsSync(receiptFolder(env)), false);
+});
+
+// The third half, and the gap that made it one. `published` and the receipt were settled before the context hook was
+// added, and that hook's refusal only logs — so an install whose start hook OpenCode refused was told `registered`,
+// delivered the shared merge steps with the configured notice, and its sessions got no start line. For a project
+// supplying its own merge skill that left the two narrowings on no surface at all. The answer is one more half of the
+// same condition, not a third delivery surface: every half is a judge or a reader, and the start line is the reader
+// the configured text promises.
+test('a setup whose start hook was refused publishes nothing, so no session is promised a line it never gets', async () => {
+  const run = await bridge('no-start', { context: fakeContext({ refuse: ['context'] }) });
+  assert.deepEqual(run.receipt(), ['start'], 'the trace says which half was missing');
+  assert.equal(run.registration, 'unregistered', 'the installer is told the setup published nothing');
+  assert.equal(shellEnv(run.context)[GUARD_SETUP_VAR], undefined, 'no shell carries an identifier whose line never arrived');
+  const guard = await guardEnv(run);
+  assert.equal(guard[GUARD_SETUP_VAR], undefined, 'the guards get none either');
+  assert.equal(guard[GUARD_CLAIM_VAR], undefined);
+  // A host that routes no start at all is the same answer by the same condition, reached from the route table rather
+  // than from a refusal.
+  const unrouted = await bridge('no-start-route', { events: NO_START });
+  assert.deepEqual(unrouted.receipt(), ['start']);
+  assert.equal(unrouted.registration, 'unregistered');
+  // And the notice-only stand-in is not a start: with something to say, the bridge registers the same `context` hook to
+  // carry its notices, and that hook delivers no start line, so it publishes nothing either.
+  const seeded = ['a notice from an earlier step of this setup'];
+  const noticed = await bridge('notice-only-start', { events: NO_START, notices: seeded });
+  assert.deepEqual(noticed.receipt(), ['start'], 'the notice-only context hook counted as the start line');
+  assert.equal(noticed.registration, 'unregistered');
+  assert.ok(noticed.context.hooks.context, 'the notice-only stand-in really did register the same hook, so this is not vacuous');
+  // And the start's own refusal is still only a notice, as every other optional hook's is: nothing throws here.
+  assert.match(run.notices.join('\n'), /start lines/u, 'the session is told its start lines do not reach the model');
 });
 
 test('a default install registers no tool guard, so it publishes no identifier at all', async () => {

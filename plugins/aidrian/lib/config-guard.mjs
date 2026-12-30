@@ -1,6 +1,7 @@
 // The guard that keeps a gated subagent from lifting its own gates: while `agents` sets any gate, no subagent may change
-// a file that sets the project's configuration (project.mjs configFiles). The main session, which has no `agent_id`,
-// still can. scripts/hook-agent-gates.mjs asks it before every tool call; docs/config.md#agents gives the rule.
+// a file that sets the project's configuration (project.mjs configFiles). A main session, which has no `agent_id`,
+// still can - except the machine switches of SWITCHES below, which machineSwitchWriteDenial refuses it too while the
+// caller classifies it as unattended, so "the main session may" is true of an attended one and of no other. scripts/hook-agent-gates.mjs asks it before every tool call; docs/config.md#agents gives the rule.
 // It reads the targets the way the main-checkout rule does: Edit, Write, NotebookEdit, and apply_patch by the path they
 // name, and a Bash command by the paths it writes. Unlike that rule it follows each `cd` and reads `sh -c` strings, and
 // when the shell's folder is unknown it judges a relative target by its name alone. A command in a shell the lexer cannot

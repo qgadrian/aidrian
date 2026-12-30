@@ -18,8 +18,12 @@ import { setup as bridgeSetup } from '../plugins/aidrian/opencode/bridge.mjs';
 
 // The OpenCode hook each receipt status follows from: the blocking tool hook the guards register on, or an after-hook
 // that registers no guard. The bridge's own routes.generated.json and scripts/ supply the routes either way.
+// A publishing setup takes every half the bridge requires - the blocking tool hook that judges the calls, the shell
+// callback it registers unconditionally, and the context hook the session's start line arrives on - so the observed
+// setup routes the start too, as the real route table does on every install. Routing the blocking hook alone observes
+// a setup that publishes nothing, and the fixture would then carry a `start` receipt the probed install never writes.
 const EVENTS = Object.freeze({
-  registered: { PreToolUse: 'execute.before' },
+  registered: { PreToolUse: 'execute.before', SessionStart: 'context' },
   unregistered: { PostToolUse: 'execute.after' },
 });
 

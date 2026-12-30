@@ -801,8 +801,11 @@ test('the ownership rule obliges the review loop and the ready step on every hos
     'who marks ready is the key\'s answer, so a skill the key leaves to the Human, such as `autopilot` on OpenCode, is no contradiction');
   // The half that obliges review and the ready step names no host, so a host the plugin takes on next inherits it.
   for (const host of ['Claude Code', 'Codex', 'OpenCode']) assert.doesNotMatch(duty, new RegExp(host, 'u'), `the duty is not scoped to ${host}`);
-  assert.match(rule.slice(merge), /where merging is barred outright, as on OpenCode, it reports the reviewed head for Adrian to merge\./u,
-    'a session that cannot merge still owns the draft to ready, and hands the head over');
+  // The condition is the gate's refusal and not the host's name: on OpenCode merging turns on this machine's install,
+  // so a rule that said "barred outright, as on OpenCode" went stale the moment an install there asked for guards.
+  assert.match(rule.slice(merge), /where the gate refuses for the host alone, as in this repository's own OpenCode install, it reports the reviewed head for Adrian to merge\./u,
+    'a session the gate refuses still owns the draft to ready, and hands the head over');
+  assert.doesNotMatch(rule.slice(merge), /barred outright/u, 'merging on a host whose guards are optional is the install\'s answer, not the host\'s');
 });
 
 test('the turn-end rule forbids naming an undispatched action, and the check fires on every phrase it quotes', () => {

@@ -2,19 +2,28 @@
 // already announced, which outlives the host process that supplied them (lib/continuation.mjs, docs/hooks.md#review-loop-check).
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync,
+  writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, OBLIGATION_CAP, obligationOf,
-  pendingDispatches, pendingObligation, recordDispatches, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
-import { MARKER_CAP, openStore, readDispatchNote, readReviewNote } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, judgeObligationsHeld,
+  OBLIGATION_CAP, OBLIGATION_KINDS, obligationOf, obligationsHeld, pendingDispatches, pendingJudgeObligation,
+  pendingObligation, recordDispatches, recordJudgeObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
+import { MARKER_CAP, noteJudge, noteReview, openStore, readDispatchNote, readJudgeNote, readReviewNote,
+  sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { JUDGE_BRIEF_LEAD, judgeBriefDue, judgeBriefOwed } from '../plugins/aidrian/lib/stop-judge-brief.mjs';
+import { reviewStepFeedback, reviewStepTold } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
+// The 64-hex head a judge mark admits beside a 40-hex one (lib/review/judge-mark.mjs MARK).
+const LONG = 'c'.repeat(64);
 
 function base(t, prefix) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
@@ -33,6 +42,16 @@ function take(state, session, evidence) {
   if (pending) recordObligation(open, session, pending);
   return pending;
 }
+
+// The same, over the judge note: what the judge-brief check does when its own send-back names the obligation.
+function takeJudge(state, session, evidence) {
+  const open = store(state);
+  const pending = pendingJudgeObligation(open, session, evidence);
+  if (pending) recordJudgeObligation(open, session, pending);
+  return pending;
+}
+
+const noteFile = (state, name) => path.join(state, 'handoffs', '.continue', name);
 
 test('an obligation is read from the review evidence alone', () => {
   assert.deepEqual(obligationOf({ kind: 'dispatch', pr: 42, head: HEAD }), { kind: 'dispatch', pr: 42, head: HEAD });
@@ -146,6 +165,131 @@ test('an unusable record never suppresses an obligation', (t) => {
   // A refused store keeps the obligation too: a session that cannot record one still hears about it.
   assert.deepEqual(pendingObligation({ refused: true }, 'ses_root', evidence), evidence);
   assert.equal(take(state, '../escape', evidence), evidence);
+});
+
+// The head grammar of the obligation, per kind (lib/handoff-markers.mjs isObligation). A judge brief's mark admits a
+// 40 or a 64 hex head, so the judge obligation takes both; `dispatch` and `running` keep 40, because the owed walk
+// refuses a 64-hex row above its own supersession and a row it refuses must stay invisible
+// (test/dispatch-owed.test.mjs holds that half). The kinds are read from the module rather than listed here, so a kind
+// added without a head pattern of its own fails on its own refusal instead of inheriting one.
+test('the obligation head is checked per kind: judge takes 40 or 64 hex, dispatch and running 40', () => {
+  assert.deepEqual(obligationOf({ kind: 'judge', pr: 42, head: LONG }), { kind: 'judge', pr: 42, head: LONG });
+  assert.deepEqual(obligationOf({ kind: 'judge', pr: 1, head: HEAD }), { kind: 'judge', pr: 1, head: HEAD });
+  for (const kind of ['dispatch', 'running']) assert.equal(obligationOf({ kind, pr: 42, head: LONG }), null);
+  assert.deepEqual([...OBLIGATION_KINDS].sort(), ['dispatch', 'judge', 'running']);
+  // What no kind takes: a head of the wrong length, one in upper case, a pull request that is no positive integer, and
+  // a kind the list does not hold, including one inherited from Object's own prototype.
+  for (const kind of OBLIGATION_KINDS) {
+    for (const head of ['', 'short', 'a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(40),
+      HEAD.toUpperCase(), LONG.toUpperCase(), ` ${HEAD}`, `${HEAD}\n`]) {
+      assert.equal(obligationOf({ kind, pr: 42, head }), null, `${kind} must refuse ${JSON.stringify(head)}`);
+    }
+    for (const pr of [0, -1, 1.5, '42', null, Number.MAX_SAFE_INTEGER + 2]) {
+      assert.equal(obligationOf({ kind, pr, head: HEAD }), null);
+    }
+  }
+  for (const kind of ['merge', 'constructor', 'toString', '__proto__', '', null, 42]) {
+    assert.equal(obligationOf({ kind, pr: 42, head: HEAD }), null);
+    assert.equal(obligationOf({ kind, pr: 42, head: LONG }), null);
+  }
+  // Still the three fields alone, whatever else the evidence carried.
+  assert.deepEqual(Object.keys(obligationOf({ kind: 'judge', pr: 42, head: LONG, repo: 'private/repo',
+    brief: 'private brief' })), ['kind', 'pr', 'head']);
+});
+
+// The judge obligation's own note, and the one rule it exists for: each note is counted on its own, so a session full
+// of one kind still hears the other. A shared note would let the cap the Stop hook stops each read at
+// (scripts/hook-stop.mjs) be reached by entries of the other kind, and would let one kind's entries evict the other's.
+test('a judge obligation is recorded in a note of its own, and neither note is counted against the other', (t) => {
+  const state = base(t, 'aidrian-continuation-judge-');
+  const judge = { kind: 'judge', pr: 42, head: LONG };
+  assert.deepEqual(takeJudge(state, 'ses_root', judge), judge);
+  assert.equal(takeJudge(state, 'ses_root', judge), null, 'the note on disk refuses the repeat');
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, [judge]);
+  assert.ok(existsSync(noteFile(state, 'judge-ses_root.json')));
+  // The review note was neither written nor read for it, and the two reminders are independent of each other.
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  assert.deepEqual(take(state, 'ses_root', { kind: 'dispatch', pr: 42, head: HEAD }),
+    { kind: 'dispatch', pr: 42, head: HEAD });
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, [judge]);
+  assert.equal(judgeObligationsHeld(store(state), 'ses_root'), 1);
+  assert.equal(obligationsHeld(store(state), 'ses_root'), 1);
+  // A note filled to the cap with one kind leaves the other kind's count at what that kind put there: the read the
+  // hook gates on that count is therefore still open for the other obligation.
+  for (let pr = 1; pr <= OBLIGATION_CAP + 1; pr += 1) takeJudge(state, 'ses_root', { kind: 'judge', pr, head: LONG });
+  assert.equal(judgeObligationsHeld(store(state), 'ses_root'), OBLIGATION_CAP);
+  assert.equal(obligationsHeld(store(state), 'ses_root'), 1, 'judge entries are not counted as review ones');
+  assert.deepEqual(take(state, 'ses_root', { kind: 'dispatch', pr: 99, head: HEAD }),
+    { kind: 'dispatch', pr: 99, head: HEAD });
+  for (let pr = 1; pr <= OBLIGATION_CAP + 1; pr += 1) take(state, 'ses_root', { kind: 'dispatch', pr, head: OTHER });
+  assert.equal(obligationsHeld(store(state), 'ses_root'), OBLIGATION_CAP);
+  assert.equal(judgeObligationsHeld(store(state), 'ses_root'), OBLIGATION_CAP, 'review entries evicted no judge entry');
+  assert.deepEqual(takeJudge(state, 'ses_other', judge), judge, 'and another session owes its own');
+  assert.equal(judgeObligationsHeld(store(state), 'ses_other'), 1);
+});
+
+// The separation the two notes exist for is held by each note's own shape, not by its callers: a write of the wrong
+// kind into either note would spend one obligation's entries on the other's and recreate the starvation at the cap,
+// which is what the two notes answer. Every kind belongs to exactly one note, asked of the guards themselves, so a
+// kind added to no note is refused by both rather than quietly sharing one.
+test('each note takes its own kinds alone, so a write of the other kind fails closed', (t) => {
+  const state = base(t, 'aidrian-continuation-note-kinds-');
+  const open = store(state);
+  const judge = { kind: 'judge', pr: 42, head: HEAD };
+  const dispatch = { kind: 'dispatch', pr: 42, head: HEAD };
+  assert.equal(noteJudge(open, 'ses_root', [dispatch]), null, 'a review obligation is no judge note entry');
+  assert.equal(noteJudge(open, 'ses_root', [judge, dispatch]), null, 'nor beside one that is');
+  assert.equal(noteReview(open, 'ses_root', [judge]), null, 'a judge obligation is no review note entry');
+  assert.equal(noteReview(open, 'ses_root', [dispatch, judge]), null);
+  const dir = path.join(state, 'handoffs', '.continue');
+  assert.deepEqual(existsSync(dir) ? readdirSync(dir)
+    .filter((name) => name.startsWith('judge-') || name.startsWith('review-')) : [], [], 'and nothing was written');
+  // Each kind the contract holds belongs to exactly one of the two notes, derived from the guards and not from a list
+  // written here: the obligation of a new kind has a note or it has none, never half of one.
+  for (const kind of OBLIGATION_KINDS) {
+    const entry = [{ kind, pr: 42, head: HEAD }];
+    const notes = [noteJudge(open, `ses_${kind}`, entry), noteReview(open, `ses_${kind}`, entry)].filter(Boolean);
+    assert.equal(notes.length, 1, `${kind} belongs to exactly one note`);
+  }
+  // A note on disk holding the other kind's entry is read as no note at all, so it suppresses nothing: the entries
+  // counted against a cap are only ever that note's own.
+  const file = noteFile(state, 'judge-ses_mixed.json');
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file, `${JSON.stringify({ seen: [dispatch], at: Date.now() })}\n`);
+  assert.equal(readJudgeNote(store(state), 'ses_mixed'), null);
+  assert.equal(judgeObligationsHeld(store(state), 'ses_mixed'), 0);
+  assert.deepEqual(takeJudge(state, 'ses_mixed', judge), judge);
+});
+
+test('an unusable judge note never suppresses a judge obligation', (t) => {
+  const state = base(t, 'aidrian-continuation-judge-broken-');
+  const dir = path.join(state, 'handoffs', '.continue');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'judge-ses_root.json');
+  const judge = { kind: 'judge', pr: 42, head: LONG };
+  for (const text of ['', 'not json', '{}', JSON.stringify({ seen: [], at: Date.now() }),
+    JSON.stringify({ seen: [judge] }), JSON.stringify({ seen: [{ kind: 'merge', pr: 42, head: LONG }], at: Date.now() }),
+    JSON.stringify({ seen: [judge], at: Date.now() - 3 * 24 * 60 * 60 * 1000 })]) {
+    writeFileSync(file, text);
+    assert.deepEqual(takeJudge(state, 'ses_root', judge), judge);
+    rmSync(file, { force: true });
+  }
+  assert.deepEqual(pendingJudgeObligation({ refused: true }, 'ses_root', judge), judge);
+  assert.equal(judgeObligationsHeld({ refused: true }, 'ses_root'), 0);
+  assert.equal(takeJudge(state, '../escape', judge), judge);
+});
+
+// The note lives a day like the review note, so the sweep that removes the one removes the other: a store file the
+// sweep does not know is one that outlives its own obligation and is never cleared.
+test('the sweep removes a judge note past its day and leaves a fresh one', (t) => {
+  const state = base(t, 'aidrian-continuation-judge-sweep-');
+  takeJudge(state, 'ses_old', { kind: 'judge', pr: 42, head: LONG });
+  takeJudge(state, 'ses_new', { kind: 'judge', pr: 43, head: LONG });
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  utimesSync(noteFile(state, 'judge-ses_old.json'), old, old);
+  sweep(store(state));
+  assert.deepEqual(readdirSync(path.join(state, 'handoffs', '.continue')).filter((name) => name.startsWith('judge-')),
+    ['judge-ses_new.json']);
 });
 
 // What the hook does when the review-loop check names the dispatches in a send-back. Each call opens the store afresh,
@@ -543,7 +687,10 @@ test('a store that cannot be written costs the reminder nothing', async (t) => {
 // reaches it as an open `dispatch_owed` row of the same session instead (lib/dispatch-owed.mjs). The checkout carries a
 // `.git` written by hand rather than by `git init`, because the reader joins on the repository the origin names and no
 // case here needs a commit.
-function owedProject(t, { repository = 'https://github.com/acme/notes.git' } = {}) {
+// `github` is merged over the two switches the Stop hook's log-backed checks read, so a case can turn one off and leave
+// the other as it ships: `github.reviewLoop` "auto" for the owed read, and `github.judgeBrief` "on", the default the
+// config fills in, for the judge-brief check (docs/config.md#keys).
+function owedProject(t, { repository = 'https://github.com/acme/notes.git', github = {} } = {}) {
   const dir = base(t, 'aidrian-continuation-owed-');
   const cwd = path.join(dir, 'project');
   mkdirSync(path.join(cwd, '.aidrian'), { recursive: true });
@@ -555,7 +702,7 @@ function owedProject(t, { repository = 'https://github.com/acme/notes.git' } = {
   const state = path.join(dir, 'state');
   mkdirSync(state, { recursive: true });
   writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1,
-    names: { human: 'Adrian', ai: 'HAL9K' }, state: { dir: state }, github: { reviewLoop: 'auto' } }));
+    names: { human: 'Adrian', ai: 'HAL9K' }, state: { dir: state }, github: { reviewLoop: 'auto', ...github } }));
   // The host is named, because the owed read happens only on a host whose adapter declares it records the `dispatch`
   // row that closes an owed one (lib/hosts/*.mjs `dispatchRows`). Claude Code declares it; Codex declares it false.
   const env = { ...process.env, TMPDIR: path.join(dir, 'tmp'), CLAUDECODE: '1' };
@@ -857,4 +1004,304 @@ test('a host that records no dispatch row is never reminded from the log', async
   const supplied = await other({ turn_id: 'turn-8', review_evidence: { kind: 'dispatch', pr: 42, head: HEAD } });
   assert.equal(supplied.status, 2);
   assert.match(supplied.stderr, /requested a reviewer for #42/u);
+});
+
+// The judge-brief check (docs/hooks.md#judge-brief-check): the stall an open `judge_brief` row names. The session ran
+// `aidrian pr file-residuals <PR> --brief`, which reserved the one judge of that head and wrote the row before it
+// printed the brief, and then ended the turn without dispatching the judge. The row is the only durable record of the
+// reservation, and before this check nothing read it.
+//
+// Which session that is: one the command wrote a row for, which is every session but a project run's confined issue
+// session. There the sandbox lets the command write no log, so `--brief` prints with no row and the hook before the
+// Agent call writes one at the dispatch instead (lib/review/judge-row.mjs), and a brief printed and never dispatched
+// leaves this check nothing to read. These cases are the covered mode, and the limit is stated in docs/hooks.md.
+const MARK = `residual-judge acme/notes#42 ${HEAD}`;
+const judgeRowOf = (fields = {}) => ({ event: 'judge_brief', ts: new Date().toISOString(), session_id: 'ses_root',
+  main_thread: true, brief_mark: MARK, prompt_sha256: 'f'.repeat(64), ...fields });
+const JUDGE_OWES = [{ kind: 'judge', pr: 42, head: HEAD }];
+// A Stop send-back as Claude Code writes it into the transcript, by which the hook knows which check is spent.
+const sentBack = (reason) => ({ type: 'user', isMeta: true,
+  message: { role: 'user', content: `Stop hook feedback:\n[node hook-stop.mjs]: ${reason}` } });
+const ITEMS = '**For Adrian**\n- #42 needs a look.';
+
+// The switch and the capability, read from the function rather than from the doc that describes it. The hook asks this
+// before it reads the log, opens the store or calls git, which is what makes "off" free; the mutation named in the
+// slice's verification path takes the gate away and watches the "off" case below fire.
+test('the judge-brief check is due only with its switch on and a host whose own CLI can issue the brief', () => {
+  const host = { capabilities: { judgeDispatch: true, dispatchRows: true } };
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, host), true);
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'off' } }, host), false);
+  // The gate is `judgeDispatch`, the capability `--brief` itself is gated on, and not `dispatchRows`: a host
+  // declaring the second alone, as OpenCode's adapter does, refuses the brief before it reserves anything
+  // (review/waiver-stand.mjs judgeHostProblem), so it can hold no row of its own session and a check due there would
+  // read the log for a reminder that can never fire.
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, { capabilities: { dispatchRows: true } }), false,
+    'dispatch rows alone are not enough: that host cannot issue the brief');
+  for (const capabilities of [{ judgeDispatch: false }, { judgeDispatch: 'yes' }, { dispatchRows: false }, {}]) {
+    assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, { capabilities }), false, JSON.stringify(capabilities));
+  }
+  // Claude Code, the one adapter that declares it, is still due, and OpenCode is not: read from the adapters
+  // themselves, so a host that gains or loses the capability decides this case rather than a literal here.
+  assert.equal(claudeCode.capabilities.judgeDispatch, true);
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, claudeCode), true);
+  assert.notEqual(opencode.capabilities.judgeDispatch, true, 'OpenCode declares none, though it records dispatch rows');
+  assert.equal(opencode.capabilities.dispatchRows, true);
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on' } }, opencode), false);
+  // It is its own switch: `github.reviewLoop` never names this obligation and is not consulted for it.
+  assert.equal(judgeBriefDue({ github: { judgeBrief: 'on', reviewLoop: 'ask' } }, host), true);
+  assert.equal(judgeBriefDue({ github: { reviewLoop: 'auto' } }, host), false, 'no key of its own is no');
+});
+
+// The wording, keyed to the reason the function returns and narrowed to the clause that carries each rule: the reason
+// names `pr-review-loop` in order to rule it out and names a printed brief in order to deny it, so a check over the
+// whole text would be satisfied, or defeated, by a neighbouring clause (docs/test-practice.md).
+test('the judge-brief reason asks for one fresh judge with the printed brief\'s own prompt and asserts no print', () => {
+  const reason = judgeBriefOwed({ stop_hook_active: false },
+    { obligation: { kind: 'judge', pr: 42, head: HEAD }, human: 'Adrian' });
+  assert.ok(reason.startsWith(JUDGE_BRIEF_LEAD), reason);
+  assert.match(reason, new RegExp(`Recheck #42 at head ${HEAD} in this machine's own review record first`, 'u'));
+  // It claims no print, and names a judge no dispatch is owed for: both only as what the row does not show.
+  assert.match(reason, /never that a brief was printed and never that a judge is owed a dispatch/u);
+  assert.doesNotMatch(reason, /(?<!never that )a brief was printed/u);
+  assert.doesNotMatch(reason, /(?<!never that a judge is owed )a dispatch is owed/u);
+  // The dispatch it names: one fresh judge, that brief's own prompt, and no reconstruction of it.
+  assert.match(reason, /dispatch one fresh judge from this session's main thread, in the foreground, with that brief's own prompt/u);
+  assert.match(reason, /never re-rendered, re-run or reconstructed from the record/u);
+  assert.match(reason, /never a second judge: the head's one judge is spent the moment the mark is taken/u);
+  // The unprinted case re-runs the command; the prompt itself is never re-rendered, so the two cannot be confused.
+  // The retry carries the reserved head, because `--brief` with no `--head` takes the head the forge gives for the
+  // pull request (review/delegation.mjs readCurrent, `view.headRefOid`), not the checkout's: a push
+  // between the recheck and the retry would otherwise spend the new head's own one judge, which no later run can give
+  // back (docs/hooks.md: the head's one judge is spent the moment the mark is taken, even on a failed append).
+  assert.match(reason, new RegExp(`Where the reservation is unprinted, run \`aidrian pr file-residuals 42 --brief --head ${HEAD}\` again`, 'u'));
+  assert.doesNotMatch(reason, /--brief` again/u, 'no retry is printed without the head bound');
+  assert.match(reason, /spend that head's one judge instead/u);
+  // A 64-hex head is refused by the command's own argument check and again by the head it reads from the forge, so
+  // there is no unbound retry to offer: the reason says the reservation cannot be reached and routes to the Human
+  // instead of a recovery that fails. Both refusals are held by a case of their own rather than read from the source
+  // — test/residual-filed.test.mjs, "a 64-hex head is refused as an argument and as the head the forge gives" — so a
+  // change that let the command take such a head fails there and this wording is re-read.
+  assert.match(reason, /sha256[\s\S]*dropping `--head` recovers nothing\. End the turn there and leave it to Adrian/u);
+  assert.doesNotMatch(reason, /run it without `--head`/u, 'no recovery is offered that the CLI refuses');
+  // The repository caution, composed from the three fields alone: with no `--repo` the command takes the repository
+  // the forge calls default (review-gate.mjs prRepo), which in a fork checkout is not this one, so an unflagged retry
+  // can spend another repository's head. It asks the session to pass or confirm, and names no repository itself,
+  // since the obligation carries none and nothing a row holds may reach the model as words.
+  assert.match(reason, /Pass the same `--repo` that reservation was made with, or confirm first/u);
+  // The cost is stated conditionally, because the head bound above is checked against that pull request's own head
+  // first (review/residual-filed.mjs sameCommit) and its record is checked after: the spend needs both to pass, and
+  // a caution that asserted it outright would warn about a cost the command usually refuses to let anyone pay.
+  assert.match(reason, /is refused before it spends anything unless that pull request stands at the very head bound above/u);
+  assert.match(reason, /where both hold, it spends that head's one judge — a budget belonging to a project this session is not acting for/u);
+  assert.doesNotMatch(reason, /acme|notes|upstream\/|origin\//u, 'and it names no repository at all');
+  // The exit where the printed brief is gone, and the Human it is left to, named as config.json `names` gives them.
+  assert.match(reason, /no longer at hand in this session[\s\S]*end the turn again and leave it to Adrian/u);
+  assert.doesNotMatch(reason, /\byou\b|\byour\b/u);
+  // It names that skill only to rule it out, and asks for it nowhere.
+  assert.match(reason, /This is not the `pr-review-loop` skill, and no second judge\.$/u);
+  assert.doesNotMatch(reason, /run the `pr-review-loop`|start the `pr-review-loop`/u);
+  // Nothing the row carries beyond the three fields reaches the session: no repository, no mark, no prompt hash.
+  assert.doesNotMatch(reason, /acme|notes|residual-judge|f{10}/u);
+  // A caused stop, another kind's obligation and no obligation at all each yield nothing.
+  assert.equal(judgeBriefOwed({ stop_hook_active: true }, { obligation: { kind: 'judge', pr: 42, head: HEAD } }), null);
+  assert.equal(judgeBriefOwed({ stop_hook_active: false }, { obligation: { kind: 'dispatch', pr: 42, head: HEAD } }), null);
+  assert.equal(judgeBriefOwed({ stop_hook_active: false }, {}), null);
+  // A record that already holds it is silent, so the branch that names it and the branch that records it agree.
+  assert.equal(judgeBriefOwed({ stop_hook_active: false },
+    { obligation: { kind: 'judge', pr: 42, head: HEAD }, told: () => true }), null);
+});
+
+// The new lead is no review step, so a host that keeps a once-a-turn review map does not commit it on this send-back
+// (lib/stop-review-loop.mjs reviewStepTold, opencode/bridge.mjs). Derived from those functions, not from their text.
+test('the judge-brief send-back is no review step', () => {
+  const reason = judgeBriefOwed({ stop_hook_active: false }, { obligation: { kind: 'judge', pr: 42, head: HEAD } });
+  assert.equal(reviewStepTold(reason), false);
+  assert.equal(reviewStepFeedback(reason), false);
+  assert.equal(reviewStepFeedback(JUDGE_BRIEF_LEAD), false);
+});
+
+test('an open judge_brief row of an earlier turn sends a settled stop back once, through the Stop hook', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(judgeRowOf());
+  // No transcript at all, which is the host shape this check exists for: nothing re-derives the reservation from the
+  // turn, so the row is the only thing that names it.
+  const first = await stop();
+  assert.equal(first.status, 2, 'the row is what names the obligation');
+  assert.ok(first.stderr.includes(JUDGE_BRIEF_LEAD), first.stderr);
+  assert.match(first.stderr, new RegExp(`Recheck #42 at head ${HEAD} `, 'u'));
+  // The pull request and the head were read out of `brief_mark`, and nothing else of the row reaches the session.
+  assert.doesNotMatch(first.stderr, /acme|notes|residual-judge/u);
+  assert.doesNotMatch(first.stderr, /run the `pr-review-loop`/u);
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, JUDGE_OWES);
+  // Its own note, not the review one: the review-loop check named nothing here.
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  // Told once: a second settled stop on the unchanged log is silent, and the note still holds the one obligation.
+  const again = await stop();
+  assert.deepEqual([again.status, again.stderr], [0, '']);
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, JUDGE_OWES);
+});
+
+test('the judge\'s own dispatch closes the row, and another session\'s or another repository\'s row names nothing', async (t) => {
+  const closed = owedProject(t);
+  closed.log(judgeRowOf(), dispatchRowOf({ brief_mark: MARK }));
+  const quiet = await closed.stop();
+  assert.deepEqual([quiet.status, quiet.stderr], [0, ''], 'the judge was dispatched, so nothing is owed');
+  assert.equal(readJudgeNote(store(closed.state), 'ses_root'), null, 'nothing named, so nothing recorded');
+  // A dispatch with another mark, with none at all, or of another session leaves the reservation open.
+  for (const fields of [{ brief_mark: `residual-judge acme/notes#42 ${OTHER}` }, {}, { brief_mark: MARK, session_id: 'ses_other' }]) {
+    const open = owedProject(t);
+    open.log(judgeRowOf(), dispatchRowOf(fields));
+    assert.equal((await open.stop()).status, 2, JSON.stringify(fields));
+  }
+  // A subagent's row, and a row of a pull request in another repository that shares this machine's state folder.
+  const subagent = owedProject(t);
+  subagent.log(judgeRowOf({ main_thread: false }));
+  assert.deepEqual([(await subagent.stop()).status, (await subagent.stop()).stderr], [0, '']);
+  const elsewhere = owedProject(t, { repository: 'https://github.com/other/repo.git' });
+  elsewhere.log(judgeRowOf());
+  assert.equal((await elsewhere.stop()).status, 0);
+});
+
+// The switch, through the hook and on a row that fires without it.
+//
+// What this case does **not** pin, stated here because a reader would otherwise take it for more: the order of the
+// switch against the reads. Silence, an empty judge note and an empty `handoffs/` folder are all equally true of a
+// build that reads the log's tail, opens the store and calls git first and consults the switch afterwards —
+// `openStore` computes paths and reads, and writes nothing at all, so opening the store creates no folder (proven by
+// calling `projectStore` on a fixture of this shape and listing its state folder, and by mutating the store thunk in
+// `hook-stop.mjs` to an eager open, which this case survived). What holds the order is `judgeBriefDue`'s own case
+// above, which reads the gate from the function, and the mutation in the slice's verification path, which shows the
+// gate is load-bearing. That the gate is asked *before* the read is held by code review and by the resolution trace
+// the security review ran, not by any case in this suite: see the residual in the pull request body.
+test('github.judgeBrief "off" silences the check, and github.reviewLoop "ask" does not', async (t) => {
+  const off = owedProject(t, { github: { judgeBrief: 'off' } });
+  off.log(judgeRowOf());
+  const silent = await off.stop();
+  assert.deepEqual([silent.status, silent.stderr], [0, ''], 'the switch is off, so nothing fires');
+  assert.equal(existsSync(path.join(off.state, 'handoffs')), false, 'and the hook wrote no note of any name');
+  assert.equal(readJudgeNote(store(off.state), 'ses_root'), null, 'and no continuation marker was left behind');
+  // The same row with the review loop off instead: this check has a switch of its own, and `github.reviewLoop` is not it.
+  const asked = owedProject(t, { github: { reviewLoop: 'ask' } });
+  asked.log(judgeRowOf());
+  const loud = await asked.stop();
+  assert.equal(loud.status, 2, 'the review loop being off takes nothing away from this check');
+  assert.ok(loud.stderr.includes(JUDGE_BRIEF_LEAD), loud.stderr);
+  assert.deepEqual(readJudgeNote(store(asked.state), 'ses_root').seen, JUDGE_OWES);
+  // And both off together: the row still names nothing.
+  const both = owedProject(t, { github: { reviewLoop: 'ask', judgeBrief: 'off' } });
+  both.log(judgeRowOf());
+  assert.deepEqual([(await both.stop()).status, (await both.stop()).stderr], [0, '']);
+});
+
+// A host whose adapter does not declare `judgeDispatch` can issue no brief at all: `--brief` refuses before it
+// reserves anything or writes a row (review/waiver-stand.mjs judgeHostProblem), so no session there holds a row of its
+// own and the check is not due. Codex declares neither that nor `dispatchRows`. The gate is the capability the adapter
+// declares, never the host's name.
+test('a host whose CLI cannot issue the brief is never reminded of a judge brief', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(judgeRowOf());
+  const codex = await stop({ turn_id: 'turn-7', last_assistant_message: 'The brief is printed.' });
+  assert.deepEqual([codex.status, codex.stderr], [0, ''], 'no read, so no reminder and nothing recorded');
+  assert.equal(readJudgeNote(store(state), 'ses_root'), null);
+  // The same store, the same row, the same session: only the host differs.
+  const claude = await stop();
+  assert.equal(claude.status, 2);
+  assert.ok(claude.stderr.includes(JUDGE_BRIEF_LEAD), claude.stderr);
+});
+
+// The order, and what a check before this one costs the obligation. The review-loop check comes first and the
+// judge-brief one follows at the next stop, so one settled stop never carries both.
+test('the review-loop check is named first, and the judge brief at the next stop', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf(), judgeRowOf());
+  const first = await stop();
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /^The review workflow requested a reviewer for #42\./u, first.stderr);
+  assert.ok(!first.stderr.includes(JUDGE_BRIEF_LEAD), 'one send-back a stop, and the earlier workflow step wins it');
+  assert.equal(readJudgeNote(store(state), 'ses_root'), null, 'so the judge obligation is still owed');
+  // The reviewer stayed undispatched and the record now holds that obligation, so this stop names the judge brief.
+  const next = await stop();
+  assert.equal(next.status, 2);
+  assert.ok(next.stderr.includes(JUDGE_BRIEF_LEAD), next.stderr);
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, JUDGE_OWES);
+  // Both told of, nothing else named: the third stop is silent.
+  const third = await stop();
+  assert.deepEqual([third.status, third.stderr], [0, '']);
+});
+
+test('a check before the judge-brief one leaves the reservation owed, and a caused stop names nothing', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(judgeRowOf());
+  // The announce check fires on the last message alone and comes first, so this send-back names no reservation.
+  const announced = await stop({ last_assistant_message: 'I will dispatch the judge now.' });
+  assert.equal(announced.status, 2);
+  assert.match(announced.stderr, /announces work/u);
+  assert.doesNotMatch(announced.stderr, /#42/u);
+  assert.equal(readJudgeNote(store(state), 'ses_root'), null, 'an obligation the session never heard is not consumed');
+  // A stop a hook caused reads no row at all, so it records nothing either.
+  const caused = await stop({ stop_hook_active: true, last_assistant_message: 'Still thinking about it.' });
+  assert.deepEqual([caused.status, caused.stderr], [0, '']);
+  assert.equal(readJudgeNote(store(state), 'ses_root'), null);
+  // The next settled stop reads the same row again and names it.
+  const owed = await stop();
+  assert.equal(owed.status, 2);
+  assert.ok(owed.stderr.includes(JUDGE_BRIEF_LEAD), owed.stderr);
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, JUDGE_OWES);
+});
+
+// The lead is one of the marks the hook reads its own send-backs by (hook-stop.mjs MARKS), so after its send-back the
+// check reads as spent and the checks after it still run on the stop that send-back caused. With the lead missing from
+// that list the hook would recognise no check in the transcript and run none of them, so this stop would be silent.
+test('the judge-brief send-back marks its own check spent, and the checks after it still run', async (t) => {
+  const { stop, log, transcript } = owedProject(t);
+  log(judgeRowOf());
+  const first = await stop();
+  assert.equal(first.status, 2);
+  const file = transcript(REPLIED[0], sentBack(first.stderr.trim()),
+    { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: ITEMS }] } });
+  const caused = await stop({ stop_hook_active: true, transcript_path: file, last_assistant_message: ITEMS });
+  assert.equal(caused.status, 2, 'the hand-back check, which comes after this one, still runs');
+  assert.match(caused.stderr, /^The last message lists /mu);
+  assert.ok(!caused.stderr.includes(JUDGE_BRIEF_LEAD), 'and this check is spent, so it sends nothing back again');
+});
+
+// Each note is counted on its own, so neither obligation can starve the other at the cap (lib/continuation.mjs). Driven
+// through the hook and the real notes, because the starving is a property of the two reads and the one hook together.
+test('a full review note still lets a judge brief through, and a full judge note still lets an owed row through', async (t) => {
+  const full = owedProject(t);
+  for (let pr = 1; pr <= OBLIGATION_CAP; pr += 1) take(full.state, 'ses_root', { kind: 'dispatch', pr, head: HEAD });
+  assert.equal(obligationsHeld(store(full.state), 'ses_root'), OBLIGATION_CAP);
+  full.log(owedRowOf({ pr: 99 }), judgeRowOf());
+  const judged = await full.stop();
+  assert.equal(judged.status, 2, 'the review note is full, so the owed read withholds its row');
+  assert.ok(judged.stderr.includes(JUDGE_BRIEF_LEAD), judged.stderr);
+  assert.deepEqual(readJudgeNote(store(full.state), 'ses_root').seen, JUDGE_OWES);
+  // The reverse: a judge note at its cap holds nothing back from the review-loop check.
+  const other = owedProject(t);
+  for (let pr = 1; pr <= OBLIGATION_CAP; pr += 1) takeJudge(other.state, 'ses_root', { kind: 'judge', pr, head: LONG });
+  assert.equal(judgeObligationsHeld(store(other.state), 'ses_root'), OBLIGATION_CAP);
+  other.log(judgeRowOf(), owedRowOf({ pr: 99 }));
+  const reviewed = await other.stop();
+  assert.equal(reviewed.status, 2);
+  assert.match(reviewed.stderr, /requested a reviewer for #99\./u);
+  assert.equal(obligationsHeld(store(other.state), 'ses_root'), 1, 'the review note holds its own entry alone');
+  assert.equal(judgeObligationsHeld(store(other.state), 'ses_root'), OBLIGATION_CAP, 'and no judge entry was evicted');
+});
+
+test('a judge note the hook cannot write leaves the reservation owed rather than costing the send-back', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(judgeRowOf());
+  const handoffs = path.join(state, 'handoffs');
+  mkdirSync(handoffs, { recursive: true, mode: 0o700 });
+  chmodSync(handoffs, 0o500);
+  t.after(() => { try { chmodSync(handoffs, 0o700); } catch { /* already removed */ } });
+  const refused = await stop();
+  assert.equal(refused.status, 2, 'the write the disk refused costs this reminder nothing');
+  assert.ok(refused.stderr.includes(JUDGE_BRIEF_LEAD), refused.stderr);
+  assert.equal(readJudgeNote(store(state), 'ses_root'), null);
+  // With the folder writable again the same reservation is still owed, and recorded once.
+  chmodSync(handoffs, 0o700);
+  const written = await stop();
+  assert.equal(written.status, 2);
+  assert.deepEqual(readJudgeNote(store(state), 'ses_root').seen, JUDGE_OWES);
 });

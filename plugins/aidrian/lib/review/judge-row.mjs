@@ -31,26 +31,19 @@ import { forgeFor } from '../forges/index.mjs';
 import { findProject } from '../project.mjs';
 import { openPull } from '../project-result.mjs';
 import { ownIssue } from '../project-run-guard.mjs';
-import { repoName } from '../review-gate.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
 import { isJudged, takeJudged } from './judged-store.mjs';
-import { briefFor, judgeMark, STAND_INS } from './residual-filed.mjs';
+import { readJudgeMark } from './judge-mark.mjs';
+import { briefFor } from './residual-filed.mjs';
 import { readLocalState } from './state.mjs';
 
-const MARK = /^([a-z]+)-judge ([\w.-]+\/[\w.-]+)#([1-9]\d{0,14}) ((?:[0-9a-f]{40}|[0-9a-f]{64}))$/u;
+// The one parser of the mark, and the one kind table, are judge-mark.mjs's: this module defines neither, and re-exports
+// the parser for its own callers.
+export { readJudgeMark };
 
 // How long after the hook's start its read of the forge may end, in milliseconds: a loaded machine's gh takes seconds.
 // hooks.json gives the hook 15 seconds, so the mark, the row, and a refusal have the rest.
 export const FORGE_DEADLINE_MS = 10_000;
-
-// What a judge's mark names, { kind, repo, pr, head }, or null for any other text.
-export function readJudgeMark(mark) {
-  const [, name, repo, number, head] = MARK.exec(mark ?? '') ?? [];
-  const kind = STAND_INS.find((each) => each.name === name);
-  if (!kind || repoName(repo) !== repo) return null;
-  const pr = Number(number);
-  return judgeMark(kind, repo, pr, head) === mark ? { kind, repo, pr, head } : null;
-}
 
 // Whether the forge shows the pull request a judge's mark names ({ repo, pr, head }) as the open one of the issue the
 // session's unattended mark `held` names, at that head: 'own', 'other', or 'unread' when it did not answer by `deadline`,
@@ -72,7 +65,13 @@ export function writeJudgeRow(input, project, config, { now = Date.now, deadline
   const { session_id: session, agent_id: caller, tool_input: call } = input;
   const mark = briefMark(call?.prompt);
   const named = readJudgeMark(mark);
-  if (!named || caller || typeof session !== 'string' || session === '') return 'none';
+  // The agent id is refused by presence, never by truth, so this writer's `main_thread` below and `owedRow`'s own
+  // stamp are one rule and not two: `owedRow` reads an agent as absent only for null or undefined
+  // (dispatch-owed.mjs), so a host answering `agent_id: ''` or `0` would pass a truthiness test here and mint a row
+  // stamped `main_thread: true` that the same answer would make `false` there. A subagent's shell shares the root
+  // session's id, so such a row would reach the root session's stop as the root's own. Refusing it writes no row, the
+  // dispatch goes on, and the log then proves no judge for that head, which is this module's own stated direction.
+  if (!named || caller !== null && caller !== undefined || typeof session !== 'string' || session === '') return 'none';
   const held = readUnattendedMark(session);
   if (!held || held.pending || typeof held.issue !== 'string') return 'none';
   const hash = createHash('sha256').update(call.prompt).digest('hex');
@@ -85,6 +84,8 @@ export function writeJudgeRow(input, project, config, { now = Date.now, deadline
   const pull = pullOf(named, held, deadline, forge);
   if (pull !== 'own') return pull === 'unread' ? 'unread' : 'none';
   if (!takeJudged(project, config, mark)) return 'none';
-  appendEvent(project, config, { event: 'judge_brief', ts: stamp(now()), session_id: session, brief_mark: mark, prompt_sha256: hash });
+  // `main_thread` is true here with nothing to read: the check above refused every call carrying an `agent_id` at all,
+  // by presence as owedRow reads it, so the row is the session's main thread's own (dispatch-owed.mjs).
+  appendEvent(project, config, { event: 'judge_brief', ts: stamp(now()), session_id: session, main_thread: true, brief_mark: mark, prompt_sha256: hash });
   return 'wrote';
 }

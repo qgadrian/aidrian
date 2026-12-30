@@ -37,37 +37,77 @@
 // only where a host turns its child-idle route on (docs/providers/opencode.md#limits), and there the payload names the
 // child and its root itself, so nothing has to be recorded for it.
 //
+// One other obligation is read and recorded by exactly these rules, in a note of its own: the judge of a pull request
+// head whose brief a session reserved and never dispatched (lib/dispatch-owed.mjs), kept in `judge-<session>.json`
+// rather than beside the review obligations, because the Stop hook stops each read at its own note's cap and a shared
+// note would let either obligation silence the other's reminder (scripts/hook-stop.mjs).
+//
 // What the object does not do: it holds no owner. Discharging a review obligation needs an agent dispatch, and a
 // session cannot dispatch an agent inside its own cycle on every host, so an obligation a session cannot discharge
 // itself still has to reach a coordinator by hand. docs/hooks.md#review-loop-check describes the check that reads it.
 
-import { DISPATCH_CAP, isSent, noteDispatch, noteReview, OBLIGATION_CAP, readDispatchNote, readReviewNote } from './handoff-markers.mjs';
+import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteJudge, noteReview, OBLIGATION_CAP, OBLIGATION_KINDS,
+  readDispatchNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
 
-export { DISPATCH_CAP, OBLIGATION_CAP };
+export { DISPATCH_CAP, OBLIGATION_CAP, OBLIGATION_KINDS };
 
 // The obligation `evidence` names, as `{ kind, pr, head }`, or null when it names none. The fields are the Stop
-// payload's `review_evidence`, which the host adapter fills from a review step's own result.
+// payload's `review_evidence`, which the host adapter fills from a review step's own result, or the three fields a
+// reader of the dispatch log reads out of a row (lib/dispatch-owed.mjs).
+//
+// The three fields are rebuilt into an object of their own and handed to the store's own shape guard, which holds the
+// kind list and the head grammar of each kind (lib/handoff-markers.mjs isObligation): one holder, so the contract this
+// returns and the contract the note accepts cannot drift, and nothing but those three fields is ever carried. The head
+// grammar is per kind — `judge` takes 40 or 64 hex, `dispatch` and `running` 40 — and the reason it is per kind is
+// stated beside that guard.
 export function obligationOf(evidence) {
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence)) return null;
   const { kind, pr, head } = evidence;
-  if (kind !== 'dispatch' && kind !== 'running') return null;
-  if (!Number.isSafeInteger(pr) || pr < 1) return null;
-  if (typeof head !== 'string' || !/^[a-f0-9]{40}$/u.test(head)) return null;
-  return { kind, pr, head };
+  const obligation = { kind, pr, head };
+  return isObligation(obligation) ? obligation : null;
 }
 
 const same = (a, b) => a.kind === b.kind && a.pr === b.pr && a.head === b.head;
 
-// The obligations the record holds for `session`, and whether `obligation` is among them.
-const seenBy = (store, session, now) => readReviewNote(store, session, { now })?.seen ?? [];
+// The two notes an obligation may be recorded in, each with its own reader and writer, so neither one's cap counts the
+// other's entries: the review note for the obligations of a review step, and the judge note for an undispatched judge
+// brief. The functions below take the note they work on, so there is one copy of each rule.
+const NOTES = Object.freeze({
+  review: { read: readReviewNote, write: noteReview },
+  judge: { read: readJudgeNote, write: noteJudge },
+});
+
+// The obligations the note `note` holds for `session`.
+const seenIn = (note, store, session, now) => NOTES[note].read(store, session, { now })?.seen ?? [];
+
+// `evidence` when `session` has not been told about its obligation yet, by the note `note`, and null when it has.
+const pendingIn = (note, store, session, evidence, now) => {
+  const obligation = obligationOf(evidence);
+  if (!obligation) return evidence;
+  return seenIn(note, store, session, now).some((each) => same(each, obligation)) ? null : evidence;
+};
+
+// Records the obligation `evidence` names in the note `note`, or null when it records nothing.
+const recordIn = (note, store, session, evidence, now) => {
+  const obligation = obligationOf(evidence);
+  if (!obligation) return null;
+  const seen = seenIn(note, store, session, now);
+  if (seen.some((each) => same(each, obligation))) return null;
+  try {
+    return NOTES[note].write(store, session, [...seen, obligation], { now });
+  } catch {
+    return null;
+  }
+};
+
+// The obligations the review record holds for `session`, and whether `obligation` is among them.
+const seenBy = (store, session, now) => seenIn('review', store, session, now);
 
 // `evidence` when the session `session` has not been told about its obligation yet, and null when it has. Reads only:
 // an obligation is recorded by recordObligation, once a check names it. `evidence` that names no obligation is returned
 // unchanged, so the check that reads it still fires.
 export function pendingObligation(store, session, evidence, { now = Date.now() } = {}) {
-  const obligation = obligationOf(evidence);
-  if (!obligation) return evidence;
-  return seenBy(store, session, now).some((each) => same(each, obligation)) ? null : evidence;
+  return pendingIn('review', store, session, evidence, now);
 }
 
 // The obligations `session` was already told about that the obligation `evidence` names does not supersede: those of
@@ -102,16 +142,28 @@ export const obligationsHeld = (store, session, { now = Date.now() } = {}) => se
 // Returns the file, or null when it records nothing: evidence that names no obligation, one already recorded, a refused
 // store, or a write the disk refuses, which leaves the obligation owed rather than costing the turn its send-back.
 export function recordObligation(store, session, evidence, { now = Date.now() } = {}) {
-  const obligation = obligationOf(evidence);
-  if (!obligation) return null;
-  const seen = seenBy(store, session, now);
-  if (seen.some((each) => same(each, obligation))) return null;
-  try {
-    return noteReview(store, session, [...seen, obligation], { now });
-  } catch {
-    return null;
-  }
+  return recordIn('review', store, session, evidence, now);
 }
+
+// The same three reads and writes over the judge note, for the obligation an undispatched judge brief names
+// (lib/dispatch-owed.mjs). They are separate calls rather than a kind test inside the three above, because the note is
+// what has to be separate: the Stop hook stops each read at its own note's cap, so a judge obligation can neither
+// silence the review-loop reminder nor be silenced by it, and no entry of one kind evicts an entry of the other.
+// Every other rule is the review note's: one send-back an obligation, a record read before a check names it and
+// written only by the branch that names it, and a note the hook cannot read or write leaving the obligation owed.
+export function pendingJudgeObligation(store, session, evidence, { now = Date.now() } = {}) {
+  return pendingIn('judge', store, session, evidence, now);
+}
+
+export function recordJudgeObligation(store, session, evidence, { now = Date.now() } = {}) {
+  return recordIn('judge', store, session, evidence, now);
+}
+
+// How many judge obligations the judge note holds for `session`, at most OBLIGATION_CAP, by obligationsHeld's own rule
+// and over the judge note alone, so a full review note holds nothing back here and a full judge note holds nothing
+// back there.
+export const judgeObligationsHeld = (store, session, { now = Date.now() } = {}) =>
+  seenIn('judge', store, session, now).length;
 
 // The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. Its two fields are checked by the
 // store's own shape, so a dispatch this names is one the store can hold.

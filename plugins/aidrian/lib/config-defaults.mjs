@@ -45,6 +45,11 @@ export const DEFAULTS = deepFreeze({
     markReady: 'auto',
     // What follows the pr-write skill: the session starts the review loop at once ("auto"), or offers it ("ask").
     reviewLoop: 'auto',
+    // Whether a settled stop is sent back for a judge brief this session reserved and never dispatched
+    // (lib/stop-judge-brief.mjs). "on", the default, or "off". It takes no "ask" or "auto": the check has two states,
+    // where its Stop-check neighbours markReady and reviewLoop have a third, and an invalid value falls back to this
+    // default, so either spelling mistake would silently leave the check on (docs/config.md#keys).
+    judgeBrief: 'on',
     // The pull request contract the pull request body rule holds beyond requiredSections (lib/rules/github/pr-body.mjs).
     pullRequest: { title: null, issueKey: null, sections: null, deferrals: null, residuals: null, sharedTempBodyFile: true, duplicateBody: false },
     // The wording no public issue, pull request, or comment may carry (lib/rules/github/public-text.mjs); [] is off.

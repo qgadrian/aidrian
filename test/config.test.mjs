@@ -114,6 +114,32 @@ test('github.reviewLoop: "auto" by default, so the review loop starts after pr-w
   }
 });
 
+// The judge-brief check's own switch (docs/hooks.md#judge-brief-check). It takes the config's existing on/off type and
+// not the "ask"/"auto" of the two keys above it: the check has two states, and because an invalid value keeps the
+// default, a value borrowed from either neighbour must be an error rather than a silent "off".
+test('github.judgeBrief: "on" by default; "off" turns the judge-brief check off; the neighbours\' words are errors', (t) => {
+  assert.equal(DEFAULTS.github.judgeBrief, 'on');
+  const { config, errors } = loadConfig(project(t, { version: 1, github: { judgeBrief: 'off' } }));
+  assert.deepEqual([errors, config.github.judgeBrief, config.github.reviewLoop], [[], 'off', 'auto']);
+  for (const judgeBrief of ['ask', 'auto', true, null]) {
+    const loaded = loadConfig(project(t, { version: 1, github: { judgeBrief } }));
+    assert.deepEqual(loaded.errors, ['.aidrian/config.json: "github.judgeBrief" must be "on" or "off"'], String(judgeBrief));
+    assert.equal(loaded.config.github.judgeBrief, 'on', 'a bad value keeps the default, so the check stays on');
+  }
+  // And the asymmetry the Keys table states on both rows, since neither key accepts the other's words.
+  assert.match(loadConfig(project(t, { version: 1, github: { reviewLoop: 'on' } })).errors[0],
+    /"github\.reviewLoop" must be "ask" or "auto"$/u);
+  // A changed or new default raises no `aidrian check` line, so the doc is where a project reads it: the Keys table
+  // carries the row and both keys' asymmetry, and Changed defaults the opt-out.
+  const doc = readFileSync(path.join(ROOT, 'docs/config.md'), 'utf8');
+  const keys = doc.match(/^\| `github\.judgeBrief` \| (.*)$/mu)[1];
+  assert.match(keys, /`"on"`, the default, or `"off"`/u);
+  assert.match(keys, /takes `"on"` or `"off"` and no `"ask"` or `"auto"`/u);
+  assert.match(doc.match(/^\| `github\.reviewLoop` \| (.*)$/mu)[1], /takes `"ask"` or `"auto"` and no `"off"`/u);
+  assert.match(doc.match(/^### Changed defaults\n([\s\S]*?)^#{2,3} /mu)[1],
+    /`github\.judgeBrief` is new, `"on"`/u);
+});
+
 test('github.autoMerge: the team ceiling is off by default, with no strategy and no cleanup', () => {
   assert.deepEqual(DEFAULTS.github.autoMerge, { allow: false, default: 'off', strategy: null, deleteBranch: false, deleteWorktree: false, includeGuardedPaths: false, includePolicyFiles: false, unattendedGrant: { until: null }, unreviewedPaths: [], fromProjects: [] });
   assert.deepEqual(resolveAutoMerge(DEFAULTS.github, 'off'), { effective: false, reason: 'team' });

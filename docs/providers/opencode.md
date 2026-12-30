@@ -4637,8 +4637,13 @@ alone, would be a second divergence to maintain for no gain: loading it authoriz
 anything happens. `test/configured-merge.test.mjs` pins the invocation of both, and that this residual is recorded.
 
 What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
-branches, this machine's own switch, [merge trust](../review.md#merge-trust), the review record, the checks gate, the
-paths gate and `fromProjects` each still decide, and a receipt is forgeable by the session it authorizes, since a host
+branches, this machine's own switch, the review record, the checks gate, the
+paths gate and `fromProjects` each still decide. [Merge trust](../review.md#merge-trust) belongs on that list only for a
+session with a **recorded hold**: the gate asks it of a session its unattended mark or driver mark holds, and of no
+other, so the very session the consequence above describes — one a person left, with no hold filed for it — is not asked
+for the bot's pass or the Human's sign-off at all. That is a property of the gate on every host, not of this one, and it
+is why `autopilot`'s shared body is not delivered here.
+A receipt is forgeable by the session it authorizes, since a host
 service and its shell tool run as one uid — it is a discipline boundary, not a security one. Two rules keep that
 contained: the receipt has exactly one reader, this row, and no host declares `capabilities.judgeDispatch` beside a
 receipt, since all three stand-in lifts at the round cap route through the judge's host check and declaring both would

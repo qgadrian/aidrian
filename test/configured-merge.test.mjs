@@ -337,9 +337,17 @@ const CONSUMED = [
     /gh repo view --json nameWithOwner -q \.nameWithOwner/u],
   ['the forge`s own answers to the steps` commands', '`number`, `url`, `baseRefName`, `headRefOid`', 'pr-merge-when-green/SKILL.md',
     /--json number,url,title,state,isDraft,mergeable,mergeStateStatus,labels,/u],
-  ['the labels and the state those answers carry', 'the labels and the state', 'pr-merge-when-green/SKILL.md',
+  ['the state fields those answers carry', '`state`, `isDraft`,\n`mergeable`, `mergeStateStatus`, `labels`', 'pr-merge-when-green/SKILL.md',
     /a label says not to merge: `do-not-merge`/u],
 ];
+
+// The fields of the SAME forge answer that its author wrote. They arrive in one JSON with the fields above, so a rule
+// that permitted "the forge's answer" wholesale, or named a few and left the rest implicit behind a "such as", would
+// permit a branch name and a title as values. They are named as data instead.
+const AUTHORED = ['title', 'body', 'headRefName'];
+// The permitted list itself, as one span of the notice, so an author-written field cannot be asserted absent from it
+// while sitting in it.
+const PERMITTED_LIST = '`number`, `url`, `baseRefName`, `headRefOid`, `state`, `isDraft`,\n`mergeable`, `mergeStateStatus`, `labels`';
 
 test('the reference rule permits each thing the shared steps consume, and each is really consumed', () => {
   for (const [what, permitted, file, consumes] of CONSUMED) {
@@ -355,6 +363,17 @@ test('the reference rule permits each thing the shared steps consume, and each i
     'the sibling skill no longer distinguishes an already-ready pull request, which is the case the third wording broke');
   // And the forge's answers really do flow from one command into the next, which the second wording broke.
   assert.match(green, /gh pr merge <url> --<strategy> --match-head-commit <sha>/u, 'the steps no longer feed the forge`s answer to the merge');
+  // The author-written fields of the same answer are named as data, not left implicit: `--json number,url,title,…`
+  // returns them together, so a rule that permitted the answer wholesale would permit a title as a value.
+  assert.ok(configuredNotice.includes('The same answers also carry text their\nauthor wrote'), 'the author-written fields are implicitly permitted again');
+  for (const field of AUTHORED) {
+    assert.ok(configuredNotice.includes(`\`${field}\``), `${field} is not named as data`);
+    assert.ok(!PERMITTED_LIST.includes(`\`${field}\``), `${field} is on the permitted list, which is the author's own text`);
+  }
+  assert.match(green, new RegExp(`--json [^\\n]*\\b${AUTHORED[0]}\\b`, 'u'), 'the first forge query no longer returns the author`s own text beside the rest');
+  // No `such as` in the rule: each wording that left a set open was narrowed or widened wrongly on the next round.
+  assert.doesNotMatch(configuredNotice.slice(configuredNotice.indexOf('The pull request these steps act on')), /such as/u,
+    'the rule leaves a set open again');
 });
 
 // The same table for the start line: every field it says may be acted on is a field the shared steps read, and the two
@@ -539,6 +558,34 @@ test('the recipe page qualifies what a default install does not run by registrat
   assert.ok(recipes.includes('refusing a subagent and a main session no Human attends the write of `github.autoMerge`'),
     'the page does not qualify the config guard by attendance');
   assert.ok(recipes.includes('What stays writable there is an attended main session\u2019s own write'.replace('\u2019', "'")), recipes.slice(0, 0));
+});
+
+// R2-5 of this round: the host-row list named merge trust among what still decides, and for the very session the
+// consequence sentence describes — one a person left, with no hold filed — the gate asks it of nobody.
+test('the host row qualifies merge trust by the recorded hold, as the gate does', () => {
+  const page = flat(read('docs/providers/opencode.md'));
+  assert.ok(page.includes('[Merge trust](../review.md#merge-trust) belongs on that list only for a session with a **recorded hold**'),
+    'merge trust is listed among what still decides, unqualified');
+  assert.ok(page.includes('is not asked for the bot\u2019s pass or the Human\u2019s sign-off at all'.replace(/\u2019/gu, "'")), page.slice(0, 0));
+  // The gate really does gate that limb on the hold, which the case above drives end to end.
+  assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /else if \(unattended\(\)\) \{/u, 'the gate no longer gates merge trust on the hold');
+});
+
+// R2-4: the inheritance comment predicted a mitigation that does not hold. A service started from a shell of an earlier
+// session of this same installed copy inherits that setup's identifier and its PATH together, so the version, the base
+// and both digests all match and the record reads live — nothing about it is wrong except which setup it attests.
+test('the inheritance comment names the case the digests do not catch, and what clears it', () => {
+  const text = read('plugins/aidrian/opencode/environment.mjs');
+  assert.match(text, /EARLIER SESSION OF THIS SAME\n\/\/ INSTALLED COPY inherits that setup's identifier and its PATH together/u,
+    'the comment does not name the inheritance case the reader cannot tell apart');
+  assert.match(text, /reads `live`/u, 'the comment does not say what the reader answers in that case');
+  assert.match(text, /not a digest, not a version/u, 'the comment still offers the digests as the mitigation');
+  // The reader really does compare those four things, so the comment is correcting a true reading of them and not a
+  // straw one: the point is that an inherited setup of the same copy passes every one.
+  const receipt = read('plugins/aidrian/lib/guard-receipt.mjs');
+  for (const compared of ['value.setup !== setup', 'value.version !== version()', 'value.base !== INSTALL_BASE']) {
+    assert.ok(receipt.includes(compared), `the reader no longer compares ${compared}`);
+  }
 });
 
 test('the host page states the switch rule as measured, and claims no residual that is not there', () => {

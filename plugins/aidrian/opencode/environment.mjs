@@ -128,6 +128,17 @@ export const withGuardSetup = (env, setup, claim) => ({ ...env, [GUARD_SETUP_VAR
 // bodies, and a guard of such a setup could write a record a reader then matches, since the claim would be inherited
 // too. The publishing path overwrites both, so only the paths that publish nothing need this, and they need it on
 // every environment they hand out.
+//
+// THE INHERITANCE CASE, and what does NOT save it. The reader compares the identifier, the plugin version, the
+// installed copy and both digests, and the tempting reading is that an inherited identifier therefore fails one of
+// those. It does not, in the case that matters: a service started from a shell of an EARLIER SESSION OF THIS SAME
+// INSTALLED COPY inherits that setup's identifier and its PATH together, so the `aidrian` that reads is the same copy at
+// the same base and version with the same guard scripts on disk, and a record that setup wrote for a session id the new
+// service resumes reads `live`. Nothing about the record is wrong; what is wrong is that it attests a setup which is no
+// longer the one running. So the clearing here, and `clearGuardSetup` on each shell, is the whole of the mitigation -
+// not a digest, not a version. Where OpenCode refuses the shell callback there is nothing to clear a shell with, and
+// that shell keeps what the service handed it; it is also a shell this setup could not put `bin` on the PATH of, so the
+// reader it would reach is whatever `aidrian` the inherited PATH names rather than this copy's.
 export function withoutGuardSetup(env) {
   const copy = { ...env };
   delete copy[GUARD_SETUP_VAR];

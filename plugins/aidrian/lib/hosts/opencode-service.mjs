@@ -7,8 +7,9 @@
 // test/opencode-service-client.test.mjs holds this with test/launch-spy.mjs.
 //
 // The header is the credential: one decode recovers the password from it. readService and serviceRoute return it, by
-// design, for the caller to hold and hand back to requestPage or serviceClient; on the route it is a non-enumerable
-// property, so a JSON dump of the route omits it. Past those two, it goes into the request and nowhere else: no usage
+// design, for the caller to hold and hand back to requestPage or serviceClient. A JSON dump or an inspection of the
+// route shows its origin alone: its `toJSON` and its inspector, both non-enumerable, leave the header out. The header
+// itself stays an ordinary property, which test/opencode-service-route.test.mjs reads as one. Past those two, it goes into the request and nowhere else: no usage
 // result, thrown error or diagnostic output of this module carries it.
 //
 // The request is node:http's (node:https for an https origin) with an agent of its own, never `fetch` or the global
@@ -21,6 +22,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { inspect } from 'node:util';
 import { readTranscript } from './opencode-transcript.mjs';
 
 // One read's bound, and the whole usage read's deadline. The deadline is raised from visitMessages' 1-second
@@ -64,9 +66,9 @@ export function readService(file) {
   // on the parsed hostname with an IPv6 address's brackets removed, which `URL` keeps there.
   const hostname = origin.hostname.replace(/^\[(?<address>.*)\]$/u, '$<address>');
   if (!['127.0.0.1', 'localhost', '::1'].includes(hostname)) return { failure: 'unreadable' };
-  const route = { origin: origin.origin };
-  Object.defineProperty(route, 'authorization',
-    { value: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`, enumerable: false });
+  const route = { origin: origin.origin, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` };
+  const shown = () => ({ origin: route.origin });
+  Object.defineProperties(route, { toJSON: { value: shown }, [inspect.custom]: { value: shown } });
   return { route };
 }
 

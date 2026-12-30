@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { promisify } from 'node:util';
+import { inspect, promisify } from 'node:util';
 // Above the module on purpose: a sibling that launches for its effects does so while the module is imported, before
 // any test body runs. `atImport` is what that import started, and must be nothing.
 import { launches, resetLaunches } from './launch-spy.mjs';
@@ -243,7 +243,7 @@ console.log(JSON.stringify({ status: usage.status, pages: usage.pages }));`;
 
 test('no output path carries the password or the header it becomes, and nothing launches', async t => {
   assert.deepEqual(atImport, []);
-  const { env, route, asked } = await stub(t);
+  const { env, route, asked, port } = await stub(t);
   const written = [];
   const real = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug };
   const streams = { stdout: process.stdout.write, stderr: process.stderr.write };
@@ -277,7 +277,8 @@ test('no output path carries the password or the header it becomes, and nothing 
     written.push(JSON.stringify(client));
     written.push(JSON.stringify(await requestPage({ origin: 'http://127.0.0.1:1', authorization: HEADER }, '/x')));
     // The route holds the header by design, for the caller to hand back, and a dump of it leaves the header out.
-    written.push(JSON.stringify(route), JSON.stringify(readService(serviceFile(env))), String(route));
+    written.push(JSON.stringify(route), JSON.stringify(readService(serviceFile(env))), String(route), inspect(route),
+      inspect(readService(serviceFile(env)), { depth: 4 }));
   } finally {
     restore();
   }
@@ -287,7 +288,7 @@ test('no output path carries the password or the header it becomes, and nothing 
   assert.ok(asked.some(call => call.authorization === HEADER));
   for (const { url } of asked) assert.ok(!url.includes(PASSWORD) && !url.includes(BASE64), url);
   assert.equal(route.authorization, HEADER);
-  assert.deepEqual(Object.keys(route), ['origin']);
+  assert.equal(JSON.stringify(route), JSON.stringify({ origin: `http://127.0.0.1:${port}` }));
   // No process, so no process argument can carry it either.
   assert.deepEqual(launches, []);
 });

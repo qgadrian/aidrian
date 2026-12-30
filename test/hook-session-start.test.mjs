@@ -163,23 +163,25 @@ test('where a setup published its guards, the line names the gate as the decider
 // It must not read `github.autoMerge.allow`: this hook does load the project's config, but from the working copy, while
 // the value that decides is the base branch's committed one. A line keyed on it would be confidently wrong in a branch
 // that changed it, so the line says the gate decides and never what it will say.
-test('the merge line is the same whatever this checkout\'s committed auto-merge policy says', () => {
-  const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: EXAMPLE, opencode: {} });
-  const config = path.join(EXAMPLE, '.aidrian/config.json');
-  const original = readFileSync(config, 'utf8');
+test('the merge line is the same whatever this checkout\'s committed auto-merge policy says', (t) => {
+  // Its own copy of the example, not the one every other case here reads: the earlier version edited the shared
+  // fixture and put it back in a `finally`, so a crash between the two would have left every later case reading a
+  // project with an auto-merge policy nobody wrote. A copy per policy costs one directory and arms nothing.
+  const home = mkdtempSync(path.join(tmpdir(), 'aidrian-start-policy-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
   const merged = (allow) => {
-    writeFileSync(config, JSON.stringify({ ...JSON.parse(original), github: { autoMerge: { allow, strategy: 'squash' } } }, null, 2));
-    const { status, stdout } = hookProcess({ input, PLUGIN_ROOT: null, more: { AIDRIAN_GUARD_SETUP: MERGE_SETUP } });
+    const dir = path.join(home, `allow-${allow}`);
+    cpSync(EXAMPLE, dir, { recursive: true });
+    const config = path.join(dir, '.aidrian/config.json');
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), github: { autoMerge: { allow, strategy: 'squash' } } }, null, 2));
+    const input = JSON.stringify({ hook_event_name: 'SessionStart', cwd: dir, opencode: {} });
+    const { status, stdout } = hookProcess({ input, cwd: dir, PLUGIN_ROOT: null, more: { AIDRIAN_GUARD_SETUP: MERGE_SETUP } });
     assert.equal(status, 0);
     return stdout.split('\n').filter((each) => /^(?:Merging a pull request|Never merge a pull request)/u.test(each));
   };
-  try {
-    const allowed = merged(true);
-    assert.deepEqual(merged(false), allowed, 'the committed policy changed what the session was told about merging');
-    assert.deepEqual(allowed, [CONFIGURED_MERGE(BY_PATH('aidrian'))]);
-  } finally {
-    writeFileSync(config, original);
-  }
+  const allowed = merged(true);
+  assert.deepEqual(merged(false), allowed, 'the committed policy changed what the session was told about merging');
+  assert.deepEqual(allowed, [CONFIGURED_MERGE(BY_PATH('aidrian'))]);
 });
 
 test('a host whose guards are unconditional is told nothing about merging, a published setup notwithstanding', async () => {

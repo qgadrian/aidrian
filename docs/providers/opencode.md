@@ -4609,17 +4609,25 @@ not one row of the gate.
 > machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row
 > is a discipline marker that a session could write for itself.
 
-So the consequence is worth naming out loud: on a configured install, a session no person attends will merge once every
-other row passes. That is what "the configuration decides" means. The committed consent that stands beside the host row
-is real and is also the session's to edit — measured on this branch, under session guards no write rule refuses a
-session's write to the git-ignored `.aidrian.local.json`, since the [main-checkout rule](../hooks.md#main-checkout)
-allows a git-ignored target by design and the write hook has no other rule naming it, so a configured install leaves
-that machine switch **writable by the session it authorizes** ([the three tiers](../review.md#merge-trust)).
+So the consequence is worth naming out loud: **on a configured install, a session no person attends will merge once
+every other row passes.** That is what "the configuration decides" means. The machine switch that authorizes it is not
+that session's to write: the [config guard](../hooks.md#agent-gates) refuses the `github.autoMerge` write from a
+subagent and from a main session no Human attends, by a file tool and by a shell command alike, and it runs on every
+tool call of an install that asked for session guards, which is every configured install. What stays writable is an
+attended main session's own write, which is the person whose consent the file records
+([the three tiers](../review.md#merge-trust)).
 What stays refused whatever the configuration says: work here happens in a task worktree; the workflow and action
 folders at either root and the version script never merge; no host declares `capabilities.judgeDispatch` beside a
 receipt; no receipt state but `live` is exemptable; the `lesson-triage` body stays replaced in both configurations,
 because guards judge calls and do not sanitize text; the merge gate stays the only thing that permits; and no merge
 command is ever handed to a person to fill in.
+
+**One accepted residual of the delivered text.** A configured install delivers `pr-auto-merge` with the shared skill's
+own model invocation, because the shared skill carries no `disable-model-invocation` and every other host offers it
+that way; the other two merge skills declare it and stay manual here as everywhere. So on this host that one skill may
+be loaded without a person naming it, and the configured notice still heads it. The alternative, setting it manual here
+alone, would be a second divergence to maintain for no gain: loading it authorizes nothing, and the gate refuses before
+anything happens. `test/configured-merge.test.mjs` pins both.
 
 What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
 branches, this machine's own switch, [merge trust](../review.md#merge-trust), the review record, the checks gate, the

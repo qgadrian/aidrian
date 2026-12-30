@@ -112,6 +112,20 @@ async function guardEnv({ context, calls }) {
   return calls[0].options.env;
 }
 
+// The environment the SESSION START script was spawned with. It is a spawn site of its own: session-hooks.mjs runs the
+// start routes with `runner.startEnv`, never with the environment the guards get, so what a shell or a guard carries
+// says nothing about what the start script carries. The routes are the real generated ones, selected by the real
+// matcher, and the call is a real tool event, so nothing here injects a variable the host would not have supplied.
+// It goes through the `context` callback, which is the hook OpenCode itself delivers a session's first model step on,
+// so a setup whose blocking tool hook was refused still reaches its own start.
+const START_ROUTED = Object.freeze({ ...BLOCKING, SessionStart: 'context' });
+async function startEnv({ context, calls }) {
+  await context.hooks.context({ sessionID: 'ses_main', parts: [] });
+  const start = calls.find((call) => call.args[0].endsWith('hook-session-start.mjs'));
+  assert.ok(start, `the start script ran; spawned instead: ${JSON.stringify(calls.map((call) => path.basename(call.args[0])))}`);
+  return start.options.env;
+}
+
 test('the two sides name the same variables and the same merge-guard scripts', () => {
   const environment = readFileSync(path.join(PLUGIN, 'opencode/environment.mjs'), 'utf8');
   for (const value of [GUARD_SETUP_VAR, GUARD_CLAIM_VAR, ...MERGE_GUARD_SCRIPTS]) {
@@ -134,6 +148,34 @@ test('a setup that registered both the blocking hook and the shell callback publ
   // Each setup is told from the one before it, which is the whole of what the identifier does.
   const second = await bridge('published-again');
   assert.notEqual(shellEnv(second.context)[GUARD_SETUP_VAR], shell[GUARD_SETUP_VAR]);
+});
+
+// The high finding of the security review, which three documents had already asserted as behaviour: the start routes
+// run from a second spawn site, with a copy of the environment taken before the setup was minted, and the publishing
+// function returns a new object rather than changing that copy. So the configured start line was delivered to nobody,
+// on every install. The two cases that passed over it both supplied the identifier themselves - one injected it into
+// the hook's own process, the other called the helper with a literal environment - which proves the callback's output
+// given an environment and never that the host supplies one. This case asks the bridge for the spawn options.
+test('a setup that published its guards gives the start script the identifier its merge line is worded from', async () => {
+  const run = await bridge('start-published', { events: START_ROUTED });
+  assert.deepEqual(run.receipt(), ['registered']);
+  const start = await startEnv(run);
+  assert.match(start[GUARD_SETUP_VAR], SETUP_ID, 'the start script carries the identifier, so its merge line can key on it');
+  assert.equal(start[GUARD_SETUP_VAR], shellEnv(run.context)[GUARD_SETUP_VAR], 'the same setup the shells and the guards were told about');
+  // The claim is the bridge's statement to its own guards. The start script judges no call and writes no receipt, so
+  // it gets no claim, exactly as a shell does not.
+  assert.equal(start[GUARD_CLAIM_VAR], undefined, 'and not the claim, which only a guard`s process receives');
+  assert.equal(start.PATH, `${BIN}:${ENV.PATH}`, 'on the PATH a shell has, which is what startEnv is for');
+});
+
+test('a setup that published nothing leaves the start script no identifier, so its merge line stays the prohibition', async () => {
+  for (const [name, options] of [['start-no-guard', { context: fakeContext({ refuse: ['execute.before'] }), events: START_ROUTED }],
+    ['start-no-shell', { context: fakeContext({ refuse: ['create.before'] }), events: START_ROUTED }],
+    ['start-default', { guards: GUARDS, events: Object.freeze({ SessionStart: 'context' }) }]]) {
+    const run = await bridge(name, options);
+    assert.notDeepEqual(run.receipt(), ['registered'], name);
+    assert.equal((await startEnv(run))[GUARD_SETUP_VAR], undefined, name);
+  }
 });
 
 test('a setup that cannot say which host version it runs under writes unknown, never a guess', async () => {

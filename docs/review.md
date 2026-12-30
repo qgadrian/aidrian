@@ -2182,11 +2182,14 @@ trail, the bot's pass, and the base branch's committed `allow`. Proven against f
 > machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row
 > is a discipline marker that a session could write for itself.
 
-The second tier is consent and not a boundary: those files are writable by the session the configuration authorizes.
-The machine switch especially - measured, under session guards no write rule refuses a session's write to
-`.aidrian.local.json`, because the [main-checkout rule](hooks.md#main-checkout) allows a git-ignored target by design and
-the write hook has no other rule naming it, so a configured install leaves that switch **writable by the session it
-authorizes**. It is in the second tier for what a person put there, never as a control over what the session may change.
+The second tier is consent and not a boundary: a session can write those files. What narrows that for the machine
+switch is the [config guard](hooks.md#agent-gates)'s `machineSwitchWriteDenial`, whose first switch is
+`github.autoMerge` itself, and which runs on every tool call of an install that asked for session guards - which is
+every configured install. Measured on this branch, for both a file tool and a shell command: a subagent's write of that
+switch is refused, and so is the write of a main session no Human attends, which is the kind of session a configured
+merge happens in. What stays writable is an **attended** main session's own write, which is the person whose consent
+the file records. Below that switch the committed policy, `allow` with its `strategy` and `requiredChecks`, is read from
+the base branch and so is not this checkout's to change at all.
 What this design stops is accidents, drift, and a session whose guards silently went away. Against a session that is
 trying to merge something it should not, the host row stops nothing; the review record, the checks, the paths gate and
 the committed consent are what stop it.

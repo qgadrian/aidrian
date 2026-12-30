@@ -10,7 +10,9 @@
 // call.mjs finds the call's folders and who made it, output.mjs turns the scripts' answers into OpenCode's, and
 // session-hooks.mjs runs each session's start once and puts the plugin's text where it reaches the model. Through
 // environment.mjs it finds Node, writes the trace, and prepends the plugin's bin/ to every shell's PATH, so the `aidrian`
-// that reads a record is the copy whose hook wrote it, and to the PATH the start script names commands by.
+// that reads a record is the copy whose hook wrote it, and to the PATH the start script names commands by. A setup that
+// published its guards also gives the start script's own environment the setup identifier, because the start line words
+// what this session is told about merging from it; the guards' claim goes to the guards' processes alone.
 //
 // output.mjs spawns each script, pinned to Node resolved to an absolute file at setup, and reads its bounded answer. A
 // script missing when its call checks it, or gone when it exits 1, is a script that does not start: its route stays
@@ -177,6 +179,14 @@ async function registerAll(context, seams) {
   // written on every setup, so its absence never has to be interpreted.
   if (guardHook && injected) {
     runner.env = withGuardSetup(env, setup, guardClaim(routes, context?.app?.version));
+    // The start routes are a SECOND SPAWN SITE: session-hooks.mjs start() runs them with `runner.startEnv`, the copy
+    // taken above, and `withGuardSetup` returns a new object, so replacing `runner.env` never reached them. Without
+    // this line the session's own start line keys on an identifier no start script ever carries, and tells every
+    // session of every install never to merge - the answer the gate stopped giving. It is given the identifier and not
+    // the claim, as a shell is: the start script judges no call and writes no receipt, it only words the line.
+    // `startEnv` is mutated in place, so a start that already ran before this point carries none and reads the
+    // prohibition, which is the fail-closed answer and the same discipline `published` gives the shell callback.
+    addGuardSetup({ env: runner.startEnv }, setup);
     published = true;
   }
   const shellLost = guardHook && !injected;

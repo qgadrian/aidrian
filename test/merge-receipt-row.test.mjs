@@ -88,26 +88,46 @@ const IMPORTS = /^import \{([^}]*)\} from '[^']*guard-receipt\.mjs';$/mu;
 //   - the gate takes a state and the predicate, never the record or the write;
 //   - the session's start line takes the delivery word alone, which selects text and reads no record at all
 //     (test/configured-merge.test.mjs holds that it reads none), so it is no second reader of a receipt.
+// WHICH TREES THIS RULE COVERS, stated because the scan above walks the shipped plugin alone and this rule's subject is
+// wider than that: the repository's own `scripts/` holds the readiness report, which keys on the delivery word too. Both
+// trees are walked here, each entry named by its path from the repository root so the two cannot be confused. `test/` is
+// deliberately outside it: a case must be able to import what it tests, and a test ships to nobody.
+const REPOSITORY = path.resolve(import.meta.dirname, '..');
+const outsideModules = readdirSync(path.join(REPOSITORY, 'scripts'), { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile() && entry.name.endsWith('.mjs'))
+  .map((entry) => `scripts/${path.relative(path.join(REPOSITORY, 'scripts'), path.join(entry.parentPath, entry.name)).split(path.sep).join('/')}`)
+  .sort();
+const SCANNED = [
+  ...MODULES.filter((rel) => rel !== RECEIPT_MODULE).map((rel) => [`plugins/aidrian/${rel}`, path.join(PLUGIN, rel)]),
+  ...outsideModules.map((rel) => [rel, path.join(REPOSITORY, rel)]),
+];
+
 const IMPORTERS = {
-  'scripts/hook-bash.mjs': ['noteGuardFiring'],
-  'scripts/hook-mcp-github.mjs': ['noteGuardFiring'],
-  'lib/pr-auto-merge.mjs': ['hostGuardReceipt', 'writesGuardReceipt'],
-  'scripts/hook-session-start.mjs': ['mergeGuardDelivery'],
+  'plugins/aidrian/scripts/hook-bash.mjs': ['noteGuardFiring'],
+  'plugins/aidrian/scripts/hook-mcp-github.mjs': ['noteGuardFiring'],
+  'plugins/aidrian/lib/pr-auto-merge.mjs': ['hostGuardReceipt', 'writesGuardReceipt'],
+  'plugins/aidrian/scripts/hook-session-start.mjs': ['mergeGuardDelivery'],
+  'scripts/opencode-readiness.mjs': ['mergeGuardDelivery'],
 };
 
-test('only the guards, the gate and the start line import the receipt module, each taking only its own names', () => {
-  const imports = MODULES.filter((rel) => rel !== RECEIPT_MODULE && IMPORTS.test(text(rel)));
+test('only the guards, the gate and the two delivery readers import the receipt module, each taking only its own names', () => {
+  assert.ok(outsideModules.includes('scripts/opencode-readiness.mjs'), 'the repository`s own scripts folder is really walked');
+  const imports = SCANNED.filter(([, file]) => IMPORTS.test(readFileSync(file, 'utf8'))).map(([rel]) => rel);
   assert.deepEqual(imports.sort(), Object.keys(IMPORTERS).sort(),
-    'the guards write, the gate reads and the start line words the delivery; nothing else in the plugin may import it');
-  for (const [rel, allowed] of Object.entries(IMPORTERS)) {
-    const named = IMPORTS.exec(text(rel))?.[1] ?? '';
-    assert.deepEqual(named.split(',').map((name) => name.trim()).filter(Boolean).sort(), [...allowed].sort(), rel);
-  }
-  // No importer may take the write and a read together, nor any name the reader's own state machine travels under.
+    'the guards write, the gate reads and the delivery readers word the text; nothing else in either tree may import it');
+  const named = (rel) => (IMPORTS.exec(readFileSync(SCANNED.find(([each]) => each === rel)[1], 'utf8'))?.[1] ?? '')
+    .split(',').map((name) => name.trim()).filter(Boolean).sort();
+  for (const [rel, allowed] of Object.entries(IMPORTERS)) assert.deepEqual(named(rel), [...allowed].sort(), rel);
+  // No importer may take the write and a read together, nor the raw reader, which only the module's own wrapper may.
   for (const [rel, allowed] of Object.entries(IMPORTERS)) {
     const reads = allowed.filter((name) => name !== 'noteGuardFiring');
     assert.ok(!allowed.includes('noteGuardFiring') || reads.length === 0, `${rel} both writes and reads`);
-    assert.ok(!allowed.includes('readGuardReceipt'), `${rel} takes the raw reader, which only the module's own wrapper may`);
+    assert.ok(!allowed.includes('readGuardReceipt'), `${rel} takes the raw reader`);
+  }
+  // The delivery word is not a receipt read: whoever takes it takes that name and no state of the reader's own.
+  for (const [rel, allowed] of Object.entries(IMPORTERS)) {
+    if (!allowed.includes('mergeGuardDelivery')) continue;
+    assert.deepEqual(allowed, ['mergeGuardDelivery'], `${rel} takes more than the delivery word`);
   }
 });
 

@@ -350,10 +350,13 @@ test('a local source whose folder name holds a control character adds no bucket:
   renameSync(source, moved);
   t.after(() => rmSync(moved, { recursive: true, force: true }));
   writeFileSync(path.join(project, '.aidrian.local.json'), JSON.stringify({ sources: [moved] }));
-  const { buckets, errors } = loadKnowledge(project);
+  const { buckets, errors, indexErrors, indexed } = loadKnowledge(project);
   const quoted = JSON.stringify(moved);
   assert.deepEqual(errors, [`${quoted}: the source folder, ${quoted}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`]);
   assert.equal(errors[0].includes('\t'), false, 'the line carries no control character of its own');
+  // The buckets of that source are left out, so the index this call gives is partial, and says so: a caller that judges
+  // the docs must not read every doc of the source as a doc that is gone.
+  assert.deepEqual([indexErrors, indexed], [errors, false], 'the refusal is an index error, and the index is incomplete');
   assert.deepEqual(buckets.map((bucket) => bucket.id), ['kb'], 'and the project bucket still loads');
   // The folder is judged before any index of it is read, so a source with no index at all is judged too.
   rmSync(path.join(moved, 'knowledge'), { recursive: true, force: true });
@@ -412,7 +415,7 @@ test('the summary limit is knowledge.summaryChars: the limit itself passes, one 
   assert.deepEqual(searchKnowledge(crowd('How to run them.'), ['testing'], 1).map((hit) => hit.path), ['kb/a.md'], 'and without it the doc is out of the default results');
 });
 
-test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary of every bucket', (t) => {
+test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary across all buckets', (t) => {
   const project = validProject(t);
   const room = (summaryChars) => {
     const { buckets, config } = loadKnowledge(project);

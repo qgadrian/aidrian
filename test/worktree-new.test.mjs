@@ -167,7 +167,8 @@ test('a new worktree no git hook can run in is refused by that path, and the wor
   assert.ok(result.reason.includes(path.join(dir, '.husky/_')), 'the path git looks at is named');
   assert.ok(result.next.includes(`git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')}`), 'the file by its own path');
   assert.ok(result.next.includes(`run it inside ${dir}`), 'the fix runs inside the worktree this run left');
-  assert.ok(result.next.includes(`aidrian check --project '${dir}'`), 'the repair ends at the command that judges it');
+  // The whole line, not a substring: prose on either side of a command joins its last argument.
+  assert.deepEqual(result.next.split('\n').slice(1), [`aidrian check --project '${dir}'`], 'the repair ends at the command that judges it, alone on its line');
   assert.ok(!/remove|delete/u.test(result.next), 'removing it would leave the branch, and the next run at confirm-reuse');
   assert.equal(existsSync(dir), true, 'kept, as a failed bootstrap keeps it, so the fix can run in it');
 
@@ -199,23 +200,29 @@ test('the hooks a bootstrap installs are judged after it ran, and one it leaves 
   assert.ok(result.reason.includes(path.join(dir, '.hooks')), result.reason);
   assert.ok(result.next.startsWith(`Make git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')} install this checkout's git hooks`), result.next);
   assert.ok(result.next.includes(`run its new value inside ${dir}`), 'the new value, since a fix to the key is not what the old one runs');
-  assert.ok(result.next.includes(`aidrian check --project '${dir}'`), 'a bootstrap can exit 0 and leave the folder missing');
-  assert.ok(result.next.includes('the value configured now runs with sh -c ') && result.next.includes('mkdir -p .husky/_'), 'the line offered is named as the value configured now');
+  const lines = result.next.split('\n');
+  assert.equal(lines.length, 3, 'the prose, then one line a command');
+  assert.ok(lines[1].startsWith('sh -c ') && lines[1].includes('mkdir -p .husky/_'), 'the value configured now, alone on its line');
+  assert.equal(lines[2], `aidrian check --project '${dir}'`, 'a bootstrap can exit 0 and leave the folder missing');
 });
 
-test('the recovery command survives a repository path a shell would split', (t) => {
-  const { repo, git, blocked } = fixture(t, { version: 1 }, { name: 'my repo' });
+test('the recovery command reaches its judge whole, from a repository path a shell would split', (t) => {
+  const { base, repo, git, blocked } = fixture(t, { version: 1 }, { name: 'my repo' });
   mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
   // process-proof: git refuses a hooks path no checkout of this repository holds only when its own config says so.
   git('config', 'core.hooksPath', '.husky/_');
   const dir = path.join(repo, '.worktrees/x');
   const result = blocked({ branch: 'feat/x' });
   assert.equal(result.phase, 'hooks');
-  const command = result.next.match(/aidrian check --project ('[^']*'|\S+)/u);
-  assert.ok(command, result.next);
-  // process-proof: a shell is what splits a command line, so only a shell can say the path reaches it whole.
-  const run = spawnSync('sh', ['-c', `printf '%s\\n' ${command[1]}`], { encoding: 'utf8' });
-  assert.equal(run.stdout, `${dir}\n`, 'the shell passes the whole path, not its first word');
+  const line = result.next.split('\n').at(-1);
+  // An `aidrian` that prints the arguments it is given, so the line runs as it is printed, command name and all.
+  const bin = path.join(base, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'aidrian'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  // process-proof: a shell is what splits a command line, so only a shell running this line says what its judge gets.
+  const run = spawnSync('sh', ['-c', line], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.deepEqual(run.stdout.split('\n').slice(0, -1), ['check', '--project', dir], 'the judge is given the whole path and nothing joined to it');
 });
 
 test('the bootstrap rerun line runs nothing when its worktree is gone', (t) => {

@@ -313,13 +313,18 @@ function rerun(dir, bootstrap) {
 // this run made and left, since removing it would leave its branch behind and send the next run to `confirm-reuse`, and
 // both end at the command that judges the repair, because a bootstrap can exit 0 and still leave the folder missing.
 // A rerun line is offered only for the value configured now, which is not the one a fix to that value would run.
-// Every path a session pastes as a command's argument is quoted, as the rerun line quotes its own: the worktrees folder
-// sits under a repository whose path a person chose, so a space in it would arrive as two arguments.
+// Every command the message offers stands alone on its own line, and every path in one is quoted, as the rerun line
+// quotes its own: the worktrees folder sits under a repository whose path a person chose, so a space in it would
+// arrive as two arguments, and prose around a command joins its last argument, where a sentence's own period would
+// name a folder that is not there and send the judging check up to the main checkout's project, which passes.
 function hooksNextStep(ctx, dir, bootstrap) {
   const key = `git.worktrees.bootstrap in ${path.resolve(ctx.project.root, ctx.project.paths.config)}`;
-  const then = `inside ${dir}, then confirm the hooks with aidrian check --project ${shellQuote(dir)}`;
-  if (bootstrap) return `Make ${key} install this checkout's git hooks, then run its new value ${then}; the value configured now runs with ${rerun(dir, bootstrap)}`;
-  return `Set ${key} to the command that installs this project's packages and its git hooks, then run it ${then}.`;
+  const run = bootstrap
+    ? `Make ${key} install this checkout's git hooks, then run its new value inside ${dir}; the value configured now is the first line below.`
+    : `Set ${key} to the command that installs this project's packages and its git hooks, then run it inside ${dir}.`;
+  const commands = bootstrap ? [rerun(dir, bootstrap)] : [];
+  commands.push(`aidrian check --project ${shellQuote(dir)}`);
+  return [`${run} Then confirm the hooks with the last line below, since a bootstrap can exit 0 and leave the folder missing.`, ...commands].join('\n');
 }
 
 // Records the worktree `dir` that createWorktree made for the session its host names in `env` (hosts/index.mjs

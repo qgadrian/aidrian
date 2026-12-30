@@ -30,10 +30,14 @@ export const JUDGE_BRIEF_LEAD = 'This session reserved the one judge of a pull r
 // **before** it reads the log, opens the continuation store or makes any git call, so with "off" this check reads
 // nothing: no log read, no store open and no git call of its own (scripts/hook-stop.mjs).
 //
-// What "off" does not promise is a stop that reads nothing. The review-loop check reads the same bounded window for its
-// own `dispatch_owed` row under `github.reviewLoop` "auto", the default, and opens the same store, so a settled stop
-// with this switch off still pays for whatever another check owes; the two share one window read a stop, so turning
-// this one off removes its own read and never that one. Only with both off does a settled stop read nothing at all.
+// What "off" does not promise is a stop that reads nothing, and no pair of switches promises that either. The
+// review-loop check reads the same bounded window for its own `dispatch_owed` row under `github.reviewLoop` "auto",
+// the default, and opens the same store, so a settled stop with this switch off still pays for whatever that check
+// owes; the two share one window read a stop, so turning this one off removes its own read and never that one. The
+// dual opt-out is this switch "off" with `github.reviewLoop` "ask", which is that key's own off state since it takes
+// "ask" or "auto" and no "off" at all, and it bounds the two obligation reads alone: a stop still loads the
+// configuration, may read the transcript, and can open this same continuation store for a terminal hand-over
+// (scripts/hook-stop.mjs endsTerminal).
 //
 // The capability half is `judgeDispatch`, the one the brief's own writer is gated on, and not `dispatchRows`, which
 // the owed read uses. `aidrian pr file-residuals --brief` refuses before it reserves anything or writes a row unless
@@ -68,8 +72,12 @@ export function judgeBriefOwed(input, { obligation = null, announced = null, tol
     're-run or reconstructed from the record, since a prompt whose sha256 differs by one byte proves no judge for this ' +
     'head and the command will not print that brief a second time — and never a second judge: the head\'s one judge ' +
     'is spent the moment the mark is taken, even on a failed append. Where the reservation is unprinted, run ' +
-    `\`aidrian pr file-residuals ${pr} --brief\` again from this session, with \`--security\` where the reservation ` +
-    'is the security judge\'s, to print it. Where the printed brief is no longer at hand in this session, where the ' +
+    `\`aidrian pr file-residuals ${pr} --brief --head ${head}\` again from this session, with \`--security\` where ` +
+    'the reservation is the security judge\'s, to print it: the head goes in the command because a push since the ' +
+    'reservation would otherwise let it default to the new head and spend that head\'s one judge instead. Where the ' +
+    'command refuses that head as no commit SHA, this repository hashes its commits with sha256 and the retry cannot ' +
+    'carry one, so confirm the head has not moved and only then run it without `--head`. ' +
+    'Where the printed brief is no longer at hand in this session, where the ' +
     `judge already ran, where the record holds its verdict, or where ${human} took the pull request from here, end ` +
     `the turn again and leave it to ${human}. This is not the \`pr-review-loop\` skill, and no second judge.`;
   // Recorded by this branch alone, as the review-loop check records its own: a send-back by a check before this one in

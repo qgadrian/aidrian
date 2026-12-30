@@ -1069,7 +1069,12 @@ test('the judge-brief reason asks for one fresh judge with the printed brief\'s 
   assert.match(reason, /never re-rendered, re-run or reconstructed from the record/u);
   assert.match(reason, /never a second judge: the head's one judge is spent the moment the mark is taken/u);
   // The unprinted case re-runs the command; the prompt itself is never re-rendered, so the two cannot be confused.
-  assert.match(reason, /Where the reservation is unprinted, run `aidrian pr file-residuals 42 --brief` again/u);
+  // The retry carries the reserved head, because `--brief` with no `--head` takes the checkout's current head: a push
+  // between the recheck and the retry would otherwise spend the new head's own one judge, which no later run can give
+  // back (docs/hooks.md: the head's one judge is spent the moment the mark is taken, even on a failed append).
+  assert.match(reason, new RegExp(`Where the reservation is unprinted, run \`aidrian pr file-residuals 42 --brief --head ${HEAD}\` again`, 'u'));
+  assert.doesNotMatch(reason, /--brief` again/u, 'no retry is printed without the head bound');
+  assert.match(reason, /spend that head's one judge instead/u);
   // The exit where the printed brief is gone, and the Human it is left to, named as config.json `names` gives them.
   assert.match(reason, /no longer at hand in this session[\s\S]*end the turn again and leave it to Adrian/u);
   assert.doesNotMatch(reason, /\byou\b|\byour\b/u);

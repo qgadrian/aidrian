@@ -36,8 +36,10 @@
 //   are owed the earlier workflow step is named first, with this one following at the next stop. Its switch is asked
 //   before the log is read, the store is opened or git is called, so with "off" this check reads nothing; the
 //   review-loop check still reads the same window and opens the same store for its own row under `github.reviewLoop`
-//   "auto", and the two share one window read a stop, so only with both off does a settled stop read nothing at all
-//   (sharedReads). The
+//   "auto", and the two share one window read a stop, so this switch bounds its own read alone. With it "off" and
+//   `github.reviewLoop` "ask", that key's own off state, sharedReads returns null and neither obligation is read,
+//   which is not a read-free stop: the configuration is loaded, the transcript may be read, and endsTerminal can open
+//   the same store. The
 //   obligation is recorded in a note of its own, `judge-<session>.json`, so neither it nor the `dispatch_owed`
 //   reminder can starve the other at the continuation record's cap (lib/continuation.mjs).
 // - The merge hand-back check (lib/stop-handback.mjs mergeHandBack): an `aidrian pr auto-merge` run in the same turn

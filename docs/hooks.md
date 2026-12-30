@@ -3167,12 +3167,15 @@ fail-open list.
 - **Its switch is asked before any read.** `judgeBriefDue` is `github.judgeBrief` `"on"` together with the host
   adapter's [`judgeDispatch`](providers/adding-a-host.md#the-adapters-fields), and the hook asks it before it reads the log's window, opens the
   [continuation store](handoff.md#continue) or makes any git call, so with `"off"` this check reads nothing: no log
-  read, no store open and no git call of its own. It does not make the stop read-free. The
-  [review-loop check](#review-loop-check) reads the same bounded window for its own
+  read, no store open and no git call of its own. It does not make the stop read-free, and no pair of switches does.
+  The [review-loop check](#review-loop-check) reads the same bounded window for its own
   [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row under
   [`github.reviewLoop`](config.md#keys) `"auto"`, the default, and opens the same store, and the two share one window
-  read a stop, so turning this switch off removes this check's read and never that one. Only with both off does a
-  settled stop read nothing at all. The
+  read a stop, so turning this switch off removes this check's read and never that one. The dual opt-out is this
+  switch `"off"` with `github.reviewLoop` `"ask"` — that key's own off state, since it takes `"ask"` or `"auto"` and no
+  `"off"` at all — and what it bounds is the two obligation reads: such a stop still loads the configuration, may read
+  the transcript, and can open this same [continuation store](handoff.md#continue) for the
+  [terminal hand-over](handoff.md#replacing-the-terminal). The
   capability half is the one `aidrian pr file-residuals --brief` is itself gated on: that command refuses before it
   reserves anything or writes a row unless the host declares `judgeDispatch`, so a host without it can hold no
   `judge_brief` row of its own session and a check due there would read the log for a reminder that can never fire.
@@ -3200,7 +3203,8 @@ fail-open list.
   and a write the disk refuses each leave the obligation owed rather than costing the turn its send-back.
 - **Its place in the order.** After the [review-loop check](#review-loop-check) and before the
   [merge hand-back check](#merge-hand-back-check): both are work the run still owes, and where both are owed the earlier
-  workflow step is named first, with this reminder following at the next stop. A check before it ends the turn and
+  workflow step is named first, with this reminder following at the next settled stop — settled, because the stop a
+  send-back causes is hook-caused and this check never fires on one. A check before it ends the turn and
   leaves the obligation owed, exactly as the [continuation object](#the-continuation-object) describes for the review
   obligation. It never fires on a stop a hook caused, and its send-back is no review step, so a host that keeps a
   once-a-turn review map does not commit that map on it (`lib/stop-review-loop.mjs` `reviewStepTold`).

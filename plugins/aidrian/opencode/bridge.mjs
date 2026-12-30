@@ -58,7 +58,7 @@ import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
-import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
+import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, settledTurn, skipped } from './call.mjs';
 import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
@@ -421,7 +421,7 @@ function idleSteps(runner, hook) {
       if (launch) review.dispatch_evidence = launch;
       if (!Array.isArray(background)) background = [];
       const call = { base: who.dir, cwd: who.dir, root: who.root, agent: who.agent, dispatcher: who.dispatcher, childTokens: who.childTokens };
-      const brief = who.agent ? briefFor(runner, who) : {};
+      const brief = who.agent ? briefFor(runner, who, { settled: settledTurn(messages) }) : {};
       return { ...call, turn, reviewTurn, payload: (route) => ({ ...stopPayload(runner.context, route, call, { active, message, background, usage, sample, turn }),
         ...review, ...brief }) };
     },

@@ -35,7 +35,7 @@ import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { reviewStepTold } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
-import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDispatch } from '../plugins/aidrian/opencode/call.mjs';
+import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDispatch, settledTurn } from '../plugins/aidrian/opencode/call.mjs';
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -209,8 +209,13 @@ const ENOENT = () => Object.assign(new Error('spawn node ENOENT'), { code: 'ENOE
 const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter(({ step }) => step !== 'receipt') : []);
 
 test('only registered guards add callbacks to the nonblocking events', () => {
-  assert.deepEqual(GUARDS, [{ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }]);
-  assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', Stop: 'experimental.idle', SessionEnd: 'session.deleted' });
+  assert.deepEqual(GUARDS, [{ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' },
+    { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }]);
+  // Both default blocking routes run on one callback, and no tool call reaches it: that is why child idle is here and
+  // the five tool routes of SESSION_GUARDS are not. A row added to GUARDS on another callback fails this.
+  assert.deepEqual([...new Set(GUARDS.map((row) => OPENCODE_HOOKS[row.event]))], ['experimental.idle']);
+  assert.deepEqual([...new Set(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => OPENCODE_HOOKS[row.event]))], ['execute.before']);
+  assert.deepEqual(EVENTS, { SessionStart: 'context', SubagentStart: 'context', PostToolUse: 'execute.after', Stop: 'experimental.idle', SubagentStop: 'experimental.idle', SessionEnd: 'session.deleted' });
   assert.deepEqual(eventsFor([]), Object.fromEntries(Object.entries(OPENCODE_HOOKS).filter(([event]) => !canBlock(event))), 'hook-result is the one source');
   for (const event of ['PreToolUse', 'UserPromptSubmit', 'PreCompact']) {
     assert.ok(Object.hasOwn(OPENCODE_HOOKS, event) && !Object.hasOwn(EVENTS, event), `${event} has a hook and stays unrouted`);
@@ -1859,8 +1864,8 @@ function routeCell(routes) {
   return `${entries.join(', ')}${unmatchable(routes) ? ', no call matches' : ''}`;
 }
 
-test('the bridge can run the session start and the after-hooks of the tools the leaf names alone on OpenCode', () => {
-  assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-stop.mjs', 'hook-tracker-post.mjs']);
+test('the bridge can run the session start, both idle stops, and the after-hooks of the tools the leaf names on OpenCode', () => {
+  assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-stop.mjs', 'hook-subagent-stop.mjs', 'hook-tracker-post.mjs']);
 });
 
 test('the OpenCode page`s Hooks table has a row for each hooks.json script, and its yes rows are the scripts the bridge can run', () => {
@@ -2898,6 +2903,25 @@ test('child evidence needs an unambiguous user message and the exact assistant t
   assert.equal(childTurn([prompt, reply], { ...event, tool: 'write' }), null);
 });
 
+// The vouch that authorizes the delivery write, read off the same snapshot the report itself comes from. A turn the
+// provider failed, one still in a tool call, and a snapshot the bridge could not read all leave it off, so the hook
+// reports the owed file instead of writing a partial report into it.
+test('only a turn the model finished is settled, and a snapshot that could not be read is not', () => {
+  const text = [{ type: 'text', text: 'Child reply' }];
+  const done = { type: 'assistant', id: 'msg_reply', finish: 'stop', content: text };
+  assert.equal(settledTurn([{ type: 'user', id: 'msg_user' }, done]), true);
+  assert.equal(settledTurn([done, { type: 'idle', id: 'msg_idle' }]), true, 'a later row of another type decides nothing');
+  // Taken from the message the report comes from, so a send-back's synthetic row leaves the corrected turn settled.
+  assert.equal(settledTurn([{ type: 'assistant', id: 'msg_first', finish: 'stop' }, { type: 'synthetic', id: 'msg_s' }, done]), true);
+  for (const last of [{ ...done, finish: 'tool-calls' }, { ...done, finish: undefined }, { ...done, finish: 'length' },
+    { ...done, error: { name: 'ProviderError' } }, { ...done, retry: 1 }, { ...done, error: '' , retry: true }]) {
+    assert.equal(settledTurn([{ type: 'user', id: 'msg_user' }, last]), false, JSON.stringify(last));
+  }
+  for (const messages of [null, undefined, [], [{ type: 'user', id: 'msg_user' }], {}, 'stop', [null], [{}]]) {
+    assert.equal(settledTurn(messages), false, JSON.stringify(messages));
+  }
+});
+
 test('deletion during a launch read and conflicting launches discard markers', async () => {
   const root = 'ses_root';
   const parent = 'ses_parent';
@@ -2918,8 +2942,16 @@ test('deletion during a launch read and conflicting launches discard markers', a
   const marked = 'Handoff file: /fixture/general.json';
   await launch(marked);
   assert.deepEqual(briefFor(runner, who).handoff_request.markers, ['/fixture/general.json']);
+  // The vouch is the caller's to add, and only the boolean true adds it: a dispatch this map cannot tie to its launch
+  // supplies no request at all below, which is the unverified dispatch the delivery write may never read.
+  assert.equal(Object.hasOwn(briefFor(runner, who).handoff_request, 'settled'), false, 'reporting only by default');
+  assert.equal(briefFor(runner, who, { settled: true }).handoff_request.settled, true);
+  for (const settled of [false, 'true', 1, null, undefined, {}]) {
+    assert.equal(Object.hasOwn(briefFor(runner, who, { settled }).handoff_request, 'settled'), false, JSON.stringify(settled));
+  }
   await launch('No request');
   assert.deepEqual(briefFor(runner, who), {});
+  assert.deepEqual(briefFor(runner, who, { settled: true }), {}, 'the vouch adds no request where the brief does not match');
   runner.briefs.clear();
   await launch('No request');
   await launch(marked);
@@ -2935,14 +2967,13 @@ test('deletion during a launch read and conflicting launches discard markers', a
 
 // The dispatch record's source: the brief a root issued reaches its own settled idle as `dispatch_evidence`, which the
 // Stop hook records in the continuation store (lib/continuation.mjs). The parent's receipt of the child's report is the
-// child's own idle, which reaches a hook only where the child-stop guard is on.
-test('a root idle carries the brief it issued, and the child receipt needs the child-stop guard', async () => {
+// child's own idle, which the default registry routes, and the option changes nothing about it.
+test('a root idle carries the brief it issued, and a child idle carries the receipt in a default install', async () => {
   const location = { directory: SESSION_DIR };
   const sessions = {
     ses_root: { location, time: { created: 1 } },
     ses_child: { location, time: { created: 2 }, agent: 'general', parentID: 'ses_root' },
   };
-  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
   const open = async (guards) => {
     const context = fakeContext({ sessions });
     const spawn = fakeSpawn(child => answers(child, { status: 0 }));
@@ -2954,7 +2985,7 @@ test('a root idle carries the brief it issued, and the child receipt needs the c
     return context.hooks['execute.after'](shellEvent({ tool: 'subagent', id: 'call_agent',
       input: { agent: 'general', prompt }, result: { output, metadata: output } }));
   };
-  // The default install: root Stop alone, so the bridge keeps no child brief, and the launch is still recorded.
+  // The default install, which routes both idle stops, and records the launch.
   const plain = await open(GUARDS);
   await dispatch(plain.context, 'private prose\nHandoff file: /tmp/587-one.json');
   await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
@@ -2967,16 +2998,19 @@ test('a root idle carries the brief it issued, and the child receipt needs the c
   await plain.context.hooks['experimental.idle']({ sessionID: 'ses_root', background: [] });
   assert.deepEqual(plain.last().dispatch_evidence,
     [{ child: 'ses_child', marker: '/tmp/587-one.json' }, { child: 'ses_child', marker: '/tmp/587-two.json' }]);
-  // A child's own idle runs its start lines and no stop route in a default install, so no receipt reaches a hook there.
+  // A child's own idle runs its start lines and then its stop route: the receipt names which child reported to which
+  // root, so no record is needed for it. It is what the delivery write rests on, and it is in the default install.
   await plain.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
   assert.deepEqual(plain.spawn.calls.map((call) => sent(call).hook_event_name),
-    ['SessionStart', 'PostToolUse', 'Stop', 'PostToolUse', 'Stop', 'SubagentStart']);
-  // With the child-stop guard on, the receipt names which child reported to which root: no record is needed for it.
-  const opted = await open([...GUARDS, guard]);
+    ['SessionStart', 'PostToolUse', 'Stop', 'PostToolUse', 'Stop', 'SubagentStart', 'SubagentStop']);
+  assert.deepEqual([plain.last().session_id, plain.last().agent_id], ['ses_root', 'ses_child']);
+  assert.equal(Object.hasOwn(plain.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
+  // The option adds the five tool routes and nothing here: the same idle reaches the same script with the same payload.
+  const opted = await open(SESSION_GUARDS);
   await opted.context.hooks['experimental.idle']({ sessionID: 'ses_child', background: [] });
   assert.equal(opted.last().hook_event_name, 'SubagentStop');
-  assert.deepEqual([opted.last().session_id, opted.last().agent_id], ['ses_root', 'ses_child']);
-  assert.equal(Object.hasOwn(opted.last(), 'dispatch_evidence'), false, 'a child idle carries no brief of its own');
+  assert.deepEqual(opted.last(), plain.last());
+  assert.deepEqual(SESSION_GUARDS.filter((row) => !GUARDS.includes(row)).map((row) => row.event), Array(5).fill('PreToolUse'));
 });
 
 // The bridge held one dispatch a root, so two dispatches before a single idle reached the Stop hook as the later brief
@@ -3073,7 +3107,8 @@ test('only the original dispatch supplies markers to its verified child after re
     ses_root: { location, time: { created: 1 } },
     ses_child: { location, time: { created: 2 }, agent: 'general', parentID: 'ses_root' },
   };
-  const context = fakeContext({ sessions });
+  const messages = { ses_child: [] };
+  const context = fakeContext({ sessions, messages });
   const spawn = fakeSpawn();
   await setup(context, { guards: [...GUARDS, guard], spawn: spawn.spawn, env: ENV, node: process.execPath });
   const dispatch = async (input, id = sessionID) => {
@@ -3098,6 +3133,14 @@ test('only the original dispatch supplies markers to its verified child after re
   assert.deepEqual(await idle(), expected);
   await dispatch(resume);
   assert.deepEqual(await idle(), expected);
+  // The vouch that authorizes the delivery write rides on the same request, and only for a turn the model finished: the
+  // markers the original dispatch named reach the hook either way, and `settled` is what lets it write them.
+  const reply = { type: 'assistant', id: 'msg_reply', finish: 'stop', content: [{ type: 'text', text: 'Done.' }] };
+  messages.ses_child = [{ type: 'user', id: 'msg_user' }, reply];
+  assert.deepEqual(await idle(), { ...expected, settled: true });
+  messages.ses_child = [{ type: 'user', id: 'msg_user' }, { ...reply, finish: 'tool-calls' }];
+  assert.deepEqual(await idle(), expected, 'a turn still in a tool call authorizes nothing');
+  messages.ses_child = [];
   for (const session of Object.values(sessions)) {
     session.location = { directory: CHILD_DIR };
     assert.equal(await idle(), undefined);
@@ -3116,19 +3159,24 @@ test('only the original dispatch supplies markers to its verified child after re
   assert.equal(await idle(), undefined);
 });
 
-test('only child shell records with the child stop guard carry the user message ID', async () => {
-  const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
+// The scoped turn id and the child stop's evidence check stand or fall together: the check accepts no run whose record
+// carries no turn id, so the extra `session.context` read of a child's completed shell call belongs to every registry
+// that routes child idle. Both of this plugin's do; a registry with root Stop alone does not, and leaves the record as
+// the default once left it.
+test('a child shell record carries the user message ID wherever child idle is routed', async () => {
+  const rootOnly = GUARDS.filter(row => row.event === 'Stop');
   const event = shellEvent({ sessionID: 'ses_child', messageID: 'msg_reply' });
   const messages = { ses_child: [{ type: 'user', id: 'msg_start' }, { type: 'assistant', id: event.messageID,
     content: [{ type: 'tool', name: event.tool, id: event.id }] }] };
-  for (const guards of [GUARDS, SESSION_GUARDS, [...GUARDS, guard]]) {
+  assert.equal(rootOnly.length, 1);
+  for (const guards of [GUARDS, SESSION_GUARDS, rootOnly]) {
     const sessions = { ses_child: { parentID: 'ses_main', location: { directory: CHILD_DIR } } };
     const context = fakeContext({ sessions, messages });
     const spawn = fakeSpawn();
     await setup(context, { guards, spawn: spawn.spawn, env: ENV, node: process.execPath });
     await context.hooks['execute.after']({ ...event });
     const row = sent(spawn.calls.find(call => path.basename(call.args[0]) === 'hook-bash-post.mjs'));
-    assert.equal(row.evidence_turn_id, guards === GUARDS ? undefined : 'msg_start');
+    assert.equal(row.evidence_turn_id, guards === rootOnly ? undefined : 'msg_start');
     assert.equal(Object.hasOwn(row, 'turn_id'), false);
   }
 });
@@ -3158,12 +3206,13 @@ test('a resumed child can receive a new correction after an interrupted send-bac
   assert.equal(context.synthetics.length, 2);
 });
 
-test('opt-in SubagentStop routes a verified child idle, with correction state per child', async () => {
+test('SubagentStop routes a verified child idle, with correction state per child', async () => {
   const claim = 'root-only.md';
   writeFileSync(path.join(SESSION_DIR, claim), '');
   const guard = { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' };
-  assert.equal(admits(guard, GUARDS), false);
+  assert.equal(admits(guard, GUARDS), true);
   assert.equal(admits(guard, SESSION_GUARDS), true);
+  assert.equal(admits(guard, []), false);
   const sessions = {
     ses_mid: { parentID: 'ses_main', tokens: { input: 900, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } },
     ses_leaf: { parentID: 'ses_mid', agent: 'worker', location: { directory: CHILD_DIR },

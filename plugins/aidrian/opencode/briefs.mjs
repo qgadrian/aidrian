@@ -30,12 +30,18 @@ export async function rememberBrief(runner, { event, root, agent }) {
     created: who.created, rootCreated: who.rootCreated, markers });
 }
 
-export function briefFor(runner, who) {
+// The handoff request for the child session `who` is going idle, or `{}` when this setup holds no brief whose every
+// identity field still matches the session read: a dispatch it cannot tie to the launch it parsed supplies no markers
+// at all, so nothing is reported for it and nothing is written. `settled`, which the caller takes from the same idle
+// snapshot the report comes from (call.mjs settledTurn), is the vouch that authorizes the delivery write
+// (lib/brief-markers.mjs deliveryRequest); without it the request permits reporting alone, which is what an
+// unsettled turn of a verified dispatch gets.
+export function briefFor(runner, who, { settled = false } = {}) {
   const entry = runner.briefs?.get(who.agent);
   if (!entry?.markers || entry.dir !== who.dir || entry.rootDir !== who.rootDir ||
       entry.root !== who.root || entry.parent !== who.parent || entry.role !== who.dispatcher ||
       entry.created !== who.created || entry.rootCreated !== who.rootCreated) return {};
-  return { handoff_request: { markers: entry.markers, started_at: entry.created } };
+  return { handoff_request: { markers: entry.markers, started_at: entry.created, ...(settled === true && { settled: true }) } };
 }
 
 // How many dispatches a root the bridge keeps. It is the continuation record's own cap (lib/handoff-markers.mjs

@@ -48,7 +48,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
 | The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
-| A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
+| A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode, which [vouches for an idle](providers/opencode.md#hooks) rather than keeping a transcript | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
 The Bash rules run in the order of their table, in one process.
@@ -2606,7 +2606,8 @@ agent's name, is never owed and never written by the hook, which cannot tell who
 that names it, by any path that ends in `dispatch/` and its file name, neither sends the agent back nor files a lesson, and the stop row
 does not list it. Once it exists it counts as delivered like any other path. The trade-off: an agent that
 says it wrote such a file and did not is not sent back for it. A missing path the brief did not mark still is.
-When a file named for the agent does not exist, the hook writes the agent's final report there: the message of its last handback call (Claude Code's `SubagentHandback`)
+When a file named for the agent does not exist, and the hook has write authority for this run, its transcript or the
+host's delivery request below, the hook writes the agent's final report there: the message of its last handback call (Claude Code's `SubagentHandback`)
 when no text follows it, else its last message. A report that is a JSON object, alone or as its one fenced block, is
 written as that object; any other report as `{ "written_by": "stop-hook", "report": "<text>" }`. A file that appeared
 in the meantime, such as one its dispatcher wrote, is kept. A file counts as written by this dispatch only when it is a
@@ -2706,9 +2707,20 @@ Reading, waiting on, or stopping another agent's task, such as tailing its outpu
 A peer teammate is never a child: a message wakes it. A payload without `background_tasks`, such as Codex's, checks nothing.
 
 A host without a transcript can submit `handoff_request` with parsed `markers` and a positive
-`started_at` timestamp in milliseconds. This request permits reporting only. It retains the
-role, issue ownership and file freshness checks. The hook never writes a handoff for this request.
-Either transcript path field precludes this source, even if the transcript cannot be read.
+`started_at` timestamp in milliseconds. It retains the
+role, issue ownership and file freshness checks. Either transcript path field precludes this source, even if the
+transcript cannot be read.
+
+Such a request permits reporting only, unless it also carries `settled: true`, which is the host's vouch that the
+markers came from the prompt of the dispatch that started the session now stopping, read at that launch and not from
+anything the child wrote, and that the turn ending gave its final report rather than failing or being cut short. With
+the vouch the hook writes the final report to the markers, exactly as it does for a transcript. The vouch reaches the
+delivery write and no other check, and it decides only whether a report may be written at all, never where: every rule
+above still decides that, so a marker outside the `dispatch/` folder, one not named for the agent, one the issue-ownership
+rule refuses, and a path the child's own report names are all written to no more than before. A host that fills in
+`markers` by itself and nothing more therefore gains nothing but the report.
+`OpenCode` is the one host that sends it; what it vouches on, and the one extra read that costs, are in
+[its Hooks section](providers/opencode.md#hooks).
 
 ## Waiting for a long command
 

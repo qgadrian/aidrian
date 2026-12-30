@@ -29,11 +29,19 @@ export const HOOKS = Object.freeze({
 
 // Each entry needs { event, script, fixture } and the prerequisites in docs/providers/opencode.md#limits.
 // The build checks the fixture pair. Recording evidence alone never turns a guard on.
+//
+// Both rows run on `experimental.idle`, so the two together register one callback and no tool call passes through
+// either: what the option below costs, a refusal of every Code Mode call before any route runs, is a property of
+// `execute.before` and of nothing here. Child idle is the only route that runs `hook-subagent-stop.mjs`, the one caller
+// of `deliverHandoffs` (lib/delivery-check.mjs), so with it opt-in a dispatch's `Handoff file:` existed on this host
+// only where the agent itself wrote it, and a role with no file tool delivered nothing at all. It is in the default
+// registry for that reason, and the five tool rows are not.
 export const GUARDS = Object.freeze([
   Object.freeze({ event: 'Stop', script: 'hook-stop.mjs', fixture: 'stop' }),
+  Object.freeze({ event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }),
 ]);
 
-// Extra checks on identified session tools and child idle. Independent shells and later
+// Extra checks on identified session tools. Independent shells and later
 // plugin changes remain outside the bridge, so this grants no merge capability.
 export const SESSION_GUARDS = Object.freeze([
   ...GUARDS,
@@ -42,7 +50,6 @@ export const SESSION_GUARDS = Object.freeze([
   Object.freeze({ event: 'PreToolUse', script: 'hook-write.mjs', fixture: 'write' }),
   Object.freeze({ event: 'PreToolUse', script: 'hook-mcp-github.mjs', fixture: 'github', additionalFixtures: Object.freeze(['plugin-github']) }),
   Object.freeze({ event: 'PreToolUse', script: 'hook-tracker-pre.mjs', fixture: 'tracker' }),
-  Object.freeze({ event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' }),
 ]);
 
 export function eventsFor(guards) {

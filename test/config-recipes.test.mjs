@@ -132,11 +132,14 @@ const ROUTE_PHRASES = {
   'PreToolUse hook-mcp-github.mjs': 'GitHub',
   'PreToolUse hook-tracker-pre.mjs': 'tracker',
   'PreToolUse hook-agent-gates.mjs': 'agent gate',
-  'SubagentStop hook-subagent-stop.mjs': 'child-Stop',
 };
 const routeKey = (row) => `${row.event} ${row.script}`;
+// The same map for each route a default install already runs, so what it does run is named per route too. A reader who
+// took the map above for everything the hooks do would conclude that a handoff file is written only where the agent put
+// it, which is what this host once cost a dispatcher: 320 dispatches over two days with no `stop` row beside them.
+const DEFAULT_ROUTE_PHRASES = { 'Stop hook-stop.mjs': 'root Stop', 'SubagentStop hook-subagent-stop.mjs': 'child-Stop' };
 // The checks the child-Stop route runs, from the causes its hook can send a subagent back for: one phrase for that
-// route cannot see them, since naming the route satisfies it whichever of these the offer leaves out.
+// route cannot see them, since naming the route satisfies it whichever of these the text leaves out.
 const CHILD_STOP_CHECKS = [...new Set(Object.values(SEND_BACK_CAUSES).map(({ check }) => check).filter(Boolean))];
 // The Bash rules the section names by name, the ones that matter most where nobody attends the session: a private word
 // kept out of public GitHub text, and the three that hold a merge and a ready mark. Each is read back from the hook's
@@ -144,9 +147,10 @@ const CHILD_STOP_CHECKS = [...new Set(Object.values(SEND_BACK_CAUSES).map(({ che
 const NAMED_RULES = ['public-text', 'merge-review', 'ready-hold', 'ready-checks'];
 const HOOK_BASH = readFileSync(path.join(ROOT, 'plugins/aidrian/scripts/hook-bash.mjs'), 'utf8');
 
-test('a default OpenCode install registers no blocking route, as the guard section says', () => {
+test('a default OpenCode install registers no tool route, as the guard section says', () => {
   const extra = SESSION_GUARDS.filter((row) => !GUARDS.includes(row));
   assert.deepEqual([...new Set(extra.map(routeKey))].sort(), Object.keys(ROUTE_PHRASES).sort());
+  assert.deepEqual([...new Set(GUARDS.map(routeKey))].sort(), Object.keys(DEFAULT_ROUTE_PHRASES).sort());
   // The claim the section rests on: without the option, the event those routes need is not in the install's events.
   assert.deepEqual(Object.keys(eventsFor(GUARDS)).filter((event) => extra.some((row) => row.event === event)), []);
   assert.deepEqual([...new Set(extra.map((row) => row.event))].sort().filter((event) => Object.hasOwn(eventsFor(SESSION_GUARDS), event)),
@@ -159,6 +163,10 @@ test('each recipe says which OpenCode session-guard install state it leaves, and
   for (const [route, phrase] of Object.entries(ROUTE_PHRASES)) {
     assert.ok(guards.includes(phrase), `the guard section names nothing for ${route}`);
   }
+  for (const [route, phrase] of Object.entries(DEFAULT_ROUTE_PHRASES)) {
+    assert.ok(guards.includes(phrase), `the guard section names nothing for ${route}`);
+  }
+  assert.match(guards, /What it does run, on every recipe: .*`Handoff file:`/u, 'the guard section does not say what the default install runs');
   for (const rule of NAMED_RULES) {
     assert.ok(guards.includes(`\`${rule}\``), `the guard section does not name ${rule}`);
     assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);
@@ -171,11 +179,12 @@ test('each recipe says which OpenCode session-guard install state it leaves, and
     assert.match(text, /\*\*On OpenCode\*\*/u, `the ${name} recipe names no OpenCode clause`);
     assert.ok(text.includes(`(#${GUARD_SECTION})`), `the ${name} recipe does not link the guard section`);
     assert.match(text, /default install/u, `the ${name} recipe does not say which install state it leaves`);
-    assert.match(text, /no blocking route|no Bash rule/u, `the ${name} recipe does not say what that state leaves unrun`);
+    assert.match(text, /no tool route|no Bash rule/u, `the ${name} recipe does not say what that state leaves unrun`);
     assert.doesNotMatch(text, /guards are (?:live|running|active|registered)/u, `the ${name} recipe claims a live guard`);
   }
   assert.match(SETUP, /"sessionGuards": true/u, 'the setup reference names no session-guard choice');
-  assert.match(SETUP, /registers no blocking route/u, 'the setup reference does not say what a default install leaves unrun');
+  assert.match(SETUP, /registers no tool route/u, 'the setup reference does not say what a default install leaves unrun');
+  assert.match(SETUP, /Root and child Stop run either way/u, 'the setup reference does not say what a default install still runs');
   assert.match(SETUP, /Never report the guards as live/u, 'the setup reference does not forbid reporting a live guard');
 });
 
@@ -185,7 +194,7 @@ test('each recipe says which OpenCode session-guard install state it leaves, and
 const GUARD_QUESTION = 'The session-guard question: OpenCode only';
 const SKILL = readFileSync(path.join(ROOT, 'plugins/aidrian/skills/harness-setup/SKILL.md'), 'utf8');
 
-test('the setup flow offers the session guards on OpenCode, names each check they add, and defaults to off', () => {
+test('the setup flow offers the session guards on OpenCode, names what they add and what runs either way, and defaults to off', () => {
   assert.match(SKILL, /Then ask Q8 of `references\/recipes\.md`/u, 'the setup skill never asks the question');
   assert.ok(SKILL.includes('`references/recipes.md`'), 'the skill does not name the reference that asks it');
 
@@ -205,26 +214,35 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   for (const [route, phrase] of Object.entries(ROUTE_PHRASES)) {
     assert.ok(turnOn.includes(phrase), `the "turn them on" choice names nothing for ${route}`);
   }
-  // One phrase a route is satisfied by naming the route's hook generically, which is how a check the option delivers
-  // went unnamed: the child-Stop hook runs four, and "child-Stop checks" covered them all. The checks are read from
-  // the causes that hook can send a subagent back for, so one added there fails this until the offer names it.
+  // What neither answer decides, stated before the choices: the child-Stop route is in the default registry, so its
+  // checks run on every install here and the option adds none of them. The section still names each, because a
+  // consumer reading what a subagent's report is checked for needs them; what changed is which side of the question
+  // they sit on, and an offer that sold them again would read false for every default install.
+  const either = offer.indexOf('What the answer does not decide:');
+  assert.notEqual(either, -1, 'the offer does not say what the answer does not decide');
+  assert.ok(either < at, 'that paragraph comes after the choices, where a reader meets it too late');
+  const eitherWay = offer.slice(either, at);
+  // One phrase a route is satisfied by naming the route's hook generically, which is how a check went unnamed once:
+  // the child-Stop hook runs four, and "child-Stop checks" covered them all. The checks are read from the causes that
+  // hook can send a subagent back for, so one added there fails this until the section names it.
   for (const check of CHILD_STOP_CHECKS) {
-    assert.ok(turnOn.includes(check), `the "turn them on" choice names no ${check}, which the child-Stop route runs`);
+    assert.ok(eitherWay.includes(check), `the either-way paragraph names no ${check}, which the child-Stop route runs`);
+    assert.ok(!turnOn.includes(check), `the "turn them on" choice sells ${check}, which a default install already runs`);
   }
   // Who writes the brief's handoff file is the hook's behaviour, and it is recorded on the page that owns it, so the
   // offer states only what the check does for a session reading it: the child is sent back for the file. Asserting
   // either side here would tie this question to whatever that behaviour is on the day, and the offer would read false
   // the moment it changed; enforcing the silence keeps it true under any of them.
-  assert.match(turnOn, /two triggers and a correction for each/u, 'the offer gives the delivery check one correction for both triggers');
-  assert.match(turnOn, /the subagent is sent back for that file/u, 'the offer does not say what the check does for an unwritten handoff');
-  assert.match(turnOn, /What the hook itself then\s+does with it, and so who a dispatcher waits on, is not stated here/u,
+  assert.match(eitherWay, /two triggers and a correction for each/u, 'the offer gives the delivery check one correction for both triggers');
+  assert.match(eitherWay, /the subagent is sent back for that file/u, 'the offer does not say what the check does for an unwritten handoff');
+  assert.match(eitherWay, /What the hook itself then\s+does with it, and so who a dispatcher waits on, is not stated here/u,
     'the offer does not defer what the hook does with the file');
   // The section pointed at must be the one that speaks to this host. docs/hooks.md's "Delivery check" describes the
   // route of a host that supplies a transcript: it has the hook writing the agent's final report into an owed file and
   // sending the child back only when it has no report to write, so a reader sent there is promised a write whatever
   // this host does. The guide's own section carries this host's answer for both install states instead. What it says
   // there is not asserted: that is the behaviour, and it may change.
-  assert.ok(turnOn.includes('`docs/providers/opencode.md`') && turnOn.includes('"Optional session guards"'),
+  assert.ok(eitherWay.includes('`docs/providers/opencode.md`') && eitherWay.includes('"Optional session guards"'),
     'the offer points at no page for that behaviour');
   const guards = anchorOf(GUIDE, 'Optional session guards');
   assert.ok(guards, 'docs/providers/opencode.md has no "Optional session guards" section to point at');
@@ -238,9 +256,10 @@ test('the setup flow offers the session guards on OpenCode, names each check the
   assert.ok(answers.some((passage) => !forDefault.includes(passage)),
     `that section answers for a default install alone, and the question is asked of an opted-in one too:\n${answers.join('\n')}`);
   for (const side of [/the hook writes no file/u, /stays the agent's to write/u, /the hook writes the/u, /writes the `Handoff file:`/u]) {
-    assert.doesNotMatch(turnOn, side, `the offer states a side of who writes the handoff file: ${side}`);
+    assert.doesNotMatch(eitherWay, side, `the offer states a side of who writes the handoff file: ${side}`);
+    assert.doesNotMatch(turnOn, side, `the "turn them on" choice states a side of who writes the handoff file: ${side}`);
   }
-  assert.doesNotMatch(turnOn, /which writes the `Handoff file:`/u, 'the offer still claims the hook writes the brief`s handoff file');
+  assert.doesNotMatch(eitherWay, /which writes the `Handoff file:`/u, 'the offer still claims the hook writes the brief`s handoff file');
   for (const rule of NAMED_RULES) {
     assert.ok(turnOn.includes(`\`${rule}\``), `the "turn them on" choice does not name ${rule}`);
     assert.ok(HOOK_BASH.includes(`['${rule}',`), `${rule} is no rule of hook-bash.mjs`);
@@ -574,13 +593,16 @@ async function deliveryCorrections(t) {
 
 test('the offer describes each delivery-check correction as the subagent receives it', async (t) => {
   const { claimed, unwritten, owed } = await deliveryCorrections(t);
-  const turnOn = section(SETUP, GUARD_QUESTION).slice(section(SETUP, GUARD_QUESTION).indexOf('2. **Turn the session guards on**'));
+  // The corrections are described where the checks now sit: before the choices, as what neither answer decides.
+  const offer = section(SETUP, GUARD_QUESTION);
+  const eitherWay = offer.slice(offer.indexOf('What the answer does not decide:'), offer.indexOf('2. **Turn the session guards on**'));
+  assert.ok(eitherWay, 'the offer has no either-way paragraph to describe the corrections in');
 
   // A file the report claims: the subagent is told to write it, correct the path, or say it removed it.
   assert.equal(claimed.status, 2, claimed.stderr);
   assert.match(claimed.stderr, /If you meant to write it, write it now; if the path is wrong, correct your report; if you removed it on purpose, say so/u,
     `the correction for a claimed file changed:\n${claimed.stderr}`);
-  assert.match(turnOn, /it is told to write it now, correct the path, or say it removed it on purpose/u,
+  assert.match(eitherWay, /it is told to write it now, correct the path, or say it removed it on purpose/u,
     'the offer does not give the claimed file the correction the hook sends');
 
   // An unwritten brief handoff: the child is sent back for it, the correction names the file, and it tells the child

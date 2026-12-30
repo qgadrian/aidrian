@@ -5,12 +5,15 @@ import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyPackageChild } from '../scripts/opencode-package-child-proof.mjs';
 import { GUARDS, SESSION_GUARDS } from '../plugins/aidrian/opencode/routes.mjs';
 
-test('only the optional package registry admits exactly one child stop guard', () => {
+// The probe installs the committed plugin as a package and runs it both ways. What it can show about child idle rests on
+// the registry a default install uses: the child stop is in it, and the option adds no second one, so the two installs
+// differ in the five tool routes alone and the probe's two cases are the same child route twice.
+test('the default package registry admits exactly one child stop guard, and the option adds none', () => {
   const child = row => row.event === 'SubagentStop';
-  assert.deepEqual(GUARDS.filter(child), []);
-  assert.deepEqual(SESSION_GUARDS.filter(child), [
+  assert.deepEqual(GUARDS.filter(child), [
     { event: 'SubagentStop', script: 'hook-subagent-stop.mjs', fixture: 'subagent-stop' },
   ]);
+  assert.deepEqual(SESSION_GUARDS.filter(child), GUARDS.filter(child));
 });
 
 function sample(guarded, clean) {
@@ -20,20 +23,20 @@ function sample(guarded, clean) {
   const dispatch = { event: 'dispatch', ...ids, main_thread: true, resumed: false,
     description: 'Check idle delivery', prompt_sha256: reportHash('CHILD_PROBE') };
   const missing = 'docs/idle-proof-missing.md';
-  const result = clean ? 'CHILD_INITIAL' : guarded ? 'CHILD_REVISED' : `Wrote \`${missing}\`.`;
+  const result = clean ? 'CHILD_INITIAL' : 'CHILD_REVISED';
   const stop = { event: 'stop', ...ids, delivered: 'chat', paths: [], sent_back: false, sent_back_for: [], output_sha256: reportHash(result) };
   const blocked = { ...stop, delivered: 'missing', paths: [missing], sent_back: true, sent_back_for: ['missing_file'], output_sha256: null };
   const rootStop = { script: 'hook-stop.mjs', step: 'run', status: 0 };
   const childStop = { ...rootStop, script: 'hook-subagent-stop.mjs' };
-  const correction = guarded && !clean;
+  const correction = !clean;
   const first = { sessionID: child.sessionID, users: ['CHILD_PROBE'] };
   return {
     guarded, clean,
     events: [child, ...(correction ? [child] : []), root],
-    rows: [dispatch, ...(correction ? [blocked] : []), ...(guarded ? [stop] : [])],
+    rows: [dispatch, ...(correction ? [blocked] : []), stop],
     trace: [
       ...(correction ? [{ ...childStop, status: 2 }, { step: 'send-back', status: 'stop' }] : []),
-      guarded ? childStop : { ...rootStop, step: 'skip', status: 'subagent' }, rootStop,
+      childStop, rootStop,
     ],
     requests: [
       { ...root, users: ['Run the probe'] }, first,
@@ -45,7 +48,7 @@ ${result}
   };
 }
 
-for (const [guarded, clean, name] of [[false, false, 'default'], [true, false, 'guarded missing file'], [true, true, 'guarded clean']]) {
+for (const [guarded, clean, name] of [[false, false, 'default missing file'], [true, false, 'guarded missing file'], [true, true, 'guarded clean']]) {
   test(`${name}: require root Stop and the exact parent result without leaked corrections`, () => {
     verifyPackageChild(sample(guarded, clean));
     for (const change of [
@@ -64,10 +67,14 @@ for (const [guarded, clean, name] of [[false, false, 'default'], [true, false, '
   });
 }
 
-test('default must explicitly skip child idle and have no child hook or telemetry stop', () => {
+// What the default install must show now that child idle is in its registry: the child stop ran, root Stop skipped
+// nothing for want of a route, and the correction reached the child once. A run that skips the child idle, or that
+// records no `stop` row for it, is the state this change exists to end, so it fails here.
+test('a default install must run the child stop, skip no idle, and record its stop row', () => {
   for (const change of [
-    p => p.trace.shift(),
-    p => p.trace.push({ script: 'hook-subagent-stop.mjs', step: 'run', status: 0 }),
+    p => { p.trace = p.trace.filter(r => r.script !== 'hook-subagent-stop.mjs'); },
+    p => p.trace.push({ script: 'hook-stop.mjs', step: 'skip', status: 'subagent' }),
+    p => { p.rows = p.rows.filter(r => r.event !== 'stop'); },
     p => p.rows.push({ event: 'stop' }),
     p => p.requests.splice(2, 0, p.requests[1]),
   ]) {

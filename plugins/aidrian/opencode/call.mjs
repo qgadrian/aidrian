@@ -380,6 +380,18 @@ export function reviewDispatch(messages) {
   return null;
 }
 
+// Whether the idle snapshot's last assistant message ends a turn the model finished: `finish: 'stop'` with no error and
+// no retry. On OpenCode 2.7.0 a child's final message carries exactly that, and the message that only called a tool
+// carries `finish: 'tool-calls'` (docs/providers/opencode.md, the delivery write at a child's idle). Anything else is none, a snapshot that
+// could not be read included, so a delivery that rests on this is withheld rather than written from a partial report.
+// It reads only the message the report itself came from (lastAssistantText), so a send-back's synthetic message earlier
+// in the snapshot does not make the corrected turn unsettled.
+export function settledTurn(messages) {
+  if (!Array.isArray(messages)) return false;
+  const last = messages.findLast((message) => isObject(message) && message.type === 'assistant');
+  return isObject(last) && last.finish === 'stop' && !last.error && !last.retry;
+}
+
 export function lastAssistantText(messages) {
   const last = messages?.findLast((message) => isObject(message) && message.type === 'assistant');
   const content = Array.isArray(last?.content) ? last.content : [];

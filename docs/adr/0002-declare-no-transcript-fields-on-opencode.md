@@ -85,6 +85,13 @@ Three further grounds stood unanswered across the whole quorum:
 - The Stop hook's transcript-dependent checks stay off on OpenCode, and a report carries the [continuation
   object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about instead.
   `typedSince` answers "cannot tell" here, which is the honest answer and not a degraded one.
+- **A check that read a transcript field need not stay off; it needs its own input.** The child stop's handoff delivery
+  was one: it wrote only where `agent_transcript_path` was set, so this decision left it off on OpenCode, and a
+  dispatcher there got no handoff file at all. It now rests on an input of the host's own, `settled` on the
+  `handoff_request` the bridge sends, which vouches for the dispatch and for a finished turn and authorizes the delivery
+  write alone ([the delivery check](../hooks.md#delivery-check)). That is the shape this record points the session-row
+  residual below at, and no transcript field is declared for either. What stays off is every check that reads a
+  transcript to judge **attendance**, which is what this decision is about.
 - **One residual, named rather than closed.** `plugins/aidrian/scripts/hook-session-end.mjs` gates the telemetry worker
   on `input.transcript_path` and the project's telemetry switch alone, with no adapter transcript field in the path. A
   derived record carrying usage would therefore have reached the session row for a deleted session: that is one real

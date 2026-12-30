@@ -71,28 +71,32 @@ This question belongs to an onboarding run. A project that passes every readines
 asks nothing at all; there the choice stays in `aidrian check`'s own warning and in the plugin repository's
 `docs/config-recipes.md`, and the report says so rather than asking.
 
+What the answer does not decide: the **child-Stop** checks of what a subagent reports run on every install here, the
+default one included, because that route shares root Stop's callback and so refuses no tool call. Each can send the
+subagent back: the evidence check, on a test claim with no run; the delivery check, which has two triggers and a
+correction for each: for a file the subagent's own report names as written that is not there, it is told to write it
+now, correct the path, or say it removed it on purpose; for a handoff its brief named and it did not write, the subagent
+is sent back for that file. What the hook itself then does with it, and so who a dispatcher waits on, is not stated
+here: it is in the plugin repository's `docs/providers/opencode.md`, under "Optional session guards", which is where
+this host's own answer is recorded, for a default install and an opted-in one alike, and the section kept current when
+it changes; the marker check, on a brief marker naming a path the hook cannot fill; and the background check, on a
+background task of its own still running. So neither answer below turns any of them on or off, and neither may be
+offered or declined as though it did.
+
 Two choices, in this order:
 
 1. **Keep the default** (recommended): the entry is left exactly as it is. Where the check named the install as off,
-   that leaves an install registering no blocking route, so no Bash rule, write rule, GitHub or tracker check, agent
-   gate, config guard, or child-Stop check runs on that host and the recipe's own switches are all that hold a session
-   there. Where it could not read the entry, declining says only that nothing was changed: what that install registers
-   is unread, and no line may call it off.
+   that leaves an install registering no tool route, so no Bash rule, write rule, GitHub or tracker check, agent
+   gate, or config guard runs on that host and the recipe's own switches are all that hold a session
+   there, the child-Stop checks above excepted, which run either way. Where it could not read the entry, declining
+   says only that nothing was changed: what that install registers is unread, and no line may call it off.
 2. **Turn the session guards on** (`"sessionGuards": true` on the plugin entry). Whatever the project configures, a
    session there then gets the **config guard**, which stops a subagent writing `.aidrian/config.json` or this
    machine's switches, and with it the handoff, project-run, confine and attempt-clone guards; the **Bash rules**
    `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark; the **GitHub** checks that
    decide the same two on a direct call; the first rule of the **tracker** check, which whatever `tracker.enabled` says
-   lets no session merge or mark a pull request ready through a tracker's own tool; and the **child-Stop** checks of
-   what a subagent reports, each of which can send it back: the evidence check, on a test claim with no run; the
-   delivery check, which has two triggers and a correction for each: for a file the subagent's own report names as
-   written that is not there, it is told to write it now, correct the path, or say it removed it on purpose; for a
-   handoff its brief named and it did not write, the subagent is sent back for that file. What the hook itself then
-   does with it, and so who a dispatcher waits on, is not stated here: it is in the plugin repository's
-   `docs/providers/opencode.md`, under "Optional session guards", which is where this host's own answer is recorded,
-   for a default install and an opted-in one alike, and the section kept current when it changes;
-   the marker check, on a brief marker naming a path the hook cannot fill; and the
-   background check, on a background task of its own still running.
+   lets no session merge or mark a pull request ready through a tracker's own tool. It adds nothing to what a
+   subagent's report is checked for: the child-Stop checks above are already running.
    Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked
    file in the main checkout on `git.mainCheckout.guard: true`, which Q5 asks for in this same run; and the Bash rule
@@ -176,9 +180,10 @@ Never report the guards as live: no config file shows a registration took effect
   Code, `"autoContinueAtUsageLimit": true` in the user's own settings, since a usage limit stops the run's driver too.
   The proposal never adds `projectRun.registries`, `unverifiedHosts`, `outsideSandbox`, `mcpServers`, or `localBinding`.
 - On OpenCode, no recipe touches the session guards, since they live on the plugin entry and not in
-  `.aidrian/config.json`. Every recipe leaves the default install, which registers no blocking route: no Bash
-  rule, write rule, GitHub or tracker check, agent gate, config guard, or child-Stop check runs there, so the recipe's
-  own switches are all that hold a session. `"sessionGuards": true` on the entry is for attended work in a task
+  `.aidrian/config.json`. Every recipe leaves the default install, which registers no tool route: no Bash
+  rule, write rule, GitHub or tracker check, agent gate, or config guard runs there, so the recipe's
+  own switches are all that hold a session. Root and child Stop run either way, so a subagent's report is still checked
+  and the `Handoff file:` a brief named is still written. `"sessionGuards": true` on the entry is for attended work in a task
   worktree, refuses unknown tools including the outer Code Mode `execute` wrapper, and authorizes no merge and no
   unattended work. This brief names no answer to the session-guard question: it is asked at the end of step 4, after
   this dispatch has returned, and the session's own step 5 report names it.

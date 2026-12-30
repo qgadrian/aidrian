@@ -340,6 +340,7 @@ until you do.
 ## Not included
 
 - Trackers other than Linear. [Adding a host, a tracker, or a forge](providers/adding-a-host.md) says what each needs.
-- Tool guards on [OpenCode](providers/opencode.md#limits) by default: the root Stop hook can request another turn, and the
-  plugin option `sessionGuards: true` adds the tool gates and child Stop ([optional session guards](providers/opencode.md#optional-session-guards)).
+- Tool guards on [OpenCode](providers/opencode.md#limits) by default: the root and child Stop hooks can request another
+  turn, and the plugin option `sessionGuards: true` adds the tool gates
+  ([optional session guards](providers/opencode.md#optional-session-guards)).
 - A band for Codex: the optional Claude mod, `aidrian-mod`, is a Claude Code mod alone.

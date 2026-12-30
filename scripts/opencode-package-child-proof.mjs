@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { install } from './opencode-proof-install.mjs';
 import { promisify } from 'node:util';
-import { reportHash } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { verifyBridge } from './opencode-child-idle-proof.mjs';
 import { reply, verifyEvidence, writeTinyTest } from './opencode-child-evidence-proof.mjs';
 import { checkParents, stream } from './opencode-proof.mjs';
@@ -24,8 +23,9 @@ export function verifyPackageChild({ guarded, clean, events, requests, rows, tra
   const roots = events.filter(e => !e.parentID);
   assert.ok(roots.length > 0);
   const rootTrace = trace.filter(r => r.script === 'hook-stop.mjs');
-  const skipped = rootTrace.filter(r => r.step === 'skip');
-  assert.deepEqual(skipped.map(r => r.status), guarded ? [] : ['subagent']);
+  // Child idle is in the default registry (opencode/routes.mjs GUARDS), so neither install skips a child's idle for
+  // want of a route, and the child stop runs in both. The option adds the five tool routes and nothing here.
+  assert.deepEqual(rootTrace.filter(r => r.step === 'skip'), []);
   assert.deepEqual(rootTrace.filter(r => r.step !== 'skip').map(r => [r.step, r.status]), roots.map(() => ['run', 0]));
   const children = events.filter(e => e.parentID);
   const { parentID: root, sessionID: child } = children[0];
@@ -42,25 +42,7 @@ export function verifyPackageChild({ guarded, clean, events, requests, rows, tra
   for (const request of primary) {
     assert.ok(request.users.every(text => text.endsWith('Run the probe') || text.startsWith('<background-result')));
   }
-  if (guarded) return verifyBridge(!clean, events, requests, rows, trace);
-  assert.equal(clean, false);
-  for (const id of [root, child]) assert.match(id, /^ses_[a-zA-Z0-9]+$/u);
-  assert.notEqual(root, child);
-  assert.deepEqual(children, [{ sessionID: child, parentID: root }]);
-  assert.ok(roots.every(e => e.sessionID === root));
-  assert.deepEqual(trace.filter(r => r.script === childScript || r.step === 'send-back'), []);
-  assert.deepEqual(rows.filter(r => r.event === 'stop'), []);
-  assert.deepEqual(rows.filter(r => r.event === 'dispatch').map(r => [r.session_id, r.agent_id, r.agent_type, r.resumed, r.prompt_sha256]),
-    [[root, child, 'general', false, reportHash('CHILD_PROBE')]]);
-  const turns = requests.filter(r => r.sessionID !== root);
-  assert.equal(turns.length, 1);
-  assert.equal(turns[0].sessionID, child);
-  assert.ok(turns[0].users.at(-1).endsWith('CHILD_PROBE'));
-  assert.deepEqual(primary.flatMap(r => r.users.filter(text => text.includes('<background-result'))),
-    [`<background-result kind="subagent" sessionID="${child}" state="completed" description="Check idle delivery">
-${claim}
-</background-result>`]);
-  assert.equal(requests.at(-1).sessionID, root);
+  return verifyBridge(!clean, events, requests, rows, trace);
 }
 
 async function run({ guarded, clean, rerun }) {
@@ -154,7 +136,7 @@ async function run({ guarded, clean, rerun }) {
       console.log(`OpenCode ${version} Git package: ${outcome}; root Stop passed.`);
       return;
     }
-    console.log(`OpenCode ${version} Git package: ${guarded ? clean ? 'clean child accepted' : 'missing file corrected once' : 'default skipped child Stop'}; root Stop passed.`);
+    console.log(`OpenCode ${version} Git package: ${guarded ? 'session guards' : 'default install'}, ${clean ? 'clean child accepted' : 'missing file corrected once'}; root Stop passed.`);
   } finally {
     server.close();
     server.closeAllConnections();

@@ -4,7 +4,8 @@
 // A chain floor names the session that handed off as its `parent` (lib/handoff-markers.mjs noteFrom). `lineage` walks
 // those names back, nearest first; `rowReader` reads the rows of the session's own files, then each ancestor's, each
 // file at most once a snapshot, and gives an ancestor's rows only as they were when it handed off, and only those it
-// hands down: a created, pushed, or worktree row on a repository the project's remotes name, and every plan row. `ticketsOf` holds every rule
+// hands down: a created, pushed, or worktree row on a repository the project's remotes name, and every row of a file whose rows
+// name no repository, as `plans.jsonl`'s. `ticketsOf` holds every rule
 // of the tickets, and `linksOf` the snapshot's worktree, from the rows of `links.jsonl` that lib/session-links-writer.mjs
 // gives the ledger's hook. Nothing here starts a process on a row's value, or makes a filesystem call on one; an ancestor's folder
 // is found by its full id alone, through existingSessionFolder, which creates and sweeps nothing. This file names no
@@ -76,10 +77,11 @@ const timely = (row, now) => {
   return Number.isFinite(at) && at <= now + AHEAD_MS;
 };
 
-// Whether an ancestor hands `row` down: a plan row always, since it names a file of this project's own state folder,
-// which already scopes it to the project, and no repository; else a kind of HANDED_DOWN, on one of `repos`, host and
-// path equal as strings; a row with no repository only when `repos` is empty.
-const handedDown = (row, repos) => row.kind === 'plan' || (HANDED_DOWN.has(row.kind)
+// Whether an ancestor hands `row`, a row of the file `name`, down: every row of a file of `unscoped`, whose rows name no
+// repository, as a plan row names a file of this project's own state folder, which already scopes it to the project;
+// else a kind of HANDED_DOWN, on one of `repos`, host and path equal as strings; a row with no repository only when
+// `repos` is empty.
+const handedDown = (row, name, unscoped, repos) => unscoped.includes(name) || (HANDED_DOWN.has(row.kind)
   && (row.host === null && row.path === null ? repos.length === 0 : repos.some((repo) => repo.host === row.host && repo.path === row.path)));
 
 // The one reader of a snapshot's row groups. `own` is the session's own folder, `files` each file's name and the most
@@ -117,7 +119,7 @@ export function rowReader({ own, files, chain, remotes, state, checkouts, checks
     const { folder, refused } = folderOf(hop.id);
     if (refused) return null;
     const rows = folder === null ? [] : read(folder, name, { maxBytes: ANCESTOR_MAX_BYTES });
-    return rows?.filter((row) => kept(name)(row) && Date.parse(row.at) <= hop.hopAt && handedDown(row, handed)) ?? null;
+    return rows?.filter((row) => kept(name)(row) && Date.parse(row.at) <= hop.hopAt && handedDown(row, name, unscoped, handed)) ?? null;
   });
   function* inherited(name) {
     for (let index = 0; ; index += 1) {

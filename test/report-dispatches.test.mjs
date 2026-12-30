@@ -102,16 +102,22 @@ test('a stop the hook sent the agent back at ends nothing', () => {
   assert.equal(find(summary, 'ses_stranded').ended_at, null);
 });
 
-test('a stop of an earlier turn does not end the dispatch that resumed the same agent', () => {
+test('each stop ends the turn it belongs to, and no other turn of the same agent', () => {
   const { read } = incident();
-  const rows = [
-    dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
-    stop('ses_again', '2026-12-30T09:30:00.000Z'),
-    dispatch('ses_again', 'Second turn', '2026-12-30T10:00:00.000Z', { resumed: true }),
-  ];
-  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
-  const turns = summary.dispatches.map((run) => [run.description, run.ended, run.ended_at]);
-  assert.deepEqual(turns, [['Second turn', false, null], ['First turn', true, '2026-12-30T09:30:00.000Z']]);
+  const turnsOf = (...rows) => summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } })
+    .dispatches.map((run) => [run.description, run.ended, run.ended_at]);
+  const first = dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z');
+  const second = dispatch('ses_again', 'Second turn', '2026-12-30T10:00:00.000Z', { resumed: true });
+  // A stop between the two turns ended the first; the resumed turn has none of its own.
+  assert.deepEqual(turnsOf(first, stop('ses_again', '2026-12-30T09:30:00.000Z'), second), [
+    ['Second turn', false, null],
+    ['First turn', true, '2026-12-30T09:30:00.000Z'],
+  ]);
+  // A stop after both turns ended the second, and the first, which the resume cut short, still has no stop of its own.
+  assert.deepEqual(turnsOf(first, second, stop('ses_again', '2026-12-30T10:30:00.000Z')), [
+    ['First turn', false, null],
+    ['Second turn', true, '2026-12-30T10:30:00.000Z'],
+  ]);
 });
 
 test('a dispatch that ended and left nothing hanging is counted, not listed', () => {
@@ -212,9 +218,13 @@ test('a pull request a fork\'s branch resolved to is named by the repository it 
 
 test('a ref the forge was never asked about is unread, never a branch without a pull request', () => {
   // The adapter cuts the refs it sends at its own cap, so an answer shorter than the list says nothing about the rest.
-  const summary = summaryOf({ changes: () => [] });
-  assert.equal(find(summary, 'ses_atthedoor').state, 'unknown');
-  assert.match(textOf(summary), /the forge did not answer/u);
+  // The one artifact here is a branch, which a null answer inside the call would mean has no pull request.
+  const ledger = [pushRow('ses_atthedoor', 'fix/mutate-restore', '2026-12-30T10:29:00.000Z', '/w/two')];
+  const answered = summaryOf({ ledger: () => ledger, changes: (refs) => refs.map(() => null) });
+  assert.equal(find(answered, 'ses_atthedoor').state, 'pushed', 'a branch the call resolved to none has no pull request');
+  const cut = summaryOf({ ledger: () => ledger, changes: () => [] });
+  assert.equal(find(cut, 'ses_atthedoor').state, 'unknown');
+  assert.match(textOf(cut), /the pull request of fix\/mutate-restore \(github\.com\/owner\/name\): the forge did not answer/u);
 });
 
 test('a worktree holding work that no dispatch accounts for is listed under them', () => {

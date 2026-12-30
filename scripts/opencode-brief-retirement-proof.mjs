@@ -96,8 +96,8 @@ function prepare(project) {
   const markers = ['initial', 'replacement'].map((name) => path.join(folder, `${name}-architect.json`));
   const prompts = markers.map((marker, i) =>
     `Check the ${i ? 'replacement' : 'initial'} brief.\nHandoff file: ${marker}`);
-  const launches = [], delivered = new Set(), seen = new Set();
-  let child, receipts = 0, answer = 'Waiting for the children.';
+  const launches = [], seen = new Set();
+  let child, delivered = [], receipts = 0, answer = 'Waiting for the children.';
   const completed = (messages) => messages.filter((m) => m.role === 'user' && typeof m.content === 'string' &&
     m.content.includes(`<background-result kind="subagent" sessionID="${child}" state="completed"`)).length;
   return {
@@ -108,10 +108,18 @@ function prepare(project) {
         answer = 'CHILD_REPLY';
         return;
       }
-      for (const message of messages) {
-        if (message.role === 'user' && typeof message.content === 'string' &&
-            message.content.includes(DISPATCH_LEAD)) delivered.add(message.content.slice(message.content.indexOf(DISPATCH_LEAD)));
-      }
+      // The send-backs this request carried, counted as messages and never as distinct texts: two send-backs that name
+      // the same brief carry the same words, so a set keyed on the text would hand verifyRetirement the second one as
+      // the first, and its "exactly one send-back" would read one whatever the session was told — the clause this probe
+      // is here for, since a brief named twice is where a parent infers permission to replay work it dispatched. Every
+      // request carries the messages of the ones before it, so this request's count is the count so far and the largest
+      // is the run's. The text is the message's whole content: a send-back reaches the model as a `session.synthetic`
+      // message holding the hook's reason and nothing around it (plugins/aidrian/opencode/bridge.mjs).
+      // Only this run proves it. No unit test reaches this assignment, and reshaping the probe so one could would cost
+      // more than the clause is worth, so a deduplication reintroduced here is caught by running the probe alone.
+      const sent = messages.filter((m) => m.role === 'user' && typeof m.content === 'string'
+        && m.content.includes(DISPATCH_LEAD)).map((m) => m.content);
+      if (sent.length > delivered.length) delivered = sent;
       const results = messages.filter((m) => m.role === 'tool').map((m) => m.content);
       answer = 'Review dispatched.';
       if (!results.length) {
@@ -137,7 +145,7 @@ function prepare(project) {
       passFor(JSON.parse(results[3]), head);
       seen.add('dispatch');
       // The turn ends here: that idle is the one the Stop route reads, and its send-back opens one more request.
-      if (delivered.size) {
+      if (delivered.length) {
         seen.add('send-back');
         answer = 'done';
       }
@@ -148,7 +156,7 @@ function prepare(project) {
     verify() {
       const rows = readFileSync(idles, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
       const woken = verifyIdle(rows, { root: rows[0].sessionID, pr: 7, head });
-      verifyRetirement({ delivered: [...delivered], child, markers, pr: 7, head,
+      verifyRetirement({ delivered, child, markers, pr: 7, head,
         files: readdirSync(folder).length, launches, receipts });
       console.log(`OpenCode 2.6.7: ${woken} child results woke the root inside the turn the Stop route read, and its`,
         `send-back named both briefs of ${child}, oldest first, retired the superseded one and asked for a fresh child.`);

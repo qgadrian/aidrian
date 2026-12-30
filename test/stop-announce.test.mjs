@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { ANNOUNCE_LEAD, announcedWork, announceReason, lastParagraph, NEXT_THING, QUESTION_TOOL } from '../plugins/aidrian/lib/stop-announce.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { ANNOUNCE_LEAD, announcedWork, announceReason, backgroundRunning, lastParagraph, NEXT_THING, QUESTION_TOOL } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { hookCall } from './hook-call.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-stop.mjs');
@@ -346,6 +347,45 @@ test('on OpenCode, whose transcripts the plugin cannot read, a named action is s
   assert.match(sent.stderr, new RegExp(`^The last message announces work and ends the turn without doing it \\("${NEXT_THING}"\\)\\.`, 'u'));
   const quiet = await run('The reviewed head is d8745035, and the round is clean.');
   assert.deepEqual({ status: quiet.status, stderr: quiet.stderr }, QUIET, 'a report of work done ends the turn');
+});
+
+// The same recorded payload at the idle a child's work is listed in, which is where a standalone report is written: the
+// host's own `background`, under the mark, names a `kind` and the id that kind names and no status at all, and the
+// adapter calls every entry running, because OpenCode lists only work that still runs (lib/hosts/opencode.mjs
+// backgroundTasks, docs/providers/opencode.md). A child that completed is therefore absent from the list rather than
+// listed as completed, which is the empty list the fixture above carries and the one
+// scripts/opencode-brief-retirement-proof.mjs recorded live at the idle a child's result woke. An entry that claims
+// `completed` is no shape this host produces, and the overwrite is what keeps a check that waits for a child waiting:
+// a claimed status read as the task's own would end the wait of every check that holds on one (stop-handback.mjs).
+test('on OpenCode a listed child reads as running whatever its entry claims, and a report at that idle still ends the turn', async (t) => {
+  const { dir, temp } = setup(t);
+  const fixture = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/hosts/opencode/stop-refusal.json'), 'utf8'));
+  const { context_sample: sample, ...pre } = fixture.pre;
+  assert.ok(sample, 'the context sample is dropped here too, so only the announce check can answer this stop');
+  const child = { kind: 'subagent', sessionID: pre.session_id, childSessionID: 'ses_child', agent: 'general', description: 'review the diff' };
+  const claimed = { ...child, status: 'completed' };
+  const payload = (background) => ({ ...pre, cwd: dir, opencode: { ...pre.opencode, background } });
+  const listed = { id: 'ses_child', type: 'subagent', status: 'running', description: 'review the diff' };
+  for (const entry of [child, claimed]) {
+    const read = opencode.hookInput(payload([entry]));
+    assert.deepEqual(read.background_tasks, [listed], 'the id its kind names, and running whatever the entry says');
+    assert.equal(backgroundRunning(read), true, 'a child this session still waits for reads as running');
+  }
+  assert.deepEqual(opencode.hookInput(payload([])).background_tasks, [], 'a child that completed is listed no more');
+  const run = (message, background) => hookCall(HOOK,
+    { input: JSON.stringify({ ...payload(background), last_assistant_message: message }), cwd: dir, env: { ...process.env, TMPDIR: temp } });
+  // A reply that reports the work and names no next action ends the turn, at the idle a child's work is listed in as at
+  // the one the fixture recorded.
+  for (const background of [[], [child], [claimed]]) {
+    const quiet = await run('The reviewed head is d8745035, and the round is clean.', background);
+    assert.deepEqual({ status: quiet.status, stderr: quiet.stderr }, QUIET, `a standalone report ends the turn: ${JSON.stringify(background)}`);
+  }
+  // The same payload with an action named instead is sent back, so the quiet above is this message's answer and not a
+  // payload that reached no check. The reason asks for the turn to end again where the work only waits on the child.
+  const sent = await run('The reviewed head is d8745035. Sending it for review next.', [child]);
+  assert.equal(sent.status, 2, 'exit 2 is the send-back OpenCode delivers to the model as the next request');
+  assert.match(sent.stderr, new RegExp(`^${ANNOUNCE_LEAD} \\("${NEXT_THING}"\\)\\.`, 'u'));
+  assert.match(sent.stderr, /such as a background task, end the turn again\.\s*$/u);
 });
 
 test('the Stop hook does nothing on another host, outside a project, on a finished turn, or on bad input', (t) => {

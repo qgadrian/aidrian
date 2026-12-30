@@ -202,6 +202,64 @@ test('bare xargs candidates retain raw ownership and unresolved occurrences thro
   }
 });
 
+test('negated runner success never carries the shell exit', () => {
+  for (const command of ['! npm test', 'xargs printf && ! npm test', 'xargs printf && ! env MODE=test npm test',
+    '(! npm test)', 'xargs printf && (! npm test)', '! ! npm test']) {
+    assert.equal(testRuns(command, '/w', {}).at(-1).carries, false, command);
+    const [row] = checkRows({ command, cwd: '/w', output: '', exitZero: true, tree: () => ({}) });
+    assert.deepEqual([row.command, row.status, row.pass, row.fail], ['npm test', 'unjudged', null, null]);
+  }
+  for (const [command, output, expected] of [
+    ['xargs printf && ! npm test', '# pass 0\n# fail 1\n', ['unjudged', null, null]],
+    ['! npm test', '# pass 0\n# fail 1\n', ['failed', 0, 1]],
+    ['xargs printf && npm test', '', ['passed', null, null]],
+  ]) {
+    const [row] = checkRows({ command, cwd: '/w', output, exitZero: true, tree: () => ({}) });
+    assert.deepEqual([row.status, row.pass, row.fail], expected);
+  }
+});
+
+test('claim-only code spans and word joins preserve outer ownership', () => {
+  const testing = { fullSuite: ['npm test'] };
+  const ledger = [{ command: 'npm test', status: 'passed', pass: 5 }];
+  const positives = ["I've run npm test and it passed.", "The project's npm test passed.",
+    'The project’s npm test passed.', "I've run `npm test` and it passed.", '😀 `npm test` passed.',
+    "é'2 npm test passed.", "𐐀'2 npm test passed."];
+  const negatives = [
+    ['The `xargs` npm test passed.', 'xargs'],
+    ['xargs `npm test` passed.', 'xargs'],
+    ["I've run xargs npm test and it passed.", 'xargs'],
+    ["The project's `xargs` npm test passed.", 'xargs'],
+    ['echo " `npm test` passed."', 'literal'],
+    ["echo ' npm test passed.'", 'literal'],
+    ["pre'abc npm test def'post passed.", 'literal'],
+    ["I've run npm test and the project's result passed.", 'literal'],
+    ['`xargs ; echo` npm test passed.', 'xargs'],
+    ['xargs `echo && ignored` npm test passed.', 'xargs'],
+    ['echo \\`npm test` passed.', 'literal'],
+    ['😀 The `xargs` npm test passed.', 'xargs'],
+  ];
+  for (const ownOnly of [false, true]) {
+    for (const text of positives) {
+      const claims = passClaims(text, { section: null, testing, ownOnly });
+      assert.equal(claims.length, 1, text);
+      assert.deepEqual(unsupportedClaims(claims, ledger), [], text);
+      assert.equal(unsupportedClaims(claims, []).length, 1, text);
+    }
+    for (const [text, reason] of negatives) {
+      const claims = passClaims(text, { section: null, testing, ownOnly });
+      assert.equal(claims.length, 1, text);
+      assert.equal(claims[0].unresolved, reason, text);
+      assert.equal(unsupportedClaims(claims, ledger).length, 1, text);
+      assert.ok(claims[0].source, text);
+      assert.match(text.slice(claims[0].source.start, claims[0].source.end), /npm test/u);
+    }
+    const mixed = passClaims('xargs `npm test` && `npm test` passed.', { section: null, testing, ownOnly });
+    assert.deepEqual(mixed.map(c => c.unresolved), ['xargs', undefined]);
+    assert.deepEqual(passClaims('`git status && npm test` passed.', { section: null, testing, ownOnly }), []);
+  }
+});
+
 test('configured xargs is never a full suite, including normalized wrappers', () => {
   for (const command of XARGS_COMMANDS) assert.equal(isFullSuite(invocation(command), XARGS_TESTING), false, command);
   assert.equal(isFullSuite(invocation('make smoke'), XARGS_TESTING), true);
@@ -928,6 +986,11 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
   const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
   const session = 'xargs-unresolved';
   const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  await call('hook-bash-post.mjs', postPayload('xargs printf && ! npm test', {
+    cwd: dir, session: 'negated-xargs', agent: 'a1', stdout: '# pass 0\n# fail 1\n',
+  }));
+  assert.deepEqual(recorded('negated-xargs').map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+    [['npm test', 'unjudged', null, null]]);
   await call('hook-bash-post.mjs', postPayload('npm test', { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
   const judge = (line, runs = recorded(session), extra = {}, operation = 'create --draft --title x') => prBody(`gh pr ${operation} --body-file - <<'EOF'\n${BODY([line])}EOF`, {
     cwd: dir, env: ENV, input: { session_id: session }, listOpenPrs: () => [], readRuns: () => runs, ...extra,
@@ -937,7 +1000,8 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
     last_assistant_message: line, stop_hook_active: active,
   });
   for (const line of ['- xargs npm test && npm test passed.', '- echo "a; npm test passed." && npm test passed.',
-    '- ((xargs npm test)) passed at deadbeef.']) {
+    '- ((xargs npm test)) passed at deadbeef.', 'The `xargs` npm test passed.', 'xargs `npm test` passed.',
+    "The project's `xargs` npm test passed.", "pre'abc npm test def'post passed."]) {
     assert.match(judge(line) ?? '', /unverified/u, line);
     assert.match(judge(line, []) ?? '', /unverified/u, 'readable empty ledger');
     assert.equal(judge(line, null), null, 'unreadable record retains fail-open no-judgment');
@@ -948,10 +1012,24 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
   }
   assert.equal(judge('- npm test passed.'), null);
   assert.equal((await stop('npm test passed.')).status, 0);
+  for (const line of ["I've run npm test and it passed.", "The project's npm test passed.", "I've run `npm test` and it passed."]) {
+    assert.equal(judge(line), null, line);
+    assert.equal((await stop(line)).status, 0, line);
+    assert.match(judge(line, []) ?? '', /no run/u);
+  }
   assert.match(judge('- npm test passed.', []) ?? '', /no run/u);
   const old = [{ number: 7, headRefName: 'feat/x', body: BODY(['- xargs npm test passed.']) }];
   assert.equal(judge('- xargs npm test passed.', [], { listOpenPrs: () => old }, 'edit 7'), null,
     'unchanged old unresolved lines retain their exemption');
+  for (const line of ['- xargs npm test passed.', '- npm test passed.']) {
+    for (const [before, after] of [[0, 0], [0, 1], [1, 1], [1, 2], [2, 1]]) {
+      const previous = [{ number: 7, headRefName: 'feat/x', body: BODY(Array(before).fill(line)) }];
+      const answer = judge(Array(after).fill(line).join('\n'), line.includes('xargs') ? recorded(session) : [],
+        { listOpenPrs: () => previous }, 'edit 7');
+      if (after > before) assert.match(answer ?? '', /unverified|no run/u, `${line}: ${before}/${after}`);
+      else assert.equal(answer, null);
+    }
+  }
   const formerlyEligible = [{ number: 7, headRefName: 'feat/x', body: BODY(['- npm test passed.']) }];
   assert.match(judge('echo "prefix; - npm test passed.', recorded(session), { listOpenPrs: () => formerlyEligible }, 'edit 7') ?? '',
     /unverified/u, 'same display clause/key with changed raw ownership is not exempt');

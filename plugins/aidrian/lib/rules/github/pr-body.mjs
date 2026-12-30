@@ -593,8 +593,18 @@ function judgeEvidence(body, call, { config, project, folder, readRuns, listOpen
   if (!own) return null;
   if (own.body !== null) {
     const identity = ({ clause, key, unresolved }) => JSON.stringify([key, clause, unresolved ?? null]);
-    const old = new Set(passClaims(own.body, { testing: config.testing }).map(identity));
-    claims = claims.filter((claim) => !old.has(identity(claim)));
+    const old = new Map();
+    for (const claim of passClaims(own.body, { testing: config.testing })) {
+      const key = identity(claim);
+      old.set(key, (old.get(key) ?? 0) + 1);
+    }
+    claims = claims.filter((claim) => {
+      const key = identity(claim);
+      const remaining = old.get(key) ?? 0;
+      if (!remaining) return true;
+      old.set(key, remaining - 1);
+      return false;
+    });
   }
   const revision = (spec) => {
     const read = runGit(['rev-parse', '--verify', '--quiet', spec], folder);

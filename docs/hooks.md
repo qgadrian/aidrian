@@ -3415,10 +3415,12 @@ An unrecognized statement is not verified evidence. A later ordinary test comman
 its own run; quoted claims still read only the first command that is not a directory change.
 A line containing a top-level normalized `xargs` invocation gives no ordinary row its shared pass or fail counts,
 even when the row is the only eligible one or runs in another project. An established successful exit with only
-`&&` separators can still establish the ordinary command's uncounted pass; without that evidence it stays unjudged.
+`&&` separators can still establish a nonnegated ordinary command's uncounted pass; without that evidence it stays
+unjudged. A runner marked negated (`!`) cannot borrow the successful inverted shell exit. Its owned failure counts
+can still establish failure, but shared counts remain withheld.
 An uncounted pass supports no claim of five tests, or any other stated count.
 
-The execution record, not inference from prose, is authoritative. A bare suite occurrence associated with an
+The execution record, not inference from prose, is authoritative. A suite occurrence associated with an
 `xargs` token in the same raw shell segment, inside quoted or escaped literal data, or lacking a reliable source
 interval remains **unverified**, even if another occurrence of the same suite has a matching successful run.
 Opening parentheses and absolute paths do not hide that association. An unknown prose lead-in does not grant
@@ -3428,8 +3430,19 @@ occurrence cannot erase it. State an independent direct claim with its own finis
 This is not a claim that the command failed, nor that no ordinary run exists.
 The raw boundaries belong to each complete list item, joined paragraph or synthesized table row before clause
 splitting and outside-source attribution; removing text cannot turn literal data into a verified command.
+Complete single-backtick spans are opaque to outer separators and retain their original source intervals.
+Both bare and existing quoted candidates obey the same surrounding ownership: partial formatting of `xargs`
+or its target does not remove that association. A quoted candidate ignores only its own code wrapper, never
+surrounding literal data. Quoted eligibility still reads only the first non-directory command inside the span.
+In outer prose only, an unescaped ASCII apostrophe immediately between Unicode letters or numbers is a provisional
+word join, outside code and explicit literals. A single contraction or possessive does not make the suite literal.
+Two such joins bracketing a candidate in the same segment, without intervening code or literal boundaries, remain
+ambiguous with single-quoted shell concatenation and therefore unverified. This can withhold ordinary prose too;
+an independent direct code claim or separate item with finished-run evidence is the recovery.
+Original display text and UTF-16 coordinates remain unchanged; execution commands use the unchanged shell lexer.
 These unresolved occurrences follow the existing pull request body and first subagent-stop checks. Unchanged
-old body lines retain their exemption, and an unreadable record retains the existing no-judgment behavior, not
+old body occurrences retain their exemption one for one, matched by command, clause and unresolved classification.
+An added identical occurrence is still judged. An unreadable record retains the existing no-judgment behavior, not
 certification. No new ledger schema, universal prose parser or later quoted-command discovery is involved.
 A key past 300 characters keeps its first 300 and a digest of the whole, so a run of other files is never its run.
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.

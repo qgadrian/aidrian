@@ -163,7 +163,7 @@ export function isFullSuite(invocation, testing = {}) {
 // shell's folder, and a relative one neither without it. Nothing else of the line, such as a redirection, is judged.
 // A directory change the lexer does not read as one (`builtin cd`, `chdir`, or one inside `eval`, a sourced file, a
 // function, or an alias) is not followed.
-// `carries` is whether the line's exit status of 0 says the run exited 0: no separator before or after it but `&&`. After
+// `carries` is whether the line's exit status of 0 says the run exited 0: not negated, and no separator but `&&`. After
 // `;` or `||` the run may not have run at all, or another command's status is the line's.
 // A run the lexer marks `uncertain`, which the shell may never run, as behind `repeat 0` or `command -v`, is no run.
 // A run inside a substitution or a nested shell is not read.
@@ -179,7 +179,7 @@ export function testRuns(command, cwd, testing = {}) {
     const entry = entries[next];
     next += 1;
     if (segment.length === 0 || invocation.uncertain || !isTestRun(invocation, testing)) return;
-    const carries = separators.every((separator) => separator === '&&' || separator === null || separator === undefined);
+    const carries = !invocation.negated && separators.every((separator) => separator === '&&' || separator === null || separator === undefined);
     const told = entry !== undefined && entry.folder === entry.chained;
     runs.push({ key: commandKey(invocation), folder: told ? entry.folder ?? null : null, carries });
   });
@@ -610,7 +610,7 @@ const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\
 // `testing.fullSuite` command, also as plain words.
 // Each is { clause, key, counts, commits }: `key` the command's (commandKey), `counts` the pass counts it states, and
 // `commits` the commit ids it names, such as "at 056c3c2", which the pull request body rule reads the tree of.
-// An unresolved bare occurrence additionally has `unresolved` and `source` (a half-open interval within its original
+// An unresolved occurrence additionally has `unresolved` and `source` (a half-open interval within its original
 // units output, or null when discontinuous/unmapped). Its key is display context, never evidence identity. Each
 // unresolved occurrence survives independently of eligible-key deduplication.
 // `ownOnly` leaves out what the text quotes from another: block quote lines, and what an outside source governs
@@ -633,7 +633,7 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
   const claims = [];
   for (const unit of units(lines ?? [])) {
     const syntax = bareOwnership(unit);
-    for (const [start, end] of splitRanges(unit, /;\s+|\.\s+(?=[A-Z`])/gu)) {
+    for (const [start, end] of splitRanges(syntax.projection, /;\s+|\.\s+(?=[A-Z`])/gu)) {
       const written = unit.slice(start, end);
       const retained = ownOnly ? ownClause(written, own) : [[0, written.length]];
       const ranges = [];
@@ -643,13 +643,21 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
         clause += written.slice(from, to);
       }
       if (!PASS_WORD.test(clause) || FAIL_WORD.test(clause) || CI_WORD.test(clause)) continue;
-      const keys = [...clause.matchAll(/`([^`\n]+)`/gu)].flatMap(([, code]) => {
-        const [segment] = lexPipeline(code).segments.filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
-        const invocation = segment ? readInvocation(segment) : null;
-        return invocation && isTestRun(invocation, testing) ? [commandKey(invocation)] : [];
-      });
+      const keys = [];
       const counts = [...clause.matchAll(PASS_COUNT)].map((match) => Number(match[1] ?? match[2] ?? match[3]));
       const commits = [...clause.matchAll(COMMIT_ID)].map((match) => match[0]);
+      for (const match of clause.matchAll(/`([^`\n]+)`/gu)) {
+        const source = originalRange(ranges, match.index, match.index + match[0].length);
+        const code = syntax.codes.find((span) => span.start === source?.start && span.end === source?.end);
+        const [segment] = lexPipeline(code?.content ?? match[1]).segments
+          .filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
+        const invocation = segment ? readInvocation(segment) : null;
+        if (!invocation || !isTestRun(invocation, testing)) continue;
+        const key = commandKey(invocation);
+        const unresolved = code ? bareReason(syntax, source) : 'unmapped';
+        if (unresolved) claims.push({ clause: clause.trim(), key, counts, commits, unresolved, source });
+        else keys.push(key);
+      }
       const bare = clause.replace(/`[^`\n]*`/gu, (text) => ' '.repeat(text.length));
       for (const suite of suites) {
         for (const match of bare.matchAll(new RegExp(`(^|[\\s(])(${escape(suite)})(?=$|[\\s:,.)])`, 'gu'))) {
@@ -695,11 +703,41 @@ function originalRange(ranges, start, end) {
   return covered === end && first !== null ? { start: first, end: next } : null;
 }
 
-// Association is deliberately not execution inference. Even an unknown prose lead-in cannot make an xargs target
-// borrow an ordinary run. Quotes and separators belong to the raw unit, before clause/attribution transformations.
+// One claim-only view retains original UTF-16 coordinates. Code is opaque to outer shell separators; its hazard
+// metadata survives separately. Word joins are provisional: paired joins can still enclose literal shell data.
+// This does not change execution lexing or infer that prose/code ran.
 function bareOwnership(unit) {
-  const { segments, spans } = lexPipeline(unit);
-  return segments.map((tokens, index) => {
+  const codes = [...unit.matchAll(/`([^`\n]+)`/gu)].map((match) => ({
+    start: match.index, end: match.index + match[0].length,
+    contentStart: match.index + 1, contentEnd: match.index + match[0].length - 1, content: match[1],
+  }));
+  const chars = unit.split('');
+  // Uppercase also preserves the existing sentence split before an opening backtick.
+  for (const code of codes) chars.fill('X', code.start, code.end);
+  const joins = [];
+  const barriers = [];
+  let quote = null;
+  for (let at = 0; at < unit.length; at += 1) {
+    const code = codes.find((span) => span.start === at);
+    if (code) { barriers.push(at); at = code.end - 1; continue; }
+    const char = unit[at];
+    if (char === '\\' && quote !== "'") { barriers.push(at); at += 1; continue; }
+    if (quote) {
+      if (char === quote) { quote = null; barriers.push(at); }
+      continue;
+    }
+    if (char === "'" && /[\p{L}\p{N}]$/u.test(unit.slice(0, at)) &&
+        /^[\p{L}\p{N}]/u.test(unit.slice(at + 1))) {
+      chars[at] = '’';
+      joins.push(at);
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      barriers.push(at);
+    }
+  }
+  const projection = chars.join('');
+  const { segments, spans } = lexPipeline(projection);
+  const ownership = segments.map((tokens, index) => {
     const [start, end] = spans[index];
     let cursor = start;
     let mapped = true;
@@ -710,23 +748,35 @@ function bareOwnership(unit) {
         if (!token.operator && !token.fd && !token.fdDup) mapped = false;
         continue;
       }
-      const at = unit.indexOf(source, cursor);
+      const at = projection.indexOf(source, cursor);
       if (at < cursor || at + source.length > end) { mapped = false; continue; }
       cursor = at + source.length;
       words.push({ start: at, end: cursor, literal: source !== token.text });
     }
-    const xargs = tokens.some((token) => typeof token.text === 'string' &&
-      path.posix.basename(token.text.replace(/^\(+/u, '')) === 'xargs');
-    return { start, end, mapped, words, xargs };
+    const xargs = hasXargs(tokens) || codes.some((code) => code.start >= start && code.end <= end &&
+      lexPipeline(code.content).segments.some(hasXargs));
+    const localJoins = joins.filter((at) => at >= start && at < end);
+    const ambiguous = localJoins.slice(1).flatMap((at, index) => {
+      const before = localJoins[index];
+      return barriers.some((barrier) => barrier > before && barrier < at) ? [] : [{ start: before, end: at + 1 }];
+    });
+    return { start, end, mapped, words, xargs, ambiguous };
   });
+  return { projection, codes, ownership };
+}
+
+function hasXargs(tokens) {
+  return tokens.some((token) => typeof token.text === 'string' &&
+    path.posix.basename(token.text.replace(/^\(+/u, '')) === 'xargs');
 }
 
 function bareReason(syntax, source) {
   if (!source) return 'unmapped';
-  const segment = syntax.find((each) => source.start >= each.start && source.end <= each.end);
+  const segment = syntax.ownership.find((each) => source.start >= each.start && source.end <= each.end);
   const words = segment?.words.filter((word) => source.start < word.end && source.end > word.start) ?? [];
   if (!segment?.mapped || !words.length) return 'unmapped';
-  if (words.some((word) => word.literal)) return 'literal';
+  if (words.some((word) => word.literal) ||
+      segment.ambiguous.some((range) => source.start >= range.start && source.end <= range.end)) return 'literal';
   return segment.xargs ? 'xargs' : null;
 }
 

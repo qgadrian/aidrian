@@ -667,9 +667,9 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   // the check above and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock
   // itself, and a session that recorded a read of a newer head in that window would have its items retired by this
   // older read: the lock orders the writes and says nothing about the input. So this read must still hold at the
-  // write, as the merge's read of the audits must below, and any write to the record since it refuses rather than any
-  // one shape of write. It is taken outside the lock on purpose: a forge read inside it would hold the record for as
-  // long as gh takes, past the wait another writer gives the same lock.
+  // write, as the merge's read of the audits must below, and a write that changed the record since refuses rather than
+  // any one shape of write. It is taken outside the lock on purpose: a forge read inside it would hold the record for
+  // as long as gh takes, past the wait another writer gives the same lock.
   // What it reads is the record's bytes, which is narrower than whether anything wrote: a `post` that edits its own
   // comment and is given the same id writes the same bytes back, and reads here as no write at all. That is the
   // accepted residual, with the push that lands after this read while the run waits for the lock, which such a holder

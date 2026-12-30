@@ -1843,10 +1843,11 @@ alone. The refusal names both heads, as the sidecar's does, and the read of the 
 That head is read from the forge once more right before the record's lock, and refused there by the same line: between the first
 read of it and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock itself, and a session
 that recorded a read of a newer head in that window would have its items retired by this older read.
-Under the lock, the record must still be byte for byte the file that read saw, whatever the head says, since any write to it in
-that window is one this read knows nothing about; otherwise nothing is recorded, and the line says to read what the record holds
-now and record the read again. The forge read stays outside the lock on purpose: one inside it would hold the record for as long
-as gh takes, past the wait another writer gives the same lock.
+Under the lock, the record must still be byte for byte the file that read saw, whatever the head says, since a write that
+changed it in that window is one this read knows nothing about; otherwise nothing is recorded, and the line says to read what
+the record holds now and record the read again. Changed bytes are what the refusal needs, not a write: a write that left the
+file as it was passes, which the residual below names. The forge read stays outside the lock on purpose: one inside it would
+hold the record for as long as gh takes, past the wait another writer gives the same lock.
 In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 

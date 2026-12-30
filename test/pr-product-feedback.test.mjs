@@ -712,8 +712,9 @@ test('--supersede names the head its read was of, and is refused when the head m
   // That read must still hold at the write, whatever the head says: another session writing the record in the window
   // is the write this read knows nothing about, so the second view stages one, and the lock finds the record changed.
   // The forge read stays outside the lock, so gh never holds the record past the wait another writer gives it.
-  // What this does not stage is a write that lands while the run waits for the lock, which takes a second process
-  // contending it; that wait is the residual docs/config.md states, and jsonl.mjs holds the lock itself.
+  // The write is staged from the forge read because that is the only seam in the window: between the read returning
+  // and the lock there is no call of this command's own, and a write during the lock's own wait takes a second process
+  // contending it, which is the residual docs/config.md states and which jsonl.mjs holds.
   // The lock the command takes, as it stands on disk: an unreleased generation of the record's own lock.
   const folder = path.dirname(r.file);
   const locked = () => readdirSync(folder).filter((name) => /^record\.json\.lock\.\d+$/u.test(name)).some((name) => !existsSync(path.join(folder, `${name}.released`)));

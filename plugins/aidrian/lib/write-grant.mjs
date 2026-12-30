@@ -52,8 +52,17 @@ export function issueGrant({ session, message, folder, now = Date.now() }) {
     renameSync(writing, path.join(folder, `${nameOf(token)}.json`));
     return token;
   } catch {
-    if (writing) rmSync(writing, { force: true });
+    if (writing) remove(writing);
     return null;
+  }
+}
+
+// Removes `file`, if it can: a cleanup that fails leaves the caller's answer as it was.
+function remove(file) {
+  try {
+    rmSync(file, { force: true });
+  } catch {
+    // The file stays, unread: a sweep reads only `.json` names.
   }
 }
 
@@ -74,7 +83,7 @@ export function takeGrant(token, { session, message, folder, now = Date.now() })
     const grant = readGrant(taken, { owned: true });
     return grant?.session === session && grant?.message === message && Number.isFinite(grant?.expires) && now < grant.expires;
   } finally {
-    rmSync(taken, { force: true });
+    remove(taken);
   }
 }
 

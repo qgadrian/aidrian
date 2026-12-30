@@ -1379,7 +1379,7 @@ test('the handoff skills run the continue gate after the check, carry the chain,
     // A session that may have compacted is never sent to a fresh session first, and an automatic one that did not
     // compact keeps working rather than printing a manual resume (the reminder's compactEnding says the same).
     `\`continue: none\`: when its \`fallback:\` line says ${MAY_HAVE_COMPACTED}, tell that line and end the turn;`,
-    'when it says the host did not, at an `"auto"` reminder or plan offer, say so and keep working;',
+    'any other at an `"auto"` reminder or plan offer, whatever its line says: tell it and keep working;',
     'otherwise print the resume instructions, and the `fallback:` line when there is one',
     '`continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the `say:` line and nothing else, and end the turn',
     'Exit 1: do what its message names', 'A second refusal, or exit 2: print the resume instructions and the reason',

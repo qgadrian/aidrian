@@ -16,6 +16,7 @@ import {
   cancelArmed,
   checkedSha,
   claimStart,
+  MAY_HAVE_COMPACTED,
   noteFrom,
   openStore,
   promote,
@@ -353,6 +354,33 @@ test('the gate arms a checked, fresh brief and says what the Human does', (t) =>
   const { publication, ...fields } = armed;
   assert.match(publication, /^[0-9a-f]{32}$/u);
   assert.deepEqual({ ...fields, armed_at: 0 }, { route: 'clear', session: 'session-1', brief: setting.file, slug: 'widget', chain: 0, sha256: sha, armed_at: 0 });
+});
+
+test('at an automatic prompt the handoff skill keeps working after every continue: none but a possible compaction', (t) => {
+  // The skill's step 7 `continue: none` bullet, read the way an agent applies it: a fallback that begins
+  // MAY_HAVE_COMPACTED ends the turn; any other at an automatic prompt keeps working, unless the bullet's automatic
+  // clause keys on wording the fallback lacks, which would send it to the resume instructions instead.
+  const skill = readFileSync(path.join(import.meta.dirname, '../plugins/aidrian/skills/session-handoff/SKILL.md'), 'utf8').replace(/\s+/gu, ' ');
+  const bullet = skill.slice(skill.indexOf('- `continue: none`:'), skill.indexOf('- `continue: clear`'));
+  const automatic = bullet.match(/;([^;]*at an `"auto"` reminder or plan offer[^;]*keep working);/u)?.[1];
+  assert.ok(automatic, bullet);
+  const answer = (fallback) => {
+    if (fallback.startsWith(MAY_HAVE_COMPACTED)) return 'end the turn';
+    const keyed = automatic.match(/when it says (.+?), at/u)?.[1];
+    return keyed && !fallback.includes(keyed) ? 'resume instructions' : 'keep working';
+  };
+  const setting = setup(t, { continue: 'none' });
+  passCheck(setting);
+  const fallbackOf = (result) => result.out[1].replace(/^fallback: /u, '');
+  const missingId = fallbackOf(gate(setting, { override: 'clear', env: { ...process.env, CLAUDECODE: '1' } }));
+  writeFileSync(setting.file, brief(3));
+  passCheck(setting);
+  const chainCap = fallbackOf(gate(setting, { override: 'clear' }));
+  assert.match(missingId, /no session id/u);
+  assert.match(chainCap, /allows 3 continuations in a row/u);
+  assert.equal(answer(missingId), 'keep working', 'a missing session id');
+  assert.equal(answer(chainCap), 'keep working', 'the chain cap');
+  assert.equal(answer(`${MAY_HAVE_COMPACTED} (timeout); check before resuming the brief`), 'end the turn');
 });
 
 test('the gate prints continue: none for none, and a fallback line for what cannot run here, arming nothing', (t) => {

@@ -62,7 +62,7 @@ machine's and the base branch's switches; without them the gate falls back.
    - A current brief (rule 7) last written more than 15 minutes ago is refreshed first, by steps 4 to 6.
    - After step 6 exits 0, run `aidrian handoff continue <brief>`, with `--route <route>` when `--continue` gave one:
      - `continue: none`: when its `fallback:` line says the host may have compacted this session, tell that line and
-       end the turn; when it says the host did not, at an `"auto"` reminder or plan offer, say so and keep working;
+       end the turn; any other at an `"auto"` reminder or plan offer, whatever its line says: tell it and keep working;
        otherwise print the resume instructions, and the `fallback:` line when there is one.
      - `continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the
        `say:` line and nothing else, and end the turn.

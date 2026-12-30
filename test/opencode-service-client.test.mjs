@@ -597,3 +597,28 @@ test('a grant another issuer sweeps while it is being written is still there to 
   assert.equal(takeGrant(other, { session: 'ses_other', message: 'msg_other', folder }), true);
   assert.deepEqual(readdirSync(folder), [], 'nothing is left behind');
 });
+
+// A cleanup that fails while a write or a take is failing leaves the answer as it was: issueGrant's null, and
+// takeGrant's false, which the compact call answers as `ungranted`.
+test('a grant cleanup that cannot remove its file never replaces the answer', (t) => {
+  const folder = grantFolder(mkdtempSync(join(tmpdir(), 'aidrian-grant-cleanup-')));
+  const good = issueGrant({ session: 'ses_gate1', message: 'msg_a', folder });
+  const { rmSync: realRm, renameSync: realRename } = fs;
+  let failRename = false;
+  fs.rmSync = (file, options) => {
+    if (typeof file === 'string' && file.startsWith(folder)) throw Object.assign(new Error('EBUSY: cannot remove'), { code: 'EBUSY' });
+    return realRm(file, options);
+  };
+  fs.renameSync = (from, to) => {
+    if (failRename && typeof from === 'string' && from.startsWith(folder)) throw Object.assign(new Error('EXDEV: cannot rename'), { code: 'EXDEV' });
+    return realRename(from, to);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    Object.assign(fs, { rmSync: realRm, renameSync: realRename });
+    syncBuiltinESMExports();
+  });
+  assert.equal(takeGrant(good, { session: 'ses_someone', message: 'msg_a', folder }), false, 'a mismatched take whose cleanup fails');
+  failRename = true;
+  assert.equal(issueGrant({ session: 'ses_gate1', message: 'msg_b', folder }), null, 'a failed write whose cleanup fails');
+});

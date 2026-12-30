@@ -140,7 +140,7 @@ $ aidrian check
 ok: .aidrian (2 buckets, 8 docs)
 state: /home/you/.local/state/aidrian/projects/notes-1a2b3c4d
 budget: 2479 of 16384 always-doc bytes (engineering 2479, product 0)
-summaries: longest 148 of 160 characters (docs/knowledge/engineering/sync-protocol.md, 12 characters left)
+summaries: longest 148 of 160 characters ("docs/knowledge/engineering/sync-protocol.md", 12 characters left)
 readiness: specialists claude 31, codex 31, opencode 31; skills 40; model pins 0 of 0
 ```
 

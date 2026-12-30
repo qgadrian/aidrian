@@ -65,7 +65,7 @@ test('check passes on a copy of the example consumer in its own repository', asy
   // The two limits on what one session reads, a line each: the always-doc bytes, and the room left under
   // knowledge.summaryChars, which is no budget and so is no part of the budget line.
   assert.match(stdout.split('\n')[2], /^budget: \d+ of 16384 always-doc bytes \(engineering \d+, product 0\)$/);
-  assert.match(stdout.split('\n')[3], /^summaries: longest \d+ of 160 characters \(docs\/knowledge\/\S+\.md, \d+ characters left\)$/);
+  assert.match(stdout.split('\n')[3], /^summaries: longest \d+ of 160 characters \("docs\/knowledge\/\S+\.md", \d+ characters left\)$/);
   // The four things a session has before work: its knowledge above, then the specialists, skills, and model pins
   // this copy ships (lib/readiness.mjs).
   assert.match(stdout.split('\n')[4], /^readiness: specialists claude \d+, codex \d+, opencode \d+; skills \d+; model pins 0 of 0$/);

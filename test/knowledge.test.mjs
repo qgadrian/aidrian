@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -374,7 +374,7 @@ test('the summary limit is knowledge.summaryChars: the limit itself passes, one 
     return loadKnowledge(project).errors;
   };
   assert.deepEqual(at(160), [], '160 characters, the default limit, is valid');
-  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either needs no place in the summary']);
+  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either is still matched without it']);
   assert.deepEqual(at(161, 161), [], 'a project that needs the room raises the limit, in one line a reviewer sees');
   assert.equal(at(162, 161).length, 1, 'and the raised limit is a limit in turn');
   // The way out the error names, read off the search it is about: a word in the path or a tag is found without being
@@ -391,12 +391,12 @@ test('aidrian check reports the room left under knowledge.summaryChars, for the 
     const { buckets, config } = loadKnowledge(project);
     return summaryRoom(buckets, summaryChars ?? config.knowledge.summaryChars);
   };
-  assert.equal(room(), 'longest 12 of 160 characters (kb/sub/testing.md, 148 characters left)');
+  assert.equal(room(), 'longest 12 of 160 characters ("kb/sub/testing.md", 148 characters left)');
   bucket(project, docs({ 'rules.md': { summary: 'x'.repeat(160), tags: [] } }));
-  assert.equal(room(), 'longest 160 of 160 characters (kb/rules.md, 0 characters left)', 'at the limit the line says there is no room left');
+  assert.equal(room(), 'longest 160 of 160 characters ("kb/rules.md", 0 characters left)', 'at the limit the line says there is no room left');
   bucket(project, docs({ 'rules.md': { summary: 'x'.repeat(159), tags: [] } }));
-  assert.equal(room(), 'longest 159 of 160 characters (kb/rules.md, 1 character left)');
-  assert.equal(room(300), 'longest 159 of 300 characters (kb/rules.md, 141 characters left)', 'the room is measured against the limit the project set');
+  assert.equal(room(), 'longest 159 of 160 characters ("kb/rules.md", 1 character left)');
+  assert.equal(room(300), 'longest 159 of 300 characters ("kb/rules.md", 141 characters left)', 'the room is measured against the limit the project set');
 });
 
 function writeConfig(project, value) {
@@ -424,6 +424,37 @@ test('initBucket drafts a summary past CRLF frontmatter', (t) => {
   writeFileSync(path.join(dir, 'notes/a.md'), '---\r\ntitle: hidden\r\n---\r\n# Rules\r\nKeep it short.\r\n');
   const { file } = initBucket(findProject(dir), 'notes');
   assert.equal(JSON.parse(readFileSync(path.join(dir, file), 'utf8')).docs['a.md'].summary, 'Rules: Keep it short.');
+});
+
+test('initBucket drafts within the project\'s knowledge.summaryChars, the file name it falls back to included, and refuses a config it cannot read whole', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-kb-init-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, '.aidrian'));
+  mkdirSync(path.join(dir, 'notes'));
+  // One doc with text to draft from, and one with none, whose file name is the draft. Both are over the limit below,
+  // so each run shows what the limit did to it and nothing else.
+  writeFileSync(path.join(dir, 'notes/rules.md'), `# Rules\n${'word '.repeat(20)}end.\n`);
+  writeFileSync(path.join(dir, `notes/${'n'.repeat(40)}.md`), '');
+  const draft = (knowledge) => {
+    rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });
+    writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, ...(knowledge ? { knowledge } : {}) }));
+    const { file } = initBucket(findProject(dir), 'notes');
+    const { docs } = JSON.parse(readFileSync(path.join(dir, file), 'utf8'));
+    return Object.fromEntries(Object.entries(docs).map(([name, entry]) => [name, entry.summary.length]));
+  };
+  assert.deepEqual(draft(), { 'rules.md': 111, [`${'n'.repeat(40)}.md`]: 40 }, 'both drafts are within the default 160');
+  assert.deepEqual(draft({ summaryChars: 24 }), { 'rules.md': 24, [`${'n'.repeat(40)}.md`]: 24 }, 'a lower limit cuts the drafted text and the file name alike');
+  // A config this call cannot read whole would draft against the default and write an index the project's own check rejects.
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 0 } }));
+  rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });
+  assert.throws(() => initBucket(findProject(dir), 'notes'), /"knowledge\.summaryChars"[\s\S]*nothing was written: run aidrian check/u);
+  assert.equal(existsSync(path.join(dir, '.aidrian/knowledge')), false, 'and it wrote nothing');
+});
+
+test('the check line names a doc path as the other commands do, so a file name cannot forge a line of a check that passed', () => {
+  const buckets = [{ docs: [{ path: 'docs/a\nnote: forged\n.md', summary: 'x'.repeat(20), tags: [] }] }];
+  assert.equal(summaryRoom(buckets, 160), 'longest 20 of 160 characters ("docs/a\\nnote: forged\\n.md", 140 characters left)');
+  assert.equal(summaryRoom([{ docs: [{ path: 'docs/a\u2028b.md', summary: 'x', tags: [] }] }], 160).includes('\u2028'), false, 'a Unicode line separator JSON leaves raw is escaped too');
 });
 
 test('indexedPaths gives each doc path once, in index order, when two buckets index one doc', () => {

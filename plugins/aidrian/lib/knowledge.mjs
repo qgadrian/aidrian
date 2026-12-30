@@ -10,7 +10,11 @@ import { fileBytes, insidePath, isDirectory, isFile, isObject, joinedInside, lin
 const BUCKET_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TAG = /^[a-z][a-z0-9_]*$/;
 // What to do instead of cutting a word out of a summary, since search reads the path and the tags as well (searchKnowledge).
-const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either needs no place in the summary';
+// It still matches without the word in the summary; only the score the summary adds, and so the order among as many
+// matches, is lost, which is why this says matched rather than ranked.
+const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either is still matched without it';
+// A path as a diagnostic names it, quoted as JSON and with the characters JSON leaves raw escaped (screen-check.mjs).
+const quotedPath = (file) => JSON.stringify(file).replace(/[\u007f-\u009f\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 // Returns { config, buckets, errors, indexErrors, indexed, warnings } for a project from lib/project.mjs, reading every
 // knowledge source in order. `errors` also holds the problems of the root files and of config.json, so one call checks
@@ -381,7 +385,9 @@ export function summaryRoom(buckets, summaryChars) {
   const docs = indexRows(buckets);
   const longest = docs.reduce((most, doc) => (doc.summary.length > most.summary.length ? doc : most), { path: null, summary: '' });
   const left = summaryChars - longest.summary.length;
-  const where = longest.path === null ? 'no doc indexed' : `${longest.path}, ${left} character${left === 1 ? '' : 's'} left`;
+  // This line is printed on success, so the path is quoted as JSON, as the other commands name a path (screen-check.mjs):
+  // a line break or an ESC in a doc's name cannot start a line of its own in the output of a check that passed.
+  const where = longest.path === null ? 'no doc indexed' : `${quotedPath(longest.path)}, ${left} character${left === 1 ? '' : 's'} left`;
   return `longest ${longest.summary.length} of ${summaryChars} characters (${where})`;
 }
 
@@ -413,7 +419,11 @@ export function searchKnowledge(buckets, words, limit = 8) {
 // would land in a committed index; it is left out, with a warning.
 export function initBucket(project, folder) {
   const { root } = project;
-  const { summaryChars } = loadConfig(project).config.knowledge;
+  // The limit the drafts are cut to is the project's, so a config this call cannot read whole stops it: drafting against
+  // the default would write summaries the project's own limit then rejects, or cut text the project had room for.
+  const { config, errors } = loadConfig(project);
+  if (errors.length) throw new Error([...errors, 'nothing was written: run aidrian check'].join('\n'));
+  const { summaryChars } = config.knowledge;
   const rel = insidePath(root, '', folder);
   if (rel && !existsSync(path.join(root, rel))) {
     throw new Error(`${folder}: no such folder in the project; create it and add your docs (mkdir ${rel}), or pass the folder that holds them`);
@@ -430,7 +440,10 @@ export function initBucket(project, folder) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
       continue;
     }
-    const summary = draftSummary(readFileSync(path.join(root, doc), 'utf8'), summaryChars) || path.basename(doc, '.md');
+    // The limit holds for the file name a doc with no heading and no sentence falls back to, as it does for a draft read
+    // from the doc: either way the index this writes must pass the check that reads it.
+    const drafted = draftSummary(readFileSync(path.join(root, doc), 'utf8'), summaryChars) || path.basename(doc, '.md');
+    const summary = cutTo(drafted, summaryChars);
     docs[doc.slice(rel.length + 1)] = { summary, tags: [] };
   }
   if (Object.keys(docs).length === 0) throw new Error([...warnings, `${rel}: has no .md files`].join('\n'));
@@ -457,8 +470,12 @@ function draftSummary(text, summaryChars) {
     sentence = /^.*?[.!?](?=\s|$)/.exec(prose)?.[0] ?? prose;
     break;
   }
-  const summary = [heading, sentence].filter(Boolean).join(': ').replace(/\s+/g, ' ');
-  return summary.length > summaryChars ? `${summary.slice(0, summaryChars - 1).trimEnd()}…` : summary;
+  return cutTo([heading, sentence].filter(Boolean).join(': ').replace(/\s+/g, ' '), summaryChars);
+}
+
+// `text` within `summaryChars` characters, the last one an ellipsis where it was cut.
+function cutTo(text, summaryChars) {
+  return text.length > summaryChars ? `${text.slice(0, summaryChars - 1).trimEnd()}…` : text;
 }
 
 function writeJson(file, value) {

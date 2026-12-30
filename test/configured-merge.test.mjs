@@ -531,6 +531,10 @@ test('the rule answers provenance and shape as two questions, and names no chara
   assert.ok(configuredNotice.includes('Not checked: the argument itself, before that first call, and\nthe host part of any reference'),
     'the rule still implies the unchecked values are checked');
   assert.ok(configuredNotice.includes("report it as given, and stop when the gate's answer names anything else"), 'the residual names no consequence');
+  // The whole point of this axis: the unchecked-ness holds WHATEVER the value came from. A rule that said the forge's
+  // own answers arrive checked would be the source framing again, deciding shape by provenance.
+  assert.ok(configuredNotice.includes("So a reference reaches the first command unchecked whatever it came from, a person's\npaste included"),
+    'the rule decides shape by provenance again, which is the conflation this axis exists to undo');
   assert.doesNotMatch(configuredNotice, /one that fails the steps' own check stops the run/u, 'the wording that implied coverage of every value is back');
   // Said once and generally: no character, no format, no length. Enumerating is the instrument that failed three times
   // on the provenance axis, and this axis is where the first replaced rule was right.

@@ -1,7 +1,8 @@
 // The plans a session marked: `plans.jsonl` in its session folder (lib/session-folder.mjs APPENDED_FILES), one row
 // `{ at, kind: "plan", plan }` for each plan an `aidrian plan set` or `aidrian plan record` that exited 0 marked first (lib/plan-cli.mjs),
-// `plan` the plan's file name in the state folder's `plans/`. Display data only: the `progress` section of
-// `aidrian session snapshot` reads it, through markedGroups, and no hook, gate, skill, or agent decides anything from it.
+// and one more beside it after a clock set back (recordPlanMark), `plan` the plan's file name in the state folder's
+// `plans/`. Display data only: the `progress` section of `aidrian session snapshot` reads it, through markedGroups,
+// and no hook, gate, skill, or agent decides anything from it.
 // docs/project-folder.md#marking-a-plan, docs/handoff.md#plan-progress. This file names no host: the caller gives the
 // session its host named.
 
@@ -29,10 +30,13 @@ export const isPlanRow = (row) => row !== null && typeof row === 'object' && !Ar
 // Appends the row of the plan `plan`, a file name, to the plans record of `session` under the state folder `state`,
 // whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows. A plan the record already
 // holds a row of, dated at or before `now`, is not written again: the reader keeps one name a plan, and a handoff's
-// cutoff asks only whether a row of it is dated before the hop, which the first row answers. So the record holds one
-// row a plan, its first, and marking one plan again and again never fills the file and compacts another plan's mark
-// away. A row dated after `now`, as a clock set back leaves, is one the reader hides, so it holds no mark and a new
-// row is written beside it. Returns whether the record holds the mark. Never throws.
+// cutoff asks only whether a row of it is dated at or before the hop, which the first row answers. So while the clock
+// runs forward the record holds one row a plan, its first, and marking one plan again and again never fills the file
+// and compacts another plan's mark away. A row dated after `now`, as a clock set back leaves, holds no mark: the
+// snapshot hides it while it is more than 60 seconds ahead of the snapshot's clock (session-links.mjs AHEAD_MS), and
+// an ancestor's cutoff drops it once it is dated after that ancestor's hop, at any distance. So a second row of the plan
+// is written beside it, and that append, like any, can compact the record when it reaches PLANS_MAX_BYTES.
+// Returns whether the record holds the mark. Never throws.
 export function recordPlanMark({ state, checkouts, session, plan, now = new Date() }) {
   try {
     const row = { at: now.toISOString(), kind: 'plan', plan };

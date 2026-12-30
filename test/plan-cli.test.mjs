@@ -707,8 +707,9 @@ test('marking one plan again and again keeps the other plan`s mark and the first
   assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [['a-plan.md', '2026-11-18T08:00:00.000Z'], ['b-plan.md', '2026-11-18T08:01:00.000Z']]);
 });
 
-// A row dated ahead of the mark, as a clock set back leaves, is one the reader hides and a handoff's cutoff drops, so
-// it holds no mark: were it to suppress the new row, the plan would stay unmarked until the clock caught up with it.
+// A row dated ahead of the mark, as a clock set back leaves, holds no mark: the snapshot hides it while it is more than
+// 60 seconds ahead of its clock, as this 20 minutes is, and a handoff's cutoff drops it once it is dated after the hop.
+// Were it to suppress the new row, the plan would stay unmarked until the clock caught up with it.
 test('a row of the plan dated after the mark, from a clock set back, does not hold it: the mark writes a row of its own', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));

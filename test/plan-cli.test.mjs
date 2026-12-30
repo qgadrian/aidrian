@@ -11,6 +11,7 @@ import test from 'node:test';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { planCommand } from '../plugins/aidrian/lib/plan-cli.mjs';
 import { isPlanRow, PLANS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -702,7 +703,7 @@ test('a mark with no host session, or one refused, records nothing', async (t) =
   assert.equal(planMarks(fx, 'ses_A'), null, 'a refusal writes no row');
 });
 
-test('a plans record the session folder refuses, a symlink or a named pipe, leaves the mark, its output, and its exit as they were, and says so once', { skip: process.platform === 'win32' && 'POSIX folder modes' }, async (t) => {
+test('a plans record the session folder refuses, a symlink or a named pipe, leaves the mark, its output, and its exit as they were, and says so once', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}POSIX folder modes` }, async (t) => {
   const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
   const quiet = fixture(t);
   const expected = await quiet.run('set', quiet.file, 'S1', 'complete');

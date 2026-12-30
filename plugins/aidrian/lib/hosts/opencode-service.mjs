@@ -10,7 +10,8 @@
 // design, for the caller to hold and hand back to requestPage or serviceClient. A JSON dump or an inspection of the
 // route shows its origin alone: its `toJSON` and its inspector, both non-enumerable, leave the header out. The header
 // itself stays an ordinary property, which test/opencode-service-route.test.mjs reads as one. Past those two, it goes into the request and nowhere else: no usage
-// result, thrown error or diagnostic output of this module carries it, and neither does Node's HTTP debug output.
+// result, thrown error or diagnostic output of this module carries it, and neither does Node's debug output for
+// http, https, net or tls.
 //
 // The request is node:http's (node:https for an https origin) with an agent of its own, never `fetch` or the global
 // agent. Node routes both of those through HTTP_PROXY and HTTPS_PROXY when NODE_USE_ENV_PROXY=1 or --use-env-proxy is
@@ -83,8 +84,9 @@ export const messagePath = (sessionID, query = {}) =>
 // The transport: one GET on a connection of its own, through no proxy, answered in the part of fetch's shape that
 // requestPage reads, `{ ok, status, body }`, where `body` is the response stream. `agent: false` is what keeps the
 // environment's proxy off it: the global agent is the one Node gives the proxy to.
-// The headers are set on the request after it is built, never passed in its options: Node's debug logger
-// (NODE_DEBUG=http) prints those options, the header among them, on 22, 24 and 26, even when the connection fails.
+// The headers are set on the request after it is built, never passed in its options: Node's debug logger prints
+// those options, the header among them, even when the connection fails. Read with the old options, NODE_DEBUG=http
+// printed it on Node 22.18.0 and 24.3.0, and NODE_DEBUG=net on 24.21.0 and 26.13.0, where http alone did not.
 export const send = (url, { headers = {}, signal }) => new Promise((resolve, reject) => {
   const target = new URL(url);
   const request = (target.protocol === 'https:' ? https : http).request(target,

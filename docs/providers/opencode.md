@@ -4485,9 +4485,11 @@ one bounded request, and a message client in the shape `readClientUsage` calls, 
 proof above and the standalone history reader (`lib/hosts/opencode-history.mjs`) are its callers, and it starts no
 process: `test/opencode-service-client.test.mjs` holds that with the same launch spy, beside its own field-set case and
 a case that no usage result, thrown error or diagnostic output carries the password or the header, and one that Node's
-own HTTP debug output (`NODE_DEBUG=http`) carries neither, for this module's reads and the proof's alike: Node 22, 24
-and 26 print a request's options there, even on a refused connection, so the header is set on the request after it is
-built and never passed in them. `readService` and
+own debug output (`NODE_DEBUG=http,https,net,tls`) carries neither, for this module's reads and the proof's alike.
+Node prints a request's options there, even on a refused connection, so the header is set on the request after it is
+built and never passed in them. Which namespace printed the header, read with the old options: `http` on Node 22.18.0
+and 24.3.0, and `net`, with `http` alone printing none of it, on 24.21.0 and 26.13.0. A search of older logs for a
+leaked header covers both `http` and `net`. `readService` and
 `serviceRoute` do return the header, by design, for the caller to hold and hand back to the request; the route's own
 `toJSON` and inspector, both non-enumerable, show its origin alone, so a JSON dump or a logged route leaves the header
 out. The client passes the shared reader's query through verbatim, so the requests are `limit=100&order=asc` and then `limit=100&cursor=<next>`, and a cursor

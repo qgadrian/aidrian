@@ -202,6 +202,23 @@ test('a page past the byte budget is closed where it passes it, never decoded, a
   assert.equal(whole.bytes, Buffer.byteLength(JSON.stringify(whole.page)));
 });
 
+test('the byte budget is shared across pages: two that each fit alone fail together, counting only the first', async () => {
+  // Each page is five MiB of text, under the 8 MiB budget on its own and past it beside the other.
+  const pageOf = (id, next) => Buffer.from(JSON.stringify({
+    data: [{ id, type: 'user', time: { created: 1 }, text: 'x'.repeat(5 * 1024 * 1024) }],
+    cursor: { previous: null, next } }));
+  const pages = [pageOf('msg_one', 'cursor_two'), pageOf('msg_two', null)];
+  assert.ok(pages.every(page => page.length < MAX_BYTES) && pages[0].length + pages[1].length > MAX_BYTES);
+  let asked = 0;
+  const call = async () => ({ ok: true, status: 200, body: [pages[asked++]] });
+  const client = serviceClient({ origin: 'http://127.0.0.1:1', authorization: HEADER }, { call });
+  await client.message.list({ sessionID: 'ses_one', limit: 100, order: 'asc' });
+  await assert.rejects(client.message.list({ sessionID: 'ses_one', limit: 100, cursor: 'cursor_two' }),
+    { message: 'too-large' });
+  assert.deepEqual({ asked, failure: client.failure, pages: client.pages, bytes: client.bytes },
+    { asked: 2, failure: 'too-large', pages: 1, bytes: pages[0].length });
+});
+
 test('the request goes to the service directly, never through a proxy the environment names', { timeout: 20000 }, async t => {
   const { env, asked } = await stub(t);
   // A proxy that records what reaches it and refuses it with 502, so a request sent through it fails. Closing without

@@ -41,7 +41,7 @@ export const CAPTURE_BYTES = 256 * 1024;
 export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this call, so the call does not run.';
 
 // The refusals of Code Mode's outer `execute` on a blocking route (bridge.mjs codeModeRefusal). The wrapper runs only
-// while the registry shows neither Code Mode flag that gives a program calls no hook sees: CODEMODE_FLAG_REFUSAL names
+// while no source shows a Code Mode flag on that gives a program calls no hook sees: CODEMODE_FLAG_REFUSAL names
 // the flags any source shows on, CODEMODE_UNREAD_REFUSAL stands in when the registry's tool list cannot be read, and
 // CODEMODE_CONFIG_REFUSAL when a config document that may set a flag cannot be.
 export const CODEMODE_FLAG_REFUSAL = (flags) => `Blocked: OpenCode's ${flags.join(' and ')} ${flags.length === 1 ? 'flag is' : 'flags are'} on, `

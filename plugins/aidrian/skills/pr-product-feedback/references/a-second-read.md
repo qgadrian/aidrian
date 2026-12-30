@@ -55,9 +55,10 @@ needs no change to the run. Only the quoting changes; the value given is always 
   read under `superseded`, so the comment and the reply can tell a superseded read from the live one. The `head` there
   is the one given as `--read-head`, which the record ties to no patch, and the mark carries no base either, so it says
   neither which comparison was reviewed nor that retiring the item was right. Report such an item as one **this read
-  recorded no finding under that title**, never as one the read found settled or one it did not raise: the match is by
-  title alone, so a finding this read reworded or split retires the item it covers just as a finding it missed retires
-  one it never weighed, and the mark does not say which happened.
+  carries a superseded mark**, never as one the read found settled, one it did not raise, or one it recorded no finding
+  under: the match is by title alone, so a finding this read reworded or split retires the item it covers just as a
+  finding it missed retires one it never weighed, and where two items carry one title the match takes the first, so the
+  read can have returned that title and marked the other. The mark does not say which happened.
 - Nothing is dropped. Every item stays in the record, and the mark names the read that first retired the item; a later
   read that does not find it either leaves that mark as it is. The record keeps the mark that stands, not a history of
   every read: a read that finds the item again takes the mark off, so a retirement after that names only its own read.
@@ -68,12 +69,14 @@ needs no change to the run. Only the quoting changes; the value given is always 
   evidence about it. A later report accounts for an earlier finding through its sidecar's `carried_forward`, which the
   `persona-audit` skill writes.
 
-Report the superseded items in the reply, by title, as the titles this read recorded no finding under, and claim neither
-that it did not raise them nor that they are resolved unless the read itself said so.
+Report the superseded items in the reply by title, and say of each only that it carries a superseded mark. Claim nothing
+about what the read concluded, and do not say the read raised no finding under that title: a mark does not establish
+even that, since where two product-manager items carry one title the match takes the first, so this read can have
+returned that title and marked the other item.
 
-Two things that reply cannot take from the record. The `record` line counts this run's own marks alone, while
-`items --json` lists every item that stands marked, including ones an earlier read retired: a read that finds none of
-them again leaves their marks and prints no superseding clause at all, so the count and the list disagree by design and
-neither is "what this run retired" on its own. And where two product-manager items carry one title, the match takes the
-first, so a mark cannot say which of them the read covered. Report the titles, say which run's line you are quoting, and
+How many of them are this run's, the reply cannot tell from `items --json`. The `record` line's count is exactly this
+run's marks, and `items --json` lists every item that stands marked, earlier reads' included, since a mark a later read
+does not clear stays: a read that finds none of them again leaves their marks and prints no superseding clause. There
+is no field tying the two together, so quote the count as the count and the titles as the marked titles, and never
+present the list as what this run retired. Report the titles, say which run's line you are quoting, and
 leave the rest to the record.

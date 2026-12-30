@@ -73,7 +73,10 @@ claims about `aidrian pr checks`.
   commit holds, the next row's restore takes that edit away again, and the dirty guard reports it only afterwards —
   which is how one file was checked out over a live edit at row 5 of 40. So a change to the target since the run read
   it stops the run before the write, a change anywhere in the tree stops it too, and a file holding neither the
-  mutation nor the bytes the run read is left exactly as it is. Run nothing else that writes in that worktree
+  mutation nor the bytes the run read is left exactly as it is. From the write on it reaches the file through one open
+  handle and never by its name again: a name is resolved at every use, so a check that renames the target, gives it a
+  second name, or puts another file at its name moves neither the write nor the restore onto another file, and whether
+  the name still leads to that file is then a question of its own, answered by a device and an inode. Run nothing else that writes in that worktree
   meanwhile: an agent dispatched to re-read or review the branch is a writer too whenever its verification runs this,
   a proof script, or a formatter, which the `orchestration` skill says in the orchestrator's own words,
   in `references/review-rules.md` § A writer in a worktree.

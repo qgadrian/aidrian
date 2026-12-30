@@ -67,6 +67,9 @@ function repo(t) {
   // this run never read.
   writeFileSync(path.join(dir, 'relinks.mjs'), ["import { readFileSync, renameSync, symlinkSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) { renameSync('src/app.mjs', 'moved.mjs'); symlinkSync('../moved.mjs', 'src/app.mjs'); }", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   writeFileSync(path.join(dir, 'twins.mjs'), ["import { linkSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) linkSync('src/app.mjs', 'src/copy.mjs');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // A check that puts another regular file holding the source's own bytes at the target's name: two names that resolve
+  // to equal paths and hold equal bytes, and only a device and an inode tell the files apart.
+  writeFileSync(path.join(dir, 'replaces.mjs'), ["import { readFileSync, renameSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, `if (!held) { writeFileSync('src/fresh.mjs', ${JSON.stringify(SOURCE)}); renameSync('src/fresh.mjs', 'src/app.mjs'); }`, 'process.exit(held ? 0 : 1);', ''].join('\n'));
   writeFileSync(path.join(dir, 'takes.mjs'), ["import { readFileSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) writeFileSync('src/app.mjs', 'export const theirs = 1;\\n');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
@@ -247,21 +250,32 @@ test('a check that takes the target away, or moves the folder on the way to it, 
   }
 });
 
-test('a file that could not be put back is a status of its own, whatever the check said about it', (t) => {
-  // process-proof: a restore that fails needs a real write to a real file, whose permissions only a filesystem has.
+test('a target the run cannot write to is refused before anything is mutated, and one locked while the check ran still comes back', (t) => {
+  // process-proof: what a write may do to a file is the filesystem's own answer, and only a real file has permissions.
   const { dir, source } = repo(t);
+  // Read-only before the run: the write bit is none of git's business, so `git status` calls the tree clean and the
+  // run gets as far as opening the file, where it finds out that nothing of its own could be written there.
+  chmodSync(path.join(dir, 'src/app.mjs'), 0o400);
+  let refused;
   let ran;
   try {
-    // process-proof: only a real run has a file to leave behind, and a real write to fail at putting it back.
+    // process-proof: opening the file for writing is the run's own step, and a refusal there is an exit status of its own.
+    refused = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, ...CHECKS_SOURCE]);
+    chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
+    // `locks.mjs` takes the write bit away once the mutation is in place, which is after the file was opened: the
+    // handle carries the right to write from the moment it was opened, so the restore is not at the mercy of a check.
+    // process-proof: a handle opened before a check and written through after it is an order only a real run has.
     ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, 'locks.mjs']);
   } finally {
-    // Writable again before the file is read or removed, whatever the run left.
+    // Writable again before the file is read or removed, whatever the runs left.
     chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
   }
-  assert.equal(ran.status, 3, ran.stdout + ran.stderr);
-  assert.match(ran.stderr, /^mutate: src\/app\.mjs could not be put back \(EACCES\): put it right by hand before anything else$/mu);
+  assert.equal(refused.status, 2, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /^mutate: src\/app\.mjs could not be opened to write to it \(EACCES\)\. Nothing was mutated$/mu);
+  assert.doesNotMatch(refused.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
+  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away$/mu);
-  assert.notEqual(source(), SOURCE, 'the file is left as the mutation wrote it, which is what the status says');
+  assert.equal(source(), SOURCE, 'the file is back, though the check took the write bit away while it ran');
 });
 
 test('a write the check made while it ran stops the run before the mutation, and that write stays on disk', (t) => {
@@ -290,22 +304,24 @@ test('a write the check made while it ran stops the run before the mutation, and
   }
 });
 
-test('the restore writes through no path that stopped being the file this run read, whatever bytes it reaches', (t) => {
-  const mutation = SOURCE.replaceAll(NEEDLE, '');
-  for (const [check, holds] of [
-    // The check moves the mutated file away and leaves a link to it: the bytes reached through the path are still the
-    // mutation's, so only the path itself says that a write would land outside the folder this run read in.
-    ['relinks.mjs', (dir) => assert.equal(readFileSync(path.join(dir, 'moved.mjs'), 'utf8'), mutation, 'the file the link leads to is untouched')],
-    // The check gives the target a second name: a write through it would change both paths, where this run read one.
-    ['twins.mjs', (dir) => assert.equal(readFileSync(path.join(dir, 'src/copy.mjs'), 'utf8'), mutation, 'the second name still holds what the first does')],
+test('the file the run opened is the file it puts back, and a name that stopped leading to it is said so', (t) => {
+  for (const [check, says, holds] of [
+    // The check moves the mutated file away and leaves a link to it. The bytes come back in the file the run opened,
+    // wherever the check put it, and the name is what is left for a person.
+    ['relinks.mjs', 'put something else there', (dir) => assert.equal(readFileSync(path.join(dir, 'moved.mjs'), 'utf8'), SOURCE, 'the file the link leads to holds the bytes the run read')],
+    // The check gives the target a second name: one file, two names, and the write reaches both.
+    ['twins.mjs', 'gave it 2 names', (dir) => assert.equal(readFileSync(path.join(dir, 'src/copy.mjs'), 'utf8'), SOURCE, 'the second name leads to the same restored file')],
+    // The check puts another regular file holding the source's own bytes at the name: the paths resolve to the same
+    // place and the bytes there are the bytes the run read, so a reader of either would call the file restored.
+    ['replaces.mjs', 'put something else there', (dir) => assert.equal(readFileSync(path.join(dir, 'src/app.mjs'), 'utf8'), SOURCE, 'what the check put there is left where it is')],
   ]) {
     // process-proof: each of these checks rearranges the paths of the tree it ran in, so each needs a repository of its own.
-    const { dir, source } = repo(t);
-    // process-proof: the path is read again as the command ends, after a check that moved it, which is an order only a real run has.
+    const { dir } = repo(t);
+    // process-proof: a handle outliving a rename is the whole claim, and only a real run holds one across a real check.
     const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, check]);
     assert.equal(ran.status, 3, `${check}: ${ran.stdout}${ran.stderr}`);
-    assert.match(ran.stderr, /^mutate: src\/app\.mjs is no longer the one regular file of its own that this run read, which the check that ran with the mutation in place made it, so nothing is written through it: a write would land where it leads now\. Put it right by hand before anything else$/mu, check);
-    assert.equal(source(), mutation, `${check}: the bytes the path reaches are left as the check left them`);
+    assert.match(ran.stderr, new RegExp(`^mutate: src/app\\.mjs holds the bytes this run read again, but the name no longer leads to that file alone: the check that just ran ${says}\\. Put the name right by hand$`, 'mu'), check);
+    assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place/mu, check);
     holds(dir);
   }
 });

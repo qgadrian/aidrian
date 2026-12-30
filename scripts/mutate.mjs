@@ -35,7 +35,7 @@
 // hole in the same proof, so one command refuses both rather than two that each cover half.
 
 import { spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, readSync, realpathSync, writeSync } from 'node:fs';
 import path from 'node:path';
 
 import { nameFilters } from './run-failures.mjs';
@@ -98,17 +98,20 @@ if (/^node(?:\.exe)?$/u.test(program) && command.includes('--test') && nameFilte
 // One tracked regular file of this worktree, read before anything is written to it: a path git does not track is not
 // brought back by a checkout of HEAD, and a symlink would take the write to wherever it points and give back the link
 // rather than the text, so neither can be restored at all.
+// The stats here and before the write ask for `{ bigint: true }`, because what they answer with is a 64-bit device and
+// inode, and a `Number` holds 53 bits of one exactly: two files of one device can round to the same number
+// (scripts/inode-identity.mjs).
 let kind;
 let real;
 try {
-  kind = lstatSync(file);
+  kind = lstatSync(file, { bigint: true });
   // Where the path leads, parents and all: read again before the write, it says whether the path still leads there.
   real = realpathSync(file);
 } catch (error) {
   refuse(`${file} could not be read (${error.code ?? error.message})`);
 }
 if (!kind.isFile()) refuse(`${file} is no regular file, so what is written to it is not what a restore from HEAD brings back`);
-if (kind.nlink > 1) refuse(`${file} is one of ${kind.nlink} paths holding these very bytes, and a write through it changes every one of them, where a restore from HEAD replaces this path alone`);
+if (kind.nlink > 1n) refuse(`${file} is one of ${kind.nlink} paths holding these very bytes, and a write through it changes every one of them, where a restore from HEAD replaces this path alone`);
 const listed = git('ls-files', '--error-unmatch', '--full-name', '-z', '--', file);
 const paths = listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : [];
 if (paths.length !== 1) refuse(`${file} names ${paths.length === 0 ? 'no file git tracks in this worktree, so a restore from HEAD would not bring it back' : `${paths.length} tracked files, and a mutation is of one`}`);
@@ -155,6 +158,21 @@ if (green.status !== 0) refuse(`the check exited ${green.status} on the file as 
 // What the mutation puts on disk, as bytes, so what is there can be told from it without decoding anything.
 const mutated = Buffer.from(after, 'utf8');
 
+// The whole of an open file, read from its start whatever the handle's position is, and the whole of a buffer written
+// over it. Both loop, because one read or one write answers with how much it did and no rule says that is all of it.
+function contents(fd) {
+  const size = Number(fstatSync(fd, { bigint: true }).size);
+  const buffer = Buffer.alloc(size);
+  let read = 0;
+  for (let got = -1; read < size && got !== 0; read += got) got = readSync(fd, buffer, read, size - read, read);
+  return buffer.subarray(0, read);
+}
+
+function put(fd, data) {
+  ftruncateSync(fd, 0);
+  for (let done = 0; done < data.length;) done += writeSync(fd, data, done, data.length - done, done);
+}
+
 // The file as it was, written back from the very bytes this run read, whatever happened after the write: a checkout of
 // the path out of HEAD puts the committed bytes there instead, which is another agent's loss whenever that agent
 // edited the path while this run held the worktree. It writes over this run's own mutation and over nothing else: a
@@ -162,39 +180,44 @@ const mutated = Buffer.from(after, 'utf8');
 // away. Says so whenever the file did not come back: a mutation left behind is worse than one never made. Defined, and
 // armed for a signal, before the first write, so every path from here on puts the file back.
 function restore() {
+  // Nothing was opened, so nothing was written: every refusal before the write ends through this.
+  if (handle === undefined) return true;
   let standing;
   try {
-    standing = readFileSync(file);
+    standing = contents(handle);
   } catch (error) {
     process.stderr.write(`mutate: ${file} could not be read to put it back (${error.code ?? error.message}): put it right by hand before anything else\n`);
     return false;
   }
-  if (standing.equals(bytes)) return true;
-  // What the path is now, read as late as the bytes are: the check that ran with the mutation in place could have
-  // replaced the target with a link, or given it a second name, and a write through either lands where this run never
-  // read — outside the worktree, where a link leads, or on a path no restore of this one has any business touching.
-  // The bytes above can match through such a path, which is why they decide nothing by themselves.
-  try {
-    const target = lstatSync(file);
-    if (!target.isFile() || target.nlink > 1 || realpathSync(file) !== real) {
-      process.stderr.write(`mutate: ${file} is no longer the one regular file of its own that this run read, which the check that ran with the mutation in place made it, so nothing is written through it: a write would land where it leads now. Put it right by hand before anything else\n`);
-      return false;
-    }
-  } catch (error) {
-    process.stderr.write(`mutate: ${file} could not be read to put it back (${error.code ?? error.message}): put it right by hand before anything else\n`);
-    return false;
-  }
+  if (standing.equals(bytes)) return named();
   if (!standing.equals(mutated)) {
     process.stderr.write(`mutate: ${file} holds neither this run's mutation nor the bytes it read, so something else wrote it after the mutation landed: it is left as it is, because this run's copy over it would take that write away. Put it right by hand before anything else\n`);
     return false;
   }
   try {
-    writeFileSync(file, bytes);
-    if (readFileSync(file).equals(bytes)) return true;
+    put(handle, bytes);
+    if (contents(handle).equals(bytes)) return named();
     process.stderr.write(`mutate: ${file} does not hold the bytes this run read, though they were written back to it: put it right by hand before anything else\n`);
   } catch (error) {
     process.stderr.write(`mutate: ${file} could not be put back (${error.code ?? error.message}): put it right by hand before anything else\n`);
   }
+  return false;
+}
+
+// The file holds what this run found; whether the **name** still leads to it is a second question, and the answer is no
+// wherever the check moved the target aside, left a link in its place, or gave it a second name. The bytes are back in
+// the file this run mutated either way, and that is all a restore can do, but the tree is then not as this run found
+// it, so it says so and counts as no restore: what is left for a person to put right is the name, not the content.
+function named() {
+  let there;
+  try {
+    there = lstatSync(file, { bigint: true });
+  } catch (error) {
+    process.stderr.write(`mutate: ${file} holds the bytes this run read again, under a name that can no longer be read (${error.code ?? error.message}): the check that just ran moved it. Put the name right by hand\n`);
+    return false;
+  }
+  if (there.isFile() && there.nlink === 1n && there.dev === kind.dev && there.ino === kind.ino) return true;
+  process.stderr.write(`mutate: ${file} holds the bytes this run read again, but the name no longer leads to that file alone: the check that just ran ${there.isFile() && there.nlink > 1n ? `gave it ${there.nlink} names` : 'put something else there'}. Put the name right by hand\n`);
   return false;
 }
 
@@ -244,14 +267,31 @@ if (leads !== real) refuse(`${file} leads to another file now than before the ch
 const since = git('status', '--porcelain');
 if (since.status !== 0) refuse(`git could not read the working tree again before the write (${(since.stderr || since.error?.message || '').trim() || `exit ${since.status}`})`, { ran: true });
 if (since.stdout.trim()) refuse(`the working tree changed while the check ran (${since.stdout.trim().split('\n')[0].trim()}), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation`, { ran: true });
-// The target's own bytes last of all, after git's walk of the tree: a status read is no instant of its own, so an edit
-// that lands after git has looked at this path and before it reports leaves the tree clean, and this read is the one
-// that still sees it. It catches, too, what status cannot see at all, as a path marked assume-unchanged holds. The
-// write that follows is a second instant again, which no read can close without a lock no git command offers; what the
-// order buys is that the narrowest window is the last one.
+
+// From here the file is reached by an open handle and never by its name again. A name is resolved at every use, so a
+// path validated and then written to is two files whenever something moved it in between, and nothing between a read
+// and a write of a name can be made one step; a handle is the file it was opened on, whatever the name comes to mean
+// later. The write, the read back, and the restore all go through this one, and a check that renames the target, gives
+// it a second name, or puts another file at its name can move none of them onto something else.
+// It is opened after git's walk of the tree, so the reads this run ends on are its own and take no process's time.
+let handle;
+try {
+  handle = openSync(file, 'r+');
+} catch (error) {
+  refuse(`${file} could not be opened to write to it (${error.code ?? error.message})`, { ran: true });
+}
+// The handle's own file, against the one this run read: a device and an inode say that it is that file, where a
+// resolved path only says that both names led somewhere equal.
+const held = fstatSync(handle, { bigint: true });
+if (!held.isFile() || held.nlink > 1n || held.dev !== kind.dev || held.ino !== kind.ino) {
+  refuse(`${file} is not the one regular file of its own this run read any more, which the check that just ran made it: ${held.isFile() && held.nlink === 1n ? 'another file stands at that name' : held.isFile() ? `it is one of ${held.nlink} names for these bytes` : 'it is no regular file'}`, { ran: true });
+}
+// The target's own bytes last of all: a status read is no instant of its own, so an edit landing after git has looked
+// at this path and before it reports leaves the tree clean, and this read is the one that still sees it. It catches,
+// too, what status cannot see at all, as a path marked assume-unchanged holds.
 let onDisk;
 try {
-  onDisk = readFileSync(file);
+  onDisk = contents(handle);
 } catch (error) {
   refuse(`${file} could not be read again before the write (${error.code ?? error.message})`, { ran: true });
 }
@@ -259,14 +299,14 @@ if (!onDisk.equals(bytes)) refuse(`${file} changed since this run read it, while
 
 // A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
 try {
-  writeFileSync(file, after);
+  put(handle, mutated);
 } catch (error) {
   undo(`${file} could not be written (${error.code ?? error.message})`);
 }
 // Read back what was written, by the rule in docs/test-practice.md: a verdict stands on the file as it is now.
 let written;
 try {
-  written = readFileSync(file, 'utf8');
+  written = contents(handle).toString('utf8');
 } catch (error) {
   undo(`${file} could not be read back after the write (${error.code ?? error.message})`);
 }

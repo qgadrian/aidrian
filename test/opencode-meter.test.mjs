@@ -199,8 +199,15 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
   assert.equal(contextBreakdown(reading).find(row => row.label === 'Work').tokens, 4000,
     'and a reading taken before the index was read counts them as ordinary reads');
 
+  // A project with an index whose session read no doc yet still shows the row, at 0%, so a missing
+  // row never stands for a count of nothing.
+  const unread = contextBreakdown({ parts: [part('chat', 100, 'hello')] }, docs);
+  assert.deepEqual(unread.find(row => row.label === 'Knowledge'), { label: 'Knowledge', tokens: 0, percent: 0 });
+  assert.equal(unread.reduce((total, row) => total + row.percent, 0), 100, 'and the rows still divide the reading whole');
+
   // What is not a read of this project's doc, each of which leaves its tokens in Work.
-  const only = (parts, index) => contextBreakdown({ parts }, index).find(row => row.label === 'Knowledge')?.tokens;
+  // An indexed project keeps its Knowledge row at 0, so a part left in Work reads as no tokens here.
+  const only = (parts, index) => contextBreakdown({ parts }, index).find(row => row.label === 'Knowledge')?.tokens || undefined;
   const doc = paths[0];
   assert.equal(only([part('files', 10, doc, 'read')], docs), 10, 'the read this is measured against');
   assert.equal(only([part('files', 10, doc, 'edit')], docs), undefined, 'an edit is no read of the doc');

@@ -1947,7 +1947,8 @@ documents the host loads, the global and project `AGENTS.md` and `CLAUDE.md`; `K
 project's own knowledge docs, below; `Work` is the rest of the file reads, the shell output and the
 code-mode results; `Chat` is messages, thinking and subagent results; `Summary` is a compaction
 checkpoint; and `Other` is the remainder, including a bucket a later OpenCode adds, so the rows
-always account for the whole reading. A group holding nothing in the context has no row.
+always account for the whole reading. A group holding nothing in the context has no row, except
+`Knowledge`: a project with a knowledge index always shows it, at `0%` until the session reads a doc.
 
 `Knowledge` counts the project's knowledge docs this session read, carved out of `Work` rather than
 added to it, so the rows still add up. The cockpit asks `aidrian-knowledge index` for the project's

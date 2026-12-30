@@ -111,20 +111,27 @@ test('a private probe under a guarded checkout sees only its own destination as 
     { tool_call_id: 'call_2', content: JSON.stringify({ sessionID, directory: start }) },
     { tool_call_id: 'call_3', content: `${start}\n` }];
   verify(rows, results, project);
-  const blocked = [rows[0], rows[5]];
-  const replies = [{ tool_call_id: 'call_0', content: JSON.stringify({ error: {
-    message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.',
-  } }) }, { tool_call_id: 'call_1', content: `${start}\n` }];
+  // OpenCode 2.7.0 standalone with the merge guards, 2026-12-30: the outer execute ran, the bridge refused the inner
+  // move, and Code Mode handed the program's thrown refusal back as the call's result. Paths replaced.
+  const blocked = [rows[0], { ...rows[1], translation: undefined }, rows[5]];
+  const replies = [{ tool_call_id: 'call_0',
+    content: 'Error: Blocked: aidrian cannot check all permissions for an OpenCode session move.\n    at <program>:1:14' },
+  { tool_call_id: 'call_1', content: `${start}\n` }];
   verifyRefusal(blocked, replies, start);
-  const current = row => ({ ...row, version: '2.6.6' });
+  const current = row => ({ ...row, version: '2.7.0' });
   verify(rows.map(current), results, project);
   verifyRefusal(blocked.map(current), replies, start);
   assert.throws(() => verify(rows.with(1, current(rows[1])), results, project));
-  assert.throws(() => verifyRefusal(blocked.with(1, current(blocked[1])), replies, start));
-  assert.throws(() => verifyRefusal([rows[0], rows[1], rows[5]], replies, start));
-  assert.throws(() => verifyRefusal([rows[0], rows[2]], replies, start));
-  assert.throws(() => verifyRefusal(blocked, [replies[0], results[1]], start));
-  assert.throws(() => verifyRefusal(blocked, [results[0], replies[1]], start));
+  assert.throws(() => verifyRefusal(blocked.with(1, current(blocked[1])), replies, start), 'one row of another version');
+  assert.throws(() => verifyRefusal([rows[0], rows[5]], replies, start), 'the inner move never reached the hook');
+  assert.throws(() => verifyRefusal([rows[0], { ...rows[1], codemode: false }, rows[5]], replies, start), 'the move out of code mode');
+  assert.throws(() => verifyRefusal([rows[0], rows[2], rows[5]], replies, start), 'a shell where the move was');
+  assert.throws(() => verifyRefusal([rows[0], rows[1], rows[2]], replies, start), 'the next shell in the target');
+  const unknown = { tool_call_id: 'call_0', content: JSON.stringify({ error: {
+    message: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } }) };
+  assert.throws(() => verifyRefusal(blocked, [unknown, replies[1]], start), 'the wrapper refused, the round-1 shape');
+  assert.throws(() => verifyRefusal(blocked, [results[0], replies[1]], start), 'the move ran');
+  assert.throws(() => verifyRefusal(blocked, [replies[0], results[1]], start), 'the shell moved');
   for (const [index, change] of [[1, { namespace: 'opencode' }], [2, { root: 'ses_other' }], [2, { cwd: start }]]) {
     const changed = structuredClone(rows);
     Object.assign(changed[index], change);

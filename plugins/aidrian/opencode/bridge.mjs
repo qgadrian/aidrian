@@ -55,14 +55,15 @@ import { fileURLToPath } from 'node:url';
 
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
-import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
+import { codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { readServiceUsage } from '../lib/hosts/opencode-service.mjs';
+import { configExperimental } from '../lib/hosts/opencode-setup.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, settledTurn, skipped } from './call.mjs';
 import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
-import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
+import { appendContext, BLOCKING_HOOK, CODEMODE_CONFIG_REFUSAL, CODEMODE_FLAG_REFUSAL, CODEMODE_UNREAD_REFUSAL, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
 import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, noticeHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
@@ -140,6 +141,9 @@ async function registerAll(context, seams) {
     shellWakeTurn: seams?.shellWakeTurn,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
     reviewTurns: new Map(), launched: new Map(),
+    // Where the Code Mode flags are read from beside the registry's tool list (codeModeRefusal): the service's own
+    // environment, read on each call, and its config documents, read once here for this setup's Location.
+    flagEnv: env, configFlags: configFlagsOf(env, context?.location?.directory),
   };
   const hooks = new Set(routes.map((route) => events[route.event]));
   // A PreToolUse context reaches the model with its call's result, so a routed before-hook registers the after-hook too.
@@ -314,6 +318,47 @@ function lost(trace, notices, hook, scripts, what) {
   notices.push(`OpenCode did not register aidrian's ${hook} hook, so ${said} in this session.`);
 }
 
+// The Code Mode flags the config documents for the Location at `root` turn on, { flags, unread }, or null when the
+// read itself failed, which codeModeRefusal reads as unreadable.
+function configFlagsOf(env, root) {
+  try {
+    const { experimental, unread } = configExperimental({ env, root });
+    return { flags: [...new Set(experimental.flatMap(configCodeModeFlags))].sort(), unread };
+  } catch {
+    return null;
+  }
+}
+
+// The longest the bridge waits on the registry's tool list before it reads the list as unreadable.
+const TOOL_LIST_MS = 5000;
+
+// The refusal of Code Mode's outer `execute` on the blocking hook, or null when it may run: it runs only while no source
+// shows a Code Mode flag on. A flag is on when any source shows it: the registry's tool list, read on every call so a
+// flag turned on mid-session counts (codeModeFlags), OPENCODE_FLAGS in the service's environment (envCodeModeFlags),
+// or a config document read at setup (codeModeConfigFlags), since another plugin's tool transform can take a flag's
+// tool out of the list while the flag stays on. A list that cannot be read in time, or a config document that
+// cannot be read, is read as both on, so the wrapper fails closed.
+async function codeModeRefusal(runner) {
+  let timer;
+  try {
+    const list = runner.context?.tool?.list;
+    const tools = typeof list === 'function' ? await Promise.race([
+      Promise.resolve().then(() => list.call(runner.context.tool)),
+      new Promise((resolve) => { timer = setTimeout(resolve, TOOL_LIST_MS, null); timer.unref?.(); }),
+    ]) : null;
+    const listed = codeModeFlags(tools);
+    if (listed === null) return { status: 'codemode', reason: CODEMODE_UNREAD_REFUSAL };
+    const config = runner.configFlags;
+    if (!config || config.unread.length > 0) return { status: 'codemode', reason: CODEMODE_CONFIG_REFUSAL };
+    const flags = [...new Set([...listed, ...envCodeModeFlags(runner.flagEnv?.OPENCODE_FLAGS), ...config.flags])].sort();
+    return flags.length ? { status: 'codemode', reason: CODEMODE_FLAG_REFUSAL(flags) } : null;
+  } catch {
+    return { status: 'codemode', reason: CODEMODE_UNREAD_REFUSAL };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function refuseMove(runner, event) {
   // sessionCall verifies the caller id and supplies no fallback directory.
   // Even a literal directory change has no permission verdict for the native tool.
@@ -347,6 +392,14 @@ function toolSteps(runner, hook, given) {
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
+        // Code Mode's wrapper is judged by the tool calls its program makes, each of which reaches this hook on its own,
+        // and runs only while no flag gives the program a way past the hooks (codeModeRefusal).
+        if (codeModeWrapper(event?.tool, event?.info, event?.codemode)) {
+          const refusal = blocking ? await codeModeRefusal(runner) : null;
+          if (refusal) return { refusal };
+          runner.trace('skip', { status: 'wrapper' });
+          return null;
+        }
         if (blocking && event?.tool === 'opencode_session_move') return refuseMove(runner, event);
         if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;

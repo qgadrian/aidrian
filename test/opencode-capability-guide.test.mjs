@@ -108,19 +108,21 @@ test('the Guards row of the section the unguarded warning names ties the tool ga
 // that no longer says it. What this cannot see is whether the sentences around the citations still draw the same
 // conclusion from them.
 const optionSection = (page) => (anchorSection(page, 'optional-session-guards') ?? []).join(' ').replace(/\s+/gu, ' ');
-const REASON = ['defaults to `false`', 'Code Mode', 'CODEMODE_REFUSAL', 'opencode/output.mjs', 'opencode/bridge.mjs', 'attended work in a task worktree'];
+const REASON = ['defaults to `false`', 'Code Mode', 'codeModeWrapper', 'lib/hosts/opencode-names.mjs', 'opencode/bridge.mjs', 'attended work in a task worktree'];
 // The part of the reason the section said nowhere before it: the rest of `REASON` is wording the setup guidance around
 // it already carried, so only these three tell a section that gives the reason from one that states the default alone.
-const CITED = ['CODEMODE_REFUSAL', 'opencode/output.mjs', 'opencode/bridge.mjs'];
+const CITED = ['codeModeWrapper', 'lib/hosts/opencode-names.mjs', 'opencode/bridge.mjs'];
 
 test('the section that documents the option gives the reason its default is false, with its citations', () => {
   const flat = optionSection(PAGE);
   for (const cited of REASON) assert.ok(flat.includes(cited), `the section gives no ${cited}`);
-  // The two refusals the reason rests on, read from the files it names.
-  const output = read('plugins/aidrian/opencode/output.mjs');
-  assert.match(output, /export const CODEMODE_REFUSAL = /u, 'output.mjs exports no CODEMODE_REFUSAL');
-  assert.match(output, /blocking && event\?\.codemode === true/u, 'the code-mode refusal is not on the blocking route');
-  assert.match(read('plugins/aidrian/opencode/bridge.mjs'), /if \(blocking\) return \{ refusal: \{ status: 'unknown'/u, 'the unknown-tool refusal moved');
+  // What the reason rests on, read from the files it names: the unknown-tool refusal, the wrapper the bridge reads
+  // before it, and no blanket refusal of a code-mode call, which the section says Code Mode is no longer subject to.
+  const bridgeSource = read('plugins/aidrian/opencode/bridge.mjs');
+  assert.match(bridgeSource, /if \(blocking\) return \{ refusal: \{ status: 'unknown'/u, 'the unknown-tool refusal moved');
+  assert.match(bridgeSource, /if \(codeModeWrapper\(event\?\.tool, event\?\.info, event\?\.codemode\)\)/u, 'the bridge reads no Code Mode wrapper');
+  assert.match(read('plugins/aidrian/lib/hosts/opencode-names.mjs'), /export function codeModeWrapper\(/u, 'the leaf exports no codeModeWrapper');
+  assert.doesNotMatch(read('plugins/aidrian/opencode/output.mjs'), /event\?\.codemode === true/u, 'a code-mode call is refused unjudged again');
   // Red: the section states the default alone, as it did before this, and cites nothing for it.
   const stated = PAGE.replace(/The option defaults to `false` for two reasons\.[\s\S]*?where a project is first configured\./u, 'The option defaults to `false`.');
   const bare = optionSection(stated);

@@ -1,0 +1,63 @@
+// The Code Mode proof's verifier (scripts/opencode-codemode-proof.mjs), held to the run it recorded on OpenCode 2.7.0:
+// it accepts that run, and rejects each shape the bridge gave before the wrapper was read as one, or a guard that a
+// code-mode call slipped past.
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { CODEMODE_FLAG_REFUSAL } from '../plugins/aidrian/opencode/output.mjs';
+import { verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
+
+const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-proof.json', import.meta.url), 'utf8'));
+const run = () => structuredClone(recorded);
+
+test('the recorded run: the wrapper ran no route, the tracker guard refused the first write and allowed the rest, and an unidentified tool was refused', () => {
+  assert.equal(verify(run()), '2.7.0');
+});
+
+test('the verifier rejects the wrapper refused, a code-mode call refused unjudged, a write that reached the server, and a lost refusal', () => {
+  const unknown = { step: 'refuse', status: 'unknown' };
+  const changes = {
+    'the wrapper refused as unknown': (r) => { r.trace.splice(3, 1, unknown); },
+    'a code-mode call refused before any guard ran': (r) => { r.trace.splice(4, 3, { step: 'refuse', status: 'codemode' }); },
+    'the first write reached the server': (r) => { r.received.unshift(['save_issue', 'first']); },
+    'the tracker guard allowed the first write': (r) => { r.trace[5].status = 0; r.trace[6] = { step: 'run', script: 'hook-tracker-post.mjs', status: 0 }; },
+    'the program never read the refusal': (r) => { r.results[0].content = JSON.stringify(['inert-probe-complete', { workspace: 'probe' }, 'inert-probe-complete']); },
+    'an inner call out of code mode': (r) => { r.events[1].codemode = false; },
+    'an inner call without its own arguments': (r) => { r.events[3].title = null; },
+    'no wrapper call at all': (r) => { r.events.shift(); },
+    'the unidentified tool ran': (r) => { r.trace.splice(r.trace.findIndex((row) => row.status === 'unknown'), 1); },
+    'the program never read the unidentified tool`s refusal': (r) => { r.results[0].content = r.results[0].content.replace(/"unknown":"[^"]*"/u, '"unknown":"x"'); },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const changed = run();
+    change(changed);
+    assert.throws(() => verify(changed), name);
+  }
+});
+
+// The flagged runs: the bridge's own refusal of the wrapper, as the model reads it, with nothing run inside.
+test('the flagged runs: the wrapper refused for the flag, nothing inside it run, and every other shape rejected', () => {
+  const flagged = (flag) => ({ events: [recorded.events[0]], received: [],
+    trace: [...recorded.trace.slice(0, 3), { step: 'refuse', status: 'codemode' }, { step: 'run', script: 'hook-stop.mjs', status: 0 }],
+    results: [{ role: 'tool', tool_call_id: 'call_root_0', content: JSON.stringify({ error: { message: CODEMODE_FLAG_REFUSAL([flag]) } }) }] });
+  for (const flag of ['codemode_agents', 'full_codemode']) {
+    assert.equal(verifyFlagged(flagged(flag), flag), '2.7.0');
+    assert.throws(() => verifyFlagged(flagged(flag), flag === 'full_codemode' ? 'codemode_agents' : 'full_codemode'), 'another flag named');
+    assert.throws(() => verifyFlagged({ ...flagged(flag), events: recorded.events }, flag), 'the program ran');
+    assert.throws(() => verifyFlagged({ ...flagged(flag), received: [['save_issue', 'first']] }, flag), 'the server saw a call');
+    assert.throws(() => verifyFlagged({ ...run(), results: flagged(flag).results }, flag), 'the wrapper skipped');
+  }
+});
+
+// The flagged runs as OpenCode 2.7.0 recorded them (node scripts/opencode-codemode-proof.mjs --record): with each flag
+// on through OPENCODE_FLAGS the bridge refused the wrapper itself, and the run of one flag is no run of the other.
+const flaggedRecord = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-flagged.json', import.meta.url), 'utf8'));
+
+test('the recorded flagged runs: the wrapper refused for each flag, nothing inside it run', () => {
+  assert.deepEqual(Object.keys(flaggedRecord.runs).sort(), ['codemode_agents', 'full_codemode']);
+  for (const [flag, evidence] of Object.entries(flaggedRecord.runs)) {
+    assert.equal(verifyFlagged(structuredClone(evidence), flag), '2.7.0', flag);
+    assert.throws(() => verifyFlagged(structuredClone(evidence), flag === 'full_codemode' ? 'codemode_agents' : 'full_codemode'), flag);
+  }
+});

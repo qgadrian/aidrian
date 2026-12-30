@@ -12,10 +12,9 @@ import { fileURLToPath } from 'node:url';
 const commands = ['git config --file probe.config core.hooksPath test', 'git config --file probe.config probe.control test'];
 const knowledge = process.argv.includes('--knowledge');
 const startContext = process.argv.includes('--start-context');
-const unknown = process.argv.includes('--unknown');
 import { mergeGuards } from './opencode-merge-probes.mjs';
 const guards = process.argv.includes('--guards');
-if ([knowledge, startContext, unknown, guards].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
+if ([knowledge, startContext, guards].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
 const bridge = new URL('../plugins/aidrian/opencode/bridge.mjs', import.meta.url);
 const reference = fileURLToPath(new URL('../skills/knowledge/references/code-style.md', bridge));
 const template = fileURLToPath(new URL('../skills/adr-writer/references/template.md', bridge));
@@ -27,7 +26,6 @@ const calls = knowledge ? [['skill', { id: 'knowledge' }], ['read', { path: refe
   ['skill', { id: 'adr-writer' }], ['read', { path: template }], ['skill', { id: 'lesson' }], ['skill', { id: 'harness-health' }],
   ['skill', { id: 'session-handoff' }], ['read', { path: brief }], ['read', { path: reread }], ['skill', { id: 'session-continue' }]] :
   commands.map((command) => ['shell', { command }]);
-if (unknown) calls.push(['execute', { code: 'return 42' }]);
 const head = 'a'.repeat(40);
 if (guards) {
   calls.push(['shell', { command: `./gh pr merge 7 --squash --match-head-commit ${head}` }],
@@ -187,7 +185,7 @@ function probeEnv(dir) {
 }
 
 export async function run(stop) {
-  if (stop && (knowledge || startContext || unknown || guards)) throw new Error('Choose one probe mode');
+  if (stop && (knowledge || startContext || guards)) throw new Error('Choose one probe mode');
   const base = realpathSync(tmpdir());
   checkParents(base);
   const root = mkdtempSync(path.join(base, 'aidrian-proof-'));
@@ -251,12 +249,6 @@ export async function run(stop) {
     }
     const trace = lines('trace');
     if (stop) return stop.verify(trace, lines('calls'), observations);
-    if (unknown) {
-      const last = trace.pop();
-      assert.deepEqual([last.step, last.status], ['refuse', 'unknown']);
-      assert.match(JSON.parse(observations[0][2]).error.message, /^Blocked: aidrian cannot identify/u);
-      console.log('OpenCode refused the unmapped execute tool.');
-    }
     const sent = lines('calls');
     if (guards) {
       assert.equal(observations.length, 1);

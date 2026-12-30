@@ -4,13 +4,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
+import { CODEMODE_FLAG_TOOLS, codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { configExperimental } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { SKIP_REQUIRES, SKIP_UNAVAILABLE } from '../scripts/run-failures.mjs';
 
 const MCP = 'linear_save_issue';
@@ -70,6 +71,42 @@ const CASES = [
 
 test('each OpenCode tool reads as its standard name: a built-in by its name, an MCP tool by its info, and null when neither says', () => {
   for (const [tool, info, expected] of CASES) assert.equal(standardToolName(tool, info), expected, JSON.stringify([tool, info]));
+});
+
+test('Code Mode`s execute reads as the wrapper from its own raw info, with no standard name, and nothing else does', () => {
+  // What OpenCode 2.7.0 hands the hooks for the wrapper (scripts/opencode-codemode-proof.mjs,
+  // test/fixtures/opencode-codemode-proof.json): an info named `execute` with no namespace.
+  const outer = { name: 'execute', description: 'Run JavaScript', options: {} };
+  for (const [info, codemode] of [[outer, false], [outer, undefined], [{ name: 'execute' }, false]]) {
+    assert.equal(codeModeWrapper('execute', info, codemode), true, JSON.stringify([info, codemode]));
+    assert.equal(standardToolName('execute', infoRead(info)), null, 'the wrapper does no job a standard name could guard');
+  }
+  const throwing = Object.defineProperty({ name: 'execute' }, 'options', { get() { throw new Error('a getter that throws'); } });
+  // No info, another tool's (a native call renamed `execute`), infoRead's projection, a call inside a program, a
+  // namespaced tool, and any other name are no wrapper.
+  for (const [tool, info, codemode] of [['execute', undefined, false], ['execute', null, false], ['execute', {}, false],
+    ['execute', infoRead(outer), false], ['execute', { name: 'shell', options: {} }, false], ['execute', { name: 'Execute' }, false],
+    ['execute', outer, true], ['execute', { name: 'execute', options: { namespace: 'srv' } }, false], ['execute', throwing, false],
+    ['srv_execute', { name: 'execute', options: { namespace: 'srv' } }, false], ['shell', outer, false], ['Execute', outer, false],
+    [null, outer, false], [undefined, undefined, undefined]]) {
+    assert.equal(codeModeWrapper(tool, info, codemode), false, JSON.stringify([tool, info, codemode]));
+  }
+});
+
+test('the Code Mode flags read from the registry`s tool list: each flag tool with no namespace, and null for a list it cannot read', () => {
+  assert.deepEqual(CODEMODE_FLAG_TOOLS, { structured_output: 'codemode_agents', cancel: 'full_codemode' });
+  assert.ok(Object.isFrozen(CODEMODE_FLAG_TOOLS));
+  const base = [{ name: 'shell' }, { name: 'execute' }, { name: 'interrupt', options: { namespace: 'opencode.session' } }];
+  assert.deepEqual(codeModeFlags(base), []);
+  assert.deepEqual(codeModeFlags([...base, { name: 'structured_output', options: { codemode: false } }]), ['codemode_agents']);
+  assert.deepEqual(codeModeFlags([...base, { name: 'cancel' }]), ['full_codemode']);
+  assert.deepEqual(codeModeFlags([{ name: 'structured_output' }, ...base, { name: 'cancel' }]), ['codemode_agents', 'full_codemode']);
+  assert.deepEqual(codeModeFlags([...base, { name: 'structured_output', options: { namespace: 'srv' } }]), [], 'an MCP tool of the same name is no flag');
+  assert.deepEqual(codeModeFlags([...base, { name: 'constructor' }, { name: '__proto__' }]), []);
+  const throwing = Object.defineProperty({ name: 'cancel' }, 'options', { get() { throw new Error('a getter that throws'); } });
+  for (const list of [undefined, null, {}, 'shell', [null], [{}], [{ name: 7 }], [throwing]]) {
+    assert.equal(codeModeFlags(list), null, JSON.stringify(list));
+  }
 });
 
 test('the info the leaf reads is the tool`s own name and its namespace, as plain JSON, and {} for anything else', () => {
@@ -155,6 +192,9 @@ const REGISTERED = {
 };
 const READING = {
   version: '2.7.0',
+  // What the bridge's Code Mode wrapper rests on (codeModeFacts): one `execute`, inner calls in code mode through the
+  // tool executor, and the tools the two Code Mode flags register, the ones codeModeFlags reads.
+  codemode: { wrappers: 1, inner: true, flagTools: { structured_output: 'codemode_agents', cancel: 'full_codemode' } },
   tools: Object.entries(REGISTERED).flatMap(([namespace, names]) => names.map((name) => effectiveName(name, namespace))).sort(),
 };
 const RECORDED = READING.tools;
@@ -264,8 +304,30 @@ function registeredTools(text) {
       if (row[1] === 'lighthouse') break;
     }
   }
-  if (/\{\s*name:\s*"execute",\s*description:/u.test(text)) { names.add('execute'); shapes.codemode += 1; }
-  return { tools: [...names].sort(), unresolved, shapes };
+  const wrappers = text.match(/\{\s*name:\s*"execute",\s*description:/gu)?.length ?? 0;
+  if (wrappers > 0) { names.add('execute'); shapes.codemode += 1; }
+  return { tools: [...names].sort(), unresolved, shapes, codemode: codeModeFacts(text, value, wrappers) };
+}
+
+// The host facts the bridge's Code Mode wrapper rests on (lib/hosts/opencode-names.mjs codeModeWrapper and
+// codeModeFlags), read from the bundle: `wrappers`, how many tools register under the reserved name `execute`, which
+// must be one; `inner`, whether a call a program makes is handed to the tool executor with `codemode` true under the
+// script's own context, the path on which it reaches execute.before; and `flagTools`, each tool a Code Mode flag's
+// plugin registers only while that flag is on, with its flag. A release that renames these shapes fails the record.
+function codeModeFacts(text, value, wrappers) {
+  const inner = /\{\.\.\.([\w$]+)\.context,id:[\w$]+\.make\(`call_\$\{\1\.context\.messageID\}_\$\{[\w$]+\}`\),codemode:!0\};return yield\*[\w$]+\(/u.test(text);
+  const flagTools = {};
+  const gates = [
+    // The agents plugin returns before it registers anything while its flag is off.
+    [/id:"opencode\.tool\.codemode-agents",effect:.{0,200}?\(yield\*[\w$]+\("(codemode_agents)"\)\)\)return;[^]{0,4000}?\.add\(\{name:([\w$]+|"[^"]+")/u],
+    // The cancel plugin registers its tool only from a transform that returns while its flag is off.
+    [/id:"opencode\.tool\.cancel",[^]{0,4000}?\.current\(\)\.(full_codemode)\.enabled\)return;[\w$]+\.add\(\{name:([\w$]+|"[^"]+")/u],
+  ];
+  for (const [gate] of gates) {
+    const match = gate.exec(text);
+    if (match) flagTools[value(match[2]) ?? match[2]] = match[1];
+  }
+  return { wrappers, inner, flagTools };
 }
 
 // What says a file is the host's own executable with its bundle in it, neither of which any registration shape above
@@ -319,11 +381,12 @@ test('the record of what OpenCode registers is what the installed OpenCode regis
     const bundle = bundleText(INSTALLED);
     assert.ok(bundle, `${INSTALLED} answers as opencode ${version}, carries neither ${MARKERS.join(' nor ')}, and names no absolute path`
       + ` this could follow, one hop, to an executable that carries both (${statSync(INSTALLED).size} bytes), so the record went unread`);
-    const { tools, unresolved, shapes } = registeredTools(bundle.text);
+    const { tools, unresolved, shapes, codemode } = registeredTools(bundle.text);
     assert.deepEqual(Object.entries(shapes).filter(([, found]) => found === 0).map(([shape]) => shape), [],
       `these shapes of ${bundle.file} match nothing, so the reader above is what broke, not the record: ${READ} by hand`);
     assert.deepEqual(unresolved, [], `a registration whose name this could not read, so ${READ} by hand`);
-    assert.deepEqual({ version, tools }, READING, `the installed OpenCode is not the release this record was read on, or registers other tools, so ${READ}`);
+    assert.deepEqual(READING.codemode.flagTools, CODEMODE_FLAG_TOOLS, 'the record and the leaf name the same flag tools');
+    assert.deepEqual({ version, tools, codemode }, READING, `the installed OpenCode is not the release this record was read on, or registers other tools, so ${READ}`);
   });
 
 test('the reader decides from the file whether it is the host: a launcher reads as the executable it runs, and a script that only prints a version is neither', (t) => {
@@ -346,4 +409,52 @@ test('the reader decides from the file whether it is the host: a launcher reads 
   assert.equal(bundleText(onPath), null, 'a target built from the shim`s own directory is not followed, so the reader claims only that it could not follow it');
   assert.deepEqual(registeredTools(readFileSync(host, 'latin1')).shapes, { registrations: 0, browserRows: 0, codemode: 0 },
     'a bundle whose shapes all stopped matching is the failure above, never a skip');
+});
+
+// The Code Mode facts the record pins, read from a bundle shaped as 2.7.0's: each changes the reading when the host
+// stops doing what the wrapper rests on, so a release that changes one fails the record test instead of passing it.
+test('the Code Mode facts change when the host registers a second execute, stops the code-mode dispatch, or ungates a flag tool', () => {
+  const bundle = [
+    'tool.transform((T)=>T.add({name:"execute",description:"Run JavaScript"}));',
+    'oe={...ge.context,id:gA.make(`call_${ge.context.messageID}_${_}`),codemode:!0};return yield*se(Le,at,Ke,D,oe)',
+    'Uo="structured_output";id:"opencode.tool.codemode-agents",effect:p("CodeModeAgentsPlugin")(function*(e){if(!(yield*Qm("codemode_agents")))return;let s=1;yield*e.tool.transform((qe)=>qe.add({name:Uo,options:{codemode:!1}}))',
+    'b$="cancel";id:"opencode.tool.cancel",effect:p("CancelTool.Plugin")(function*(e){yield*e.tool.transform((T)=>{if(!l.current().full_codemode.enabled)return;T.add({name:b$,options:{codemode:!1}})})',
+  ];
+  const facts = (parts) => registeredTools(parts.join('\n')).codemode;
+  assert.deepEqual(facts(bundle), READING.codemode);
+  assert.equal(facts([...bundle, '{name:"execute",description:"x"}']).wrappers, 2, 'a second tool under the reserved name');
+  assert.equal(facts(bundle.with(1, 'oe={...ge.context,id:gA.make(`call_${ge.context.messageID}_${_}`)};return yield*se(Le,at,Ke,D,oe)')).inner, false,
+    'inner calls no longer marked as code mode');
+  assert.deepEqual(facts(bundle.with(2, bundle[2].replace('if(!(yield*Qm("codemode_agents")))return;', ''))).flagTools, { cancel: 'full_codemode' },
+    'structured_output registered whatever the flag');
+  assert.deepEqual(facts(bundle.with(3, bundle[3].replace('if(!l.current().full_codemode.enabled)return;', ''))).flagTools,
+    { structured_output: 'codemode_agents' }, 'cancel registered whatever the flag');
+});
+
+// OPENCODE_FLAGS and a config's `experimental` as OpenCode 2.7.0's flag resolver reads them (`OQ` in the bundle): the
+// bridge's two sources beside the registry's list, which another plugin's transform can change.
+test('the Code Mode flags OPENCODE_FLAGS and a config document turn on, read as OpenCode reads them', (t) => {
+  for (const [value, expected] of [[undefined, []], ['', []], [7, []], ['codemode_agents', ['codemode_agents']], [' full_codemode ,', ['full_codemode']],
+    ['all', ['codemode_agents', 'full_codemode']], ['all,-codemode_agents', ['full_codemode']], ['-codemode_agents,all', ['full_codemode']],
+    ['codemode_agents,-codemode_agents', []], ['-codemode_agents,codemode_agents', ['codemode_agents']], ['todo,model_speeds,repl', []],
+    ['all,-all', []], ['codemode_agents,-all', ['codemode_agents']]]) {
+    assert.deepEqual(envCodeModeFlags(value), expected, JSON.stringify(value));
+  }
+  for (const [experimental, expected] of [[undefined, []], [null, []], ['x', []], [{}, []], [{ codemode_agents: true }, ['codemode_agents']],
+    [{ codemode_agents: 'yes' }, []], [{ all_flags: true }, ['codemode_agents', 'full_codemode']], [{ all_flags: true, full_codemode: false }, ['codemode_agents']],
+    [{ all_flags: false, full_codemode: true }, ['full_codemode']]]) {
+    assert.deepEqual(configCodeModeFlags(experimental), expected, JSON.stringify(experimental));
+  }
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-codemode-config-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, 'project');
+  for (const folder of [path.join(dir, 'home/.config/opencode'), path.join(project, '.opencode')]) mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(dir, 'home/.config/opencode/opencode.json'), JSON.stringify({ experimental: { codemode_agents: true } }));
+  writeFileSync(path.join(project, '.opencode/opencode.jsonc'), '// a comment\n{ "experimental": { "all_flags": true, }, }');
+  const env = { HOME: path.join(dir, 'home'), OPENCODE_CONFIG_CONTENT: '{"experimental":{"full_codemode":false}}' };
+  assert.deepEqual(configExperimental({ env, root: project }),
+    { experimental: [{ full_codemode: false }, { codemode_agents: true }, { all_flags: true }], unread: [] });
+  writeFileSync(path.join(project, 'opencode.json'), '{ broken');
+  assert.deepEqual(configExperimental({ env: { ...env, OPENCODE_CONFIG_CONTENT: '[1]' }, root: project }).unread.map(({ why }) => why),
+    ['it is no JSONC document', 'it is no JSONC document']);
 });

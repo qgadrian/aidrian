@@ -1645,13 +1645,15 @@ their installation paths. They save no hook payload, environment, `PATH` or sess
 
 ### Optional session guards
 
-The option defaults to `false` for two reasons. With the checks on, a call this host makes in Code Mode, its own
-wrapper for MCP tools, does not run (`CODEMODE_REFUSAL` in `opencode/output.mjs`, returned whenever the call is
-code-mode and the route is the blocking one), and the outer `execute` wrapper is refused as a tool whose standard name
-the bridge cannot read (`opencode/bridge.mjs`), so an install that gained the checks on an upgrade nobody asked for
-would lose wrapped MCP tooling that worked, while native tools keep working and get checked. And the checks are scoped
-to attended work in a task worktree, which is neither merging nor unattended work. The `codemode: false` remedy below
-reaches a wrapped server, and a consumer who never opted in never reads this section, so
+The option defaults to `false` for two reasons. With the checks on, every tool whose standard name the bridge cannot
+read is refused before any route runs (the `unknown` refusal in `opencode/bridge.mjs`): this host's own tools, such as
+`opencode_worktree_create`, `automation_create` and `generate_image`, an MCP tool with no `info`, and each tool of
+[this list](#built-in-tools-no-gate-names-by-a-standard-name), so an install that gained the checks on an upgrade
+nobody asked for would lose tools that worked, while native and MCP tools keep working and get checked. Code Mode is no
+longer among them: the outer `execute` wrapper runs no route (`codeModeWrapper` in `lib/hosts/opencode-names.mjs`),
+and each tool call its program makes reaches the hooks itself and is judged as a direct call is
+([the Code Mode probe](#workflow-probes)). And the checks are scoped to attended work in a task worktree, which is neither
+merging nor unattended work. A consumer who never opted in never reads this section, so
 [the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
 The `harness-setup` skill asks for it there as a question whose default is this one.
 
@@ -1682,8 +1684,10 @@ Keep the existing package reference if it differs. Only the boolean `true` enabl
 
 This adds agent, Bash, file, direct GitHub and tracker checks to `execute.before`, and nothing else: child reports are
 checked at idle either way, and so is the handoff delivery below. It refuses unknown
-tools, including the outer Code Mode `execute` wrapper and session moves. Use `codemode: false` on
-individual MCP servers for direct calls. Ordinary wrapped tools may stop working. Remove the option
+tools and session moves. The outer Code Mode `execute` wrapper runs, and each tool call its program makes is checked
+as a direct call is, so a guard's refusal of one reaches the program as a thrown error. What a program does without a
+tool call, such as `fetch()`, reaches no hook, and while OpenCode's `codemode_agents` or `full_codemode` flag is on
+the wrapper itself is refused ([Limits](#limits)). Remove the option
 to restore the default. Neither mode authorizes merging or unattended work: independent shells can
 start before plugin setup and later plugins can change a checked call. See [Limits](#limits).
 
@@ -2828,11 +2832,14 @@ It refuses a conflicting alias, a changed `agent` or `sessionID`, a dropped mode
 required fields or values other than nonblank strings. The context of a call no hook refused is kept for that call's result
 ([Hook context in a tool result](#hook-context-in-a-tool-result)), so a routed `execute.before` registers
 `execute.after` too, even with no `PostToolUse` route. A call is
-refused when a script does not start, one not on disk when the call checks it included, and when it is made in code
-mode (`codemode` true): no recorded OpenCode session shows this plugin's hooks reading a code-mode call as they read a
-direct one. Neither refusal reads who called: a root session's own call is refused as a subagent's is, since a root
-session carries no agent and is the one caller that merges. A code-mode call is refused before any route runs, so it
-is traced `codemode` whatever a route would have said. The refusal for a script that did not start comes after the
+refused when a script does not start, one not on disk when the call checks it included. That refusal reads no caller:
+a root session's own call is refused as a subagent's is, since a root session carries no agent and is the one caller
+that merges. A call made in code mode (`codemode` true) is judged as a direct one is: OpenCode 2.7.0 hands it to
+`execute.before` under its own name, `info` and arguments before it runs, and a guard's refusal stops it there
+(`node scripts/opencode-codemode-proof.mjs`, [Workflow probes](#workflow-probes)). The outer `execute` wrapper runs no route and is
+traced `skip` with `wrapper`, unless a Code Mode flag that gives a program calls no hook sees is on in any of three
+sources, the registry's tool list, `OPENCODE_FLAGS`, or a config document's `experimental`, or a config document
+cannot be read, when it is refused with status `codemode` ([Limits](#limits)). The refusal for a script that did not start comes after the
 routes answered, and a call can match several: where one of them refused it in words, that refusal is what the caller
 reads, and the startup refusal stands in only where nothing else refused.
 
@@ -3659,7 +3666,7 @@ Which tools exist is a reading, not a rule, so that test records the one it was 
 executable's bundle against it; its comment holds how. The reading on 2.7.0 found no `webfetch` tool, which 2.7.0
 replaced with `fetch()` inside Code Mode, so the leaf's mapping for it serves the releases that still register it.
 
-- `execute`: Code Mode's own tool, which runs a program of other tools; a call inside it reaches the hooks under that tool's name, with `codemode` true.
+- `execute`: Code Mode's own tool, which runs a program of other tools; a call inside it reaches the hooks under that tool's name, with `codemode` true, and is judged there. The bridge reads the wrapper itself as `codeModeWrapper` and runs no route for it.
 - `structured_output`: how an agent a Code Mode script started returns its result to that script, behind the `codemode_agents` flag.
 - `opencode_session_*`: `create`, `rename`, `move` and `prompt` a session, `search` and `read` sessions behind the
   `sqlite_fts` flag, and `interrupt` one behind the `full_codemode` flag. `move` into a directory inside a worktree the
@@ -3827,8 +3834,8 @@ attempted, so nothing registered after it can change what it says.
 | `unregistered` | Once per setup if the event subscription is missing or fails, including during delivery | `session.deleted`, without event data or error text |
 | `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk | The OpenCode hook, such as `execute.after`, or `missing` for a script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored. The `script` field is an optional attribution, not a measure of the loss: where the bridge can attribute the refusal to a named script it writes one row for each, and where it cannot it writes a single row with no `script`, which the hook in the status identifies. A scriptless row is never evidence that no script was lost, since the refused callback can be one that runs scripts. `test/opencode-bridge.test.mjs` holds rows of both shapes |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses the call, a root session's own as much as a subagent's |
-| `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
-| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (a call in code mode) |
+| `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `wrapper` (Code Mode's outer `execute`, before and after the call, whose program's own calls are each judged), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
+| `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (Code Mode's outer `execute` while `codemode_agents` or `full_codemode` is on in the registry's tool list, `OPENCODE_FLAGS`, or a config document's `experimental`, or while the tool list or a config document cannot be read ([Limits](#limits))) |
 | `send-back` | A session a stop route sent back, once the session admitted the message | `stop` |
 
 - No `setup` line: OpenCode did not load the plugin, or the variable is not in its plugins' environment. Check the
@@ -4664,6 +4671,32 @@ Work only in an attended task worktree. A person reviews and merges the pull req
 it is evidence of one judged call, not a licence. The [hook table](#hooks)
 distinguishes installed routes from test routes. Scripted probes verify the calls and results
 named below, not independent model decisions, real tracker updates or publication on GitHub.
+
+**Code Mode reaches the hooks only through its tool calls.** With session guards on, the outer `execute` runs no
+route and each tool its program calls is judged when it reaches `execute.before` ([the Code Mode probe](#workflow-probes)).
+What a program does without a tool call reaches no hook, and no guard of this plugin's sees it:
+
+- `fetch()`, which 2.7.0 offers every program in place of the retired `webfetch` tool: an HTTP request from the
+  server's process. No route guards `WebFetch` today, so no check is skipped, but a future one would not see it.
+- `agent()`, `agent.start()` and `llm()`, behind OpenCode's `codemode_agents` flag: a subagent such a call starts
+  meets no `Agent` launch check, no launch record and no brief, and a model call no check at all. The rest of Code
+  Mode's unfinished runtime is behind `full_codemode`. While either flag is on the bridge refuses the outer `execute`
+  itself, with status `codemode`, until a probe shows such a child carries its parent and meets the subagent gates.
+  A plugin reads neither flag directly, so the bridge counts a flag on when any of three sources shows it:
+  - the tool each one registers, `structured_output` and `cancel` (`CODEMODE_FLAG_TOOLS` in
+    `lib/hosts/opencode-names.mjs`), in the registry's `tool.list()`, read on every `execute` call. This catches the
+    flag whatever set it, a local or dev build included, but another plugin's tool transform can take the tool out
+    while the flag stays on;
+  - `OPENCODE_FLAGS` in the service's environment, read on every call as 2.7.0 reads it (`all`, `<flag>`,
+    `-<flag>`; `envCodeModeFlags`);
+  - each config document's `experimental`, `<flag>: true` or `all_flags: true`, read once at setup for the plugin's
+    Location: the files OpenCode reads, and `OPENCODE_CONFIG_CONTENT` (`configExperimental` in
+    `lib/hosts/opencode-setup.mjs`). A managed config and an integration document are no file it reads.
+    A flag turned on only by a local or dev build channel's defaults counts only through the tool list, since the
+    repository records no channel value that marks such a build.
+
+  A list it cannot read in five seconds, an entry of it with no name, or a config document it cannot read refuses
+  the wrapper too. `test/opencode-names.test.mjs` holds each registration to its flag in the installed bundle.
 
 **Worktree removal shares file-edit permission.** OpenCode 2.6.6 [filters tools](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/tool.ts#L637)
 by permission action. Both [file edits](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/tool/plugin/edit.ts#L290-L297)
@@ -5803,21 +5836,26 @@ On OpenCode 2.6.7 the skill description run printed
   whose tool's effective name starts with `mcp__`, has no standard name: its calls run no route and are counted
   unguarded after execution. In tests the before-call hook refuses any unidentified tool with trace status `unknown`
   before route selection, including tools with missing MCP metadata. The same check applies with `sessionGuards`.
-  On OpenCode 2.6.4 `node scripts/opencode-proof.mjs --unknown` verified the refusal of `execute` with
-    `return 42` after the Bash refusal and control. The [installation probe](#install) verifies that
+  Code Mode's outer `execute` is no unidentified tool: it runs no route and is traced `wrapper`. On OpenCode 2.7.0
+  [the Code Mode probe](#workflow-probes) verified the refusal of `opencode_worktree_list` called inside a program, and
+  `node scripts/opencode-direct-proof.mjs --ambiguous` the refusal of direct calls to ambiguous MCP namespaces. The [installation probe](#install) verifies that
     `read`, `glob`, `grep` and `skill` still work with the before-call hook enabled.
 - `node scripts/opencode-mcp-proof.mjs` compared two calls to an inert local MCP server on OpenCode 2.6.4.
   Both reported `codemode: true`. The call inside Code Mode supplied `info` before execution. The top-level
   call that OpenCode repaired supplied `info` only after execution. The flag alone cannot establish identity.
   The default probe records metadata without running guards.
-- With `--enforce`, the test bridge refused both the outer `execute` call and the repaired call without
-  identity. The model received both refusals and the local server received neither call. A second run
-  skipped only the outer `execute` callback, and the identified inner call was refused for being in code mode,
-  before the tracker hook ran, so the server received no call there either and the repaired call stayed blocked.
-  That second run's expectation follows from the bridge's code, not from a recorded session, and the run shows no
-  allowed control: showing one needs a direct MCP call outside code mode, which this probe does not make.
-  The disposable project disables tracker policy and telemetry.
-  This verifies dispatch only. An allowed call through the outer wrapper remains unverified.
+- `node scripts/opencode-codemode-proof.mjs` ran an unmodified install with `sessionGuards: true` and an inert local
+  tracker server on OpenCode 2.7.0. The model made one `execute` call, whose program wrote before reading the
+  workspace, read it, and wrote again. The outer `execute` ran no route (`skip`, `wrapper`). Each inner call reached
+  `execute.before` with `codemode` true, its own name, `info`, and arguments, and ran the agent gate and the tracker
+  guard as a direct call does: the first write was refused with exit 2 and never reached the server, the program
+  caught the refusal as a thrown error, and the read and the retry ran. The program's last call,
+  `tools.opencode.worktree_list`, which no standard name stands for, was refused as `unknown` before any route ran.
+  The server received the read and the retry alone. Two more runs of the same program set `OPENCODE_FLAGS` to
+  `codemode_agents`, then `full_codemode`: each time the bridge refused the outer `execute` with status `codemode`
+  and the flag's name, no inner call reached a hook, and the server received nothing. `test/fixtures/opencode-codemode-proof.json` records that run and `test/opencode-codemode-proof.test.mjs` holds
+  the verifier to it. Until this probe, the bridge refused the outer wrapper as an unidentified tool and every
+  identified call in code mode before any route ran, so a session with the guards on could run no Code Mode program.
   `node scripts/opencode-direct-proof.mjs --ambiguous` checked two direct MCP namespaces on 2.6.4:
   `linear_` and `linear__team`. Both calls reached the model as unidentified-tool refusals. Only the
   unambiguous `linear` control reached the inert server. An earlier plugin callback also renamed a call
@@ -5864,8 +5902,8 @@ On OpenCode 2.6.7 the skill description run printed
 - A real Linear connection was read and written through Code Mode on 2.6.7, from a session of an ordinary install
   whose OpenCode config registers this plugin and one MCP server under the registry name `linear`, which
   `servers.any` of the Linear adapter lists. Every call below was made inside `execute`, so each ran wrapped, and
-  each reached the server: this install asks for no session guards, so no blocking hook was registered and the
-  code-mode refusal (`output.mjs`) never applied. **No tracker rule judged any of these calls**, for two
+  each reached the server: this install asks for no session guards, so no blocking hook was registered (that
+  release of the bridge also refused every code-mode call on a blocking route, a refusal since removed). **No tracker rule judged any of these calls**, for two
   independent reasons: that same missing `sessionGuards: true`, and a project that configures no tracker at all.
   Enforcement over a real connection therefore stays unverified, and verifying it needs `sessionGuards: true` in
   the install's own OpenCode config, which no probe can supply for itself.
@@ -5898,8 +5936,7 @@ On OpenCode 2.6.7 the skill description run printed
   and allowed the configured workspace. Only the allowed call reached the server. Run with `--child` to
   repeat both calls in a `general` child of `build`. The child received the refusal and the control result.
   A separate session read at each call confirmed that both hook inputs carried the dispatch root as
-  `session_id` and the child as `agent_id`. These test bridge runs leave production tool guards off and the
-  refusal of `execute` intact. Run with `--resumed` to repeat both calls after the first child turn finishes,
+  `session_id` and the child as `agent_id`. These test bridge runs leave production tool guards off. Run with `--resumed` to repeat both calls after the first child turn finishes,
   or `--nested` to dispatch through an intermediate child. Both runs verified the original root and the
   calling agent on both hook inputs. Only the configured workspace reached the inert server.
 - Other limits of a before-call route, from the 2.4.1 source:
@@ -5926,10 +5963,11 @@ On OpenCode 2.6.7 the skill description run printed
     and calling session, refuses unresolved or cross-session targets, and records the destination as a literal
     directory change. Replaying those records through `afterChanges` left the unguarded start alone and kept
     both possible folders for the return from main, as for a `cd` outside the repository. This proves translation
-    only. With `--enforce`, the test bridge refused the same outer `execute` request. The model received the
-    refusal, the observer saw no inner move, and `pwd -P` in the same session returned the starting folder.
-    This verifies wrapper refusal only. Replaying the inner callback through the guarded bridge separately
-    verified refusal for unresolved and cross-session moves. Even a verified self-move is refused with status
+    only. With `--enforce`, on 2.7.0, the test bridge ran the outer `execute` as Code Mode's wrapper; the observer
+    saw the inner `opencode_session_move` reach `execute.before` with `codemode` true, the bridge refused it with
+    status `move`, the program received that refusal as a thrown error, and `pwd -P` in the same session returned
+    the starting folder. Replaying the inner callback through the guarded bridge separately verified refusal for
+    unresolved and cross-session moves. Even a verified self-move is refused with status
     `move`: translating the directory change supplies no permission verdict. This applies only when the
     before-call hook is registered. Moves through the API remain unverified.
   - A command in a child session's shell gets no session identity from the shell hook, since the shell's

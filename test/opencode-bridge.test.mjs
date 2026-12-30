@@ -40,7 +40,7 @@ import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDis
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
+import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_CONFIG_REFUSAL, CODEMODE_FLAG_REFUSAL, CODEMODE_UNREAD_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
@@ -108,7 +108,10 @@ const asGiven = (value) => ({ [AS_GIVEN]: value });
 // with no `id` of its own is given with the id asked for, as OpenCode 2.4.1's Session.Info always carries one;
 // `asGiven(value)` gives value as it is. `app` is 2.4.0's { name, version, channel }; `reads` lists the ids it was
 // asked for, and `hooks` each registration by its name.
-function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, toolHook, shellHook, sessionHook, messages = {}, synthetic, subscribe } = {}) {
+// `toolList` is the registry's tool list, `tool.list()`: by default one with no tool a Code Mode flag registers, and none
+// at all when it is null.
+function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, toolHook, shellHook, sessionHook, messages = {}, synthetic, subscribe,
+  toolList = async () => [{ name: 'shell' }, { name: 'execute' }, { name: 'interrupt', options: { namespace: 'opencode.session' } }] } = {}) {
   const hooks = {};
   const reads = [];
   const synthetics = [];
@@ -116,7 +119,7 @@ function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, to
   return {
     ...(app === undefined ? {} : { app }),
     location,
-    tool: { hook: toolHook ?? keep },
+    tool: { hook: toolHook ?? keep, ...(toolList === null ? {} : { list: toolList }) },
     shell: { hook: shellHook ?? keep },
     event: { subscribe: subscribe ?? (() => ({ async *[Symbol.asyncIterator]() {} })) },
     session: {
@@ -270,12 +273,123 @@ test('selectRoutes takes the routes of the hook`s events whose matcher fires on 
 
 test('before execution an unidentified tool is refused even without a matching route or caller identity', async () => {
   const { context, calls } = await bridge({ events: BLOCKING, routes: routesFile('unknown-before.json', [preRoute()]) });
-  for (const tool of ['linear_save_issue', 'execute', 'opencode_models', null]) {
+  for (const tool of ['linear_save_issue', 'opencode_models', 'frobnicate', null]) {
     for (const sessionID of ['ses_main', undefined]) {
       await assert.rejects(context.hooks['execute.before'](beforeEvent({ tool, sessionID })), /cannot identify this OpenCode tool/u);
     }
   }
   assert.equal(calls.length, 0);
+});
+
+// What OpenCode 2.7.0 hands execute.before for Code Mode's own `execute` (scripts/opencode-codemode-proof.mjs).
+const WRAPPER_INFO = Object.freeze({ name: 'execute', description: 'Run JavaScript', options: {} });
+const wrapperEvent = (fields = {}) => beforeEvent({ tool: 'execute', codemode: false, info: WRAPPER_INFO, input: { code: 'return "x"' }, ...fields });
+
+// Code Mode's `execute` does no job of its own: each tool its program calls reaches execute.before itself, in code mode,
+// and is judged there (scripts/opencode-codemode-proof.mjs). So the wrapper runs no route, a `*` one included, while
+// anything that only spells its name stays an unidentified tool: no info, another tool's, a namespace, or code mode.
+test('before execution, with no Code Mode flag on, the wrapper runs no route, and a call that only spells its name is refused', async () => {
+  const trace = path.join(ROOT, 'trace-wrapper-before.jsonl');
+  const { context, calls } = await bridge({ events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+    routes: routesFile('wrapper-before.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
+  const fire = (fields) => context.hooks['execute.before'](wrapperEvent(fields));
+  for (const fields of [{}, { codemode: undefined }, { info: { name: 'execute' } }, { sessionID: undefined }]) await fire(fields);
+  assert.equal(calls.length, 0, 'the wrapper sent nothing to any route');
+  assert.deepEqual(traceLines(trace).filter((line) => line.step !== 'setup').map(({ step, status }) => [step, status]),
+    Array(4).fill(['skip', 'wrapper']));
+  const shellInfo = { name: 'shell', description: 'Run a shell command', options: {} };
+  for (const fields of [{ info: undefined }, { info: null }, { info: {} }, { info: shellInfo }, { info: { name: 'Execute', options: {} } },
+    { codemode: true }, { info: { name: 'execute', options: { namespace: 'srv' } } }]) {
+    await assert.rejects(fire(fields), /cannot identify this OpenCode tool/u, JSON.stringify(fields));
+  }
+  // A native call another plugin renamed to `execute` keeps its own info, so it is refused rather than skipped.
+  await assert.rejects(context.hooks['execute.before'](beforeEvent({ tool: 'execute', info: shellInfo })), /cannot identify this OpenCode tool/u);
+  assert.equal(calls.length, 0);
+});
+
+// The wrapper runs only while the registry shows no Code Mode flag that gives a program calls no hook sees: agent(),
+// agent.start() and llm() behind `codemode_agents`, which registers `structured_output`, and the rest of the runtime
+// behind `full_codemode`, which registers `cancel`. A list that cannot be read is read as both on.
+test('the Code Mode wrapper is refused while the registry shows codemode_agents or full_codemode on, or cannot be read', async (t) => {
+  const tools = (...extra) => async () => [{ name: 'shell' }, { name: 'execute' }, ...extra];
+  const cases = [
+    [tools({ name: 'structured_output', options: { codemode: false } }), CODEMODE_FLAG_REFUSAL(['codemode_agents'])],
+    [tools({ name: 'cancel', options: {} }), CODEMODE_FLAG_REFUSAL(['full_codemode'])],
+    [tools({ name: 'cancel' }, { name: 'structured_output' }), CODEMODE_FLAG_REFUSAL(['codemode_agents', 'full_codemode'])],
+    [async () => { throw new Error('registry gone'); }, CODEMODE_UNREAD_REFUSAL],
+    [() => { throw new Error('registry gone'); }, CODEMODE_UNREAD_REFUSAL],
+    [async () => ({ tools: [] }), CODEMODE_UNREAD_REFUSAL],
+    [async () => [null], CODEMODE_UNREAD_REFUSAL],
+    [null, CODEMODE_UNREAD_REFUSAL],
+  ];
+  for (const [toolList, message] of cases) {
+    const trace = path.join(ROOT, `trace-wrapper-flags-${cases.findIndex(([list]) => list === toolList)}.jsonl`);
+    const { context, calls } = await bridge({ context: fakeContext({ toolList }), events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+      routes: routesFile('wrapper-flags.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
+    await assert.rejects(context.hooks['execute.before'](wrapperEvent()), { message }, message);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(traceLines(trace).filter((line) => line.step === 'refuse').map(({ status }) => status), ['codemode']);
+  }
+  // An MCP server's own tool that shares a flag tool's name is no sign of the flag, and the wrapper runs.
+  const mcp = await bridge({ context: fakeContext({ toolList: tools({ name: 'structured_output', options: { namespace: 'srv' } }) }), events: BLOCKING,
+    routes: routesFile('wrapper-flags-mcp.json', [preRoute()]) });
+  await mcp.context.hooks['execute.before'](wrapperEvent());
+  // A list that never answers is read as unreadable once its wait is up.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hung = await bridge({ context: fakeContext({ toolList: () => new Promise(() => {}) }), events: BLOCKING,
+    routes: routesFile('wrapper-flags-hung.json', [preRoute()]) });
+  const waiting = assert.rejects(hung.context.hooks['execute.before'](wrapperEvent()), { message: CODEMODE_UNREAD_REFUSAL });
+  for (let tick = 0; tick < 20; tick += 1) { await settle(); t.mock.timers.tick(500); }
+  await waiting;
+});
+
+// Another plugin's tool transform can take a flag's tool out of the registry's list while the flag stays on, so the list
+// is one source of three: OPENCODE_FLAGS in the service's environment and the config documents read at setup count too.
+test('the Code Mode wrapper is refused when the list lacks the flag`s tool but the environment or a config turns the flag on', async () => {
+  const route = () => routesFile('wrapper-sources.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]);
+  const fireWith = async (env, toolList) => {
+    const { context, calls } = await bridge({ context: fakeContext(toolList ? { toolList } : {}), events: BLOCKING, env, routes: route() });
+    const result = context.hooks['execute.before'](wrapperEvent());
+    return { result, calls };
+  };
+  for (const [flags, expected] of [['codemode_agents', ['codemode_agents']], ['full_codemode', ['full_codemode']],
+    [' all ', ['codemode_agents', 'full_codemode']], ['all,-full_codemode', ['codemode_agents']], ['todo,codemode_agents,-codemode_agents,full_codemode', ['full_codemode']]]) {
+    const { result, calls } = await fireWith({ ...ENV, OPENCODE_FLAGS: flags });
+    await assert.rejects(result, { message: CODEMODE_FLAG_REFUSAL(expected) }, flags);
+    assert.equal(calls.length, 0);
+  }
+  // The list and the environment together: each names one flag, and the refusal names both.
+  const both = await fireWith({ ...ENV, OPENCODE_FLAGS: 'full_codemode' }, async () => [{ name: 'execute' }, { name: 'structured_output' }]);
+  await assert.rejects(both.result, { message: CODEMODE_FLAG_REFUSAL(['codemode_agents', 'full_codemode']) });
+  // A flag turned off in the environment, or another flag only, leaves the wrapper running.
+  for (const flags of ['', '-codemode_agents,-full_codemode', 'all,-codemode_agents,-full_codemode', 'todo,model_speeds']) {
+    await (await fireWith({ ...ENV, OPENCODE_FLAGS: flags })).result;
+  }
+  // A config document's experimental flags, read at setup from the global config.
+  const home = realpathSync(mkdtempSync(path.join(ROOT, 'flag-home-')));
+  const write = (experimental) => {
+    mkdirSync(path.join(home, '.config/opencode'), { recursive: true });
+    writeFileSync(path.join(home, '.config/opencode/opencode.json'), typeof experimental === 'string' ? experimental : JSON.stringify({ experimental }));
+  };
+  const homeEnv = { ...ENV, HOME: home };
+  for (const [experimental, expected] of [[{ codemode_agents: true }, ['codemode_agents']], [{ all_flags: true }, ['codemode_agents', 'full_codemode']],
+    [{ all_flags: true, codemode_agents: false }, ['full_codemode']]]) {
+    write(experimental);
+    await assert.rejects((await fireWith(homeEnv)).result, { message: CODEMODE_FLAG_REFUSAL(expected) }, JSON.stringify(experimental));
+  }
+  await assert.rejects((await fireWith({ ...ENV, OPENCODE_CONFIG_CONTENT: '{"experimental":{"full_codemode":true}}' })).result,
+    { message: CODEMODE_FLAG_REFUSAL(['full_codemode']) }, 'the inline config document');
+  write('{ "experimental": ');
+  await assert.rejects((await fireWith(homeEnv)).result, { message: CODEMODE_CONFIG_REFUSAL }, 'a config document it cannot read');
+  write({ codemode_agents: false, video_generate: true });
+  await (await fireWith(homeEnv)).result;
+});
+
+test('after a call the Code Mode wrapper is skipped without a read of the registry', async () => {
+  let read = 0;
+  const { calls, fire } = await bridge({ context: fakeContext({ toolList: async () => { read += 1; return [{ name: 'structured_output' }]; } }) });
+  await fire(shellEvent({ tool: 'execute', info: WRAPPER_INFO, input: { code: 'return 1' } }));
+  assert.deepEqual([calls.length, read], [0, 0]);
 });
 
 test('a direct MCP tool sharing the move spelling reaches its own permission route', async () => {
@@ -308,12 +422,13 @@ test('a call whose tool name the leaf cannot read spawns nothing, and the trace 
   const trace = path.join(ROOT, 'trace-unguarded.jsonl');
   const { calls, fire } = await bridge({ env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
   await fire(shellEvent({ tool: 'linear_save_issue', input: { title: 'x' } }));
-  await fire(shellEvent({ tool: 'execute', input: {} }));
+  await fire(shellEvent({ tool: 'execute', info: { name: 'execute', options: {} }, input: {} }));
   await fire(shellEvent({ tool: 'opencode_models', input: {} }));
   assert.equal(calls.length, 0);
   assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [
-    { step: 'setup', status: 1 }, ...[1, 2, 3].map((count) => ({ step: 'skip', status: 'unguarded', count })),
-  ]);
+    { step: 'setup', status: 1 }, { step: 'skip', status: 'unguarded', count: 1 },
+    { step: 'skip', status: 'wrapper' }, { step: 'skip', status: 'unguarded', count: 2 },
+  ], 'the Code Mode wrapper is no unguarded call: the calls its program makes are each their own');
 });
 
 test('two matching routes start together, each under its own timeout from its spawn: the one that outlives it is killed', { timeout: 10_000 }, async (t) => {
@@ -1293,7 +1408,10 @@ const LIB_LEAVES = ['lib/merge-narrowings.mjs', 'lib/linked-checkout.mjs', 'lib/
   'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs',
   // The bridge reads `reviewStepTold` from the review-loop check itself, so one module owns the leads a send-back is
   // known by. It qualifies because the check is pure and imports nothing; the next test holds it to that.
-  'lib/stop-review-loop.mjs'];
+  'lib/stop-review-loop.mjs',
+  // The bridge reads the config documents' `experimental` for the Code Mode flags through the setup reader, which reads
+  // OpenCode's config files with built-ins alone.
+  'lib/hosts/opencode-setup.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -1325,7 +1443,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-service.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-service.mjs', '../lib/hosts/opencode-setup.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
   const translator = readFileSync(path.join(dir, '../lib/hosts/opencode-move.mjs'), 'utf8');
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
@@ -2507,16 +2625,19 @@ test('a call whose guard script does not start fails closed on a blocking route,
   }
 });
 
-test('a code-mode call fails closed on a blocking route, a root session`s own as much as a subagent`s, and one that is not runs', async () => {
+test('a code-mode call is judged as a direct one is: its routes run, and a guard`s refusal refuses it, a root session`s and a subagent`s', async () => {
   const spawn = fakeSpawn();
   const coded = await guardBridge('codemode', { spawn, context: fakeContext({ sessions: CHILD_SESSIONS }) });
-  await assert.rejects(coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: true })), { message: CODEMODE_REFUSAL });
-  assert.equal(spawn.calls.length, 0, 'nothing is sent for it');
-  await assert.rejects(coded.fire(beforeEvent({ codemode: true })), { message: CODEMODE_REFUSAL }, 'the root session`s code-mode call too');
-  assert.equal(spawn.calls.length, 0, 'nothing is sent for the root`s either');
-  await coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: false }));
-  await coded.fire(beforeEvent());
-  assert.equal(spawn.calls.length, 2, 'a call that is not in code mode still runs, the subagent`s and the root`s');
+  await coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: true }));
+  await coded.fire(beforeEvent({ codemode: true }));
+  await coded.fire(beforeEvent({ codemode: false }));
+  assert.equal(spawn.calls.length, 3, 'each call ran its route, in code mode or not');
+  assert.deepEqual(spawn.calls.map((call) => sent(call).tool_input), Array(3).fill({ command: MERGE }), 'with the call`s own input');
+  const refusing = await guardBridge('codemode-refused', { spawn: fakeSpawn(writes({ status: 2, stderr: 'refused by the guard' })),
+    context: fakeContext({ sessions: CHILD_SESSIONS }) });
+  for (const sessionID of ['ses_child', 'ses_main']) {
+    await assert.rejects(refusing.fire(beforeEvent({ sessionID, codemode: true })), { message: 'refused by the guard' }, sessionID);
+  }
 });
 
 test('a PostToolUse answer gives no block, and its context, an exit 2`s stderr, is appended to the completed call`s result', async () => {

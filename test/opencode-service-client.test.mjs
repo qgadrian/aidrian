@@ -1,0 +1,222 @@
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+// Above the module on purpose: a sibling that launches for its effects does so while the module is imported, before
+// any test body runs. `atImport` is what that import started, and must be nothing.
+import { launches, resetLaunches } from './launch-spy.mjs';
+import { messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceClient, serviceRoute }
+  from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
+import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
+
+const atImport = launches.slice();
+const MODULE = new URL('../plugins/aidrian/lib/hosts/opencode-service.mjs', import.meta.url);
+const PASSWORD = 'service-password-not-a-real-one';
+const BASE64 = Buffer.from(`opencode:${PASSWORD}`).toString('base64');
+const HEADER = `Basic ${BASE64}`;
+
+// Two pages as the 2.7.0 route returns them: the Human's prompt as `text`, the reply as `content` parts beside its
+// usage. The first page's cursor leads to the second, whose `cursor.next` is null, the end of the history.
+const ROWS = {
+  first: [
+    { id: 'msg_user', type: 'user', time: { created: 1 }, text: 'the Human typed this prompt' },
+    { id: 'msg_reply', type: 'assistant', time: { created: 2 }, agent: 'build', finish: 'stop', credentialID: 'cred',
+      model: { providerID: 'anthropic', id: 'claude-x' }, snapshot: 'snap', cost: 0.5,
+      tokens: { input: 10, output: 5, reasoning: 2, cache: { read: 100, write: 7 } },
+      content: [{ type: 'text', text: 'the reply body' }, { type: 'tool', state: { output: 'a file the session read' } }] },
+  ],
+  second: [
+    { id: 'msg_compact', type: 'compaction', status: 'completed', time: { created: 3 }, summary: 'the summary text' },
+    { id: 'msg_reply2', type: 'assistant', time: { created: 4 }, finish: 'stop',
+      model: { providerID: 'anthropic', id: 'claude-x' }, tokens: { input: 20, output: 1, cache: { read: 50, write: 0 } },
+      content: [{ type: 'text', text: 'the second reply' }] },
+  ],
+};
+const CARRIED = ['the Human typed this prompt', 'the reply body', 'a file the session read', 'snap', 'cred', 'build',
+  'the summary text', 'the second reply'];
+
+// One stub service: 401 without the header, 404 for a session it does not hold, 500 for one it fails on, an empty page
+// for the session with none, an endless history for `ses_long`, a reply it cannot project for `ses_odd`, and the two
+// pages for the rest. `held` sessions are accepted and never answered.
+const stub = async (t) => {
+  const asked = [];
+  const held = [];
+  const server = createServer((request, response) => {
+    asked.push({ url: request.url, authorization: request.headers.authorization ?? null });
+    const url = new URL(request.url, 'http://stub');
+    const session = url.pathname.split('/')[3];
+    const send = (body) => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    if (request.headers.authorization !== HEADER) return response.writeHead(401).end('{"error":"unauthorized"}');
+    if (session === 'ses_held') return held.push(response);
+    if (session === 'ses_unknown') return response.writeHead(404).end('{"error":"not found"}');
+    if (session === 'ses_broken') return response.writeHead(500).end('{"error":"boom"}');
+    if (session === 'ses_empty') return send({ data: [], cursor: { previous: null, next: null } });
+    if (session === 'ses_long') {
+      const n = Number(url.searchParams.get('cursor')?.slice(4) ?? 0);
+      return send({ data: [{ id: `msg_${n}`, type: 'user', time: { created: n } }], cursor: { next: `cur_${n + 1}` } });
+    }
+    if (session === 'ses_odd') {
+      return send({ data: [{ id: 'msg_err', type: 'assistant', finish: 'error' }], cursor: { previous: null, next: null } });
+    }
+    if (url.searchParams.get('cursor') === 'cur_2') return send({ data: ROWS.second, cursor: { previous: 'p', next: null } });
+    return send({ data: ROWS.first, cursor: { previous: null, next: 'cur_2' } });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const response of held) response.destroy();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const port = server.address().port;
+  const state = mkdtempSync(join(tmpdir(), 'aidrian-client-state-'));
+  mkdirSync(join(state, 'opencode'));
+  const file = join(state, 'opencode', 'service.json');
+  writeFileSync(file, JSON.stringify({ id: 'svc', version: '2.7.0', url: `http://127.0.0.1:${port}`, pid: 1, password: PASSWORD }));
+  return { port, asked, file, env: { XDG_STATE_HOME: state }, route: serviceRoute(file) };
+};
+
+test('the client passes the reader its query verbatim: ascending first, a bare cursor after, never both', async t => {
+  const { asked, env, route } = await stub(t);
+  const result = await readServiceUsage('ses_one', { env });
+  assert.equal(result.status, 'read');
+  assert.deepEqual(asked.map(call => call.url), [
+    '/api/session/ses_one/message?limit=100&order=asc',
+    '/api/session/ses_one/message?limit=100&cursor=cur_2',
+  ]);
+  // The route answers a cursor beside an order with 400 InvalidCursorError, so a request carrying both is a failed read.
+  for (const { url } of asked) assert.ok(!(url.includes('cursor=') && url.includes('order=')), url);
+  // Called directly, the client adds nothing and drops nothing, in the order the caller gave.
+  asked.length = 0;
+  await serviceClient(route).message.list({ sessionID: 'ses_one', limit: 3, order: 'desc', type: 'user' });
+  assert.deepEqual(asked.map(call => call.url), ['/api/session/ses_one/message?limit=3&order=desc&type=user']);
+  assert.equal(messagePath('a/b', { limit: 1 }), '/api/session/a%2Fb/message?limit=1');
+});
+
+test('a read keeps only each reply\'s id, model and usage, and the order the cost model reads', async t => {
+  const { env } = await stub(t);
+  const { lines, pages, bytes } = await readServiceUsage('ses_one', { env });
+  assert.equal(pages, 2);
+  assert.ok(bytes > 0);
+  const rows = lines.trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(rows, [
+    { type: 'assistant', message: { id: 'msg_reply', model: 'anthropic/claude-x', usage:
+      { input_tokens: 10, output_tokens: 7, cache_read_input_tokens: 100, cache_creation_input_tokens: 7 } } },
+    { type: 'system', subtype: 'compact_boundary', boundary: 'msg_compact' },
+    { type: 'assistant', message: { id: 'msg_reply2', model: 'anthropic/claude-x', usage:
+      { input_tokens: 20, output_tokens: 1, cache_read_input_tokens: 50, cache_creation_input_tokens: 0 } } },
+  ]);
+  for (const value of CARRIED) assert.ok(!lines.includes(value), `the projection kept ${value}`);
+});
+
+test('an empty history is a complete read of nothing, and every failed read says which one failed', async t => {
+  const { env, port } = await stub(t);
+  // `bytes` is the decoded page as JSON, the measure visitMessages spends its budget in.
+  const empty = Buffer.byteLength(JSON.stringify({ data: [], cursor: { previous: null, next: null } }));
+  assert.deepEqual(await readServiceUsage('ses_empty', { env }), { status: 'read', lines: '', pages: 1, bytes: empty });
+
+  const reason = async (id, options) => {
+    const result = await readServiceUsage(id, options);
+    assert.equal(result.status, 'failed', id);
+    assert.ok(!('lines' in result), `${id} reported usage`);
+    return result.reason;
+  };
+  const none = { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-client-none-')) };
+  assert.equal(await reason('ses_one', { env: none }), 'absent');
+  const bad = mkdtempSync(join(tmpdir(), 'aidrian-client-bad-'));
+  mkdirSync(join(bad, 'opencode'));
+  for (const value of ['{', JSON.stringify({ url: `http://127.0.0.1:${port}` }),
+    JSON.stringify({ url: 'http://example.test:1', password: PASSWORD })]) {
+    writeFileSync(join(bad, 'opencode', 'service.json'), value);
+    assert.equal(await reason('ses_one', { env: { XDG_STATE_HOME: bad } }), 'unreadable', value);
+  }
+  writeFileSync(join(bad, 'opencode', 'service.json'),
+    JSON.stringify({ url: `http://127.0.0.1:${port}`, password: 'the-wrong-one' }));
+  assert.equal(await reason('ses_one', { env: { XDG_STATE_HOME: bad } }), 'unauthorized');
+  assert.equal(await reason('ses_unknown', { env }), 'not-found');
+  assert.equal(await reason('ses_broken', { env }), 'refused');
+  // The budget is visitMessages' own, 20 pages: an endless history stops there, and is no prefix passed off as whole.
+  const long = await readServiceUsage('ses_long', { env });
+  assert.deepEqual({ reason: long.reason, pages: long.pages }, { reason: 'incomplete', pages: 20 });
+  assert.equal(await reason('ses_odd', { env }), 'rejected');
+  // A service that recorded itself and then stopped is refused at once, before any bound.
+  const closed = createServer(() => {});
+  await new Promise(resolve => closed.listen(0, '127.0.0.1', resolve));
+  const stopped = closed.address().port;
+  await new Promise(resolve => closed.close(resolve));
+  writeFileSync(join(bad, 'opencode', 'service.json'), JSON.stringify({ url: `http://127.0.0.1:${stopped}`, password: PASSWORD }));
+  assert.equal(await reason('ses_one', { env: { XDG_STATE_HOME: bad } }), 'unreachable');
+  // A record that is there but cannot be read is not one that is absent.
+  assert.deepEqual(readService(join(bad, 'opencode')), { failure: 'unreadable' });
+});
+
+// The case's own timeout, well clear of the 60 ms bound it asserts, so a removed bound fails instead of hanging.
+test('the deadline is the route\'s 10 seconds, and a held read ends at it as a failed read', { timeout: 5000 }, async t => {
+  assert.equal(READ_MS, 10000);
+  assert.equal(PROOF_READ_MS, READ_MS);
+  const { env } = await stub(t);
+  const started = Date.now();
+  assert.equal((await readServiceUsage('ses_held', { env, ms: 60 })).reason, 'deadline');
+  const outer = new AbortController();
+  const read = readServiceUsage('ses_held', { env, ms: 4000, signal: outer.signal });
+  outer.abort();
+  assert.equal((await read).reason, 'aborted');
+  assert.ok(Date.now() - started < 3000, 'the read waited past its bound');
+});
+
+test('no output path carries the password or the header it becomes, and nothing launches', async t => {
+  assert.deepEqual(atImport, []);
+  const { env, route, asked } = await stub(t);
+  const written = [];
+  const real = { log: console.log, error: console.error, warn: console.warn, info: console.info, debug: console.debug };
+  const streams = { stdout: process.stdout.write, stderr: process.stderr.write };
+  const restore = () => {
+    Object.assign(console, real);
+    process.stdout.write = streams.stdout;
+    process.stderr.write = streams.stderr;
+  };
+  for (const name of Object.keys(real)) console[name] = (...args) => written.push(args.map(String).join(' '));
+  for (const name of Object.keys(streams)) {
+    process[name].write = (chunk, ...rest) => {
+      written.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      const callback = rest.at(-1);
+      if (typeof callback === 'function') callback();
+      return true;
+    };
+  }
+  t.after(restore);
+  resetLaunches();
+  try {
+    // Every value a caller is handed, every error the client throws, on every path a read can take.
+    for (const id of ['ses_one', 'ses_empty', 'ses_unknown', 'ses_broken', 'ses_odd', 'ses_long']) {
+      written.push(JSON.stringify(await readServiceUsage(id, { env })));
+    }
+    written.push(JSON.stringify(await readServiceUsage('ses_held', { env, ms: 30 })));
+    const client = serviceClient({ origin: 'http://127.0.0.1:1', authorization: HEADER });
+    await assert.rejects(client.message.list({ sessionID: 'ses_one' }), (error) => {
+      written.push(String(error), error.stack ?? '', JSON.stringify(error));
+      return true;
+    });
+    written.push(JSON.stringify(client));
+    written.push(JSON.stringify(await requestPage({ origin: 'http://127.0.0.1:1', authorization: HEADER }, '/x')));
+  } finally {
+    restore();
+  }
+  const output = written.join('\n');
+  for (const secret of [PASSWORD, BASE64, HEADER]) assert.ok(!output.includes(secret), 'an output carried the credential');
+  // The control: the credential did reach the service, in the header and nowhere in the address.
+  assert.ok(asked.some(call => call.authorization === HEADER));
+  for (const { url } of asked) assert.ok(!url.includes(PASSWORD) && !url.includes(BASE64), url);
+  assert.equal(route.authorization, HEADER);
+  // No process, so no process argument can carry it either.
+  assert.deepEqual(launches, []);
+});
+
+test('the module reaches no launcher a spy cannot see, and names no command that starts a service', () => {
+  const code = readFileSync(MODULE, 'utf8').split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n');
+  assert.ok(!/process\s*\.\s*binding\b/u.test(code), 'the module reaches process.binding');
+  assert.ok(!/\brequire\b/u.test(code), 'the module reaches for require');
+  assert.ok(!/child_process/u.test(code), 'the module imports node:child_process');
+  assert.ok(!/opencode\s+api/u.test(code), 'the module runs opencode api');
+});

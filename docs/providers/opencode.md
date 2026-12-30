@@ -4458,18 +4458,6 @@ before any of them is declared over this route:
 - **Which session id a reader would pass.** A hook payload carries the root as `session_id` and the subagent as
   `agent_id`, and the route answers for whichever id it is given. A reader that passed the wrong one would read the
   parent's history inside a subagent's Stop check and report it as that subagent's, with no error anywhere.
-- Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
-  200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
-  wants every entry pages unordered after its first read. No run has followed a cursor across a session too long for
-  one page, live or in tests: the `limit=200` follows above ended on sessions one page held whole, and the three-row
-  hop just named went one page into a session it did not. One read is not the history either — `limit` caps at 200,
-  with `limit=201` answering `400 InvalidRequestError: Expected a value less than or equal to 200` — and a page is
-  expensive. Five full pages measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, about 4 to 24 KB a
-  row against the tail's own 5 to 20 KB, beside a second reading of three full pages at 353 KB, 535 KB and 629 KB,
-  which overlaps that spread and reaches a little below it. By arithmetic on the largest, one page alone is roughly
-  30 per cent of the whole 8 MiB a projection may spend, against the 20 pages and 8 MiB this route's own reader in
-  the bridge allows one (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is
-  not the attendance reader named below).
 - Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
   the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
   narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.
@@ -4489,6 +4477,49 @@ which `lib/unattended-write.mjs` enumerates from the account home and the enviro
 plugin's state folder is not one of those. **One residual, named rather than closed:** `hook-session-end.mjs` gates
 the telemetry worker on `transcript_path` and the project's telemetry switch alone, so a derived record carrying usage
 is the one consumer this leaves unserved, and no session row is written here for a deleted session.
+
+### The usage read over the service
+
+`lib/hosts/opencode-service.mjs` is the one module that reads the running service: the record lookup, the header,
+one bounded request, and a message client in the shape `readClientUsage` calls, `message.list(query, { signal })`. The
+proof above and the standalone history reader (`lib/hosts/opencode-history.mjs`) are its callers, and it starts no
+process: `test/opencode-service-client.test.mjs` holds that with the same launch spy, beside its own field-set case and
+a case that no value it returns, throws or writes carries the password or the header. The client passes the shared
+reader's query through verbatim, so the requests are `limit=100&order=asc` and then `limit=100&cursor=<next>`, and a
+cursor never travels beside an order. `readServiceUsage` runs that reader with the route's ten-second deadline, where
+`readClientUsage` keeps `visitMessages`' one-second default, and with its budget unchanged: 20 pages and 8 MiB.
+
+It answers `read` with the JSON Lines, empty for a history with no usage, or `failed` with the read that failed, never
+zero usage: `absent` or `unreadable` for the service record, `unauthorized` for a 401, `not-found` for a 404,
+`refused` for any other status, `unreachable` for no usable answer, `deadline` and `aborted` for time, `incomplete` when
+the reader stopped with history left, and `rejected` when every page came and the reader still refused the history.
+`incomplete` covers both the budget and a row the reader refuses mid-history; `pages` and `bytes` say how far it got.
+One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
+value less than or equal to 200`.
+
+**Measured on OpenCode 2.7.0, on 2026-12-30, through that module and within its bounds.** One first-page request,
+`limit=3&order=asc`, answered 200 with the session's oldest entries first, so the route accepts the ascending order
+the reader asks for and `first` is the session's oldest request. Four root sessions of this machine, by cumulative
+tokens on the session record, each read in under half a second:
+
+| Cumulative tokens | Pages | Bytes | Time | Outcome |
+| --- | --- | --- | --- | --- |
+| 23.9 M | 20 | 8,513,675 | 423 ms | `incomplete`: past the 8 MiB budget at the twentieth page, with history left |
+| 9.6 M | 8 | 3,595,881 | 302 ms | `incomplete`: refused an errored reply on page 8 |
+| 2.5 M | 9 | 6,602,055 | 350 ms | `read`: complete, 547 lines, the last page empty at 50 bytes |
+| 0.8 M | 9 | 4,807,241 | 384 ms | `incomplete`: refused an errored reply on page 9 |
+
+Pages held 100 entries at 219 KB to 1.4 MB each. **The deadline is not what stops a long read on this machine; the
+budget is**, at about 2,000 entries, and before it, a row the reader refuses. In two of the four sessions an
+assistant entry with `finish: "error"` and no `tokens` ended the read, because the shared projection accepts a reply
+without usage only while it is pending. So one errored reply anywhere in a history makes this read answer nothing for
+that session, at any length.
+
+**What a read that answers nothing leaves unreachable: the cost ratio, the break-even estimate and the spend figure.**
+They need the whole history, and the reader returns nothing rather than a part of one. The token ceiling,
+`session.handoff.maxTokens`, still fires from the context sample, which needs no history, once the bridge uses the
+sample whenever the usage read produced no lines. A project that needs the cost ratio on a very long session does not
+get it from this route.
 
 ## Historical price estimates
 

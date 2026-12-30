@@ -24,9 +24,12 @@
 // tail below cannot reach them. It stands as a record, and making it again takes a read written for it, not an option
 // here — a knob beyond what this proof needs is the thing the tail was chosen to avoid.
 
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import path from 'node:path';
+import { messagePath, READ_MS, requestPage, serviceFile, serviceRoute } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
+
+// The record lookup, the header and the bound on one read live in the shared service module, and this proof is one of
+// its callers. They are re-exported so test/opencode-service-route.test.mjs reads them here, where it always has.
+export { READ_MS, serviceFile, serviceRoute };
 
 // The rows one read asks for, and the whole of what bounds its size: this proof reads a bounded tail of a session and
 // never pages. On 2.7.0 a read asking for 100 entries answered 196 KB for the 26 one session had, and five pages that
@@ -36,47 +39,7 @@ import path from 'node:path';
 // Reachability is the question here, and a tail answers it: the newest entries are also what a reader of attendance
 // would want, since `typedSince` asks what happened last.
 export const ROWS = 3;
-// One read, bounded as the shared reader's pages are (lib/hosts/opencode-history.mjs reads with ms: 10000). A service
-// that recorded itself and then stopped leaves the record behind, so a read of it must end rather than hang.
-export const READ_MS = 10000;
 const text = (value) => typeof value === 'string' && value.length > 0 && value.length <= 4096;
-
-// Where the running service records itself, from a command's own environment alone.
-export const serviceFile = (env = process.env, home = homedir()) =>
-  path.join(text(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME : path.join(home, '.local', 'state'), 'opencode', 'service.json');
-
-// The service's address and the one header that reaches it, or null when no service records itself or its record is
-// not one this reader understands. The password is a machine-local credential of the account that already owns the
-// file, so reading it adds no privilege to a process already running as that account — but it does leave this function
-// inside the header, recoverable from it by one decode, so **the header is the credential** and every caller holds one.
-// What the probe keeps is the narrower property: no output path of this script carries either form, which
-// test/opencode-service-route.test.mjs holds by watching the console across a whole run.
-// The credential is also service-wide, not session-scoped: it authorizes every session the service holds, and its
-// write routes, not the one session a caller names ([the route's section](../docs/providers/opencode.md)).
-export function serviceRoute(file) {
-  let record;
-  try {
-    record = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
-  const { url, password } = record ?? {};
-  if (!text(url) || !text(password)) return null;
-  let origin;
-  try {
-    origin = new URL(url);
-  } catch {
-    return null;
-  }
-  // The service listens on loopback. A record naming anything else is not this machine's own service. The comparison
-  // is against the parsed `hostname` — the host without its port — with an IPv6 address's brackets removed, which
-  // `URL` keeps there. Splitting `host` on a colon cannot match `[::1]`, and neither can the bracketed form of a
-  // list written for the unbracketed one, so either way an IPv6 record read as no service at all: a false absence of
-  // a service that is there, rather than a refusal of one that is not.
-  const hostname = origin.hostname.replace(/^\[(?<address>.*)\]$/u, '$<address>');
-  if (!['127.0.0.1', 'localhost', '::1'].includes(hostname)) return null;
-  return { origin: origin.origin, authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` };
-}
 
 // The entry types the route filters by, as `@opencode/client` declares them in `MessageListInput`. Asking for `user`
 // alone is what a reader of the Human's typed prompts wants: no other entry's text is in the response at all.
@@ -92,11 +55,9 @@ export const TYPES = Object.freeze(['agent-switched', 'model-switched', 'locatio
 //   lib/hosts/opencode-transcript.mjs visitMessages uses — and this proof is not that reader.
 // - The size is the bound, so it is not the caller's to raise. The route caps `limit` at 200
 //   (`400 InvalidRequestError: Expected a value less than or equal to 200`), which is no bound a hook can afford.
-export function messageRoute(origin, sessionID, { type } = {}) {
-  const query = new URLSearchParams({ limit: String(ROWS), order: 'desc' });
-  if (TYPES.includes(type)) query.set('type', type);
-  return `${origin}/api/session/${encodeURIComponent(sessionID)}/message?${query}`;
-}
+const tail = (sessionID, { type } = {}) =>
+  messagePath(sessionID, { limit: String(ROWS), order: 'desc', ...(TYPES.includes(type) ? { type } : {}) });
+export const messageRoute = (origin, sessionID, options) => `${origin}${tail(sessionID, options)}`;
 
 // Each entry as type, id and time in epoch milliseconds, and nothing else. A row the route returns carries the
 // Human's `text`, an assistant's `content` parts, its model and its snapshot; none of them survive this.
@@ -142,23 +103,9 @@ export function describe(rows, { status } = {}) {
 // what lets a test hold it against a service that accepts a connection and then answers nothing: a stopped service is
 // refused at once and never reaches the bound, so that case alone leaves it unexercised.
 export async function readPage(route, sessionID, { ms = READ_MS, ...query } = {}, call = fetch) {
-  let response;
-  try {
-    response = await call(messageRoute(route.origin, sessionID, query),
-      { headers: { authorization: route.authorization }, signal: AbortSignal.timeout(ms) });
-  } catch {
-    // The reason is the host's, and its message can name the address and the session. The status says which read
-    // failed; it carries nothing the caller did not already pass in.
-    return { status: 'unreachable', rows: null, cursor: undefined };
-  }
-  if (!response.ok) return { status: response.status, rows: null, cursor: undefined };
-  let page;
-  try {
-    page = await response.json();
-  } catch {
-    return { status: 'unreachable', rows: null, cursor: undefined };
-  }
-  return { status: response.status, rows: projectRows(page), cursor: page?.cursor?.next };
+  const { status, page } = await requestPage(route, tail(sessionID, query), { ms }, call);
+  if (!page) return { status, rows: null, cursor: undefined };
+  return { status, rows: projectRows(page), cursor: page?.cursor?.next };
 }
 
 // `node scripts/opencode-service-route-proof.mjs <sessionID> [type]` from any process of the account that runs

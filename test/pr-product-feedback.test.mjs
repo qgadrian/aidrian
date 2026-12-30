@@ -619,11 +619,9 @@ test('record --supersede marks the product-manager items a fresh read did not fi
   const third = run(t, r, ['record', '7', '--items', itemsFile(r, [choice('Which refund reaches a split bill')], 'third.json'), ...SUPERSEDE], {}, { now: atSecond });
   assert.equal(third.code, 0, third.err.join('\n'));
   assert.equal(recordOf(r).items[0].superseded.at, after.recorded_at, 'the mark still names the read that retired it');
-  // Only what the line says, never the record path it ends with: a temporary folder holding `PF1` or `superseding`
-  // would otherwise fail a run that printed exactly the right thing.
-  const said = (result) => result.out.join('\n').split(r.file)[0];
-  assert.doesNotMatch(said(third), /superseding/u, 'and this read superseded none of its own, at the same millisecond');
-  assert.doesNotMatch(said(third), /PF1|PF2|PF3/u, 'and names no earlier read\'s item');
+  // The whole line, path included, rather than a search for words: a temporary folder holding `PF1` or `superseding`
+  // would fail a search that was right, and a search of the text before the path would miss a clause printed after it.
+  assert.equal(third.out.join('\n'), `recorded 4 items for #7 at ${HEAD.slice(0, 7)}: ${r.file}`, 'this read superseded none of its own, at the same millisecond, and names no earlier read\'s item');
 
   // A read that finds the gap again takes the mark off: this read did find it.
   const again = itemsFile(r, [choice('Who may cancel a booking')], 'again.json');

@@ -175,13 +175,22 @@ export function owedObligation(project, config, session, { now = Date.now(), tai
 const closesBrief = (row, session, mark) => row?.event === 'dispatch' && row.session_id === session
   && row.brief_mark === mark;
 
-// A `judge_brief` row of `session` that may still name an obligation: its own row, from a thread that is not known to
-// be a subagent's. `main_thread !== false` rather than `=== true`, because a row written before the field existed
-// carries none, and reading a missing field as a subagent's would keep the row from the session that wrote it.
-// A `false` row is dropped: a subagent's shell shares the root session's id, so without this test a brief a subagent
-// reserved would reach the root session's stop as the root's own.
+// A `judge_brief` row of `session` that may still name an obligation: its own row, stamped as the main thread's.
+//
+// `main_thread === true`, not `!== false`, so a row carrying no such field names nothing **for the reminder**. A row
+// older than the field was written by a command with no agent test at all, so a subagent that reached it there minted
+// a row indistinguishable from the root's — and a subagent's shell shares the root session's id, so inside the one-day
+// window after an upgrade such a row would reach the root session's stop as the root's own, asking it to dispatch a
+// judge with a printed prompt its conversation may never have held. Reading the field strictly costs a legacy
+// main-thread row its reminder for that same day, which is the direction every rule here takes: a missed reminder over
+// a false one (docs/dispatch-log.md).
+//
+// It costs the verdict nothing. The residual floor's own join (review/residual-filed.mjs judgeEvidence) reads this
+// field not at all — it proves the judge from `event`, `brief_mark` and `prompt_sha256`, and from the `main_thread` of
+// the `dispatch` row that follows — so a legacy row still proves a judge exactly as before, and only this hook's
+// silence changed (test/residual-filed-evidence.test.mjs holds that half).
 const judgeRowOf = (row, session) => row?.event === 'judge_brief' && row.session_id === session
-  && row.main_thread !== false;
+  && row.main_thread === true;
 
 // The obligation an open `judge_brief` row of `session` names, as `{ obligation, unread }`, by exactly the rules
 // `owedObligation` answers by: at most one obligation an answer, the newest row still owed that the session has not

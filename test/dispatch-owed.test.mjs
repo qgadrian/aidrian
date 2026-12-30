@@ -306,7 +306,13 @@ test('an open judge_brief row names a judge obligation, read out of its mark alo
 
 // The row's own main-thread rule, which the row carries rather than the reader inferring it: a subagent's shell shares
 // the root session's id, and the command's writer is guarded by a Bash deny a nonblocking host does not run.
-test('a judge_brief row of a subagent yields nothing, and one written before the field still yields its obligation', (t) => {
+//
+// The stamp is read strictly, so a row older than the field names nothing here. Such a row was written by a command
+// with no agent test at all, so a subagent's row of that vintage is indistinguishable from the root's, and inside the
+// one-day window after an upgrade it would otherwise reach the root session's stop as the root's own. The floor's own
+// join reads this field not at all, so the same legacy row still proves a judge there
+// (test/residual-filed-evidence.test.mjs).
+test('a judge_brief row of a subagent yields nothing, and one written before the field names nothing either', (t) => {
   const s = owedState(t);
   s.write(brief({ main_thread: false }));
   assert.deepEqual(s.judge(), NOTHING);
@@ -314,7 +320,9 @@ test('a judge_brief row of a subagent yields nothing, and one written before the
   assert.equal(absent, true);
   assert.equal('main_thread' in older, false, 'the row under test really carries no such field');
   s.write(older);
-  assert.deepEqual(s.judge(), OWES_JUDGE, 'a missing field reads as not-a-subagent, so the row reaches its session');
+  assert.deepEqual(s.judge(), NOTHING, 'a missing field is no stamp, so the reminder stays silent');
+  s.write(brief());
+  assert.deepEqual(s.judge(), OWES_JUDGE, 'and the same row stamped by a current writer still names its obligation');
   // A subagent's row does not hide an older main-thread row of another pull request: the walk keeps looking.
   s.write(brief({ pr: 7, head: OTHER, ts: new Date(NOW - 120_000).toISOString() }), brief({ main_thread: false }));
   assert.deepEqual(s.judge(), { obligation: { kind: 'judge', pr: 7, head: OTHER }, unread: null });

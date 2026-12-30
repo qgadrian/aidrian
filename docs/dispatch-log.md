@@ -256,10 +256,16 @@ I/O and an expensive one in import graph on exactly the Stop path this reader is
 not prevent the one recovery that voids the head. A judge whose verdict the record already holds therefore still earns
 one recheck.
 
-**The main-thread rule.** A row whose `main_thread` is `false` is dropped; a row written before the field existed
-carries none, and a missing field reads as not-a-subagent, so such a row still reaches the session that wrote it. What
-that rests on is stated above: on a host answering no agent name every row is minted main-thread, and only the
-subagent's own session id then keeps its row from the root session.
+**The main-thread rule.** The reminder needs the stamp itself: a row whose `main_thread` is `false` is dropped, and so
+is a row that carries no such field at all. A row older than the field was written by a command with no agent test, so
+a subagent's row of that vintage cannot be told from the root's, and a subagent's shell shares the root session's id —
+inside the day such a row stays readable after an upgrade it would otherwise reach the root session's stop as the
+root's own, asking it to dispatch a judge with a printed prompt it may never have held. The cost is that a legacy
+main-thread row earns no reminder for that same day, which is the direction every rule here takes: a missed reminder
+over a false one. [The residual floor](config.md#the-residual-floor) reads this field not at all, so a legacy row
+proves a judge there exactly as before; only this hook's silence changed. What the stamp still cannot prove is stated
+above: on a host answering no agent name every row is minted main-thread, and only the subagent's own session id then
+keeps its row from the root session.
 
 **What closes it.** A `dispatch` row of the same `session_id`, later in the log, whose `brief_mark` equals this row's
 own — the judge's own dispatch, and no other dispatch of the session. No `main_thread` or `resumed` test joins it,

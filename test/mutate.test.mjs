@@ -327,14 +327,14 @@ test('a target the run cannot write to is refused before anything is mutated, an
 });
 
 test('a mode the first check changed is refused before the write, because the second check would run on another file', (t) => {
-  // process-proof: a mode is the filesystem's own, and git reports no part of this one, so only a real run's own read
-  // of it sees the change at all.
+  // process-proof: a mode belongs to a real file, and a worktree git calls clean while one changed is a real repository.
   const { dir, source } = repo(t);
   let ran;
   let left;
   try {
     // A known mode first, so the pair the refusal names does not depend on the machine's umask.
     chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
+    // process-proof: the mode the run compares is the one its own first check left, which only a real check run leaves.
     ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, 'remodes.mjs']);
     left = statSync(path.join(dir, 'src/app.mjs')).mode & 0o777;
   } finally {

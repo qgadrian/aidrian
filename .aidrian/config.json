@@ -189,7 +189,7 @@
     "budgets": {
       "enforce": "fail",
       "baseline": {
-        "docs/contributing.md": 29182
+        "docs/contributing.md": 29180
       }
     }
   }

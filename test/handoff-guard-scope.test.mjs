@@ -188,6 +188,33 @@ test('a session no Human attends may not read OpenCode\'s service password or re
   }
 });
 
+test('a subagent and a session no Human attends may not run the compact route\'s service call outside the handoff gate, and an attended main session and other commands pass', () => {
+  const env = { HOME: '/home/user', XDG_STATE_HOME: '/xs' };
+  const ask = (command, { agent = 'agent-1', unattended = () => false } = {}) => hostServiceDenial(
+    bash(command, { session_id: OTHER, cwd: '/x', ...(agent ? { agent_id: agent } : {}) }), { names: { human: 'the Human' } }, { unattended, env, home: '/home/user' });
+  const lib = '/p/plugins/aidrian/lib/hosts';
+  const refused = [
+    `node ${lib}/opencode-service.mjs compact '{"session":"ses_a","message":"msg_b"}'`,
+    `node plugins/aidrian/lib/hosts/opencode-service.mjs compact {}`,
+    `sh -c "node ./opencode-service.mjs compact x"`,
+    `python3 -c "import subprocess; subprocess.run(['node', 'OpenCode-Service.mjs', 'compact', '{}'])"`,
+    `node -e "import('${lib}/opencode-service.mjs').then((m) => m.serviceCall('compact', {}))"`,
+    `node -e "import('${lib}/opencode.mjs').then((m) => m.compactSession({ session: 'ses_a', sha256: 'f' }))"`,
+    `node --input-type=module -e "import host from '${lib}/opencode.mjs'; host.capabilities.handoffContinue.compact({})"`,
+    `node -e "require('${lib}/opencode.mjs').compactSession({})"`,
+  ];
+  for (const command of refused) {
+    const why = /runs .*OpenCode's service call that only `aidrian handoff continue` makes once a brief passed its checks, outside that gate, and only the main session runs that gate/u;
+    assert.match(ask(command)?.reason ?? '', why, `a subagent: ${command}`);
+    assert.match(ask(command, { agent: null, unattended: () => true })?.reason ?? '', /outside that gate, and that gate runs it, and the background handoff route started this session/u, `unattended: ${command}`);
+    assert.equal(ask(command, { agent: null }), null, `an attended main session may: ${command}`);
+  }
+  for (const command of [
+    'node --test test/opencode-service-client.test.mjs', `git diff ${lib}/opencode-service.mjs`, `node ${lib}/opencode-service.mjs`,
+    'grep -rn compactSession plugins', 'aidrian handoff check brief.md', 'npm run check', `node -e "import('${lib}/opencode-history.mjs')"`,
+  ]) assert.equal(ask(command), null, command);
+});
+
 test('the service guard asks whether a Human attends only for a command that names the service, since the hook\'s answer runs git', () => {
   const env = { HOME: '/home/user', XDG_STATE_HOME: '/xs' };
   let asked = 0;

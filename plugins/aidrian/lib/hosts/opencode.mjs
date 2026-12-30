@@ -323,8 +323,13 @@ export default {
   // in `service.json` of its state folder, one of credentialStores: the port 2.4.0's source gives it on the release
   // channel, on the loopback address. The agent gate hook refuses a session no Human attends a shell command that names
   // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
-  // (lib/handoff-guard.mjs hostServiceDenial).
-  localService: { ports: [49374] },
+  // (lib/handoff-guard.mjs hostServiceDenial). `write` is the compact route's one service call, which only the handoff
+  // gate makes, after its checks: the guard refuses a subagent and a session no Human attends a shell command that runs
+  // it outside the gate, by the module's file name with the call's name, or by an import of an export that reaches it.
+  localService: {
+    ports: [49374],
+    write: { script: 'opencode-service.mjs', calls: ['compact'], exports: ['serviceCall', 'compactSession', 'handoffContinue'] },
+  },
   projectFolders: { agents: PROJECT_AGENT_FOLDER },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code
   // into the next session there, either config file can name plugins, and 2.4.0 loads skills from the `skills` folder of
@@ -418,7 +423,7 @@ export default {
     handoffContinue: {
       routes: ['compact'],
       steps: {
-        compact: 'nothing to type, since this session compacts in place once this turn ends and goes on with a summary of its own conversation',
+        compact: 'nothing to type, since a session the machine\'s managed OpenCode service serves, never one started with --standalone or --server, compacts in place once this turn ends and goes on with a summary of its own conversation',
       },
       compact: ({ session, sha256, env, run }) => compactSession({ session, sha256, env, run }),
     },

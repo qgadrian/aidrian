@@ -191,8 +191,10 @@ the gate's `fallback:` line says which switch is off and, for the machine's, the
 
 `"compact"` compacts the session that hands off, in place: the gate asks the host to compact it once the turn ends,
 and the session goes on with a summary of its own conversation and the brief beside it. It starts no session and arms
-nothing ([The compact route](#the-compact-route)). A route the host does not list falls back to `"none"`, and the gate
-says so in its `fallback:` line. Which host does which route:
+nothing, and it reaches only a session the host's service serves: on OpenCode the machine's managed service, never a
+session started with `--standalone` or `--server <url>` ([The compact route](#the-compact-route)).
+A route the host does not list falls back to `"none"`, and the gate says so in its `fallback:` line.
+Which host does which route:
 
 | Route | Host |
 | --- | --- |
@@ -268,8 +270,13 @@ whatever the config says, and `background` only when the config says `"backgroun
    On the background route it arms nothing: it starts the new session, as [The background route](#the-background-route)
    says, and its `say:` line names that session and how to open it. On the compact route it arms nothing either: it
    asks the host to compact this session, as [The compact route](#the-compact-route) says, and prints
-   `continue: compact` and its `say:` line only once the host took the compaction. A second run on the same bytes, in the same
-   session, prints the same lines again and starts nothing, before any other check.
+   `continue: compact` and its `say:` line only once the host took the compaction.
+   After a background start, a second run on the same bytes, in the same session, prints the same lines again and
+   starts nothing, before any other check.
+   A compact run has no such record: a second run checks the brief again, and, when it passes, sends the host another
+   compaction request under the same message id, which OpenCode 2.7.0 answered, while the first was still queued, with that same item
+   ([Automatic continuation](providers/opencode.md#automatic-continuation)). An unchanged brief run again more than 15 minutes after it was
+   written is refused as too old to arm, as any run is.
    One background start per session: while the gate's record of a session's last start lives, 24 hours, a run on any
    other bytes, an edit of the same brief or another brief, starts nothing until the host's own listing shows the
    started session as done. It prints `continue: none` and a `fallback:` line that names that session, what the listing
@@ -721,6 +728,12 @@ loses the thread.
   service (`sent: true`), as a timed-out call or a failure after the request went out does, the `fallback:` line says
   the host may have compacted this session and to check before resuming the brief, never that it did not.
 - **It starts no session**, so nothing runs unattended: the session a person attends is the one that goes on.
+- **It needs the host's service to serve the session.** On OpenCode that is the machine's managed service, the one
+  `service.json` records. A session started with `--standalone` or `--server <url>` is served elsewhere, so the call
+  reaches no session of that id, the gate prints `continue: none`, and a person resumes the brief.
+- **Only the gate makes the call.** The host's call reads the service's address and password itself, so the agent
+  gates refuse a subagent, and a session no Human attends, a shell command that runs it outside the gate
+  ([Agent gates](hooks.md#agent-gates)).
 - **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
   come back to this same session, and records what still runs under Still running.
 - **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's

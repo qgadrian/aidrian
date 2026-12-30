@@ -1772,7 +1772,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   local service that starts a session no guard holds, by each adapter's `localService` ports and its
   `credentialStores`, which hold the service's password (`hostServiceDenial` in `lib/handoff-guard.mjs`): for OpenCode,
   its folders under the data, state, and config folders, such as the `service.json` of `~/.local/state/opencode`, and
-  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374`. The command's text is read unquoted, with each `$NAME` or
+  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374`. The same guard refuses a subagent too, as well as such a
+  session, a command that runs the [compact route](handoff.md#the-compact-route)'s service call outside the handoff
+  gate, by the adapter's `localService.write`: for OpenCode, `opencode-service.mjs` named with the word `compact`, as
+  `node .../opencode-service.mjs compact '{...}'`, or `serviceCall`, `compactSession`, or `handoffContinue` named with
+  `import` or `require`. That call reads the service's address and password itself, so no store or port shows in the
+  command; the gate's own call is no tool call, and no guard sees it. The refusal says the call "only `aidrian handoff
+  continue` makes". Its false refusals: a command that names the module and the word `compact` for another reason, as
+  `grep compact .../opencode-service.mjs`, which the Grep tool does instead. A copy of the module under another name,
+  made in an earlier call, or a name built at run time is not read. The command's text is read unquoted, with each `$NAME` or
   `${NAME}` the hook's environment gives an absolute path and each leading `~` expanded, and each absolute path
   normalized, so `~/.local/state/./opencode` and `~/.local/state//opencode` count, as does a path in an interpreter's
   code; the refusal says the host's "local service starts a session no guard holds". A store path holding a space,
@@ -3383,8 +3391,10 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   background while this one does nothing more, and a Human who is not watching is no reason to skip it; `ask` says
   nothing is typed, and still counts a Human who is not watching. A background route this machine or the base branch
   has not turned on is worded as the clear route the gate falls back to, read only on a stop that fires.
-  With `compact`, `auto` does the same and says this session then compacts in place and goes on with a summary of its
-  own conversation, and a Human who is not watching is no reason to skip it either; `ask` says nothing is typed.
+  With `compact`, `auto` does the same and says this session then compacts in place, when the host's service serves
+  it, and goes on with a summary of its own conversation, and a Human who is not watching is no reason to skip it
+  either; `ask` says nothing is typed. On OpenCode the host's phrase names the prerequisite: the machine's managed
+  service, never a session started with `--standalone` or `--server`.
   With `none`, or a route the host does not list, the text is as above.
 - Neither asks for a handoff when the session's chain is at the `maxChain` of every route the gate could take, which
   the gate would continue by no route: they read the gate's own check ([At the chain cap](handoff.md#the-reminder)), and the Stop hook records the

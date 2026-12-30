@@ -30,6 +30,8 @@ process.env.XDG_STATE_HOME = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidri
 after(() => rmSync(process.env.XDG_STATE_HOME, { recursive: true, force: true }));
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
+// The compact handoff route's one service call, as its own command line (lib/hosts/opencode.mjs compactSession).
+const HELPER = path.resolve(import.meta.dirname, '../plugins/aidrian/lib/hosts/opencode-service.mjs');
 
 function folder(t, prefix) {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), prefix)));
@@ -166,6 +168,8 @@ test('a marked session is held from a folder outside its project, and in another
     // service's store nor stops a later guard of the chain from refusing.
     ['echo $constructor; cat ~/.local/state/opencode/service.json', /local service starts a session no guard holds/u],
     [`echo \${toString}; rm ${marks}/${full}.json`, /the unattended marks/u],
+    // The compact route's service call, which reads the service's address and password itself, outside the gate.
+    [`node ${HELPER} compact '{"session":"ses_a","message":"msg_b"}'`, /OpenCode's service call that only `aidrian handoff continue` makes/u],
   ];
   const allowed = ['ls', 'claude agents --json', `rm -f ${outside}/x`, 'echo hi > note.txt', 'aidrian handoff continue b.md', 'curl -s http://localhost:3000'];
   for (const session of [full, short]) {
@@ -190,6 +194,12 @@ test('a marked session is held from a folder outside its project, and in another
   for (const [command] of refused) assert.equal((await run('plain-session', command)).status, 0, `attended: ${command}`);
   assert.equal((await run('plain-session', `rm ${marks}/${full}.json`, { agent: true })).status, 2, 'a subagent may not delete a mark');
   assert.equal((await run('plain-session', `printf x > ${marks}/plain-session.json`, { agent: true, cwd: dir })).status, 2, 'nor forge one, in a project');
+  // Nor make the compact route's service call outside the gate, which only the main session runs, in a project or not.
+  for (const cwd of [outside, dir]) {
+    const direct = await run('plain-session', `node ${HELPER} compact '{"session":"ses_a","message":"msg_b"}'`, { agent: true, cwd });
+    assert.equal(direct.status, 2, `a subagent may not compact the main session directly: ${cwd}`);
+    assert.match(direct.stderr, /outside that gate, and only the main session runs that gate/u);
+  }
   // The marks are still there: every refusal was judged before the call ran.
   assert.deepEqual(readUnattendedMark(full, { home: TEST_HOME }), { root: dir });
 });

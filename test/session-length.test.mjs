@@ -618,14 +618,16 @@ test('with the compact route, nothing is typed: auto ends the turn and this sess
   const watching = NOT_WORTH.replace(' or that they are not watching', '');
   const auto = handoffReason('auto', { cost, next: ['x'], ...compact });
   assert.ok(auto.startsWith(`${LONG}${watching}`), 'a compaction needs nobody to start anything, so nobody watching is no reason to stay');
-  assert.match(auto, /its continue step prints what to tell the user\. Say that in one line, then end this turn: this session then compacts in place and goes on with a summary of its own conversation\.$/u);
+  assert.match(auto, /its continue step prints what to tell the user\. Say that in one line, then end this turn: this session then compacts in place, when the host's service serves it, and goes on with a summary of its own conversation\.$/u);
+  // The route needs the machine's managed service: a session served elsewhere is not compacted, and the words say so.
+  assert.match(how, /a session the machine's managed OpenCode service serves, never one started with --standalone or --server, compacts in place/u);
   assert.doesNotMatch(auto, /a new session|session-continue skill resumes it/u, 'the route is the session going on, not a fresh one');
   const ask = handoffReason('ask', { cost, next: ['x'], ...compact });
   assert.ok(ask.includes(`Say in it what a handoff takes from them: ${how}. `));
   assert.ok(ask.startsWith(`${LONG}${NOT_WORTH}`), 'ask asks the Human, so a Human who is not watching is still a reason to stay');
 
   const offer = planApprovedContext({ mode: 'auto', costRatio: 2, maxTokens: 0 }, LONG_USAGE, compact);
-  assert.match(offer, /or when the user already said to finish here\. Otherwise, before the first build step, run the session-handoff skill to write the brief and set up the continuation: .* end this turn, and do not start the build here: this session then compacts in place and goes on with a summary of its own conversation\.$/u);
+  assert.match(offer, /or when the user already said to finish here\. Otherwise, before the first build step, run the session-handoff skill to write the brief and set up the continuation: .* end this turn, and do not start the build here: this session then compacts in place, when the host's service serves it, and goes on with a summary of its own conversation\.$/u);
   const question = planApprovedContext({ mode: 'ask', costRatio: 2, maxTokens: 0 }, LONG_USAGE, compact);
   assert.ok(question.includes(`Say in it what a handoff takes from them: ${how}. `));
   assert.match(question, /or when the user already said to finish here or that they are not watching\.$/u, 'the plan question keeps not watching');

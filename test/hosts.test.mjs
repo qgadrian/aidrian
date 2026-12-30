@@ -452,7 +452,7 @@ test('OpenCode words the compact route from its own step, through continuation, 
   const routed = await continuation({ mode: 'auto', continue: 'compact' }, opencode, null, null, null);
   assert.deepEqual(routed, { route: 'compact', how: steps.compact, capped: false });
   const reason = handoffReason('auto', { tokens: 200_000, next: ['the context reaches 400k tokens'], ...routed });
-  assert.match(reason, /then end this turn: this session then compacts in place and goes on with a summary of its own conversation\.$/u);
+  assert.match(reason, /then end this turn: this session then compacts in place, when the host's service serves it, and goes on with a summary of its own conversation\.$/u);
   // The default auto mode derives the background route, which this host does not list: it is worded as none.
   const fallback = await continuation({ mode: 'auto', continue: 'background' }, opencode, null, null, null);
   assert.deepEqual(fallback, { route: 'none', how: null, capped: false });

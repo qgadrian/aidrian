@@ -338,7 +338,7 @@ const SET_UP = 'to write the brief and set up the continuation: its continue ste
 // What the auto reminder adds on the background and compact routes, where nothing the Human types follows the turn's end.
 const GOES_ON = {
   background: ': a new session goes on with the work in the background, and this one does nothing more',
-  compact: ': this session then compacts in place and goes on with a summary of its own conversation',
+  compact: ': this session then compacts in place, when the host\'s service serves it, and goes on with a summary of its own conversation',
 };
 const goesOn = (route) => (Object.hasOwn(GOES_ON, route) ? GOES_ON[route] : '');
 const askHow = (how) => `Say in it what a handoff takes from them: ${how}. `;

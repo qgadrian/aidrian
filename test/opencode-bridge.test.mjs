@@ -431,8 +431,12 @@ test('the spawn is pinned: one argument, cwd env stdio and no shell, env as give
   assert.deepEqual(Object.keys(call.options).sort(), ['cwd', 'env', 'stdio']);
   assert.equal(call.options.cwd, SESSION_DIR, 'spawned in the session`s folder');
   assert.equal(sent(call).cwd, dir, 'the payload names the folder the call ran in');
-  assert.equal(call.options.env, env);
+  // A filtered copy, not the object itself: the bridge builds the guards' environment without any guard variable the
+  // service inherited, so a setup that published nothing writes no record off a value handed down to it
+  // (test/guard-receipt-bridge.test.mjs). Everything else of the service's environment is passed through untouched.
+  assert.notEqual(call.options.env, env, 'the guards are run with the service object itself, so an inherited identifier survives');
   assert.deepEqual(call.options.env, given, 'no key added to the environment');
+  assert.deepEqual(Object.keys(call.options.env).sort(), Object.keys(given).sort(), 'and none removed that the service set');
   assert.deepEqual(call.options.stdio, ['pipe', 'pipe', 'pipe']);
   assert.ok(call.stdin.includes(JSON.stringify(nasty).slice(1, -1)));
   assert.equal(sent(call).tool_input.command, `gh pr create --title ${nasty}`);

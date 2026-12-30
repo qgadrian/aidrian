@@ -192,9 +192,9 @@ test('what each skill is delivered keys on the registration, never on the option
 // host here is one that declares the merge guard outright, since the classification is the gate's and not a property of
 // any host: `mergeGuardDelivery` does not enter it.
 test('the gate reads a session with no recorded hold as attended, and asks merge trust only of one with a hold', (t) => {
-  // process-proof: the gate reads the team policy, the machine switch and the base branch through git and the project's
-  // own files, and the classification under test is read from a mark filed for a real session id; a fixture without a
-  // repository is refused long before the row this case is about.
+  // The gate reads the team policy, the machine switch and the base branch through git and the project's own files, so
+  // a fixture without a repository is refused long before the row this case is about.
+  // process-proof: only a real repository lets the gate reach merge trust at all, which is the row that must differ.
   const r = repo(t, configOf({ review: { flows: { payments: PAYMENTS }, record: 'local' } }));
   // A finished review of the head that leaves one flow for the Human to sign off, and no sign-off of it. That sign-off
   // is the limb of merge trust the recorded hold governs: a session a Human attends is not asked for it.

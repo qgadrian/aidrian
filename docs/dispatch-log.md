@@ -225,6 +225,58 @@ needs its adapter to answer one, not a weaker filter in whatever reads the row. 
 floor](config.md#the-residual-floor) reads this field not at all: it proves the judge from `brief_mark` and
 `prompt_sha256`, and from the `main_thread` of the `dispatch` row that follows.
 
+**The reader of an open row.** `judgeBriefObligation` (`lib/dispatch-owed.mjs`), beside the reader of
+[`dispatch_owed`](#dispatch_owed-when-a-reviews-dispatch-step-is-printed) and by the same rules, answers the obligation
+an open row of the stopping session names, so that a session which reserved a head's one judge and never dispatched it
+can be asked to look again instead of stalling with its own record on disk and nothing reading it. It is a reader of its
+own, not another arm of the owed one: this row carries no `repo`, `pr` or `head` field at all, so the repository, pull
+request and head come out of `brief_mark`, which only `readJudgeMark` spells
+(`lib/review/judge-mark.mjs`); the head may be 40 or 64 hex, where an owed row's is 40; and what closes it is the
+judge's own dispatch rather than any later one. A mark that module refuses names nothing, so the row yields nothing. Its
+whole answer is the three fields the continuation store validates, `kind`, `pr` and `head`, with no repository name, no
+mark and no text, so nothing a row carries reaches the model as words. The brief's kind, residual or security, is read
+from the mark and left out. A row whose repository is not the `owner/name` of the checkout's own origin is dropped, as
+an owed row is, and where git cannot name the repository every row is.
+
+**What it does not prove.** That a brief was printed, or that a dispatch is owed. The row is a reservation of the head's
+one judge, and any session that can write the state folder can write one. The command marks the reservation `printed`
+immediately after the row, so **printed-and-undispatched is the modal state**, and in it the brief cannot be printed a
+second time: whatever reads this answer must recheck the review record on this machine itself, and must dispatch the
+judge with the printed brief's own prompt, never one re-rendered, re-run or reconstructed, since a prompt whose sha256
+differs by one byte proves no judge for that head. The reader cannot tell a printed reservation from an unprinted one
+and does not try: `review/state.mjs` takes locks and snapshots and runs under `withGitFacts`, which is a cheap read in
+I/O and an expensive one in import graph on exactly the Stop path this reader is a leaf of, and `printed` alone would
+not prevent the one recovery that voids the head. A judge whose verdict the record already holds therefore still earns
+one recheck.
+
+**The main-thread rule.** A row whose `main_thread` is `false` is dropped; a row written before the field existed
+carries none, and a missing field reads as not-a-subagent, so such a row still reaches the session that wrote it. What
+that rests on is stated above: on a host answering no agent name every row is minted main-thread, and only the
+subagent's own session id then keeps its row from the root session.
+
+**What closes it.** A `dispatch` row of the same `session_id`, later in the log, whose `brief_mark` equals this row's
+own — the judge's own dispatch, and no other dispatch of the session. No `main_thread` or `resumed` test joins it,
+deliberately and more loosely than [the residual floor](config.md#the-residual-floor)'s own join, which keeps demanding
+`main_thread: true` and `resumed: false`: a dispatch carrying that mark spends the head's one judge whichever thread
+made it, so a stricter join would hold the obligation open and ask for a dispatch that can never be made again. This
+join is a hook's silence, not a merge proof, and the floor's proof is untouched. A `dispatch` row written before
+`brief_mark` existed carries none and closes nothing, so such a log yields one reminder asking for a recheck: the
+conservative direction, and the one residual of this join.
+
+**The read is bounded, and it fails open.** The window is the owed reader's: the last 512 KiB of `dispatch-log.jsonl`,
+never the rotated part, with a partial first line dropped, and the two readers share one read of it a stop rather than
+reading it twice. The reader answers no obligation when `telemetry.enabled` is `false`, which also means no closing row
+could have been written; when the log's path is no regular file, so a named pipe there makes no stop wait; when a line
+of the window does not parse, or the window holds no whole line; when the row is older than a day, which is how long
+its suppression entry lives; when the row is another session's, a subagent's, another repository's, or one git cannot
+match; when its mark is no mark; when the row fell outside the window; and whenever the read throws. It answers at most
+one obligation a read: the newest open row the session has not already been told of, with an earlier reservation
+superseded by a later one of the same kind at the same pull request. Supersession is by the brief's kind together with
+the pull request, never by the pull request alone: a head can hold a residual-judge and a security-judge reservation at
+the same time, each its own mark, row and dispatch, so a closed row of one kind leaves the other kind's open row of that
+same head still named. Within one kind the newer head wins outright, closed or not, since an earlier row of it is the
+head the newer one superseded.
+
 ### `dispatch_owed`: when a review's dispatch step is printed
 
 `aidrian pr review <PR>` writes one when its step comes back `status: "dispatch"`, right before it prints that step:

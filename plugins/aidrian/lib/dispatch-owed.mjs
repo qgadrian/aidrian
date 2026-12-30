@@ -18,6 +18,19 @@
 // differ. A closing row therefore shows that the session kept dispatching from its main thread after the command named
 // work, never that the named reviewers ran. Which passes ran is what the review record and `aidrian pr attest` hold.
 //
+// The other row this module reads, and why it is a reader of its own. `aidrian pr file-residuals <PR> --brief` appends
+// a `judge_brief` row once it has reserved a head's one judge, before it prints the brief
+// (docs/dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued), and a session that never dispatches that
+// judge holds its own record of the reservation with nothing reading it. `judgeBriefObligation` reads an open row of
+// the stopping session as an obligation of the `judge` kind. It is a second reader beside the first, not one more arm
+// of one filter, because almost nothing of the two rows is shared: the judge row carries no `repo`, `pr` or `head`
+// field at all — the repository, pull request and head live inside `brief_mark`, which only `readJudgeMark` spells
+// (lib/review/judge-mark.mjs) — its head may be 40 or 64 hex where an owed row's is 40, and what closes it is the
+// judge's own dispatch, matched by that same mark, where an owed row is closed by any main-thread dispatch that
+// follows it. Both walk the same window, newest first, with the same day, the same per-pull-request supersession and
+// the same `seen` step-aside, and `logWindow` is the one bounded read they share, so reading both costs a stop one
+// read of the log rather than two.
+//
 // The read is bounded and fails open. It falls on nearly every settled main-session stop, so it reads the tail of
 // `dispatch-log.jsonl` alone rather than the whole log both parts of readLog parse (docs/working-agreement.md makes
 // recurring cost a design constraint). The open keeps readRegularFile's discipline (lib/fs.mjs): one `openSync` with
@@ -32,6 +45,7 @@ import { logPath } from './dispatch-log.mjs';
 import { GIT_TIMEOUT_MS } from './git.mjs';
 import { fresh } from './handoff-markers.mjs';
 import { originRepo, repoName } from './remotes.mjs';
+import { readJudgeMark } from './review/judge-mark.mjs';
 
 // What every git read of this module runs under, since it runs inside the Stop hook, which the host stops waiting on:
 // git's own limit, stated rather than inherited, and a signal that ends a git which ignores it. A read that times out
@@ -65,6 +79,27 @@ export const TAIL_BYTES = 512 * 1024;
 export const owedRow = ({ ts, session, mainThread, repo, pr, head }) =>
   ({ event: 'dispatch_owed', ts, session_id: session, main_thread: mainThread, repo, pr, head });
 
+// The same test appendEvent writes by, so a switch that stopped the writers stops every reader with them. One
+// definition for the window read and both readers: each reader asks it itself, before anything else, so a caller that
+// hands it a window it read earlier gets exactly the answer a reader that read the window itself would give.
+const logging = (config) => Boolean(config?.telemetry?.enabled);
+
+// The rows of the log's bounded tail, as `{ rows, unread }`: the rows in log order, or null with the read that failed
+// ('telemetry', 'not-a-file', 'unparsable', 'threw'), or null for both where there is no log at all, a missing log
+// being no failed read. It is exported so one stop can read the window once and hand it to both readers below: each of
+// them falls on nearly every settled main-session stop, and a second 512 KiB read would buy nothing.
+export function logWindow(project, config, { tail = TAIL_BYTES } = {}) {
+  try {
+    if (!logging(config)) return { rows: null, unread: 'telemetry' };
+    const window = tailOf(logPath(project, config, () => GIT_READ), tail);
+    if (window === null) return { rows: null, unread: null };
+    const rows = parseWindow(window);
+    return rows === null ? { rows: null, unread: 'unparsable' } : { rows, unread: null };
+  } catch (error) {
+    return { rows: null, unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
+  }
+}
+
 // Whether a `dispatch` row of `session` closes an owed row that sits before it in the log: the judge join minus the
 // brief this command never authors. `main_thread !== false` and `resumed !== true` rather than `=== true` / `=== false`,
 // because a row written before those fields existed carries neither, and reading a missing field as "not the main
@@ -92,15 +127,14 @@ const closes = (row, session) => row?.event === 'dispatch' && row.session_id ===
 // then dropped. Both its read and the state folder's run under GIT_READ, this hook's own bound. `seen` is asked only
 // about a row that is otherwise owed, so a caller whose record lives behind a git read pays for it no sooner.
 export function owedObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES, seen = () => false,
-  repo = () => originRepo(project, GIT_READ) } = {}) {
+  window, repo = () => originRepo(project, GIT_READ) } = {}) {
   try {
-    // The same test appendEvent writes by, so a switch that stopped the writers stops the reader with them.
-    if (!config?.telemetry?.enabled) return { obligation: null, unread: 'telemetry' };
+    if (!logging(config)) return { obligation: null, unread: 'telemetry' };
     if (typeof session !== 'string' || session === '') return { obligation: null, unread: null };
-    const window = tailOf(logPath(project, config, () => GIT_READ), tail);
-    if (window === null) return { obligation: null, unread: null };
-    const rows = parseWindow(window);
-    if (rows === null) return { obligation: null, unread: 'unparsable' };
+    // The window a caller already read, where it read one, and otherwise this reader's own read of it. The session
+    // guard comes first either way, so a stop this row could never name still costs no read at all.
+    const { rows, unread } = window ?? logWindow(project, config, { tail });
+    if (rows === null) return { obligation: null, unread };
     let named;
     const here = () => (named === undefined ? (named = repoName(repo()) ?? null) : named);
     // The pull requests a later row of the window already named: an earlier row of one is that row's own earlier head
@@ -117,6 +151,93 @@ export function owedObligation(project, config, session, { now = Date.now(), tai
       if (rows.slice(at + 1).some((later) => closes(later, session))) continue;
       // Already told: this stop names the next obligation still owed instead, which is what defers an older one to a
       // later stop rather than hiding it behind the newest row for as long as that row is in the window.
+      if (seen(obligation)) continue;
+      return { obligation, unread: null };
+    }
+    return { obligation: null, unread: null };
+  } catch (error) {
+    return { obligation: null, unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
+  }
+}
+
+// Whether a `dispatch` row of `session` closes the `judge_brief` row whose mark is `mark`: the judge's own dispatch,
+// matched by the brief's mark alone and never by any other dispatch of the session, which is the opposite of the owed
+// row's join above and is why there are two.
+//
+// No `main_thread` or `resumed` test joins this one, on purpose, and against the stricter join the residual floor
+// proves its judge by (review/residual-filed.mjs judgeEvidence, which keeps demanding `main_thread: true` and
+// `resumed: false`). A dispatch carrying that mark spends the head's one judge whichever thread made it, so a stricter
+// join here would hold the obligation open and ask a session for a dispatch it can never make a second time. This join
+// is a hook's silence, not a merge proof, and the floor's own proof is untouched.
+//
+// A `dispatch` row written before `brief_mark` existed carries none and closes nothing: the cost is one send-back
+// asking for a recheck, the conservative direction, which docs/dispatch-log.md states as a residual.
+const closesBrief = (row, session, mark) => row?.event === 'dispatch' && row.session_id === session
+  && row.brief_mark === mark;
+
+// A `judge_brief` row of `session` that may still name an obligation: its own row, from a thread that is not known to
+// be a subagent's. `main_thread !== false` rather than `=== true`, because a row written before the field existed
+// carries none, and reading a missing field as a subagent's would keep the row from the session that wrote it.
+// A `false` row is dropped: a subagent's shell shares the root session's id, so without this test a brief a subagent
+// reserved would reach the root session's stop as the root's own.
+const judgeRowOf = (row, session) => row?.event === 'judge_brief' && row.session_id === session
+  && row.main_thread !== false;
+
+// The obligation an open `judge_brief` row of `session` names, as `{ obligation, unread }`, by exactly the rules
+// `owedObligation` answers by: at most one obligation an answer, the newest row still owed that the session has not
+// been told of, every row of another session, another repository or a day ago dropped, every failed read named rather
+// than passed off as "nothing owed", and nothing but `{ kind, pr, head }` in the answer — no repository, no mark, no
+// text, so nothing a row carries reaches the model as words.
+//
+// What is this reader's own. The row holds no `repo`, `pr` or `head` field, so all three come out of `brief_mark`
+// through `readJudgeMark`, which has already bounded the pull request to a safe integer with no leading zero and the
+// head to 40 or 64 lower-case hex before any of it is interpolated anywhere. A mark it refuses yields nothing. The
+// repository is then matched as the owed reader matches `row.repo`, by `owner/name` against the checkout's own origin,
+// with every row dropped where git cannot say. The brief's kind, residual or security, is read from the mark and
+// deliberately left out of the obligation, so the continuation store's three-field shape is unchanged.
+//
+// What it does not prove, and cannot. The row is a reservation of the head's one judge, never that a brief was printed
+// and never that a dispatch is owed: the command marks the reservation `printed` right after the row, so
+// printed-and-undispatched is the modal state, and it cannot be told from unprinted here. Telling them apart would
+// mean reading the review record, whose module takes locks and snapshots and runs under `withGitFacts`, on exactly the
+// Stop path this module is a leaf of — and `printed` alone would not stop the one recovery that voids the head, a
+// prompt reconstructed rather than kept. So the case is stated for whatever reads this answer, not read here
+// (docs/dispatch-log.md).
+//
+// What supersedes what. A later row of the window supersedes an earlier one by the brief's kind **and** its pull
+// request, never by the pull request alone: one head can hold a residual-judge and a security-judge reservation at the
+// same time, each its own mark, its own row and its own dispatch, because the record keys a reservation by kind
+// (review/residual-filed.mjs briefTaken). Keyed on the pull request alone, a closed row of one kind would supersede the
+// other kind's still-open row of that same head, answering nothing and leaving a reservation that has already spent
+// that kind's one judge with no reminder at all — the very stall this reader exists to end.
+//
+// Inside one kind the pull request is the key, so a brief reserved again at a newer head supersedes the earlier
+// reservation and the earlier head is never named behind the newer. That is also why the set is added to **above** the
+// closure test: a newer head closed by its own dispatch must still keep that kind's stale earlier head from firing.
+export function judgeBriefObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES,
+  seen = () => false, window, repo = () => originRepo(project, GIT_READ) } = {}) {
+  try {
+    if (!logging(config)) return { obligation: null, unread: 'telemetry' };
+    if (typeof session !== 'string' || session === '') return { obligation: null, unread: null };
+    const { rows, unread } = window ?? logWindow(project, config, { tail });
+    if (rows === null) return { obligation: null, unread };
+    let named;
+    const here = () => (named === undefined ? (named = repoName(repo()) ?? null) : named);
+    // What a later row already named, by kind and pull request both, as the block above this function explains.
+    const superseded = new Set();
+    for (let at = rows.length - 1; at >= 0; at -= 1) {
+      const row = rows[at];
+      if (!judgeRowOf(row, session)) continue;
+      const mark = readJudgeMark(row.brief_mark);
+      if (mark === null) continue;
+      const obligation = obligationOf({ kind: 'judge', pr: mark.pr, head: mark.head });
+      if (!obligation || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) continue;
+      if (here() === null || repoName(mark.repo) !== here()) continue;
+      // The kind stays inside the walk: the answer keeps its three fields, so no brief kind reaches the caller.
+      const reserved = `${mark.kind.kind} ${obligation.pr}`;
+      if (superseded.has(reserved)) continue;
+      superseded.add(reserved);
+      if (rows.slice(at + 1).some((later) => closesBrief(later, session, row.brief_mark))) continue;
       if (seen(obligation)) continue;
       return { obligation, unread: null };
     }

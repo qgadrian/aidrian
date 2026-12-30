@@ -540,7 +540,9 @@ Every ref of every dispatch goes in **one** forge call. No transcript is read, a
 own status is read with `--no-optional-locks`, since the folder is another agent's live checkout.
 
 **What ends a dispatch.** A `stop` row of its agent that the hook did not [send it back](hooks.md#send-back-causes) at,
-or a call the host reported as finished, with a `completed` status or a wall time.
+or a call the host reported as finished, with a `completed` status or a wall time. A row the host wrote at the call's
+launch, as a background dispatch's is, does give a start, so a stop before it ended an earlier turn of that agent and
+never this one.
 
 **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
 ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
@@ -587,8 +589,10 @@ line counts them all.
   is the one the ledger row recorded the push to is what decides a foreign artifact, whether or not a branch of that
   name is still here: a branch that pushes elsewhere has its commits unread rather than counted against a ref that
   answers for another repository, and one whose destination could not be read is unread for that reason instead, never
-  reported as another repository's. A branch from the worktree list carries no repository of its own, so its
-  destination answers for it as it is.
+  reported as another repository's; a setting git did not answer for is unread too, and no lower setting stands in for
+  it. A remote that maps its branches to tracking refs by a refspec of its own, `remote.<name>.push`, has its ref left
+  alone, since this view applies no refspec: its repository still judges the artifact, and what the branch pushed is
+  unread. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —
@@ -599,8 +603,8 @@ line counts them all.
 - Every text a row carries — a description, an agent type, an id — is printed without the characters no display text
   keeps, so a newline or an escape sequence in one cannot forge a row of this report.
 - A branch's lookup carries the `rank` its asking row's kind gives it, an open pull request first for a `gh pr` call
-  and the token user's own for a push, and that rank is part of what is asked: two turns that ask differently about one
-  branch keep their own answers, in the one call.
+  and the token user's own for a push, and that rank is part of what is asked: a push and a later `gh pr` call of one
+  branch each get their own answer, in the one call, while the branch itself keeps one line of git facts.
 - `--json` prints `session`, `sessions`, `dispatches`, each with its `state`, `ended`, `ended_at`, `quiet_ms`,
   `ledger_read`, `branches` and `changes`, then `worktrees`, `detached`, `cut` and `unread`.
 

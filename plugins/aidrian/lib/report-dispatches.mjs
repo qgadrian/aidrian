@@ -79,9 +79,17 @@ function endTimes(rows) {
   for (const row of rows) {
     if (row.event !== 'stop' || typeof row.agent_id !== 'string' || row.sent_back === true) continue;
     const at = Date.parse(row.ts);
-    if (Number.isFinite(at)) ends.set(agentKey(row), Math.max(ends.get(agentKey(row)) ?? -Infinity, at));
+    if (Number.isFinite(at)) ends.set(agentKey(row), [...(ends.get(agentKey(row)) ?? []), at]);
   }
-  return (row) => ends.get(agentKey(row)) ?? null;
+  // A row the host wrote at the call's launch, as a background dispatch's is, does give a start: a stop before it
+  // ended an earlier turn of that agent and never this one. A row written at the end gives none, so every stop of the
+  // agent answers for it.
+  return (row) => {
+    const times = ends.get(agentKey(row)) ?? [];
+    const launched = row.background === true ? Date.parse(row.ts) : NaN;
+    const own = Number.isFinite(launched) ? times.filter((at) => at >= launched) : times;
+    return own.length ? Math.max(...own) : null;
+  };
 }
 
 // What `agentId` recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the artifact
@@ -278,7 +286,8 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
   const answers = changesOf(runs, read);
   const facts = branchFacts(runs, read, { trees, listed });
   const told = runs.map((run) => {
-    const branches = run.branches.map((branch) => facts.get(`${branch.repo}\n${branch.branch}`));
+    // One line per branch, whatever the ranks its rows asked the forge for: the git facts of a branch are the branch's.
+    const branches = [...new Set(run.branches.map((branch) => facts.get(`${branch.repo}\n${branch.branch}`)))];
     const changes = changesFor(run, answers);
     const { ledgerUnread, numbers, ...rest } = run;
     return { ...rest, state: stateOf({ ledgerUnread, branches, changes }), branches, changes };

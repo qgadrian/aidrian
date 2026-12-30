@@ -69,11 +69,13 @@ function hasRef(ref, root, git) {
 // A value read from config passes this before it is built into a ref or given to a command.
 const REMOTE_NAME = /^[A-Za-z0-9_.][A-Za-z0-9._/-]*$/u;
 
-// One `git config --get <key>` in `root`: its value, or null when the key is unset or git did not answer. A key is
-// built from a branch name the ref-name check already passed, so no text reaches git as an option.
+// One `git config --get <key>` in `root`: its value, `null` when the key is unset, which git answers with exit 1, and
+// `undefined` when git did not answer at all, which is no reading that the key is unset. A key is built from a branch
+// name the ref-name check already passed, so no text reaches git as an option.
 function configValue(key, root, git) {
   const read = git(['config', '--get', key], root, READ);
-  return read.status === 0 ? read.stdout.trim() : null;
+  if (read.status === 0) return read.stdout.trim();
+  return read.status === 1 ? null : undefined;
 }
 
 // The remote a branch pushes to, by name, as git resolves one: `branch.<name>.pushRemote`, then `remote.pushDefault`,
@@ -81,13 +83,27 @@ function configValue(key, root, git) {
 // `<branch>@{push}`, which answers the same `128` for a branch with no destination, a destination whose tracking ref
 // has not been fetched yet, and a branch this checkout no longer holds: a name is what the configuration states, and
 // a ref that is missing is a question about the push, not about where it goes.
-// Null when a value is there and is no name git would take on a ref path.
+// Null when a read gave no answer, so a lower setting never stands in for one that could not be read, and when a value
+// is there and is no name git would take on a ref path.
 function pushRemote(branch, root, git) {
-  const named = configValue(`branch.${branch}.pushRemote`, root, git)
-    ?? configValue('remote.pushDefault', root, git)
-    ?? configValue(`branch.${branch}.remote`, root, git)
-    ?? 'origin';
+  let named = 'origin';
+  for (const key of [`branch.${branch}.pushRemote`, 'remote.pushDefault', `branch.${branch}.remote`]) {
+    const value = configValue(key, root, git);
+    if (value === undefined) return null;
+    if (value !== null) {
+      named = value;
+      break;
+    }
+  }
   return REMOTE_NAME.test(named) ? named : null;
+}
+
+// Whether a remote maps its branches to tracking refs by a refspec of its own, `remote.<name>.push`: where it does,
+// `refs/remotes/<remote>/<branch>` is no longer the ref that branch pushes to, and this view makes no attempt to apply
+// a refspec. `null` when the read gave no answer, which is the same unread state.
+function mapsItsOwnRefs(remote, root, git) {
+  const value = configValue(`remote.${remote}.push`, root, git);
+  return value === undefined ? null : value !== null;
 }
 
 // Whether the checkout `cwd` holds uncommitted work: `{ dirty, applies }`. `dirty` is null when git did not answer, and
@@ -155,7 +171,11 @@ export function branchReader(project, { git = runGit, base } = {}) {
 function pushDestination(branch, root, git) {
   const name = pushRemote(branch, root, git);
   if (name === null) return { ref: null, repo: null, failed: true };
-  return { ref: `refs/remotes/${name}/${branch}`, ...remoteRepository(name, root, git) };
+  const mapped = mapsItsOwnRefs(name, root, git);
+  const { repo, failed } = remoteRepository(name, root, git);
+  // A remote with a refspec of its own: its repository is still read, so an artifact's repository is still judged, and
+  // the ref is not, so nothing is counted against a tracking ref that may be another branch's.
+  return { ref: mapped === false ? `refs/remotes/${name}/${branch}` : null, repo, failed: failed || mapped !== false };
 }
 
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.

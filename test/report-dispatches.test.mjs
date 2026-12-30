@@ -314,7 +314,8 @@ const gitReader = (answers) => {
   const git = (args) => {
     const line = args.join(' ');
     calls.push(line);
-    return answers(line) ?? REMOTES[line] ?? { status: 128, stdout: '', stderr: 'no answer' };
+    // A setting no case gives a value for is unset, as git answers for a key it has nothing for.
+    return answers(line) ?? REMOTES[line] ?? (line.startsWith('config --get ') ? UNSET : { status: 128, stdout: '', stderr: 'no answer' });
   };
   return { calls, read: branchReader({ root: '/repo' }, { git, base: 'ba5e' }) };
 };
@@ -632,3 +633,58 @@ test('a branch this view would not pass to git is no detached checkout', () => {
   assert.equal(summary.detached, 1);
 });
 
+
+test('a push setting git did not answer for leaves the remote unread, never a lower setting', () => {
+  const { read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    // The branch's own setting timed out; `remote.pushDefault` names another remote, which must not stand in for it.
+    'config --get branch.fix/one.pushRemote': { status: null, stdout: '', stderr: '' },
+    'config --get remote.pushDefault': says('fork\n'),
+  }[line] ?? null));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, null, null, true]);
+});
+
+test('a remote with a refspec of its own has its tracking ref left alone', () => {
+  const { calls, read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    'config --get branch.fix/one.pushRemote': says('origin\n'),
+    // `remote.origin.push` maps branches to refs of its own, so refs/remotes/origin/<branch> is another branch's.
+    'config --get remote.origin.push': says('refs/heads/fix/one:refs/heads/main\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  // The repository is still judged, so the artifact is not foreign; what it pushed is unread.
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, null, null, true]);
+  assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
+});
+
+test('a branch two of an agent\'s rows asked the forge about keeps one line of git facts', () => {
+  const { read } = incident();
+  const ledger = [
+    pushRow('ses_again', 'fix/shared', '2026-12-30T09:10:00.000Z'),
+    row('touched', 'ses_again', '2026-12-30T10:10:00.000Z', { branch: 'fix/shared' }),
+  ];
+  const summary = summarizeDispatches([dispatch('ses_again', 'One agent', '2026-12-30T09:00:00.000Z')], {
+    sinceMs: 0,
+    session: SESSION,
+    now: NOW,
+    read: { ...read, ledger: () => ledger, branch: () => pushed({ unpushed: 2 }), changes: (refs) => refs.map(() => null) },
+  });
+  assert.deepEqual(find(summary, 'ses_again').branches.map((each) => each.branch), ['fix/shared']);
+  assert.equal(textOf(summary).split('\n').filter((line) => line.includes('fix/shared')).length, 1);
+});
+
+test('a stop before a background launch ended an earlier turn, not the one it launched', () => {
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
+    stop('ses_again', '2026-12-30T09:30:00.000Z'),
+    dispatch('ses_again', 'Resumed in the background', '2026-12-30T10:00:00.000Z', { background: true, resumed: true }),
+  ];
+  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
+  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
+  // The row of a background launch is written when it starts, so it says the 09:30 stop was not its own.
+  assert.deepEqual([turns['Resumed in the background'].ended, turns['Resumed in the background'].ended_at], [false, null]);
+  assert.deepEqual([turns['First turn'].ended, turns['First turn'].ended_at], [true, '2026-12-30T09:30:00.000Z']);
+});

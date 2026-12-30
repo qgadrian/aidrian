@@ -162,22 +162,19 @@ test('a target the restore could not reproduce is refused at the write, after th
   // process-proof: only git's own index carries assume-unchanged, which is what makes the clean tree a lie here.
   const marked = spawnSync('git', ['update-index', '--assume-unchanged', 'src/app.mjs'], { cwd: dir, encoding: 'utf8' });
   assert.equal(marked.status, 0, marked.stderr);
-  writeFileSync(path.join(dir, 'src/app.mjs'), `${before}export const local = 1;\n`);
-  for (const [check, says] of [
-    [process.execPath, /^mutate: src\/app\.mjs does not hold what HEAD holds, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk\. Nothing was mutated$/mu],
-    ['links.mjs', /^mutate: src\/app\.mjs is shared with another path now, which the check that just ran did: a write would reach both, where a restore replaces this path alone\. Nothing was mutated$/mu],
+  const edited = `${before}export const local = 1;\n`;
+  for (const [check, held, says] of [
+    [[process.execPath, '-e', ''], edited, /^mutate: src\/app\.mjs does not hold what a checkout of HEAD would put there, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk\. Nothing was mutated$/mu],
+    // The local edit cleared, so only the second path the check gives it is left to refuse.
+    [[process.execPath, 'links.mjs'], before, /^mutate: src\/app\.mjs is shared with another path now, which the check that just ran made it: a write would not reach the file a restore replaces\. Nothing was mutated$/mu],
   ]) {
-    if (check === 'links.mjs') {
-      // The local edit cleared, so only the sharing the check does is left to refuse.
-      writeFileSync(path.join(dir, 'src/app.mjs'), before);
-    }
-    const command = check === 'links.mjs' ? [process.execPath, check] : [check, '-e', ''];
+    writeFileSync(path.join(dir, 'src/app.mjs'), held);
     // process-proof: the refusal lands between the check's own run and the write, which only a real run has an order for.
-    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', ...command]);
-    assert.equal(ran.status, 2, `${check}: ${ran.stdout}${ran.stderr}`);
-    assert.match(ran.stderr, says, check);
+    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', ...check]);
+    assert.equal(ran.status, 2, `${check.join(' ')}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, says, check.join(' '));
     assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
-    assert.match(source(), new RegExp(NEEDLE, 'u'), `${check}: what is on disk is left as it was`);
+    assert.equal(source(), held, `${check.join(' ')}: every byte on disk is left as it was, the local edit included`);
   }
 });
 

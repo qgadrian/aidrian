@@ -97,9 +97,12 @@ try {
 }
 if (!kind.isFile()) refuse(`${file} is no regular file, so what is written to it is not what a restore from HEAD brings back`);
 if (kind.nlink > 1) refuse(`${file} is one of ${kind.nlink} paths holding these very bytes, and a write through it changes every one of them, where a restore from HEAD replaces this path alone`);
-const listed = git('ls-files', '--error-unmatch', '-z', '--', file);
+const listed = git('ls-files', '--error-unmatch', '--full-name', '-z', '--', file);
 const paths = listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : [];
 if (paths.length !== 1) refuse(`${file} names ${paths.length === 0 ? 'no file git tracks in this worktree, so a restore from HEAD would not bring it back' : `${paths.length} tracked files, and a mutation is of one`}`);
+// The path from git's own listing, counted from the repository's root: what `--file` spells, absolute or through a
+// folder of its own, is this one path to git, and the object to read is named by git's spelling of it.
+const tracked = paths[0];
 
 let before;
 try {
@@ -162,14 +165,16 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-// The last read before the write, and the one the restore stands on: HEAD has to hold the very bytes on disk, or a
-// checkout would put something else there — a path marked assume-unchanged holds local edits under a clean status — and
-// the path must still be one of its own, since the check that just ran could have linked it. The earlier reads were of
-// the file as this run found it; these are of the file as it is about to be written.
-const committed = git('cat-file', 'blob', `HEAD:./${file}`);
+// The last reads before the write, and the ones the restore stands on: HEAD has to hold the very bytes a checkout would
+// put on disk, through whatever filter the path has, or the restore would put something else there — a path marked
+// assume-unchanged holds local edits under a clean status — and the path must still be a regular file of its own, since
+// the check that just ran could have linked or replaced it. The earlier reads were of the file as this run found it,
+// which by now is a different claim.
+const committed = git('cat-file', '--filters', `--path=${tracked}`, `HEAD:${tracked}`);
 if (committed.status !== 0) refuse(`HEAD holds no copy of ${file} to restore it from (${(committed.stderr || '').trim() || `exit ${committed.status}`})`, { ran: true });
-if (committed.stdout !== before) refuse(`${file} does not hold what HEAD holds, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk`, { ran: true });
-if (lstatSync(file).nlink > 1) refuse(`${file} is shared with another path now, which the check that just ran did: a write would reach both, where a restore replaces this path alone`, { ran: true });
+if (committed.stdout !== before) refuse(`${file} does not hold what a checkout of HEAD would put there, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk`, { ran: true });
+const now = lstatSync(file);
+if (!now.isFile() || now.nlink > 1) refuse(`${file} is ${now.isFile() ? 'shared with another path' : 'no regular file'} now, which the check that just ran made it: a write would not reach the file a restore replaces`, { ran: true });
 
 // A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
 try {

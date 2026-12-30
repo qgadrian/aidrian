@@ -325,6 +325,69 @@ test('raw literal boundaries and accepted wording limit retain independent recov
   assert.deepEqual(passClaims("echo pre'abc ; npm test ; def'post passed.", options), []);
 });
 
+const UNSAFE_OWN_XARGS = [
+  'npm test | xargs printf', 'npm test |& env X=1 /usr/bin/xargs printf',
+  "npm test | env -S 'xargs printf'", "npm test || env -S 'xargs printf'",
+  'npm test || xargs printf', 'npm test || command xargs printf',
+  'npm test ; xargs printf', 'npm test & xargs printf',
+  'npm test && xargs printf || true', 'cd /w ; npm test && xargs printf',
+  '! npm test && xargs printf', 'npm test && $RUNNER xargs',
+];
+const DIRECTORY_PREFIX_CLAIM = "`cd /w && cd /w && cd /w && cd /w && env -S 'npm test'` passed.";
+test('directory-prefix position does not consume invocation normalization depth', () => {
+  for (const ownOnly of [false, true]) {
+    const claims = passClaims(DIRECTORY_PREFIX_CLAIM, { section: null, ownOnly });
+    assert.deepEqual(claims.map(c => [c.key, c.unresolved]), [['npm test', undefined]]);
+    assert.deepEqual(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]), []);
+    assert.equal(unsupportedClaims(claims, []).length, 1);
+    assert.equal(unsupportedClaims(claims, [{ command: 'npm test other', status: 'passed' }]).length, 1);
+  }
+});
+const LITERAL_HAZARD_RECOVERY = [
+  "echo pre'prefix && `xargs` && suffix'post. `npm test` passed.",
+  "😀 echo pre'prefix && `xargs` && suffix'post. `npm test` passed.",
+  "echo pre'prefix && `xargs` && suffix'post && `npm test` passed.",
+  "echo pre'prefix && `xargs` && suffix'post.\n\n`npm test` passed.",
+];
+for (const command of UNSAFE_OWN_XARGS) {
+  test(`own-span dependency retains hazard: ${command}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, ownOnly });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, 'xargs');
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+  });
+}
+for (const text of LITERAL_HAZARD_RECOVERY) {
+  test(`literal-owned code exports no hazard: ${text}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly });
+      assert.deepEqual(claims.map(c => [c.key, c.unresolved]), [['npm test', undefined]]);
+      assert.deepEqual(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]), []);
+      assert.equal(unsupportedClaims(claims, []).length, 1);
+    }
+  });
+}
+test('partial code ownership never suppresses external hazards or candidate overlap', () => {
+  for (const text of [
+    "echo pre'prefix `xargs ' tail`. `npm test` passed.",
+    "echo pre'prefix `xargs ' gap 'suffix` end'post. `npm test` passed.",
+    'The `xargs` `npm test` passed.',
+  ]) {
+    const claims = passClaims(text, { section: null });
+    assert.equal(claims.at(-1)?.unresolved, 'xargs', text);
+  }
+  for (const text of [
+    "😀 echo pre'prefix `npm test ' tail` passed.",
+    "echo pre'prefix `npm test ' gap 'suffix` end'post passed.",
+  ]) {
+    const claims = passClaims(text, { section: null });
+    assert.equal(claims[0]?.unresolved, 'literal', text);
+    assert.match(text.slice(claims[0].source.start, claims[0].source.end), /^`npm test/u);
+  }
+});
+
 test('configured xargs is never a full suite, including normalized wrappers', () => {
   for (const command of XARGS_COMMANDS) assert.equal(isFullSuite(invocation(command), XARGS_TESTING), false, command);
   assert.equal(isFullSuite(invocation('make smoke'), XARGS_TESTING), true);
@@ -1064,6 +1127,63 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
     session_id: session, cwd: dir, agent_id: agent, agent_type: 'aidrian:backend-developer',
     last_assistant_message: line, stop_hook_active: active,
   });
+  await t.test('PR normalizes directory-prefixed command with exact evidence', () => {
+    assert.equal(judge(DIRECTORY_PREFIX_CLAIM), null);
+  });
+  await t.test('PR requires evidence for directory-prefixed command', () => {
+    assert.match(judge(DIRECTORY_PREFIX_CLAIM, []) ?? '', /no run/u);
+  });
+  await t.test('subagent normalizes directory-prefixed command with exact evidence', async () => {
+    assert.equal((await stop(DIRECTORY_PREFIX_CLAIM)).status, 0);
+  });
+  await t.test('subagent requires evidence for directory-prefixed command', async () => {
+    assert.equal((await stop(DIRECTORY_PREFIX_CLAIM, false, 'no-runs')).status, 2);
+  });
+  for (const command of UNSAFE_OWN_XARGS) {
+    const text = `\`${command}\` passed.`;
+    await t.test(`PR retains own-span dependency: ${command}`, () => assert.match(judge(text) ?? '', /unverified.*xargs/u));
+    await t.test(`subagent retains own-span dependency: ${command}`, async () => {
+      const sent = await stop(text);
+      assert.equal(sent.status, 2, sent.stderr);
+      assert.match(sent.stderr, /unverified.*xargs/u);
+    });
+  }
+  for (const text of LITERAL_HAZARD_RECOVERY) {
+    await t.test(`PR excludes literal-owned contributor: ${text}`, () => {
+      assert.equal(judge(text), null);
+      assert.match(judge(text, []) ?? '', /no run/u);
+    });
+    await t.test(`subagent excludes literal-owned contributor: ${text}`, async () => {
+      assert.equal((await stop(text)).status, 0);
+      assert.equal((await stop(text, false, 'no-runs')).status, 2);
+    });
+  }
+  for (const [index, command] of [
+    'npm test | xargs printf', 'npm test |& env X=1 /usr/bin/xargs printf',
+    'npm test || xargs printf', 'npm test || command xargs printf',
+    'npm test && xargs printf', 'npm test -- xargs',
+  ].entries()) {
+    const compositeSession = `own-span-record-${index}`;
+    await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session: compositeSession, agent: 'a1', stdout: JEST_PASS }));
+    await t.test(`actual recording preserves dependency: ${command}`, () => {
+      const safe = index >= 4;
+      assert.equal(testRuns(command, dir)[0].carries, safe);
+      assert.deepEqual(recorded(compositeSession).map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
+        [[index === 5 ? command : 'npm test', safe ? 'passed' : 'unjudged', index === 5 ? 5 : null, index === 5 ? 0 : null]]);
+    });
+    if (index < 4) {
+      await t.test(`PR cannot borrow unjudged composite: ${command}`, () =>
+        assert.match(judge(`\`${command}\` passed.`, recorded(compositeSession)) ?? '', /unverified.*xargs/u));
+      await t.test(`subagent cannot borrow unjudged composite: ${command}`, async () => {
+        const sent = await call('hook-subagent-stop.mjs', {
+          session_id: compositeSession, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+          last_assistant_message: `\`${command}\` passed.`, stop_hook_active: false,
+        });
+        assert.equal(sent.status, 2);
+        assert.match(sent.stderr, /unverified.*xargs/u);
+      });
+    }
+  }
   for (const text of CLOSED_CLAIMS) {
     await t.test(`PR preserves original literal: ${text}`, () => assert.match(judge(text) ?? '', /unverified/u));
     await t.test(`subagent preserves original literal: ${text}`, async () => {

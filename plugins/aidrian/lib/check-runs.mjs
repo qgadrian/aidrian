@@ -649,9 +649,8 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
       for (const match of clause.matchAll(/`([^`\n]+)`/gu)) {
         const source = originalRange(ranges, match.index, match.index + match[0].length);
         const code = syntax.codes.find((span) => span.start === source?.start && span.end === source?.end);
-        const [segment] = lexPipeline(code?.content ?? match[1]).segments
-          .filter((each) => !CHANGES_DIRECTORY.has(readInvocation(each).program));
-        const invocation = segment ? readInvocation(segment) : null;
+        const parsed = code ?? claimCode(match[1]);
+        const invocation = parsed.invocations[parsed.selected];
         if (!invocation || !isTestRun(invocation, testing)) continue;
         const key = commandKey(invocation);
         const unresolved = code ? bareReason(syntax, source, code) : 'unmapped';
@@ -710,6 +709,7 @@ function bareOwnership(unit) {
   const codes = [...unit.matchAll(/`([^`\n]+)`/gu)].map((match) => ({
     start: match.index, end: match.index + match[0].length,
     contentStart: match.index + 1, contentEnd: match.index + match[0].length - 1, content: match[1],
+    ...claimCode(match[1]),
   }));
   const chars = unit.split('');
   // Uppercase also preserves the existing sentence split before an opening backtick.
@@ -759,8 +759,9 @@ function bareOwnership(unit) {
       words.push({ start: at, end: cursor, literal: source !== token.text });
     }
     const xargs = hasXargs(tokens);
-    const codeHazards = codes.filter((code) => code.start >= start && code.end <= end &&
-      lexPipeline(code.content).segments.some(hasXargs));
+    const codeHazards = codes.filter((code) => code.start < end && code.end > start &&
+      !literals.some((literal) => literal.start <= code.start && code.end <= literal.end) &&
+      (code.actualXargs || code.segments.some(hasXargs)));
     return { start, end, mapped, words, xargs, codeHazards };
   });
   return { projection, codes, ownership, literals };
@@ -795,6 +796,28 @@ function hasXargs(tokens) {
     path.posix.basename(token.text.replace(/^\(+/u, '')) === 'xargs');
 }
 
+// Preserve segment indices: later invocations inform only negative attribution, never positive selection.
+function claimCode(content) {
+  const parsed = lexPipeline(content);
+  const invocations = parsed.segments.map((segment) => readInvocation(segment));
+  const selected = invocations.findIndex((invocation) => !CHANGES_DIRECTORY.has(invocation.program));
+  const actualXargs = invocations.some((invocation) => startsWith(fullKey(invocation), 'xargs'));
+  return { ...parsed, invocations, selected, actualXargs };
+}
+
+function independentOwnCode(code) {
+  const { segments, separators, invocations, selected } = code;
+  const ordinary = invocations[selected];
+  if (!ordinary || ordinary.negated || ordinary.uncertain || ordinary.dynamic) return false;
+  // Unknown hazard-bearing normalization is not evidence that xargs is merely an ordinary argument.
+  if (segments.some((tokens, index) => hasXargs(tokens) &&
+      (invocations[index].uncertain || invocations[index].dynamic))) return false;
+  if (!code.actualXargs) return true;
+  // Whole-span status attribution, like testRuns.carries: no detached or failure-masking prefix/suffix.
+  return separators.length === segments.length && separators.at(-1) === null &&
+    separators.slice(0, -1).every((separator) => separator === '&&');
+}
+
 function bareReason(syntax, source, ownCode = null) {
   if (!source) return 'unmapped';
   if (syntax.literals.some((range) => source.start < range.end && source.end > range.start)) return 'literal';
@@ -802,7 +825,7 @@ function bareReason(syntax, source, ownCode = null) {
   const words = segment?.words.filter((word) => source.start < word.end && source.end > word.start) ?? [];
   if (!segment?.mapped || !words.length) return 'unmapped';
   if (words.some((word) => word.literal)) return 'literal';
-  return segment.xargs || segment.codeHazards.some((code) => code !== ownCode) ? 'xargs' : null;
+  return segment.xargs || segment.codeHazards.some((code) => code !== ownCode || !independentOwnCode(code)) ? 'xargs' : null;
 }
 
 // The original ranges of `clause` that are the writer's own: [] when it opens with "according to" an outside source,

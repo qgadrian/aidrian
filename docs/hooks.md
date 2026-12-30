@@ -3435,9 +3435,18 @@ Both bare and existing quoted candidates obey the same surrounding ownership: pa
 or its target does not remove that association. Original closed single/double-quoted ownership is read before
 provisional prose joining. It remains literal across projected separators and code wrappers; even partial
 overlap with a candidate withholds credit. Code is opaque only when no surrounding original quote is open.
-A quoted candidate ignores the xargs hazard contributed by its exact own code span only after its ordinary
-first non-directory invocation qualifies. Later commands or arguments named xargs in that own span do not
-veto the selected command. Outer tokens, other code spans and surrounding literal ownership still apply.
+A quoted candidate can ignore the xargs hazard contributed by its exact own code span only after its ordinary
+first non-directory invocation qualifies statically, without negation or uncertain/dynamic attribution.
+An ordinary argument named xargs is not an xargs invocation. If the span contains an actual normalized xargs
+invocation (including supported wrappers and paths), every link throughout the span must be `&&`, with complete
+lexer metadata. Pipes (`|`, `|&`), `||`, semicolons, background `&`, and any unknown or detached link retain the
+unresolved hazard, including links before or after the selected command. The safe `&&` case verifies only the
+selected ordinary command, not xargs; it restores no shared-output counts. Unknown hazard-bearing invocation
+normalization is not proof of an ordinary argument. No blanket link restriction applies to spans without hazards.
+Outer tokens, other external code spans and surrounding literal ownership still apply. A code span exports no
+hazard only when one original closed literal contains its entire wrapper-inclusive range. Partial overlap or
+several disjoint literal regions cannot grant that exemption; any candidate overlap still withholds credit.
+Thus literal backticks cannot taint a genuinely outside claim, without making sentence punctuation a shell boundary.
 The selected command still requires its exact execution key: a run of `npm test` does not verify `npm test -- xargs`.
 Quoted eligibility never discovers a later command.
 In outer prose only, an unescaped ASCII apostrophe immediately between Unicode letters or numbers is a provisional

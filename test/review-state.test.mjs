@@ -227,8 +227,8 @@ test('an unrelated attest preserves only completed exact-pair rulings that still
   // The completed step's own-head dispute saves answers; a counted carry saves only its origin.
   const cases = [
     ['own head', () => {}, true],
-    ['counted carry', (s) => { s.disputes.items[0] = { flow: 'pay', invariant: 'total', carried_from: old }; s.overrulings[0].head = old; }, true],
-    ['counted carried judge after switch off', (s) => { s.disputes.items[0] = { flow: 'pay', invariant: 'total', carried_from: old }; s.overrulings[0].head = old; s.overrulings[0].by = 'judge:critic'; }, true],
+    ['counted carry', (s) => { s.disputes.items[0].carried_from = old; s.overrulings[0].head = old; }, true],
+    ['counted carried judge after switch off', (s) => { s.disputes.items[0].carried_from = old; s.overrulings[0].head = old; s.overrulings[0].by = 'judge:critic'; }, true],
     ['counted judge after switch off', (s) => { s.overrulings[0].by = 'judge:critic'; }, true],
     ['legacy own ruling with completed answers', (s) => { delete s.overrulings[0].answers; }, true],
     ['raw ruling alone', (s) => { delete s.disputes; }, false],
@@ -271,8 +271,14 @@ test('an unrelated attest preserves only completed exact-pair rulings that still
     const pr = 300 + index;
     const state = {
       ...emptyState(pr, 'o/r'), outcome: { head, status: 'received' },
-      passes: { p: { head, open: 0, findings: 0, recording: 'original', verdicts: [violated] } },
-      disputes: { head, items: [{ flow: 'pay', invariant: 'total', answers: ['original'], covered: ['src/pay.js'] }] },
+      passes: {
+        p: { head, reviewer: 'critic', open: 0, findings: 0, recording: 'original', verdicts: [violated] },
+        backer: { head, reviewer: 'backer', open: 0, findings: 0, verdicts: [{ ...violated, verdict: 'holds' }] },
+      },
+      disputes: { head, items: [{ flow: 'pay', invariant: 'total', answers: ['original'], covered: ['src/pay.js'], support: {
+        version: 1, inputs: [{ pass: 'p', reviewer: 'critic', head }, { pass: 'backer', reviewer: 'backer', head }],
+        backers: [{ pass: 'backer', verdict: 'holds' }],
+      } }] },
       invariants: { head, items: [] },
       overrulings: [{ head, flow: 'pay', invariant: 'total', answers: ['original'], by: 'human' }],
     };
@@ -352,8 +358,14 @@ test('locked attest reevaluates merged violated recordings before saving a finis
     const pr = same ? 411 : 410;
     writeLocalState(project, {
       ...emptyState(pr, 'o/r'), rounds: [{ head, at: 'same' }], outcome: { head, status: 'received' },
-      passes: { p: { head, open: 0, findings: 0, recording: 'original', verdicts: [violated] } },
-      disputes: { head, items: [{ flow: 'pay', invariant: 'total', answers: ['original'] }] },
+      passes: {
+        p: { head, open: 0, findings: 0, recording: 'original', verdicts: [violated] },
+        backer: { head, reviewer: 'backer', open: 0, findings: 0, verdicts: [{ ...violated, verdict: 'holds' }] },
+      },
+      disputes: { head, items: [{ flow: 'pay', invariant: 'total', answers: ['original'], support: {
+        version: 1, inputs: [{ pass: 'p', reviewer: 'critic', head }, { pass: 'backer', reviewer: 'backer', head }],
+        backers: [{ pass: 'backer', verdict: 'holds' }],
+      } }] },
       invariants: { head, items: [] },
       overrulings: [{ head, flow: 'pay', invariant: 'total', answers: ['original'] }],
     });
@@ -373,7 +385,7 @@ test('locked attest reevaluates merged violated recordings before saving a finis
     } else {
       run();
       const saved = readLocalState(project, pr, 'o/r');
-      assert.deepEqual(Object.keys(saved.passes).sort(), ['p', 'q']);
+      assert.deepEqual(Object.keys(saved.passes).sort(), ['backer', 'p', 'q']);
       assert.equal(saved.outcome.status, 'incomplete');
       assert.match(saved.outcome.reason, /p.*pay.*total/u);
     }
@@ -393,7 +405,7 @@ test('completed support preserves identical, unrelated, legacy and release attes
     if (kind === 'legacy own') delete state.overrulings[0].answers;
     if (kind === 'counted carry') {
       state.overrulings[0].head = old;
-      state.disputes.items[0] = { flow: 'pay', invariant: 'total', carried_from: old };
+      state.disputes.items[0].carried_from = old;
     }
     if (kind === 'another backer') {
       state.passes.other = structuredClone(state.passes.backer);
@@ -438,8 +450,8 @@ test('withdrawn support is rechecked under lock and changed completed authority 
   });
   syncBuiltinESMExports();
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
-  for (const change of ['withdraw', 'attest', 'plan', 'dispute', 'outcome', 'revoked']) {
-    const pr = 460 + ['withdraw', 'attest', 'plan', 'dispute', 'outcome', 'revoked'].indexOf(change);
+  for (const change of ['withdraw', 'attest', 'plan', 'dispute', 'support', 'outcome', 'revoked']) {
+    const pr = 460 + ['withdraw', 'attest', 'plan', 'dispute', 'support', 'outcome', 'revoked'].indexOf(change);
     writeLocalState(project, withCountedSupport(emptyState(pr, 'o/r'), head));
     const target = recordFile(project, pr, 'o/r');
     let bytes;
@@ -452,6 +464,7 @@ test('withdrawn support is rechecked under lock and changed completed authority 
       if (change === 'withdraw') concurrent.passes.backer.verdicts = [];
       if (change === 'plan') concurrent.planNote.passes.backer.reviewer = 'critic';
       if (change === 'dispute') concurrent.disputes.items[0].answers = ['another-recording'];
+      if (change === 'support') concurrent.disputes.items[0].support.inputs.pop();
       if (change === 'outcome') concurrent.outcome.at = 'another-completion';
       if (change === 'revoked') concurrent.outcome.status = 'incomplete';
       writeLocalState(project, concurrent);

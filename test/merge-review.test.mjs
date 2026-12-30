@@ -1,5 +1,5 @@
 import '../scripts/test-state.mjs';
-import { withCountedSupport } from './review-support-fixture.mjs';
+import { privateSupportCopy, withCountedSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,13 +159,23 @@ test('a violated attest makes the real merge hook refuse the exact formerly fini
   assert.ok(denied.stderr.includes(r.commit.slice(0, 7)), 'refusal names the attested commit');
   // process-proof: the refused pre-tool hook cannot have changed the checkout's head.
   assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+  r.record(5, (state) => withCountedSupport(state, r.commit));
+  assert.equal((await hook()).status, 0, 'the intact snapshot allows before private adoption');
+  const adopted = privateSupportCopy(readLocalState(r.project, 5, 'acme/notes'));
+  rmSync(recordFile(r.project, 5, 'acme/notes'));
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'unrelated', reviewer: 'other', findings: 0, fixed: 0, ...adopted });
+  const withheld = await hook();
+  assert.equal(withheld.status, 2, withheld.stderr);
+  assert.match(withheld.stderr, /is `incomplete`/u);
+  // process-proof: adopting withheld evidence must not change the checkout while the hook refuses the merge.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
   assert.equal(readLocalState(r.project, 5, 'acme/notes').outcome.status, 'incomplete');
 });
 
 test('withdrawn support makes the real merge hook refuse a previously eligible overruled review', async (t) => {
   // process-proof: origin and the actual committed head must pass every hook gate before support is withdrawn.
   const r = repo(t);
-  r.record(5, (state) => withCountedSupport(state, r.commit));
+  r.record(5, (state) => withCountedSupport(state, r.commit, true));
   const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
   const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
     input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),

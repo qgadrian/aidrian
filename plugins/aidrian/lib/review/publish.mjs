@@ -22,6 +22,7 @@
 // product-access terms, reaches it in a write's post context (lib/review/dispatch.mjs postContext).
 
 import { homedir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 
 import { bannedLines } from '../banned-terms.mjs';
 import { boundedSearch, timeBudget } from '../bounded-regexp.mjs';
@@ -430,6 +431,7 @@ const FIXED_KEYS = new Set([
   'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
+  'support', 'inputs', 'backers',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -496,6 +498,8 @@ function privateCopy(value, checker, counter) {
     // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the
     // files a ruling covers: from part of the list, it would carry over a push to a file left out.
     if (REPORT_KEYS.has(key) && Array.isArray(each) && Array.isArray(kept) && kept.length < each.length) kept = undefined;
+    // Eligibility provenance is usable only whole: nested filtering must never turn it into a smaller valid receipt.
+    if (key === 'support' && !isDeepStrictEqual(each, kept)) kept = undefined;
     // With an id withheld, or no list, an empty one, which answers nothing: none would read as an older release's ruling.
     if (key === 'answers' && !(Array.isArray(each) && kept.length === each.length)) kept = [];
     if (kept === undefined) counter.n += 1;

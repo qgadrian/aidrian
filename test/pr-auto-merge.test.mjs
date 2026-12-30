@@ -1,5 +1,5 @@
 import '../scripts/test-state.mjs';
-import { withCountedSupport } from './review-support-fixture.mjs';
+import { privateSupportCopy, withCountedSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ import { isPolicyPath, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { classify, evaluateRules } from '../plugins/aidrian/lib/review/plan.mjs';
 import { ROUND_CAP_FILED } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
 import { recordPass } from '../plugins/aidrian/lib/review/record.mjs';
-import { emptyState, noteOutcome, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
+import { emptyState, noteOutcome, readLocalState, recordFile, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { gateVerdicts, isGateRefusal } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
 import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { recordHumanSignoff, signoffFolder } from '../plugins/aidrian/lib/review/merge-trust.mjs';
@@ -214,7 +214,7 @@ test('a violated attest makes the auto-merge check refuse the exact formerly fin
 test('withdrawn support makes auto-merge refuse a previously eligible overruled review without merge effects', (t) => {
   // process-proof: the same committed team policy and machine consent must allow this head before evidence withdrawal.
   const r = repo(t);
-  r.record((state) => { finished(state); withCountedSupport(state, HEAD); });
+  r.record((state) => { finished(state); withCountedSupport(state, HEAD, true); });
   assert.equal(run(t, r, ['7', '--check', '--json']).code, 0, 'unrelated gates allow the completed review');
   recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0, verdictsText: '[]' });
   const denied = run(t, r, ['7', '--check', '--json']);
@@ -222,6 +222,16 @@ test('withdrawn support makes auto-merge refuse a previously eligible overruled 
   assert.equal(json(denied).reason, 'review');
   assert.match(json(denied).why, /incomplete/u);
   assert.equal(denied.calls.some(([method]) => /merge/iu.test(method)), false);
+  r.record((state) => { finished(state); withCountedSupport(state, HEAD); });
+  assert.equal(run(t, r, ['7', '--check', '--json']).code, 0, 'the complete local snapshot allows before private adoption');
+  const adopted = privateSupportCopy(readLocalState(r.project, 7, 'acme/notes'));
+  rmSync(recordFile(r.project, 7, 'acme/notes'));
+  recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'unrelated', reviewer: 'other', findings: 0, fixed: 0, ...adopted });
+  const withheld = run(t, r, ['7', '--check', '--json']);
+  assert.equal(withheld.code, 1);
+  assert.equal(json(withheld).reason, 'review');
+  assert.match(json(withheld).why, /incomplete/u);
+  assert.equal(withheld.calls.some(([method]) => /merge/iu.test(method)), false);
 });
 
 test('both layers on, the Human\'s own pull request, and a finished review on its head: on, exit 0', (t) => {

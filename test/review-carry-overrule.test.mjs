@@ -124,7 +124,12 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   const carried = await r.step({ exec: engine('holds') });
   assert.equal(carried.status, 'received', JSON.stringify(carried));
   const state = readLocalState(r.project, 7);
-  assert.deepEqual(state.disputes, { head: pushed, items: [{ flow: 'booking', invariant: 'unspecified', carried_from: first.head }] });
+  assert.deepEqual(state.disputes, { head: pushed, items: [{ flow: 'booking', invariant: 'unspecified', carried_from: first.head, support: {
+    version: 1,
+    inputs: state.planNote.current.map((pass) => ({ pass, reviewer: state.planNote.passes[pass].reviewer, head: state.passes[pass].head })),
+    backers: state.planNote.current.filter((pass) => state.passes[pass].verdicts.some((v) => v.flow === 'booking' && v.verdict === 'holds'))
+      .map((pass) => ({ pass, verdict: 'holds' })),
+  } }] });
   assert.deepEqual(state.overrulings.map((each) => each.head), [first.head], 'the ruling itself stays on the head it was made on');
   assert.throws(() => overrule(pushed, 'judge:critic'), new RegExp(`already stands on ${pushed.slice(0, 7)} of o/r#7: it carried from ${first.head.slice(0, 7)}`, 'u'), 'nothing is left to settle, for a judge either');
   assert.ok(summaryOf(r).includes(`- the overrule of booking/unspecified on \`${first.head.slice(0, 7)}\` carries to head \`${pushed.slice(0, 7)}\`: the change since touches nothing the flow covers`), summaryOf(r));

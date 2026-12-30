@@ -173,6 +173,38 @@ test('its capabilities: no transcripts, the compact handoff route alone, a push 
   assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }]);
 });
 
+// The compact route's act, with `run` standing in for the service module's command line: what it says about a request
+// that may have reached the service, and that only a compaction under the requested message id is the one asked for.
+test('compact says sent when the request may have reached the service, and takes only the compaction it asked for', () => {
+  const { compact } = opencode.capabilities.handoffContinue;
+  const sha256 = 'a'.repeat(64);
+  const asked = [];
+  const answering = (reply, extra = {}) => (command, args) => {
+    asked.push(JSON.parse(args.at(-1)));
+    return { status: 0, stdout: reply === undefined ? '' : `${JSON.stringify(typeof reply === 'function' ? reply(asked.at(-1)) : reply)}\n`, stderr: '', ...extra };
+  };
+  const call = (run) => compact({ session: 'ses_gate1', sha256, env: {}, run });
+  // The control: the compaction under the requested id, of this session, is taken.
+  const taken = call(answering((request) => ({ ok: true, id: request.message, session: request.session })));
+  assert.deepEqual(taken, { ok: true, id: asked.at(-1).message });
+  // A child the timeout killed printed nothing: it may have sent the request.
+  const timedOut = { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  assert.deepEqual(call(answering(undefined, timedOut)), { ok: false, reason: 'no-answer', sent: true });
+  // A failure after the request went out stays one that may have landed; one before it stays one that did not.
+  assert.deepEqual(call(answering({ ok: false, reason: 'malformed', sent: true })), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(call(answering({ ok: false, reason: 'unreachable', sent: true })), { ok: false, reason: 'unreachable', sent: true });
+  assert.deepEqual(call(answering({ ok: false, reason: 'absent', sent: false })), { ok: false, reason: 'absent', sent: false });
+  // An answer that omits `sent` cannot show the request stayed here.
+  assert.deepEqual(call(answering({ ok: false, reason: 'refused' })), { ok: false, reason: 'refused', sent: true });
+  // A compaction under another id, or of another session, is not the one asked for, and it may still have been queued.
+  assert.deepEqual(call(answering({ ok: true, id: 'msg_other', session: 'ses_gate1' })), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(call(answering((request) => ({ ok: true, id: request.message, session: 'ses_other' }))), { ok: false, reason: 'malformed', sent: true });
+  // A request this file refuses never left it.
+  const before = asked.length;
+  assert.deepEqual(compact({ session: 'not-a-session', sha256, env: {}, run: answering(undefined) }), { ok: false, reason: 'invalid', sent: false });
+  assert.equal(asked.length, before);
+});
+
 // The transcript fields this adapter declares none of, as its decision record names them. `capabilities.transcripts`
 // above stays false whatever the adapter declares beside it, and the guide's citation of that boolean follows the
 // boolean (test/opencode-capability-guide.test.mjs), so declaring `humanPrompt` and `ownTranscript` would turn the Stop

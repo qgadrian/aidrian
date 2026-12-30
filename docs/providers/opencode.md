@@ -4893,7 +4893,9 @@ The adapter lists one [continue route](../handoff.md#the-route-the-host-runs), `
 `handoffContinue.routes` is `["compact"]`. That route continues the same attended session in place: with
 `session.handoff.continue: "compact"`, the gate asks the running service to compact the session that ran it once its turn
 ends, and that session goes on with a summary of its own conversation ([The compact route](../handoff.md#the-compact-route)).
-It starts no session and arms nothing. The background route stays unlisted, by the decide quorum ruling "Never start one on
+It starts no session and arms nothing, which is why the [Limits](#limits) safeguard and the autopilot body's
+"no continuation route" still hold: no route carries work to another session, and no brief resumes by itself.
+The background route stays unlisted, by the decide quorum ruling "Never start one on
 this host" (ledger `<state>/quorum/on-opencode-when-may-the-handoff-s-background-route-start-an-6360bde-6360bde8cd1945078af4ecbe3966b68551d95209.json`):
 a started session is unattended, and no guard mode covers the paths [Limits](#limits) names. So under any other setting,
 the default `mode: "auto"` derives included, `aidrian handoff route` prints `route: none` here and no checkpoint resumes

@@ -36,9 +36,9 @@ Human attending every phase and answering what the shared steps would have settl
 never recommends a merge or names one as the next step, since the stop establishes nothing about the checks, the
 rounds or the findings it has just listed. The shared `--continue` launch, which takes over work under way, does
 not run there at all: that host keeps no transcript of the work under way and no continuation route, so the body
-says so and stops rather than improvising a takeover. It runs one command, the shared skill's own
-`aidrian push-preflight`, before any phase, because that host answers `unknown` for push permission and the kept
-phases push and publish. A merge then
+says so and stops rather than improvising a takeover. It runs no command at all, not even the shared skill's
+`aidrian push-preflight`: that host answers `unknown` for push permission whatever it is asked, so the first push,
+inside phase 1, is where a refusal surfaces. A merge then
 needs a checkout on a host that delivers the merge guard; that is a condition on the host and not on a session,
 because `issue-implement` can publish a draft from OpenCode, so the session that opened the pull request may be
 the one forbidden to merge.

@@ -28,27 +28,32 @@ const SERVICE_SESSION = /^ses[\w-]{1,125}$/u;
 const HASH = /^[0-9a-f]{64}$/u;
 
 // The compact route's act (handoff-continue.mjs compactInPlace): asks the running service to compact `session`, the
-// gate's own session, once its current turn ends, and answers serviceCall's `{ ok, id }` or `{ ok: false, reason }`.
+// gate's own session, once its current turn ends, and answers `{ ok: true, id }` or `{ ok: false, reason, sent }`.
 // The gate is synchronous, so the call runs as opencode-service.mjs's command line through `run`, spawnSync's shape:
 // that process reads the service record itself, so the credential never crosses a process boundary, and the arguments
 // carry the call's name, the session id and the compaction's message id alone. The message id is derived from the
 // session and the brief's `sha256`, so a second run on the same bytes asks for the same compaction. It starts no session.
+// `sent` is false only when the request cannot have reached the service: this file refused it, or the service module
+// answered `sent: false`. A child that timed out, printed nothing readable, or answered a compaction under another id
+// may have sent it, so the session may have been compacted: `sent: true`, never a success.
 export function compactSession({ session, sha256, env, run = runCommand }) {
   if (typeof session !== 'string' || !SERVICE_SESSION.test(session) || typeof sha256 !== 'string' || !HASH.test(sha256)) {
-    return { ok: false, reason: 'invalid' };
+    return { ok: false, reason: 'invalid', sent: false };
   }
   const digest = createHash('sha256').update(`aidrian compact\u0000${session}\u0000${sha256}`).digest('hex');
   const request = { session, message: `msg_aidrian${digest.slice(0, 24)}` };
   const result = run(process.execPath, [SERVICE, 'compact', JSON.stringify(request)], { timeout: CALL_TIMEOUT, env });
   const line = String(result?.stdout ?? '').trim().split('\n').at(-1) ?? '';
+  let answer = null;
   try {
-    const answer = JSON.parse(line);
-    if (answer?.ok === true && typeof answer.id === 'string') return { ok: true, id: answer.id };
-    if (answer?.ok === false && typeof answer.reason === 'string') return { ok: false, reason: answer.reason };
+    answer = JSON.parse(line);
   } catch {
     // No answer it can read: the process may have sent the request before it ended.
   }
-  return { ok: false, reason: 'no-answer' };
+  if (answer?.ok === true && answer.id === request.message && answer.session === session) return { ok: true, id: answer.id };
+  if (answer?.ok === true) return { ok: false, reason: 'malformed', sent: true };
+  if (answer?.ok === false && typeof answer.reason === 'string') return { ok: false, reason: answer.reason, sent: answer.sent !== false };
+  return { ok: false, reason: 'no-answer', sent: true };
 }
 
 // The folder a project keeps its OpenCode agent definitions in, the one `aidrian agents sync` generates into and the

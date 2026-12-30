@@ -4634,6 +4634,16 @@ receipt; no receipt state but `live` is exemptable; the `lesson-triage` body sta
 because guards judge calls and do not sanitize text; the merge gate stays the only thing that permits; and no merge
 command is ever handed to a person to fill in.
 
+**What the notice reaches, and what it does not.** Both narrowings a configured install adds — the gate on every path,
+and a pass taken immediately before the merge about the commit being merged — live in that notice, so they reach the
+steps this install delivers and nothing else. The install skips a skill whose ID a project already supplies, so **a
+project that ships its own copy of a merge skill receives no notice**: that copy stands as written, with the shared
+behaviour and neither narrowing, exactly as a skill of a project's own stands here for every other skill. The gate
+still answers whatever that copy asks of it, and every refusal it returns still stands, so what the project loses is
+the two narrowings and not a single row of the gate. Moving either narrowing where it would reach that copy means
+changing the gate itself or the shared steps, which changes merge authority on Claude Code and Codex too — a decision
+for a [quorum](../agents-and-skills.md#skills), not for this host's installer.
+
 **One accepted residual of the delivered text.** A configured install delivers `pr-auto-merge` with the shared skill's
 own model invocation, because the shared skill carries no `disable-model-invocation` and every other host offers it
 that way; `pr-merge-when-green` declares it and stays manual here as everywhere. So on this host that one skill may

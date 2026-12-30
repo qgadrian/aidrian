@@ -53,11 +53,11 @@ needs no change to the run. Only the quoting changes; the value given is always 
 - Each product-manager item the earlier read found, this run did not find again, and nobody has decided is marked with
   this read and owed nothing. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
   read under `superseded`, so the comment and the reply can tell a superseded read from the live one. The `head` there
-  is the one given as `--read-head`, not the head whose patch was read, and the mark carries no base and no patch, so
-  it says neither which comparison was reviewed nor that retiring the item was right. Report such an item as one **this
-  read did not raise again**, never as one the read found settled: an item is marked when no finding of the read
-  matches its title, so a finding reworded, split, or simply missed retires an item the product manager concluded
-  nothing about.
+  is the one given as `--read-head`, which the record ties to no patch, and the mark carries no base either, so it says
+  neither which comparison was reviewed nor that retiring the item was right. Report such an item as one **this read
+  recorded no finding under that title**, never as one the read found settled or one it did not raise: the match is by
+  title alone, so a finding this read reworded or split retires the item it covers just as a finding it missed retires
+  one it never weighed, and the mark does not say which happened.
 - Nothing is dropped. Every item stays in the record, and the mark names the read that first retired the item; a later
   read that does not find it either leaves that mark as it is. The record keeps the mark that stands, not a history of
   every read: a read that finds the item again takes the mark off, so a retirement after that names only its own read.
@@ -68,5 +68,6 @@ needs no change to the run. Only the quoting changes; the value given is always 
   evidence about it. A later report accounts for an earlier finding through its sidecar's `carried_forward`, which the
   `persona-audit` skill writes.
 
-Report the superseded items in the reply, by title, as items this read did not raise again, and say nothing of whether
-they are resolved unless the read actually said so: the `record` line says how many it superseded.
+Report the superseded items in the reply, by title, as the titles this read recorded no finding under, and claim neither
+that it did not raise them nor that they are resolved unless the read itself said so: the `record` line says how many it
+superseded.

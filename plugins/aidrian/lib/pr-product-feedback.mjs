@@ -596,9 +596,10 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
   // read found, this one did not find again, and nobody has decided is marked with this read (`superseded`, { at,
   // head }), and `status` owes it no answer (itemState). It is marked and kept, never dropped, and `items --json`
   // gives the mark beside the item's `superseded` state: that an item was retired, and under which head the run
-  // recorded it, which is the head given as `--read-head` and not the head whose patch the product manager read, since
-  // another `diff` call can replace the file that read was of while that value still matches. It never shows that the
-  // retirement was right either, since the mark carries no base and no patch identity. What the record keeps
+  // recorded it, the value given as `--read-head`, held to the head the forge reports, which readStands checks twice
+  // before the lock. It does not show which patch the product manager read, which nothing records, since another
+  // `diff` call can replace the file that read was of while that value still matches. Nor does it show that the
+  // retirement was right, since the mark carries no base and no patch identity. What the record keeps
   // is the mark that stands and not a history: a read that finds the item again deletes it (`delete kept.superseded`
   // above), so a second retirement leaves only its own mark and the first one is gone from the record.
   // An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a

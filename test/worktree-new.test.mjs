@@ -206,13 +206,14 @@ test('the hooks a bootstrap installs are judged after it ran, and one it leaves 
 test('the recovery command survives a repository path a shell would split', (t) => {
   const { repo, git, blocked } = fixture(t, { version: 1 }, { name: 'my repo' });
   mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  // process-proof: git refuses a hooks path no checkout of this repository holds only when its own config says so.
   git('config', 'core.hooksPath', '.husky/_');
   const dir = path.join(repo, '.worktrees/x');
   const result = blocked({ branch: 'feat/x' });
   assert.equal(result.phase, 'hooks');
-  // process-proof: the one command in the line is run as it is printed, so the path it carries arrives as one argument.
   const command = result.next.match(/aidrian check --project ('[^']*'|\S+)/u);
   assert.ok(command, result.next);
+  // process-proof: a shell is what splits a command line, so only a shell can say the path reaches it whole.
   const run = spawnSync('sh', ['-c', `printf '%s\\n' ${command[1]}`], { encoding: 'utf8' });
   assert.equal(run.stdout, `${dir}\n`, 'the shell passes the whole path, not its first word');
 });

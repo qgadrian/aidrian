@@ -23,7 +23,7 @@ Each host runs a different part of this, and only ever for the main session; a s
 Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,
 so with `maxTokens` at its default of 0 such a session is never reminded.
 OpenCode samples only at root idle, never mid-turn: a turn whose tool calls cross the host's own compaction threshold
-can compact and reach idle below `maxTokens`, and then no reminder fires.
+can compact and reach idle below `maxTokens`, and then the token trigger does not fire.
 [hooks.md](hooks.md#session-length) lists them with the other hooks.
 On a stop where the [announce check](hooks.md#announced-work) sends the agent back, the reminder waits for the next stop.
 
@@ -2099,7 +2099,8 @@ other user replace ([Local state](project-folder.md#local-state)). The hooks and
 `samplesFolder`. Any other gives no samples, so `B` is the config value or 44,000.
 A read is one small file, so no stop and no snapshot scans transcripts. The samples come
 from Claude Code transcripts only, never from a host's usage lines: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
-host with no transcripts records none and uses the config value or 44,000.
+host with no transcripts records none. Using them needs only a complete usage history: on OpenCode with one, Stop
+prices a resume from the samples Claude Code saved for the project, by the order above.
 `aidrian session snapshot --json` shows the value in use as `handoff.resume`.
 
 ## Config

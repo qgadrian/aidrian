@@ -368,7 +368,10 @@ Decisions:
   your leaning if you have one, and what would settle it.
 Verdicts: `tested`, one entry per citation of each entry you rule on, each index once, from 0:
 {"of": the position or point id, "citation", "supports": true|false, "reason"}.
-`inferences`, one entry per `inference:` line: {"statement", "holds": true|false, "reason", "citations"}.
+`inferences`, one entry per `inference:` line:
+{"statement", "holds": true|false, "reason", "citations": [{"kind", "ref", "quote"}]}.
+An inference's citations are the same objects as every other citation, all three fields required and checked the
+same way: a bare ref carries no quote and is dropped. "holds": true needs one citation that passes.
 On a rule, also return `outcome`: "conditions", changes the winner needs, each a sentence; "flips_if":
 [{"fact", "how_to_settle", "settles_from_repo", "settles_from_data", "could_harden_undo"}],
 each unknown that would change the winner, with what only a real user could confirm,

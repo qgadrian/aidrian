@@ -1028,6 +1028,26 @@ test('quorum restarts the debate for an open ledger or a failed check at the cur
   assert.match(ledger, /- An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over\./u);
 });
 
+// A judge writes `inferences[].citations` from its brief alone, and `checkDecideEvidence` holds those citations to the
+// same `{kind, ref, quote}` form as every other, in all three modes. A brief that names only "citations" invites a bare
+// ref, which carries no quote, is dropped, and leaves a ruling that holds an inference invalid after it is written.
+test('every judge brief spells an inference citation as the same {kind, ref, quote} object', () => {
+  for (const [mode, from, to] of [
+    ['decide', '- `inferences`: one entry per `inference:` line', 'Moderation:'],
+    ['plan', '- `inferences`: one entry per `inference:` line', 'Moderation governs'],
+    ['product', '`inferences`, one entry per `inference:` line', 'On a rule, also return'],
+  ]) {
+    const text = quorumTexts[`modes/${mode}.md`].replace(/\s+/gu, ' ');
+    const at = text.indexOf(from);
+    assert.notEqual(at, -1, `${mode}: the ruling brief names inferences`);
+    const bullet = text.slice(at, text.indexOf(to, at));
+    assert.match(bullet, /"citations": \[\{"kind", "ref", "quote"\}\]/u, mode);
+    assert.match(bullet, /same objects as every other citation, all three fields required/u, mode);
+    assert.match(bullet, /a bare ref carries no quote and is dropped/u, mode);
+    assert.match(bullet, /"holds": true needs one citation that passes/u, mode);
+  }
+});
+
 test('quorum reports participation independently of validation and sanitizes every diagnostic path', () => {
   const texts = quorumTexts;
   const core = texts['SKILL.md'].replace(/\s+/gu, ' ');

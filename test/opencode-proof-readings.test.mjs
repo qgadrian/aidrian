@@ -107,19 +107,21 @@ test('no edit short of deleting a row hides it from the reader', () => {
   assert.throws(() => readReadings(`${head}\n| Probe | Release | Verdict |\n| --- | --- | --- |\n${kept}\n${failing}\n`), /holds no table headed/u);
   assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n\n${failing}\n`),
     /holds 2 reading rows and 1 (?:is|are) in its table/u);
-  // A line with no pipe ends the table, as a paragraph under it does, and a row below that line is still counted.
-  assert.equal(readReadings(`${head}\n${table}Run the probe named, then move its row.\n`).length, 2);
-  assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\nRun the probe named.\n${failing}\n`),
-    /holds 2 reading rows and 1 (?:is|are) in its table/u);
+  // A paragraph under the table, after the blank line GitHub needs there, is prose and ends it.
+  assert.equal(readReadings(`${head}\n${table}\nRun the probe named, then move its row.\n`).length, 2);
   // A line that names a probe inside a sentence is prose, not a row moved out: it reads as no reading either way.
   assert.equal(readReadings(`${head}\n${table}\nAnd ${failing}\n`).length, 2);
-  // A row stripped of its other cells, and one stripped of every pipe, are rows the table is missing, not prose: both
-  // used to end the table and leave the reader reporting the passing row above.
+  // A row stripped of its other cells, and one stripped of every pipe, are rows the table is missing, not prose, while
+  // the table still holds them: both used to end the table and leave the reader reporting the passing row above.
   for (const stripped of ['| `scripts/opencode-brief-retirement-proof.mjs` |', '`scripts/opencode-brief-retirement-proof.mjs`']) {
     assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n${stripped}\n`), Error, stripped);
-    assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n\n${stripped}\n`),
-      /holds 2 reading rows and 1 (?:is|are) in its table/u, stripped);
   }
+  // Out of the table and stripped of its pipes both, it is a paragraph to a person reading the page and read as one
+  // here: the residual this reader states, and the price of never calling a wrapped paragraph a reading.
+  const one = `${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n`;
+  const path = '`scripts/opencode-brief-retirement-proof.mjs`';
+  assert.equal(readReadings(`${one}\n${path}\n`).length, 1);
+  assert.equal(readReadings(`${one}\nTo read it again, run\n${path}\nwith the host installed.\n`).length, 1);
   // A separator narrower than the header makes the table invalid to GitHub too, and a table with no row at all
   // compares nothing: neither reads as "every reading is current".
   assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- |\n${kept}\n${failing}\n`), /separator of 3 cells/u);
@@ -161,11 +163,11 @@ test('a row without its outer pipes is read, and a line of the table that is no 
   for (const bare of [failing.join(' | '), `| ${failing.join(' | ')}`, `${failing.join(' | ')} |`]) {
     assert.deepEqual(readReadings(page(`| ${row.join(' | ')} |`, bare)).map(({ verdict }) => verdict), ['passed', 'failed']);
   }
-  // A line inside the table that parses as no row stops the read rather than being skipped past. A line with no pipe
-  // at all ends the table instead, which § no edit short of deleting a row holds along with what follows it.
+  // Any line inside the table that parses as no row stops the read rather than being skipped past, a line with no
+  // pipe at all included: only the blank line GitHub needs under a table ends it.
   assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, '| one | two |')), /needs three cells/u);
   assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, '| a probe | 2.7.0 | passed |')), /Not a probe path/u);
-  assert.equal(readReadings(page(`| ${row.join(' | ')} |`, 'and the retirement probe fails')).length, 1);
+  assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, 'and the retirement probe fails')), /needs three cells/u);
   // Prose after the table is outside the block the rows come from, so it is read as no row at all.
   assert.equal(readReadings(`${page(`| ${row.join(' | ')} |`)}\nRun the probe named, then move its row.\n`).length, 1);
 });
@@ -187,32 +189,30 @@ test('an absent host is no reading and no pass', () => {
 test('the command puts its verdict on stderr and its status on the process', (t) => {
   const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'readings-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  // In process, `summarise`'s return value is all there is, and the case above is what reads it.
+  // `PATH` is the fixture folder alone: the command resolves `/usr/bin/which` itself and the stub's `#!/bin/sh` is the
+  // kernel's to find, so an OpenCode installed in `/usr/bin` cannot answer for the stub or for the absent host.
   // process-proof: which stream each line reaches and what status the process exits with are observable only from outside it.
   const command = (bin) => spawnSync(process.execPath, ['scripts/opencode-proof-readings.mjs'],
-    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } });
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: bin } });
   const stub = (version) => {
     writeFileSync(path.join(dir, 'opencode'), `#!/bin/sh\necho "opencode v${version}"\n`, { mode: 0o700 });
     // process-proof: the release comes from a stub on PATH, which only a child of this test can be given.
     return command(dir);
   };
-  // Each run is compared with what `summarise` answers for the same release: this case is about which stream each line
-  // reaches and whether the status is set, not about the words, which the case above holds.
+  // Each run is held to what `summarise` answers for the same release, never to a verdict written in here: the rows
+  // come from the page, so a row that moves once its probe is re-run would turn a pinned verdict into a false failure.
+  // Which words each answer uses, and that the two differ, is the case above; this one is about the streams and the
+  // status, which a return value cannot say. Two releases, because one of them owes an answer whatever the page holds.
   const newest = rows.map(({ version }) => version).sort(compareVersions).at(-1);
   for (const version of ['2.6.0', newest]) {
     const { status, stdout, stderr } = stub(version);
     const answer = summarise(version, rows);
     assert.equal(status, answer.exit, version);
-    assert.ok(answer.err.length > 0, `${version} is expected to owe an answer`);
-    for (const line of answer.err) {
-      assert.ok(stderr.includes(line), `stderr is missing: ${line}`);
-      assert.ok(!stdout.includes(line), `stdout carries a diagnostic: ${line}`);
-    }
+    assert.deepEqual(stderr.split('\n').filter((line) => line.trim() !== ''), answer.err, version);
     for (const line of answer.out) assert.ok(stdout.includes(line), `stdout is missing: ${line}`);
   }
-  // An older release owes the one answer, the newest the other: without both, one line could carry the pair.
-  assert.match(stub('2.6.0').stderr, /taken on another release/u);
-  assert.doesNotMatch(stub(newest).stderr, /taken on another release/u);
+  // An older release than every row owes an answer whatever the verdicts are, so this case can never pass on silence.
+  assert.ok(summarise('2.6.0', rows).err.length > 0, 'the page holds no reading older releases are measured against');
   // No opencode at all: no verdict rather than a pass, and no row called current.
   // process-proof: an empty PATH is the absent host, and this process has `opencode` on its own.
   const absent = command(path.join(dir, 'empty'));

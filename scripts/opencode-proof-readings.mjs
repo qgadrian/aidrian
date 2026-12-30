@@ -20,6 +20,10 @@
 //     and a row read on an older host says nothing at all about the one installed.
 //   - a probe with no row. test/opencode-proof-readings.test.mjs holds a row for every probe that takes the shared
 //     live-host runner; a live probe outside that family is covered only once someone adds its row.
+//   - a row edited until it is no table row to anyone: stripped of its pipes *and* moved out of the table. Inside the
+//     table, or outside it with its pipes, such a row is refused; with neither, the page shows a person a paragraph
+//     and this reads one. Asking for less than that pipe would make a wrapped paragraph, where a long path lands alone
+//     on a line, into a reading and stop the command on a page nothing is wrong with.
 //   - the embedded-SDK probes, whose version is a pinned dependency their own run asserts rather than the host of the
 //     day (scripts/opencode-assignment-overlap-proof.mjs reads it out of @opencode/sdk's package.json). A dependency
 //     bump fails those probes loudly; they cannot go stale the way a CLI reading does, and they have no row.
@@ -53,10 +57,11 @@ export const VERDICTS = ['passed', 'failed'];
 const HEADER = ['Probe', 'Host version', 'Verdict'];
 const PROBE = /^scripts\/opencode-[a-z0-9-]+\.mjs$/u;
 const cellsOf = (line) => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((cell) => cell.trim());
-// A line is a reading row by its first cell naming a probe, whatever else it has: a row that lost its other cells, or
-// all of its pipes, is a row the table is missing and not prose. A sentence that opens with a probe's name is not one,
-// its first cell being the whole sentence.
-const rowShaped = (line) => PROBE.test(cellsOf(line)[0].replaceAll('`', ''));
+// A line is a reading row by holding a `|` and naming a probe in its first cell, whatever else it has or lacks: a row
+// that lost its other cells is still a row the table is missing. A sentence that opens with a probe's name is not one,
+// its first cell being the whole sentence, and neither is a wrapped paragraph that leaves a path alone on a line — the
+// residual stated in the header, and the reason the pipe is asked for.
+const rowShaped = (line) => line.includes('|') && PROBE.test(cellsOf(line)[0].replaceAll('`', ''));
 
 export function readReadings(page) {
   const lines = sectionLines(page, SECTION);
@@ -67,9 +72,10 @@ export function readReadings(page) {
   if (separator.length !== HEADER.length || !separator.every((cell) => /^:?-{3,}:?$/u.test(cell))) {
     throw new Error(`§ ${SECTION}'s table has no separator of ${HEADER.length} cells`);
   }
-  // The rows are the unbroken run under the separator: a blank line or a line with no `|` ends the table, and a line
-  // inside it that is no reading throws rather than being read past.
-  const end = lines.findIndex((line, index) => index > at + 1 && (line.trim() === '' || !line.includes('|')));
+  // The rows are the unbroken run under the separator, which a blank line ends, as it ends the table for GitHub. Every
+  // line of that run is a row and one that is no reading throws rather than being read past, so a row stripped of its
+  // cells, or of its pipes, where the table has it is refused instead of ending the table early.
+  const end = lines.findIndex((line, index) => index > at + 1 && line.trim() === '');
   const rows = lines.slice(at + 2, end === -1 ? undefined : end).map((line) => {
     const cells = cellsOf(line);
     if (cells.length !== 3) throw new Error(`A reading row needs three cells, got ${cells.length}: ${cells.join(' | ')}`);

@@ -1,6 +1,7 @@
 import '../scripts/test-state.mjs';
 
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { branchReader } from '../plugins/aidrian/lib/report-dispatch-reads.mjs';
@@ -210,4 +211,28 @@ test('git saying nothing at all about a ref is a failed read, never an answer', 
 test('the states and the loose ends they name stay in step with each other', () => {
   for (const state of LOOSE) assert.ok(STATES.includes(state), `${state} is no state`);
   assert.deepEqual(STATES.filter((state) => !LOOSE.includes(state)), ['none', 'pushed']);
+});
+
+// What the orchestration skill's briefs reference promises a dispatcher, derived from the view rather than from the
+// prose: each shape that paragraph names must really come back unsettled, so a change to the ranking fails here and
+// names the text to re-read.
+test('the briefs reference names this view, and every shape it promises comes back unsettled', () => {
+  const briefs = readFileSync(new URL('../plugins/aidrian/skills/orchestration/references/briefs.md', import.meta.url), 'utf8');
+  const paragraph = briefs.slice(briefs.indexOf('A notice is not the only reading of a dispatch')).split('\n\n')[0].replace(/\s+/gu, ' ');
+  assert.match(paragraph, /`aidrian report dispatches --session <this session>`/u);
+  assert.match(paragraph, /a commit the remote does not have, an uncommitted change in its worktree, or a draft nobody marked ready/u);
+  assert.match(paragraph, /A dispatch with no branch and no pull request an hour in has produced nothing/u);
+  const shapes = {
+    'a commit the remote does not have': { branch: () => ({ local: true, pushed: true, unpushed: 1, dirty: false, behind: 0, worktree: '/w', failed: false }) },
+    'an uncommitted change in its worktree': { branch: () => ({ local: true, pushed: true, unpushed: 0, dirty: true, behind: 0, worktree: '/w', failed: false }) },
+    'a draft nobody marked ready': {},
+  };
+  for (const [shape, over] of Object.entries(shapes)) {
+    const run = summaryOf(over).dispatches.find((each) => each.branches.length || each.changes.length);
+    assert.equal(settled(run), false, `${shape} is settled`);
+    assert.ok(LOOSE.includes(run.state), `${shape} is ${run.state}`);
+  }
+  // The paragraph's last promise, read from the view: a dispatch with no artifact is listed, never counted away.
+  const empty = summaryOf().dispatches.find((run) => !run.branches.length && !run.changes.length);
+  assert.equal(settled(empty), false);
 });

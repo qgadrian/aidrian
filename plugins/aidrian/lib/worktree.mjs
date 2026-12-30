@@ -16,6 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { CONFIG_ERROR, commandConfig, loadConfig } from './config.mjs';
 import { forgeFor } from './forges/index.mjs';
+import { isWithin } from './fs.mjs';
 import { checkoutRoots, cloneGitProblem, hardenedArgs, isIgnored } from './git.mjs';
 import { noteWorktree, openStore } from './handoff-markers.mjs';
 import { hooksPathProblem } from './hooks-path.mjs';
@@ -250,7 +251,9 @@ export function createWorktree({ branch, slug, base, fetch = false, plan = false
 
   const folder = worktreesDir(ctx.project, { config: ctx.config });
   const rel = path.relative(ctx.main, folder);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel) && isIgnored(ctx.main, `${folder}/`) === false) {
+  // isWithin, not a `..` prefix: a folder of the repository named `..trees` would otherwise read as one outside it,
+  // and skip the git-ignore this check requires of every worktrees folder the repository holds.
+  if (isWithin(ctx.main, folder) && isIgnored(ctx.main, `${folder}/`) === false) {
     throw blocked('preconditions', `${folder} is inside the repository but not git-ignored`, `Add "${rel.split(path.sep).join('/')}/" to .gitignore (aidrian init does), or set git.worktrees.dir.`);
   }
   const dir = path.join(folder, name);
@@ -307,11 +310,11 @@ function rerun(dir, bootstrap) {
 
 // This project's own folder inside the new checkout `dir`: the place it holds in the checkout the command was called
 // from, carried over, since both checkouts hold the same tree. The checkout's top when the project is at the top, and
-// when the project folder lies outside that checkout, which no relative place describes.
+// when the project folder lies outside that checkout, which no relative place describes. isWithin asks that question,
+// since a folder of the checkout named `..app` is a project of it, and a `..` prefix would read it as one outside.
 function projectIn(ctx, dir) {
-  const rel = path.relative(ctx.current, ctx.project.root);
-  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return dir;
-  return path.join(dir, rel);
+  if (!isWithin(ctx.current, ctx.project.root)) return dir;
+  return path.join(dir, path.relative(ctx.current, ctx.project.root));
 }
 
 // What to do about a new worktree whose `core.hooksPath` names nothing (hooks-path.mjs). The hooks folder a project

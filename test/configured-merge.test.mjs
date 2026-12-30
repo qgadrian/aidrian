@@ -321,7 +321,7 @@ test('the configured notice carries the safety rules of the bodies it replaces, 
   // And the opening clause warns a session before it reaches the argument section the rule narrows.
   assert.ok(configuredNotice.includes('the steps below are the shared ones, with one narrowing: the last rule of this notice\nsays where their pull request argument may come from'),
     'the opening clause calls the steps unchanged while a rule below narrows one of them');
-  assert.ok(configuredNotice.trimEnd().endsWith("stop when the gate's answer names anything else."),
+  assert.ok(configuredNotice.trimEnd().endsWith('nothing, rather than passing it on.'),
     'the rule the opening clause calls the last one is the last one');
   // And it is the adaptation, not the replaced bodies' form: forbidding substitution outright would contradict steps
   // whose job is to take a reference, and a notice that contradicts its own steps teaches a session to ignore it.
@@ -514,6 +514,25 @@ test('the configured notice requires a passing gate on every path, which the sha
   // claim being quietly dropped.
   assert.ok(read('plugins/aidrian/scripts/hook-session-start.mjs').includes('is the only thing that decides it'), 'the start line dropped the claim');
   assert.ok(flat(read('docs/providers/opencode.md')).includes('is the only thing that permits a merge'), 'the host page dropped the claim');
+
+  // Requiring exit 0 said nothing about WHEN, and a Human-requested keep-branch run passes the gate at the preflight,
+  // waits up to thirty minutes for the checks and merges on a permission that old, bound to no commit — consent can be
+  // withdrawn inside that window. The same narrowing applied to when rather than whether.
+  assert.ok(configuredNotice.includes('The pass that permits a merge is the one taken immediately before it, about the commit being merged.'),
+    'the notice requires exit 0 at no particular time, so a half-hour-old pass still permits a merge');
+  assert.ok(configuredNotice.includes('Re-run the gate at\nthe step that already does so for an unattended run, on every path and whatever the run'),
+    'the notice does not say where the fresh pass is taken');
+  assert.ok(configuredNotice.includes('A pass from the preflight can be half an hour old by the time the checks finish, and consent can be withdrawn\ninside that window'),
+    'the notice does not say why the timing matters');
+  // The step it defers to really does re-ask the gate and really does compare the head, and really does so on two paths
+  // only — so the narrowing is a difference rather than a restatement. It defers the comparison instead of naming the
+  // field, because naming the verdict's fields was wrong twice.
+  assert.match(green, /Unattended run: stop unless it exits 0, its `head` is `<sha>`/u,
+    'the shared step no longer compares the gate`s head with the commit being merged');
+  assert.match(green, /- `--cap <minutes>`: how long to wait for the checks, 30 by default, 120 at most\./u,
+    'the shared steps no longer wait, so the staleness window this closes is gone');
+  const fresh = configuredNotice.slice(configuredNotice.indexOf('The pass that permits a merge'));
+  assert.doesNotMatch(fresh, /`head`|`base`|`strategy`/u, 'the freshness rule names the verdict`s fields, which was wrong twice');
 });
 
 // R4-11: provenance and shape are two questions, and five wordings answered one at a time. The first replaced rule was
@@ -521,26 +540,41 @@ test('the configured notice requires a passing gate on every path, which the sha
 // rewrite traded more of it away, until the source framing permitted by provenance alone and let a merge URL the Human
 // pasted in good faith through with whatever was in it. The shape sentence stands beside the source one.
 test('the rule answers provenance and shape as two questions, and names no character or format for either', () => {
-  assert.ok(configuredNotice.includes('Provenance is not validation, and here is what is checked and what is not.'), 'the shape question is not asked at all');
-  // The first version deferred to "the steps' own check" and implied coverage of every value, while the steps check
-  // one: the head commit. It now says which are checked and which are not, because a rule that defers to checks that
-  // do not exist is the same defect as one that forbade what the steps require, pointing the other way.
-  assert.ok(configuredNotice.includes("The steps check the head commit's shape\nbefore any forge call"), 'the checked value is not named');
-  assert.ok(configuredNotice.includes('they check the pull request, the repository and the\nbase of its answer against the argument they were given'),
+  assert.ok(configuredNotice.includes('Provenance is not validation. A reference is RESOLVED before it is used'), 'the shape question is not asked at all');
+  // Three wordings on this axis. The first deferred to "the steps' own check" and implied coverage of every value while
+  // the steps check one. The second made the residual explicit, which turned a silent gap into a stated permission for
+  // an unchecked pasted reference to reach a command and be echoed back - worse, because the notice then authorised it.
+  // This one resolves: the steps' own view returns the canonical number and url, and those are what is carried.
+  assert.ok(configuredNotice.includes("take the number and the repository the steps'\nown `gh pr view` returns and carry those, never the text that was handed over"),
+    'the rule no longer resolves the reference through the steps own command');
+  assert.ok(configuredNotice.includes('echo that text nowhere - not in a\ncommand, not in a report'), 'the rule no longer forbids echoing the handed-over text');
+  // The shape half stands beside the resolution half, and the cross-check that the gate-on-every-path makes available
+  // is still named — the gate's answer is compared with what the steps resolved, not with the text handed over.
+  assert.ok(configuredNotice.includes("The steps check the head commit's shape before any forge call"), 'the checked value is not named');
+  assert.ok(configuredNotice.includes("they check the pull request, the repository and the base of the gate's answer against what they resolved"),
     'the cross-check the gate on every path makes available is not named');
-  assert.ok(configuredNotice.includes('Not checked: the argument itself, before that first call, and\nthe host part of any reference'),
-    'the rule still implies the unchecked values are checked');
-  assert.ok(configuredNotice.includes("report it as given, and stop when the gate's answer names anything else"), 'the residual names no consequence');
-  // The whole point of this axis: the unchecked-ness holds WHATEVER the value came from. A rule that said the forge's
-  // own answers arrive checked would be the source framing again, deciding shape by provenance.
-  assert.ok(configuredNotice.includes("So a reference reaches the first command unchecked whatever it came from, a person's\npaste included"),
-    'the rule decides shape by provenance again, which is the conflation this axis exists to undo');
+  assert.doesNotMatch(configuredNotice, /report it as given/u, 'the wording that authorised an unresolved reference is back');
+  assert.doesNotMatch(configuredNotice, /reaches the first command unchecked/u, 'the stated permission is back');
   assert.doesNotMatch(configuredNotice, /one that fails the steps' own check stops the run/u, 'the wording that implied coverage of every value is back');
+  // The resolution exists in the steps, so the rule defers to something real.
+  assert.match(read(`plugins/aidrian/skills/${GREEN}/SKILL.md`), /gh pr view <n> --repo <owner>\/<repo> --json number,url,/u,
+    'the shared steps no longer resolve the pull request, so the rule resolves through nothing');
+  // And what they do NOT resolve is named rather than papered over: the first view's own arguments, and the host.
+  assert.ok(configuredNotice.includes('What no step resolves is the first `gh pr view` itself, whose number and repository come from the argument as given'),
+    'the gap in the steps own resolution is not named');
+  assert.ok(configuredNotice.includes('come from the argument as given, and\nthe host of any reference'), 'the unresolved host is not named');
+  assert.ok(configuredNotice.includes('Stop and report that a reference could not be resolved, by its resolved identity or by\nnothing, rather than passing it on'),
+    'the rule names no consequence for a reference it cannot resolve');
   // Said once and generally: no character, no format, no length. Enumerating is the instrument that failed three times
   // on the provenance axis, and this axis is where the first replaced rule was right.
-  const shape = configuredNotice.slice(configuredNotice.indexOf('Provenance is not validation'));
-  assert.doesNotMatch(shape, /[&|;$`]|metacharacter|regular expression|[0-9]{2,} characters|hexadecimal|sha-?1|sha-?256/iu,
+  // Code spans go first: the rule names a command in one, `gh pr view`, and a backtick there is a delimiter rather than
+  // a character it asks anyone to check for. What is forbidden is the enumeration, not the span.
+  const shape = configuredNotice.slice(configuredNotice.indexOf('Provenance is not validation')).replace(/`[^`]*`/gu, '');
+  assert.doesNotMatch(shape, /[&|;$]|metacharacter|regular expression|[0-9]{2,} characters|hexadecimal|sha-?1|sha-?256/iu,
     `the shape rule enumerates characters or formats: ${shape}`);
+  // Non-vacuous: an enumeration outside a span is still caught, and a command named in one is not.
+  assert.match('check every value for & and ; first'.replace(/`[^`]*`/gu, ''), /[&|;$]/u);
+  assert.doesNotMatch('take what `gh pr view` returns'.replace(/`[^`]*`/gu, ''), /[&|;$]/u);
   // The steps' own check is what it defers to, and that check is really there.
   assert.match(read(`plugins/aidrian/skills/${GREEN}/SKILL.md`), /checked for shape before any gh call, so no other commit gets a verdict/u,
     'the shared steps no longer check a value for shape, so the rule defers to nothing');
@@ -727,6 +761,26 @@ test('the recipe says what each key actually does, and claims no key that turns 
   // branch and the base both set them, read from GitHub, so both belong with what is proven against the forge.
   assert.ok(text.includes('`includeGuardedPaths` and `fromProjects`, each from the branches the table names and never from this checkout'),
     'the first tier does not name the forge-read keys');
+  // And the table it points at has rows for them. Describing a table's contents is not the same as the table holding
+  // them: the tier text said "the branches the table names" for two settings the table had no row for.
+  const rows = text.slice(text.indexOf('| Key | Where | What it does |'), text.indexOf('What a configured install rests on'));
+  for (const key of ['`options.sessionGuards: true`', '`github.autoMerge.allow`', '`github.autoMerge.strategy`',
+    '`github.autoMerge: "on"`', '`github.requiredChecks`', '`github.autoMerge.includeGuardedPaths`',
+    '`github.autoMerge.fromProjects`', '`github.autoMerge.unattendedGrant.until`']) {
+    assert.ok(rows.includes(key), `the table has no row for ${key}, which the text above it points at`);
+  }
+  // Each new row says which branches the gate reads it from, and the fromProjects row names the narrower half the
+  // shared skill states, so the two are not read as disagreeing.
+  assert.ok(rows.includes("**default branch and the pull request\u2019s base** both set it, read from GitHub, so a pull request cannot grant itself the lift".replace('\u2019', "'")),
+    'the includeGuardedPaths row does not say which branches it is read from');
+  assert.ok(rows.includes('**both committed branches of the repository being merged into**'), 'the fromProjects row does not say which branches it is read from');
+  assert.ok(rows.includes('the shared `pr-auto-merge` step names only that repository\u2019s default branch, which is the narrower half of the same requirement'.replace('\u2019', "'")),
+    'the fromProjects row does not reconcile the shared skill`s narrower statement');
+  // Both really are read from both branches, and the skill really does name one.
+  assert.match(read('plugins/aidrian/lib/review/from-projects.mjs'), /\[\[main, policy\], \[base \?\? main, basePolicy\]\]/u,
+    'the gate no longer reads fromProjects from both committed branches, so re-read the row');
+  assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'), /which that repository's own team grants on its default branch \(`github\.autoMerge\.fromProjects`\)/u,
+    'the shared skill no longer names the default branch alone, so the row`s reconciliation is stale');
   assert.ok(text.includes('What is left in the second tier is the machine switch alone'), 'the second tier still holds a key the gate reads from the forge');
   assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'),
     /policy\.github\.autoMerge\.includeGuardedPaths === true && basePolicy\.github\.autoMerge\.includeGuardedPaths === true;/u,

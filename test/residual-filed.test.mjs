@@ -15,7 +15,8 @@ import { logPath, readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { owedRow } from '../plugins/aidrian/lib/dispatch-owed.mjs';
 import { briefMark, dispatchRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
 import { sessionIdentity } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
+import { isJudged, JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
+import { judgeMark } from '../plugins/aidrian/lib/review/judge-mark.mjs';
 import { stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { briefFor, judgeEvidence, residualFor, residualHash, residualsAt, RESIDUAL_FILED, verdictOf } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { SUBSTITUTE_LABEL, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
@@ -180,9 +181,14 @@ test('a 64-hex head is refused as an argument and as the head the forge gives, b
   await assert.rejects(fileResiduals(t, project, ['--brief'],
     { trail, over: { change: () => ({ number: 7, headRefOid: long, baseRefName: 'main', url: 'https://github.com/acme/notes/pull/7' }) } }),
     /cannot read the pull request's head: the answer binds to one head/u);
-  // Both refused before anything was spent: no reservation, and no row.
+  // Both refused before anything was spent, in all three of the stores a run of this command writes: the review
+  // record `briefFor` reads, the dispatch log, and the one-time mark, which is a file of its own under `judged/` in
+  // the state folder (review/judged-store.mjs judgedFile) and is the thing that refuses a second brief for a head —
+  // so the first two say nothing about it, and a refusal that took the mark would spend the head with no reservation
+  // to show for it.
   assert.equal(briefFor(readLocalState(r.project, 7), long), null);
   assert.equal(readLog(project, loadConfig(project).config).rows.some((row) => row?.event === 'judge_brief'), false);
+  assert.equal(isJudged(project, loadConfig(project).config, judgeMark(RESIDUALS, 'acme/notes', 7, long)), false);
 });
 
 // The command's own guarantee that its main thread ran it is lib/rules/findings-filed.mjs, a blocking Bash deny that a

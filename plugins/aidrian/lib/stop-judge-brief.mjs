@@ -81,9 +81,10 @@ export function judgeBriefOwed(input, { obligation = null, announced = null, tol
     `nothing. End the turn there and leave it to ${human}. ` +
     'Pass the same `--repo` that reservation was made with, or confirm first that this checkout holds the pull ' +
     'request that reservation is for: with no `--repo` the command takes the repository the forge calls default, ' +
-    'which in a fork checkout is not this one, and a retry that lands on another repository\'s pull request of this ' +
-    'number spends that head\'s one judge — a budget belonging to a project this session is not acting for, and no ' +
-    'later run gives it back. ' +
+    'which in a fork checkout is not this one. A retry that lands on another repository\'s pull request of this ' +
+    'number is refused before it spends anything unless that pull request stands at the very head bound above and its ' +
+    'own record admits a brief; where both hold, it spends that head\'s one judge — a budget belonging to a project ' +
+    'this session is not acting for, which no later run gives back. ' +
     'Where the printed brief is no longer at hand in this session, where the ' +
     `judge already ran, where the record holds its verdict, or where ${human} took the pull request from here, end ` +
     `the turn again and leave it to ${human}. This is not the \`pr-review-loop\` skill, and no second judge.`;

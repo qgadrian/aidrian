@@ -1088,7 +1088,11 @@ test('the judge-brief reason asks for one fresh judge with the printed brief\'s 
   // can spend another repository's head. It asks the session to pass or confirm, and names no repository itself,
   // since the obligation carries none and nothing a row holds may reach the model as words.
   assert.match(reason, /Pass the same `--repo` that reservation was made with, or confirm first/u);
-  assert.match(reason, /spends that head's one judge — a budget belonging to a project this session is not acting for/u);
+  // The cost is stated conditionally, because the head bound above is checked against that pull request's own head
+  // first (review/residual-filed.mjs sameCommit) and its record is checked after: the spend needs both to pass, and
+  // a caution that asserted it outright would warn about a cost the command usually refuses to let anyone pay.
+  assert.match(reason, /is refused before it spends anything unless that pull request stands at the very head bound above/u);
+  assert.match(reason, /where both hold, it spends that head's one judge — a budget belonging to a project this session is not acting for/u);
   assert.doesNotMatch(reason, /acme|notes|upstream\/|origin\//u, 'and it names no repository at all');
   // The exit where the printed brief is gone, and the Human it is left to, named as config.json `names` gives them.
   assert.match(reason, /no longer at hand in this session[\s\S]*end the turn again and leave it to Adrian/u);

@@ -640,6 +640,10 @@ test('a push setting git did not answer for leaves the remote unread, never a lo
     // The branch's own setting timed out; `remote.pushDefault` names another remote, which must not stand in for it.
     'config --get branch.fix/one.pushRemote': { status: null, stdout: '', stderr: '' },
     'config --get remote.pushDefault': says('fork\n'),
+    'remote get-url --push fork': says('https://github.com/owner/name.git\n'),
+    'rev-parse --verify --quiet refs/remotes/fork/fix/one^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/fork/fix/one..refs/heads/fix/one': says('0\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
   }[line] ?? null));
   const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
   assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, null, null, true]);
@@ -649,8 +653,11 @@ test('a remote with a refspec of its own has its tracking ref left alone', () =>
   const { calls, read } = gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
     'config --get branch.fix/one.pushRemote': says('origin\n'),
-    // `remote.origin.push` maps branches to refs of its own, so refs/remotes/origin/<branch> is another branch's.
+    // `remote.origin.push` maps branches to refs of its own, so refs/remotes/origin/<branch> is another branch's —
+    // and it is there, with the local tip in it, which is exactly what reading it would take as "pushed".
     'config --get remote.origin.push': says('refs/heads/fix/one:refs/heads/main\n'),
+    'rev-parse --verify --quiet refs/remotes/origin/fix/one^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/origin/fix/one..refs/heads/fix/one': says('0\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
   }[line] ?? null));
   const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });

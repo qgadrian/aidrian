@@ -66,11 +66,21 @@ claims about `aidrian pr checks`.
   itself as one passing test, so the run exits 0 and prints `tests 1, pass 1` with no case in it (node v24.21.0). A run
   that takes the fix away then reads that as the case passing without the fix, which is how renaming or rewording a case
   turns the proof a pull request body and a lesson's expect line carry into a claim about nothing. The script reads the
-  cases the run really ran, from each file's own count rather than the root's, and exits 1 when a filter selected none,
-  naming the filter above the summary, so the command cannot answer `pass` about nothing. A filtered run it can read no
-  count from is refused as well, saying which read it has none from: a file left without its test block registers no
-  case and leaves no count, which is the other half of the same blindness
-  ([the run summary](contributing.md#build-and-check)).
+  cases the run really ran, from each file's own count rather than the root's, which counts those files, and exits 1
+  when a filter selected none, naming the filter on stderr above the summary and never in it, where an argument of the
+  run may not go, so the command cannot answer `pass` about nothing. It reads the filter from the arguments and from
+  `NODE_OPTIONS`, in either spelling node takes, and from every word of them, including after a test file, where node
+  reads one as that file's own argument and filters by nothing: such a run answers for cases that all ran, so
+  over-reading costs at most a refusal, while a reader of node's own option boundaries would miss a real filter wherever
+  it had a gap. A filtered run it can read no count from is refused as well, an unread count being no count of zero, and
+  says which of the three reads it has none from: a run that named its own `--test-reporter` in place of the one that
+  counts, a run that wrote no count at all, and a run no file of which left a count, which is `--test-isolation=none`, a
+  file selection that matched none, or a file registering no case, as one left without its test block does — the other
+  half of the same blindness.
+  Either refusal reaches [the run summary](contributing.md#build-and-check) as the budget's does, with its own `ℹ fail 1`
+  so the counts show no pass, and the reason there is `the tests passed and a check of the run failed`, which names no
+  one check because the lines above it do. That page calls the budget its example of such a check, and these are the
+  others.
   These two refusals are one rule read in the same minute, because a proof mutates and then runs the filtered case: an
   edit that changed nothing and a filter that selected nothing both let a tool answer with confidence about nothing, and
   both end up quoted in a pull request body. `mutate.mjs` refuses a check that is a bare `node --test` with a name

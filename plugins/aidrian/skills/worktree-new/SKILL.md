@@ -42,6 +42,8 @@ records the link; one that drops the line, such as `| grep -v status`, loses it 
    Never move the whole session there with a host tool: the host asks a person first, which stops a session no one attends.
 5. On `"status": "blocked"`, relay `phase`, `reason`, and `next_step` as they are.
    After a failed fetch, offer the same run without `--fetch`. Never delete what a failed run left: a failed bootstrap keeps the worktree.
+   `phase: hooks` keeps it too, and no git hook can run in it: do what `next_step` says before anything else, and never
+   commit from that worktree as it stands, since git would start no hook there and say nothing about it.
 
 Worktrees go in `.worktrees/` at the repository root unless config.json `git.worktrees.dir` moves them.
 The command never commits, pushes, opens a pull request, or moves uncommitted changes.

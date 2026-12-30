@@ -143,6 +143,47 @@ test('a failing bootstrap keeps the worktree and reports the end of its output a
   assert.equal(existsSync(dir), true);
 });
 
+test('a new worktree no git hook can run in is refused by that path, and the worktree is kept for the fix', (t) => {
+  const { repo, git, create, blocked } = fixture(t);
+  // husky's folder, as the lesson met it: its install builds `.husky/_` and git ignores it, so it is in the main
+  // checkout and in no worktree that never ran that install, where git then starts no hook and says nothing.
+  mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  // process-proof: git resolves a relative hooks path against each checkout's own top, and only its config says so.
+  git('config', 'core.hooksPath', '.husky/_');
+  const dir = path.join(repo, '.worktrees/x');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks');
+  assert.ok(result.reason.startsWith(`the worktree ${dir} was created, but no git hook can run in it: `), result.reason);
+  assert.ok(result.reason.includes(path.join(dir, '.husky/_')), 'the path git looks at is named');
+  assert.ok(result.next.includes('git.worktrees.bootstrap in .aidrian/config.json'), result.next);
+  assert.ok(result.next.includes(`remove ${dir}`), result.next);
+  assert.equal(existsSync(dir), true, 'kept, as a failed bootstrap keeps it, so the fix can run in it');
+
+  // process-proof: a project that configures no hooks path at all is git's own default, and the gate must pass it.
+  git('config', '--unset', 'core.hooksPath');
+  assert.equal(create({ branch: 'feat/y' }).status, 'created', 'nothing configured is nothing to refuse');
+});
+
+test('the hooks a bootstrap installs are judged after it ran, and one it leaves missing names its rerun', (t) => {
+  const { repo, git, create, blocked } = fixture(t, { version: 1, git: { worktrees: { bootstrap: 'mkdir -p .husky/_' } } });
+  mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  // process-proof: the same config both checkouts read, so only the bootstrap can make the worktree's folder appear.
+  git('config', 'core.hooksPath', '.husky/_');
+  assert.equal(create({ branch: 'feat/x' }).status, 'created', 'the bootstrap installed them before the check read them');
+  assert.equal(existsSync(path.join(repo, '.worktrees/x/.husky/_')), true);
+
+  mkdirSync(path.join(repo, '.hooks'));
+  // process-proof: the hooks path the bootstrap does not install, read where a commit in the worktree would read it.
+  git('config', 'core.hooksPath', '.hooks');
+  const result = blocked({ branch: 'feat/y' });
+  const dir = path.join(repo, '.worktrees/y');
+  assert.equal(result.phase, 'hooks');
+  assert.ok(result.reason.includes(path.join(dir, '.hooks')), result.reason);
+  assert.ok(result.next.startsWith("Make the bootstrap install this checkout's git hooks, then run it again: sh -c "), result.next);
+  assert.ok(result.next.includes(dir) && result.next.includes('mkdir -p .husky/_'), 'the rerun names the worktree and the bootstrap');
+  assert.ok(!result.next.includes('git.worktrees.bootstrap in'), 'the key a project already set is not what it is told to set');
+});
+
 test('the bootstrap rerun line runs nothing when its worktree is gone', (t) => {
   const { repo, blocked } = fixture(t, { version: 1, git: { worktrees: { bootstrap: 'touch ran.txt; exit 3' } } });
   const result = blocked({ branch: 'feat/x' });

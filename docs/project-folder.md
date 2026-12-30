@@ -1228,6 +1228,16 @@ and `aidrian check` requires git to ignore the folder while it is inside the rep
 - A new branch starts at `origin/<default branch>`, or at the local default branch when there is no `origin`; `--base` picks another.
   So `.aidrian/` must be on that branch first: committed, and pushed when there is an `origin`.
   A worktree made earlier has no project folder ([Location](#location)); push, then create a new worktree.
+- A worktree whose `core.hooksPath` names a folder that is not there is refused, in the `hooks` phase, after the
+  bootstrap has run: git starts no hook from such a checkout and says nothing about it, so every commit and push there
+  would succeed with no hook of the project's own run ([Setting up and checking](#setting-up-and-checking) states the
+  condition, which `aidrian check` refuses by the same path). The worktree is kept, as a failed bootstrap keeps it, so
+  the fix runs inside it, and `next_step` names the one command: with a bootstrap configured, the line that runs it
+  again, once it installs this checkout's hooks; with none, the key to set. The hooks folder a project installs, such as
+  husky's `.husky/_`, is built by that install and git-ignored, so it is in the main checkout and in no worktree that
+  never ran one, and copying it by hand resolves the path while leaving every command in it unresolved.
+  A project that sets no hooks path at all, or whose hooks path is a folder that is there, such as an absolute one in
+  the main checkout, sees nothing of this.
 - The command prints its result as one line of JSON, with `status` and `worktree_path`, for the skills that run it.
 
 To keep agents from editing the main checkout at all, turn on the main-checkout guard: [hooks.md](hooks.md#main-checkout).

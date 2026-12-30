@@ -1,6 +1,7 @@
 // `aidrian worktree new|cleanup`: the task worktree lifecycle, for the worktree-new and worktree-cleanup skills.
-// `new` creates a worktree for a branch in the project's worktrees folder and runs config.json `git.worktrees.bootstrap`
-// there. `cleanup` sorts the other worktrees into auto (a merged pull request's exact head, clean with no ignored files
+// `new` creates a worktree for a branch in the project's worktrees folder, runs config.json `git.worktrees.bootstrap`
+// there, and refuses to call a worktree created while its `core.hooksPath` names nothing, where git starts no hook and
+// says nothing about it (hooks-path.mjs). `cleanup` sorts the other worktrees into auto (a merged pull request's exact head, clean with no ignored files
 // outside the `git.worktrees.disposable` folders, old enough), confirm (everything else, with the reasons), and skip, and
 // removes auto rows plus the ones a person confirmed. `--only PATH` sorts that one worktree and no other, as a merge
 // step that removes its own pull request's worktree needs. Its plan only reads: it writes nothing to the repository.
@@ -17,6 +18,7 @@ import { CONFIG_ERROR, commandConfig, loadConfig } from './config.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { checkoutRoots, cloneGitProblem, hardenedArgs, isIgnored } from './git.mjs';
 import { noteWorktree, openStore } from './handoff-markers.mjs';
+import { hooksPathProblem } from './hooks-path.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
 import { findProject, projectAt, projectCheckouts, stateDir, worktreesDir } from './project.mjs';
@@ -286,13 +288,30 @@ export function createWorktree({ branch, slug, base, fetch = false, plan = false
   const added = git(ctx.main, addArgs, { repositoryHooks: true });
   if (added.status !== 0) throw blocked('create', failure(added), 'Fix the git error and run again; nothing was removed.');
   recordWorktree(ctx, dir, env);
-  if (ctx.config.git.worktrees.bootstrap) {
-    const setup = run('sh', ['-c', ctx.config.git.worktrees.bootstrap], { cwd: dir });
+  const bootstrap = ctx.config.git.worktrees.bootstrap;
+  if (bootstrap) {
+    const setup = run('sh', ['-c', bootstrap], { cwd: dir });
     if (setup.status !== 0) {
-      throw blocked('bootstrap', `the worktree ${dir} was created, but its bootstrap failed:\n${tail(`${setup.stdout}${setup.stderr}`)}`, `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${ctx.config.git.worktrees.bootstrap}`)}`);
+      throw blocked('bootstrap', `the worktree ${dir} was created, but its bootstrap failed:\n${tail(`${setup.stdout}${setup.stderr}`)}`, rerun(dir, bootstrap));
     }
   }
+  const hooks = hooksPathProblem(dir);
+  if (hooks) throw blocked('hooks', `the worktree ${dir} was created, but no git hook can run in it: ${hooks}`, hooksNextStep(ctx, dir, bootstrap));
   return { status: 'created', ...report };
+}
+
+// The one shell line that runs `bootstrap` again inside `dir`, for a session to rerun after it fixed what failed.
+function rerun(dir, bootstrap) {
+  return `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${bootstrap}`)}`;
+}
+
+// What to do about a new worktree whose `core.hooksPath` names nothing (hooks-path.mjs). The hooks folder a project
+// installs, such as husky's `.husky/_`, is git-ignored and built by that install, so it is in the main checkout and
+// not in a worktree that never ran it: the bootstrap is where a project puts that install, and a project that
+// configured no bootstrap at all is told which key holds it.
+function hooksNextStep(ctx, dir, bootstrap) {
+  if (bootstrap) return `Make the bootstrap install this checkout's git hooks, then run it again: ${rerun(dir, bootstrap)}`;
+  return `Set git.worktrees.bootstrap in ${ctx.project.paths.config} to the command that installs this project's packages and its git hooks, then remove ${dir} and run again.`;
 }
 
 // Records the worktree `dir` that createWorktree made for the session its host names in `env` (hosts/index.mjs

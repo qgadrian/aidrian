@@ -51,10 +51,11 @@ covers. One selection of 40 files, run twice against the same tree at 1-minute l
 second, and a run of the same selection at 9.30 read 320 and 21.
 So a count more than twice the file's entry is read again before it becomes the largest count seen: run the same
 selection a second time, and take the larger of the two readings where the second reaches half the first, the second
-alone where it does not. A rerun reading 870 against an 800 entry confirms the count, and the rule above puts the entry
-at 1350; a rerun reading 319 against 3651 does not, the entry stays where it is, and the file was never over it. Both
-readings come from the same selection, since a file run alone and a file run beside 39 others are not the same
-measurement. A count within twice the entry needs no rerun.
+alone where it does not. Against an entry of 800, a first reading of 1800 and a second of 1700 confirm each other, and
+the rule above takes 1800 and puts the entry at 2700; a first of 3651 and a second of 319 do not, the rule takes 319,
+which is under the entry, so the entry stays where it is and the file was never over it. Both readings come from the
+same selection, since a file run alone and a file run beside 39 others are not the same measurement. A count within
+twice the entry needs no rerun.
 Which file a count belongs to is not what is in doubt. Each file's preload counts in that file's own process and writes
 its own row, so no row can hold what a file running beside it started; `test/test-state.test.mjs` holds one file's row
 to its own two processes while another file of the selection starts nine beside it.

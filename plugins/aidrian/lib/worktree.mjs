@@ -313,9 +313,11 @@ function rerun(dir, bootstrap) {
 // this run made and left, since removing it would leave its branch behind and send the next run to `confirm-reuse`, and
 // both end at the command that judges the repair, because a bootstrap can exit 0 and still leave the folder missing.
 // A rerun line is offered only for the value configured now, which is not the one a fix to that value would run.
+// Every path a session pastes as a command's argument is quoted, as the rerun line quotes its own: the worktrees folder
+// sits under a repository whose path a person chose, so a space in it would arrive as two arguments.
 function hooksNextStep(ctx, dir, bootstrap) {
   const key = `git.worktrees.bootstrap in ${path.resolve(ctx.project.root, ctx.project.paths.config)}`;
-  const then = `inside ${dir}, then confirm the hooks with aidrian check --project ${dir}`;
+  const then = `inside ${dir}, then confirm the hooks with aidrian check --project ${shellQuote(dir)}`;
   if (bootstrap) return `Make ${key} install this checkout's git hooks, then run its new value ${then}; the value configured now runs with ${rerun(dir, bootstrap)}`;
   return `Set ${key} to the command that installs this project's packages and its git hooks, then run it ${then}.`;
 }

@@ -12,10 +12,11 @@ const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
 
 // A clone of a bare `origin` with one commit on main, a project folder, and .worktrees/ ignored.
-function fixture(t, config = { version: 1 }, { origin = true } = {}) {
+// `name` is the repository folder's own name, for a path a shell would split.
+function fixture(t, config = { version: 1 }, { origin = true, name = 'repo' } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-wt-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const repo = path.join(base, 'repo');
+  const repo = path.join(base, name);
   const git = (...args) => execFileSync('git', ['-C', repo, ...IDENTITY, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
   mkdirSync(path.join(repo, '.aidrian'));
@@ -166,7 +167,7 @@ test('a new worktree no git hook can run in is refused by that path, and the wor
   assert.ok(result.reason.includes(path.join(dir, '.husky/_')), 'the path git looks at is named');
   assert.ok(result.next.includes(`git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')}`), 'the file by its own path');
   assert.ok(result.next.includes(`run it inside ${dir}`), 'the fix runs inside the worktree this run left');
-  assert.ok(result.next.includes(`aidrian check --project ${dir}`), 'the repair ends at the command that judges it');
+  assert.ok(result.next.includes(`aidrian check --project '${dir}'`), 'the repair ends at the command that judges it');
   assert.ok(!/remove|delete/u.test(result.next), 'removing it would leave the branch, and the next run at confirm-reuse');
   assert.equal(existsSync(dir), true, 'kept, as a failed bootstrap keeps it, so the fix can run in it');
 
@@ -198,8 +199,22 @@ test('the hooks a bootstrap installs are judged after it ran, and one it leaves 
   assert.ok(result.reason.includes(path.join(dir, '.hooks')), result.reason);
   assert.ok(result.next.startsWith(`Make git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')} install this checkout's git hooks`), result.next);
   assert.ok(result.next.includes(`run its new value inside ${dir}`), 'the new value, since a fix to the key is not what the old one runs');
-  assert.ok(result.next.includes(`aidrian check --project ${dir}`), 'a bootstrap can exit 0 and leave the folder missing');
+  assert.ok(result.next.includes(`aidrian check --project '${dir}'`), 'a bootstrap can exit 0 and leave the folder missing');
   assert.ok(result.next.includes('the value configured now runs with sh -c ') && result.next.includes('mkdir -p .husky/_'), 'the line offered is named as the value configured now');
+});
+
+test('the recovery command survives a repository path a shell would split', (t) => {
+  const { repo, git, blocked } = fixture(t, { version: 1 }, { name: 'my repo' });
+  mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  git('config', 'core.hooksPath', '.husky/_');
+  const dir = path.join(repo, '.worktrees/x');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks');
+  // process-proof: the one command in the line is run as it is printed, so the path it carries arrives as one argument.
+  const command = result.next.match(/aidrian check --project ('[^']*'|\S+)/u);
+  assert.ok(command, result.next);
+  const run = spawnSync('sh', ['-c', `printf '%s\\n' ${command[1]}`], { encoding: 'utf8' });
+  assert.equal(run.stdout, `${dir}\n`, 'the shell passes the whole path, not its first word');
 });
 
 test('the bootstrap rerun line runs nothing when its worktree is gone', (t) => {

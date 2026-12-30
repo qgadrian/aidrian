@@ -1233,9 +1233,10 @@ and `aidrian check` requires git to ignore the folder while it is inside the rep
   would succeed with no hook of the project's own run ([Setting up and checking](#setting-up-and-checking) states the
   condition, which `aidrian check` refuses by the same path). The worktree is kept, as a failed bootstrap keeps it, and
   `next_step` names `git.worktrees.bootstrap`, by its config file's own path, the folder to run it in, and the
-  `aidrian check --project <worktree>` that judges the repair, since a bootstrap can exit 0 and leave the folder
-  missing. It never names a removal: removing the worktree would leave its branch behind, and the next create would
-  stop at `confirm-reuse`. The hooks folder a project installs, such as
+  `aidrian check --project '<worktree>'` that judges the repair, since a bootstrap can exit 0 and leave the folder
+  missing; that path is quoted, as the rerun line of a failed bootstrap quotes its own, so a space in the repository's
+  path reaches the command whole. It never names a removal: removing the worktree would leave its branch behind, and
+  the next create would stop at `confirm-reuse`. The hooks folder a project installs, such as
   husky's `.husky/_`, is built by that install and git-ignored, so it is in the main checkout and in no worktree that
   never ran one, and copying it by hand resolves the path while leaving every command in it unresolved.
   A project that sets no hooks path at all, or whose hooks path is a folder that is there, such as an absolute one in

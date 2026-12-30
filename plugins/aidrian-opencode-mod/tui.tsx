@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
-import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
+import { localTarget, memberIds, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
 import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
@@ -328,7 +328,10 @@ export default Plugin.define({
       createEffect(() => {
         revision()
         const target = localTarget(context.options.binary, directory(), root(), workspace())
-        const stop = start(target, prefs())
+        // A child marks a plan under its own id, so the loaded family goes with the root's: read at each poll, and kept
+        // out of the refresh's key, so a growing family neither clears the rows nor restarts the poll.
+        const family = target && { ...target, members: () => memberIds(sessions.family(root()), root()) }
+        const stop = start(family, prefs())
         if (stop) onCleanup(stop)
       })
       return (

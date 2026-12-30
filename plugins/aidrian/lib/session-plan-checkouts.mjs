@@ -63,9 +63,10 @@ const branchOf = (entry) => (typeof entry.branch === 'string' ? entry.branch : n
 // 2. each worktree the session's **own** `links.jsonl` rows say it created and git still lists;
 // 3. each earlier session's rows in turn, nearest first, as rowReader hands them down — the order `linksOf` gives
 //    `links.source`;
-// 4. the plans the session's own `plans.jsonl` names, and 5.. each earlier session's handed-down marks, nearest first
-//    (lib/session-plan-marks.mjs markedGroups): a `{ marked, listed }` group, which names plans by file name rather
-//    than checkouts, so a plan the session marked is its plan wherever its path or branch points.
+// 4. the plans the session's own `plans.jsonl` and those of `members`, its family's sessions, name, and 5.. each
+//    earlier session's handed-down marks, nearest first (lib/session-plan-marks.mjs markedGroups): a `{ marked, listed }`
+//    group, which names plans by file name rather than checkouts, so a plan the session marked is its plan wherever its
+//    path or branch points.
 // A generator, so a group is built only while no earlier one has decided: the first group with any match decides, a
 // refusal included, and the groups after it are never read. So the checkout wins — it is where the session's edits land
 // and its guards apply, while a created worktree may be one of several it handed to subagents — and every session that
@@ -88,7 +89,7 @@ const branchOf = (entry) => (typeof entry.branch === 'string' ? entry.branch : n
 // switched or cleaned up and recreated for another task. Dropping the plan the row was made for is not enough there:
 // the folder's *new* task may have a plan of its own, naming this very path, and following the live branch to it would
 // show another task's progress as this session's — the one thing the whole candidate walk exists to prevent.
-export function* planCheckouts(cwd, top, list, rows, errors) {
+export function* planCheckouts(cwd, top, list, rows, errors, members = []) {
   const worktrees = () => {
     try {
       return list();
@@ -105,7 +106,7 @@ export function* planCheckouts(cwd, top, list, rows, errors) {
     errors.add('progress');
     return;
   }
-  yield* markedGroups(rows, () => listedCheckouts(worktrees()));
+  yield* markedGroups(rows, () => listedCheckouts(worktrees()), { members, errors });
 }
 
 // The checkouts of the worktree list `list` that git does not mark prunable, each { path, branch } as git lists it.

@@ -39,13 +39,17 @@ export function recordPlanMark({ state, checkouts, session, plan, now = new Date
 }
 
 // The marked candidate groups the `progress` section tries after the checkout and link groups (lib/session-plan-checkouts.mjs
-// planCheckouts): the plans the session's own record names, then each handoff ancestor's handed-down rows, nearest
-// first, as `rows`, the snapshot's rowReader, gives them, each read only as its group is pulled. A group is
-// `{ marked, listed }`: `marked()` is the Set of plan file names its rows hold, one entry a name, null where the
+// planCheckouts): the plans the session's own record and its family's name, then each handoff ancestor's handed-down
+// rows, nearest first, as `rows`, the snapshot's rowReader, gives them, each read only as its group is pulled. A group
+// is `{ marked, listed }`: `marked()` is the Set of plan file names its rows hold, one entry a name, null where the
 // session's own file cannot be read, and `listed()` the checkouts `{ path, branch }` git lists, which a marked plan's
 // review tie is taken from. No time orders the names: a row's `at` only cuts an ancestor's rows at its hop.
-export function* markedGroups(rows, listed) {
-  yield { marked: () => planNames(rows.own(PLANS)), listed };
+// `members` are the session ids of the session's family its caller names, as the OpenCode cockpit names the sessions
+// it loaded (`--member`): their rows join the session's own in the first group, one family, each read through
+// `rows.member`, so it passes the checks the session's own rows pass. A member that cannot be read names `progress` in
+// `errors`, and the group holds the rows of those that could be.
+export function* markedGroups(rows, listed, { members = [], errors = new Set() } = {}) {
+  yield { marked: () => familyNames(rows, members, errors), listed };
   for (let index = 0; ; index += 1) {
     const group = rows.ancestor(index, PLANS);
     if (group === null) return;
@@ -54,3 +58,12 @@ export function* markedGroups(rows, listed) {
 }
 
 const planNames = (group) => (group === null ? null : new Set(group.map((row) => row.plan)));
+
+// The plan names of the session's own record and of each member's, null where the session's own cannot be read.
+function familyNames(rows, members, errors) {
+  const own = rows.own(PLANS);
+  if (own === null) return null;
+  const read = members.map((id) => rows.member(id, PLANS));
+  if (read.includes(null)) errors.add('progress');
+  return planNames([own, ...read.filter((group) => group !== null)].flat());
+}

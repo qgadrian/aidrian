@@ -65,14 +65,32 @@ export function atLaunchDirectory(directory, workspaceID) {
   }
 }
 
+const SESSION = /^ses_[a-zA-Z0-9]+$/u;
+// A member id the CLI's `--member` check takes: an OpenCode id that is also within SESSION_ID's 128 characters
+// (lib/fs.mjs), since one id the CLI refuses makes the whole snapshot exit 1 and blanks the cockpit.
+const MEMBER = /^ses_[a-zA-Z0-9]{1,124}$/u;
+// The most members one snapshot reads, the CLI's MAX_MEMBERS (lib/session-snapshot.mjs).
+const MAX_MEMBERS = 64;
+
 export function localTarget(binary, directory, session, workspaceID) {
   if (typeof binary !== 'string' || !isAbsolute(binary)) return;
-  if (!/^ses_[a-zA-Z0-9]+$/u.test(session) || !atLaunchDirectory(directory, workspaceID)) return;
+  if (!SESSION.test(session) || !atLaunchDirectory(directory, workspaceID)) return;
   return { binary, directory, session };
 }
 
-export async function readSnapshot({ binary, directory, session }, signal, ticketPrefixes = '', settings = {}) {
+// The sessions of the family `family`, the ids the TUI has loaded for the root `root`, that the snapshot reads plan
+// marks of: each once, the root left out, ids MEMBER takes alone, at most MAX_MEMBERS. A child records its marks under its own
+// id, so the root's row shows a plan a child marked only through these (docs/providers/opencode.md).
+export function memberIds(family, root) {
+  const ids = family && typeof family[Symbol.iterator] === 'function' ? [...new Set(family)] : [];
+  return ids.filter((id) => id !== root && typeof id === 'string' && MEMBER.test(id)).slice(0, MAX_MEMBERS);
+}
+
+// `members`, when the target has it, is read at each call, so a family that grows between polls reaches the next read
+// without changing the target snapshotRefresh keys on.
+export async function readSnapshot({ binary, directory, session, members }, signal, ticketPrefixes = '', settings = {}) {
   const args = ['session', 'snapshot', '--session', session, '--json', '--deadline-ms', '4000'];
+  for (const id of members?.() ?? []) args.push('--member', id);
   if (typeof ticketPrefixes === 'string' && ticketPrefixes) args.push(`--ticket-prefixes=${ticketPrefixes}`);
   const { stdout } = await run(binary, args, { cwd: directory, timeout: 10000, signal });
   const snapshot = JSON.parse(stdout);

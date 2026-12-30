@@ -54,22 +54,31 @@ export const DISPLAY_CAPS = Object.freeze({ title: 200, name: 100, path: 1024 })
 export const displayText = (text, cap = DISPLAY_CAPS.name) => [...String(text).replace(HIDDEN, '')].slice(0, cap).join('');
 
 const OPTIONS = Object.fromEntries([...['session', 'transcript', 'ticket-prefixes', 'deadline-ms'].map((name) => [name, { type: 'string' }]),
-  ...['json', 'line'].map((name) => [name, { type: 'boolean' }])]);
+  ...['json', 'line'].map((name) => [name, { type: 'boolean' }]), ['member', { type: 'string', multiple: true }]]);
+// The most `--member` ids one snapshot reads: the sessions of a family whose marks join the session's own
+// (lib/session-plan-marks.mjs markedGroups).
+export const MAX_MEMBERS = 64;
+
+// Whether `members`, the `--member` ids, may be read for `session`: none, or each a session id, at most MAX_MEMBERS,
+// beside a `--session`, since a member's marks join that session's own.
+const validMembers = (members, session) => members.length === 0
+  || (session !== undefined && members.length <= MAX_MEMBERS && members.every((id) => SESSION_ID.test(id)));
 
 export const commands = {
   session: {
-    usage: 'snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]',
+    usage: 'snapshot [--session ID] [--transcript PATH] [--member ID]... [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]',
     about: "print the session's status for a status line, as JSON or one plain line: handoff, pull requests, lessons, worktrees, decisions, audits, tickets, links, a plan's progress, and its review",
     run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const deadline = values['deadline-ms'] ?? String(FORGE_BUDGET_MS);
       const budget = /^\d{1,4}$/u.test(deadline) ? Number(deadline) : 0;
-      if (positionals.join(' ') !== 'snapshot' || (values.json && values.line) || budget < 1 || budget > FORGE_BUDGET_MS) {
+      const members = values.member ?? [];
+      if (positionals.join(' ') !== 'snapshot' || (values.json && values.line) || budget < 1 || budget > FORGE_BUDGET_MS || !validMembers(members, values.session)) {
         console.error(usageLines('session', commands.session.usage, 'usage: ').join('\n'));
         return 1;
       }
       const snap = snapshot({
-        cwd: process.cwd(), session: values.session ?? null, transcript: values.transcript ?? null,
+        cwd: process.cwd(), session: values.session ?? null, transcript: values.transcript ?? null, members,
         ticketPrefixes: values['ticket-prefixes'] ?? '', budgetMs: budget,
       });
       process.stdout.write(`${values.line ? snapshotLine(snap) : JSON.stringify(snap)}\n`);
@@ -79,7 +88,7 @@ export const commands = {
 };
 
 // The snapshot of the folder `cwd`, for the session `session` whose transcript is `transcript` (each null when not
-// given). In a folder with no project every section is null, `errors` is empty, and nothing is written. In one whose
+// given), whose family's sessions `members` name: their plan marks join the session's own, its id among them ignored. In a folder with no project every section is null, `errors` is empty, and nothing is written. In one whose
 // project is not its own, the sections that file could have moved are null and `errors` names them
 // (unavailableSections). `io` is for a
 // test that counts the reads of lib/session-links.mjs sessionLinks, and of the change requests' cache (`cachedValue`).
@@ -136,7 +145,7 @@ const emptySnapshot = (cwd, session, transcript, validId) => ({
   errors: [],
 });
 
-function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '', budgetMs = FORGE_BUDGET_MS, io = {} }) {
+function snapshotOf({ cwd, session = null, transcript = null, members = [], ticketPrefixes = '', budgetMs = FORGE_BUDGET_MS, io = {} }) {
   const validId = typeof session === 'string' && SESSION_ID.test(session);
   const out = emptySnapshot(cwd, session, transcript, validId);
   const errors = new Set();
@@ -171,7 +180,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
+  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors, familyOf(members, session)) });
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
@@ -255,6 +264,9 @@ function once(read) {
     return done.value;
   };
 }
+
+// The family's sessions as `members` name them, each once and the session's own id left out.
+const familyOf = (members, session) => [...new Set(members)].filter((id) => id !== session);
 
 const needed = (value) => {
   if (value === null || value === undefined) throw new Error('missing');

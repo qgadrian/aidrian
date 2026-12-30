@@ -94,6 +94,9 @@ const handedDown = (row, repos) => row.kind === 'plan' || (HANDED_DOWN.has(row.k
 //                        it, and so do remotes that cannot be read, for every file but those of `unscoped`, whose
 //                        rows name no repository and which ask none; a missing folder gives []
 //   inherited(name)      each ancestor's rows of `name` in turn, nearest first, read only as they are pulled
+//   member(id, name)     the rows of the session `id`, a member of this session's family its caller names, held to the
+//                        checks of the session's own and read to the same cap; null when its folder is refused or its
+//                        file cannot be read, and [] for a session with no folder
 export function rowReader({ own, files, chain, remotes, state, checkouts, checks = {}, unscoped = [], now = Date.now(), read = readRows }) {
   const kept = (name) => (row) => timely(row, now) && (checks[name]?.(row) ?? true);
   const memo = new Map();
@@ -123,7 +126,13 @@ export function rowReader({ own, files, chain, remotes, state, checkouts, checks
       yield rows;
     }
   }
-  return { own: ownRows, ancestor, inherited };
+  const member = (id, name) => once(`member:${id}:${name}`, () => {
+    const { folder, refused } = folderOf(id);
+    if (refused) return null;
+    if (folder === null) return [];
+    return read(folder, name, { maxBytes: files[name] })?.filter(kept(name)) ?? null;
+  });
+  return { own: ownRows, ancestor, inherited, member };
 }
 
 // What one snapshot of the session `session` shares between its sections: { store(), names(), rows, origin() }. `store()`

@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
-import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { localTarget, memberIds, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -347,6 +347,69 @@ test('switches discard rows and cancel reads; re-entry starts without cached res
     await Promise.resolve();
     assert.equal(view.notice, 'Snapshot unavailable');
   }
+});
+
+test('readSnapshot passes one --member per id the target`s members give, read at each call', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'cockpit-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const log = join(directory, 'argv');
+  const fake = join(directory, 'aidrian');
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\nprintf '{"session":{"id":"${session}"}}\\n'\n`, { mode: 0o755 });
+  const argv = () => readFileSync(log, 'utf8').trim().split('\n');
+  const head = ['session', 'snapshot', '--session', session, '--json', '--deadline-ms', '4000'];
+  const family = [];
+  const target = { binary: fake, directory, session, members: () => family };
+  // process-proof: the argument list is what the CLI process receives, which only a process records.
+  await readSnapshot(target);
+  assert.deepEqual(argv(), head, 'no member, no --member');
+  family.push('ses_ChildA', 'ses_ChildB');
+  // process-proof: the second call reads the grown family, as a later poll does.
+  await readSnapshot(target);
+  assert.deepEqual(argv(), [...head, '--member', 'ses_ChildA', '--member', 'ses_ChildB']);
+});
+
+test('memberIds passes the loaded family without the root, as session ids, at most 64', () => {
+  const children = Array.from({ length: 70 }, (_, index) => `ses_Child${index}`);
+  assert.deepEqual(memberIds(['ses_Root', 'ses_A', '--help', 'ses_A', 'ses_B'], 'ses_Root'), ['ses_A', 'ses_B']);
+  assert.deepEqual(memberIds(['ses_Root', ...children], 'ses_Root'), children.slice(0, 64));
+  assert.deepEqual(memberIds(undefined, 'ses_Root'), []);
+  // Every id passed must pass the CLI's SESSION_ID, at most 128 characters, or the snapshot exits 1 and the row blanks.
+  const [longest, over] = [`ses_${'a'.repeat(124)}`, `ses_${'a'.repeat(125)}`];
+  assert.deepEqual([longest.length, over.length], [128, 129]);
+  assert.deepEqual(memberIds(['ses_Root', longest, over], 'ses_Root'), [longest]);
+});
+
+test('a family that grows between refreshes keeps the published rows, the key and the poll', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = {};
+  const seen = [];
+  const start = snapshotRefresh((data, notice) => Object.assign(view, { data, notice }), (target, signal) => {
+    seen.push(target.members());
+    view.pending = { ...Promise.withResolvers(), signal };
+    return view.pending.promise;
+  });
+  const family = ['ses_ChildA'];
+  const base = localTarget(binary, process.cwd(), session);
+  let stop = start({ ...base, members: () => [...family] }, { seconds: 60 });
+  t.after(() => stop?.());
+  const first = { summary: [], details: [] };
+  view.pending.resolve(first);
+  await Promise.resolve();
+  family.push('ses_ChildB');
+  t.mock.timers.tick(60000);
+  assert.deepEqual(seen, [['ses_ChildA'], ['ses_ChildA', 'ses_ChildB']], 'the running poll reads the grown family');
+  assert.equal(view.data, first);
+  const polled = view.pending;
+  stop();
+  assert.ok(polled.signal.aborted);
+  stop = start({ ...base, members: () => ['ses_ChildC'] }, { seconds: 60 });
+  assert.deepEqual([view.data, view.notice], [first, 'Loading…'], 'another member list is the same target: the rows stay');
+});
+
+test('the cockpit passes its loaded family as the snapshot`s members', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
+  assert.match(cockpit, /members: \(\) => memberIds\(sessions\.family\(root\(\)\), root\(\)\)/u);
 });
 
 test('known PR conflicts rank with failures and are separate from CI counts', () => {

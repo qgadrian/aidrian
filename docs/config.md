@@ -4185,7 +4185,7 @@ stderr names every file it left, one per line, in both forms ([Push first](hooks
 
 ## Session snapshot
 
-`aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]`
+`aidrian session snapshot [--session ID] [--transcript PATH] [--member ID]... [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]`
 prints what a status line shows for a session: its handoff numbers, from `session.handoff`, the pull requests it
 touched (`prs`), and the project's open lessons, worktrees, provisional decisions, untriaged audit findings, and the
 session's tickets ([Handoff](handoff.md#the-snapshot)).

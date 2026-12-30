@@ -1302,8 +1302,13 @@ printed; the person who runs the stop line sees the session first with `claude a
 The caller passes the session: it reads no host variable and no stdin.
 
 ```text
-aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]
+aidrian session snapshot [--session ID] [--transcript PATH] [--member ID]... [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]
 ```
+
+`--member` names a session of the same family, such as a subagent the session dispatched, whose
+[plan marks](#marked-plans) join the session's own. It is repeatable, up to 64, needs `--session`, and each id must
+pass `SESSION_ID`, or the command prints its usage and exits 1. A host whose subagents already record under the main
+session passes none; the [OpenCode cockpit](providers/opencode.md#session-ids) passes the family it has loaded.
 
 `--json`, the default, prints one object:
 
@@ -1629,7 +1634,7 @@ and the first group with any match decides, a refusal included; the groups after
 | 1 | The checkout the session runs in | Where its edits land and its guards apply. First, so every session that resolves a plan today resolves the same plan, from the same reads. |
 | 2 | Each worktree the session's **own** `links.jsonl` rows say it created, while git still lists it | The session's own record of what it made. A plan naming such a worktree is this session's plan, by the session's own ledger. |
 | 3 | Each earlier session's rows in turn, nearest first, as that session hands them down | A handoff hands the task over with the worktree, the same lineage `links` reports as `inherited`. |
-| 4 | The plans the session's own `plans.jsonl` names, the plans it [marked](project-folder.md#marking-a-plan) with `aidrian plan set` or `aidrian plan record` | The session that marks a plan owns it, wherever the plan's path or branch points. Last but one, so no plan that groups 1–3 resolve changes. |
+| 4 | The plans the session's own `plans.jsonl` names, the plans it [marked](project-folder.md#marking-a-plan) with `aidrian plan set` or `aidrian plan record`, together with those each `--member` session's `plans.jsonl` names, as one family | The session that marks a plan owns it, wherever the plan's path or branch points. Last but one, so no plan that groups 1–3 resolve changes. |
 | 5.. | Each earlier session's marks in turn, nearest first, up to its handoff | A handoff hands the plan over with the task, along the same lineage as group 3. |
 
 A links-derived candidate takes its **path** from the row's `cwd`, which must be, string for string, the path of an
@@ -1673,7 +1678,9 @@ tied, and the row keeps its fraction.
 An earlier session hands down every plan row it wrote up to its handoff, on any repository. Such a row names a file in
 this project's own state folder, so it is already scoped to the project, and the walk does not ask for the remotes.
 So a project whose remotes cannot be read still inherits marks, while its created and worktree rows are not handed down.
-The `plans.jsonl` of each session is read at most once a snapshot, through the same reader as `links.jsonl`. It is
+The `plans.jsonl` of each session is read at most once a snapshot, through the same reader as `links.jsonl`. A
+member's is read to the same 16 KiB cap and held to the same row checks as the session's own, so a row of another
+shape, or one dated ahead of the clock, is no mark. Each is
 read only when groups 1–3 decided nothing and the scan holds at least one plan, since otherwise no mark could change
 the answer.
 
@@ -1755,6 +1762,7 @@ What a failure does. The two shapes the sections share decide it, and which one 
 | A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, whose slices or `status:` lines the parser refuses, or whose whole text no longer names a candidate of the group that matched it, or whose own `status:` crossed the `complete` boundary where that status selected it among two or more matching plans, as a file replaced between the head read and the whole one does | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
 | Two or more plans still match within one group once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. The refusal decides as a match does, so no later group is tried. In a marked group, every plan the session marked that is not `complete` counts as live, a plan it forgot or one whose slices are all still pending included, so an old mark can make the row refuse. A mark stops counting in three ways. Its plan's own `status:` becomes `complete`, through `aidrian plan set <file> --plan complete`, which needs every slice complete. Its plan file leaves `plans/`. Or the session folder that holds the mark is [swept](project-folder.md#local-state), which happens once no write has touched it for 30 days. |
 | The session's own `plans.jsonl` cannot be read, such as a named pipe, the scan holds a plan, and no earlier group has decided | Null, and **`progress` in `errors`**, as for the session's own `links.jsonl`: the file is a source of the answer. An earlier session's `plans.jsonl` that cannot be read ends the walk without a word. |
+| A `--member` session's `plans.jsonl` cannot be read, or its folder is refused | What it could read: the group is built from the session's own marks and those of the members that could be read, and **`progress` in `errors`**, as an unreadable stale plan head marks the section partial. A member with no session folder marked nothing, and `errors` does not name it. |
 | A mark names a plan that is gone from `plans/`, or a file there that is no plan of this shape | That mark is no candidate, and **`errors` does not name it**: the plan is gone, which answers the question, and the other marks of the group still decide. |
 | The session's own `links.jsonl` cannot be read, so the candidates it names cannot be built, and no earlier group has decided | Null, and **`progress` in `errors`**, beside the `links` the same failure names: the file is a source of the answer, so a failure to read it is one this section says too. Where an earlier group has already decided, the file is never read and only `links` names it, since no row could have changed the answer. An earlier session's rows that cannot be read end the walk without a word, as they do for `links`: a refused ancestor and no further ancestor read the same. |
 | `plans/` cannot be listed, it holds more than 512 `.md` entries, or the state folder is inside a checkout or not the user's own | Null, and **`progress` in `errors`**: above the cap the scan would have to stop early, and answering "no plan" from a listing it never finished would stand in for a read that never happened. |

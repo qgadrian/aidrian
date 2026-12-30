@@ -2936,6 +2936,50 @@ test('a plan the ancestor marked before its hop resolves, one it marked after do
   assert.equal(remotes, 3, 'one remotes read a reader, for the links ancestor alone');
 });
 
+// The OpenCode cockpit's family: a child session records its marks under its own id, so the root's snapshot reads them
+// only where `--member` names the child, and each member's rows pass the checks the session's own rows pass.
+test('a member`s marks join the session`s own marked group, each row held to the checks of the session`s own', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t);
+  const state = env.projectState();
+  const dir = plansFolder(state);
+  const unlisted = path.join(env.base, 'trees', 'unlisted');
+  writeFileSync(path.join(dir, 'child.md'), planText({ worktree: unlisted, slices: ['complete', 'pending'] }));
+  writeFileSync(path.join(dir, 'other.md'), planText({ worktree: unlisted, slices: ['pending'] }));
+  const progress = (...members) => {
+    const { status, json } = env.run(['--session', ID, ...members.flatMap((id) => ['--member', id])]);
+    assert.equal(status, 0, members.join(' '));
+    return { plan: json.progress?.plan ?? null, phase: json.progress?.phase ?? null, errors: json.errors.filter((name) => name === 'progress') };
+  };
+  writePlans(state, 'child-1', [planRow('child.md')]);
+  assert.deepEqual(progress(), { plan: null, phase: null, errors: [] }, 'a child`s mark is not the session`s without --member');
+  assert.deepEqual(progress('child-1'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'with it, the child`s mark is group 4`s');
+  assert.deepEqual(progress(ID, 'child-1', 'child-1'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'the session`s own id and a repeat add nothing');
+  // A second live plan in one family refuses, so a row that passed no check would show here as a refusal.
+  writePlans(state, 'child-2', [planRow('other.md')]);
+  assert.deepEqual(progress('child-1', 'child-2'), { plan: null, phase: null, errors: ['progress'] }, 'two live plans marked in one family refuse');
+  writePlans(state, 'child-2', [{ ...planRow('other.md'), extra: 1 }, { at: 'yesterday', kind: 'plan', plan: 'other.md' }, planRow('other.md', Date.now() + 10 * 60_000)]);
+  assert.deepEqual(progress('child-1', 'child-2'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'a malformed row and one dated ahead are no marks');
+  // A member that cannot be read is said, and the group is built from the members that could be.
+  // A symlink is refused by the line that refuses a named pipe (session-folder.mjs readSessionTail), at no process; it
+  // leads to valid marks of a second live plan, so a reader that followed it would refuse the group instead.
+  const linked = path.join(state, 'sessions', 'child-3');
+  mkdirSync(linked, { recursive: true, mode: 0o700 });
+  symlinkSync(path.join(writePlans(state, 'child-4', [planRow('other.md')]), PLANS), path.join(linked, PLANS));
+  assert.deepEqual(progress('child-3', 'child-1'), { plan: 'child.md', phase: 'implementing', errors: ['progress'] }, 'an unreadable member names progress, and the others still count');
+  assert.deepEqual(progress('child-9', 'child-1'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'a member with no folder marked nothing');
+});
+
+test('--member needs --session, at most 64 members, and session ids', (t) => {
+  const env = setup(t);
+  const members = (count) => Array.from({ length: count }, (_, index) => ['--member', `child-${index}`]).flat();
+  for (const args of [['--member', 'child-1'], ['--session', ID, ...members(65)], ['--session', ID, '--member', 'bad id'], ['--session', ID, '--member', '../x']]) {
+    const { status, stdout, stderr } = env.run(args);
+    assert.deepEqual([status, stdout], [1, ''], args.slice(0, 4).join(' '));
+    assert.match(stderr, /\[--member ID\]/u);
+  }
+  assert.equal(env.run(['--session', ID, ...members(64)]).status, 0, '64 members are allowed');
+});
+
 // What the matching costs, which is what a status line pays every refresh: the pairwise form asked the filesystem for
 // both sides of every differing pair, so a folder of retained plans against the worktrees a session created was plans
 // times checkouts times two. One place reader a snapshot (lib/fs.mjs placeIndex) makes it plans plus checkouts, and the

@@ -308,10 +308,13 @@ function rerun(dir, bootstrap) {
 // What to do about a new worktree whose `core.hooksPath` names nothing (hooks-path.mjs). The hooks folder a project
 // installs, such as husky's `.husky/_`, is git-ignored and built by that install, so it is in the main checkout and
 // not in a worktree that never ran it: the bootstrap is where a project puts that install, and a project that
-// configured no bootstrap at all is told which key holds it.
+// configured no bootstrap at all is told which key holds it. Both fixes run inside the worktree this run made and left,
+// since removing it would leave its branch behind and send the next run to `confirm-reuse`. A rerun line is offered
+// only for the value configured now, which is not the one a fix to that value would run.
 function hooksNextStep(ctx, dir, bootstrap) {
-  if (bootstrap) return `Make the bootstrap install this checkout's git hooks, then run it again: ${rerun(dir, bootstrap)}`;
-  return `Set git.worktrees.bootstrap in ${ctx.project.paths.config} to the command that installs this project's packages and its git hooks, then remove ${dir} and run again.`;
+  const key = `git.worktrees.bootstrap in ${ctx.project.paths.config}`;
+  if (bootstrap) return `Make ${key} install this checkout's git hooks, then run its new value inside ${dir}; the value configured now runs with ${rerun(dir, bootstrap)}`;
+  return `Set ${key} to the command that installs this project's packages and its git hooks, then run it inside ${dir}.`;
 }
 
 // Records the worktree `dir` that createWorktree made for the session its host names in `env` (hosts/index.mjs

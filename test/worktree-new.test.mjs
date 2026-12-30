@@ -156,7 +156,8 @@ test('a new worktree no git hook can run in is refused by that path, and the wor
   assert.ok(result.reason.startsWith(`the worktree ${dir} was created, but no git hook can run in it: `), result.reason);
   assert.ok(result.reason.includes(path.join(dir, '.husky/_')), 'the path git looks at is named');
   assert.ok(result.next.includes('git.worktrees.bootstrap in .aidrian/config.json'), result.next);
-  assert.ok(result.next.includes(`remove ${dir}`), result.next);
+  assert.ok(result.next.includes(`run it inside ${dir}`), 'the fix runs inside the worktree this run left');
+  assert.ok(!/remove|delete/u.test(result.next), 'removing it would leave the branch, and the next run at confirm-reuse');
   assert.equal(existsSync(dir), true, 'kept, as a failed bootstrap keeps it, so the fix can run in it');
 
   // process-proof: a project that configures no hooks path at all is git's own default, and the gate must pass it.
@@ -179,9 +180,9 @@ test('the hooks a bootstrap installs are judged after it ran, and one it leaves 
   const dir = path.join(repo, '.worktrees/y');
   assert.equal(result.phase, 'hooks');
   assert.ok(result.reason.includes(path.join(dir, '.hooks')), result.reason);
-  assert.ok(result.next.startsWith("Make the bootstrap install this checkout's git hooks, then run it again: sh -c "), result.next);
-  assert.ok(result.next.includes(dir) && result.next.includes('mkdir -p .husky/_'), 'the rerun names the worktree and the bootstrap');
-  assert.ok(!result.next.includes('git.worktrees.bootstrap in'), 'the key a project already set is not what it is told to set');
+  assert.ok(result.next.startsWith('Make git.worktrees.bootstrap in .aidrian/config.json install this checkout\'s git hooks'), result.next);
+  assert.ok(result.next.includes(`run its new value inside ${dir}`), 'the new value, since a fix to the key is not what the old one runs');
+  assert.ok(result.next.includes('the value configured now runs with sh -c ') && result.next.includes('mkdir -p .husky/_'), 'the line offered is named as the value configured now');
 });
 
 test('the bootstrap rerun line runs nothing when its worktree is gone', (t) => {

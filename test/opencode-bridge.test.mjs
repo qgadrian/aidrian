@@ -3783,6 +3783,17 @@ test('the compaction request gets the start lines, then the checklist, as system
   assert.deepEqual(sent(calls[2]), { hook_event_name: 'PreCompact', opencode: {}, session_id: 'ses_main', agent_id: 'ses_child', cwd: SESSION_DIR });
   assert.deepEqual(event.system.slice(1), [startPart(CHILD_LINES), startPart(checklist, 'compaction')]);
   assert.deepEqual(event.messages, [], 'the conversation stays as it was');
+
+  // The refusal the prompt route has a case for, on this route too: PreCompact blocks on exit 2 (lib/hook-result.mjs)
+  // while `compaction` is out of EVENTS (routes.mjs), so the shared apply (session-hooks.mjs) drops the text and the
+  // request goes on. A routed hook owns the whole checklist, a refusal included, so the native text does not step in
+  // either. The run of the script is asserted because a case with no route run would show the same empty system.
+  const blocked = await startBridge('compaction-block', { spawn: startSpawn(() => ({ status: 2, stderr: 'no' })), routes: [COMPACT_ROUTE], events: { ...EVENTS, PreCompact: 'compaction' } });
+  const refused = request('ses_main');
+  assert.equal(await blocked.context.hooks.compaction(refused), undefined);
+  assert.deepEqual(ran(blocked.calls), [['hook-session-start.mjs'], ['hook-compact.mjs']], 'the refused route ran');
+  assert.deepEqual(refused.system.slice(1), [startPart(ROOT_LINES)], 'a block OpenCode cannot apply adds nothing');
+  assert.deepEqual(refused.messages, [], 'the conversation stays as it was');
 });
 
 // The checklist needs no folder and no session read, so it goes in where the start could not run at all, as

@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { RGBA } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js"
 import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
@@ -329,8 +329,9 @@ export default Plugin.define({
         revision()
         const target = localTarget(context.options.binary, directory(), root(), workspace())
         // A child marks a plan under its own id, so the loaded family goes with the root's: read at each poll, and kept
-        // out of the refresh's key, so a growing family neither clears the rows nor restarts the poll.
-        const family = target && { ...target, members: () => memberIds(sessions.family(root()), root(), id => sessions.get(id)?.time?.created) }
+        // out of the refresh's key, so a growing family neither clears the rows nor restarts the poll. The first poll reads
+        // it inside this effect, so the reads are untracked: tracked, each child the TUI loads would restart the poll.
+        const family = target && { ...target, members: () => untrack(() => memberIds(sessions.family(root()), root(), id => sessions.get(id)?.time?.created)) }
         const stop = start(family, prefs())
         if (stop) onCleanup(stop)
       })

@@ -2236,7 +2236,9 @@ and a session whose time it has not loaded goes after them: the family lists ses
 them, newest first from a load of the children and newest last for a child started after it (read in OpenCode 2.7.0's
 bundled TUI), so neither end of that list is the newest. A plan a child marked then shows on its root's row, in one group with the root's own marks,
 which the root's checkout and worktrees come before. The list is read at each refresh and is not part of what clears the rows, so a family
-that grows keeps the rows shown and the poll running. A child the TUI has not loaded is not passed, and its mark
+that grows keeps the rows shown and the poll running. The first poll starts inside the view's reactive effect, so the
+list is read untracked there, and a child the TUI loads meanwhile waits for the next poll rather than restarting this one.
+A child the TUI has not loaded is not passed, and its mark
 shows nowhere until it is. A session resumed by hand from a brief has no handoff parent here, so after a handoff it
 shows none of the earlier family's marked plans, including those only its loaded children marked, until a session of the
 new family marks one. Two live plans marked in one family show no row, with `progress` under

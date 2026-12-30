@@ -444,7 +444,38 @@ test('a family that grows between refreshes keeps the published rows, the key an
 test('the cockpit passes its loaded family as the snapshot`s members', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
-  assert.match(cockpit, /members: \(\) => memberIds\(sessions\.family\(root\(\)\), root\(\), id => sessions\.get\(id\)\?\.time\?\.created\)/u);
+  assert.match(cockpit, /members: \(\) => untrack\(\(\) => memberIds\(sessions\.family\(root\(\)\), root\(\), id => sessions\.get\(id\)\?\.time\?\.created\)\)/u);
+});
+
+// The first poll runs inside the effect that starts it, and readSnapshot calls `members()` before its first await: a
+// tracked family read there would restart the poll, and abort its snapshot, each time the TUI loads another child.
+test('the cockpit`s first poll reads the family untracked, so a loaded child does not restart it', async () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
+  const effect = cockpit.slice(cockpit.indexOf('createEffect(() => {\n        revision()'), cockpit.indexOf('return (', cockpit.indexOf('revision()')));
+  // A fake of Solid's runtime: reads count only while an effect runs and nothing untracks them.
+  let tracking = false;
+  const tracked = [];
+  const read = (name, value) => { if (tracking) tracked.push(name); return value; };
+  const createEffect = fn => { tracking = true; try { fn(); } finally { tracking = false; } };
+  const untrack = fn => { const was = tracking; tracking = false; try { return fn(); } finally { tracking = was; } };
+  const sessions = {
+    family: () => read('sessions.family', [session, 'ses_ChildA', 'ses_ChildB']),
+    get: id => read('sessions.get', { time: { created: id.length } }),
+  };
+  const cleanups = [];
+  const members = [];
+  // The real refresh with readSnapshot's synchronous start: it reads the members before anything awaits.
+  const start = snapshotRefresh(() => {}, target => { members.push(target.members()); return new Promise(() => {}); });
+  new Function('createEffect', 'untrack', 'revision', 'localTarget', 'context', 'directory', 'root', 'workspace', 'memberIds',
+    'sessions', 'start', 'prefs', 'onCleanup', effect)(
+    createEffect, untrack, () => read('revision'), localTarget, { options: { binary } }, () => read('directory', process.cwd()),
+    () => read('root', session), () => read('workspace'), memberIds, sessions, start, () => read('prefs', { seconds: 60 }),
+    fn => cleanups.push(fn));
+  for (const stop of cleanups) stop();
+  assert.deepEqual(members, [['ses_ChildA', 'ses_ChildB']], 'the first poll read the family');
+  assert.deepEqual(tracked.filter(name => name.startsWith('sessions.')), [], 'no family or session read tracked by the effect');
+  assert.ok(tracked.includes('root') && tracked.includes('prefs'), 'the effect still tracks what keys the refresh');
 });
 
 // The two progress misses traced on real projects (docs/handoff.md#plan-progress), rebuilt in a disposable repository:

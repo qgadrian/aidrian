@@ -82,9 +82,11 @@ auto-merge stays off in such a repository for naming no required check (docs/con
 It is no draft rule, so it does not arrive as `unproven`: a head with no row at all never reaches the rules above.
 Without that declaration the same head is exit 3, the read with no answer it has always been — a repository whose
 workflows are merely late to register answers exactly as one that has none, so only the declaration tells them apart.
-No step infers it, and no branch grants it to itself: the command takes the key from the checkout it runs in, as it
-takes the three check lists, and counts it only where the base commit the forge names for this pull request commits it
-too.
+No step infers it: the command takes the key from the checkout it runs in, as it takes the three check lists, and
+nothing confirms it elsewhere, which leaves a branch able to declare it for its own head - the door a branch already
+has by emptying `github.requiredChecks`, since the ready step acts on the `unproven` that follows just as it acts on
+this verdict. No merge rests on it either way: auto-merge reads its own policy from the forge and is off in such a
+repository (docs/config.md § No forge checks).
 
 ## A ready pull request
 

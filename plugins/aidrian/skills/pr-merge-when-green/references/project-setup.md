@@ -43,9 +43,9 @@ step 2 then needs one thing more than a `ready` verdict does:
 A merge no Human asked for cannot reach any of this: auto-merge stays off in such a repository, since its `checks`
 condition is the default branch naming a required check, and this key names none — so `requiredChecks` must be empty
 beside it, which is a config error when it is not. Only the declaration tells a repository with no checks from one
-whose workflows are merely late to register, so never infer it from a wait; and no branch grants it to itself, since
-the command counts it only where the base commit the forge names for this pull request commits it too, in that
-commit's own project folder. A check the forge does report there, such as a deploy app's status, is judged by these lists as always
+whose workflows are merely late to register, so never infer it from a wait. The command reads that key from the
+checkout it runs in, as it reads these lists, and confirms it nowhere else: docs/config.md § No forge checks states
+what that leaves open, and why the merge gate is unaffected. A check the forge does report there, such as a deploy app's status, is judged by these lists as always
 (docs/config.md § No forge checks).
 
 ## Auto-merge

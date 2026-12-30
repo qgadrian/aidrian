@@ -22,8 +22,7 @@ Report this first, because it is what the person asked for:
    and the head its verdict is about, in the line it prints and in its JSON, and refuses rather than answer for a
    head it could not read. A draft whose proving checks a workflow holds back is **`unproven`, exit 4**, not `ready`:
    it lists them as draft skips, nothing failed there and nothing was proven either, so that verdict is no pass and
-   may not be reported as one. In a repository whose `github.checks` is `"none"`, confirmed on the base commit the forge
-   names for the pull request, a head the forge reports no check of is **`unchecked`, exit 0**: that project runs its checks
+   may not be reported as one. In a repository whose `github.checks` is `"none"`, read from the checkout that runs it, a head the forge reports no check of is **`unchecked`, exit 0**: that project runs its checks
    somewhere else, so the verdict holds the head up for nothing and proves nothing about it either. Whoever merges
    needs the passing run of that project's own CI for that very commit; report which verdict it was, never that the
    head is green.

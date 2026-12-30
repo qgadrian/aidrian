@@ -725,15 +725,16 @@ loses the thread.
   the gate's sweep left. `continue: compact` and its `say:` line print only once the host took the compaction; a host
   that did not, or one that lists the route and declares no `compact` or no `steps.compact`, prints `continue: none`
   and a `fallback:` line, and a person resumes the brief. When the host's answer says the request may have reached the
-  service (`sent: true`), as a timed-out call or a failure after the request went out does, the `fallback:` line says
-  the host may have compacted this session and to check before resuming the brief, never that it did not.
+  service (`sent: true`), as a timed-out call or a 500 does, the `fallback:` line says the host may have compacted this
+  session and to check before resuming the brief, never that it did not. A 401 or a 404 from the service refused the
+  caller or the session before it queued anything, so it is `sent: false`, and the line says the host did not compact.
 - **It starts no session**, so nothing runs unattended: the session a person attends is the one that goes on.
 - **It needs the host's service to serve the session.** On OpenCode that is the machine's managed service, the one
   `service.json` records. A session started with `--standalone` or `--server <url>` is served elsewhere, so the call
   reaches no session of that id, the gate prints `continue: none`, and a person resumes the brief.
 - <a id="the-gate-makes-the-call"></a>**The gate makes the call, bounded at the write.** The host's call reads the
   service's address and password itself, so the write refuses unless the gate allowed it. Once the brief passed every
-  check, in the main session the [agent gates](hooks.md#agent-gates) leave it to, the gate issues one single-use grant
+  check, the gate issues one single-use grant
   (`lib/write-grant.mjs`): a random token whose file, owner-only under `<state root>/grants/`, is named by the token's
   SHA-256 and holds the gate's session id, the write's message id and an expiry a minute out, never the token. The
   token goes to the host's helper in its environment alone, never as an argument, and nothing prints it. The helper's
@@ -743,7 +744,11 @@ loses the thread.
   outside the gate, however a session runs them, and no shell text is read for this call: a grep, a log search or a
   commit that names the helper runs. What remains, and is accepted: a process of the same account that reads the
   helper's environment in its short window could use the token, and one that writes a grant file of its own, or calls
-  the grant module itself, can make the write, a deliberate step from a shell of the same account.
+  the grant module itself, can make the write, a deliberate step from a shell of the same account. The gate's module
+  is the same: a subagent of the same account that loads it and calls its entry in-process, with a fresh brief that
+  passes the check, gets a real grant and an early compaction of the session, with no credential exposed. The gate has
+  no main-session check of its own; the only one is the [agent gates](hooks.md#agent-gates) hook, which reads the text
+  of an `aidrian handoff continue` command, and an in-process call has none.
 - **The reminder ends the turn only when the session may compact.** In `auto` mode the reminder and the plan offer
   end the turn on `continue: compact`, and on a `continue: none` whose `fallback:` line says the host may have
   compacted this session, which the agent passes on word for word. Any other `continue: none` compacted nothing and

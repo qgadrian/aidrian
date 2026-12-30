@@ -36,19 +36,23 @@ const uid = () => (typeof process.getuid === 'function' ? process.getuid() : nul
 const own = (stat) => (stat.mode & 0o077) === 0 && (!Number.isInteger(uid()) || stat.uid === uid());
 
 // Issues a grant in `folder` for the write `message` of `session`: the token, or null when its file cannot be written.
-// Grants past their expiry go first. Never throws.
+// Grants past their expiry go first. The file is written under a `.writing` name no sweep reads and renamed into place
+// whole, so a concurrent issuer's sweep never finds it empty and deletes it. Never throws.
 export function issueGrant({ session, message, folder, now = Date.now() }) {
   if (typeof session !== 'string' || typeof message !== 'string' || typeof folder !== 'string' || !path.isAbsolute(folder)) return null;
+  let writing;
   try {
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const stat = lstatSync(folder);
     if (!stat.isDirectory() || !own(stat)) return null;
     sweep(folder, now);
     const token = randomBytes(32).toString('hex');
-    writeFileSync(path.join(folder, `${nameOf(token)}.json`), JSON.stringify({ session, message, expires: now + GRANT_MS }),
-      { flag: 'wx', mode: 0o600 });
+    writing = path.join(folder, `${nameOf(token)}.writing`);
+    writeFileSync(writing, JSON.stringify({ session, message, expires: now + GRANT_MS }), { flag: 'wx', mode: 0o600 });
+    renameSync(writing, path.join(folder, `${nameOf(token)}.json`));
     return token;
   } catch {
+    if (writing) rmSync(writing, { force: true });
     return null;
   }
 }

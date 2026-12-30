@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { execFile as execFileCallback } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as createRawServer } from 'node:net';
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -15,7 +16,7 @@ import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, request
   serviceFile, serviceRoute }
   from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
-import { GRANT_ENV, GRANT_FOLDER_ENV, GRANT_MS, grantFolder, issueGrant } from '../plugins/aidrian/lib/write-grant.mjs';
+import { GRANT_ENV, GRANT_FOLDER_ENV, GRANT_MS, grantFolder, issueGrant, takeGrant } from '../plugins/aidrian/lib/write-grant.mjs';
 
 const atImport = launches.slice();
 const MODULE = new URL('../plugins/aidrian/lib/hosts/opencode-service.mjs', import.meta.url);
@@ -474,7 +475,17 @@ test('the compact write is one POST for the gate\'s session, delivered once the 
   // An answer that is not this session's compaction is no compaction of it.
   assert.deepEqual(await granted({ session: 'ses_other', message: 'msg_a' }), { ok: false, reason: 'malformed', sent: true });
   assert.deepEqual(await granted({ session: 'ses_odd', message: 'msg_a' }), { ok: false, reason: 'malformed', sent: true });
-  assert.deepEqual(await granted({ session: 'ses_gone', message: 'msg_a' }), { ok: false, reason: 'not-found', sent: true });
+  // A session the service does not hold, and a caller it refuses, are definite refusals: nothing was queued, so the
+  // gate reports no compaction and the session keeps working; a 500 may follow a queued one.
+  assert.deepEqual(await granted({ session: 'ses_gone', message: 'msg_a' }), { ok: false, reason: 'not-found', sent: false });
+  assert.deepEqual(await granted({ session: 'ses_echo', message: 'msg_a' }), { ok: false, reason: 'refused', sent: true });
+});
+
+test('a compact the service refuses for its credential is a definite no-compaction too', async t => {
+  const { env, granted } = await compactStub(t);
+  const file = join(env.XDG_STATE_HOME, 'opencode', 'service.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), password: 'not-the-password' }));
+  assert.deepEqual(await granted({ session: 'ses_gate1', message: 'msg_a' }), { ok: false, reason: 'unauthorized', sent: false });
 });
 
 test('compact is the only write: every other call, and a request out of shape, is refused before the record is read', async () => {
@@ -554,4 +565,35 @@ test('the compact write refuses a call with no grant, or a used, expired or mism
   assert.deepEqual(JSON.parse(run.stdout), { ok: true, id: request.message, session: request.session });
   assert.ok(!`${run.stdout}${run.stderr}`.includes(token));
   assert.equal(asked.length, 2);
+});
+
+// Two gates issue at once: the second's sweep runs while the first's file exists but holds nothing yet, as a second
+// process would see it between the first's open and its write. writeFileSync is split at that point, and the other
+// issuer runs there; the first grant must survive it whole.
+test('a grant another issuer sweeps while it is being written is still there to take', (t) => {
+  const folder = grantFolder(mkdtempSync(join(tmpdir(), 'aidrian-grant-race-')));
+  const real = fs.writeFileSync;
+  let split = false;
+  let other = null;
+  fs.writeFileSync = (file, data, options) => {
+    if (split || typeof file !== 'string' || !file.startsWith(folder)) return real(file, data, options);
+    split = true;
+    const fd = openSync(file, options.flag, options.mode);
+    try {
+      other = issueGrant({ session: 'ses_other', message: 'msg_other', folder });
+      writeSync(fd, data);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.writeFileSync = real;
+    syncBuiltinESMExports();
+  });
+  const first = issueGrant({ session: 'ses_gate1', message: 'msg_a', folder });
+  assert.ok(first && other, 'both grants were issued');
+  assert.equal(takeGrant(first, { session: 'ses_gate1', message: 'msg_a', folder }), true, 'the sweep deleted a grant being written');
+  assert.equal(takeGrant(other, { session: 'ses_other', message: 'msg_other', folder }), true);
+  assert.deepEqual(readdirSync(folder), [], 'nothing is left behind');
 });

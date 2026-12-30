@@ -61,12 +61,14 @@ machine's and the base branch's switches; without them the gate falls back.
    - Unless step 1 printed `route: none` or `compact`, nothing still runs: step 1 settled it.
    - A current brief (rule 7) last written more than 15 minutes ago is refreshed first, by steps 4 to 6.
    - After step 6 exits 0, run `aidrian handoff continue <brief>`, with `--route <route>` when `--continue` gave one:
-     - `continue: none`: print the resume instructions, and the `fallback:` line when there is one.
+     - `continue: none`: when its `fallback:` line says the host may have compacted this session, tell that line and
+       end the turn; when it says the host did not, at an `"auto"` reminder or plan offer, say so and keep working;
+       otherwise print the resume instructions, and the `fallback:` line when there is one.
      - `continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the
        `say:` line and nothing else, and end the turn.
      - Exit 1: do what its message names, and run it once more. A second refusal,
        or exit 2: print the resume instructions and the reason.
-8. **Print the resume instructions** below, unless step 7 printed them or told the `say:` line.
+8. **Print the resume instructions** below when step 7 did not run.
 
 Overwrite on refresh unless the UTC date changed.
 
@@ -98,6 +100,4 @@ Print only these instructions:
    the next session reads it fresh. A failing or pending result that blocks the next step is a Next steps item.
 7. **Skip a current brief.** When the brief for this task exists and nothing changed since (no commit, decision,
    or new next step), say it is current and give its path, instead of rewriting it.
-8. This skill commits, pushes, and ends nothing; the user decides when to close the session.
-   After `continue: clear` it ends the turn, and the Human clears the session; after `continue: background` it ends
-   the turn and does nothing more; after `continue: compact` it ends the turn for the host to compact.
+8. This skill commits, pushes, and ends nothing but the turn step 7 ends; the user decides when to close the session.

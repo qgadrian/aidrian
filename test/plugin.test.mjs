@@ -12,6 +12,7 @@ import { parse } from 'yaml';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { decisionClasses, VOCAB_PATH } from '../plugins/aidrian/lib/decisions.mjs';
 import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { MAY_HAVE_COMPACTED } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { checkBudgets, pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
 import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
@@ -1375,7 +1376,11 @@ test('the handoff skills run the continue gate after the check, carry the chain,
     'A checkpoint brief that a running skill writes and then works past skips this step',
     'Unless step 1 printed `route: none` or `compact`, nothing still runs: step 1 settled it', 'last written more than 15 minutes ago is refreshed first',
     'After step 6 exits 0, run `aidrian handoff continue <brief>`',
-    '`continue: none`: print the resume instructions, and the `fallback:` line when there is one',
+    // A session that may have compacted is never sent to a fresh session first, and an automatic one that did not
+    // compact keeps working rather than printing a manual resume (the reminder's compactEnding says the same).
+    `\`continue: none\`: when its \`fallback:\` line says ${MAY_HAVE_COMPACTED}, tell that line and end the turn;`,
+    'when it says the host did not, at an `"auto"` reminder or plan offer, say so and keep working;',
+    'otherwise print the resume instructions, and the `fallback:` line when there is one',
     '`continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the `say:` line and nothing else, and end the turn',
     'Exit 1: do what its message names', 'A second refusal, or exit 2: print the resume instructions and the reason',
   ]) assert.ok(gate.includes(words), `step 7: ${words}`);
@@ -1384,7 +1389,7 @@ test('the handoff skills run the continue gate after the check, carry the chain,
     'Unless that is `route: none` or `compact`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running is None',
     'starts a turn here after the gate: it cancels a clear continuation, and runs beside a background session',
     'Otherwise, as their results still come back to this session, wait for the ones the brief needs, stop the rest on purpose, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
-  assert.ok(step(handoff, 8).includes('unless step 7 printed them or told the `say:` line'));
+  assert.ok(step(handoff, 8).includes('Print the resume instructions** below when step 7 did not run.'));
   const instructions = handoff.split('## Resume instructions')[1].split('## Rules')[0];
   for (const words of ['default first message on its own line', '/aidrian:session-continue <slug>',
     'ask to run `session-continue` with `<slug>`',
@@ -1400,7 +1405,7 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   ]) assert.ok(instructions.includes(words), `resume instructions: ${words}`);
   // In auto mode the Human already decided: a session that asks whether to hand off asks a settled question.
   assert.match(handoff, /- `"auto"`: never ask the Human whether to hand off or keep going, at those points or any other\. Judge it alone, and when a handoff is worth it, write the brief and run step 7; otherwise keep working\./);
-  assert.match(handoff, /8\. This skill commits, pushes, and ends nothing; the user decides when to close the session\. After `continue: clear` it ends the turn, and the Human clears the session; after `continue: background` it ends the turn and does nothing more; after `continue: compact` it ends the turn for the host to compact\./);
+  assert.match(handoff, /8\. This skill commits, pushes, and ends nothing but the turn step 7 ends; the user decides when to close the session\./);
   const template = flat('plugins/aidrian/skills/session-handoff/references/brief-template.md');
   assert.match(template, /\| Supersedes: <brief or none> \| Chain: <n> Advice from/);
   assert.match(template, /`Chain: <n>` counts the automatic continuations in a row that led to this brief/);

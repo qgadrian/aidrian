@@ -715,14 +715,15 @@ test('a compaction the host did not take is continue: none with the reason, and 
   const cases = [
     // A request that may have reached the service may have been compacted: the line says so, and never that it did not.
     [{ ok: false, reason: 'unreachable', sent: true }, 'the host may have compacted this session (unreachable); check before resuming the brief'],
-    [{ ok: false, reason: 'not-found', sent: true }, 'the host may have compacted this session (not-found); check before resuming the brief'],
+    [{ ok: false, reason: 'refused', sent: true }, 'the host may have compacted this session (refused); check before resuming the brief'],
     // No answer, a timed-out child among them, may have sent the request.
     [undefined, 'the host may have compacted this session (no-answer); check before resuming the brief'],
     // An answer out of shape is no compaction it can confirm, and a reason that is not a plain word is not printed.
     [{ ok: 'yes' }, 'the host may have compacted this session (no-answer); check before resuming the brief'],
     [{ ok: false, reason: 'line\nbreak' }, 'the host may have compacted this session; check before resuming the brief'],
-    // A request that never left compacted nothing.
+    // A request that never left, or one the service refused for its session, compacted nothing.
     [{ ok: false, reason: 'absent', sent: false }, 'the host did not compact this session (absent); a person resumes the brief'],
+    [{ ok: false, reason: 'not-found', sent: false }, 'the host did not compact this session (not-found); a person resumes the brief'],
     [{ ok: false, reason: 'invalid', sent: false }, 'the host did not compact this session (invalid); a person resumes the brief'],
   ];
   for (const [answer, why] of cases) {

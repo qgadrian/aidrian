@@ -246,6 +246,8 @@ const MESSAGE = /^msg_[\w-]{1,124}$/u;
 const is = (shape, value) => typeof value === 'string' && shape.test(value);
 // The most of an answer read: the answer is one queued item.
 const ANSWER_CAP = 64 * 1024;
+// The answers that say the service took no write: it refused the caller (401) or holds no such session (404).
+const REFUSED = new Set(['unauthorized', 'not-found']);
 const CALLS = {
   compact: {
     valid: ({ session, message }) => is(SESSION, session) && is(MESSAGE, message),
@@ -259,7 +261,9 @@ const CALLS = {
 // The one write, `op` with `request`: `{ ok: true, ...kept }`, or `{ ok: false, reason, sent }` with the reason as
 // readServiceUsage names a failed read (`absent`, `unreadable`, `unauthorized`, `not-found`, `refused`, `unreachable`,
 // `too-large`), `invalid` for a call or request this file does not make, `ungranted` for one no grant allows, and
-// `malformed` for an answer out of shape. `sent` is false only when nothing reached the service. `compact` is the only
+// `malformed` for an answer out of shape. `sent` is false only when the service cannot have queued the compaction:
+// nothing reached it, or it answered 401 or 404 (REFUSED), refusing the caller or the session before it acts. Any other
+// failed answer, a 500 or a timeout among them, may follow a queued one, so it stays `sent: true`. `compact` is the only
 // op: every other name, a create or a prompt among them, is `invalid` before the service record is read. The write needs
 // `grant`, `{ token, folder }` of the single-use grant the handoff gate issued for this session and message id once its
 // checks passed (lib/write-grant.mjs), and takes it before it reads the record: with none, or one used, expired or issued for
@@ -273,7 +277,10 @@ export async function serviceCall(op, request = {}, { env = process.env, home = 
   if (!service.route) return { ok: false, reason: service.failure, sent: false };
   const { path: route, json } = spec.request(request);
   const { status, page } = await requestPage(service.route, route, { ms, limit: ANSWER_CAP, method: 'POST', json }, call);
-  if (page === null) return { ok: false, reason: failureOf(status), sent: true };
+  if (page === null) {
+    const reason = failureOf(status);
+    return { ok: false, reason, sent: !REFUSED.has(reason) };
+  }
   const kept = spec.keep(page?.data, request);
   return kept ? { ok: true, ...kept } : { ok: false, reason: 'malformed', sent: true };
 }

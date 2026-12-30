@@ -3271,7 +3271,8 @@ Nothing can loop.
 Two hooks weigh what continuing the main session costs against a fresh session started from a handoff brief.
 [handoff.md](handoff.md) has the cost model, its re-arming rule, and the config.
 
-- When the main session ends a turn, the Stop hook reads its transcript. Once each call costs `session.handoff.costRatio`
+- When the main session ends a turn, the Stop hook reads its usage history, on Claude Code its transcript.
+  Once each call costs `session.handoff.costRatio`
   times what it would in a fresh session, or the context passes the optional `maxTokens` ceiling, it sends the agent back
   for one more turn, with the ratio and the calls a handoff needs to pay back. The agent judges first whether a handoff
   is worth it, and may end the turn without a word; otherwise it asks the Human (`ask`) or writes the brief (`auto`).
@@ -3298,8 +3299,12 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   that resumed from a brief, once, at its first stop after its first edit or dispatch, in any `mode`
   ([Resume tokens](handoff.md#resume-tokens)).
 
-Both read Claude Code transcripts only: a transcript with no Claude Code usage, a subagent, or a payload without
-`stop_hook_active` does nothing.
+Which host runs which is [handoff.md's table](handoff.md): Claude Code runs both from its transcript; OpenCode runs the
+reminder at root idle from a context sample, so only `maxTokens` applies there unless the bridge is given a history
+reader, and has no plan offer; Codex runs neither. The cost ratio, the resume pricing, and the resume sample need a
+complete usage history; a context sample gives only the ceiling, so at the default `maxTokens` of 0 it never reminds.
+A subagent, a payload with neither a usage history nor a context sample, or one without `stop_hook_active`
+does nothing.
 
 ## Session ledger
 

@@ -505,7 +505,8 @@ test('a foreground dispatch keeps the artifacts its agent recorded before the ro
   // A host writes a foreground call's dispatch row once the call is over, so its own time is after everything the
   // child's shell recorded. One turn owns all of its agent's rows, whatever the times say.
   const { read } = incident();
-  const rows = [dispatch('ses_fore', 'A foreground slice', '2026-12-30T12:30:00.000Z', { background: false, status: 'completed', duration_ms: 600_000 })];
+  // The wall time the host reported covers the last minute of the call alone, and the pushes came before it.
+  const rows = [dispatch('ses_fore', 'A foreground slice', '2026-12-30T12:30:00.000Z', { background: false, status: 'completed', duration_ms: 60_000 })];
   const ledger = [
     pushRow('ses_fore', 'fix/foreground', '2026-12-30T12:25:00.000Z'),
     prRow('ses_fore', 1450, '2026-12-30T12:26:00.000Z'),

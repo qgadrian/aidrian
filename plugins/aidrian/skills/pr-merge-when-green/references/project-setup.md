@@ -37,6 +37,10 @@ step 2 then needs one thing more than a `ready` verdict does:
   stop until it is answered. A merge request made before that run finished, or after it failed, is exactly what the
   forge cannot see here. Hard rule 1 still holds beside it: the Human's explicit request authorises the merge, and this
   says what the merge is standing on.
+- **Step 1 again after that answer, for the same `<sha>`.** Waiting for a person takes as long as it takes, and a check
+  the forge does report, such as a deploy app's status, can arrive and fail in that time without the head or the base
+  moving, which step 2's own reads do not weigh. So run the verdict again, pinned to the same commit, and go on only
+  while it is still exit 0; any other verdict ends the run where it stands.
 - **The report never calls that head green, checked, or verified.** Quote the verdict line as printed, which says the
   forge reports no check, and name the run beside it.
 

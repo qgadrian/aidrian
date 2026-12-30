@@ -481,7 +481,12 @@ test('the no-checks declaration counts only where the branch the pull request me
   assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: () => { throw new Error('gh: HTTP 502\nmore'); } }),
     'the release/8 branch of acme/notes could not be read (gh: HTTP 502)');
   // And with no base branch or no repository to read it on, nothing is claimed either way.
-  for (const given of [{}, { url: pull.url }, { baseRefName: 'main' }, { ...pull, url: 'https://github.com/acme/notes/issues/7' }, { ...pull, baseRefName: ' ' }]) {
+  // The ref name is the forge's own, untrimmed: git allows one to end in whitespace a trim would drop, and the trimmed
+  // name is another ref whose declaration this would borrow.
+  asked.length = 0;
+  assert.equal(baseDeclinesNoChecks(forge, { ...pull, baseRefName: 'release/8\u00a0' }, { prefix: '', read: reader({ checks: 'none' }) }), null);
+  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.com' }, 'release/8\u00a0', '', commit]]);
+  for (const given of [{}, { url: pull.url }, { baseRefName: 'main' }, { ...pull, url: 'https://github.com/acme/notes/issues/7' }, { ...pull, baseRefName: '' }]) {
     assert.equal(baseDeclinesNoChecks(forge, given, { prefix: '', read: reader({ checks: 'none' }) }),
       'the pull request named no base branch and repository to read the declaration on', JSON.stringify(given));
   }

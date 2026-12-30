@@ -51,12 +51,13 @@ runs.
 Proof is the draft's rule. On a draft, exit 0 with `ready` says every check that must pass ran and passed, so that head
 was proven; exit 0 with `unchecked` says the opposite, that the forge reports no check of it at all, so read the verdict
 word and never the exit alone.
-Off the draft it says every row it weighed
+Off the draft `ready` says every row it weighed
 passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head, so a row a
 later run of the same workflow replaced is not among them — which is not the same claim: a repository whose config.json
 names no `github.requiredChecks` can reach exit 0 on a label sweep alone, since there is no check it must weigh against.
-Naming those checks is what makes exit 0 off the draft mean proven too; until then, report the head as checked without
-calling it proven.
+Naming those checks is what makes a `ready` off the draft mean proven too; until then, report the head as checked
+without calling it proven. None of that reads across to `unchecked`, which weighs no row at all and is reported by its
+own word, on a draft and off it alike.
 
 The absence of a failure is never evidence. A workflow gated on the draft state reports no row for the jobs it holds
 back, so a draft's checks can be a label sweep and a change detector while no test, lint, type check, build, or E2E has

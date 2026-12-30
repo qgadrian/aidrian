@@ -112,7 +112,9 @@ const OWES_REVIEW = new Set(['ready', 'unproven', 'unchecked']);
 // that has not taken the key yet behaves as it did before, so the pull request that adds the key is judged by the old
 // rule rather than every call of it refusing.
 export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix = null, read, tip = (f, repo, branch, options) => f.branchHead(repo, branch, options) } = {}) {
-  const base = typeof baseRefName === 'string' && baseRefName.trim() ? baseRefName.trim() : null;
+  // The forge's own ref name, never a trimmed one: git allows a ref to end in whitespace a trim would drop, such as a
+  // nonbreaking space, and the trimmed name is another ref whose declaration this would borrow.
+  const base = typeof baseRefName === 'string' && baseRefName !== '' ? baseRefName : null;
   const pull = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+/iu.exec(String(url ?? ''));
   if (!base || !pull) return 'the pull request named no base branch and repository to read the declaration on';
   // The project's folder in the repository, which the reader joins to every path it asks for. A lookup that failed

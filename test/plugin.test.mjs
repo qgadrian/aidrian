@@ -564,7 +564,11 @@ test('the rule for a draft and the rule off the draft are each stated once, so n
   // a successful replacement on the same head reads `ready` with that failure in no list at all. The row now says what
   // exit 0 off the draft claims - the rows it weighed, and the list a reader weighs against their own policy
   // (test/opencode-merge-bodies.test.mjs ties the same correction in both delivered OpenCode bodies to the function).
-  assert.match(flat(rules), /Off the draft it says every row it weighed passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head/u);
+  // Exit 0 off the draft is two verdicts as well, so the paragraph names the one that weighed rows: an off-draft
+  // `unchecked` weighed none, and a rule that read "exit 0 off the draft" would tell the session to report that head as
+  // checked, against the rule for it a few lines below.
+  assert.match(flat(rules), /Off the draft `ready` says every row it weighed passed, apart from the ones it names as skipped, and it weighs only the rows that still speak for the head/u);
+  assert.match(flat(rules), /None of that reads across to `unchecked`, which weighs no row at all and is reported by its own word/u);
   assert.match(flat(rules), /names no `github\.requiredChecks` can reach exit 0 on a label sweep alone/u);
   // The `github.markReady` row is the key those skills read, so it states the same two exits they act on. It said the
   // ready step runs when the checks "say ready", which on a draft whose proving checks a workflow holds back is a
@@ -646,6 +650,10 @@ test('an unchecked head reaches the merge only with the run that proves it, and 
   assert.match(setup, /Before step 2, the Human must have named the passing run of the project's own CI for `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 1600));
   assert.match(setup, /you ask for it in one question and stop until it is answered/u, 'and what to do when nobody named it');
   assert.match(setup, /never calls that head green, checked, or verified/u, 'and what the report may not say');
+  // Waiting for that answer takes as long as it takes, and a check the forge does report can arrive and fail in the
+  // meantime without the head or base moving, which step 2's own reads do not weigh. So the verdict is read again.
+  assert.match(setup, /Step 1 again after that answer, for the same `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 2400));
+  assert.match(setup, /go on only while it is still exit 0; any other verdict ends the run where it stands/u);
   // The judge at the round cap reads the same two verdicts, with the same run bound to the same commit: a brief that
   // made `ready` the only condition would stop at the cap with a passing local run in hand, and one that named the
   // other verdict without the run would land on no evidence at all.

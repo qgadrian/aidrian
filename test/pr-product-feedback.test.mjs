@@ -1936,6 +1936,31 @@ test('a verdict never replaces the Human\'s answer on a persona item either, and
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', 'the doc is wrong'], { files: DECIDING }).code, 0, 'the Human changes their own');
 });
 
+// A verdict given after the Human's own fix-now holds nothing back: `itemState` counts that decision whatever a verdict
+// says, so `status` prints the re-check command, and `recheck` has to take the same view of one item as `status` does.
+test('a verdict given after the Human\'s own fix-now leaves its re-check, which status and recheck read the same way', (t) => {
+  // process-proof: status prints the command here, and recheck answers it, so both must run against one record of a checkout.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'Something is broken')]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now', '--by', 'human']).code, 0);
+  decide(r, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const later = { view: { headRefOid: LATER } };
+  const owed = status(t, r, later);
+  assert.deepEqual([owed.json.reason, owed.json.owed[0].command], ['not_rechecked', 'aidrian pr product-feedback recheck 7 PF1 <outcome>']);
+  const rechecked = run(t, r, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(rechecked.code, 0, rechecked.err.join('\n'));
+  assert.equal(status(t, r, later).json.reason, 'nothing_open');
+  // A session's fix-now on a held item still has nothing to re-check: the Human decides that one first.
+  const held = repo(t);
+  // process-proof: the refusal is of the record a run of `record` wrote, with the verdict in the triage beside it.
+  recorded(t, held, [finding('F1', 'Something else is broken')]);
+  assert.equal(run(t, held, ['answer', '7', 'PF1', 'fix-now']).code, 0);
+  decide(held, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const refused = run(t, held, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(refused.code, 3);
+  assert.match(refused.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+});
+
 // A carry gives the item a new key between the read and the write. The decision has to land under the key the record
 // holds then, the one `status` reads, and not under the key the item left, where nothing would ever look again. The
 // `now` seam runs between the two, so it stands in for the other invocation, as the decided case above does.

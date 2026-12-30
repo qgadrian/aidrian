@@ -617,7 +617,9 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     const { items, copies } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at, once(() => teamDecider(forge, pr, ownFolder(project))));
     for (const { key, entry } of copies) {
       const [, report, id] = AUDIT_KEY.exec(key);
-      recordDecision(audits, [{ report, id }], entry);
+      // `keep`: the copy goes to a key that holds no decision, which this write reads again under the triage lock, so a
+      // decision written to that key since the read above keeps it, the Human's own included.
+      recordDecision(audits, [{ report, id }], entry, { over: 'keep' });
     }
     const next = {
       version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: noneFound ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, handed: earlier?.handed ?? [],
@@ -793,7 +795,8 @@ function notFinalProblem(item, decision, entry) {
 // Human's own to change, so only `--by human` replaces it. A product manager's verdict and a session's decision are
 // both refused, whatever review.productFeedback.decidedBy says: that key delegates who decides an item still open, never
 // who may overwrite a decision already made, and the record keeps one answer an item, with no second opinion beside it.
-// A refusal leaves the answer that stands, so `status` reads the item as answered and the pull request is not held.
+// A refusal takes nothing away and gives nothing: the decision the Human made stands, and whatever it still owes stays
+// owed, as a fix-now owes its re-check.
 function replacedProblem(item, current, { by }) {
   const stood = humanAnswer(item, current);
   if (!stood || by === 'human') return null;
@@ -838,7 +841,7 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
         // The refusal is this table's (replacedProblem), read from the decision under this lock and written under it:
         // what answers a feedback item is no question the triage store can answer, so its own refusal stands aside.
         refuse(current, entry, decisionOf(current, readTriage(audits)));
-        recordDecision(audits, [{ report, id: findingId }], entry, { replaces: true });
+        recordDecision(audits, [{ report, id: findingId }], entry, { over: 'judged' });
       });
     });
   } else {
@@ -853,8 +856,10 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   return 0;
 }
 
-// `recheck`: whether a fix-now item's fix holds, at the head gh reports now. `confirmed` is the session's word. A fix-now
-// on a held verdict (heldFor) has nothing to re-check, so a re-check never outlives it into the Human's own decision.
+// `recheck`: whether a fix-now item's fix holds, at the head gh reports now. `confirmed` is the session's word. A
+// session's fix-now on a held verdict (heldFor) has nothing to re-check, so a re-check never outlives it into the
+// Human's own decision. The Human's own fix-now counts whatever a verdict says (itemState), a verdict given after it
+// included, so it takes its re-check: `status` prints that command, and the two never disagree about one item.
 function recheck({ argv: [value, id, word], values, project, forge, remotes }) {
   if (!RECHECKS.includes(word)) throw new Error(`a re-check is ${RECHECKS.join(' or ')}`);
   const pr = pullRequest(value, { forge, remotes });
@@ -864,7 +869,7 @@ function recheck({ argv: [value, id, word], values, project, forge, remotes }) {
   const triage = found.source === PERSONA ? readTriage(path.join(state, 'audits')) : null;
   const entry = decisionOf(found, triage);
   if (entry?.decision !== 'fix-now') throw new Error(`${JSON.stringify(found.title)} has no fix-now decision to re-check`);
-  if (heldFor(found, entry)) throw new Error(`the fix-now of ${JSON.stringify(found.title)} does not count yet: the Human decides first, with decided --by human`);
+  if (entry.by !== 'human' && heldFor(found, entry)) throw new Error(`the fix-now of ${JSON.stringify(found.title)} does not count yet: the Human decides first, with decided --by human`);
   if (word === 'confirmed' && found.head === pr.head) throw new Error(`${JSON.stringify(found.title)} was found at this head, so confirming it needs a different head`);
   updateRecord(file, pr, (current) => {
     findItem(current, id, pr).rechecked = { status: word, head: pr.head, date: today(), ...(values.note ? { note: values.note } : {}) };

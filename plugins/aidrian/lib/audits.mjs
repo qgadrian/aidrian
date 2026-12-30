@@ -339,21 +339,26 @@ export function readTriage(dir) {
 // and the file replaced in one rename, so a bulk record lands whole or not at all. A decision keeps the item's priority
 // and verdict; a priority or a verdict keeps its decision and each other: they are set apart. `decided --by human`
 // settles a verdict, keeping the decision on it and its time, so it holds nothing back through later decisions.
-export function recordDecision(dir, targets, entry, { replaces = false } = {}) {
+export function recordDecision(dir, targets, entry, { over = 'refuse' } = {}) {
   const file = path.join(dir, TRIAGE_FILE);
   mkdirSync(dir, { recursive: true });
   return withLocks([file], () => {
     const triage = readTriage(dir);
     for (const { report, id } of targets) {
       const before = triage.reports[report]?.[id] ?? {};
-      // An answer the Human gave is theirs to change (humanDecision), and this read of it is the one under the lock, so
-      // no decision written between a caller's own read and this one is replaced. It throws, with the target it is of
-      // and no id in the message, before anything is written, so a batch of keys lands whole or not at all. `--by
-      // human` is the Human's own word, and an entry with no decision, such as a priority or a verdict, replaces none.
-      // `replaces` is for the one caller that judged the standing decision itself, inside this same lock: whether a
-      // decision answers a product feedback item is that table's question, not this one's (feedback-record.mjs
-      // humanAnswer), since an entry this read calls the Human's can leave their item owed, and open to whoever decides it.
-      if (!replaces && entry.decision && entry.by !== 'human' && humanDecision(before)) {
+      // What to do with a decision that stands already is `over`, and the read of it is this one, under the lock, so no
+      // write between a caller's own read and this one decides it:
+      //   `refuse`, the default: an answer the Human gave is theirs to change (humanDecision), so any other answerer
+      //     over it throws, with the target it is of and no id in the message, before anything is written, which keeps a
+      //     batch of keys landing whole or not at all. `--by human` is the Human's own word, and an entry with no
+      //     decision, such as a priority or a verdict, replaces none, so neither is held.
+      //   `judged`: the caller read the standing decision itself inside this same lock, as `aidrian pr product-feedback
+      //     answer` does: whether a decision answers a product feedback item is that table's question, not this one's
+      //     (feedback-record.mjs humanAnswer), since an entry this read calls the Human's can leave their item owed.
+      //   `keep`: write only where no decision stands at all, which is what a carry's copy of a decision onto an item's
+      //     new key means (pr-product-feedback.mjs mergeItems); a key that gained one meanwhile keeps it.
+      if (over === 'keep' && before.decision) continue;
+      if (over === 'refuse' && entry.decision && entry.by !== 'human' && humanDecision(before)) {
         throw Object.assign(new Error(`the Human answered it already, with ${before.decision}; only the Human changes that answer, with --by human`), { target: { report, id } });
       }
       const settled = entry.decision === 'decided' && entry.by === 'human' && before.verdict ? { verdict: { ...before.verdict, settled: { reason: entry.reason, date: entry.date, at: entry.at ?? null } } } : {};

@@ -817,6 +817,22 @@ test('recordDecision refuses the write over the Human\'s own decision, by the en
   assert.equal(readTriage(dir).reports[NEW].F1.decision, 'issue', 'the Human changes their own');
 });
 
+// A carry copies a decision onto an item's new key, which it found holding none. `keep` reads that again under the lock,
+// so a decision written to that key since, the Human's own among them, is never the copy's to replace.
+test('recordDecision over keep writes only where no decision stands, and judged leaves the caller\'s own reading of it', (t) => {
+  const dir = auditsDir(t);
+  const target = [{ report: NEW, id: 'F1' }];
+  const copied = { decision: 'fix-now', by: 'human', date: '2026-06-01' };
+  recordDecision(dir, target, copied, { over: 'keep' });
+  assert.equal(readTriage(dir).reports[NEW].F1.decision, 'fix-now', 'a key holding no decision takes the copy');
+  recordDecision(dir, target, { decision: 'drop', reason: 'answered since', by: 'human', date: '2026-06-02' });
+  recordDecision(dir, [...target, { report: NEW, id: 'F6' }], copied, { over: 'keep' });
+  const after = readTriage(dir).reports[NEW];
+  assert.deepEqual([after.F1.decision, after.F1.reason, after.F6.decision], ['drop', 'answered since', 'fix-now'], 'the key that gained one keeps it, and the other still takes the copy');
+  recordDecision(dir, target, { decision: 'issue', issue: 'ABC-9', by: 'product-manager', date: '2026-06-03' }, { over: 'judged' });
+  assert.equal(readTriage(dir).reports[NEW].F1.decision, 'issue', 'judged writes what its caller decided');
+});
+
 test('record takes the audit_key pending prints, so a walk and the run it replaces never mix up one id; several keys land whole or not at all', async (t) => {
   const { root, audits, run } = project(t);
   assert.equal((await run('import', NEW, '--not-rechecked', 'F2,F3', '--carried-forward', 'F1', '--write')).status, 0);

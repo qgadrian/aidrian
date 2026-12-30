@@ -177,12 +177,12 @@ test('no output path carries the password or the header it becomes, and nothing 
     process.stderr.write = streams.stderr;
   };
   for (const name of Object.keys(real)) console[name] = (...args) => written.push(args.map(String).join(' '));
+  // Each write still reaches its stream. Under `node --test` the file's own results travel on standard output, so a
+  // capture that swallowed them dropped the report of the case before this one, and the run counted one case fewer.
   for (const name of Object.keys(streams)) {
-    process[name].write = (chunk, ...rest) => {
+    process[name].write = function (chunk, ...rest) {
       written.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
-      const callback = rest.at(-1);
-      if (typeof callback === 'function') callback();
-      return true;
+      return streams[name].call(this, chunk, ...rest);
     };
   }
   t.after(restore);

@@ -2823,12 +2823,13 @@ test('a marked plan resolves after the checkout and link groups, by its file nam
   const mark = (...names) => names.map((name) => planRow(name));
   const resolved = (plan, branch, checkout, slicesOf = marked, phase = 'implementing') => ({ plan, phase, slices: slicesOf, branch, checkout });
   // Traced shape 1: the session is in the worktree, git lists it on `feat/task-accept`, and the plan names
-  // `task-accept`, so group 1 refuses on the branch. The mark names the plan itself, so no branch refuses it there.
+  // `task-accept`, so group 1 refuses on the branch. The mark names the plan itself, so no branch refuses it there; a
+  // short name is still another branch, so the plan ties to no checkout, and its review to nothing.
   const inTree = { cwd: task };
   assert.deepEqual(read(['short-branch.md'], inTree), { progress: null, errors: [], pulled: { own: 1, ancestor: 1 } }, 'unmarked, the branch refuses it and nothing else names it');
   assert.deepEqual(read(['short-branch.md'], { ...inTree, marks: mark('short-branch.md') }),
-    { progress: resolved('short-branch.md', 'feat/task-accept', task), errors: [], pulled: { own: 1, ancestor: 0 } },
-    'group 4: the plan the session marked, tied to the worktree its own path names, on the branch git lists it on');
+    { progress: resolved('short-branch.md', null, null), errors: [], pulled: { own: 1, ancestor: 0 } },
+    'group 4: the plan the session marked, and no checkout, since `task-accept` is not the branch git lists');
   // Traced shape 2: the orchestrator's only links row names the slice worktree, and the plan names the task worktree.
   const orchestrator = { own: [worktreeRow({ branch: 'feat/task-s1', cwd: slice })] };
   assert.deepEqual(read(['task-plan.md'], orchestrator).progress, null, 'unmarked, no group`s path matches');

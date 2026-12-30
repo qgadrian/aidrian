@@ -570,7 +570,9 @@ test('review: a marked plan ties its review to the worktree its own path names; 
   assert.deepEqual(read(), { plan: null, tied: false, errors: [] }, 'unmarked: no plan, and no tie');
   const marks = path.join(env.folder(ID), PLANS);
   writeFileSync(marks, `${JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), kind: 'plan', plan: 'task-plan.md' })}\n`, { mode: 0o600 });
-  assert.deepEqual(read(), { plan: 'task-plan.md', tied: true, errors: [] }, 'marked: tied through the entry its own path names, on the branch git lists');
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'marked, with a branch_name that is only a suffix of feat/x: the marked plan, and no tie');
+  writeFileSync(plan, planOf(env.dir, 'feat/x'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: true, errors: [] }, 'marked: tied through the entry its own path names, on the very branch git lists');
   // The plan was written for feat/a, and its worktree has since switched to feat/x, the branch of pull request 7.
   writeFileSync(plan, planOf(env.dir, 'feat/a'));
   assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'a worktree switched to another task`s branch: still the marked plan, and that task`s pull request ties none');
@@ -581,6 +583,30 @@ test('review: a marked plan ties its review to the worktree its own path names; 
   spawnSync('mkfifo', [marks]);
   const piped = env.run(['--session', ID]);
   assert.deepEqual([piped.progress, piped.errors.includes('progress')], [null, true], 'an own plans.jsonl that cannot be read names progress');
+});
+
+// A suffix is no branch: a plan recorded on feat/task, in a worktree now on release/feat/task, is another task's.
+test('review: a marked plan recorded on feat/task ties no review of a worktree on release/feat/task', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ branch: 'release/feat/task', remotes: ORIGIN });
+  env.ledger(ID, [row({ kind: 'created', number: 7, cwd: env.dir }, 1)]);
+  env.answer({ data: { r0: { pullRequest: node(7, { headRefName: 'release/feat/task' }) } } });
+  const reviews = path.join(env.projectState, 'reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  const record = { version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds: [{ head: HEAD, at: AT, open: 3 }], passes: {}, signoffs: {}, overrides: [], failures: {},
+    outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [] };
+  writeFileSync(path.join(reviews, 'pr-7-review-acme--notes.json'), JSON.stringify(record), { mode: 0o600 });
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  const plan = path.join(plans, 'task-plan.md');
+  writeFileSync(path.join(env.folder(ID), PLANS), `${JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), kind: 'plan', plan: 'task-plan.md' })}\n`, { mode: 0o600 });
+  const read = () => {
+    const json = env.run(['--session', ID]);
+    return { plan: json.progress?.plan ?? null, tied: json.review?.tied ?? null, errors: json.errors };
+  };
+  writeFileSync(plan, planOf(env.dir, 'release/feat/task'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: true, errors: [] }, 'the same branch: tied');
+  writeFileSync(plan, planOf(env.dir, 'feat/task'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'feat/task against release/feat/task: the marked plan, and no tie');
 });
 
 // A session folder that is refused is a read that failed, not a call with no session: once the checkout decides

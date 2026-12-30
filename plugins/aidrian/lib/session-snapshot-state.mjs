@@ -260,8 +260,7 @@ function planHead(file, uid) {
 // The group is indexed once and `places` resolves each spelling once, over every plan of the scan and the whole-text
 // recheck of the one that matched, so hundreds of retained plans against dozens of linked worktrees cost hundreds plus
 // dozens of filesystem calls rather than one for each side of every differing pair.
-// `refuses(named, branch)` is the branch rule, otherBranch unless its caller gives another.
-function checkoutIndex(group, places, refuses = otherBranch) {
+function checkoutIndex(group, places) {
   const spelled = new Map();
   for (const checkout of group) spelled.set(checkout.path, [...(spelled.get(checkout.path) ?? []), checkout]);
   let folders = null;
@@ -274,7 +273,7 @@ function checkoutIndex(group, places, refuses = otherBranch) {
   };
   return (plan) => {
     if (plan.worktreePath === null || !path.isAbsolute(plan.worktreePath)) return null;
-    const allowed = (checkout) => !refuses(plan.branchName, checkout.branch);
+    const allowed = (checkout) => !otherBranch(plan.branchName, checkout.branch);
     const spelling = (spelled.get(plan.worktreePath) ?? []).find(allowed);
     if (spelling !== undefined) return spelling;
     const real = places.folderOf(plan.worktreePath);
@@ -285,22 +284,20 @@ function checkoutIndex(group, places, refuses = otherBranch) {
 // Which checkout a plan of a marked group ties to, as `(plan, name) => checkout | null`: null when the plan's file name
 // `name` is not among `names`, the group's marks; else the checkout of `listed`, the worktree list's, that the plan's
 // own `worktree_path` spells, found as checkoutIndex finds one with the plan's `branch_name` refusing an entry on a
-// branch it does not name (shortBranch), or UNTIED where none is left. A mark names the plan itself, not a folder whose
-// ownership can lapse, so neither the path nor the branch decides the match; the checkout serves the `review` section's
-// tie alone, and an untied plan keeps its fraction. The branch still refuses the tie: a worktree switched from the
-// plan's branch to another task's would otherwise tie that task's pull request, and its review, to this plan.
+// branch other than the one it names, exactly (otherBranch), or UNTIED where none is left. A mark names the plan
+// itself, not a folder whose ownership can lapse, so neither the path nor the branch decides the match; the checkout
+// serves the `review` section's tie alone, and an untied plan keeps its fraction. The branch still refuses the tie: a
+// worktree switched from the plan's branch to another task's would otherwise tie that task's pull request, and its
+// review, to this plan. No suffix or short name counts as the same branch, since `feat/task` is a suffix of
+// `release/feat/task` as much as `x` is of `feat/x`; a plan that records no branch ties on its path alone.
 function markedIndex(names, listed, places) {
-  const tie = checkoutIndex(listed, places, shortBranch);
+  const tie = checkoutIndex(listed, places);
   return (plan, name) => (names.has(name) ? tie(plan) ?? UNTIED : null);
 }
 const UNTIED = Object.freeze({ path: null, branch: null });
 
 // Whether the plan and the checkout name different branches, each of them naming one.
 const otherBranch = (named, branch) => typeof named === 'string' && typeof branch === 'string' && named !== branch;
-
-// otherBranch, except that a `branch_name` naming the checkout's branch without its leading folders, as `x` names
-// `feat/x`, is that branch: a planner may record the short name, and the marked plan is still on its own branch.
-const shortBranch = (named, branch) => otherBranch(named, branch) && !branch.endsWith(`/${named}`);
 
 // How far the plan stands, from its own fields alone and never from `prs`, so a null or stale `prs` cannot make it
 // wrong: the first row of the ladder that holds (docs/handoff.md#plan-progress). `in review` is the window where every

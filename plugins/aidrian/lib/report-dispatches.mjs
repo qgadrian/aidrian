@@ -64,96 +64,44 @@ function dispatchRows(rows, { sinceMs, session, mainOnly }) {
 // session never reaches a dispatch of another, however the hosts mint their ids.
 const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 
-// The turns of each agent, oldest first: every `dispatch` row of the log, not only the ones this view lists, so a turn
-// the window or `main_thread` left out still owns its own stop. A row's own time is **not** the turn's start: a host
-// writes the row of a foreground call once the call is over, so the agent's shell wrote its ledger rows before it. A
-// turn therefore starts at its row's time less the wall time the host reported, which a background row has none of
-// because the row was written at its launch.
-function turnsOf(rows) {
-  const turns = new Map();
-  for (const row of rows) {
-    if (row.event !== 'dispatch' || typeof row.agent_id !== 'string') continue;
-    const start = turnStart(row);
-    if (start !== null) turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), start]);
-  }
-  for (const [key, starts] of turns) turns.set(key, starts.sort((a, b) => a - b));
-  return turns;
-}
-
-// When a dispatch row's own turn began, or null when its time does not parse: its time less the wall time the host
-// reported for the call. Every reader of a turn, the stops and the ledger rows alike, keys it by this one number, so
-// the side that stores a stop and the side that looks one up never read the same turn differently.
-function turnStart(row) {
-  const at = Date.parse(row.ts);
-  if (!Number.isFinite(at)) return null;
-  return at - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0);
-}
-
-// Whether a row says nothing about when its turn began: a call the host reported as finished, whose row it therefore
-// wrote at the end, with no wall time to take off. Its own time is after everything its agent recorded, so no boundary
-// drawn from it holds.
-const startUnknown = (row) => reportedDone(row) && !Number.isFinite(row.duration_ms);
-
-// Whether the turns of `key` can be told apart at all: more than one turn, and every one of them with a start that
-// means something. Where one does not, every turn of that agent is read as owning everything it recorded, which can
-// show one turn's draft under another and never loses a turn's own work, which is the half that matters here.
-const turnsApart = (rows, key) => rows.filter((row) => row.event === 'dispatch' && agentKey(row) === key).every((row) => !startUnknown(row));
-
-// The turn of `key` that a thing at `at` belongs to, or null: the newest turn of that agent at or before it, and the
-// agent's one turn whenever it has only one, whatever the times say. One turn owns everything its agent ever recorded,
-// so no reading of when a row was written can take a lone dispatch's own artifacts or its own stop away from it.
-function turnAt(turns, key, at, apart = true) {
-  const starts = turns.get(key);
-  if (starts === undefined) return null;
-  if (starts.length === 1 || !apart) return starts[0];
-  return starts.filter((start) => start <= at).at(-1) ?? null;
-}
-
-// When each dispatch ended, by the dispatch row itself. A stop the hook sent the agent back at ended nothing
-// ([`stop`](docs/dispatch-log.md): `sent_back` true, with its causes), so it is no stop here. A resumed agent keeps its
-// id and writes another dispatch row, so each stop belongs to the newest dispatch of that agent at or before it, and
-// the first stop that belongs to a dispatch is the one that ended it: a stop before a dispatch is an earlier turn's,
-// and a later turn's stop never ends a dispatch that was left with none.
-function endTimes(rows, turns) {
-  const apart = new Map([...turns.keys()].map((key) => [key, turnsApart(rows, key)]));
+// When each agent last stopped for good, by its key: the newest `stop` row the hook did not send it back at
+// ([`stop`](docs/dispatch-log.md): `sent_back` true, with its causes, ends nothing).
+//
+// **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or
+// the ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after
+// its agent's own pushes, and gives a wall time for some calls and none for others, so no boundary read from those
+// times holds. Rather than guess one, this view reports each dispatch with everything its agent recorded and the stop
+// its agent reached. What that costs is named in docs/dispatch-log.md: an agent dispatched more than once has its
+// turns share both, so one turn's draft shows under another, and a stop of an earlier turn reads as the later turn's
+// end. What it buys is that no turn's own work is ever left out, which is the half that settles a dispatch.
+function endTimes(rows) {
   const ends = new Map();
   for (const row of rows) {
     if (row.event !== 'stop' || typeof row.agent_id !== 'string' || row.sent_back === true) continue;
     const at = Date.parse(row.ts);
-    const turn = Number.isFinite(at) ? turnAt(turns, agentKey(row), at, apart.get(agentKey(row)) !== false) : null;
-    if (turn === null) continue;
-    const key = `${agentKey(row)}\n${turn}`;
-    ends.set(key, Math.min(ends.get(key) ?? Infinity, at));
+    if (Number.isFinite(at)) ends.set(agentKey(row), Math.max(ends.get(agentKey(row)) ?? -Infinity, at));
   }
-  return (row) => ends.get(`${agentKey(row)}\n${turnAt(turns, agentKey(row), turnStart(row), apart.get(agentKey(row)) !== false)}`) ?? null;
+  return (row) => ends.get(agentKey(row)) ?? null;
 }
 
-// The span of one turn, `[from, to)`, among its agent's turn starts: an agent with one turn owns everything it ever
-// recorded, and with more, each turn runs from its own start to the next turn's.
-function turnWindow(row, starts, apart) {
-  const from = turnStart(row);
-  if (starts.length < 2 || from === null || !apart) return [-Infinity, Infinity];
-  return [from, starts.find((start) => start > from) ?? Infinity];
-}
-
-// What one turn of `agentId` recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the
-// artifact together, since a number is a repository's own and two repositories hold branches of one name. A branch
-// comes with the folder of its newest row, which is the worktree that turn worked in, and with the `rank` that row's
-// kind gives a forge lookup, as the snapshot's own refs carry it (lib/session-prs.mjs sessionRefs). A branch git would
-// refuse is in neither, as the ledger's own readers leave it out.
-// `window` is the turn's own span, `[from, to)`: a ledger row carries an agent and no turn, so a row belongs to the
-// newest turn at or before it, as a stop does, and the draft one turn left is no artifact of the next turn's task.
+// What `agentId` recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the artifact
+// together, since a number is a repository's own and two repositories hold branches of one name. A branch comes with
+// the folder of its newest row and with the `rank` that row's kind gives a forge lookup, as the snapshot's own refs
+// carry it (lib/session-prs.mjs sessionRefs); a branch an older row ranked differently keeps that lookup too, so a
+// push and a later `gh pr` call of one branch both ask the forge their own question. A branch git would refuse is in
+// neither, as the ledger's own readers leave it out.
 const RANKS = Object.freeze({ created: 'own', pushed: 'own', touched: 'open' });
-function artifactsOf(ledger, agentId, [from, to] = [-Infinity, Infinity]) {
+function artifactsOf(ledger, agentId) {
   const branches = new Map();
   const numbers = new Map();
   const keep = (held, at) => held === undefined || held.at <= at;
   for (const row of ledger) {
     const at = Date.parse(row?.at);
-    if (row?.agentId !== agentId || !Number.isFinite(at) || at < from || at >= to) continue;
+    if (row?.agentId !== agentId || !Number.isFinite(at)) continue;
     const place = { at, host: row.host, path: row.path, repo: repoOf(row) };
-    if (readableBranch(row.branch) && keep(branches.get(`${place.repo}\n${row.branch}`), at)) {
-      branches.set(`${place.repo}\n${row.branch}`, { ...place, branch: row.branch, cwd: typeof row.cwd === 'string' ? row.cwd : null, rank: RANKS[row.kind] ?? 'own' });
+    const rank = RANKS[row.kind] ?? 'own';
+    if (readableBranch(row.branch) && keep(branches.get(`${place.repo}\n${row.branch}\n${rank}`), at)) {
+      branches.set(`${place.repo}\n${row.branch}\n${rank}`, { ...place, branch: row.branch, cwd: typeof row.cwd === 'string' ? row.cwd : null, rank });
     }
     if (Number.isSafeInteger(row.number) && row.number > 0 && keep(numbers.get(`${place.repo}#${row.number}`), at)) {
       numbers.set(`${place.repo}#${row.number}`, { ...place, number: row.number });
@@ -249,8 +197,8 @@ function changesFor({ branches, numbers }, answers) {
 // One dispatch row with what it left behind, over the readers `read`. `ledgerUnread` is the session's whole ledger
 // failing to read: every artifact of this dispatch is then unknown, never none, since "no branch and no pull request"
 // is itself a finding and must come from a ledger that answered.
-function runOf(row, { ledger, ledgerUnread, stopped, window, now }) {
-  const { branches, numbers } = artifactsOf(ledger, row.agent_id, window);
+function runOf(row, { ledger, ledgerUnread, stopped, now }) {
+  const { branches, numbers } = artifactsOf(ledger, row.agent_id);
   return {
     session_id: row.session_id,
     agent_id: row.agent_id,
@@ -316,22 +264,17 @@ function checkoutsNow(read, unread) {
 export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = Date.now(), mainOnly = true, read = {} } = {}) {
   const found = dispatchRows(rows, { sinceMs, session, mainOnly });
   const dispatches = found.slice(0, MAX_DISPATCHES);
-  const turns = turnsOf(rows);
-  const endedAt = endTimes(rows, turns);
+  const endedAt = endTimes(rows);
   const unread = new Set();
   const { trees, listed, detached } = checkoutsNow(read, unread);
   const sessions = [...new Set(dispatches.map((row) => row.session_id))];
   const ledgers = new Map(sessions.map((id) => [id, read.ledger ? read.ledger(id) : []]));
-  const runs = dispatches.map((row) => {
-    const window = turnWindow(row, turns.get(agentKey(row)) ?? [], turnsApart(rows, agentKey(row)));
-    return runOf(row, {
-      ledger: ledgers.get(row.session_id) ?? [],
-      ledgerUnread: ledgers.get(row.session_id) === null,
-      stopped: endedAt(row),
-      window,
-      now,
-    });
-  });
+  const runs = dispatches.map((row) => runOf(row, {
+    ledger: ledgers.get(row.session_id) ?? [],
+    ledgerUnread: ledgers.get(row.session_id) === null,
+    stopped: endedAt(row),
+    now,
+  }));
   const answers = changesOf(runs, read);
   const facts = branchFacts(runs, read, { trees, listed });
   const told = runs.map((run) => {

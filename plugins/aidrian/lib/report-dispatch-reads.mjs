@@ -65,16 +65,29 @@ function hasRef(ref, root, git) {
   return read.status === 1 ? false : null;
 }
 
-// The remote-tracking ref the branch pushes to, `<branch>@{push}`, which git resolves from `branch.<name>.pushRemote`,
-// `remote.pushDefault`, and then the branch's own upstream: in a triangular setup a branch fetches from one remote and
-// pushes to another, and what says whether work left this machine is where it goes, never where it comes from. Null
-// when the branch has none, and `undefined` when git did not answer, which leaves the remote state unread.
-// The value is read back as a remote-tracking ref, so no part of git's answer reaches it as an option.
-function pushRef(branch, root, git) {
-  const read = git(['rev-parse', '--symbolic-full-name', `${branch}@{push}`], root, READ);
-  if (read.status !== 0) return read.status === 128 ? null : undefined;
-  const ref = read.stdout.trim();
-  return /^refs\/remotes\/[^\s]+$/u.test(ref) ? ref : null;
+// A remote's name as git takes one on a ref path: letters, digits and the few marks a name may hold, no leading dash.
+// A value read from config passes this before it is built into a ref or given to a command.
+const REMOTE_NAME = /^[A-Za-z0-9_.][A-Za-z0-9._/-]*$/u;
+
+// One `git config --get <key>` in `root`: its value, or null when the key is unset or git did not answer. A key is
+// built from a branch name the ref-name check already passed, so no text reaches git as an option.
+function configValue(key, root, git) {
+  const read = git(['config', '--get', key], root, READ);
+  return read.status === 0 ? read.stdout.trim() : null;
+}
+
+// The remote a branch pushes to, by name, as git resolves one: `branch.<name>.pushRemote`, then `remote.pushDefault`,
+// then the branch's own `branch.<name>.remote`, then `origin`. It is read from the configuration rather than from
+// `<branch>@{push}`, which answers the same `128` for a branch with no destination, a destination whose tracking ref
+// has not been fetched yet, and a branch this checkout no longer holds: a name is what the configuration states, and
+// a ref that is missing is a question about the push, not about where it goes.
+// Null when a value is there and is no name git would take on a ref path.
+function pushRemote(branch, root, git) {
+  const named = configValue(`branch.${branch}.pushRemote`, root, git)
+    ?? configValue('remote.pushDefault', root, git)
+    ?? configValue(`branch.${branch}.remote`, root, git)
+    ?? 'origin';
+  return REMOTE_NAME.test(named) ? named : null;
 }
 
 // Whether the checkout `cwd` holds uncommitted work: `{ dirty, applies }`. `dirty` is null when git did not answer, and
@@ -87,28 +100,11 @@ function dirtyTree(cwd, git) {
   return { dirty: read.status === 0 ? read.stdout.trim() !== '' : null, applies: true };
 }
 
-// The remote a tracking ref belongs to: of the remotes git lists, the one whose name, the longest, starts the ref's
-// path after `refs/remotes/`, as the session ledger reads a push reflog's remote (lib/session-prs.mjs). A remote's name
-// may hold a slash and a fetch refspec may map into a namespace of its own, so the first path part is no name.
-// Undefined when git could not list the remotes, and null when none of them owns the ref.
-function remoteOf(ref, root, git) {
-  const path = /^refs\/remotes\/(.+)$/u.exec(ref)?.[1];
-  if (path === undefined) return null;
-  const read = git(['remote'], root, READ);
-  if (read.status !== 0) return undefined;
-  const named = read.stdout.split('\n').map((line) => line.trim()).filter(Boolean).filter((name) => path.startsWith(`${name}/`));
-  return named.sort((a, b) => b.length - a.length)[0] ?? null;
-}
-
-// The repository a tracking ref's remote pushes to, as `remoteIdentity` reads its push URL: the URL
-// `git remote get-url --push <remote>` gives, which is `remote.<name>.pushurl` when it is set and the fetch URL
-// otherwise. `{ repo, failed }`: `repo` is null when the ref belongs to no remote git lists or that remote's URL names
-// no repository, and `failed` says a read gave no answer at all, which is never a repository of its own.
-// The remote's name comes from git's own list, so no text of this view reaches git as an argument.
-function remoteRepository(ref, root, git) {
-  const name = remoteOf(ref, root, git);
-  if (name === undefined) return { repo: null, failed: true };
-  if (name === null) return { repo: null, failed: false };
+// The repository a remote pushes to, as `remoteIdentity` reads the URL `git remote get-url --push <remote>` gives,
+// which is `remote.<name>.pushurl` when it is set and the fetch URL otherwise. `{ repo, failed }`: `repo` is null when
+// that URL names no repository, such as a folder on this machine, and `failed` says a read gave no answer at all,
+// which is never a repository of its own.
+function remoteRepository(name, root, git) {
   const read = git(['remote', 'get-url', '--push', name], root, READ);
   if (read.status !== 0) return { repo: null, failed: true };
   const repo = remoteIdentity(read.stdout.trim());
@@ -153,15 +149,13 @@ export function branchReader(project, { git = runGit, base } = {}) {
   };
 }
 
-// Where a branch pushes, and to which repository: `{ ref, repo, failed }`, or null when git did not answer for the ref
-// itself, which leaves the destination unknown. `ref` is the tracking ref the branch pushes to, `origin/<branch>` where
-// it names none; `repo` is that remote's own repository, and `failed` a read that gave no answer, which is never a
+// Where a branch pushes, and to which repository: `{ ref, repo, failed }`. `ref` is the remote-tracking ref of its push
+// remote (pushRemote), `repo` that remote's own repository, and `failed` a read that gave no answer, which is never a
 // repository of its own and never a reading that the branch belongs elsewhere.
 function pushDestination(branch, root, git) {
-  const tracked = pushRef(branch, root, git);
-  if (tracked === undefined) return { ref: null, repo: null, failed: true };
-  const ref = tracked ?? `refs/remotes/origin/${branch}`;
-  return { ref, ...remoteRepository(ref, root, git) };
+  const name = pushRemote(branch, root, git);
+  if (name === null) return { ref: null, repo: null, failed: true };
+  return { ref: `refs/remotes/${name}/${branch}`, ...remoteRepository(name, root, git) };
 }
 
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.

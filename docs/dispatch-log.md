@@ -539,21 +539,17 @@ with no recorded number included, since the adapter resolves a branch to its pul
 Every ref of every dispatch goes in **one** forge call. No transcript is read, and nothing is written: the worktree's
 own status is read with `--no-optional-locks`, since the folder is another agent's live checkout.
 
-**What ends a dispatch.** A `stop` row the agent was not [sent back](hooks.md#send-back-causes) at that belongs to this
-dispatch, or a call the host reported as finished, with a `completed` status or a wall time. A resumed agent keeps its
-id and writes another `dispatch` row, so each stop belongs to the newest dispatch of that agent at or before it, and the
-first stop that belongs to a dispatch is the one that ended it: an earlier turn's stop never ends a later one, and a
-later turn's stop never ends a dispatch that was left with none. An agent id is an id inside its own session, so a stop
-is read only against dispatches of the session that holds it, and every `dispatch` row of the log gives the turns,
-including one this view does not list, so a turn the window or `main_thread` left out still owns its own stop.
-A ledger row carries an agent and no turn, so it belongs to the turn it falls in, the same way: the draft one turn left
-behind is no artifact of the next turn's task, and the next turn's push is no activity of the turn before it.
-**An agent with one turn owns everything it recorded**, whatever the times say, because a `dispatch` row's own time is
-no start: a host writes the row of a foreground call once the call is over, after the agent's shell has recorded its
-pushes. Where an agent has several turns, each runs from its row's time less the wall time the host reported to the next
-turn's start — and where any turn of it says nothing about its own start, a finished call the host gave no wall time
-for, the turns cannot be told apart at all, so every one of them is read as owning everything the agent recorded. That
-shows one turn's draft under another and never loses a turn's own work, which is the half that settles a dispatch.
+**What ends a dispatch.** A `stop` row of its agent that the hook did not [send it back](hooks.md#send-back-causes) at,
+or a call the host reported as finished, with a `completed` status or a wall time.
+
+**An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
+ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
+agent's own pushes, and gives a wall time for some calls and none for others, so no boundary read from those times
+holds. Rather than guess one, this view reports each dispatch with everything its agent recorded and the stop its agent
+reached. What that costs: an agent dispatched more than once has its turns share both, so one turn's draft shows under
+another and an earlier turn's stop reads as the later turn's end. What it buys is that no turn's own work is left out,
+which is the half that settles a dispatch — and the lines of such turns differ only in their task and their time, which
+a reader of a report about unlanded work loses nothing by seeing twice.
 
 **The state of each dispatch**, worst first: `unpushed`, a branch holding commits the remote does not have or a worktree
 holding uncommitted work; `unknown`, an artifact of its own that could not be read; `draft`, everything pushed and an
@@ -582,17 +578,17 @@ line counts them all.
   newest 64 dispatches are read, with a `Partial:` line for the rest.
 - A dispatch whose dispatcher was a subagent is left out: those are that subagent's to reconcile. A `dispatch` row
   written before `main_thread` existed carries none and stays.
-- A branch is compared with **the remote it pushes to**, `<branch>@{push}`, which git resolves from
-  `branch.<name>.pushRemote`, `remote.pushDefault`, and then the branch's upstream: in a triangular setup a branch
-  fetches from one remote and pushes to another, and whether work left this machine is a question about where it goes.
-  `origin/<branch>` stands in only where the branch names none, and a read git did not answer leaves the remote state
-  unread. Whether that destination's own repository, as `git remote get-url --push` gives it, is the one the ledger row
-  recorded the push to is what decides a foreign artifact, whether or not a branch of that name is still here: a branch
-  that pushes elsewhere has its commits unread rather than counted against a ref that answers for another repository,
-  and one whose destination could not be read is unread for that reason instead, never reported as another
-  repository's. The remote a tracking ref belongs to is the longest of the names git lists that owns its path, as the
-  ledger reads a push reflog's remote, since a remote's name may hold a slash. A branch from the worktree list carries
-  no repository of its own, so its destination answers for it as it is.
+- A branch is compared with **the remote it pushes to**, by name, as the configuration states it:
+  `branch.<name>.pushRemote`, then `remote.pushDefault`, then the branch's own `branch.<name>.remote`, then `origin`.
+  In a triangular setup a branch fetches from one remote and pushes to another, and whether work left this machine is a
+  question about where it goes. The name is read from the configuration rather than from `<branch>@{push}`, which
+  answers the same `128` for a branch with no destination, a destination whose tracking ref was never fetched, and a
+  branch this checkout no longer holds. Whether that remote's own repository, as `git remote get-url --push` gives it,
+  is the one the ledger row recorded the push to is what decides a foreign artifact, whether or not a branch of that
+  name is still here: a branch that pushes elsewhere has its commits unread rather than counted against a ref that
+  answers for another repository, and one whose destination could not be read is unread for that reason instead, never
+  reported as another repository's. A branch from the worktree list carries no repository of its own, so its
+  destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —

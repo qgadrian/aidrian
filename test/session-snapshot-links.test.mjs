@@ -571,6 +571,9 @@ test('review: a marked plan ties its review to the worktree its own path names; 
   const marks = path.join(env.folder(ID), PLANS);
   writeFileSync(marks, `${JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), kind: 'plan', plan: 'task-plan.md' })}\n`, { mode: 0o600 });
   assert.deepEqual(read(), { plan: 'task-plan.md', tied: true, errors: [] }, 'marked: tied through the entry its own path names, on the branch git lists');
+  // The plan was written for feat/a, and its worktree has since switched to feat/x, the branch of pull request 7.
+  writeFileSync(plan, planOf(env.dir, 'feat/a'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'a worktree switched to another task`s branch: still the marked plan, and that task`s pull request ties none');
   writeFileSync(plan, planOf(path.join(env.base, 'unlisted'), 'feat/x'));
   assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'a path no listed worktree spells: resolved, and tied to nothing');
   rmSync(marks);

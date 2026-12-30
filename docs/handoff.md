@@ -1674,8 +1674,10 @@ can lapse, so the `branch_name` refusal of the checkout groups does not apply he
 `branch_name` lacks the `feat/` prefix of its worktree's branch, and an orchestrator's plan that names the task
 worktree while its links row names a slice worktree, still resolve.
 The `review` tie for a marked plan takes its checkout and branch from the worktree list entry that the plan's own
-absolute `worktree_path` spells, with git not marking it prunable. Where no entry does, both are null, no review is
-tied, and the row keeps its fraction.
+absolute `worktree_path` spells, with git not marking it prunable, and whose branch the plan's `branch_name`, where
+both name one, names: the very branch, or its last folders, as `x` names `feat/x`. Where no entry does, both are null,
+no review is tied, and the row keeps its fraction. So a worktree switched from the plan's `feat/a` to another task's
+`feat/b` still shows the marked plan, and never `feat/b`'s review round or findings under it.
 An earlier session hands down every plan row it wrote up to its handoff, on any repository. Such a row names a file in
 this project's own state folder, so it is already scoped to the project, and the walk does not ask for the remotes.
 So a project whose remotes cannot be read still inherits marks, while its created and worktree rows are not handed down.

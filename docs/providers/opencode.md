@@ -4484,7 +4484,10 @@ is the one consumer this leaves unserved, and no session row is written here for
 one bounded request, and a message client in the shape `readClientUsage` calls, `message.list(query, { signal })`. The
 proof above and the standalone history reader (`lib/hosts/opencode-history.mjs`) are its callers, and it starts no
 process: `test/opencode-service-client.test.mjs` holds that with the same launch spy, beside its own field-set case and
-a case that no usage result, thrown error or diagnostic output carries the password or the header. `readService` and
+a case that no usage result, thrown error or diagnostic output carries the password or the header, and one that Node's
+own HTTP debug output (`NODE_DEBUG=http`) carries neither, for this module's reads and the proof's alike: Node 22, 24
+and 26 print a request's options there, even on a refused connection, so the header is set on the request after it is
+built and never passed in them. `readService` and
 `serviceRoute` do return the header, by design, for the caller to hold and hand back to the request; the route's own
 `toJSON` and inspector, both non-enumerable, show its origin alone, so a JSON dump or a logged route leaves the header
 out. The client passes the shared reader's query through verbatim, so the requests are `limit=100&order=asc` and then `limit=100&cursor=<next>`, and a cursor

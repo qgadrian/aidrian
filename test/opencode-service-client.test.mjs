@@ -18,6 +18,7 @@ import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proo
 
 const atImport = launches.slice();
 const MODULE = new URL('../plugins/aidrian/lib/hosts/opencode-service.mjs', import.meta.url);
+const PROOF = new URL('../scripts/opencode-service-route-proof.mjs', import.meta.url);
 const SPY = new URL('./launch-spy.mjs', import.meta.url).href;
 const execFile = promisify(execFileCallback);
 const PASSWORD = 'service-password-not-a-real-one';
@@ -291,6 +292,29 @@ test('no output path carries the password or the header it becomes, and nothing 
   assert.equal(JSON.stringify(route), JSON.stringify({ origin: `http://127.0.0.1:${port}` }));
   // No process, so no process argument can carry it either.
   assert.deepEqual(launches, []);
+});
+
+test('Node\'s HTTP debug output carries no part of the credential, from this module or the route proof', { timeout: 20000 }, async t => {
+  const { env, asked } = await stub(t);
+  // A read that succeeds, one whose connection is refused, and the route proof's read, which shares the transport.
+  const program = `const service = await import(${JSON.stringify(MODULE.href)});
+const proof = await import(${JSON.stringify(PROOF.href)});
+const env = { XDG_STATE_HOME: process.env.SERVICE_STATE };
+const usage = await service.readServiceUsage('ses_one', { env });
+const refused = await service.requestPage({ origin: 'http://127.0.0.1:1', authorization: process.env.HEADER }, '/x');
+const tail = await proof.readPage(service.serviceRoute(service.serviceFile(env)), 'ses_one');
+console.log(JSON.stringify({ usage: usage.status, refused: refused.status, tail: tail.status }));`;
+  // process-proof: NODE_DEBUG is read once, when a process starts, so only a fresh one logs.
+  const { stdout, stderr } = await execFile(process.execPath, ['--input-type=module', '-e', program],
+    { env: { ...process.env, SERVICE_STATE: env.XDG_STATE_HOME, HEADER, NODE_DEBUG: 'http,https,net,tls' },
+      encoding: 'utf8', timeout: 15000 });
+  assert.deepEqual(JSON.parse(stdout.trim().split('\n').at(-1)), { usage: 'read', refused: 'unreachable', tail: 200 });
+  // The control: the logger was on, and the header did reach the service.
+  assert.match(stderr, /^HTTP \d+:/mu);
+  assert.ok(asked.some(call => call.authorization === HEADER));
+  for (const secret of [PASSWORD, BASE64, HEADER]) {
+    assert.ok(!stdout.includes(secret) && !stderr.includes(secret), 'the debug output carried the credential');
+  }
 });
 
 test('the module reaches no launcher a spy cannot see, and names no command that starts a service', () => {

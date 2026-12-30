@@ -157,6 +157,33 @@ test('config shell-input traversal preserves execution, directory ownership and 
   });
 });
 
+test('config guard keeps protected writes on the executable side of nested heredoc boundaries', async (t) => {
+  const { dir } = project(t);
+  const at = command => verdict(dir, subagent(dir, 'Bash', { command }));
+  assert.match(at('rm .aidrian/config.json') ?? '', /sets this project's agent gates/u);
+  assert.equal(at('cat .aidrian/config.json'), null);
+  for (const [name, command, denied] of [
+    ['later pending body closes only at its delimiter',
+      "echo \"$(cat <<'A' <<'B'\nfirst\nA\n)\nB\nrm .aidrian/config.json\n)\"; echo after", true],
+    ['later pending body protected words remain quoted data',
+      "echo \"$(cat <<'A' <<'B'\nfirst\nA\n)\nrm .aidrian/config.json\nB\nprintf safe\n)\"; echo after", false],
+    ['nested false delimiter cannot hide the following protected write',
+      "echo \"$(cat <<'EOF'\n EOF\n)\nEOF\nrm .aidrian/config.json\n)\"; echo after", true],
+    ['nested false delimiter keeps protected words in quoted data',
+      "echo \"$(cat <<'EOF'\n EOF\n)\nrm .aidrian/config.json\nEOF\nprintf safe\n)\"; echo after", false],
+    ['nested tab delimiter leaves the parent protected write executable',
+      "echo \"$(cat <<-'EOF'\n\tliteral )\n\tEOF\n)\"; rm .aidrian/config.json", true],
+    ['nested tab body protected words remain quoted data',
+      "echo \"$(cat <<-'EOF'\n\trm .aidrian/config.json\n\tliteral )\n\tEOF\n)\"; echo after", false],
+  ]) {
+    await t.test(name, () => {
+      const answer = at(command);
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
 test('config guard reads ordered body expansions and shell input without executing quoted data', async (t) => {
   const { dir } = project(t);
   for (const [name, command, denied] of [

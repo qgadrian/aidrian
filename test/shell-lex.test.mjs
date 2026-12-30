@@ -69,6 +69,41 @@ test('nested pending bodies finish before the outer substitution closes', () => 
   assert.deepEqual(lexSubstitutions(body), []);
 });
 
+for (const { name, body, inputs, commands, following } of [
+  {
+    name: 'active closing parenthesis in the second pending body',
+    body: "cat <<'A' <<'B'\nfirst\nA\n)\nB\nrm .aidrian/config.json\n",
+    inputs: [['first\n', ')\n'], []],
+    commands: [['cat'], ['rm', '.aidrian/config.json']],
+    following: ['echo', 'after'],
+  },
+  {
+    name: 'space-prefixed false delimiter before a body parenthesis',
+    body: "cat <<'EOF'\n EOF\n)\nEOF\nrm .aidrian/config.json\n",
+    inputs: [[' EOF\n)\n'], []],
+    commands: [['cat'], ['rm', '.aidrian/config.json']],
+    following: ['echo', 'after'],
+  },
+  {
+    name: 'tab-stripped delimiter before the outer close and following write',
+    body: "cat <<-'EOF'\n\tliteral )\n\tEOF\n",
+    inputs: [['literal )\n']],
+    commands: [['cat']],
+    following: ['rm', '.aidrian/config.json'],
+  },
+]) {
+  test(`nested boundary keeps the complete substitution and following commands: ${name}`, () => {
+    const quoted = `"$(${body})"`;
+    const line = `echo ${quoted}; ${following.join(' ')}`;
+    assert.deepEqual(lexSubstitutions(line), [body], 'complete outer substitution, not an early close or swallowed tail');
+    assert.equal(sourceOf(lexCommand(line)[0][1]), quoted, 'raw outer token ends at its own closing quote');
+    assert.deepEqual(texts(line).slice(1), [following], 'following command remains outside the substitution');
+    assert.deepEqual(lexInputs(body).inputs, inputs, 'each declared body keeps its exact logical identity');
+    assert.deepEqual(texts(body), commands, 'only commands after the final delimiter execute inside');
+    assert.deepEqual(lexSteps(line).map(({ substitutions }) => substitutions), [[body], []]);
+  });
+}
+
 test('nested delimiter-parenthesis accommodation is exact and strips only permitted tabs', () => {
   for (const [mode, close] of [['<<', 'EOF'], ['<<-', '\tEOF']]) {
     const body = `cat ${mode}EOF\nbody )\n${close}`;

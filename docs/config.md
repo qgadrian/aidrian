@@ -1859,13 +1859,14 @@ flag does not change: closing them takes an immutable diff artifact carrying its
 that its read is of the diff it names.
 
 The third is the window the two checks above leave between them: a push that lands after the second head read while the run
-waits for the lock, where the lock's holder wrote nothing, so the record's bytes are unchanged and the push goes unseen. A
-head read inside the lock closes it and holds the record for as long as gh takes, past the five seconds another writer waits
-for the same lock, which is the trade this pair of checks is the settled side of: the likely holder of that lock, an `answer`,
-a `recheck`, a `post` that posted, or another `record`, writes the record, and the bytes check sees it. The remaining path
-needs a holder that wrote nothing and a push in the same instant.
-Closing it for good belongs with the diff artifact above, where the read carries its own identity and no write-time race
-decides anything.
+waits for the lock, where the record's bytes did not change, so the push goes unseen. What the lock compares is those bytes
+and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and
+reads here as no write at all, so such a holder leaves that window open. A head read inside the lock closes it and holds the
+record for as long as gh takes, past the five seconds another writer waits for the same lock, which is the trade this pair of
+checks is the settled side of.
+Closing it for good takes two things together, neither a write-time race: the diff artifact above, so a read carries which
+comparison it was of, and a reader that holds a mark to the head it names, so a mark never clears a gate on a revision the
+read it stands for never saw.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

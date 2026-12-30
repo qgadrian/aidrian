@@ -75,8 +75,10 @@ export function judgeBriefOwed(input, { obligation = null, announced = null, tol
     `\`aidrian pr file-residuals ${pr} --brief --head ${head}\` again from this session, with \`--security\` where ` +
     'the reservation is the security judge\'s, to print it: the head goes in the command because a push since the ' +
     'reservation would otherwise let it default to the new head and spend that head\'s one judge instead. Where the ' +
-    'command refuses that head as no commit SHA, this repository hashes its commits with sha256 and the retry cannot ' +
-    'carry one, so confirm the head has not moved and only then run it without `--head`. ' +
+    'command refuses that head as no commit SHA, this repository hashes its commits with sha256, which ' +
+    '`aidrian pr file-residuals` cannot read at all: it refuses a 64-character head passed to it and refuses the ' +
+    'pull request\'s own head when it reads it, so no retry reaches that reservation and dropping `--head` recovers ' +
+    `nothing. End the turn there and leave it to ${human}. ` +
     'Where the printed brief is no longer at hand in this session, where the ' +
     `judge already ran, where the record holds its verdict, or where ${human} took the pull request from here, end ` +
     `the turn again and leave it to ${human}. This is not the \`pr-review-loop\` skill, and no second judge.`;

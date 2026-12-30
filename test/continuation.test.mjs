@@ -1069,12 +1069,18 @@ test('the judge-brief reason asks for one fresh judge with the printed brief\'s 
   assert.match(reason, /never re-rendered, re-run or reconstructed from the record/u);
   assert.match(reason, /never a second judge: the head's one judge is spent the moment the mark is taken/u);
   // The unprinted case re-runs the command; the prompt itself is never re-rendered, so the two cannot be confused.
-  // The retry carries the reserved head, because `--brief` with no `--head` takes the checkout's current head: a push
+  // The retry carries the reserved head, because `--brief` with no `--head` takes the head the forge gives for the
+  // pull request (review/delegation.mjs readCurrent, `view.headRefOid`), not the checkout's: a push
   // between the recheck and the retry would otherwise spend the new head's own one judge, which no later run can give
   // back (docs/hooks.md: the head's one judge is spent the moment the mark is taken, even on a failed append).
   assert.match(reason, new RegExp(`Where the reservation is unprinted, run \`aidrian pr file-residuals 42 --brief --head ${HEAD}\` again`, 'u'));
   assert.doesNotMatch(reason, /--brief` again/u, 'no retry is printed without the head bound');
   assert.match(reason, /spend that head's one judge instead/u);
+  // A 64-hex head is refused by the command's own argument check and again by the head it reads from the forge
+  // (review/state.mjs SHA_REF, applied in review/delegation.mjs readCurrent), so there is no unbound retry to offer:
+  // the reason says the reservation cannot be reached and routes to the Human instead of a recovery that fails.
+  assert.match(reason, /sha256[\s\S]*dropping `--head` recovers nothing\. End the turn there and leave it to Adrian/u);
+  assert.doesNotMatch(reason, /run it without `--head`/u, 'no recovery is offered that the CLI refuses');
   // The exit where the printed brief is gone, and the Human it is left to, named as config.json `names` gives them.
   assert.match(reason, /no longer at hand in this session[\s\S]*end the turn again and leave it to Adrian/u);
   assert.doesNotMatch(reason, /\byou\b|\byour\b/u);

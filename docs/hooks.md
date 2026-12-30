@@ -3154,8 +3154,14 @@ head in the machine's own review record first. Where the reservation is printed,
 from the session's main thread, in the foreground, with that brief's own prompt exactly as the command printed it —
 never re-rendered, re-run or reconstructed, since a prompt whose sha256 differs by one byte proves no judge for that
 head and the command prints that brief no second time — and never a second judge. Where the reservation is unprinted, it
-names running `aidrian pr file-residuals <PR> --brief` again from the same session, with `--security` where the
-reservation is the security judge's. Where the printed brief is no longer at hand in the session, where the judge
+names running `aidrian pr file-residuals <PR> --brief --head <the reserved head>` again from the same session, with
+`--security` where the reservation is the security judge's. The head is bound in that command because `--brief`
+without it takes the head the forge gives for the pull request, so a push since the reservation would move the retry
+onto the new head and spend that head's own one judge. Where the command refuses the head as no commit SHA, the
+repository hashes its commits with sha256, which `aidrian pr file-residuals` cannot read at all — it refuses such a
+head passed to it, and refuses the pull request's own head when it reads it (`review/state.mjs` `SHA_REF`, applied in
+`review/delegation.mjs` `readCurrent`) — so no retry reaches that reservation, dropping `--head` recovers nothing, and
+the reminder ends the turn there instead. Where the printed brief is no longer at hand in the session, where the judge
 already ran, where the record holds its verdict, or where the Human took the pull request from here, the exit it names
 is ending the turn again and leaving it to the Human. It never asks for the `pr-review-loop` skill, which it names only
 to rule out, and it asserts neither that a brief was printed nor that a judge is owed a dispatch: the row is appended

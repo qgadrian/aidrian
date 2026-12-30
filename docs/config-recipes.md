@@ -336,8 +336,13 @@ What a default install there does not run, on any recipe below:
   `.aidrian/config.json` or this machine's switches, and the handoff, project-run, confine and attempt-clone guards.
 - The **child-Stop** checks of what a subagent reports, its evidence check among them.
 
-So on that host a recipe's own switches are all that hold a session, and the three recipes that merge alone are refused
-at [the host row](providers/opencode.md#the-merge-gates-host-row) for exactly that reason.
+So on a **default** install there a recipe's own switches are all that hold a session, and the three recipes that merge
+alone are refused at [the host row](providers/opencode.md#the-merge-gates-host-row) for exactly that reason. Both halves
+of that sentence turn on the install, not on the host: where the entry carries `"sessionGuards": true` and the setup
+registered its hooks, the host row is answerable
+([configured merge](providers/opencode.md#the-merge-gates-host-row)), and the config guard runs on every tool call,
+refusing a subagent and a main session no Human attends the write of `github.autoMerge` and this machine's other
+switches. What stays writable there is an attended main session's own write, as on any host.
 
 `false` is still the default there, and it is the compliant choice rather than a gap left open. With the checks on, a
 call OpenCode makes in Code Mode, its own wrapper for MCP tools, does not run (`CODEMODE_REFUSAL` in

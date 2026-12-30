@@ -57,11 +57,16 @@ plugin does not ship, such as a project's own, has no body to read here and gets
 overrides a packaged skill still gets the packaged body's roles: the project's own copy is not read.
 
 `unsupported` is the explicit report. It names each capability this host does not offer, read from the adapter's own
-declarations (`capability transcripts`, `capability merge guard`, `capability handoff continuation`,
+declarations (`capability transcripts`, `capability merge guard unless configured`, `capability handoff continuation`,
 `capability background sessions`, `capability confined project start`), then each required role of a selected skill the
 directory's agent list does not offer, as `role aidrian-code-reviewer`. Every line names what is unsupported and nothing
 more: what a session would have been able to do with it is not a readiness fact, and a line that guessed at one would be
 read as a plan. A role reaches the list only from a list that was read.
+Every capability line describes **what this adapter supports**, and none of them describes the target's own state. The
+merge-guard line says so in its own words: this host declares no unconditional delivery, and whether a conditional one
+is live is the target install's answer, which this report does not read and emits the same line either way. It is read
+from a shell of its own, while every other answer here is about the directory it was given, so an environment is no
+input to it ([configured merge](#the-merge-gates-host-row)).
 
 The third thing a report can be explicit about, a role whose own definition names something this host does not offer, is
 reported where that definition is converted and not here: the [project specialist export](#project-specialists) names

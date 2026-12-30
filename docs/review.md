@@ -2177,15 +2177,17 @@ and no new one, and each does a different thing, so a recipe that lists them as 
 |---|---|---|
 | `options.sessionGuards: true` | the plugin entry in the host's own config | routes the tool guards, which is what lets the host row be answered at all |
 | `github.autoMerge.allow` | the project config | the team's half of consent. It counts only when the repository's **default branch and the pull request's base** both set it, read from GitHub, never from the checkout |
-| `github.autoMerge.strategy` | the project config | which merge the gate performs. Without it the gate refuses, so it is required, not optional |
+| `github.autoMerge.strategy` | the project config | which merge the steps perform. The gate reports a null `strategy` rather than refusing for it, and [`strategy.md`](../plugins/aidrian/skills/pr-merge-when-green/references/strategy.md) then takes the one strategy the forge allows, or, with several, `squash`, then `merge`, then `rebase`. Setting it is how the team chooses rather than inherits that |
 | `github.autoMerge: "on"` | the git-ignored machine file | this machine's half. The machine file's word is also the only withdrawal |
-| `github.requiredChecks` | the project config, **not** under `autoMerge` | which check conclusions the gate requires. A project that names none has the gate requiring none, which is no evidence any test ran |
+| `github.requiredChecks` | the project config, **not** under `autoMerge` | which check conclusions the gate requires. An **empty** list is a refusal, not a free pass: the gate stops on a default branch that names none, because a check that has not registered would read as passed. It also refuses while the checkout's `requiredChecks`, `conditionalChecks` or `ignoreCancelledChecks` differ from the default branch's, since `aidrian pr checks` reads the checkout's (`checksProblems` in `lib/pr-auto-merge.mjs`) |
 | `github.autoMerge.unattendedGrant.until` | the project config | **in this release the gate reports it and nothing requires it**: `--check --json` carries it as `unattendedGrant`, and an absent or expired grant stops no merge. A release after this one makes an unattended merge need it, which is why it is worth committing now |
 
 What a configured install rests on falls in
 three tiers. Proven against the forge, outside the session's reach: the head sha, the check conclusions, the review
 trail, the bot's pass, and both branches' committed `allow`. Proven against files a person wrote: the strategy,
 `requiredChecks`, `includeGuardedPaths`, `fromProjects`, and the machine switch. And accepted, not proven: the host row.
+`requiredChecks` sits in that second tier for what it names, and the gate's refusal of an empty or differing list is in
+the first: that one is read from the default branch on the forge.
 
 > Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
 > machine can prove the session behaved. The forge-side rows and the committed consent are the real checks; the host row

@@ -192,14 +192,21 @@ const COMMIT = /^[0-9a-f]{40}$/u;
 // sets, in the forms the write sets them, on a product-manager item alone, which is the only source a supersede ever
 // marks. A record holding any other shape throws, as one whose items cannot be read does: a `superseded: {}`, or one
 // whose fields are empty strings, would otherwise retire an item, a persona item included, and read as a gate cleared
-// by a run that never happened. `at` is held to a time that can be read, as the item's other times are read, and
-// `head` to a commit id, so neither passes as a read nothing took.
+// by a run that never happened. `at` must come back from a date unchanged, as the write's `toISOString` left it, and
+// `head` must be a commit id, so neither passes as a read nothing took: parsing the time alone takes `"0"`, and rolls
+// a thirtieth of February into March rather than refusing it.
+const sameTime = (value) => {
+  if (typeof value !== 'string') return false;
+  const read = new Date(value);
+  return !Number.isNaN(read.getTime()) && read.toISOString() === value;
+};
+
 const supersededProblem = (item) => {
   if (item.superseded === undefined) return null;
   if (item.source !== PRODUCT_MANAGER) return `item ${item.id} is marked superseded, which only a product-manager item is`;
   const mark = item.superseded;
-  const named = isObject(mark) && typeof mark.at === 'string' && !Number.isNaN(Date.parse(mark.at)) && COMMIT.test(typeof mark.head === 'string' ? mark.head : '');
-  return named ? null : `the superseded mark of item ${item.id} names no read, which is an at that reads as a time and a head that reads as a commit`;
+  const named = isObject(mark) && sameTime(mark.at) && COMMIT.test(typeof mark.head === 'string' ? mark.head : '');
+  return named ? null : `the superseded mark of item ${item.id} names no read, which is an at as toISOString writes one and a head that reads as a commit`;
 };
 
 const itemProblem = (item) => {

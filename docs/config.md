@@ -1826,8 +1826,9 @@ no decision and removes none, so it is no way around the refusal `aidrian audits
 A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
 the read that first retired the item, and a later read that does not find it either leaves it as it is, so the record says which
 read replaced the one that found the item.
-It is read strictly: a record whose item carries a `superseded` whose `at` does not read as a time or whose `head` does
-not read as a commit id, or that carries one on a persona item, throws as any other item it cannot read does.
+It is read strictly: a record whose item carries a `superseded` whose `at` does not come back from a date unchanged, as
+`toISOString` writes it, or whose `head` is no commit id, or that carries one on a persona item, throws as any other item it
+cannot read does.
 So no mark nobody wrote, `{}` and two empty strings alike, clears a gate.
 
 `--supersede` needs this run's own product-manager read, since that is what it says replaced the earlier one, and is refused
@@ -1839,10 +1840,13 @@ Since a supersede retires items, it also names the head its read was of, `--read
 exactly as a sidecar's `head` is: a read taken before a push would otherwise retire the items of a read of the head that push
 made, and the record's lock orders the writes but can tell nothing about the input. The two go together, and neither is taken
 alone. The refusal names both heads, as the sidecar's does, and the read of the new head is the way on.
-That head is read from the forge again under the record's lock, before anything of the earlier record is read, and refused there
-by the same line: between the first read of it and the lock come the read of who opened the pull request, the sidecar, and the
-wait for the lock itself, and a session that recorded a read of a newer head in that window would have its items retired by this
-older read.
+That head is read from the forge once more right before the record's lock, and refused there by the same line: between the first
+read of it and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock itself, and a session
+that recorded a read of a newer head in that window would have its items retired by this older read.
+Under the lock, the record must still be byte for byte the file that read saw, whatever the head says, since any write to it in
+that window is one this read knows nothing about; otherwise nothing is recorded, and the line says to read what the record holds
+now and record the read again. The forge read stays outside the lock on purpose: one inside it would hold the record for as long
+as gh takes, past the wait another writer gives the same lock.
 In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 

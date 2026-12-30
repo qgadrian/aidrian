@@ -116,6 +116,17 @@ function writeAtomic(file, text) {
 }
 const writeRecord = (file, record) => writeAtomic(file, `${JSON.stringify(record, null, 2)}\n`);
 
+// The record file's bytes, or null where there is none, for a reader that only needs to tell whether it changed. A
+// read that fails any other way throws: it cannot be told from a file that is simply not there.
+function recordText(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 // Reads, changes, and writes the record under its lock. Throws when it cannot be read or is not this pull request's.
 function updateRecord(file, pr, change) {
   mkdirSync(path.dirname(file), { recursive: true });
@@ -652,14 +663,21 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   const sidecar = values.report ? loadSidecar(audits, values.report, pr) : null;
   const file = recordPath(state, pr.repo, pr.number);
   mkdirSync(path.dirname(file), { recursive: true });
+  // The head the read was of, held once more right before the lock, and the record as it stood at that read. Between
+  // the check above and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock
+  // itself, and a session that recorded a read of a newer head in that window would have its items retired by this
+  // older read: the lock orders the writes and says nothing about the input. So this read must still hold at the
+  // write, as the merge's read of the audits must below, and any write to the record since it refuses rather than any
+  // one shape of write. It is taken outside the lock on purpose: a forge read inside it would hold the record for as
+  // long as gh takes, past the wait another writer gives the same lock.
+  const stale = supersede ? recordText(file) : null;
+  if (supersede) {
+    const again = pullRequest(value, { forge, remotes });
+    if (values['read-head'] !== again.head) throw headMoved(again.head);
+  }
   const written = withLocks([file], () => {
-    // The head the read was of is held again under the lock, before anything of the earlier record is read: between
-    // the check above and this lock come readLimited, the sidecar, and the wait for the lock itself, and a session
-    // that recorded a read of a newer head in that window would have its items retired by this older read. The lock
-    // orders the writes and says nothing about the input, which is the same reason the triage read is held below.
-    if (supersede) {
-      const again = pullRequest(value, { forge, remotes });
-      if (values['read-head'] !== again.head) throw headMoved(again.head);
+    if (supersede && recordText(file) !== stale) {
+      throw new Error(`the record of #${pr.number} was written while this run read the head, so nothing was recorded: run status to read what it holds now, and record the read again`);
     }
     const earlier = readRecord(file, pr);
     const needsTriage = sidecar || earlier?.items.some((item) => item.source === PERSONA);

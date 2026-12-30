@@ -696,8 +696,8 @@ test('--supersede names the head its read was of, and is refused when the head m
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'the record is untouched');
   assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1']);
 
-  // The head is read again under the record's lock: a push between the first read of it and the lock would otherwise
-  // let this older read retire the items of a read of the head that push made.
+  // The head is read once more right before the lock, after the read of who opened the pull request and the sidecar:
+  // a push in that window would otherwise let this older read retire the items of a read of the head it made.
   let views = 0;
   const pushes = (args) => {
     if (args[0] === 'pr' && args[1] === 'view') views += 1;
@@ -707,7 +707,24 @@ test('--supersede names the head its read was of, and is refused when the head m
   assert.equal(raced.code, 3);
   assert.match(raced.err.join('\n'), /the head moved: .* and gh reports bbbbbbb now/u);
   assert.ok(views > 1, 'the head was read again, after the first check passed');
-  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'and nothing was written under the lock');
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'and nothing was written');
+
+  // That read must still hold at the write, whatever the head says: another session writing the record in the window
+  // is the write this read knows nothing about, so the second view stages one, and the lock finds the record changed.
+  // The forge read stays outside the lock, so gh never holds the record past the wait another writer gives it.
+  let reads = 0;
+  const meanwhile = (args) => {
+    if (args[0] === 'pr' && args[1] === 'view' && (reads += 1) === 2) {
+      const record = recordOf(r);
+      writeFileSync(r.file, JSON.stringify({ ...record, items: [...record.items, { ...record.items[0], id: 'PF9', title: 'A gap another session recorded' }] }));
+    }
+    return fakeGh().gh(args);
+  };
+  const overtaken = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], {}, { gh: meanwhile });
+  assert.equal(overtaken.code, 3);
+  assert.match(overtaken.err.join('\n'), /the record of #7 was written while this run read the head, so nothing was recorded/u);
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1', 'PF9'], 'the other session\'s record stands, with nothing of this run in it');
+  assert.ok(recordOf(r).items.every(({ superseded }) => superseded === undefined), 'and nothing of it was retired');
 });
 
 // Neither flag of a supersede is ignored by the hand-over: a run that gave one would otherwise read the gate's receipt
@@ -741,6 +758,9 @@ test('a superseded mark is read strictly, so no mark nobody wrote clears a gate'
     [{ at: WHEN, head: 'HEAD' }, 'a head that is no commit id'],
     [{ at: WHEN, head: HEAD.slice(0, 7) }, 'a head shortened to its prefix'],
     [{ at: 'yesterday', head: HEAD }, 'a time that cannot be read'],
+    [{ at: '0', head: HEAD }, 'a time a bare parse would take as the year 2000'],
+    [{ at: '2026-02-30T00:00:00.000Z', head: HEAD }, 'a day February does not have, which a parse rolls into March'],
+    [{ at: WHEN.replace('.000Z', 'Z'), head: HEAD }, 'a time written in another of the forms a parse takes'],
   ];
   for (const [value, why] of broken) {
     mark(value);

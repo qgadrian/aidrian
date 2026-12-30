@@ -717,7 +717,9 @@ loses the thread.
   writes no marker, start record, or chain floor, and the store holds after it only what `aidrian handoff check` and
   the gate's sweep left. `continue: compact` and its `say:` line print only once the host took the compaction; a host
   that did not, or one that lists the route and declares no `compact` or no `steps.compact`, prints `continue: none`
-  and a `fallback:` line, and a person resumes the brief.
+  and a `fallback:` line, and a person resumes the brief. When the host's answer says the request may have reached the
+  service (`sent: true`), as a timed-out call or a failure after the request went out does, the `fallback:` line says
+  the host may have compacted this session and to check before resuming the brief, never that it did not.
 - **It starts no session**, so nothing runs unattended: the session a person attends is the one that goes on.
 - **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
   come back to this same session, and records what still runs under Still running.

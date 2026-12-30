@@ -342,7 +342,9 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 // place, through its adapter's `compact`, and the session goes on with a summary of its own conversation. Like the
 // background route it acts here and arms no marker, since every reader of an armed marker is the clear route's; unlike
 // it, it starts no session, so nothing runs unattended and nothing is recorded. The `say:` line reports the act the host
-// confirmed. A host that answers anything else compacted nothing, and a person resumes the brief.
+// confirmed. A host that answers anything else took no compaction the gate can confirm: when its answer says the request
+// may have reached the service (`sent: true`), the session may still be compacted, so the line says to check first;
+// otherwise it compacted nothing. Either way a person resumes the brief.
 function compactInPlace({ host, found, slug, hash, session, fallback, env, run }) {
   const handoff = host.capabilities.handoffContinue;
   const how = handoff.steps?.compact;
@@ -352,6 +354,7 @@ function compactInPlace({ host, found, slug, hash, session, fallback, env, run }
   const answer = safely(() => handoff.compact({ session, sha256: hash, env, run }));
   if (answer?.ok !== true) {
     const why = typeof answer?.reason === 'string' && PLAIN_NAME.test(answer.reason) ? ` (${answer.reason})` : '';
+    if (answer?.sent === true) return none(`the host may have compacted this session${why}; check before resuming the brief`);
     return none(`the host did not compact this session${why}; a person resumes the brief`);
   }
   return {

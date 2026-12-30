@@ -712,12 +712,17 @@ test('a compaction the host did not take is continue: none with the reason, and 
   passCheck(setting);
   const env = { ...process.env, ...OPENCODE_GATE };
   const cases = [
-    [{ ok: false, reason: 'unreachable', sent: true }, 'the host did not compact this session (unreachable); a person resumes the brief'],
-    [{ ok: false, reason: 'not-found', sent: true }, 'the host did not compact this session (not-found); a person resumes the brief'],
-    [undefined, 'the host did not compact this session (no-answer); a person resumes the brief'],
-    // An answer out of shape is no compaction, and a reason that is not a plain word is not printed.
-    [{ ok: 'yes' }, 'the host did not compact this session (no-answer); a person resumes the brief'],
-    [{ ok: false, reason: 'line\nbreak' }, 'the host did not compact this session; a person resumes the brief'],
+    // A request that may have reached the service may have been compacted: the line says so, and never that it did not.
+    [{ ok: false, reason: 'unreachable', sent: true }, 'the host may have compacted this session (unreachable); check before resuming the brief'],
+    [{ ok: false, reason: 'not-found', sent: true }, 'the host may have compacted this session (not-found); check before resuming the brief'],
+    // No answer, a timed-out child among them, may have sent the request.
+    [undefined, 'the host may have compacted this session (no-answer); check before resuming the brief'],
+    // An answer out of shape is no compaction it can confirm, and a reason that is not a plain word is not printed.
+    [{ ok: 'yes' }, 'the host may have compacted this session (no-answer); check before resuming the brief'],
+    [{ ok: false, reason: 'line\nbreak' }, 'the host may have compacted this session; check before resuming the brief'],
+    // A request that never left compacted nothing.
+    [{ ok: false, reason: 'absent', sent: false }, 'the host did not compact this session (absent); a person resumes the brief'],
+    [{ ok: false, reason: 'invalid', sent: false }, 'the host did not compact this session (invalid); a person resumes the brief'],
   ];
   for (const [answer, why] of cases) {
     const result = gate(setting, { env, run: compactRun(answer).run });
@@ -786,7 +791,7 @@ server.listen(0, '127.0.0.1', () => process.stdout.write(server.address().port +
   assert.equal(result.out[0], 'continue: compact', result.out.concat(result.err).join('\n'));
   // A request the service refuses, whose body echoes the header back, is no output of the gate's either.
   const refused = gate(setting, { env: { ...env, OPENCODE_SESSION_ID: 'ses_other' }, run });
-  assert.deepEqual(refused.out, ['continue: none', 'fallback: the host did not compact this session (refused); a person resumes the brief']);
+  assert.deepEqual(refused.out, ['continue: none', 'fallback: the host may have compacted this session (refused); check before resuming the brief']);
   const output = [...seen, ...result.out, ...result.err, ...refused.out, ...refused.err].join('\n');
   for (const secret of [password, header, header.slice('Basic '.length)]) assert.ok(!output.includes(secret), 'the credential left the service process');
   // The control: the credential did reach the service, in the header of the one compact request each run made.

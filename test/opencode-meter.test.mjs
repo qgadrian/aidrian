@@ -442,9 +442,10 @@ test('a view that moved shows the destination knowledge index only once its own 
   // A refresh in the same directory keeps the answer it has until the next lands.
   view.update('/p', 1);
   assert.equal(knowledge(shown.at(-1)), true, 'a refresh does not blank the row it is refreshing');
-  await settle(1, { root: '/p', docs: ['docs/a.md'] });
+  await settle(1, { root: '/p', docs: ['docs/a.md'], unavailable: true });
+  assert.equal(shown.at(-1).unavailable, true, 'the refreshed answer is still unread');
 
-  // The view moves while the destination's answer is still owed.
+  // The view moves while the destination's answer is still owed, holding an unread answer from /p.
   view.update('/q', 1);
   assert.deepEqual(reads, ['/p', '/p', '/q']);
   const pending = shown.at(-1);

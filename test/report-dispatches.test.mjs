@@ -304,11 +304,18 @@ test('the states and the loose ends they name stay in step with each other', () 
 
 // The git reader, over a `git` of the test's own: the ranges decide which way the commits are counted, and a reversed
 // pair would report landed work as stranded and stranded work as landed.
+// What every checkout answers for, whatever the case is about: the remotes git lists, and origin's own push URL.
+const REMOTES = {
+  remote: { status: 0, stdout: 'origin\nfork\nteam/review\n', stderr: '' },
+  'remote get-url --push origin': { status: 0, stdout: 'https://github.com/owner/name.git\n', stderr: '' },
+};
+
 const gitReader = (answers) => {
   const calls = [];
   const git = (args) => {
-    calls.push(args.join(' '));
-    return answers(args.join(' ')) ?? { status: 128, stdout: '', stderr: 'no answer' };
+    const line = args.join(' ');
+    calls.push(line);
+    return answers(line) ?? REMOTES[line] ?? { status: 128, stdout: '', stderr: 'no answer' };
   };
   return { calls, read: branchReader({ root: '/repo' }, { git, base: 'ba5e' }) };
 };
@@ -373,10 +380,33 @@ test('a branch that pushes somewhere other than the artifact\'s repository has i
   assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
 });
 
-test('a push destination git could not name leaves the commits unread, never read against another remote', () => {
+test('a push destination git could not read is a failed read, never a foreign repository', () => {
   const { read } = gitReader(pushingTo(null));
   const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
-  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed], [true, null, null]);
+  // Saying "another repository" would be a fact; the read gave none, so the branch is unread and the view says so.
+  assert.deepEqual([facts.foreign, facts.failed, facts.pushed, facts.unpushed], [false, true, null, null]);
+});
+
+test('a tracking ref under a remote whose name holds a slash is read as that remote\'s', () => {
+  const { calls, read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    'rev-parse --symbolic-full-name fix/one@{push}': says('refs/remotes/team/review/fix/one\n'),
+    'remote get-url --push team/review': says('https://github.com/owner/name.git\n'),
+    'rev-parse --verify --quiet refs/remotes/team/review/fix/one^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/team/review/fix/one..refs/heads/fix/one': says('0\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, true, 0, false]);
+  // `team` is a remote too, and the longest name that owns the ref is the one asked about.
+  assert.ok(!calls.includes('remote get-url --push team'), calls.join('; '));
+});
+
+test('a branch gone from this checkout is still read as another repository\'s when it is one', () => {
+  const { read } = gitReader((line) => (line.endsWith('refs/heads/fix/one^{commit}') ? saysNone : pushingTo('https://github.com/someone/fork.git')(line)));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  // No branch of that name here is no reason to read the artifact's repository as this one's.
+  assert.deepEqual([facts.local, facts.foreign], [false, true]);
 });
 
 test('a branch from the worktree list carries no repository, so its own destination answers for it', () => {
@@ -398,11 +428,12 @@ test('a branch is compared with the remote it pushes to, so work pushed to a for
   const { calls, read } = gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
     'rev-parse --symbolic-full-name fix/one@{push}': says('refs/remotes/fork/fix/one\n'),
+    'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
     'rev-parse --verify --quiet refs/remotes/fork/fix/one^{commit}': says('c0ffee'),
     'rev-list --count refs/remotes/fork/fix/one..refs/heads/fix/one': says('0\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('2\n'),
   }[line] ?? null));
-  const facts = read({ branch: 'fix/one', cwd: null });
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
   assert.deepEqual([facts.pushed, facts.unpushed, facts.behind, facts.failed], [true, 0, 2, false]);
   assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
 });
@@ -623,4 +654,24 @@ test('with no worktree list, no dispatch settles on a checkout nobody read', () 
 test('a branch this view would not pass to git is no detached checkout', () => {
   const summary = summaryOf({ worktrees: () => [{ branch: 'fix/hidden\u200b', cwd: '/w/odd' }, { branch: null, cwd: '/w/detached' }] });
   assert.equal(summary.detached, 1);
+});
+
+test('a resumed turn whose start the host never reported keeps every artifact of its agent', () => {
+  // A foreground resume with no wall time says nothing about when it began, so no boundary drawn from its own time
+  // holds: both turns are read as owning everything the agent recorded, which never loses a turn's own draft.
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z', { background: false, status: 'completed', duration_ms: 60_000 }),
+    dispatch('ses_again', 'Second turn', '2026-12-30T10:00:00.000Z', { background: false, status: 'completed', duration_ms: null, resumed: true }),
+  ];
+  const ledger = [prRow('ses_again', 1460, '2026-12-30T09:50:00.000Z')];
+  const summary = summarizeDispatches(rows, {
+    sinceMs: 0,
+    session: SESSION,
+    now: NOW,
+    read: { ...read, ledger: () => ledger, branch: () => pushed(), changes: (refs) => refs.map(() => change(1460)) },
+  });
+  // Both turns carry the draft, the longest quiet first: showing it twice loses nothing, where losing it settles a turn.
+  assert.deepEqual(summary.dispatches.map((run) => [run.description, run.state]), [['First turn', 'draft'], ['Second turn', 'draft']]);
+  for (const run of summary.dispatches) assert.equal(settled({ ...run, ended: true }), false, run.description);
 });

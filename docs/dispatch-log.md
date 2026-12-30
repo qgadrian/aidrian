@@ -551,7 +551,9 @@ behind is no artifact of the next turn's task, and the next turn's push is no ac
 **An agent with one turn owns everything it recorded**, whatever the times say, because a `dispatch` row's own time is
 no start: a host writes the row of a foreground call once the call is over, after the agent's shell has recorded its
 pushes. Where an agent has several turns, each runs from its row's time less the wall time the host reported to the next
-turn's start.
+turn's start — and where any turn of it says nothing about its own start, a finished call the host gave no wall time
+for, the turns cannot be told apart at all, so every one of them is read as owning everything the agent recorded. That
+shows one turn's draft under another and never loses a turn's own work, which is the half that settles a dispatch.
 
 **The state of each dispatch**, worst first: `unpushed`, a branch holding commits the remote does not have or a worktree
 holding uncommitted work; `unknown`, an artifact of its own that could not be read; `draft`, everything pushed and an
@@ -585,9 +587,12 @@ line counts them all.
   fetches from one remote and pushes to another, and whether work left this machine is a question about where it goes.
   `origin/<branch>` stands in only where the branch names none, and a read git did not answer leaves the remote state
   unread. Whether that destination's own repository, as `git remote get-url --push` gives it, is the one the ledger row
-  recorded the push to is what decides a foreign artifact: a branch that pushes elsewhere, or whose destination cannot
-  be named, has its commits unread rather than counted against a ref that answers for another repository. A branch from
-  the worktree list carries no repository of its own, so its destination answers for it as it is.
+  recorded the push to is what decides a foreign artifact, whether or not a branch of that name is still here: a branch
+  that pushes elsewhere has its commits unread rather than counted against a ref that answers for another repository,
+  and one whose destination could not be read is unread for that reason instead, never reported as another
+  repository's. The remote a tracking ref belongs to is the longest of the names git lists that owns its path, as the
+  ledger reads a push reflog's remote, since a remote's name may hold a slash. A branch from the worktree list carries
+  no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —
@@ -615,10 +620,13 @@ newline. The ledger carries only what its own writer could record
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
 `unpushed` until it is cleaned up; its pull request line says `merged` beside it.
-Two residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
+Three residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
 same `null` a branch with no pull request gives, so such a branch's draft state reads as none rather than unread;
-telling the two apart is the adapter's to do, in the call that keeps the partial answer. And a branch checked out in two
+telling the two apart is the adapter's to do, in the call that keeps the partial answer. A branch checked out in two
 places at once, which git takes only with a forced checkout, is read in one of them, so work in the other is not read.
+And a remote whose fetch and push URLs name different repositories has one tracking ref for both, which a fetch can
+fill from the fetch repository, so a commit counted as pushed may sit in that one rather than where the branch pushes;
+reading that apart needs the network, which no view here touches.
 
 ### When the report is incomplete
 

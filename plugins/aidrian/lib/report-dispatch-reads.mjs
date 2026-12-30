@@ -87,16 +87,32 @@ function dirtyTree(cwd, git) {
   return { dirty: read.status === 0 ? read.stdout.trim() !== '' : null, applies: true };
 }
 
-// The repository a remote pushes to, as `remoteIdentity` reads its push URL, or null when it names none: the URL
+// The remote a tracking ref belongs to: of the remotes git lists, the one whose name, the longest, starts the ref's
+// path after `refs/remotes/`, as the session ledger reads a push reflog's remote (lib/session-prs.mjs). A remote's name
+// may hold a slash and a fetch refspec may map into a namespace of its own, so the first path part is no name.
+// Undefined when git could not list the remotes, and null when none of them owns the ref.
+function remoteOf(ref, root, git) {
+  const path = /^refs\/remotes\/(.+)$/u.exec(ref)?.[1];
+  if (path === undefined) return null;
+  const read = git(['remote'], root, READ);
+  if (read.status !== 0) return undefined;
+  const named = read.stdout.split('\n').map((line) => line.trim()).filter(Boolean).filter((name) => path.startsWith(`${name}/`));
+  return named.sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+// The repository a tracking ref's remote pushes to, as `remoteIdentity` reads its push URL: the URL
 // `git remote get-url --push <remote>` gives, which is `remote.<name>.pushurl` when it is set and the fetch URL
-// otherwise. The remote's name comes from a ref git itself answered with, so no text of this view reaches git.
-function remoteRepository(remote, root, git) {
-  const name = /^refs\/remotes\/([^/]+)\//u.exec(remote)?.[1];
-  if (name === undefined) return null;
+// otherwise. `{ repo, failed }`: `repo` is null when the ref belongs to no remote git lists or that remote's URL names
+// no repository, and `failed` says a read gave no answer at all, which is never a repository of its own.
+// The remote's name comes from git's own list, so no text of this view reaches git as an argument.
+function remoteRepository(ref, root, git) {
+  const name = remoteOf(ref, root, git);
+  if (name === undefined) return { repo: null, failed: true };
+  if (name === null) return { repo: null, failed: false };
   const read = git(['remote', 'get-url', '--push', name], root, READ);
-  if (read.status !== 0) return null;
+  if (read.status !== 0) return { repo: null, failed: true };
   const repo = remoteIdentity(read.stdout.trim());
-  return repo === null ? null : `${repo.host}/${repo.path}`;
+  return { repo: repo === null ? null : `${repo.host}/${repo.path}`, failed: false };
 }
 
 // `({ branch, cwd, repo }) => facts | null`: what became of one branch a dispatch pushed, read in the project's own
@@ -121,30 +137,49 @@ export function branchReader(project, { git = runGit, base } = {}) {
     const tree = dirtyTree(cwd, git);
     const failedTree = local === null || (tree.applies && tree.dirty === null);
     const facts = { local, dirty: tree.dirty, worktree: tree.applies ? cwd : null };
-    if (local !== true) return { ...facts, pushed: null, unpushed: null, behind: null, foreign: false, failed: failedTree };
-    const remote = remoteFacts({ branch, repo, root, git, base });
-    return { ...facts, ...remote, failed: failedTree || remote.failed };
+    // Whether the artifact is another repository's is read whether or not a branch of that name is here: a branch this
+    // checkout no longer holds is no reason to call its repository this one's.
+    const destination = repo === null ? null : pushDestination(branch, root, git);
+    const foreign = destination !== null && !destination.failed && destination.repo !== repo;
+    const unreadable = failedTree || Boolean(destination?.failed);
+    if (local !== true || foreign) {
+      // Nothing of a remote this checkout's refs do not answer for, and nothing of a branch that is not here: the base
+      // comparison needs a local branch too.
+      const behind = local === true && base ? countCommits(`refs/heads/${branch}..${base}`, root, git) : null;
+      return { ...facts, pushed: null, unpushed: null, behind, foreign, failed: unreadable || (local === true && behind === null) };
+    }
+    const remote = remoteFacts({ branch, destination, root, git, base });
+    return { ...facts, ...remote, failed: unreadable || remote.failed };
   };
 }
 
+// Where a branch pushes, and to which repository: `{ ref, repo, failed }`, or null when git did not answer for the ref
+// itself, which leaves the destination unknown. `ref` is the tracking ref the branch pushes to, `origin/<branch>` where
+// it names none; `repo` is that remote's own repository, and `failed` a read that gave no answer, which is never a
+// repository of its own and never a reading that the branch belongs elsewhere.
+function pushDestination(branch, root, git) {
+  const tracked = pushRef(branch, root, git);
+  if (tracked === undefined) return { ref: null, repo: null, failed: true };
+  const ref = tracked ?? `refs/remotes/origin/${branch}`;
+  return { ref, ...remoteRepository(ref, root, git) };
+}
+
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.
-// The remote is the one the branch pushes to, and whether its own repository is the artifact's decides `foreign`: the
-// ledger records the repository a push went to, so a branch that pushes somewhere else, or whose destination cannot be
-// named at all, has its commits unread rather than counted against a ref that answers for another repository.
-// An artifact with no repository of its own, as a checkout git listed has, is read against that destination as it is.
-function remoteFacts({ branch, repo, root, git, base }) {
+// `destination` is pushDestination's, already read where the artifact names a repository: the ledger records the
+// repository a push went to, so a branch that pushes somewhere else has its commits unread rather than counted against
+// a ref that answers for another repository, and one whose destination could not be read is unread for that reason.
+// An artifact with no repository of its own, as a checkout git listed has, is read against its destination as it is.
+function remoteFacts({ branch, destination, root, git, base }) {
   const head = `refs/heads/${branch}`;
   const behind = base ? countCommits(`${head}..${base}`, root, git) : null;
-  const tracked = pushRef(branch, root, git);
-  const remote = tracked ?? `refs/remotes/origin/${branch}`;
-  const destination = tracked === undefined ? null : remoteRepository(remote, root, git);
-  const foreign = repo !== null && repo !== destination;
-  if (foreign) return { pushed: null, unpushed: null, behind, foreign, failed: behind === null };
-  const pushed = tracked === undefined ? null : hasRef(remote, root, git);
+  const where = destination ?? pushDestination(branch, root, git);
+  if (where.failed) return { pushed: null, unpushed: null, behind, foreign: false, failed: true };
+  const remote = where.ref;
+  const pushed = remote === null ? null : hasRef(remote, root, git);
   // With no remote branch of that name, every commit the branch holds past the base is unpushed.
   const range = pushed === true ? `${remote}..${head}` : base && `${base}..${head}`;
   const unpushed = pushed === null || !range ? null : countCommits(range, root, git);
-  return { pushed, unpushed, behind, foreign, failed: pushed === null || unpushed === null || behind === null };
+  return { pushed, unpushed, behind, foreign: false, failed: pushed === null || unpushed === null || behind === null };
 }
 
 // `(refs) => rows`: the forge's row per pull request the dispatches named, in the order asked, with null for each ref

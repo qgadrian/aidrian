@@ -89,13 +89,23 @@ function turnStart(row) {
   return at - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0);
 }
 
+// Whether a row says nothing about when its turn began: a call the host reported as finished, whose row it therefore
+// wrote at the end, with no wall time to take off. Its own time is after everything its agent recorded, so no boundary
+// drawn from it holds.
+const startUnknown = (row) => reportedDone(row) && !Number.isFinite(row.duration_ms);
+
+// Whether the turns of `key` can be told apart at all: more than one turn, and every one of them with a start that
+// means something. Where one does not, every turn of that agent is read as owning everything it recorded, which can
+// show one turn's draft under another and never loses a turn's own work, which is the half that matters here.
+const turnsApart = (rows, key) => rows.filter((row) => row.event === 'dispatch' && agentKey(row) === key).every((row) => !startUnknown(row));
+
 // The turn of `key` that a thing at `at` belongs to, or null: the newest turn of that agent at or before it, and the
 // agent's one turn whenever it has only one, whatever the times say. One turn owns everything its agent ever recorded,
 // so no reading of when a row was written can take a lone dispatch's own artifacts or its own stop away from it.
-function turnAt(turns, key, at) {
+function turnAt(turns, key, at, apart = true) {
   const starts = turns.get(key);
   if (starts === undefined) return null;
-  if (starts.length === 1) return starts[0];
+  if (starts.length === 1 || !apart) return starts[0];
   return starts.filter((start) => start <= at).at(-1) ?? null;
 }
 
@@ -105,23 +115,24 @@ function turnAt(turns, key, at) {
 // the first stop that belongs to a dispatch is the one that ended it: a stop before a dispatch is an earlier turn's,
 // and a later turn's stop never ends a dispatch that was left with none.
 function endTimes(rows, turns) {
+  const apart = new Map([...turns.keys()].map((key) => [key, turnsApart(rows, key)]));
   const ends = new Map();
   for (const row of rows) {
     if (row.event !== 'stop' || typeof row.agent_id !== 'string' || row.sent_back === true) continue;
     const at = Date.parse(row.ts);
-    const turn = Number.isFinite(at) ? turnAt(turns, agentKey(row), at) : null;
+    const turn = Number.isFinite(at) ? turnAt(turns, agentKey(row), at, apart.get(agentKey(row)) !== false) : null;
     if (turn === null) continue;
     const key = `${agentKey(row)}\n${turn}`;
     ends.set(key, Math.min(ends.get(key) ?? Infinity, at));
   }
-  return (row) => ends.get(`${agentKey(row)}\n${turnStart(row)}`) ?? null;
+  return (row) => ends.get(`${agentKey(row)}\n${turnAt(turns, agentKey(row), turnStart(row), apart.get(agentKey(row)) !== false)}`) ?? null;
 }
 
 // The span of one turn, `[from, to)`, among its agent's turn starts: an agent with one turn owns everything it ever
 // recorded, and with more, each turn runs from its own start to the next turn's.
-function turnWindow(row, starts) {
+function turnWindow(row, starts, apart) {
   const from = turnStart(row);
-  if (starts.length < 2 || from === null) return [-Infinity, Infinity];
+  if (starts.length < 2 || from === null || !apart) return [-Infinity, Infinity];
   return [from, starts.find((start) => start > from) ?? Infinity];
 }
 
@@ -312,7 +323,7 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
   const sessions = [...new Set(dispatches.map((row) => row.session_id))];
   const ledgers = new Map(sessions.map((id) => [id, read.ledger ? read.ledger(id) : []]));
   const runs = dispatches.map((row) => {
-    const window = turnWindow(row, turns.get(agentKey(row)) ?? []);
+    const window = turnWindow(row, turns.get(agentKey(row)) ?? [], turnsApart(rows, agentKey(row)));
     return runOf(row, {
       ledger: ledgers.get(row.session_id) ?? [],
       ledgerUnread: ledgers.get(row.session_id) === null,

@@ -164,8 +164,8 @@ test('aidrian pr file-residuals prints the brief, records it, then records the s
 // to drive either. A change that let the command take such a head would leave that wording telling a session to stop
 // for a reason no longer true, which is what these two hold.
 test('a 64-hex head is refused as an argument and as the head the forge gives, before the mark is taken', async (t) => {
-  // process-proof: the refusals must leave a real review record and a real dispatch log untouched, which is what the
-  // last two assertions read; a stubbed state would show nothing about what the run did not spend.
+  // A stubbed state would show nothing about what these refusals did not spend, which the last two assertions read.
+  // process-proof: the refusals must leave a real review record and a real dispatch log untouched.
   const r = repo(t, team());
   const project = optIn(r, true);
   const trail = passedTrail(r);

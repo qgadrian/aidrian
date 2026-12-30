@@ -3281,14 +3281,21 @@ The callback runs at Stop, not during setup. Pass a function, not a host or opti
 It receives only the root `sessionID`, page `limit`, ascending `order` or next `cursor`, and an abort signal.
 This does not launch a host, enable transcript trust, or change guards, routes or skills. The OpenCode 2.6.6
 server probe found no `message.list`, `client.message.list` or `session.message.list` on the
-server plugin context. With a supplied client, on a root idle with no send-back active, the bridge
-reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
-compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies no usage lines. No history is saved or
-passed to conversation checks. A failed, refused or timed-out read falls back to the context sample described below, so
+server plugin context. With a supplied client, on a root idle with no send-back active that ends on the session's own
+terminal reply, one finished with `stop` or at its output limit with `length` that reports its tokens, the bridge
+reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). An idle that ends any other way, on a
+compaction alone, a reply cut off before its usage, or an errored reply, reads no history and sends Stop nothing.
+Only request ids, model names, token counts and compaction boundaries reach the shared reminder as `usage_lines`.
+An incomplete read supplies no usage lines, and neither does a history whose final projected row (the reader omits
+user messages and pending replies) is not the idle's reply, such as an earlier or a newer reply, or a compaction boundary that landed during the read. No history is saved or passed to conversation checks.
+A failed, refused or timed-out read, or that mismatched history, falls back to the context sample described below, so
 `maxTokens` can still fire; the cost ratio cannot.
 
-The default server entry has no reader and checks `maxTokens` from the last completed assistant response at
-root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
+The default server entry has no client of its own, so at the same root idles it reads the session's history from the
+running service instead ([The usage read over the service](#the-usage-read-over-the-service)), with that route's
+ten-second deadline, under the same reply and final-row conditions. When that read answers nothing, or a compaction
+boundary or another call follows the idle's reply, it checks `maxTokens` from the idle's own reply, finished with
+`stop` or `length`. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
 observation establishes a baseline. A compaction during that transition can go undetected.
@@ -4543,9 +4550,55 @@ that session, at any length.
 
 **What a read that answers nothing leaves unreachable: the cost ratio, the break-even estimate and the spend figure.**
 They need the whole history, and the reader returns nothing rather than a part of one. The token ceiling,
-`session.handoff.maxTokens`, still fires from the context sample, which needs no history, once the bridge uses the
+`session.handoff.maxTokens`, still fires from the context sample, which needs no history, because the bridge sends the
 sample whenever the usage read produced no lines. A project that needs the cost ratio on a very long session does not
 get it from this route.
+
+**The bridge reads it at every measured root idle that ends on the idle's own terminal reply.** With no client of its
+own, which is every entry but the [embedded one](#hooks), the bridge calls `readServiceUsage` for the root session at
+the idle where it would otherwise take only a context sample: a root's idle with no send-back of the bridge's own
+active, whose last message is a reply finished with `stop`, or at its output limit with `length`, that reports its
+tokens. One gate decides it, `contextSample`, unchanged, with a `length` reply measured as a `stop` one, so its sample
+is the same input and cache total. The embedded entry reads its supplied client with `readClientUsage` at the same
+idles and no others. On either entry, an idle that ends any other way, on a compaction alone, a reply cut off before
+it reported usage, or an errored reply, reads no history: the history's final projected row would be an earlier
+idle's call, which Stop would measure again at a new compaction boundary. A history that is read counts only when its
+final projected row (the reader omits user messages and pending replies) is the idle's reply: one that ends on
+anything else, an earlier reply, a newer one, or a compaction boundary that landed while its pages were read, is treated as a read that answered nothing. The bridge finds the record from the service process's own environment, `XDG_STATE_HOME`
+or else `HOME`, and reads none when that environment names neither. Which trigger reaches the session then turns on
+what the read answers:
+
+| The read | What the Stop hook gets | What can fire |
+| --- | --- | --- |
+| `read`, with lines whose final projected row is the idle's reply | `usage_lines` | The cost ratio with its break-even estimate, and `maxTokens`, as on Claude Code |
+| `read`, empty, with lines that end on any other row, or any `failed` reason: no record, a stopped service, a 401, a 404, another status, the deadline, the budget, a refused row | `context_sample` of the idle's own reply | `maxTokens` alone |
+| No read: the idle ends on no terminal reply with its tokens, such as a compaction alone, a cut-off reply, or an errored one | Nothing | Nothing, until a later reply finishes |
+
+The reason a read failed goes no further than the bridge: no payload, trace line or notice carries it.
+`test/opencode-bridge.test.mjs` drives each row through the idle call and the real Stop hook over a fixture service,
+shows that an idle ending on no terminal reply reads nothing and fires nothing, that a history ending on an earlier
+or a newer reply, or on a compaction after the idle's reply, gives way to the idle's sample, and that an
+output-limited reply is read and fires, from the service or a supplied client,
+and shows a page sent after 1.5 seconds still read, which the reader's one-second default would have dropped.
+On OpenCode 2.7.0, on 2026-12-30, the same call from a plain process against the running service answered `read`
+for a live root session in 22 ms: 2 pages, 371,165 bytes, 38 calls. That a bridge the service loaded delivers the resulting
+cost-ratio reminder to a live session is not verified.
+
+**Accepted residual: an errored reply with no tokens.** The shared reader keeps refusing a finished assistant reply
+with no tokens (finish `"error"`), as a decide quorum ruled, its losing side conceding (ledger
+`<state>/quorum/before-the-opencode-bridge-wiring-relies-on-the-shared-trans-e42b479-e42b47933ce21a52c277e5a3f21a50e3f6ca2651.json`).
+Two consequences follow, and both are accepted:
+
+1. One such reply anywhere in a history makes the usage read answer nothing, so the cost ratio, the break-even estimate
+   and the spend figure are unreachable for that session, while the ceiling still fires from the context sample. The
+   measurement above found it in 2 of 4 long sessions.
+2. When the session's **latest** reply errored, the ceiling is lost as well: the bridge's gate, its `idleReply` wrapper in
+   `opencode/bridge.mjs` around `contextSample`, needs a last reply finished with `stop` or `length`, and the bridge then reads no history, so
+   that session gets no session-length reminder until a later reply finishes.
+
+No evidence shows that such a reply bills nothing and leaves the first and last context unchanged, and the
+[cost model](../handoff.md#the-reminder) reads both from those calls. **Reversal trigger:** measured evidence that a
+tokenless errored reply bills nothing and leaves the first and last context unchanged.
 
 ## Historical price estimates
 
@@ -5713,8 +5766,9 @@ On OpenCode 2.6.7 the skill description run printed
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.
-- Default server Stop checks `maxTokens` against the last completed input including cache reads
-  and writes. It has no history client for cost reminders or transcript-based cost rows.
+- Default server Stop reads the root's history from the running service for the cost reminder
+  ([The usage read over the service](#the-usage-read-over-the-service)), and checks `maxTokens` against the idle's own
+  reply's input, including cache reads and writes, when that read answers nothing. It writes no transcript-based cost rows.
   In the [SDK experiment](#private-history-proof), the application owns the 2.6.6 host and
   supplies usage at idle. The offline reader runs after shutdown. Neither supplies the default bridge.
 - The [installed reminder probe](#hooks) reached `session-handoff` in `auto` mode.

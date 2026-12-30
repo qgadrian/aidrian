@@ -35,7 +35,9 @@
 // setup's: OpenCode 2.4.1 runs setup once for each Location, and again when it loads the plugin anew.
 //
 // With AIDRIAN_OPENCODE_TRACE naming an absolute file, it appends one JSON line a step, { at, step, script?, status?,
-// count? }: `receipt` once at setup and `setup` once, in that order, `off` once at setup when it found no Node,
+// count? }: `receipt` once at setup and `setup` once, in that order but not always next to each other, since the
+// `context`, `prompt` and `compaction` hooks are registered between them and a refused one of those three leaves its
+// `unregistered` row there, `off` once at setup when it found no Node,
 // `unregistered` for a hook OpenCode refused and for a
 // route whose script is not on disk, `run` for each script it ran or found `missing`, `skip` for a call it sent
 // nothing for, a start's included, `refuse` for a call it refused, and `send-back` for a session it sent back. A call

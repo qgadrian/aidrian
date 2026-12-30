@@ -9,6 +9,10 @@
 // the host and whatever the install asked for, so that its absence never has to be interpreted; a probe that names
 // only `setup` therefore reads the receipt as the setup it expected, and fails on the row after it.
 //
+// The two are adjacent only where the `context`, `prompt` and `compaction` registrations all succeeded, which holds for
+// every install these probes run: the bridge registers those three after the receipt, so a refusal of one leaves its
+// `unregistered` row between the receipt and `setup`, and a probe comparing a whole trace has to name that row itself.
+//
 // The probes keep this list, because what they compare it against is a live trace. The fixtures that stand in for one
 // do not: test/opencode-setup-rows.mjs builds the same rows by setting the bridge up for real, so a row the bridge
 // adds, drops or reorders at setup reaches the probe's own expectation through its fixture.

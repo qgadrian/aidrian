@@ -49,14 +49,17 @@ async function observe(receipt) {
     env: { PATH: '/usr/bin:/bin', HOME: ROOT, AIDRIAN_OPENCODE_TRACE: trace },
     node: process.execPath, events: EVENTS[receipt], notices });
   assert.deepEqual(notices, [], `a setup for a ${receipt} receipt told the session nothing`);
+  // Each row whole but for `at`, the only field no probe reads: a probe compares `script` and expects neither of these
+  // rows to carry one, so a row that kept less than the probe compares would agree with it for a reason it would not
+  // accept - the divergence these rows exist to close. A script name on either row therefore reaches the comparison.
   const rows = readFileSync(trace, 'utf8').trim().split('\n').filter(Boolean)
-    .map(line => JSON.parse(line)).map(({ step, status }) => ({ step, status }));
+    .map(line => JSON.parse(line)).map(({ at, ...row }) => row);
   assert.equal(rows.filter(row => row.step === 'setup').length, 1, 'the setup counted its hooks once');
   return rows;
 }
 
 // The rows that setup wrote, with `registered` in place of its own hook count. Every other field reaches the fixture
-// as the bridge wrote it, the guard receipt's row and status included.
+// as the bridge wrote it: the guard receipt's row and status, and the `script` neither row carries.
 export async function observedSetupRows(registered, receipt) {
   if (!Object.hasOwn(EVENTS, receipt)) throw new Error(`no observed setup for a ${receipt} receipt`);
   if (!observed.has(receipt)) observed.set(receipt, await observe(receipt));

@@ -726,7 +726,8 @@ function bareOwnership(unit) {
       if (char === quote) { quote = null; barriers.push(at); }
       continue;
     }
-    if (char === "'" && /[\p{L}\p{N}]$/u.test(unit.slice(0, at)) &&
+    // Classify a complete preceding code point; suffix-only property matching can lose astral letters on Node 26.
+    if (char === "'" && /^[\p{L}\p{N}]$/u.test(Array.from(unit.slice(0, at)).at(-1) ?? '') &&
         /^[\p{L}\p{N}]/u.test(unit.slice(at + 1))) {
       chars[at] = '’';
       joins.push(at);

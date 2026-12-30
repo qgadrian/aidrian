@@ -224,8 +224,11 @@ test('claim-only code spans and word joins preserve outer ownership', () => {
   const ledger = [{ command: 'npm test', status: 'passed', pass: 5 }];
   const positives = ["I've run npm test and it passed.", "The project's npm test passed.",
     'The project’s npm test passed.', "I've run `npm test` and it passed.", '😀 `npm test` passed.',
-    "é'2 npm test passed.", "𐐀'2 npm test passed."];
+    "é'2 npm test passed.", "𐐀'2 npm test passed.", "𝟚'2 npm test passed.", "2'𐐀 npm test passed."];
   const negatives = [
+    ["😀'2 npm test passed.", 'literal'],
+    ["\ud801'2 npm test passed.", 'literal'],
+    ["\udc00'2 npm test passed.", 'literal'],
     ['The `xargs` npm test passed.', 'xargs'],
     ['xargs `npm test` passed.', 'xargs'],
     ["I've run xargs npm test and it passed.", 'xargs'],

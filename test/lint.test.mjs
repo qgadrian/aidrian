@@ -366,6 +366,90 @@ test('aidrian lint budget --pin pins the docs over budget under "warn", and unde
   assert.equal(readFileSync(file, 'utf8'), before);
 });
 
+test('knowledge.budgets.baseline ratchets down: under "fail" a shrunk doc must re-pin, and then cannot grow back', async (t) => {
+  const dir = tempDir(t);
+  mkdirSync(path.join(dir, '.aidrian/knowledge'), { recursive: true });
+  mkdirSync(path.join(dir, 'kb'));
+  const file = path.join(dir, '.aidrian/config.json');
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  // The doc stays over knowledge.budgets.taggedDocBytes in every run below, and is the only doc indexed, so its pin
+  // alone decides each verdict: no run can pass or fail for another doc, another budget, or the doc falling within one.
+  const write = (bytes) => writeFileSync(path.join(dir, 'kb/a.md'), 'a'.repeat(bytes));
+  const budgets = () => JSON.parse(readFileSync(file, 'utf8')).knowledge.budgets;
+  const lint = (args = []) => cliCall(['lint', 'budget', ...args, '--project', dir], { cwd: dir });
+  const over = (bytes) => `kb/a.md: ${bytes} bytes, over knowledge.budgets.taggedDocBytes (20)`;
+  const why = 'every route to testing reads it whole: split it into a short rule card and a reference, or drop its tags so only search finds it';
+  write(40);
+  writeFileSync(file, JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 20, enforce: 'fail', baseline: { 'kb/a.md': 40 } } } }));
+  const pinned = await lint();
+  assert.deepEqual([pinned.status, pinned.stderr], [0, `budget: warning: ${over(40)}, pinned in knowledge.budgets.baseline: ${why}\n`], 'a doc at its pin passes, over budget as it is');
+
+  write(30);
+  const shrunk = await lint();
+  assert.equal(shrunk.status, 1, 'a doc shrunk below its pin fails until the pin follows it down');
+  assert.equal(shrunk.stderr, `budget: ${over(30)}, pinned at 40 in knowledge.budgets.baseline: lower the pin to 30, since the bytes below a pin are room to grow back; run aidrian lint budget --pin\n`);
+
+  const repin = await lint(['--pin']);
+  assert.deepEqual([repin.status, repin.stdout], [0, 'budget: 1 doc pinned in .aidrian/config.json knowledge.budgets.baseline, rewritten\n']);
+  assert.deepEqual(budgets().baseline, { 'kb/a.md': 30 }, 'the pin follows the doc down');
+  const lowered = await lint();
+  assert.deepEqual([lowered.status, lowered.stderr], [0, `budget: warning: ${over(30)}, pinned in knowledge.budgets.baseline: ${why}\n`], 'the shrunk doc passes at its new pin');
+
+  write(40);
+  const regrown = await lint();
+  assert.equal(regrown.status, 1, 'the bytes the shrink gave up cannot come back, since the pin is the smaller size now');
+  assert.equal(regrown.stderr, `budget: ${over(40)}, and past its pin in knowledge.budgets.baseline (30); a pinned doc may only shrink: ${why}\n`);
+});
+
+test('aidrian lint budget reports an index it could not read, and judges no pin by the docs that index would have named', async (t) => {
+  const dir = tempDir(t);
+  mkdirSync(path.join(dir, '.aidrian/knowledge'), { recursive: true });
+  mkdirSync(path.join(dir, 'kb'));
+  writeFileSync(path.join(dir, 'kb/a.md'), 'a'.repeat(40));
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 20, enforce: 'fail', baseline: { 'kb/a.md': 40 } } } }));
+  const lint = () => cliCall(['lint', 'budget', '--project', dir], { cwd: dir });
+  assert.equal((await lint()).status, 0, 'the pin is its doc\'s size, so the budget passes while the index loads');
+
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), '{ not json');
+  const unread = await lint();
+  assert.equal(unread.status, 1, 'an index that did not load is a problem of its own');
+  assert.match(unread.stderr, /^budget: \.aidrian\/knowledge\/kb\.json: /mu, 'it names the read that failed');
+  assert.doesNotMatch(unread.stderr, /drop the pin|not an indexed doc/u, 'the doc of an unread index is not reported as gone');
+
+  // Two buckets may index one doc, and its budget uses the tags of both: with the bucket that tags it unread, the doc
+  // is still named, by the bucket that loaded, and reads as untagged, so another budget would decide it.
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  writeFileSync(path.join(dir, '.aidrian/knowledge/plain.json'), JSON.stringify({ dir: 'kb', description: 'The same doc, with no tag.', docs: { 'a.md': { summary: 'A.' } } }));
+  assert.equal((await lint()).status, 0, 'the two buckets together keep the doc tagged, at its pin');
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), '{ not json');
+  const halfRead = await lint();
+  assert.equal(halfRead.status, 1);
+  assert.doesNotMatch(halfRead.stderr, /drop the pin|is within its budget/u, 'a pin is not called stale while the bucket that tags its doc is unread');
+
+  // The same doc, where the untagged budget is the stricter one: judged as untagged it would be over a budget it is not
+  // held to, and its pin asked to come down to a size the tagged budget never objected to.
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 50, untaggedDocBytes: 10, enforce: 'fail', baseline: { 'kb/a.md': 40 } } } }));
+  const stricter = await lint();
+  assert.equal(stricter.status, 1);
+  assert.doesNotMatch(stricter.stderr, /over knowledge\.budgets\./u, 'no doc is judged over a budget while the bucket that tags it is unread');
+
+  // A setting of the local file that has nothing to do with the indexes leaves every bucket loaded, so it silences no
+  // doc over its budget: only a bucket that is missing does.
+  writeFileSync(path.join(dir, '.aidrian/knowledge/kb.json'), JSON.stringify({ dir: 'kb', description: 'Rules.', docs: { 'a.md': { summary: 'A.', tags: ['testing'] } } }));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: 20, enforce: 'fail' } } }));
+  writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ handoff: { background: 'nope' } }));
+  const unrelated = await lint();
+  assert.equal(unrelated.status, 1, 'the unpinned doc is still over its budget');
+  assert.match(unrelated.stderr, /^budget: kb\/a\.md: 40 bytes, over knowledge\.budgets\.taggedDocBytes \(20\)/mu);
+  rmSync(path.join(dir, '.aidrian.local.json'));
+
+  // A folder with no project folder lints the default budget, as it did before index errors became problems here.
+  const bare = tempDir(t);
+  const none = await cliCall(['lint', 'budget', '--project', bare], { cwd: bare });
+  assert.deepEqual([none.status, none.stdout, none.stderr], [0, 'budget: 0 of 16384 always-doc bytes\n', ''], 'a missing config.json is not an index that failed to load');
+});
+
 test('aidrian lint review: dead flow globs, a missing invariants doc, and a bad cite are errors; no invariants is a warning', (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-lint-review-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

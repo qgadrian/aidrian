@@ -12,17 +12,24 @@ const TAG = /^[a-z][a-z0-9_]*$/;
 // Every summary is read in search results and in the index, so it stays one short line.
 const SUMMARY_MAX = 160;
 
-// Returns { config, buckets, errors, warnings } for a project from lib/project.mjs, reading every knowledge source in order.
-// `errors` also holds the problems of the root files and of config.json, so one call checks everything an agent reads,
-// and `warnings` each key of the local file the plugin does not read.
+// Returns { config, buckets, errors, indexErrors, indexed, warnings } for a project from lib/project.mjs, reading every
+// knowledge source in order. `errors` also holds the problems of the root files and of config.json, so one call checks
+// everything an agent reads, and `warnings` each key of the local file the plugin does not read.
+// `indexErrors` are the errors of `errors` that left a bucket out: an index file that could not be read, and one whose
+// bucket id another file already defined. `indexed` is whether `buckets` is every bucket these sources define: false for
+// one of those errors, and for a folder of another version, whose indexes were not read at all.
+// A caller that judges the docs reports `indexErrors` and judges nothing unless `indexed`, so neither a project that is
+// not set up, whose `errors` say so and whose index holds nothing to miss, nor a setting of the local file that has
+// nothing to do with the indexes, passes as docs that are gone or as a verdict this call cannot give.
 // A project doc's path is relative to the project root; a local source's doc has its absolute path and its `source`.
 export function loadKnowledge(project) {
   const { config, errors: configErrors, warnings: configWarnings, current } = loadConfig(project);
   const errors = [...project.errors, ...configErrors];
   const buckets = [];
+  const indexErrors = [];
   const warnings = [...project.warnings, ...configWarnings];
   // A folder of another version may hold indexes of another shape; config.json already reports it.
-  if (!current) return { config, buckets, errors, warnings };
+  if (!current) return { config, buckets, errors, indexErrors, indexed: false, warnings };
   // The index file that defines each bucket id, as errors show it.
   const owners = new Map();
   for (const source of project.sources) {
@@ -35,17 +42,18 @@ export function loadKnowledge(project) {
         if (!bucket) continue;
         const shown = source.local ? `${source.label}/${source.index}/${name}` : `${source.index}/${name}`;
         if (owners.has(bucket.id)) {
-          errors.push(`${shown}: bucket "${bucket.id}" is already defined by ${owners.get(bucket.id)}`);
+          indexErrors.push(`${shown}: bucket "${bucket.id}" is already defined by ${owners.get(bucket.id)}`);
           continue;
         }
         owners.set(bucket.id, shown);
         buckets.push(bucket);
       }
     }
-    errors.push(...own.map((error) => (source.local ? `${source.label}: ${error}` : error)));
+    indexErrors.push(...own.map((error) => (source.local ? `${source.label}: ${error}` : error)));
     warnings.push(...ownWarnings.map((warning) => (source.local ? `${source.label}: ${warning}` : warning)));
   }
-  return { config, buckets, errors, warnings };
+  errors.push(...indexErrors);
+  return { config, buckets, errors, indexErrors, indexed: !indexErrors.length, warnings };
 }
 
 // A local source's optional config.json holds only `version`. Returns whether the source is of this plugin's version.
@@ -304,10 +312,15 @@ export function indexedPaths(buckets) {
 // `enforce` says what over budget does: "warn" prints a warning, and "fail" makes it an error, the `always` total above
 // `alwaysBytes` included. `baseline` pins docs that were over budget when "fail" came on, each at a size: a pinned doc
 // is a warning until it grows past its pin, which is an error under "fail". A pin above the doc's size, or on a doc
-// within budget or no longer indexed, is a warning to lower or drop it, so the pins only shrink.
+// within budget or no longer indexed, is an error under "fail" too, and a warning under "warn", so under "fail" every
+// pin states its doc's size now: a pin left above its doc is headroom to grow back to the old pin, which is the ratchet
+// going slack, and `lint budget --pin` lowers and drops pins to close it.
+// `complete` is whether `buckets` is every bucket the project indexes: false when an index could not be read, and then
+// only the `always` totals are reported, since the bucket that did not load may name a doc or carry the tags that decide
+// which budget a doc is held to. The caller reports that read failure; this check judges no doc off a partial index.
 // Returns { problems, warnings, summary, always, pins }: `always` is { bytes, budget, buckets: { <id>: bytes } }, for
 // aidrian report docs, and `pins` the baseline that pins every doc over budget now, at its size, for `lint budget --pin`.
-export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untaggedDocBytes = null, enforce = 'warn', baseline = {} }) {
+export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untaggedDocBytes = null, enforce = 'warn', baseline = {} }, { complete = true } = {}) {
   const size = (doc) => fileBytes(path.resolve(root, doc)) ?? 0;
   const fail = enforce === 'fail';
   const perBucket = buckets.map((bucket) => [bucket.id, bucket.always.reduce((sum, doc) => sum + size(doc), 0)]);
@@ -325,7 +338,11 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
   const pins = {};
   const pinned = new Set();
   const repin = 'run aidrian lint budget --pin';
-  for (const [doc, tags] of docs) {
+  // While a bucket is missing, no doc and no pin below is judged. That bucket may name a doc, and it may carry the tags
+  // that decide which budget a doc is held to, so every verdict here would be read off an index this check knows is
+  // partial: a doc within its tagged budget would be judged against the untagged one, and a pin the project needs would
+  // be named as one to drop. The caller reports the read that failed, which is the one thing to fix first.
+  for (const [doc, tags] of complete ? docs : []) {
     const bytes = size(doc);
     const [key, limit, why] = tags.length
       ? ['taggedDocBytes', taggedDocBytes, `every route to ${tags.join(', ')} reads it whole: split it into a short rule card and a reference, or drop its tags so only search finds it`]
@@ -340,12 +357,15 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
     }
     pinned.add(doc);
     if (bytes > pin) (fail ? problems : warnings).push(`${over}, and past its pin in knowledge.budgets.baseline (${pin}); a pinned doc may only shrink: ${why}`);
-    else if (bytes < pin) warnings.push(`${over}, pinned at ${pin} in knowledge.budgets.baseline: lower the pin to ${bytes}; ${repin}`);
+    // A pin above its doc holds the cap at the size the doc had when "fail" came on, so the bytes between them are
+    // headroom to grow back into: under "fail" the shrink and the lower pin land together, or the check fails.
+    else if (bytes < pin) (fail ? problems : warnings).push(`${over}, pinned at ${pin} in knowledge.budgets.baseline: lower the pin to ${bytes}, since the bytes below a pin are room to grow back; ${repin}`);
     else warnings.push(`${over}, pinned in knowledge.budgets.baseline: ${why}`);
   }
-  for (const doc of Object.keys(baseline).filter((each) => !pinned.has(each))) {
+  // Same headroom, where the doc fell under its budget or left the index: the pin would cap it at the old size again.
+  for (const doc of complete ? Object.keys(baseline).filter((each) => !pinned.has(each)) : []) {
     const state = docs.has(doc) ? 'is within its budget' : 'is not an indexed doc';
-    warnings.push(`knowledge.budgets.baseline pins ${doc}, which ${state}: drop the pin; ${repin}`);
+    (fail ? problems : warnings).push(`knowledge.budgets.baseline pins ${doc}, which ${state}: drop the pin; ${repin}`);
   }
   return { problems, warnings, summary, always: { bytes: total, budget: alwaysBytes, buckets: Object.fromEntries(perBucket) }, pins };
 }

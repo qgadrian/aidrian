@@ -27,6 +27,8 @@ const REPOSITORY = JSON.parse(readFileSync(path.join(ROOT, 'plugins/aidrian/plug
 const run = (args, cwd) => cliCall(args, { cwd, env: { ...process.env, XDG_STATE_HOME: XDG } });
 const runProcess = (args, cwd) => spawnSync(CLI, args, { cwd, encoding: 'utf8', env: { ...process.env, XDG_STATE_HOME: XDG } });
 const ok = (stdout) => stdout.split('\n')[0];
+// What aidrian check refused over, not what it warned or noted about: the errors print last, each with no prefix.
+const errorLines = (stderr) => stderr.split('\n').filter((line) => line && !line.startsWith('warning: ') && !line.startsWith('note: '));
 const stateLine = (stdout) => stdout.split('\n')[1].replace(/^state: /, '');
 // The record commands' refusal, which the check prints as a warning.
 const insideText = (top) => `the state folder is inside this repository's checkout ${top}, and the review record is read from it: in .aidrian/config.json, set "state": { "dir": null } for the default folder, or any folder outside every checkout of this repository, and commit that change alone in its own pull request, which gets no local review record, so the Human merges it. Once it lands, on each machine, from a clean checkout on the base branch, move the old folder's contents to the folder \`aidrian state\` prints.`;
@@ -129,10 +131,17 @@ test('knowledge.budgets.enforce "fail" makes an over-budget doc an error, and a 
   const grown = await check({ enforce: 'fail', baseline: { [doc]: largest - 1 } });
   assert.equal(grown.status, 1, 'a doc past its pin fails');
   assert.match(grown.stderr, new RegExp(`^${escaped}, and past its pin in knowledge\\.budgets\\.baseline \\(${largest - 1}\\); a pinned doc may only shrink`, 'mu'));
+  // The bytes between a pin and a smaller doc are room to grow back to the pin, so under "fail" a slack pin is an error.
   const slack = await check({ enforce: 'fail', baseline: { [doc]: largest + 10, 'docs/gone.md': 5 } });
-  assert.equal(slack.status, 0);
-  assert.deepEqual(slack.stderr.split('\n').slice(0, 2), [
-    `warning: ${over}, pinned at ${largest + 10} in knowledge.budgets.baseline: lower the pin to ${largest}; run aidrian lint budget --pin`,
+  assert.equal(slack.status, 1, 'a pin above its doc, and one on a doc that is gone, both fail');
+  assert.deepEqual(errorLines(slack.stderr), [
+    `${over}, pinned at ${largest + 10} in knowledge.budgets.baseline: lower the pin to ${largest}, since the bytes below a pin are room to grow back; run aidrian lint budget --pin`,
+    'knowledge.budgets.baseline pins docs/gone.md, which is not an indexed doc: drop the pin; run aidrian lint budget --pin',
+  ]);
+  const loose = await check({ baseline: { [doc]: largest + 10, 'docs/gone.md': 5 } });
+  assert.deepEqual([loose.status, errorLines(loose.stderr)], [0, []], 'under the default "warn" the same two pins only warn');
+  assert.deepEqual(loose.stderr.split('\n').slice(0, 2), [
+    `warning: ${over}, pinned at ${largest + 10} in knowledge.budgets.baseline: lower the pin to ${largest}, since the bytes below a pin are room to grow back; run aidrian lint budget --pin`,
     'warning: knowledge.budgets.baseline pins docs/gone.md, which is not an indexed doc: drop the pin; run aidrian lint budget --pin',
   ]);
 
@@ -1085,6 +1094,21 @@ test('check fails on an index whose dir does not exist, apart from one outside t
   writeFileSync(file, readFileSync(file, 'utf8').replace('"dir": "docs/knowledge/product"', '"dir": "docs/gone"'));
   const { status, stderr } = await run(['check'], dir);
   assert.deepEqual([status, stderr], [1, `.aidrian/knowledge/product.json: "dir": "docs/gone" does not exist (relative to ${dir})\n`]);
+});
+
+test('check reports an index it could not read, and calls no pin of that index a doc that is gone', async (t) => {
+  const dir = exampleRepo(t);
+  // The largest tagged doc, so it alone is over the budget below, pinned at its size: nothing but the unread index
+  // can decide either run.
+  const doc = 'docs/knowledge/engineering/branches-and-reviews.md';
+  const bytes = statSync(path.join(dir, doc)).size;
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { budgets: { taggedDocBytes: bytes - 1, enforce: 'fail', baseline: { [doc]: bytes } } } }));
+  assert.deepEqual([(await run(['check'], dir)).status, errorLines((await run(['check'], dir)).stderr)], [0, []], 'the pinned doc passes while its index loads');
+  writeFileSync(path.join(dir, '.aidrian/knowledge/engineering.json'), '{ not json');
+  const unread = await run(['check'], dir);
+  assert.equal(unread.status, 1);
+  assert.match(errorLines(unread.stderr).join('\n'), /^\.aidrian\/knowledge\/engineering\.json: /mu, 'it names the read that failed');
+  assert.doesNotMatch(unread.stderr, /drop the pin|not an indexed doc/u, 'the pinned doc of an unread index is not reported as gone');
 });
 
 test('check fails on an index whose dir is not a folder inside the project', async (t) => {

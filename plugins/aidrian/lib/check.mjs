@@ -148,8 +148,9 @@ export const commands = {
         console.error(noProjectMessage(start));
         return 1;
       }
-      const { config, buckets, errors, warnings } = loadKnowledge(project);
-      const budgets = checkBudgets(project.root, buckets, config.knowledge.budgets);
+      const { config, buckets, errors, indexed, warnings } = loadKnowledge(project);
+      // An index that did not load leaves out docs: its error says so, and the budgets then judge no doc by that absence.
+      const budgets = checkBudgets(project.root, buckets, config.knowledge.budgets, { complete: indexed });
       errors.push(...budgets.problems);
       errors.push(...(loadTerms(project, config)?.errors ?? []));
       // The private words file: never its text, only where it is wrong.

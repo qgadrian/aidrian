@@ -12,14 +12,25 @@ costs more, and lets it hand off, ask, or carry on. This page is the feature in 
 - The [config](#config): `session.handoff` in config.json.
 - The [skills](#the-skills) that write and read the brief: `session-handoff` and `session-continue`.
 
-Both hooks run in Claude Code's main session only, and read its transcript. A subagent, another host, or a transcript
-with no Claude Code usage gets nothing. [hooks.md](hooks.md#session-length) lists them with the other hooks.
+Each host runs a different part of this, and only ever for the main session; a subagent gets nothing on any host:
+
+| Host | Stop reminder | Plan offer |
+| --- | --- | --- |
+| Claude Code | Reads the transcript: the cost ratio and the `maxTokens` ceiling | Yes, at `ExitPlanMode` |
+| OpenCode | At root idle, from a [context sample](providers/opencode.md#hooks) of the last completed response, so only `maxTokens` applies; a bridge given a history reader gets the cost ratio too | No: no plan-approval event |
+| Codex | Nothing: its rollout is not read and it supplies no context sample | No |
+
+Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,
+so with `maxTokens` at its default of 0 such a session is never reminded.
+[hooks.md](hooks.md#session-length) lists them with the other hooks.
 On a stop where the [announce check](hooks.md#announced-work) sends the agent back, the reminder waits for the next stop.
 
 ## The reminder
 
-When the main session ends a turn, the Stop hook reads its transcript and computes the cost ratio `r`:
-how many times more each call costs here than it would in a fresh session.
+When the main session ends a turn on a host that supplies its usage history, as Claude Code's transcript does, the
+Stop hook reads that history and computes the cost ratio `r`: how many times more each call costs here than it would
+in a fresh session. On a host that supplies only a context sample, as OpenCode's default bridge does, there is no `r`,
+and only the token ceiling below can fire.
 Once `r` reaches `costRatio`, and again each time it doubles since the last firing in `ask` mode, or climbs a step
 of `max(costRatio − 1, 1)` in `auto`, the hook sends the agent back for one more turn, with `r` and an estimate of `N`,
 the calls the work left must take before a handoff pays back, such as:
@@ -114,9 +125,10 @@ at `costRatio`, at the session's current compactions. A marker from v0.28.0 to v
 firing at `costRatio`, and a `ratio` of 0 is none.
 The `SessionEnd` hook deletes the marker; a new session starts fresh.
 
-**Compaction.** A compaction writes a `compact_boundary` entry into the same transcript, under the same session id.
-When the transcript holds more of them than the marker's `compactions`, both triggers reset first,
-so a compacted session is reminded again once `r` climbs back to `costRatio`.
+**Compaction.** On Claude Code a compaction writes a `compact_boundary` entry into the same transcript, under the same
+session id. When the transcript holds more of them than the marker's `compactions`, both triggers reset first,
+so a compacted session is reminded again once `r` climbs back to `costRatio`. From a context sample, a changed
+completed compaction id resets the ceiling instead, and a missing one keeps the last known.
 
 ## The plan offer
 
@@ -1354,7 +1366,7 @@ after a hash of the first and the last 64 KiB it folded before shows they are un
 place there, at the same length included, is folded again from the start ([Local state](project-folder.md#local-state)).
 A warm call reads those two windows, not every byte folded before, so it costs the same at any transcript size;
 a rewrite confined to the middle goes unseen, which display data allows, since a transcript is only appended to.
-Like the reminder, the handoff section is verified on Claude Code transcripts only.
+Like the reminder's cost trigger, the handoff section is verified on Claude Code transcripts only.
 It needs the session's folder in the state folder, so when the state folder is inside a checkout of
 the repository, the main checkout or any linked worktree, as with `state.dir` set to a folder in the repository, or a
 relative `state.dir` of a project below the repository root, which resolves against that root,
@@ -2083,8 +2095,8 @@ The file is read only when it is this user's own regular file, no link, that no 
 in a state folder inside no checkout of the repository, so no branch supplies it, that it and every folder above let no
 other user replace ([Local state](project-folder.md#local-state)). The hooks and the snapshot hold it to the same rule,
 `samplesFolder`. Any other gives no samples, so `B` is the config value or 44,000.
-A read is one small file, so no stop and no snapshot scans transcripts. Like the reminder, the samples come from
-Claude Code transcripts only: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
+A read is one small file, so no stop and no snapshot scans transcripts. Like the reminder's cost trigger, the samples come
+from Claude Code transcripts only: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
 host with no transcripts records none and uses the config value or 44,000.
 `aidrian session snapshot --json` shows the value in use as `handoff.resume`.
 

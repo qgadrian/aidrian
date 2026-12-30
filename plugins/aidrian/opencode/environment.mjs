@@ -120,3 +120,31 @@ export function addGuardSetup(event, setup) {
 // `env` with this setup's identifier and claim, the environment the bridge runs its guards with. Only the host process
 // writes it, which is what makes the claim the bridge's own.
 export const withGuardSetup = (env, setup, claim) => ({ ...env, [GUARD_SETUP_VAR]: setup, [GUARD_CLAIM_VAR]: JSON.stringify(claim) });
+
+// `env` without either variable, for every environment of a setup that publishes nothing. AN INHERITED VALUE IS THE
+// WHOLE REASON THIS EXISTS: the service may have been started from a shell some other setup gave an identifier to, and
+// a copy of the service environment then carries it. Left in place it would make a default install, or one whose hooks
+// OpenCode refused, announce configured merge in the session's own start line while the installer delivers the refusing
+// bodies, and a guard of such a setup could write a record a reader then matches, since the claim would be inherited
+// too. The publishing path overwrites both, so only the paths that publish nothing need this, and they need it on
+// every environment they hand out.
+export function withoutGuardSetup(env) {
+  const copy = { ...env };
+  delete copy[GUARD_SETUP_VAR];
+  delete copy[GUARD_CLAIM_VAR];
+  return copy;
+}
+
+// Takes either variable out of a shell's environment, as addGuardSetup puts one in, and returns normally whatever fails
+// inside it. Every shell of a setup that published nothing gets this, so a shell never inherits another setup's
+// identifier through the service.
+export function clearGuardSetup(event) {
+  try {
+    const vars = event?.env;
+    if (typeof vars !== 'object' || vars === null) return;
+    delete vars[GUARD_SETUP_VAR];
+    delete vars[GUARD_CLAIM_VAR];
+  } catch {
+    // A shell whose environment cannot be changed starts as it would without the plugin.
+  }
+}

@@ -83,13 +83,15 @@ const traceLines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').trim
 const receiptLine = (file) => traceLines(file).filter(({ step }) => step === 'receipt').map(({ status }) => status);
 
 // The bridge set up on a fake context and spawn, with the optional session guards unless `guards` says otherwise.
-async function bridge(name, { context = fakeContext(), guards = SESSION_GUARDS, events = BLOCKING, ...seams } = {}) {
+// `env` is the service's own environment, which a case may give variables of its own; the trace file is always this
+// run's, so a case that supplies one cannot silently take the trace away and leave `receipt()` empty.
+async function bridge(name, { context = fakeContext(), guards = SESSION_GUARDS, events = BLOCKING, env = ENV, ...seams } = {}) {
   const trace = path.join(ROOT, `trace-${name}.jsonl`);
   const notices = [];
   const spawn = fakeSpawn();
   // The word setup hands back is the one the installer keys its delivered skill text on, and it is the same word the
   // `receipt` trace line carries: two reporters of one fact, which must never disagree.
-  const answer = await bridgeSetup(context, { spawn: spawn.spawn, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+  const answer = await bridgeSetup(context, { spawn: spawn.spawn, env: { ...env, AIDRIAN_OPENCODE_TRACE: trace },
     node: '/opt/node22/bin/node', bin: BIN, guards, events, notices, ...seams });
   assert.ok(['registered', 'unregistered'].includes(answer), `setup answered ${JSON.stringify(answer)}`);
   const traced = receiptLine(trace);
@@ -176,6 +178,64 @@ test('a setup that published nothing leaves the start script no identifier, so i
     assert.notDeepEqual(run.receipt(), ['registered'], name);
     assert.equal((await startEnv(run))[GUARD_SETUP_VAR], undefined, name);
   }
+});
+
+// The other half of the start-environment question, and the half a mutation that only adds the identifier can never
+// find: the environments a setup hands out are COPIES OF THE SERVICE'S, and a service started from a shell some other
+// setup gave an identifier to carries one. Left in place on a path that publishes nothing, it makes a default install,
+// or one whose hooks OpenCode refused, announce configured merge in the session's own start line while the installer
+// delivers the refusing bodies; and because the claim would be inherited too, a guard of such a setup could write a
+// record a reader then matches. Every path that publishes nothing therefore clears both variables.
+const INHERITED = Object.freeze({ ...ENV, [GUARD_SETUP_VAR]: 'e'.repeat(32), [GUARD_CLAIM_VAR]: JSON.stringify({ host: '9.9.9', scripts: DIGESTS }) });
+
+test('an inherited identifier is cleared on every path that publishes nothing, and replaced on the one that does', async () => {
+  // Refused blocking hook, refused shell callback, and a default install: each inherits both variables and must hand
+  // out neither, to the start script, to a shell, or to a guard's own process.
+  for (const [name, shellReached, options] of [['inherited-no-guard', true, { context: fakeContext({ refuse: ['execute.before'] }), events: START_ROUTED }],
+    ['inherited-no-shell', false, { context: fakeContext({ refuse: ['create.before'] }), events: START_ROUTED }],
+    ['inherited-default', true, { guards: GUARDS, events: Object.freeze({ SessionStart: 'context' }) }]]) {
+    const run = await bridge(name, { env: INHERITED, ...options });
+    assert.notDeepEqual(run.receipt(), ['registered'], name);
+    const start = await startEnv(run);
+    assert.equal(start[GUARD_SETUP_VAR], undefined, `${name}: the start script inherited an identifier`);
+    assert.equal(start[GUARD_CLAIM_VAR], undefined, `${name}: the start script inherited a claim`);
+    const shell = shellEnv(run.context, { ...INHERITED });
+    if (shellReached) {
+      // A shell of such a setup carries neither, whatever the service was started from.
+      assert.equal(shell[GUARD_SETUP_VAR], undefined, `${name}: a shell inherited an identifier`);
+      assert.equal(shell[GUARD_CLAIM_VAR], undefined, `${name}: a shell inherited a claim`);
+    } else {
+      // The one case the plugin cannot reach: with `create.before` refused there is no callback, so a shell starts
+      // exactly as the service handed it over, inherited variables and all. That is a limit of the host's registration
+      // and not something this fix can close, and it is why the start script is cleared at its own spawn site rather
+      // than relying on a shell callback that may never register. The reader of such a shell's receipt is the shell's
+      // own `aidrian`, which this setup also failed to put on its PATH, so nothing of this setup reaches it.
+      assert.equal(shell[GUARD_SETUP_VAR], INHERITED[GUARD_SETUP_VAR], `${name}: the refused callback changed a shell anyway`);
+      assert.match(run.notices.join('\n'), /create\.before hook/u, name);
+    }
+  }
+  // The blocking hook registered but the shell callback refused is the one of those three that still runs a guard, so
+  // its guard's own process must carry neither: with both inherited, `noteGuardFiring` would have written a record.
+  const lost = await bridge('inherited-no-shell-guard', { env: INHERITED, context: fakeContext({ refuse: ['create.before'] }) });
+  const guard = await guardEnv(lost);
+  assert.equal(guard[GUARD_SETUP_VAR], undefined, 'a guard of a setup that published nothing inherited an identifier');
+  assert.equal(guard[GUARD_CLAIM_VAR], undefined);
+  const state = { XDG_STATE_HOME: path.join(ROOT, 'inherited-state') };
+  assert.equal(noteGuardFiring('ses_inherited', { env: { ...guard, ...state } }), null, 'such a guard wrote a record');
+  assert.equal(existsSync(receiptFolder(state)), false);
+  // And the publishing path replaces the inherited value rather than keeping it: the identifier a shell, a guard and
+  // the start script carry is this setup's own, and none of them is the one that was handed down.
+  const published = await bridge('inherited-published', { env: INHERITED, events: START_ROUTED });
+  assert.deepEqual(published.receipt(), ['registered']);
+  const mine = shellEnv(published.context, { ...INHERITED })[GUARD_SETUP_VAR];
+  assert.match(mine, SETUP_ID);
+  assert.notEqual(mine, INHERITED[GUARD_SETUP_VAR], 'the inherited identifier was handed on as this setup`s own');
+  assert.equal((await startEnv(published))[GUARD_SETUP_VAR], mine);
+  // The claim is read from a setup that routes no start, so the first spawn of the blocking hook is the guard's own
+  // rather than the start script's: `guardEnv` takes the first call, and with a start routed that is the start.
+  const guarded = await bridge('inherited-published-guard', { env: INHERITED });
+  assert.deepEqual(JSON.parse((await guardEnv(guarded))[GUARD_CLAIM_VAR]), { host: APP.version, scripts: DIGESTS },
+    'the claim is this setup`s own reading, never the inherited one');
 });
 
 test('a setup that cannot say which host version it runs under writes unknown, never a guess', async () => {

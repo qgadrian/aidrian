@@ -59,7 +59,7 @@ import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, skipped } from './call.mjs';
-import { absolute, addBin, addGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup } from './environment.mjs';
+import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
 import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
@@ -121,13 +121,18 @@ async function registerAll(context, seams) {
   const trace = tracer(env);
   // Only tests supplying a synthetic event map may exercise arbitrary scripts.
   const routes = routesOf(routesFile, scripts, events, trace, notices, seams?.events ? null : guards);
-  // The environment of a start script: the service's, with bin/ on its PATH as a shell has it.
-  const startEnv = { ...env };
+  // The environment of a start script: the service's, with bin/ on its PATH as a shell has it, and with any guard
+  // variable the service inherited taken out. It is put back below only if this setup publishes one, so a default
+  // install, or one whose hooks were refused, can never announce configured merge off a value it was handed.
+  const startEnv = withoutGuardSetup(env);
   addBin({ env: startEnv }, bin);
   const runner = {
     // Only the embedded entry supplies message.list.
     historyClient: typeof seams?.client?.message?.list === 'function' ? seams.client : null,
-    context, env, startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
+    // `env` is the guards' own environment, and it starts without an inherited identifier or claim for the same reason:
+    // a guard that ran under a setup which published nothing must write no record, and `noteGuardFiring` writes none
+    // without both. The publishing path below replaces it with one that carries this setup's own.
+    context, env: withoutGuardSetup(env), startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,
     observeShellCall: seams?.observeShellCall,
     shellWakeTurn: seams?.shellWakeTurn,
@@ -169,6 +174,10 @@ async function registerAll(context, seams) {
   // known hands out nothing in the meantime, and never anything for a setup that published nothing at all.
   let published = false;
   const shellHook = (event) => {
+    // Every shell is cleared first: one started from a service that inherited an identifier would otherwise carry it,
+    // and read a record of a setup that is not this one as its own. Only then is this setup's own put in, and only
+    // where the PATH took `bin`, since a shell that cannot run `aidrian` reaches no reader.
+    clearGuardSetup(event);
     if (addBin(event, bin) && published) addGuardSetup(event, setup);
   };
   const injected = await register(() => context.shell.hook('create.before', shellHook));

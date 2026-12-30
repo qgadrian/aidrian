@@ -107,11 +107,14 @@ const IMPORTERS = {
   'plugins/aidrian/scripts/hook-mcp-github.mjs': ['noteGuardFiring'],
   'plugins/aidrian/lib/pr-auto-merge.mjs': ['hostGuardReceipt', 'writesGuardReceipt'],
   'plugins/aidrian/scripts/hook-session-start.mjs': ['mergeGuardDelivery'],
-  'scripts/opencode-readiness.mjs': ['mergeGuardDelivery'],
 };
 
-test('only the guards, the gate and the two delivery readers import the receipt module, each taking only its own names', () => {
+test('only the guards, the gate and the start line import the receipt module, each taking only its own names', () => {
+  // The repository's own scripts folder is walked and holds no importer: the readiness report was briefly one, and was
+  // taken off the word because it answers for the process that asks while that report is about a directory. The walk
+  // stays, because the rule claimed every importer while scanning the plugin tree alone.
   assert.ok(outsideModules.includes('scripts/opencode-readiness.mjs'), 'the repository`s own scripts folder is really walked');
+  assert.ok(outsideModules.length > 10, `only ${outsideModules.length} modules were walked outside the plugin`);
   const imports = SCANNED.filter(([, file]) => IMPORTS.test(readFileSync(file, 'utf8'))).map(([rel]) => rel);
   assert.deepEqual(imports.sort(), Object.keys(IMPORTERS).sort(),
     'the guards write, the gate reads and the delivery readers word the text; nothing else in either tree may import it');

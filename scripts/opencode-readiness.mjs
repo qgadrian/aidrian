@@ -4,7 +4,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { parseArgs, promisify } from 'node:util';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
-import { mergeGuardDelivery } from '../plugins/aidrian/lib/guard-receipt.mjs';
 import { readCatalog } from '../plugins/aidrian/opencode/agents.mjs';
 import { projectSkillId } from '../plugins/aidrian/opencode/skill-catalog.mjs';
 import { applyChoices, coordinator, inspectRoles, nativeRoles, OutsideProfile, validProfileName } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -66,14 +65,17 @@ function agentStates(ids, data, catalog) {
 // What this host does not offer, read from the adapter's own declarations so the report cannot drift from the host.
 // Each line names the capability and nothing else: what a session would have been able to do with it is not a readiness
 // fact, and a report that guessed at one would be read as a plan.
-// The merge-guard line is keyed on the same vocabulary the delivered skill text and the session's start line are
-// (`mergeGuardDelivery`), so a report run from a shell of a setup that registered its guards stops naming a gap the
-// configuration closed. It reads the setup identifier's presence and no record, so it says which text this host
-// delivers and never that a merge would be permitted, which stays the gate's answer.
-export function unsupportedCapabilities(capabilities = opencode.capabilities, { env = process.env } = {}) {
+// The merge-guard line answers from the adapter and from nothing else, as every other line here does. It was briefly
+// keyed on `mergeGuardDelivery` over this process's environment, which answers for THE SHELL THAT RAN THE REPORT while
+// every other answer here is about the directory asked for: an operator running the documented command in a plain
+// terminal would have read a gap for a configured service, and a shell carrying an identifier would have hidden one for
+// a default directory. Both directions are wrong, and no environment this script can read settles whether a service
+// registered its guards. So the line states the condition instead: unconditional delivery is absent here, and whether a
+// conditional one is live is this install's own answer, which the session's start line and the delivered skills key on.
+export function unsupportedCapabilities(capabilities = opencode.capabilities) {
   const lines = [];
   if (capabilities.transcripts === false) lines.push('capability transcripts');
-  if (mergeGuardDelivery({ capabilities }, { env }) === 'none') lines.push('capability merge guard');
+  if (capabilities.mergeGuard !== true) lines.push(capabilities.mergeGuardReceipt === true ? 'capability merge guard unless configured' : 'capability merge guard');
   if (!capabilities.handoffContinue?.routes?.length) lines.push('capability handoff continuation');
   if (capabilities.backgroundSessions?.unsupported) lines.push('capability background sessions');
   if (!capabilities.projectStart) lines.push('capability confined project start');

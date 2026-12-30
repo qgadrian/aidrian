@@ -18,8 +18,9 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   Which of those a session here reaches is this machine's install and not the host: while this repository's own install
   asks for no session guards, its OpenCode sessions write no receipt at all, their start line forbids every merge, and
   the merge skills that host receives describe none. An install that asks for the guards, and whose setup registered
-  them, changes all three at once — the start line names the gate as the decider and the two merge skills arrive with
-  their shared steps ([configured merge](providers/opencode.md#the-merge-gates-host-row)) — and the gate is then what
+  them, changes two of the three — the start line names the gate as the decider and the two merge skills arrive with
+  their shared steps, while `autopilot` keeps a body that stops at the draft
+  ([configured merge](providers/opencode.md#the-merge-gates-host-row)) — and the gate is then what
   decides, row by row. No session here turns it on: an entry gains that option only when a person edits it.
   A receipt is evidence of one judged call, never a clearance.
 - A session runs the plugin version installed on its machine, never the branch it edits.

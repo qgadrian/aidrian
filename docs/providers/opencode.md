@@ -4556,7 +4556,7 @@ that advice is shown nowhere; the probes ask for the refused thing on purpose.
 
 | Area | Available in the installed plugin | Verified separately or still missing |
 |---|---|---|
-| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act. On a default install the bodies the catalog delivers for the merge skills describe no merge; on a [configured install](#the-merge-gates-host-row) the three merge skills are delivered their shared steps instead, and the gate, not the text, is what decides. The gate's host row refuses here except on the one evidence below, and every other row of it still decides. |
+| Startup and skills | Session start guidance and [available skills](../agents-and-skills.md) | Ten skills load by explicit ID outside initial guidance, both merge skills, `lesson-triage` and `autopilot` among them. Loading grants no permission to act. On a default install the bodies the catalog delivers for the merge skills describe no merge; on a [configured install](#the-merge-gates-host-row) the two merge skills are delivered their shared steps instead, and the gate, not the text, is what decides. `autopilot` keeps its replaced body in either case. The gate's host row refuses here except on the one evidence below, and every other row of it still decides. |
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells, a plugin loaded after this one, or a setup that registered nothing. Those three paths stay uncovered in every install. `aidrian check` reads OpenCode's config files alone, so it reports what an install is configured for and never that a callback is live: the default install and an opt-in each report their own clause, read from the plugin entry's `options` (`sessionGuardsOption` in `lib/hosts/opencode-setup.mjs`), and an opt-in whose setup registered nothing reports as the opt-in it is written as, since no config file shows a registration took effect; that path is named uncovered rather than claimed about. A config file the check cannot parse is refused by name, not read as this host being absent, and leaves the option unknown rather than reported as asked for or not. Of those three paths, the plugin loaded after this one is the one those same files can show: the check names each plugin entry they order after this plugin's, in a `host.plugins:` warning (`laterPlugins`, [Limits](#limits)), and says nothing there either of whether one of them ran or changed a call. Turning them on authorizes no merge by itself; it is the precondition of the [guard receipt](#the-merge-gates-host-row), which is one row of the merge gate and no clearance for the rest. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
@@ -4596,13 +4596,15 @@ copy or plugin version, or a guard script whose bytes on disk are no longer the 
 reader refuses, which says nothing either way about whether the guards are running.
 
 **What a configured install is, and what it is not.** An install that carries `"sessionGuards": true` and whose setup
-registered both halves is what this page calls configured, and three surfaces key on that one word
+registered both halves is what this page calls configured, and two surfaces key on that one word
 (`mergeGuardDelivery` in `lib/guard-receipt.mjs`, the only place it lives): the session's start line, which names
-`aidrian pr auto-merge` as the decider instead of forbidding every merge; the skills this host is delivered, where the
-three merge skills take their shared steps and shared one-line descriptions with a notice of their own in place of the
-replaced bodies below; and the readiness report, which stops naming the merge guard as a gap. None of the three permits
-anything: each reads whether this process carries a setup identifier at all, which is not a secret and grants nothing,
-and the gate still reads a state. A session that forged that identifier would change the sentences it is shown and gain
+`aidrian pr auto-merge --check --json` as the decider instead of forbidding every merge, and says to act on its exit
+status and its `route` field alone, since that command prints an assembled merge command on exit 4 and its refusal text
+can quote a pull request body; and the skills this host is delivered, where the two merge skills take their shared
+steps and shared one-line descriptions with a notice of their own in place of the replaced bodies below. `autopilot` is
+not one of them, and the readiness report is not keyed on this at all, each for its own reason below. Neither surface
+permits anything: each reads whether this process carries a setup identifier at all, which is not a secret and grants
+nothing, and the gate still reads a state. A session that forged that identifier would change the sentences it is shown and gain
 not one row of the gate.
 
 > Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
@@ -4624,10 +4626,10 @@ command is ever handed to a person to fill in.
 
 **One accepted residual of the delivered text.** A configured install delivers `pr-auto-merge` with the shared skill's
 own model invocation, because the shared skill carries no `disable-model-invocation` and every other host offers it
-that way; the other two merge skills declare it and stay manual here as everywhere. So on this host that one skill may
+that way; `pr-merge-when-green` declares it and stays manual here as everywhere. So on this host that one skill may
 be loaded without a person naming it, and the configured notice still heads it. The alternative, setting it manual here
 alone, would be a second divergence to maintain for no gain: loading it authorizes nothing, and the gate refuses before
-anything happens. `test/configured-merge.test.mjs` pins the invocation of all three, and that this residual is recorded.
+anything happens. `test/configured-merge.test.mjs` pins the invocation of both, and that this residual is recorded.
 
 What the row does **not** become is a merge permission. It is one row. The team's `github.autoMerge.allow` on both
 branches, this machine's own switch, [merge trust](../review.md#merge-trust), the review record, the checks gate, the
@@ -4991,7 +4993,11 @@ deliberate, and smaller than a command printed without the checks that would jus
 
 **Which install receives which of these.** Everything below is what a **default** install receives, and what an install
 whose setup registered its guards receives for `lesson-triage`, whose replacement answers a different problem and is
-unconditional. For `pr-auto-merge`, `pr-merge-when-green` and `autopilot` a configured install receives the shared steps
+unconditional, and for `autopilot`, whose replacement is unconditional for the reason under the host row: its shared
+body's premise is that the Human is away, and nothing in loading a skill records the unattended hold the gate reads, so
+delivering it would invite the operator to leave a session the gate then classifies as attended, which skips merge
+trust and leaves the machine switch writable. For `pr-auto-merge` and `pr-merge-when-green` a configured install
+receives the shared steps
 and the shared one-line description instead, headed by one notice of its own that says the gate's host row is answerable
 here, that `aidrian pr auto-merge --check --json` is the only thing that permits a merge, and what configured merge does
 and does not mean ([the host row](#the-merge-gates-host-row)). The installer keys that on the registration the bridge

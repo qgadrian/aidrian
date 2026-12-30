@@ -36,7 +36,7 @@ import { recordsFolder, remoteStateDirs, stateDir } from '../project.mjs';
 import { originRepo, repoName } from '../remotes.mjs';
 import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, recordedFindings, recordFindings } from './findings.mjs';
 import { keepHuman, keepStandIns, keepWork, reconcilePasses, sameReview } from './record-merge.mjs';
-import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, plainChecker, postedCopy, untextedBlocking, WITHHELD } from './publish.mjs';
+import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, NO_JUDGE, plainChecker, postedCopy, SESSION_VERDICT, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
 import { ruledLines } from './settled.mjs';
 import { splitPasses } from './split.mjs';
@@ -1318,11 +1318,21 @@ export const WAIVER_HEADING = '**Merge guard waivers:**';
 // Every judge verdict recorded for the merge guard (`waivers`, lib/review/waiver.mjs): a blank line, the heading, and
 // one line per entry; nothing when there is none. The judge's word, so each line says it is no proof. A reason shows
 // only where the copy holds it.
+// Who ruled comes from the entry's own `judge`, as an overrule's and an acceptance's `by` do: the judge named, or a
+// marker the copy put in its place, whose words are written here and not taken from the copy (publish.mjs judgeName).
+// An entry the copy says nothing of names nobody. The line said `by a judge` of every entry, whatever it held, which is
+// false of a verdict the session recorded itself, and the one field a reader of a waiver reads is who ruled it.
+const waiverJudge = (entry) => {
+  if (typeof entry.judge !== 'string') return '';
+  if (entry.judge === JUDGE_RULING) return ' by a judge';
+  return entry.judge === SESSION_VERDICT ? ` by ${NO_JUDGE}` : ` by ${clip(entry.judge)}`;
+};
+
 export function waiverLines(copy) {
   const waivers = (Array.isArray(copy?.waivers) ? copy.waivers : []).filter(isObject);
   if (!waivers.length) return [];
   return ['', WAIVER_HEADING, ...waivers.map((entry) =>
-    `- ${clip(entry.kind ?? 'unknown')} on \`${String(entry.head).slice(0, 7)}\`: ${clip(entry.verdict ?? 'unknown')} by ${clip(entry.judge ?? 'a judge')}${typeof entry.reason === 'string' ? `: ${clip(entry.reason)}` : ''} (an audit entry, not proof)`)];
+    `- ${clip(entry.kind ?? 'unknown')} on \`${String(entry.head).slice(0, 7)}\`: ${clip(entry.verdict ?? 'unknown')}${waiverJudge(entry)}${typeof entry.reason === 'string' ? `: ${clip(entry.reason)}` : ''} (an audit entry, not proof)`)];
 }
 
 export const DELEGATION_HEADING = '**Round limit, left to the session:**';

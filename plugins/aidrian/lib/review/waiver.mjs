@@ -1,4 +1,5 @@
-// `aidrian pr waive <PR> --verdict waive|refuse --reason TEXT [--head SHA]`: a judge's verdict, recorded in the review
+// `aidrian pr waive <PR> --verdict waive --reason TEXT --judge AGENT_ID [--head SHA]`, or `--verdict refuse` with
+// `--judge` optional (parseWaive): a judge's verdict, recorded in the review
 // record (lib/review/state.mjs) under `waivers`, that the merge guard (lib/rules/github/merge-review.mjs) may take in place
 // of the Human's answer to the merge guard's question, so an unattended run can finish. docs/config.md#unattended-waiver.
 //
@@ -19,7 +20,9 @@
 // dispatched at all (waiver-stand.mjs): `aidrian pr waive --gate`, and the `waiver` the review step reports at the cap,
 // which `aidrian pr extend --verdict land` asks again before it records a `waive` here (appendVerdict). Each holds a
 // project run to WAIVED_MERGES. The guard and auto-merge
-// each take a verdict only for the judge the recording session's dispatch log shows (judgeProblem). A merge no Human
+// each take a verdict only for the judge the recording session's dispatch log shows (judgeProblem), and the entry names
+// that judge by the agent type of its own dispatch row, so the record says who ruled and not only that someone did
+// (appendVerdict); a `waive` that names no judge at all is refused outright. A merge no Human
 // attends still meets every merge-trust check; the waiver lifts only the `round_limit` stop, and a project run's waived
 // merge is taken from its budget only after those checks pass (readWaiver `take`).
 //
@@ -55,6 +58,7 @@ import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, LATE_ACCEPTED, noHigher, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads, holdToBase } from './in-force.mjs';
+import { JUDGE_AGENT, NO_JUDGE } from './publish.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
 import { heldWaiver } from './settled.mjs';
@@ -88,8 +92,10 @@ export const READ_TIMEOUT_MS = 1000;
 export const VIEW_TIMEOUT_MS = 3000;
 const VIEW_FIELDS = 'number,headRefOid,baseRefName,url';
 
-// `aidrian pr waive <PR> --verdict waive|refuse --reason TEXT [--head SHA] [--judge AGENT_ID]`: { pr, verdict, reason,
-// head, judge }; or `aidrian pr waive <PR> --gate [--json]`: { pr, gate: true, json }.
+// `aidrian pr waive <PR> --verdict waive --reason TEXT --judge AGENT_ID [--head SHA]`, or `--verdict refuse` with
+// `--judge` optional: { pr, verdict, reason, head, judge }. A `waive` with no judge is refused where the verdict is
+// written (appendVerdict), the one place that reads the dispatch log. Or `aidrian pr waive <PR> --gate [--json]`:
+// { pr, gate: true, json }.
 export function parseWaive(args) {
   const [ref, ...rest] = args;
   const match = /^#?(\d+)$/u.exec(ref ?? '') ?? /\/pull\/(\d+)/u.exec(ref ?? '');
@@ -148,14 +154,23 @@ function itemProblem(item, stageOf) {
 }
 
 // The agent a waiver's judge is, as a host names it in the dispatch log: the plugin's code-reviewer, or a project's.
-const JUDGE_TYPE = /^(?:aidrian[:-])?code-reviewer$/u;
-// Why the verdict `entry` names no judge this session dispatched, or null: the recording session's dispatch log
-// (`config`'s state folder) must hold a `dispatch` row of that session for the agent id `entry.judge_id`, a
-// code-reviewer, at or after the cap's outcome and at or before the verdict. `aidrian pr auto-merge` and the merge guard
+// One definition, in publish.mjs, where the posted copy reads the same shape to tell a judge's verdict from the
+// session's own (judgeMarker): two would drift, and the copy would then credit a judge this file never took one from.
+const JUDGE_TYPE = JUDGE_AGENT;
+// Why the verdict `entry` names no judge this session dispatched, or null. `aidrian pr auto-merge` and the merge guard
 // each ask it of the verdict they take, so one recorded with no `--judge` never stands.
-export function judgeProblem({ project, config, state, entry }) {
+export const judgeProblem = (args) => judgeDispatch(args).problem ?? null;
+
+// The dispatch the verdict `entry`'s judge came from: { row }, or { problem }, judgeProblem's sentence. The recording
+// session's dispatch log (`config`'s state folder) must hold a `dispatch` row of that session for the agent id
+// `entry.judge_id`, a code-reviewer, at or after the cap's outcome and at or before the verdict. That row is also where
+// the judge's name comes from when the verdict is recorded (appendVerdict): `--judge` gives an id and never a name, so
+// no caller names its own judge. The row's `agent_type` passed JUDGE_TYPE, which is anchored on three fixed strings, so
+// the record and the summary comment take it as it is. The last matching row is the dispatch the verdict came from: a
+// resumed judge repeats its agent id, and only its newest dispatch precedes the verdict.
+export function judgeDispatch({ project, config, state, entry }) {
   if (typeof entry?.judge_id !== 'string' || typeof entry.session !== 'string' || entry.session === '') {
-    return 'the verdict names no judge agent and session (`aidrian pr waive --judge <agent id>`), so the dispatch log cannot show its judge was dispatched';
+    return { problem: 'the verdict names no judge agent and session (`aidrian pr waive --judge <agent id>`), so the dispatch log cannot show its judge was dispatched' };
   }
   const since = Date.parse(state?.outcome?.at ?? '');
   const until = Date.parse(entry.at ?? '');
@@ -163,7 +178,7 @@ export function judgeProblem({ project, config, state, entry }) {
   try {
     rows = readLog(project, config).rows;
   } catch {
-    return 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed';
+    return { problem: 'the dispatch log cannot be read, so the judge\'s dispatch cannot be confirmed' };
   }
   // A code-reviewer this session dispatched between the cap and the verdict, by `key`: the agent id `--judge` takes, or,
   // for the hint below, the agent type. Nothing but `key` differs, so the hint names a dispatch the match itself weighed.
@@ -172,18 +187,19 @@ export function judgeProblem({ project, config, state, entry }) {
     const at = Date.parse(row.ts ?? '');
     return !Number.isNaN(since) && !Number.isNaN(at) && at >= since && at <= until;
   });
+  const dispatched = judging('agent_id');
+  if (dispatched.length) return { row: dispatched.at(-1) };
   const judge = JUDGE_ID.test(entry.judge_id) ? entry.judge_id : '(an id of no known shape)';
   // The session by SESSION_ID, the one shape the plugin reads a host's ids by, so a dashed id (Claude Code's UUID) and a
   // prefixed one (OpenCode's `ses_…`) both print. A shape of this file's own refused the latter, so the refusal blamed
   // the session for a judge id that did not match, and the record could not be closed on that host (lesson fd3f8b86).
   const session = SESSION_ID.test(entry.session) ? entry.session : '(an id of no known shape)';
-  if (judging('agent_id').length) return null;
   const why = `the dispatch log holds no dispatch of the code-reviewer ${judge} by session ${session} between the cap and the verdict`;
   // Only when some dispatch of that type carries an agent id `--judge` would take: a row the host returned no id for,
   // which the writer records as null (dispatch-rows.mjs), is no evidence that an id to retry with exists, and the rule
   // would then send the caller after one the log says it never got (R4-6).
   const gave = judging('agent_type').some((row) => typeof row.agent_id === 'string' && JUDGE_ID.test(row.agent_id));
-  return `${why}${gave ? TYPED_JUDGE : ''}`;
+  return { problem: `${why}${gave ? TYPED_JUDGE : ''}` };
 }
 
 // What judgeProblem's refusal adds when `--judge` named the judge's agent type and not its agent id: the rule, and
@@ -697,20 +713,36 @@ export const urlRef = (ref) => (typeof ref === 'string' && !/^#?\d+$/u.test(ref)
 export const VERDICT_UNREAD = 3;
 export const unreadRepo = (pr) => `cannot read pull request #${pr} on the forge, so its repository cannot be told: nothing is recorded, since origin's pull request of that number may be another one. Run it again once gh can read it`;
 
+// A verdict the session recorded with no `--judge` carries NO_JUDGE (publish.mjs, where the posted copy's rule for the
+// field is), the words that say no judge ruled it. The field held the recording agent's own name before, which every
+// host but Claude Code gives as nothing, so a verdict a dispatched judge really did rule was recorded `"unknown"`, and
+// a reader of the record, or of the summary comment, where the judge's id is withheld (publish.mjs postedCopy), could
+// not tell it from one a session wrote for itself (lesson a1369973). Only a `refuse` reaches it: a refusal needs no
+// judge, since it only ever leaves the guard standing, and a later one withdraws an earlier waive.
+//
+// Why a `waive` with no `--judge` is refused outright, before anything is written: the merge guard and auto-merge take a
+// verdict only for the judge the recording session's dispatch log shows (judgeProblem), so such a verdict could never
+// lift the denial it is for, and the record would hold a waive whose judge no reader can name. The gate exists to prove
+// a judge ruled, so a verdict that proves nothing is no verdict.
+export const UNJUDGED_WAIVE = 'a waive verdict needs --judge with the agent id the host returned for the judge this session dispatched: the merge guard takes a verdict only for a judge the dispatch log shows, so one recorded with no judge could never lift its denial';
+
 // Appends a judge's verdict for `head` to `state.waivers` and returns the entry: the one writer of a waiver, for
 // `aidrian pr waive --verdict` and `aidrian pr extend --verdict land|stop --judge`. Throws, writing nothing, when no
-// verdict may cover `head` (waiverKind, notWaivable), or when `judge`, the judge's agent id, has no dispatch of this
-// session's in the dispatch log between the cap and now (judgeProblem). The entry keeps the judge's id with this
-// session's, so auto-merge and the merge guard can find that dispatch again.
+// verdict may cover `head` (waiverKind, notWaivable), when a `waive` names no judge at all (UNJUDGED_WAIVE), or when
+// `judge`, the judge's agent id, has no dispatch of this session's in the dispatch log between the cap and now
+// (judgeDispatch). The entry keeps the judge's id with this session's, so auto-merge and the merge guard can find that
+// dispatch again, and names the judge by the agent type of that very dispatch, never by anything the caller passed.
 export function appendVerdict(state, { project, config, pr, head, verdict, reason, judge = null, env = process.env }) {
   const kind = waiverKind(state, head);
   if (kind === null) throw new Error(notWaivable(state, head, pr));
+  if (judge === null && verdict === 'waive') throw new Error(UNJUDGED_WAIVE);
   const identity = sessionIdentity(env);
   const named = judge === null ? {} : { judge_id: judge, session: identity.session ?? null };
-  const entry = { head, kind, verdict, reason, judge: identity.agent ?? 'unknown', ...named, at: new Date().toISOString() };
+  const entry = { head, kind, verdict, reason, judge: NO_JUDGE, ...named, at: new Date().toISOString() };
   if (judge !== null) {
-    const unseen = judgeProblem({ project, config, state, entry });
-    if (unseen) throw new Error(unseen);
+    const found = judgeDispatch({ project, config, state, entry });
+    if (found.problem) throw new Error(found.problem);
+    entry.judge = found.row.agent_type;
   }
   state.waivers = [...(Array.isArray(state.waivers) ? state.waivers : []), entry];
   return entry;

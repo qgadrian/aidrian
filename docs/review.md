@@ -1797,7 +1797,7 @@ A `stop` with `--judge` records that command's `refuse`, so no second judge rule
 After `land`, the session runs no review step on that head: a new step's outcome comes after the verdict, which then no longer stands.
 `aidrian pr auto-merge` takes a standing `waive` for that head in place of `received`, and its JSON says
 `"waived": true`; every check of [merge trust](#merge-trust) still applies.
-`aidrian pr waive` stays for a session a person attends, and for older scripts.
+`aidrian pr waive` stays for a session a person attends, and for older scripts; its `waive` needs `--judge` too.
 
 When the merge stops after the review, an issue's session of a project run runs
 `aidrian project stop-action <run> <issue>`, which prints exactly one action: done when the forge shows the pull request
@@ -1989,9 +1989,15 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   An entry is only ever marked, never removed, and the review step merges in the entries and marks on disk before it
   writes, so a request recorded while a reviewer ran survives the step's write. Both live in the state folder: another
   machine does not see them.
-- **Waivers.** `waivers` lists the judge verdicts `aidrian pr extend --judge` and `aidrian pr waive` recorded, each `{ head, kind, verdict, reason, judge, at }`,
+- **Waivers.** `waivers` lists the judge verdicts `aidrian pr extend --judge` and `aidrian pr waive` recorded,
+  each `{ head, kind, verdict, reason, judge, at }`,
   where `kind` is `round_cap` and `verdict` is `waive` or `refuse`, and, with `--judge`, `judge_id` and `session`: the
-  judge's agent id and the recording session, which auto-merge finds in the dispatch log. A `round_limit` or `extension_check` outcome also
+  judge's agent id and the recording session, which auto-merge finds in the dispatch log. `judge` names who ruled, read
+  from the agent type of that very dispatch row, so no command names its own judge: `--judge` gives an id and never a
+  name. A verdict recorded with no `--judge` may only be a `refuse`, which needs none, since it leaves the guard
+  standing; its `judge` says in words that the session recorded it itself. A `waive` with no `--judge` is refused with
+  nothing written, since the guard takes a verdict only for a judge the dispatch log shows.
+  A `round_limit` or `extension_check` outcome also
   keeps `cap`, what stopped the review (`plugins/aidrian/lib/review/run.mjs` capCause): the open findings by pass and
   stage, whether each is listed, the flows left unsigned, deleted flow tests, failing flow checks, passes that never
   reviewed the head, the bot's own round limit, and the flows the Human signs off with no sign-off kept. Its flows are
@@ -2008,7 +2014,14 @@ shows, such as a waiver's reason, has `<!--` and `-->` escaped, so no text can c
   The posted copy keeps no `cap`,
   on the outcome or a round, and no waiver's `judge_id` and `session`. Each binds to one head and
   one kind. The summary comment shows them under **Merge guard waivers**, each marked an audit entry, not proof; the
-  posted copy keeps no `judge_id` or `session`.
+  posted copy keeps no `judge_id` or `session`. Of `judge` it keeps the judge's name, where the plan or the config
+  defines that reviewer, else a mark of what the entry says: `judge:`, which the line shows as "by a judge", or
+  `session:`, which it shows as the words of a verdict no judge ruled. The words themselves are the line's, not the
+  copy's, so no copy carries them and a `github.publicText` rule over them withholds nothing of that field; the line
+  is still one the comment's own text check drops whole where a rule matches its wording, as it drops any line it
+  matches. A verdict an older plugin recorded
+  holds neither, and no copy keeps it: its line says nothing of who ruled, rather than crediting a judge that may never
+  have.
   A record without the list has none. The [merge guard](hooks.md#merge-guard) and `aidrian pr auto-merge` read them only
   while the team's `github.unattendedWaiver.allow` and this machine's switch are both on, and only once the review bot
   passed the head: [Unattended waiver](config.md#unattended-waiver).

@@ -453,6 +453,13 @@ function withoutLocal(state) {
     if (!isObject(entry)) continue;
     delete entry.judge_id;
     delete entry.session;
+    // Who ruled, as every copy says it: the judge's own name, which this copy may post, else the marker of what the
+    // entry holds, and nothing where it marks nothing (judgeMarker). So this copy carries no word of the record's own
+    // text for it either, so a text check over those words withholds nothing of this field here.
+    if (typeof entry.judge === 'string' && JUDGE_AGENT.test(entry.judge)) continue;
+    const marked = judgeMarker(entry.judge);
+    if (marked) entry.judge = marked;
+    else delete entry.judge;
   }
   return view;
 }
@@ -510,10 +517,45 @@ const REPORT_KEYS = new Set(['contracts', 'cross_notes', 'covered']);
 // which test/review-publish.test.mjs holds equal). A copy that cannot post the judge's name posts the prefix alone, so
 // another machine never reads a judge's ruling as the Human's.
 export const JUDGE_RULING = 'judge:';
+
+// What a merge-guard verdict's `judge` holds, which lib/review/waiver.mjs writes and this file must read (appendVerdict
+// settles it at the one place a verdict is written): the agent type of the judge's own dispatch, JUDGE_AGENT's three
+// spellings of a code-reviewer, or NO_JUDGE, in words, where the session recorded the verdict with no judge at all,
+// which only a `refuse` may be. A record an older plugin wrote holds neither: the recording agent's name, or
+// `"unknown"`.
+export const JUDGE_AGENT = /^(?:aidrian[:-])?code-reviewer$/u;
+export const NO_JUDGE = 'no judge, recorded by the session itself';
+
+// What marks a verdict as the session's own on a copy, as JUDGE_RULING marks a ruling as a judge's: the copies post this
+// in place of NO_JUDGE's words, and lib/review/state.mjs waiverLines writes the words itself. So no copy carries those
+// words: a text check a project configured over them withholds nothing of this field, whatever it withholds of a
+// reason or another free text beside it, and a machine that reads the copy still knows who recorded the verdict. It is no promise about the comment, whose own check reads every visible line
+// and drops the line whose wording a rule matches, as it drops any line it matches.
+export const SESSION_VERDICT = 'session:';
 function judgeKept(source, out) {
   if (typeof source.by === 'string' && source.by.startsWith(JUDGE_RULING) && typeof out.by !== 'string') out.by = JUDGE_RULING;
+  // The same for a merge-guard verdict's judge, which is the one `judge` any copy sees as a string: a stand-in judge's
+  // is gone by here (withoutEvidence) and an extension's is an object. A text check a project configured may match the
+  // judge's own name, or the words of a verdict no judge ruled, and the line would then name nobody: the marker of
+  // whichever it was stands for it, and neither marker holds any text the check withheld.
+  if (typeof source.judge === 'string' && typeof out.judge !== 'string') {
+    const marked = judgeMarker(source.judge);
+    if (marked) out.judge = marked;
+  }
   return out;
 }
+
+// The marker a verdict's `judge` stands for on a copy, or null where no copy says who ruled: a judge's dispatch (its
+// agent type, or either marker read back from a copy) or the session's own record. A value that is neither, which only a
+// record an older plugin wrote holds, marks nothing: in a copy its name cannot be told from one a judge's dispatch gave,
+// and a line that credited a judge for it would claim what no reader can check.
+// A value that is no string marks nothing, and is never coerced to one: a record a reader accepted with an array in the
+// field would otherwise spell a reviewer's name through `String`, and credit a judge no dispatch ever gave.
+const judgeMarker = (value) => {
+  if (typeof value !== 'string') return null;
+  if (value === NO_JUDGE || value === SESSION_VERDICT) return SESSION_VERDICT;
+  return value === JUDGE_RULING || JUDGE_AGENT.test(value) ? JUDGE_RULING : null;
+};
 
 // The allowlisted copy, every string and every data-bearing key of it through every text check, as a backstop (G1): a
 // path or a defined name can match a configured pattern or a private word too.
@@ -657,6 +699,20 @@ function allowlisted(state, post, counter) {
   const pairEntry = (extra) => (source) => {
     if (!isObject(source) || !pair(source.flow, source.invariant)) return drop();
     return object(source, { flow: (value) => value, invariant: (value) => value, ...extra });
+  };
+  // A merge-guard verdict's judge (waivers above): the name of the judge's dispatch where the plan or config defines
+  // that reviewer, else the marker of what the entry says (judgeMarker), as a ruling's `by` is reduced to `judge:`
+  // (judgeBy) — so the line still says who ruled where the name may not be posted, and a copy carries no word of the
+  // record's own text for it. A value neither marker covers is left out and counted, and the line then says nothing of
+  // who ruled: only a record an older plugin wrote holds one, the recording agent's name or `"unknown"`, which in a copy
+  // cannot be told from a name a judge's dispatch gave.
+  // Which of the two it is comes from the field itself, never from whether the entry still carries the judge's agent id:
+  // no copy keeps that id, so a machine that adopted a copy and posts it again has none, and an absent id would read
+  // every judge's verdict there as one the session recorded itself (R3-5 of pull request 1407). The writer settles it at
+  // the one place a verdict is written (waiver.mjs appendVerdict), which is what lets this read two values and no more.
+  const judgeName = (value) => {
+    if (typeof value === 'string' && names.reviewers.has(value) && JUDGE_AGENT.test(value)) return value;
+    return judgeMarker(value) ?? drop();
   };
   // A judge's ruling keeps `judge:<name>` for a name the plan or config defines, else `judge:` alone; a person's name
   // is left out.
@@ -860,7 +916,7 @@ function allowlisted(state, post, counter) {
       choice: check((value) => value === null || value === 'human' || (typeof value === 'string' && CHOICE.test(value) && names.reviewers.has(CHOICE.exec(value)[1]))),
       signoff: (value) => (value === null ? null : object(value, { at: date, by: () => drop() })),
     })),
-    waivers: list((entry) => object(entry, { head: sha, kind: word(), verdict: word(new Set(['waive', 'refuse'])), judge: reviewer, at: date })),
+    waivers: list((entry) => object(entry, { head: sha, kind: word(), verdict: word(new Set(['waive', 'refuse'])), judge: judgeName, at: date })),
     // The Human's answer at the round limit (lib/review/delegation.mjs): who recorded it, and in which session, stay here.
     delegations: list((entry) => object(entry, {
       head: sha,

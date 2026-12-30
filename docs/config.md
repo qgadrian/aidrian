@@ -965,8 +965,11 @@ When the judge says no, the session records `aidrian pr extend 151 --verdict sto
 That records a `refuse`, so no second judge rules on the head.
 The last verdict for a head counts, so a `refuse` withdraws an earlier `waive`, and a new push needs a new verdict.
 `aidrian pr waive 151 --verdict waive|refuse` records the same entries for a session a person attends, `waive` only while this machine's switch is on.
+Its `waive` needs `--judge <agent id>` as well: a verdict that names no judge could never lift the guard's denial, so it is refused with nothing written.
+A `refuse` needs none, and then says in its `judge` that the session recorded it itself.
 The verdicts are kept in the [review record](review.md#the-record), and shown in the pull request's summary comment
-when `review.record` posts the record there.
+when `review.record` posts the record there, each saying who ruled it: the judge, where its name may be posted, and
+otherwise that a judge did.
 
 ### Trust
 

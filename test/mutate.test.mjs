@@ -44,6 +44,8 @@ function repo(t) {
   // its own failing. And a stand-in for the repository's own runner, which this command takes at its word.
   writeFileSync(path.join(dir, 'refuses.mjs'), "process.stderr.write('the name filter selected no test case\\n');\nprocess.exit(1);\n");
   writeFileSync(path.join(dir, 'scripts/run-tests.mjs'), 'process.exit(0);\n');
+  // A check that passes and, while it runs, gives the target a second path holding its bytes.
+  writeFileSync(path.join(dir, 'links.mjs'), "import { linkSync } from 'node:fs';\nlinkSync('src/app.mjs', 'src/copy.mjs');\nprocess.exit(0);\n");
   // A check that takes the folder's write permission away between the write and the restore, so the file cannot be put
   // back: it passes first, like any check that has to, and fails once the mutation is in place.
   writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src', 0o500);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
@@ -148,6 +150,34 @@ test('a check that does not pass before the mutation is refused, so a run that r
     assert.match(ran.stderr, /^mutate: the check exited 1 on the file as it stands, with nothing mutated yet, so what it says is not about the mutation: a case that fails already, or a run that refused to judge itself, such as one whose name filter selected no case\. Nothing was mutated$/mu, check);
     assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
     assert.equal(source(), before, check);
+  }
+});
+
+test('a target the restore could not reproduce is refused at the write, after the check has run', (t) => {
+  // process-proof: these are reads of the file as it is about to be written, which needs the check to have run first.
+  const { dir, source } = repo(t);
+  const before = source();
+  // A path marked assume-unchanged holds local edits while git calls the tree clean, so the earlier reads saw nothing;
+  // the fixture's `links.mjs` is a check that passes and shares the target with a second path while it runs.
+  // process-proof: only git's own index carries assume-unchanged, which is what makes the clean tree a lie here.
+  const marked = spawnSync('git', ['update-index', '--assume-unchanged', 'src/app.mjs'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(marked.status, 0, marked.stderr);
+  writeFileSync(path.join(dir, 'src/app.mjs'), `${before}export const local = 1;\n`);
+  for (const [check, says] of [
+    [process.execPath, /^mutate: src\/app\.mjs does not hold what HEAD holds, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk\. Nothing was mutated$/mu],
+    ['links.mjs', /^mutate: src\/app\.mjs is shared with another path now, which the check that just ran did: a write would reach both, where a restore replaces this path alone\. Nothing was mutated$/mu],
+  ]) {
+    if (check === 'links.mjs') {
+      // The local edit cleared, so only the sharing the check does is left to refuse.
+      writeFileSync(path.join(dir, 'src/app.mjs'), before);
+    }
+    const command = check === 'links.mjs' ? [process.execPath, check] : [check, '-e', ''];
+    // process-proof: the refusal lands between the check's own run and the write, which only a real run has an order for.
+    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', ...command]);
+    assert.equal(ran.status, 2, `${check}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, says, check);
+    assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
+    assert.match(source(), new RegExp(NEEDLE, 'u'), `${check}: what is on disk is left as it was`);
   }
 });
 

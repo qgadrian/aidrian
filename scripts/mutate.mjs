@@ -162,6 +162,15 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
+// The last read before the write, and the one the restore stands on: HEAD has to hold the very bytes on disk, or a
+// checkout would put something else there — a path marked assume-unchanged holds local edits under a clean status — and
+// the path must still be one of its own, since the check that just ran could have linked it. The earlier reads were of
+// the file as this run found it; these are of the file as it is about to be written.
+const committed = git('cat-file', 'blob', `HEAD:./${file}`);
+if (committed.status !== 0) refuse(`HEAD holds no copy of ${file} to restore it from (${(committed.stderr || '').trim() || `exit ${committed.status}`})`, { ran: true });
+if (committed.stdout !== before) refuse(`${file} does not hold what HEAD holds, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk`, { ran: true });
+if (lstatSync(file).nlink > 1) refuse(`${file} is shared with another path now, which the check that just ran did: a write would reach both, where a restore replaces this path alone`, { ran: true });
+
 // A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
 try {
   writeFileSync(file, after);

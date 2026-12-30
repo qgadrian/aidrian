@@ -269,6 +269,7 @@ export function mergeGuardDelivery(host, { env = process.env } = {}) {
   return 'none';
 }
 
+
 // The receipts folder, made the user's alone, swept of records past their age when `sweep`, or null when it is a
 // symlink, not a folder, or another user's, as lib/session-origins.mjs ownFolder makes the origins folder. Throws when
 // it cannot be made.

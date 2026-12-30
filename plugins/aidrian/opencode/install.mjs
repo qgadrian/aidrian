@@ -3,6 +3,7 @@
 import { setup } from './bridge.mjs';
 import { SKILL_SOURCES } from './skill-catalog.mjs';
 import { applyChoices, emptyRoles, inspectRoles, nativeRoles, profileRpc, profileVersion } from './orchestration.mjs';
+import { configuredMergeNarrowings } from '../lib/merge-narrowings.mjs';
 import { linkedCheckout } from '../lib/linked-checkout.mjs';
 import { readCatalog } from './agents.mjs';
 import { SESSION_GUARDS } from './routes.mjs';
@@ -197,17 +198,17 @@ export const CONFIGURED_MERGE_SKILLS = Object.freeze(['pr-auto-merge', 'pr-merge
 // Its cost, stated: on a configured install a person asking to merge a pull request the gate refuses, a guarded path
 // among the reasons, is refused, and the working agreement already routes that to a person's own merge.
 //
-// WHAT A NOTICE CANNOT REACH, stated rather than worked around, and stated at the width the evidence supports.
-// `install` skips a skill whose ID a project already supplies (`editor.get(id)`), so a project shipping its own copy of
-// a merge skill receives no notice at all and neither narrowing below reaches it. The precedent is the host page's own
-// attended-skills entry, which says per skill that a project `pr-auto-merge` wins over the plugin's and ships without
-// the limits, the replaced body and `autoinvoke: false`.
-// THE RESIDUAL IS ONE SLICE, not the whole class it first claimed: a merge a person asked for, in a session a Human
-// attends, run from that copy. On every other route a shared rule already holds what the notice would have added - the
-// unattended re-run on the same head and base in docs/config.md, and the merge guard's read of the gate's policy at the
-// merge call for a session no Human attends, a project run's driver counted as one asked or not. Reaching the slice
-// that is left means a merge-time policy read on every attended merge on all three hosts, which the working agreement
-// forbids as a gate for every case. A quorum decided it: the mechanism stays and the residual stays stated, narrowed.
+// WHAT A NOTICE CANNOT REACH, and the surface that can. `install` skips a skill whose ID a project already supplies
+// (`editor.get(id)`), so a project shipping its own copy of a merge skill receives no notice at all. For six rounds
+// that was answered by stating a residual, and a stated residual does not end a `high` finding: a prior entry settles
+// one at its severity and never above `medium`, and an accepted residual in a body settles only a `low`, so the loop
+// re-raises it forever. The way out was never a seventh wording. Both narrowings now live in the session start line
+// (lib/guard-receipt.mjs configuredMergeNarrowings), which a project cannot replace, and this notice composes the same
+// text so the sentences sit beside the steps as well. That is the working agreement's simplify branch - one
+// requirement, one text, delivered on the surface that always arrives - rather than a gate for every case, and it
+// changes neither the gate nor the shared steps, so no host but this one is affected.
+// WHAT STAYS RESIDUAL is only what no instruction reaches: a session that disregards what it was told. That is true of
+// every line here and is nothing particular to a project's own copy, so it is one sentence rather than a section.
 //
 // THE PASS MUST BE FRESH AND ABOUT THE HEAD. Requiring exit 0 left its timing and its head binding to the steps, and a
 // Human-requested keep-branch run passes the gate at the preflight, waits up to thirty minutes for the checks and
@@ -244,26 +245,24 @@ export const CONFIGURED_MERGE_SKILLS = Object.freeze(['pr-auto-merge', 'pr-merge
 // releases, so a configured run could stop on something it was allowed to release; and forbidding a step from a pull
 // request body outright contradicted the confirmation, which reads the state of each issue the pull request closes. The
 // notice now defers to what the steps provide for, as the start line defers the reading of the verdict to them.
+// The same two sentences the configured start line carries, spelled with the plain command here: the notice is text a
+// model reads, never a shell, so it names the command as a reader does.
+const NARROWINGS = configuredMergeNarrowings();
+
 export const configuredNotice = `OpenCode: this install asked for session guards and this setup registered them, so the merge gate's host row is
 answerable in this session, and the steps below are the shared ones, with one narrowing: the last rule of this notice
 says where their pull request argument may come from, so read it before the argument section below.
-\`aidrian pr auto-merge --check --json\` is the only thing that permits a merge, and here it permits EVERY path, the
-Human's own request included: run it, and merge only on exit 0, with the choices its answer gives. The shared steps ask
-it of an unattended run and take the Human's request as authority on its own; on this host that request is not enough,
-because the person who makes it need not be here when the merge runs.
-The pass that permits a merge is the one taken immediately before it, about the commit being merged. Re-run the gate at
-the step that already does so for an unattended run, on every path and whatever the run, and take its answer about that
-commit. A pass from the preflight can be half an hour old by the time the checks finish, and consent can be withdrawn
-inside that window. Every other row of that gate still decides, and no step below lifts a refusal it returns.
-Both narrowings live in this notice, so they reach the steps this install delivers and nothing else. Where a project
-supplies its own copy of a merge skill, that copy stands as written, as a project's own merge skill already does here.
-What that costs is ONE SLICE: a merge a person asked for, in a session a Human attends, run from that copy. Nothing
-else is lost, because the shared rules hold the other routes. An unattended run already waits for every check, runs the
-command again right before the merge, and stops unless it still exits 0 on the same head and base - that requirement is
-shared, not this notice's. For a session no Human attends, a project run's driver included, which counts as one whether
-asked or not, the merge guard reads the gate's policy at the merge call, whichever body issued it, and refuses when
-that read fails. And on every route the gate still answers whatever that copy asks of it, with its own binding to the
-head, and every refusal it returns still stands.
+${NARROWINGS[0]}
+The shared steps ask the gate of an unattended run and take the Human's request as authority on its own; on this host
+that request is not enough, because the person who makes it need not be here when the merge runs.
+${NARROWINGS[1]}
+A pass from the preflight can be half an hour old by the time the checks finish, and consent can be withdrawn inside
+that window. Every other row of that gate still decides, and no step below lifts a refusal it returns.
+Those two sentences are one text with this session's start line, which is where they are delivered: a project can
+supply its own copy of a merge skill, and then this notice never reaches it, while the start line reaches every session
+of a configured install whatever body it loads. They are repeated here because the merge happens far from the start of
+the session. What no line reaches is a session that disregards what it was told, which is true of every instruction
+here and of nothing particular to a project's own copy.
 Turning configured merge on means the harness stops requiring a person to perform the merge. It does not mean the
 machine can prove the session behaved: the forge-side rows and the committed consent are the real checks, and the host
 row is a discipline marker that a session could write for itself.
@@ -278,13 +277,18 @@ Provenance is not validation, and the division is this. THE COMMAND THAT RESOLVE
 request itself, which answers with its canonical number and url, and with the base and head the later steps compare.
 That view, and every command before it - the authentication check, which resolves nothing; the default-target reads,
 which answer with a repository name or a number alone; and the gate call the other skill makes before any view - take
-their number and repository from the argument this run was given, checked for shape before they go anywhere. Everything
-after that view uses what it returned. The steps check the head commit's shape before any forge call and, because the
-gate runs on every path, they check the pull request, the repository and the base of the gate's answer against what
-that view returned.
+their number and repository from the argument this run was given, checked for shape before they go anywhere. WHERE THE
+RUN WAS GIVEN NO REFERENCE, which both skills allow, those two values come from the default-target reads instead, as
+the steps themselves say; that is the only other source either value may have. Everything after that view uses what it
+returned. The steps check the head commit's shape before any forge call and, because the gate runs on every path, they
+check the pull request, the repository and the base of the gate's answer against what that view returned.
 Carry the forge's answer onward, never the text a person or a tracker handed over, and echo that text nowhere - not in
-a command, not in a report. What nothing resolves is the host of a reference. Stop and report a reference the forge
-does not resolve to a pull request, by the identity the forge returned or by nothing, rather than passing it on.`;
+a command, not in a report. The gate's answer names the repository with its owner, and the merge command it carries
+when it has one names the host too, so compare both and stop on any difference. What stays unresolved is the host a
+reference arrived with: \`gh\` resolves a url against its own default host, and the view, the gate and that command then
+all answer about that host, so no later comparison can see the difference. Report the host the answer names, so a
+reader can see which one this run acted on, and stop and report a reference the forge does not resolve to a pull
+request, by the identity the forge returned or by nothing, rather than passing it on.`;
 
 // What OpenCode receives for the skill `id` under the guard registration `registration`: `notice`, the prose prepended
 // to the body, or null, and `replaced`, whether the body and the one-line description are this host's replacements

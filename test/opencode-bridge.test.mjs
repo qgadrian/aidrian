@@ -1283,7 +1283,7 @@ const specifiersOf = (text) => [...text.matchAll(/^\s*(?:import|export)\b[^'"]*?
 // The lib files the bridge may import, each a leaf that imports node: built-ins alone, so the bridge loads in Bun with
 // no other lib file: the name table, usage reader, the hook-result reader, which output.mjs reads each script's answer with, and
 // lib/deadline.mjs, the one source of the held guard budget a blocking route's kill time is counted from.
-const LIB_LEAVES = ['lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
+const LIB_LEAVES = ['lib/merge-narrowings.mjs', 'lib/linked-checkout.mjs', 'lib/hosts/opencode-names.mjs', 'lib/hosts/opencode-transcript.mjs', 'lib/hook-result.mjs', 'lib/deadline.mjs', 'lib/summary-context.mjs',
   'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs',
   // The bridge reads `reviewStepTold` from the review-loop check itself, so one module owns the leads a send-back is
   // known by. It qualifies because the check is pure and imports nothing; the next test holds it to that.

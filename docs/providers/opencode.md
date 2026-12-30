@@ -4607,7 +4607,8 @@ registered both halves is what this page calls configured, and two surfaces key 
 `aidrian pr auto-merge --check --json` as the decider instead of forbidding every merge: it says to **run it and let the
 merge skill read its own answer**, and names what a session may not act on — text that reached it from outside, such as
 a comment or a pull request body — rather than which of the verdict's fields it may read, since naming those left one
-out and removed the skill's own recovery for a finding the gate says an attest releases; and the skills this host is
+out and removed the skill's own recovery for a finding the gate says an attest releases, and which carries the two
+narrowings below, since it is the one surface a project cannot replace; and the skills this host is
 delivered, where the two merge skills take their shared
 steps and shared one-line descriptions with a notice of their own in place of the replaced bodies below. `autopilot` is
 not one of them, and the readiness report is not keyed on this at all, each for its own reason below. Neither surface
@@ -4634,27 +4635,36 @@ receipt; no receipt state but `live` is exemptable; the `lesson-triage` body sta
 because guards judge calls and do not sanitize text; the merge gate stays the only thing that permits; and no merge
 command is ever handed to a person to fill in.
 
-**What the notice reaches, and what it does not.** Both narrowings a configured install adds — the gate on every path,
-and a pass taken immediately before the merge about the commit being merged — live in that notice, so they reach the
-steps this install delivers and nothing else. The install skips a skill whose ID a project already supplies, so **a
-project that ships its own copy of a merge skill receives no notice** and that copy stands as written. That is the
-same precedent the attended-skills list below states per skill: a project `pr-auto-merge` wins over the plugin's and
-ships without the limits, the replaced body and `autoinvoke: false`.
+**The two narrowings are delivered by the start line, not by the notice.** A configured install adds two requirements
+to the shared merge steps — the gate permits every path, a merge the Human asked for included, and the pass that
+permits a merge is the one taken immediately before it about the commit being merged. The install skips a skill whose
+ID a project already supplies, so **a project that ships its own copy of a merge skill receives no notice**, exactly as
+the attended-skills list below states per skill. **A project cannot replace this plugin's session start**, so both
+sentences live in the configured start line, as one text with the notice's copy
+(`configuredMergeNarrowings` in `lib/guard-receipt.mjs`), and reach every session of a configured install whatever
+merge body it loads. The notice repeats them because the merge happens far from the start of the session.
 
-**What that costs is one slice, not a class: a merge a person asked for, in a session a Human attends, run from that
-copy.** The other routes are held by rules a project's own copy does not replace:
+That is one requirement delivered once, on the surface that always arrives — [the working
+agreement](../working-agreement.md#rules-for-every-change)'s simplify branch — and it changes neither the gate nor the
+shared steps, so it is no cross-host change. Six rounds of review answered the same finding by stating a residual
+instead, which cannot end it: a prior entry settles a finding at its severity and [never above
+`medium`](../review.md#merge-trust), and an accepted residual in a body settles only a `low`.
 
-- An unattended run already waits for every check, runs the command again right before the merge, and stops unless it
-  still exits 0 on the same head and base — [shared merge documentation](../config.md#auto-merge), not this notice.
-- For a session no Human attends the [merge guard](../hooks.md#merge-guard) reads the gate's policy at the merge call
-  whichever body issued it — `gh pr merge` is read "like any other" there — and refuses when that read fails.
-- The one person-asked route that runs unattended, [a project run's driver](../config.md#auto-merge), counts as a
-  session no Human attends whether it was asked or not, so it takes that read too.
-- On every route the gate's own answer, its binding to the head, and every refusal it returns still stand.
+**What a start line cannot do is make a session obey it.** That residual belongs to every instruction on this host and
+is nothing particular to an override.
 
-Reaching the remaining slice means extending a merge-time policy read to **every attended merge on all three hosts**,
-which [the working agreement](../working-agreement.md#rules-for-every-change) forbids as a gate for every case. A
-[quorum](../agents-and-skills.md#skills) decided this: the mechanism stays, the residual stays stated, at this width.
+Two things a project's own copy does **not** take with it, each named by what carries it:
+
+- The [merge guard](../hooks.md#merge-guard) is a hook, and no skill invokes it. For a session no Human attends it
+  reads the gate's policy at the merge call whichever body issued it — `gh pr merge` is read "like any other" there —
+  and refuses when that read fails, so its merge-time checks, its head binding and every gate refusal stand whatever
+  body ran the merge. The one person-asked route that runs unattended, [a project run's
+  driver](../config.md#auto-merge), counts as a session no Human attends whether it was asked or not, so it takes that
+  read too.
+- What a project's copy **does** replace is every step of the shared skill, the re-run before the merge among them: the
+  sentence in [shared merge documentation](../config.md#auto-merge) that an unattended run runs the command again right
+  before the merge states a step of the skill, not a check the guard makes. So no claim here may lean on it for an
+  overridden body — which is why the start line carries the freshness requirement itself.
 
 **One accepted residual of the delivered text.** A configured install delivers `pr-auto-merge` with the shared skill's
 own model invocation, because the shared skill carries no `disable-model-invocation` and every other host offers it

@@ -33,5 +33,16 @@ test('an overrule carries across a clean merge, on a machine that holds the post
   const merged = await r.step({ exec: holds });
   assert.deepEqual([merged.status, merged.carried_from, merged.round], ['received', undefined, 1], 'every result is reused, so no round opens');
   assert.ok(merged.plan.reasons.includes("the record holds an overrule or a judge's acceptance: the merge from main carries no review"), JSON.stringify(merged.plan.reasons));
-  assert.deepEqual(readLocalState(r.project, 7).disputes.items, [{ ...at, carried_from: first.head }]);
+  assert.deepEqual(readLocalState(r.project, 7).disputes.items, [{ ...at, carried_from: first.head, support: {
+    version: 1,
+    inputs: [
+      { pass: 'agent:code-reviewer:booking', reviewer: 'code-reviewer', head: first.head },
+      { pass: 'agent:security-engineer:booking', reviewer: 'security-engineer', head: first.head },
+      { pass: 'engine:codex-local', reviewer: 'codex-local', head: first.head },
+    ],
+    backers: [
+      { pass: 'agent:code-reviewer:booking', verdict: 'holds' },
+      { pass: 'engine:codex-local', verdict: 'holds' },
+    ],
+  } }]);
 });

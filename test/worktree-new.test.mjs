@@ -12,14 +12,23 @@ const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
 
 // A clone of a bare `origin` with one commit on main, a project folder, and .worktrees/ ignored.
-function fixture(t, config = { version: 1 }, { origin = true } = {}) {
+// `name` is the repository folder's own name, for a path a shell would split. `at` is the project folder's place in
+// the repository, for one that does not sit at its top; `project` is that folder, which every call runs from.
+// `alsoAtTop` adds a second project at the repository's top, committed with the first, as `aidrian check` would find
+// it in any checkout of the tree.
+function fixture(t, config = { version: 1 }, { origin = true, name = 'repo', at = '', alsoAtTop = false } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-wt-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const repo = path.join(base, 'repo');
+  const repo = path.join(base, name);
   const git = (...args) => execFileSync('git', ['-C', repo, ...IDENTITY, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  mkdirSync(path.join(repo, '.aidrian'));
-  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify(config));
+  const project = path.join(repo, at);
+  mkdirSync(path.join(project, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(project, '.aidrian/config.json'), JSON.stringify(config));
+  if (alsoAtTop) {
+    mkdirSync(path.join(repo, '.aidrian'), { recursive: true });
+    writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  }
   writeFileSync(path.join(repo, '.gitignore'), '.worktrees/\n');
   git('add', '.');
   git('commit', '-q', '-m', 'init');
@@ -28,7 +37,7 @@ function fixture(t, config = { version: 1 }, { origin = true } = {}) {
     git('remote', 'add', 'origin', path.join(base, 'origin.git'));
     git('push', '-q', '-u', 'origin', 'main');
   }
-  const create = (options) => createWorktree(options, { cwd: repo });
+  const create = (options) => createWorktree(options, { cwd: project });
   const blocked = (options) => {
     try {
       create(options);
@@ -37,7 +46,16 @@ function fixture(t, config = { version: 1 }, { origin = true } = {}) {
     }
     assert.fail('expected the call to be blocked');
   };
-  return { base, repo, git, create, blocked };
+  // The error a create called from `cwd`, a folder of this repository other than its root, is blocked with.
+  const fromBelow = (cwd, options) => {
+    try {
+      createWorktree(options, { cwd });
+    } catch (error) {
+      return error;
+    }
+    return assert.fail('expected the call to be blocked');
+  };
+  return { base, repo, project, git, create, blocked, fromBelow };
 }
 
 test('in a repository whose git folder is separate, a plan finds the base branch and the folder from the main checkout', (t) => {
@@ -124,6 +142,15 @@ test('a worktrees folder inside the repository that git does not ignore blocks c
   assert.match(result.next, /Add "\.worktrees\/" to \.gitignore/);
 });
 
+test('a worktrees folder of the repository named with two leading dots is held to the same ignore', (t) => {
+  // `path.relative` answers `..trees` for it, which a `..` prefix reads as a folder outside the repository.
+  const { repo, blocked } = fixture(t, { version: 1, git: { worktrees: { dir: '..trees' } } });
+  writeFileSync(path.join(repo, '.gitignore'), '');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'preconditions', result.reason);
+  assert.match(result.next, /Add "\.\.trees\/" to \.gitignore/);
+});
+
 test('a failing bootstrap keeps the worktree and reports the end of its output and the command to rerun', (t) => {
   const { repo, blocked } = fixture(t, { version: 1, git: { worktrees: { bootstrap: 'pwd > where.txt; for i in $(seq 1 30); do echo line $i; done; echo broke >&2; exit 3' } } });
   const result = blocked({ branch: 'feat/x' });
@@ -141,6 +168,105 @@ test('a failing bootstrap keeps the worktree and reports the end of its output a
   assert.equal(readFileSync(path.join(dir, 'where.txt'), 'utf8').trim(), realpathSync(dir), 'the bootstrap reruns in the worktree');
   assert.equal(existsSync(path.join(repo, 'where.txt')), false);
   assert.equal(existsSync(dir), true);
+});
+
+test('a new worktree no git hook can run in is refused by that path, and the worktree is kept for the fix', (t) => {
+  const { repo, git, create, blocked, fromBelow } = fixture(t);
+  // husky's folder, as the lesson met it: its install builds `.husky/_` and git ignores it, so it is in the main
+  // checkout and in no worktree that never ran that install, where git then starts no hook and says nothing.
+  mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  // process-proof: git resolves a relative hooks path against each checkout's own top, and only its config says so.
+  git('config', 'core.hooksPath', '.husky/_');
+  const dir = path.join(repo, '.worktrees/x');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks');
+  assert.ok(result.reason.startsWith(`the worktree ${dir} was created, but no git hook can run in it: `), result.reason);
+  assert.ok(result.reason.includes(path.join(dir, '.husky/_')), 'the path git looks at is named');
+  assert.ok(result.next.includes(`git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')}`), 'the file by its own path');
+  assert.ok(result.next.includes(`run it inside ${dir}`), 'the fix runs inside the worktree this run left');
+  // The whole line, not a substring: prose on either side of a command joins its last argument.
+  assert.deepEqual(result.next.split('\n').slice(1), [`aidrian check --project '${dir}'`], 'the repair ends at the command that judges it, alone on its line');
+  assert.ok(!/remove|delete/u.test(result.next), 'removing it would leave the branch, and the next run at confirm-reuse');
+  assert.equal(existsSync(dir), true, 'kept, as a failed bootstrap keeps it, so the fix can run in it');
+
+  // A call from a folder below the project root names the same file, which a path relative to that root would not.
+  mkdirSync(path.join(repo, 'sub'));
+  const below = fromBelow(path.join(repo, 'sub'), { branch: 'feat/z' });
+  assert.equal(below.phase, 'hooks');
+  assert.ok(below.nextStep.includes(`git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')}`), below.nextStep);
+
+  // process-proof: a project that configures no hooks path at all is git's own default, and the gate must pass it.
+  git('config', '--unset', 'core.hooksPath');
+  assert.equal(create({ branch: 'feat/y' }).status, 'created', 'nothing configured is nothing to refuse');
+});
+
+test('the hooks a bootstrap installs are judged after it ran, and one it leaves missing names its rerun', (t) => {
+  const { repo, git, create, blocked } = fixture(t, { version: 1, git: { worktrees: { bootstrap: 'mkdir -p .husky/_' } } });
+  mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  // process-proof: the same config both checkouts read, so only the bootstrap can make the worktree's folder appear.
+  git('config', 'core.hooksPath', '.husky/_');
+  assert.equal(create({ branch: 'feat/x' }).status, 'created', 'the bootstrap installed them before the check read them');
+  assert.equal(existsSync(path.join(repo, '.worktrees/x/.husky/_')), true);
+
+  mkdirSync(path.join(repo, '.hooks'));
+  // process-proof: the hooks path the bootstrap does not install, read where a commit in the worktree would read it.
+  git('config', 'core.hooksPath', '.hooks');
+  const result = blocked({ branch: 'feat/y' });
+  const dir = path.join(repo, '.worktrees/y');
+  assert.equal(result.phase, 'hooks');
+  assert.ok(result.reason.includes(path.join(dir, '.hooks')), result.reason);
+  assert.ok(result.next.startsWith(`Make git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')} install this checkout's git hooks`), result.next);
+  assert.ok(result.next.includes(`run its new value inside ${dir}`), 'the new value, since a fix to the key is not what the old one runs');
+  const lines = result.next.split('\n');
+  assert.equal(lines.length, 3, 'the prose, then one line a command');
+  assert.ok(lines[1].startsWith('sh -c ') && lines[1].includes('mkdir -p .husky/_'), 'the value configured now, alone on its line');
+  assert.equal(lines[2], `aidrian check --project '${dir}'`, 'a bootstrap can exit 0 and leave the folder missing');
+});
+
+test('the recovery command reaches its judge whole, from a repository path a shell would split', (t) => {
+  const { base, repo, git, blocked } = fixture(t, { version: 1 }, { name: 'my repo' });
+  mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
+  // process-proof: git refuses a hooks path no checkout of this repository holds only when its own config says so.
+  git('config', 'core.hooksPath', '.husky/_');
+  const dir = path.join(repo, '.worktrees/x');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks');
+  const line = result.next.split('\n').at(-1);
+  // An `aidrian` that prints the arguments it is given, so the line runs as it is printed, command name and all.
+  const bin = path.join(base, 'bin');
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, 'aidrian'), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  // process-proof: a shell is what splits a command line, so only a shell running this line says what its judge gets.
+  const run = spawnSync('sh', ['-c', line], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+  assert.deepEqual(run.stdout.split('\n').slice(0, -1), ['check', '--project', dir], 'the judge is given the whole path and nothing joined to it');
+});
+
+test('the judging check is given this project, not the top of a checkout that holds another', (t) => {
+  // A repository whose project folder sits under a subdirectory, and a root project `aidrian check` would find
+  // instead, both committed, so the new checkout holds the one the wrong argument would reach.
+  const { repo, project, git, blocked } = fixture(t, { version: 1 }, { at: 'packages/app', alsoAtTop: true });
+  mkdirSync(path.join(project, '.husky/_'), { recursive: true });
+  // process-proof: the worktree is judged where a commit in it would read its hooks path, which only git resolves.
+  git('config', 'core.hooksPath', 'packages/app/.husky/_');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks', result.reason);
+  // The worktrees folder of a project below the top is the repository's own, so the new checkout holds both projects.
+  const dir = path.join(repo, '.worktrees/x');
+  assert.equal(existsSync(path.join(dir, '.aidrian/config.json')), true, 'the top project is there to be reached by the wrong argument');
+  assert.equal(result.next.split('\n').at(-1), `aidrian check --project '${path.join(dir, 'packages/app')}'`, 'this project in the new checkout, not its top');
+});
+
+test('a project of the repository whose folder name begins with two dots is still its own project', (t) => {
+  // `path.relative` answers `..app` for it, which a `..` prefix reads as a folder outside the checkout.
+  const { repo, project, git, blocked } = fixture(t, { version: 1 }, { at: '..app', alsoAtTop: true });
+  mkdirSync(path.join(project, '.husky/_'), { recursive: true });
+  // process-proof: the hooks path a commit in the new checkout would read, which only git resolves against its top.
+  git('config', 'core.hooksPath', '..app/.husky/_');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks', result.reason);
+  const dir = path.join(repo, '.worktrees/x');
+  assert.equal(result.next.split('\n').at(-1), `aidrian check --project '${path.join(dir, '..app')}'`, 'a folder named ..app is inside the checkout');
 });
 
 test('the bootstrap rerun line runs nothing when its worktree is gone', (t) => {

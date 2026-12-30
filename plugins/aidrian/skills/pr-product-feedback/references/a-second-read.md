@@ -50,8 +50,8 @@ needs no change to the run. Only the quoting changes; the value given is always 
 
 ## What it does, and does not do
 
-- Each product-manager item the earlier read found, this run did not find again, and nobody has decided is marked with
-  this read and owed nothing. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
+- A product-manager item is marked with this read, and owed nothing, when the earlier read found it, this run recorded
+  no item of that title, and nobody has decided it. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
   read under `superseded`, so the comment and the reply can tell a superseded read from the live one. The `head` there
   is the one given as `--read-head`, which the record ties to no patch, and the mark carries no base either, so it says
   neither which comparison was reviewed nor that retiring the item was right. Report such an item as one **this read
@@ -69,5 +69,11 @@ needs no change to the run. Only the quoting changes; the value given is always 
   `persona-audit` skill writes.
 
 Report the superseded items in the reply, by title, as the titles this read recorded no finding under, and claim neither
-that it did not raise them nor that they are resolved unless the read itself said so: the `record` line says how many it
-superseded.
+that it did not raise them nor that they are resolved unless the read itself said so.
+
+Two things that reply cannot take from the record. The `record` line counts this run's own marks alone, while
+`items --json` lists every item that stands marked, including ones an earlier read retired: a read that finds none of
+them again leaves their marks and prints no superseding clause at all, so the count and the list disagree by design and
+neither is "what this run retired" on its own. And where two product-manager items carry one title, the match takes the
+first, so a mark cannot say which of them the read covered. Report the titles, say which run's line you are quoting, and
+leave the rest to the record.

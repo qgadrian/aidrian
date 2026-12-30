@@ -592,9 +592,9 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
       foundAgain.add(kept);
     } else added.push({ id: null, source: PRODUCT_MANAGER, title, kind, owner: PRODUCT_MANAGER, head: pr.head, rechecked: null, answer: null });
   }
-  // `--supersede`: this run's product-manager read replaces the earlier one, so each product-manager item the earlier
-  // read found, this one did not find again, and nobody has decided is marked with this read (`superseded`, { at,
-  // head }), and `status` owes it no answer (itemState). It is marked and kept, never dropped, and `items --json`
+  // `--supersede`: this run's product-manager read replaces the earlier one, so a product-manager item is marked with
+  // this read (`superseded`, { at, head }) when the earlier read found it, no input title equalled it, and nobody has
+  // decided it, and `status` then owes it no answer (itemState). It is marked and kept, never dropped, and `items --json`
   // gives the mark beside the item's `superseded` state: that an item was retired, and under which head the run
   // recorded it, the value given as `--read-head`, held to the head the forge reports, which readStands checks twice
   // before the lock. It does not show which patch the product manager read, which nothing records, since another

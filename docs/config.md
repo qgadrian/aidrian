@@ -1822,9 +1822,10 @@ which a re-check's head must differ from. `Not reached` lines and doc gaps are n
 
 A second `record` adds to the items of the earlier one: it is no correction of that read, and without `--supersede` a fresh read
 of a pull request whose branch has meanwhile settled what the first read raised leaves more owed than before, not less.
-`--supersede` is how a run says its product-manager read replaces the earlier one. Each `product-manager` item the earlier read
-found, this run did not find again, and nobody has decided is marked with this read, as `superseded`, `{ at, head }`, and `status`
-owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, and `items` gives its `state` as `superseded`,
+`--supersede` is how a run says its product-manager read replaces the earlier one. A `product-manager` item is marked with this
+read, as `superseded`, `{ at, head }`, when the earlier read found it, this run recorded no item of that title, and nobody has
+decided it.
+`status` then owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, and `items` gives its `state` as `superseded`,
 with `items --json` giving the mark itself beside it, so a reader tells a superseded read from the live one. The record keeps the
 mark that stands, not a history: a later read that finds the item again deletes it (`delete kept.superseded`), so once that item
 is retired a second time only the new mark is there, and the read that retired it the first time is no longer recoverable from

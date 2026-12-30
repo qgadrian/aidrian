@@ -53,6 +53,16 @@ export function standardToolName(tool, info) {
   return `mcp__${namespace}__${normalized(name)}`;
 }
 
+// Whether the call is Code Mode's own `execute`, the wrapper that runs a program of other tools, read as infoRead gives
+// its `info` and with the event's `codemode` flag. It has no standard name, since it does no job of its own: each tool
+// its program calls reaches the hooks itself, under that tool's own name and info with `codemode` true, and is judged
+// there like a direct call (scripts/opencode-codemode-proof.mjs). The wrapper is never in code mode and carries no
+// namespace: OpenCode gives it `{ name: 'execute', options: {} }`, so a namespaced tool, or a call inside a program,
+// never reads as it.
+export function codeModeWrapper(tool, info, codemode) {
+  return tool === 'execute' && codemode !== true && info?.namespace === undefined;
+}
+
 // The part of a tool's `info` that standardToolName reads, as plain JSON: its own `name` and its `options.namespace`,
 // both strings, or {} when either is not. The bridge sends it in the payload as `opencode.info`, so the adapter reads
 // the same name the bridge picked the routes by. An info that throws when read reads as {}.

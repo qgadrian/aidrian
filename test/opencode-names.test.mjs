@@ -9,7 +9,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
+import { codeModeWrapper, mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { SKIP_REQUIRES, SKIP_UNAVAILABLE } from '../scripts/run-failures.mjs';
 
@@ -70,6 +70,21 @@ const CASES = [
 
 test('each OpenCode tool reads as its standard name: a built-in by its name, an MCP tool by its info, and null when neither says', () => {
   for (const [tool, info, expected] of CASES) assert.equal(standardToolName(tool, info), expected, JSON.stringify([tool, info]));
+});
+
+test('Code Mode`s execute reads as the wrapper, with no standard name, and nothing else does', () => {
+  // What OpenCode 2.7.0 hands the hooks for the wrapper (scripts/opencode-mcp-proof.mjs records it).
+  const outer = infoRead({ name: 'execute', options: {} });
+  for (const [info, codemode] of [[outer, false], [outer, undefined], [undefined, false], [{}, undefined]]) {
+    assert.equal(codeModeWrapper('execute', info, codemode), true, JSON.stringify([info, codemode]));
+    assert.equal(standardToolName('execute', info), null, 'the wrapper does no job a standard name could guard');
+  }
+  // A call inside a program, a namespaced tool, and any other name are no wrapper.
+  for (const [tool, info, codemode] of [['execute', outer, true], ['execute', { name: 'execute', namespace: 'srv' }, false],
+    ['srv_execute', { name: 'execute', namespace: 'srv' }, false], ['shell', outer, false], ['Execute', outer, false],
+    ['frobnicate', undefined, false], [null, undefined, false], [undefined, undefined, undefined]]) {
+    assert.equal(codeModeWrapper(tool, info, codemode), false, JSON.stringify([tool, info, codemode]));
+  }
 });
 
 test('the info the leaf reads is the tool`s own name and its namespace, as plain JSON, and {} for anything else', () => {

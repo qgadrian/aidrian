@@ -39,7 +39,7 @@ import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDis
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
+import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
@@ -269,10 +269,28 @@ test('selectRoutes takes the routes of the hook`s events whose matcher fires on 
 
 test('before execution an unidentified tool is refused even without a matching route or caller identity', async () => {
   const { context, calls } = await bridge({ events: BLOCKING, routes: routesFile('unknown-before.json', [preRoute()]) });
-  for (const tool of ['linear_save_issue', 'execute', 'opencode_models', null]) {
+  for (const tool of ['linear_save_issue', 'opencode_models', 'frobnicate', null]) {
     for (const sessionID of ['ses_main', undefined]) {
       await assert.rejects(context.hooks['execute.before'](beforeEvent({ tool, sessionID })), /cannot identify this OpenCode tool/u);
     }
+  }
+  assert.equal(calls.length, 0);
+});
+
+// Code Mode's `execute` does no job of its own: each tool its program calls reaches execute.before itself, in code mode,
+// and is judged there (scripts/opencode-codemode-proof.mjs). So the wrapper runs no route, a `*` one included, and is
+// refused nothing, while anything that only spells its name stays an unidentified tool.
+test('before execution the Code Mode wrapper runs no route and is refused nothing, and a call that only spells its name is refused', async () => {
+  const trace = path.join(ROOT, 'trace-wrapper-before.jsonl');
+  const { context, calls } = await bridge({ events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+    routes: routesFile('wrapper-before.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
+  const fire = (fields) => context.hooks['execute.before'](beforeEvent({ tool: 'execute', input: { code: 'return "x"' }, ...fields }));
+  for (const fields of [{}, { codemode: false }, { info: { name: 'execute', options: {} } }, { sessionID: undefined }]) await fire(fields);
+  assert.equal(calls.length, 0, 'the wrapper sent nothing to any route');
+  assert.deepEqual(traceLines(trace).filter((line) => line.step !== 'setup').map(({ step, status }) => [step, status]),
+    Array(4).fill(['skip', 'wrapper']));
+  for (const fields of [{ codemode: true }, { info: { name: 'execute', options: { namespace: 'srv' } } }]) {
+    await assert.rejects(fire(fields), /cannot identify this OpenCode tool/u, JSON.stringify(fields));
   }
   assert.equal(calls.length, 0);
 });
@@ -311,8 +329,9 @@ test('a call whose tool name the leaf cannot read spawns nothing, and the trace 
   await fire(shellEvent({ tool: 'opencode_models', input: {} }));
   assert.equal(calls.length, 0);
   assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [
-    { step: 'setup', status: 1 }, ...[1, 2, 3].map((count) => ({ step: 'skip', status: 'unguarded', count })),
-  ]);
+    { step: 'setup', status: 1 }, { step: 'skip', status: 'unguarded', count: 1 },
+    { step: 'skip', status: 'wrapper' }, { step: 'skip', status: 'unguarded', count: 2 },
+  ], 'the Code Mode wrapper is no unguarded call: the calls its program makes are each their own');
 });
 
 test('two matching routes start together, each under its own timeout from its spawn: the one that outlives it is killed', { timeout: 10_000 }, async (t) => {
@@ -2501,16 +2520,19 @@ test('a call whose guard script does not start fails closed on a blocking route,
   }
 });
 
-test('a code-mode call fails closed on a blocking route, a root session`s own as much as a subagent`s, and one that is not runs', async () => {
+test('a code-mode call is judged as a direct one is: its routes run, and a guard`s refusal refuses it, a root session`s and a subagent`s', async () => {
   const spawn = fakeSpawn();
   const coded = await guardBridge('codemode', { spawn, context: fakeContext({ sessions: CHILD_SESSIONS }) });
-  await assert.rejects(coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: true })), { message: CODEMODE_REFUSAL });
-  assert.equal(spawn.calls.length, 0, 'nothing is sent for it');
-  await assert.rejects(coded.fire(beforeEvent({ codemode: true })), { message: CODEMODE_REFUSAL }, 'the root session`s code-mode call too');
-  assert.equal(spawn.calls.length, 0, 'nothing is sent for the root`s either');
-  await coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: false }));
-  await coded.fire(beforeEvent());
-  assert.equal(spawn.calls.length, 2, 'a call that is not in code mode still runs, the subagent`s and the root`s');
+  await coded.fire(beforeEvent({ sessionID: 'ses_child', codemode: true }));
+  await coded.fire(beforeEvent({ codemode: true }));
+  await coded.fire(beforeEvent({ codemode: false }));
+  assert.equal(spawn.calls.length, 3, 'each call ran its route, in code mode or not');
+  assert.deepEqual(spawn.calls.map((call) => sent(call).tool_input), Array(3).fill({ command: MERGE }), 'with the call`s own input');
+  const refusing = await guardBridge('codemode-refused', { spawn: fakeSpawn(writes({ status: 2, stderr: 'refused by the guard' })),
+    context: fakeContext({ sessions: CHILD_SESSIONS }) });
+  for (const sessionID of ['ses_child', 'ses_main']) {
+    await assert.rejects(refusing.fire(beforeEvent({ sessionID, codemode: true })), { message: 'refused by the guard' }, sessionID);
+  }
 });
 
 test('a PostToolUse answer gives no block, and its context, an exit 2`s stderr, is appended to the completed call`s result', async () => {

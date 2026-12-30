@@ -55,7 +55,7 @@ import { fileURLToPath } from 'node:url';
 
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
-import { infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
+import { codeModeWrapper, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, settledTurn, skipped } from './call.mjs';
@@ -345,6 +345,11 @@ function toolSteps(runner, hook, given) {
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
+        // Code Mode's wrapper is judged by the calls its program makes, each of which reaches this hook on its own.
+        if (codeModeWrapper(event?.tool, info, event?.codemode)) {
+          runner.trace('skip', { status: 'wrapper' });
+          return null;
+        }
         if (blocking && event?.tool === 'opencode_session_move') return refuseMove(runner, event);
         if (blocking) return { refusal: { status: 'unknown', reason: 'Blocked: aidrian cannot identify this OpenCode tool to check its permissions.' } };
         runner.unguarded += 1;

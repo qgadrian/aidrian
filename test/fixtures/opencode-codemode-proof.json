@@ -1,0 +1,138 @@
+{
+  "source": "OpenCode 2.7.0, node scripts/opencode-codemode-proof.mjs, sessionGuards true, inert local stdio server",
+  "events": [
+    {
+      "version": "2.7.0",
+      "tool": "execute",
+      "codemode": false,
+      "name": "execute",
+      "namespace": null,
+      "title": null
+    },
+    {
+      "version": "2.7.0",
+      "tool": "linear_save_issue",
+      "codemode": true,
+      "name": "save_issue",
+      "namespace": "linear",
+      "title": "first"
+    },
+    {
+      "version": "2.7.0",
+      "tool": "linear_get_workspace",
+      "codemode": true,
+      "name": "get_workspace",
+      "namespace": "linear",
+      "title": null
+    },
+    {
+      "version": "2.7.0",
+      "tool": "linear_save_issue",
+      "codemode": true,
+      "name": "save_issue",
+      "namespace": "linear",
+      "title": "retry"
+    },
+    {
+      "version": "2.7.0",
+      "tool": "opencode_worktree_list",
+      "codemode": true,
+      "name": "worktree_list",
+      "namespace": "opencode",
+      "title": null
+    }
+  ],
+  "results": [
+    {
+      "role": "tool",
+      "tool_call_id": "call_root_0",
+      "content": "[{\"refused\":\"aidrian: this tracker write is refused because this session has not read the connected workspace. Call linear_get_workspace so it reports workspace, then write again.\"},{\"workspace\":\"probe\"},\"inert-probe-complete\",{\"unknown\":\"Blocked: aidrian cannot identify this OpenCode tool to check its permissions.\"}]"
+    }
+  ],
+  "received": [
+    [
+      "get_workspace",
+      null
+    ],
+    [
+      "save_issue",
+      "retry"
+    ]
+  ],
+  "trace": [
+    {
+      "step": "receipt",
+      "status": "registered"
+    },
+    {
+      "step": "setup",
+      "status": 6
+    },
+    {
+      "step": "run",
+      "script": "hook-session-start.mjs",
+      "status": 0
+    },
+    {
+      "step": "skip",
+      "status": "wrapper"
+    },
+    {
+      "step": "run",
+      "script": "hook-agent-gates.mjs",
+      "status": 0
+    },
+    {
+      "step": "run",
+      "script": "hook-tracker-pre.mjs",
+      "status": 2
+    },
+    {
+      "step": "refuse",
+      "status": "hook"
+    },
+    {
+      "step": "run",
+      "script": "hook-agent-gates.mjs",
+      "status": 0
+    },
+    {
+      "step": "run",
+      "script": "hook-tracker-pre.mjs",
+      "status": 0
+    },
+    {
+      "step": "run",
+      "script": "hook-tracker-post.mjs",
+      "status": 0
+    },
+    {
+      "step": "run",
+      "script": "hook-agent-gates.mjs",
+      "status": 0
+    },
+    {
+      "step": "run",
+      "script": "hook-tracker-pre.mjs",
+      "status": 0
+    },
+    {
+      "step": "run",
+      "script": "hook-tracker-post.mjs",
+      "status": 0
+    },
+    {
+      "step": "refuse",
+      "status": "unknown"
+    },
+    {
+      "step": "skip",
+      "status": "wrapper"
+    },
+    {
+      "step": "run",
+      "script": "hook-stop.mjs",
+      "status": 0
+    }
+  ]
+}

@@ -352,12 +352,12 @@ started-unattended state when no mark exists yet, so walking away from an intera
 produce it: what stays writable there is the own write of a main session the guard classifies as attended, as on any
 host.
 
-`false` is still the default there, and it is the compliant choice rather than a gap left open. With the checks on, a
-call OpenCode makes in Code Mode, its own wrapper for MCP tools, does not run (`CODEMODE_REFUSAL` in
-`plugins/aidrian/opencode/output.mjs`), and the outer `execute` wrapper is refused as a tool the bridge cannot identify
-(`plugins/aidrian/opencode/bridge.mjs`), so an install that gained the checks on an upgrade nobody asked for would lose
-wrapped MCP tooling that worked. Native tools keep working and are guarded, and an MCP server set `codemode: false` is
-judged like any other call, which the opt-in's own section gives
+`false` is still the default there, and it is the compliant choice rather than a gap left open. With the checks on,
+every tool the bridge cannot identify is refused (`plugins/aidrian/opencode/bridge.mjs`), OpenCode's own
+`opencode_*`, `automation_*` and `generate_image` tools among them, so an install that gained the checks on an upgrade
+nobody asked for would lose tools that worked. Native and MCP tools keep working and are guarded, in Code Mode as much
+as directly: the outer `execute` wrapper runs no route and each call its program makes is judged like any other call,
+which the opt-in's own section gives
 ([optional session guards](providers/opencode.md#optional-session-guards), [its limits](providers/opencode.md#limits)).
 The checks are scoped to attended work in a task worktree: they authorize neither merging nor unattended work.
 

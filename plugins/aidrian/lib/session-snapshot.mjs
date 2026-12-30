@@ -178,7 +178,7 @@ function snapshotOf({ cwd, session = null, transcript = null, members = [], tick
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors, familyOf(members, session)) });
+  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors, familyOf(members, session), session !== null && !links?.rows) });
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));

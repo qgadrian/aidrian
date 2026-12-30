@@ -119,7 +119,7 @@ export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 102
 // the `complete` ones are dropped, a selected plan whose own whole text no longer names the group that matched it or
 // whose own `complete` crossed between the two reads where that status selected it — both the file replaced between
 // those reads — a `plans/` that cannot be listed or that holds more entries than one scan reads, a `links.jsonl` the
-// groups could not be built from (planCheckouts), a `plans.jsonl` of the session's own that cannot be read, and a state folder inside a checkout or not the user's own (ownState
+// groups could not be built from (planCheckouts), a `plans.jsonl` of the session's own that cannot be read or a session folder refused, and a state folder inside a checkout or not the user's own (ownState
 // and ownPath, which throw).
 // It starts no process: every candidate comes from the worktree list the worktrees section already read, the folder git
 // named for this one when the project was opened, and the rows the `links` section reads through the same reader.

@@ -583,6 +583,26 @@ test('review: a marked plan ties its review to the worktree its own path names; 
   assert.deepEqual([piped.progress, piped.errors.includes('progress')], [null, true], 'an own plans.jsonl that cannot be read names progress');
 });
 
+// A session folder that is refused is a read that failed, not a call with no session: once the checkout decides
+// nothing, the marks it may hold could have named a plan, so the section says which read failed.
+test('progress: a refused session folder names progress once the checkout decides nothing; no --session names nothing', { skip: WITHOUT_POSIX }, () => {
+  const env = setup();
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(path.join(env.base, 'unlisted'), 'feat/task'));
+  const elsewhere = path.join(env.base, 'elsewhere');
+  mkdirSync(elsewhere, { mode: 0o700 });
+  mkdirSync(path.join(env.projectState, 'sessions'), { recursive: true, mode: 0o700 });
+  symlinkSync(elsewhere, path.join(env.projectState, 'sessions', ID));
+  const refused = env.run(['--session', ID]);
+  assert.deepEqual([refused.progress, refused.errors.includes('progress')], [null, true], 'a session folder that is a symlink: its marks could not be read');
+  const none = env.run([]);
+  assert.deepEqual([none.progress, none.errors.includes('progress')], [null, false], 'no session at all: no read failed');
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(env.dir, 'main'));
+  const decided = env.run(['--session', ID]);
+  assert.deepEqual([decided.progress?.plan, decided.errors.includes('progress')], ['task-plan.md', false], 'the checkout decided, so no mark could change the answer');
+});
+
 // The tie's other half is the repository the plan's checkout fetches from, and **one origin read answers for one
 // checkout** (docs/handoff.md#the-tie). Git resolves origin per checkout — a worktree's own config, an `insteadOf`
 // rewrite in it — so a main checkout that fetches from acme/notes and a worktree that fetches from acme/fork give one

@@ -341,8 +341,11 @@ alone are refused at [the host row](providers/opencode.md#the-merge-gates-host-r
 of that sentence turn on the install, not on the host: where the entry carries `"sessionGuards": true` and the setup
 registered its hooks, the host row is answerable
 ([configured merge](providers/opencode.md#the-merge-gates-host-row)), and the config guard runs on every tool call,
-refusing a subagent and a main session no Human attends the write of `github.autoMerge` and this machine's other
-switches. What stays writable there is an attended main session's own write, as on any host.
+refusing a subagent, and a main session it classifies as unattended, the write of `github.autoMerge` and this machine's
+other switches. That classification is the unattended mark whatever **started** the session filed, or the
+started-unattended state when no mark exists yet, so walking away from an interactive session with no mark does not
+produce it: what stays writable there is the own write of a main session the guard classifies as attended, as on any
+host.
 
 `false` is still the default there, and it is the compliant choice rather than a gap left open. With the checks on, a
 call OpenCode makes in Code Mode, its own wrapper for MCP tools, does not run (`CODEMODE_REFUSAL` in

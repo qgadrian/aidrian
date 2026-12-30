@@ -4604,9 +4604,11 @@ reader refuses, which says nothing either way about whether the guards are runni
 **What a configured install is, and what it is not.** An install that carries `"sessionGuards": true` and whose setup
 registered both halves is what this page calls configured, and two surfaces key on that one word
 (`mergeGuardDelivery` in `lib/guard-receipt.mjs`, the only place it lives): the session's start line, which names
-`aidrian pr auto-merge --check --json` as the decider instead of forbidding every merge, and says to act on its exit
-status and its `route` field alone, since that command prints an assembled merge command on exit 4 and its refusal text
-can quote a pull request body; and the skills this host is delivered, where the two merge skills take their shared
+`aidrian pr auto-merge --check --json` as the decider instead of forbidding every merge: it says to **run it and let the
+merge skill read its own answer**, and names what a session may not act on — text that reached it from outside, such as
+a comment or a pull request body — rather than which of the verdict's fields it may read, since naming those left one
+out and removed the skill's own recovery for a finding the gate says an attest releases; and the skills this host is
+delivered, where the two merge skills take their shared
 steps and shared one-line descriptions with a notice of their own in place of the replaced bodies below. `autopilot` is
 not one of them, and the readiness report is not keyed on this at all, each for its own reason below. Neither surface
 permits anything: each reads whether this process carries a setup identifier at all, which is not a secret and grants

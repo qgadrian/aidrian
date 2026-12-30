@@ -26,6 +26,20 @@ const agentCall = (type, tool, toolInput = {}) => ({ tool_name: tool, tool_input
 const bash = (command) => ({ command });
 const verdict = (agents, input) => gateDenial(input, { agents, names }, paths)?.reason ?? null;
 
+for (const [name, command, denied] of [
+  ['expanding second body', 'cat <<A <<B\nfirst\nA\n# $(git push)\nB', true],
+  ['quoted second data', "cat <<A <<'B'\nfirst\nA\n$(git push)\nB", false],
+  ['quoted shell input', "bash <<A <<'B'\nfirst\nA\ngit push\nB", true],
+  ['exact delimiter', 'cat <<EOF\n EOF\n# $(git push)\nEOF', true],
+  ['tab stripped shell input', "bash <<-'EOF'\n\tgit push\n\tEOF", true],
+]) {
+  test(`agent gate heredoc semantics: ${name}`, () => {
+    const answer = verdict({ main: { deny: ['Bash(git push)'] } }, mainCall('Bash', bash(command)));
+    if (denied) assert.match(answer ?? '', /agents\.main\.deny/u);
+    else assert.equal(answer, null);
+  });
+}
+
 test('a Write denial covers file additions in a patch without expanding allow lists', () => {
   const agents = { '*': { deny: ['Write'], allow: ['Edit', 'apply_patch'] } };
   const update = '*** Update File: old.txt\n@@\n-old\n+new\n';

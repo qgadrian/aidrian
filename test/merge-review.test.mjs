@@ -26,6 +26,27 @@ const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 const STRATEGY = '<the team\'s strategy flag, such as --squash>';
 const NEXT = '1234567890abcdef1234567890abcdef12345678';
 
+test('merge guard sees pending-body actions but not quoted data', async (t) => {
+  // process-proof: the real origin and project-local pending review must drive the refusal; one four-command Git setup serves both setup controls and all five heredoc cases.
+  const { run, record } = repo(t);
+  record(5, state => (outcome(state, 'none_needed'), owe(state, 'request')));
+  assert.match(run('gh pr merge 5') ?? '', /never sent/u, 'setup: ordinary action is guarded');
+  assert.equal(run('gh pr view 5'), null, 'setup: ordinary read is not guarded');
+  for (const [name, command, denied] of [
+    ['expanding second body', 'cat <<A <<B\nfirst\nA\n# $(gh pr merge 5)\nB', true],
+    ['quoted data', "cat <<A <<'B'\nfirst\nA\n$(gh pr merge 5)\nB", false],
+    ['quoted shell input', "bash <<A <<'B'\nfirst\nA\ngh pr merge 5\nB", true],
+    ['exact delimiter', 'cat <<EOF\n EOF\n# $(gh pr merge 5)\nEOF', true],
+    ['tab stripped shell input', "bash <<-'EOF'\n\tgh pr merge 5\n\tEOF", true],
+  ]) {
+    await t.test(name, () => {
+      const answer = run(command);
+      if (denied) assert.match(answer ?? '', /^Blocked/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
 // A git repository with an origin and one commit, holding a project whose state folder is beside it (never a real
 // repository's, and no GIT_DIR), and a transcript file for the hook payload.
 function repo(t, config = {}) {

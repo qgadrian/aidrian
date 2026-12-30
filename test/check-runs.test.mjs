@@ -1583,10 +1583,17 @@ async function fullInputConsumers(t, dir) {
     ['npm test && cat > "$(xargs printf)"', 'npm test', false, JEST_PASS],
     [`time ! (cd ${dir} && env -C ${dir} npm test && xargs printf)`, 'npm test', false, ''],
     [`time ! (cd ${dir} && env -C ${dir} npm test)`, 'npm test', false, ''],
+    ['npm test || cat <<A <<B\nfoo\nA\n# $(xargs printf)\nB', 'npm test', false, JEST_PASS],
+    ['npm test || cat <<EOF\n EOF\n# $(xargs printf)\nEOF', 'npm test', false, JEST_PASS],
+    ['npm test || cat <<-EOF\n\t EOF\n\t# $(xargs printf)\n\tEOF', 'npm test', false, JEST_PASS],
   ];
   for (const [index, [command, key, safe, stdout]] of cases.entries()) {
     const session = `full-input-${index}`;
     assert.equal((await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout }))).status, 0);
+    await t.test(`known tree before full-input ownership: ${index}`, () => {
+      assert.equal(recorded(session)[0]?.tree, knownTree);
+      assert.equal(recorded(session)[0]?.agentId, 'a1');
+    });
     await t.test(`actual full-input recorder: ${index}`, () => {
       const rows = recorded(session);
       assert.deepEqual(rows.map(({ command: actual, status, pass, fail }) => [actual, status, pass, fail]),
@@ -1602,6 +1609,12 @@ async function fullInputConsumers(t, dir) {
     });
     await t.test(`subagent direct claim from only full-input record: ${index}`, async () =>
       assert.equal((await stop(`\`${key}\` passed.`, session)).status, safe ? 0 : 2));
+    if (command.includes('<<A <<B') || command.includes('\n EOF\n') || command.includes('\t EOF\n')) {
+      await t.test(`PR counted claim from only heredoc record: ${index}`, () =>
+        assert.match(judge(`\`${key}\` passed, 5 tests passed.`, session) ?? '', /no run/u));
+      await t.test(`subagent counted claim from only heredoc record: ${index}`, async () =>
+        assert.equal((await stop(`\`${key}\` passed, 5 tests passed.`, session)).status, 2));
+    }
     if (DATA_OPERAND_COMMANDS.includes(command) || index === 6) {
       const text = `\`${command}\` passed.`;
       await t.test(`PR preserves identifiable data-operand claim: ${index}`, () => {

@@ -47,9 +47,9 @@ function scanParen(command, open, limit, arithmetic) {
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
     else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
-      const { delimiter, quoted, end } = readDelimiter(command, j + 2, limit);
-      if (delimiter || quoted) heredocs.push(delimiter);
-      j = end - 1;
+      const descriptor = readDelimiter(command, j + 2, limit);
+      if (descriptor.delimiter || descriptor.quoted) heredocs.push(descriptor);
+      j = descriptor.end - 1;
     } else if (ch === '(') {
       const inner = !arithmetic && command[j + 1] === '(' ? closingParen(command, j + 1, limit, true) : limit;
       if (inner + 1 < limit && command[inner + 1] === ')') {
@@ -72,10 +72,11 @@ function closingParen(command, open, limit, arithmetic = false) {
   return ends.get(key);
 }
 
-// The delimiter word of a heredoc whose `<<` ends at `from`, as { delimiter, quoted, end }: its text without its quotes,
-// which may hold a space (`<<'END HERE'`), whether any of it is quoted, and the index after it.
+// The delimiter word after `<<`: quote-removed text (which may hold spaces), quoting and tab-strip modes,
+// and the raw index after the word. Both body readers keep the same descriptor.
 function readDelimiter(command, from, limit) {
-  let at = command[from] === '-' ? from + 1 : from;
+  const stripTabs = command[from] === '-';
+  let at = stripTabs ? from + 1 : from;
   while (command[at] === ' ' || command[at] === '\t') at += 1;
   let delimiter = '';
   let quoted = false;
@@ -91,7 +92,7 @@ function readDelimiter(command, from, limit) {
     else delimiter += ch;
     quoted ||= ch === "'" || ch === '"' || ch === '\\';
   }
-  return { delimiter, quoted, end: Math.min(at, limit) };
+  return { delimiter, quoted, stripTabs, end: Math.min(at, limit) };
 }
 
 // Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
@@ -149,20 +150,31 @@ function closingExpansion(command, at, limit, quoted) {
 
 // Index of the newline that ends the last delimiter line of the heredoc bodies starting after `newline`, or `limit`
 // when one never ends. A delimiter followed by `)`, as in `EOF)`, ends its body there and leaves the `)` to be read.
-function heredocBodiesEnd(command, newline, delimiters, limit) {
+function heredocBodiesEnd(command, newline, descriptors, limit) {
   let at = newline;
-  for (const delimiter of delimiters) {
-    for (;;) {
-      if (at + 1 >= limit) return limit;
-      const end = indexOrLimit(command.indexOf('\n', at + 1), limit);
-      const line = command.slice(at + 1, end).trim();
-      if (line.startsWith(`${delimiter})`)) return command.indexOf(`${delimiter})`, at + 1) + delimiter.length - 1;
-      at = end;
-      if (line === delimiter) break;
-      if (end >= limit) return limit;
-    }
+  for (const descriptor of descriptors) {
+    const body = readHeredocBody(command, Math.min(at + 1, limit), descriptor, limit, true);
+    at = body.end;
+    if (body.closesParen || at >= limit) return at;
   }
   return at;
+}
+
+// Raw coordinates are retained for expansion discovery. Only <<- removes leading tabs from logical lines.
+// The nested scanner alone permits the established EOF) closing boundary; ordinary delimiter lines are exact.
+function readHeredocBody(command, from, { delimiter, stripTabs }, limit, nested = false) {
+  for (let at = from; at < limit;) {
+    const end = indexOrLimit(command.indexOf('\n', at), limit);
+    let start = at;
+    if (stripTabs) while (command[start] === '\t' && start < end) start += 1;
+    const line = command.slice(start, end);
+    if (line === delimiter) return { bodyEnd: at, end, closesParen: false };
+    if (nested && line.startsWith(`${delimiter})`)) {
+      return { bodyEnd: at, end: start + delimiter.length - 1, closesParen: true };
+    }
+    at = end + 1;
+  }
+  return { bodyEnd: limit, end: limit, closesParen: false };
 }
 
 // Pushes the body of every `$(…)` and `` `…` `` in command[from, to) onto `into`: text that expands but is not lexed,
@@ -258,24 +270,17 @@ function lexSegments(command) {
     if (ch === '\n' && pendingHeredocs.length > 0) heredocAt = i;
 
     if (ch === '\n' && pendingHeredocs.length > 0) {
-      // Skip the body lines up to the delimiter line, then lex on.
-      const { delimiter, expands, segment, fd } = pendingHeredocs.shift();
-      const rest = command.slice(i + 1);
-      let consumed = 0;
-      let body = 0;
-      let closed = false;
-      for (const line of rest.split('\n')) {
-        consumed += line.length + 1;
-        if (line.trim() === delimiter) {
-          closed = true;
-          break;
-        }
-        body = consumed;
+      // Every body starts immediately after the previous delimiter, never as ordinary command text.
+      for (const descriptor of pendingHeredocs.splice(0)) {
+        const { quoted, stripTabs, segment, fd } = descriptor;
+        const from = Math.min(i + 1, command.length);
+        const { bodyEnd, end } = readHeredocBody(command, from, descriptor, command.length);
+        const raw = command.slice(from, bodyEnd);
+        const body = stripTabs ? raw.replace(/(^|\n)\t+/gu, '$1') : raw;
+        heredocs.push({ segment, body, expands: !quoted, ...(fd === undefined ? {} : { fd }) });
+        if (!quoted) collectSubstitutions(command, from, bodyEnd, bodyEnd, substitutions);
+        i = end;
       }
-      const bodyEnd = Math.min(i + 1 + body, command.length);
-      heredocs.push({ segment, body: command.slice(i + 1, bodyEnd), expands, ...(fd === undefined ? {} : { fd }) });
-      if (expands) collectSubstitutions(command, i + 1, bodyEnd, bodyEnd, substitutions);
-      i += closed ? consumed : rest.length;
       endSegment();
       continue;
     }
@@ -402,9 +407,9 @@ function lexSegments(command) {
       }
       if (operator === '<<') {
         // A heredoc: the delimiter is the next word, and any quote in it stops the body from expanding.
-        const { delimiter, quoted: literal, end } = readDelimiter(command, i + 1, command.length);
-        pendingHeredocs.push({ delimiter, expands: !literal, segment: segments.length, ...named });
-        i = end - 1;
+        const descriptor = readDelimiter(command, i + 1, command.length);
+        pendingHeredocs.push({ ...descriptor, segment: segments.length, ...named });
+        i = descriptor.end - 1;
         continue;
       }
       tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });

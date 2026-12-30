@@ -690,6 +690,12 @@ a zsh glob qualifier on the program path (`/usr/bin/git(N) push`), and an array 
 A long option it blocks also matches the shorter prefixes the program accepts, such as `--no-veri` for `--no-verify`,
 `--am` for `--amend`, and `--cou` for grep's `--count`.
 Every rule also reads the command substitutions that run: `$(…)`, backticks, `<(…)`, and those in a heredoc that expands.
+Pending heredoc bodies are read in declaration order before ordinary commands resume, each with its own delimiter
+quoting and input descriptor. An ordinary `<<` delimiter matches its whole line exactly: leading or trailing spaces
+and tabs are body text. `<<-` strips leading tabs, not spaces, from body and delimiter lines. Quoting still decides
+whether the body expands. The same delimiter policy keeps parentheses inside a body from closing a surrounding
+command substitution early. Logical input bodies may have tabs stripped; display spans and token sources keep
+their original coordinates. This is bounded shell reading, not a complete shell syntax validator.
 The process rules also read `sh -c`, `eval`, and `xargs`. The git hook bypass, attribution, pull request body, extra round
 approval, quota fallback, product feedback answer and post, and merge guard rules read `sh -c`, `eval`, and a heredoc or here-string fed
 to a shell; the last four refuse text piped or scripted into a shell that names the command they guard, such as
@@ -3524,6 +3530,8 @@ and their substitutions stay on the execution-order step the lexer supplies, eve
 A trailing substitution-only step remains whole-command negative provenance, never an invented test run.
 Quoted heredoc delimiters contribute no executable substitution. Nested substitutions use the same normalized
 operand roles; unread children at the lexer's depth bound remain unknown. No nested test becomes a top-level row.
+Each pending body retains its own expansion mode, and false delimiter lines containing spaces remain body data;
+the shared lexer rules above apply to multiple bodies and tab-stripped input as well.
 The two lexer projections must agree on original token structure and sources, segment counts and ordered spans.
 Incomplete provenance grants neither successful status nor aggregate counts, and cannot grant an own-span
 exemption; an identifiable claim remains unresolved. This is not a new shell grammar or a guarantee against

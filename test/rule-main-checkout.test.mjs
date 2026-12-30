@@ -44,6 +44,29 @@ function fixture(t, config = { version: 1, git: { mainCheckout: { guard: true } 
 
 const edit = (file, cwd, tool = 'Edit') => checkTool({ tool_name: tool, tool_input: { file_path: file }, cwd }, { env: ENV });
 
+test('main-checkout guards read ordered heredoc expansion and intentional shell input, not quoted data', async (t) => {
+  const { repo } = fixture(t);
+  for (const [name, command, denied] of [
+    ['second body git expansion', 'cat <<A <<B\nfirst\nA\n# $(git add -A)\nB', true],
+    ['second body write expansion', 'cat <<A <<B\nfirst\nA\n# $(rm src/app.js)\nB', true],
+    ['quoted second data body', "cat <<A <<'B'\nfirst\nA\n$(git add -A)\nB", false],
+    ['quoted second shell input', "bash <<A <<'B'\nfirst\nA\ngit add -A\nB", true],
+    ['space is not delimiter', 'cat <<EOF\n EOF\n# $(git add -A)\nEOF', true],
+    ['tab stripped shell input', "bash <<-'EOF'\n\tgit add -A\n\tEOF", true],
+    ['ordinary read', 'git status', false],
+    ['ordinary write', 'git add -A', true],
+  ]) {
+    await t.test(name, () => {
+      const answer = check(command, { cwd: repo, env: ENV });
+      if (denied) assert.match(answer ?? '', /main checkout/u);
+      else assert.equal(answer, null);
+    });
+  }
+  await t.test('body expansion before intervening cd retains its directory', () => {
+    assert.match(check('cat <<A <<B; cd /tmp\nfirst\nA\n# $(rm src/app.js)\nB', { cwd: repo, env: ENV }) ?? '', /src\/app\.js/u);
+  });
+});
+
 test('a tracked or new file in the main checkout is denied, with the worktree command, the config key, and the override', (t) => {
   const { repo } = fixture(t);
   const reason = edit(path.join(repo, 'src/app.js'), repo);

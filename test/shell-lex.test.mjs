@@ -8,6 +8,89 @@ const texts = (line) => lexCommand(line).map((segment) => segment.map((token) =>
 const programOf = (line) => readInvocation(lexCommand(line)[0]).program;
 const argsOf = (line) => readInvocation(lexCommand(line)[0]).args.map((token) => token.text);
 
+for (const [first, second, substitutions] of [
+  ['A', 'B', ['one', 'two']], ["'A'", 'B', ['two']], ['A', "'B'", ['one']],
+]) {
+  test(`pending heredocs retain declaration order and independent quoting: ${first} ${second}`, () => {
+    const line = `cat 3<<${first} <<${second}\n# $(one)\nA\n# $(two)\nB\necho done`;
+    assert.deepEqual(lexInputs(line).inputs, [['# $(one)\n', '# $(two)\n'], []]);
+    assert.deepEqual(lexSubstitutions(line), substitutions);
+    assert.deepEqual(texts(line), [['cat'], ['echo', 'done']]);
+    assert.deepEqual(walkCommands(line, '/w').find(row => row.invocation.program === 'cat').heredocs, [
+      { body: '# $(one)\n', expands: first === 'A', fd: '3' },
+      { body: '# $(two)\n', expands: second === 'B' },
+    ]);
+  });
+}
+
+for (const [mode, prefix, suffix] of [
+  ['<<', ' ', ''], ['<<', '\t', ''], ['<<', '', ' '], ['<<', '', '\t'],
+  ['<<-', ' ', ''], ['<<-', ' \t', ''], ['<<-', '', ' '],
+]) {
+  test(`heredoc delimiter is exact in ${mode}: ${JSON.stringify([prefix, suffix])}`, () => {
+    const body = `${prefix}EOF${suffix}\n# $(visible)\n`;
+    const line = `cat ${mode}EOF\n${body}EOF\necho after`;
+    assert.deepEqual(lexInputs(line).inputs, [[body], []]);
+    assert.deepEqual(lexSubstitutions(line), ['visible']);
+    assert.deepEqual(texts(line), [['cat'], ['echo', 'after']]);
+  });
+  test(`nested heredoc delimiter is exact in ${mode}: ${JSON.stringify([prefix, suffix])}`, () => {
+    const body = `cat ${mode}EOF\n${prefix}EOF${suffix}\n) # body, not the closing parenthesis\nEOF\n`;
+    const line = `echo "$(${body})"; after`;
+    assert.deepEqual(lexSubstitutions(line), [body]);
+    assert.deepEqual(texts(line).at(-1), ['after']);
+    assert.equal(sourceOf(lexCommand(line)[0][1]), `"$(${body})"`);
+  });
+}
+
+test('tab-stripped bodies retain raw substitution offsets and independent modes', () => {
+  const line = "cat <<-A <<-'B' <<<word\n\t\t$(one)\n\tA\n\t$(literal)\n\tB\nafter";
+  assert.deepEqual(lexInputs(line).inputs, [['$(one)\n', '$(literal)\n', 'word'], []]);
+  assert.deepEqual(lexSubstitutions(line), ['one']);
+  assert.deepEqual(texts(line), [['cat', '<<<', 'word'], ['after']]);
+});
+
+for (const [mode, delimiter, close] of [
+  ['<<', "'END HERE'", 'END HERE'], ['<<-', "E'O'F", '\tEOF'],
+  ['<<-', '\\EOF', '\tEOF'], ['<<-', '"EOF"', '\tEOF'],
+]) {
+  test(`nested heredoc mode and quoted delimiter: ${mode}${delimiter}`, () => {
+    const body = `cat ${mode}${delimiter}\n\t) # $(literal)\n${close}\n`;
+    assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+    assert.deepEqual(lexSubstitutions(body), []);
+    assert.deepEqual(lexInputs(body).inputs, [[mode === '<<-' ? ') # $(literal)\n' : '\t) # $(literal)\n']]);
+  });
+}
+
+test('nested pending bodies finish before the outer substitution closes', () => {
+  const body = "cat <<A <<-'B'\n)\nA\n\t# ) $(literal)\n\tB\n";
+  assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+  assert.deepEqual(lexInputs(body).inputs, [[')\n', '# ) $(literal)\n']]);
+  assert.deepEqual(lexSubstitutions(body), []);
+});
+
+test('nested delimiter-parenthesis accommodation is exact and strips only permitted tabs', () => {
+  for (const [mode, close] of [['<<', 'EOF'], ['<<-', '\tEOF']]) {
+    const body = `cat ${mode}EOF\nbody )\n${close}`;
+    assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+  }
+  const body = 'cat <<EOF\n EOF) not a terminator\nbody )\nEOF\n';
+  assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+  assert.deepEqual(lexInputs('cat <<EOF\nEOF)\ndata\nEOF').inputs, [['EOF)\ndata\n']]);
+});
+
+test('empty pending bodies, unclosed tails and execution-order steps preserve opener inputs', () => {
+  assert.deepEqual(lexInputs('cat <<A <<B\nA\nB\nafter').inputs, [['', ''], []]);
+  assert.deepEqual(lexInputs('cat <<A <<B\nA\nremaining\n').inputs, [['', 'remaining\n']]);
+  assert.deepEqual(texts('cat <<A <<B\nA\nremaining\n'), [['cat']]);
+  const line = 'cat <<A <<B; cd /tmp\n$(one)\nA\n$(two)\nB';
+  assert.deepEqual(lexInputs(line).inputs, [['$(one)\n', '$(two)\n'], []]);
+  assert.deepEqual(lexSteps(line).map(({ segment, substitutions }) => [segment.map(t => t.text), substitutions]),
+    [[['cat'], []], [['cd', '/tmp'], ['one', 'two']]]);
+  assert.deepEqual(lexSteps('<<A <<B\n$(one)\nA\n$(two)\nB').map(({ segment, substitutions }) => [segment, substitutions]),
+    [[[], ['one', 'two']]]);
+});
+
 test('quotes, escapes, and substitutions: text without quotes, and dynamic when it may expand', () => {
   assert.deepEqual(lexCommand(`echo 'a $b' "c d" e\\ f`), [[
     { text: 'echo', dynamic: false },

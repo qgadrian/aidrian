@@ -68,6 +68,37 @@ const verdict = (cwd, input) => {
   return configWriteDenial(input, found, loadConfig(found).config)?.reason ?? null;
 };
 
+test('interpreter input retains quoted second bodies and tab-stripped code independently of shell stdin', async (t) => {
+  const { dir } = project(t);
+  for (const [name, command, denied] of [
+    ['python second body', "python3 - <<A <<'B'\n\nA\nopen('.aidrian/config.json', 'w').write('{}')\nB", true],
+    ['node tab body', "node <<-'EOF'\n\trequire('fs').writeFileSync('.aidrian/config.json', '{}')\n\tEOF", true],
+    ['python read-only body', "python3 - <<A <<'B'\n\nA\nprint(open('.aidrian/config.json').read())\nB", false],
+    ['node read-only body', "node <<-'EOF'\n\tconsole.log(require('fs').readFileSync('.aidrian/config.json', 'utf8'))\n\tEOF", false],
+  ]) {
+    await t.test(name, () => {
+      const answer = verdict(dir, subagent(dir, 'Bash', { command }));
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
+test('config guard reads ordered body expansions and shell input without executing quoted data', async (t) => {
+  const { dir } = project(t);
+  for (const [name, command, denied] of [
+    ['expanding second body', 'cat <<A <<B\nfirst\nA\n# $(rm .aidrian/config.json)\nB', true],
+    ['quoted data', "cat <<A <<'B'\nfirst\nA\n$(rm .aidrian/config.json)\nB", false],
+    ['exact delimiter', 'cat <<EOF\n EOF\n# $(rm .aidrian/config.json)\nEOF', true],
+  ]) {
+    await t.test(name, () => {
+      const answer = verdict(dir, subagent(dir, 'Bash', { command }));
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
 test('a subagent may not change a file that sets the gates, with any write tool or a Bash command that writes it', async (t) => {
   const { dir, spelled } = project(t);
   const blocked = [

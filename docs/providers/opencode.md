@@ -3293,6 +3293,8 @@ completed IDs identify the same compaction across sources. When old history lack
 observation establishes a baseline. A compaction during that transition can go undetected.
 The sample supplies no cost ratio, session
 total or conversation history. The idle after a send-back supplies no sample.
+Nothing samples mid-turn: a turn whose tool calls cross the host's compaction threshold can compact
+and reach idle below `maxTokens`, and then no reminder fires.
 
 `test/opencode-bridge.test.mjs` fails when `hooks.json` names a script this table lacks, and when its yes rows differ
 from the scripts the bridge can run, the generated routes of `EVENTS` whose matcher fires on a name the leaf returns.

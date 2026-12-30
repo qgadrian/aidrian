@@ -22,6 +22,8 @@ Each host runs a different part of this, and only ever for the main session; a s
 
 Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,
 so with `maxTokens` at its default of 0 such a session is never reminded.
+OpenCode samples only at root idle, never mid-turn: a turn whose tool calls cross the host's own compaction threshold
+can compact and reach idle below `maxTokens`, and then no reminder fires.
 [hooks.md](hooks.md#session-length) lists them with the other hooks.
 On a stop where the [announce check](hooks.md#announced-work) sends the agent back, the reminder waits for the next stop.
 
@@ -1366,7 +1368,7 @@ after a hash of the first and the last 64 KiB it folded before shows they are un
 place there, at the same length included, is folded again from the start ([Local state](project-folder.md#local-state)).
 A warm call reads those two windows, not every byte folded before, so it costs the same at any transcript size;
 a rewrite confined to the middle goes unseen, which display data allows, since a transcript is only appended to.
-Like the reminder's cost trigger, the handoff section is verified on Claude Code transcripts only.
+The handoff section is verified on Claude Code transcripts only.
 It needs the session's folder in the state folder, so when the state folder is inside a checkout of
 the repository, the main checkout or any linked worktree, as with `state.dir` set to a folder in the repository, or a
 relative `state.dir` of a project below the repository root, which resolves against that root,
@@ -2095,8 +2097,8 @@ The file is read only when it is this user's own regular file, no link, that no 
 in a state folder inside no checkout of the repository, so no branch supplies it, that it and every folder above let no
 other user replace ([Local state](project-folder.md#local-state)). The hooks and the snapshot hold it to the same rule,
 `samplesFolder`. Any other gives no samples, so `B` is the config value or 44,000.
-A read is one small file, so no stop and no snapshot scans transcripts. Like the reminder's cost trigger, the samples come
-from Claude Code transcripts only: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
+A read is one small file, so no stop and no snapshot scans transcripts. The samples come
+from Claude Code transcripts only, never from a host's usage lines: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
 host with no transcripts records none and uses the config value or 44,000.
 `aidrian session snapshot --json` shows the value in use as `handoff.resume`.
 

@@ -45,9 +45,9 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before an Agent tool call | The project's [model and effort](config.md#models) for that agent, and a subagent's background dispatch moved to the [foreground](#background-check); then, for a stand-in judge's brief a project run's issue session dispatches, its [`judge_brief` row](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) | Claude Code | only that brief's dispatch, when the forge did not answer the read its row needs |
 | After a Markdown write | The [line-length check](#markdown-line-length) | Claude Code; OpenCode verified on `write`, with feedback appended to the call's result ([provider page](providers/opencode.md#hook-context-in-a-tool-result)) | feedback |
 | Before compaction | A checklist of what the summary must keep | Claude Code; OpenCode (native summary context); not Codex, which [discards the hook's plain stdout](providers/codex.md#the-compaction-checklist-does-not-reach-codex) | no |
-| The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
+| The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call or its context reaches half of `maxTokens` | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`), or at the next doubling of `maxTokens` |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode, which [vouches for an idle](providers/opencode.md#hooks) rather than keeping a transcript | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -3278,13 +3278,15 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   is worth it, and may end the turn without a word; otherwise it asks the Human (`ask`) or writes the brief (`auto`).
   It fires once, then again once the ratio doubles in `ask` mode, or climbs a step of `max(costRatio − 1, 1)` in `auto`:
   a marker in the hooks' counts folder, `<state root>/hook-counts`, holds the ratio of the last firing, and a compaction
-  resets it.
+  resets it. A firing on `maxTokens` alone names the context only, with no ratio and no payback, and fires again at the
+  next doubling of `maxTokens` the context has not yet reached.
 - A host declaring `capabilities.contextSample` can supply the current context size when no complete usage
   history is available. Only `maxTokens` applies. The ceiling doubles after a firing, skipping thresholds
   already reached. A new completed compaction ID resets the ceiling; a missing ID retains the last known
   one. The sample supplies no conversation, resume measurement, cost estimate or compaction count.
 - When the Human approves a plan (Claude Code's `ExitPlanMode`), the plan hook tells the agent to offer the same handoff
-  before its first build step, from halfway to `costRatio`: a cost ratio of 1.5 by default.
+  before its first build step, from halfway to `costRatio`: a cost ratio of 1.5 by default. With `maxTokens` set, it
+  also offers once the context reaches half of `maxTokens`, whatever the ratio.
 - Both word the handoff for the [continue route](handoff.md#continue) the session's host can do. With `clear`, `auto`
   runs the `session-handoff` skill, whose continue step arms the continuation, and ends the turn, and `ask` names what a
   handoff then takes from the Human. With `background`, `auto` does the same and says a new session goes on in the
@@ -3301,7 +3303,8 @@ Two hooks weigh what continuing the main session costs against a fresh session s
 
 Which host runs which is [handoff.md's table](handoff.md): Claude Code runs both from its transcript; OpenCode runs the
 reminder at root idle from a context sample, so only `maxTokens` applies there unless the bridge is given a history
-reader, and has no plan offer; Codex runs neither. The cost ratio, the resume pricing, and the resume sample need a
+reader, and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
+mid-turn and reaches idle below `maxTokens` is not reminded. The cost ratio, the resume pricing, and the resume sample need a
 complete usage history; a context sample gives only the ceiling, so at the default `maxTokens` of 0 it never reminds.
 A subagent, a payload with neither a usage history nor a context sample, or one without `stop_hook_active`
 does nothing.

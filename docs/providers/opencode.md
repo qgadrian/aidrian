@@ -4509,11 +4509,13 @@ It answers `read` with the JSON Lines, empty for a history with no usage, or `fa
 zero usage: `absent` or `unreadable` for the service record, `unauthorized` for a 401, `not-found` for a 404,
 `refused` for any other status, `unreachable` for no usable answer, `too-large` for a body past what is left of the
 byte budget or for pages past it as the reader measures them, `deadline` and `aborted` for time, `malformed` for a page
-without a `data` array or with more than 100 entries, `rejected` for a row the reader refuses on any page, with history
-left or not, `cursor-missing` for a page with neither a next cursor nor `null` for the end, `cursor-repeated` for a
-cursor an earlier page named, and `incomplete` only for the 20-page bound reached with a cursor left. The client sees
-every page, so it names the stop itself, in the order `visitMessages` checks a page, and checks a row by handing that
-page alone to the same reader; `pages` and `bytes` say how far it got.
+without a `data` array or with more than 100 entries, a decoded `null`, `false`, `0` or `""` among them, `rejected` for
+a row the reader refuses on any page, with history left or not, `cursor-missing` for a page with neither a next cursor
+nor `null` for the end, `cursor-repeated` for a cursor an earlier page named, and `incomplete` only for the 20-page
+bound reached with a cursor left. That cursor names a page that could not be checked, not proof that history remains:
+the route answers a cursor on a final page too, whose follow can be an empty page. The reason is the one
+`visitMessages` reports from its own pass, through its optional `onStop` listener, so nothing replays or re-measures a
+page; the client keeps only its counts and first failure, never a page, and `pages` and `bytes` say how far it got.
 One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
 value less than or equal to 200`.
 

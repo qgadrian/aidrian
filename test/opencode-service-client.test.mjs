@@ -260,6 +260,39 @@ test('a page out of the route\'s shape is malformed, not a refused row', async (
   assert.deepEqual(await stopOf([pageOf('none', { next: null })]), { reason: 'malformed', pages: 1 });
   const over = Array.from({ length: 101 }, (_, i) => row(`msg_${i}`));
   assert.deepEqual(await stopOf([pageOf(over, { next: null })]), { reason: 'malformed', pages: 1 });
+  // A body that decoded to a falsy value is a page that came back, counted, and not a request that failed.
+  for (const body of ['null', 'false', '0', '""', '{}']) {
+    assert.deepEqual(await stopOf([body]), { reason: 'malformed', pages: 1 }, body);
+  }
+});
+
+test('the stop is the reader\'s own: a page of exactly 8 MiB with no cursor stops at the cursor, not the budget', async () => {
+  const head = '{"data":[{"id":"msg_big","type":"user","text":"';
+  const tail = '"}]}';
+  const page = `${head}${'x'.repeat(MAX_BYTES - head.length - tail.length)}${tail}`;
+  assert.equal(Buffer.byteLength(page), MAX_BYTES);
+  assert.equal(Buffer.byteLength(JSON.stringify(JSON.parse(page))), MAX_BYTES);
+  assert.deepEqual(await stopOf([page]), { reason: 'cursor-missing', pages: 1 });
+});
+
+test('the client keeps no page: a dump after a successful read carries no transcript content', async t => {
+  const { route } = await stub(t);
+  const client = serviceClient(route);
+  const first = await client.message.list({ sessionID: 'ses_one', limit: 100, order: 'asc' });
+  await client.message.list({ sessionID: 'ses_one', limit: 100, cursor: 'cur_2' });
+  // The control: the pages the client handed back did carry the content.
+  assert.ok(JSON.stringify(first).includes(CARRIED[0]));
+  const dumps = [JSON.stringify(client), inspect(client, { depth: Infinity, showHidden: true })];
+  for (const value of CARRIED) assert.ok(dumps.every(dump => !dump.includes(value)), `the client kept ${value}`);
+  assert.deepEqual({ failure: client.failure, pages: client.pages }, { failure: null, pages: 2 });
+});
+
+test('each request stands alone: a call after an empty page does not read that page\'s shape', async () => {
+  const call = async () => ({ ok: true, status: 200, body: [Buffer.from('{"data":[]}')] });
+  const client = serviceClient({ origin: 'http://127.0.0.1:1', authorization: HEADER }, { call });
+  assert.deepEqual(await client.message.list({ sessionID: 'ses_one' }), { data: [] });
+  assert.deepEqual(await client.message.list({ sessionID: 'ses_one' }), { data: [] });
+  assert.equal(client.pages, 2);
 });
 
 test('pages within the byte budget as sent and past it as the reader measures them are too-large', async () => {

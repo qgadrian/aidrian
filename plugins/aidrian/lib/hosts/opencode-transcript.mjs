@@ -68,13 +68,28 @@ export async function readTranscript(options) {
 
 // Only a true result permits using the projection. Discard partial observations on failure.
 // A paginated projection may request one fresh visitor under the original limits.
-export async function visitMessages({ sessionID, readPage, ms = 1000 }, visit, recheck) {
-  if (!name(sessionID) || !/^ses_[a-zA-Z0-9]+$/u.test(sessionID)) return null;
+// `onStop(reason)`, when given, hears why a read that returns null stopped, once, from this pass itself:
+// `session-id`, `request-failed` (readPage threw or rejected), `deadline`, `malformed` (no `data` array, or more rows
+// than asked), `too-large` (the pages as measured here passed MAX_BYTES), `rejected` (a row without an id or type, an
+// id an earlier page carried, or one the visitor refused), `cursor-missing`, `cursor-repeated`, and `page-bound`
+// (MAX_PAGES read with a cursor left, whose page was never checked), and `error` for any other throw inside the read.
+// It changes no outcome: a throw from it is ignored.
+export async function visitMessages({ sessionID, readPage, ms = 1000, onStop }, visit, recheck) {
+  const stop = (reason) => {
+    try {
+      onStop?.(reason);
+    } catch {
+      // A listener's failure is not the read's.
+    }
+    return null;
+  };
+  if (!name(sessionID) || !/^ses_[a-zA-Z0-9]+$/u.test(sessionID)) return stop('session-id');
   const controller = new AbortController();
   const deadline = performance.now() + ms;
+  const LATE = Symbol('late');
   let timer;
   const late = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(null), ms);
+    timer = setTimeout(() => resolve(LATE), ms);
   });
   try {
     const ids = new Set();
@@ -83,34 +98,41 @@ export async function visitMessages({ sessionID, readPage, ms = 1000 }, visit, r
     let page = { order: 'asc' };
     for (let i = 0; i < MAX_PAGES; i += 1) {
       const request = readPage({ sessionID, limit: PAGE, ...page }, controller.signal);
-      const response = await Promise.race([request, late]);
-      if (!Array.isArray(response?.data) || response.data.length > PAGE) return null;
-      remaining -= Buffer.byteLength(JSON.stringify(response));
-      if (remaining < 0) return null;
-      for (const message of response.data) {
-        if (!name(message?.id) || !name(message.type) || ids.has(message.id)) return null;
-        ids.add(message.id);
-        if (!visit(message)) return null;
+      let response;
+      try {
+        response = await Promise.race([request, late]);
+      } catch {
+        return stop('request-failed');
       }
-      if (performance.now() >= deadline) return null;
+      if (response === LATE) return stop('deadline');
+      if (!Array.isArray(response?.data) || response.data.length > PAGE) return stop('malformed');
+      remaining -= Buffer.byteLength(JSON.stringify(response));
+      if (remaining < 0) return stop('too-large');
+      for (const message of response.data) {
+        if (!name(message?.id) || !name(message.type) || ids.has(message.id)) return stop('rejected');
+        ids.add(message.id);
+        if (!visit(message)) return stop('rejected');
+      }
+      if (performance.now() >= deadline) return stop('deadline');
       const cursor = response.cursor?.next;
       if (cursor === null) {
         if (!recheck || !cursors.size) return true;
         visit = recheck();
-        if (!visit) return null;
+        if (!visit) return stop('rejected');
         recheck = null;
         ids.clear();
         cursors.clear();
         page = { order: 'asc' };
         continue;
       }
-      if (typeof cursor !== 'string' || !cursor || cursors.has(cursor)) return null;
+      if (typeof cursor !== 'string' || !cursor) return stop('cursor-missing');
+      if (cursors.has(cursor)) return stop('cursor-repeated');
       cursors.add(cursor);
       page = { cursor };
     }
-    return null;
+    return stop('page-bound');
   } catch {
-    return null;
+    return stop('error');
   } finally {
     clearTimeout(timer);
     controller.abort();

@@ -151,6 +151,52 @@ functional('page and byte limits bound the read even when the source keeps going
   assert.equal(await read(() => page([{ type: 'user', id: 'msg_long', text: 'é'.repeat(4 * 1024 * 1024) }])), null);
 });
 
+functional('the reader reports why it stopped, once, and returns what it returned without a listener', async () => {
+  const errored = { id: 'msg_err', type: 'assistant', finish: 'error' };
+  let calls = 0;
+  const cases = [
+    ['session-id', 'not-a-session', () => page([])],
+    ['request-failed', sessionID, async () => { throw new Error('unavailable'); }],
+    ['malformed', sessionID, () => ({ data: 'none' })],
+    ['malformed', sessionID, () => null],
+    ['too-large', sessionID, () => page([{ type: 'user', id: 'msg_long', text: 'é'.repeat(4 * 1024 * 1024) }])],
+    ['rejected', sessionID, () => page([errored])],
+    ['rejected', sessionID, ({ cursor }) => page([{ id: 'msg_same', type: 'user' }], cursor ? null : 'next')],
+    ['rejected', sessionID, () => page([{ type: 'user' }])],
+    ['cursor-missing', sessionID, () => ({ data: [] })],
+    ['cursor-missing', sessionID, () => page([], '')],
+    ['cursor-repeated', sessionID, () => page([], 'same')],
+    ['page-bound', sessionID, () => page([], String(++calls))],
+    ['error', sessionID, () => { const data = []; data.push({ id: 'msg_loop', type: 'user', self: data }); return { data }; }],
+  ];
+  for (const [reason, id, readPage] of cases) {
+    calls = 0;
+    const heard = [];
+    const quiet = await readTranscript({ sessionID: id, readPage });
+    calls = 0;
+    const told = await readTranscript({ sessionID: id, readPage, onStop: (why) => heard.push(why) });
+    assert.equal(quiet, null, reason);
+    assert.equal(told, quiet, reason);
+    assert.deepEqual(heard, [reason], reason);
+  }
+  // A complete read hears nothing and keeps its lines, and a listener that throws changes no outcome.
+  const heard = [];
+  const whole = () => page([assistant]);
+  assert.equal(await readTranscript({ sessionID, readPage: whole, onStop: (why) => heard.push(why) }), await read(whole));
+  assert.deepEqual(heard, []);
+  assert.equal(await readTranscript({ sessionID, readPage: () => page([errored]), onStop: () => { throw new Error('x'); } }), null);
+});
+
+test('the reader reports its deadline as the stop, while a page is awaited and after one came', async t => {
+  const heard = [];
+  assert.equal(await readTranscript({ sessionID, ms: 10, readPage: () => new Promise(() => {}),
+    onStop: (why) => heard.push(why) }), null);
+  let now = 0;
+  t.mock.method(performance, 'now', () => (now += 2000));
+  assert.equal(await readTranscript({ sessionID, readPage: () => page([], 'more'), onStop: (why) => heard.push(why) }), null);
+  assert.deepEqual(heard, ['deadline', 'deadline']);
+});
+
 test('the real deadline aborts an unresponsive source', async () => {
   let signal;
   const readPage = (_, current) => {

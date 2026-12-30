@@ -159,28 +159,23 @@ const failureOf = (status) => STATUS[status] ?? (['unreachable', 'too-large'].in
 // `pages` and `bytes` say how far the read got. `bytes` is the length of the bodies as they came, which is the
 // measure visitMessages spends its budget in for a body sent as compact JSON, as the service sends it. Each request
 // may read only what is left of MAX_BYTES, so a page that would overspend the budget fails as `too-large` unread.
-// The client also keeps what stopReason needs to say why the reader stopped on a page that came back: the last page,
-// and the ids and cursors of the pages before it.
+// A body that decoded is returned whatever it holds, `null` or `0` included, for the reader to judge: a failed request
+// is told from it by having no byte count, never by the page's truthiness. Each call stands alone, reading nothing an
+// earlier call returned, and the client keeps no page: its own state is those three counts and the first failure, so a
+// dump of it carries no prompt or tool result.
 export function serviceClient(route, { ms = READ_MS, call = send } = {}) {
   const client = {
-    failure: null, pages: 0, bytes: 0, last: null, measured: 0, ids: new Set(), cursors: new Set(),
+    failure: null, pages: 0, bytes: 0,
     message: {
       async list({ sessionID, ...query } = {}, { signal } = {}) {
         const { status, page, bytes } = await requestPage(route, messagePath(sessionID, query),
           { ms, signal, limit: MAX_BYTES - client.bytes }, call);
-        if (!page) {
+        if (bytes === undefined) {
           client.failure ??= failureOf(status);
           throw new Error(failureOf(status));
         }
-        // The reader asked again, so it took every row and the cursor of the page before.
-        if (client.last) {
-          for (const message of client.last.data) client.ids.add(message.id);
-          client.cursors.add(client.last.cursor.next);
-        }
         client.pages += 1;
         client.bytes += bytes;
-        client.measured += Buffer.byteLength(JSON.stringify(page));
-        client.last = page;
         return page;
       },
     },
@@ -188,59 +183,44 @@ export function serviceClient(route, { ms = READ_MS, call = send } = {}) {
   return client;
 }
 
-// visitMessages' page size, which opencode-transcript.mjs keeps private, as it does MAX_BYTES.
-const PAGE = 100;
-
-// Why the reader stopped on a page the client served, in the order visitMessages checks it: the page's shape, the byte
-// budget as it measures it, each row, and then the cursor. A row is checked by handing that page alone, as the last
-// one, to the same reader, and by the ids of the pages before it, so the rule it applies is its own.
-// A cursor that is a fresh non-empty string, on a page whose rows it took, leaves only the page bound as the stop: the
-// deadline, the one other, is settled before this is asked. No page at all is a session id the reader refused.
-async function stopReason(client, sessionID) {
-  const { last } = client;
-  if (!last) return 'rejected';
-  if (!Array.isArray(last.data) || last.data.length > PAGE) return 'malformed';
-  if (client.measured > MAX_BYTES) return 'too-large';
-  if (last.data.some(message => client.ids.has(message?.id))) return 'rejected';
-  const alone = await readTranscript({ sessionID, readPage: async () => ({ data: last.data, cursor: { next: null } }) });
-  if (alone === null) return 'rejected';
-  const cursor = last.cursor?.next;
-  if (typeof cursor !== 'string' || !cursor) return 'cursor-missing';
-  if (client.cursors.has(cursor)) return 'cursor-repeated';
-  return 'incomplete';
-}
+// The reader's own stop reasons in this module's names, where they differ. A request that failed takes the client's
+// reason for it; a session id the reader refused before any request is `rejected`, as a refused row is.
+const STOPS = { 'session-id': 'rejected', 'page-bound': 'incomplete' };
 
 // The session's usage as the JSON Lines session-length.mjs reads, through the shared reader, with this route's
 // deadline. The budget is visitMessages' own: 20 pages and 8 MiB.
 // `{ status: 'read', lines }` is a complete read, and `lines` is '' for a history with no usage in it.
-// `{ status: 'failed', reason }` is every other outcome, and never zero usage:
+// `{ status: 'failed', reason }` is every other outcome, and never zero usage. The reason is the one the reader
+// reports from its own pass, through `onStop`, so nothing here replays or re-measures a page:
 // - `absent` or `unreadable`: no service record this reader can use.
 // - `unauthorized`, `not-found`, `refused`, `unreachable`: the request failed, as a 401, a 404, another status,
 //   or no usable answer.
 // - `too-large`: a page's body passed what was left of the 8 MiB budget, and was closed there unread, or the pages
 //   that came passed it as the reader measures them, by serialising each again.
 // - `deadline`: the read ran out of time. `aborted`: the caller's signal ended it.
-// - `malformed`: a page came back without a `data` array, or with more than the 100 entries asked for.
+// - `malformed`: a page came back without a `data` array, or with more than the 100 entries asked for, a decoded
+//   `null`, `false`, `0` or `""` among them.
 // - `rejected`: the reader refused a row it cannot project, such as an errored reply, on any page, with history
 //   left or not, or a row whose id an earlier page already carried. With no page asked for, the session id itself.
 // - `cursor-missing`: a page ended with no next cursor and no `null` for the end, so the rest cannot be asked for.
 // - `cursor-repeated`: a page named a cursor an earlier page did, so the history loops.
-// - `incomplete`: the reader reached its 20-page bound with a cursor left, so history remains.
+// - `incomplete`: the reader reached its 20-page bound with a cursor left. The page that cursor names was never
+//   checked, and may hold no rows at all: the route answers a cursor on a final page too, so a cursor left is a page
+//   that could not be checked, not proof that history remains.
 // `pages` and `bytes` say how far the read got.
 export async function readServiceUsage(sessionID, { env = process.env, home = homedir(), ms = READ_MS, call = send,
   signal } = {}) {
   const service = readService(serviceFile(env, home));
   if (!service.route) return { status: 'failed', reason: service.failure, pages: 0, bytes: 0 };
   const client = serviceClient(service.route, { ms, call });
-  const started = performance.now();
-  const lines = await readTranscript({ sessionID, ms, readPage: (query, inner) =>
+  let stopped;
+  const lines = await readTranscript({ sessionID, ms, onStop: (reason) => { stopped = reason; }, readPage: (query, inner) =>
     client.message.list(query, { signal: signal ? AbortSignal.any([signal, inner]) : inner }) });
   const { pages, bytes } = client;
   if (lines !== null) return { status: 'read', lines, pages, bytes };
-  // Time first: a request the reader abandons at its deadline fails after this point, so its reason is no cause.
   let reason;
   if (signal?.aborted) reason = 'aborted';
-  else if (performance.now() - started >= ms) reason = 'deadline';
-  else reason = client.failure ?? await stopReason(client, sessionID);
+  else if (stopped === 'request-failed') reason = client.failure ?? 'unreachable';
+  else reason = STOPS[stopped] ?? stopped;
   return { status: 'failed', reason, pages, bytes };
 }

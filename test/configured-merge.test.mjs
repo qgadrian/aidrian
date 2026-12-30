@@ -572,6 +572,12 @@ test('the recipe says what each key actually does, and claims no key that turns 
 test('the readiness guide quotes the line the script emits, and says the report leaves the target`s state out', () => {
   const guide = flat(read('docs/providers/opencode.md'));
   assert.ok(guide.includes('`capability merge guard unless configured`'), 'the guide still quotes the old exact output');
+  // And it is not grouped with the capabilities the host does not offer at all: that opening is what made the
+  // conditional line read as a flat gap in the first place.
+  assert.ok(guide.includes('It names each capability this host does not offer unconditionally'),
+    'the guide groups the conditional line with the capabilities the host does not offer');
+  assert.ok(guide.includes('and one it offers only where an install configures it, `capability merge guard unless configured`'),
+    'the guide does not say the conditional line is a different kind of answer');
   assert.ok(guide.includes('Every capability line describes **what this adapter supports**, and none of them describes the target\u2019s own state'.replace('\u2019', "'")),
     'the guide does not say whose state the report describes');
   assert.ok(guide.includes('emits the same line either way'), 'the guide does not say the report reads the target`s own state nowhere');

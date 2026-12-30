@@ -48,13 +48,16 @@ a branch against.
 file most of its kept answers at once, and the count it then reads is an order of magnitude past what the margin above
 covers. One selection of 40 files, run twice against the same tree at 1-minute load averages of 54.41 and 52.15, read
 3651 git calls for `test/config-guard.test.mjs` and 530 for `test/audits.test.mjs` in the first and 319 and 21 in the
-second, and a run of the same selection at 9.30 read 320 and 21. So a count far above the file's entry is read again
-before the entry is raised, and the entry follows the largest count a second run reproduces: an entry raised over a
-number one run alone reached stops holding the file to anything.
-Which file the count belongs to is not what is in doubt. Each file's preload counts in that file's own process and
-writes its own row, so no row can hold what a file running beside it started;
-`test/test-state.test.mjs` holds one file's row to its own two processes while another file of the selection starts
-sixty beside it.
+second, and a run of the same selection at 9.30 read 320 and 21.
+So a count more than twice the file's entry is read again before it becomes the largest count seen: run the same
+selection a second time, and take the larger of the two readings where the second reaches half the first, the second
+alone where it does not. A rerun reading 870 against an 800 entry confirms the count, and the rule above puts the entry
+at 1350; a rerun reading 319 against 3651 does not, the entry stays where it is, and the file was never over it. Both
+readings come from the same selection, since a file run alone and a file run beside 39 others are not the same
+measurement. A count within twice the entry needs no rerun.
+Which file a count belongs to is not what is in doubt. Each file's preload counts in that file's own process and writes
+its own row, so no row can hold what a file running beside it started; `test/test-state.test.mjs` holds one file's row
+to its own two processes while another file of the selection starts nine beside it.
 
 A file over its budget has two ways out. Run its commands and hooks in the test's process
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the

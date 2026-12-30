@@ -15,14 +15,16 @@ const QUICK = { skip: process.env.AIDRIAN_TEST_GIT === 'real' ? `${SKIP_OFF}AIDR
 // The case below starts `/bin/echo`, the cheapest program that is not git, so the row it reads is the preload's count
 // and not a git answer.
 const MARKERS = { skip: process.platform === 'win32' && `${SKIP_REQUIRES}a POSIX platform` };
-// Enough that a row holding both files' processes could not be mistaken for a row holding one file's two.
-const NOISY = 60;
+// Enough that a row holding both files' processes, 11, could not be mistaken for a row holding one file's own count.
+const NOISY = 9;
 
-// `env` without the variables that name this process as a test runner's child: a nested `node --test` that finds either
-// of them defined warns that run() is recursive and runs no file, so the log would hold no row at all. An empty value
-// is still defined, so each is removed.
+// `env` for a nested `node --test`, which takes nothing from the run above it. NODE_TEST_CONTEXT and NODE_TEST_WORKER_ID
+// name this process as a test runner's child, and a nested runner that finds either defined warns that run() is
+// recursive and runs no file, so the log would hold no row at all; an empty value is still defined, so each is removed.
+// NODE_OPTIONS goes with them: a shard option there would leave the nested runner one of the two files and the other
+// waiting for a peer that never ran, and a reporter destination there would write over the outer run's own report.
 function runnerEnv(env) {
-  for (const name of ['NODE_TEST_CONTEXT', 'NODE_TEST_WORKER_ID']) delete env[name];
+  for (const name of ['NODE_TEST_CONTEXT', 'NODE_TEST_WORKER_ID', 'NODE_OPTIONS']) delete env[name];
   return env;
 }
 
@@ -195,10 +197,12 @@ test('a file`s row of child processes carries only its own, while another file o
   });
   assert.equal(run.status, 0, run.stderr);
   const lines = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-  const rows = new Map(lines.filter((line) => line.started !== true).map((line) => [line.file, { git: line.git, other: line.other }]));
-  assert.deepEqual([...rows.keys()].sort(), ['noisy.test.mjs', 'quiet.test.mjs']);
-  assert.deepEqual(rows.get('quiet.test.mjs'), { git: 0, other: 2 }, 'its own two, and none of the neighbour`s');
-  assert.deepEqual(rows.get('noisy.test.mjs'), { git: 0, other: NOISY }, 'what it started itself');
+  // Every row, never the last one a file wrote: scripts/run-tests.mjs sums each row and judges each against the budget,
+  // so a row holding a neighbour's count fails the run even where a later, correct row for that file follows it.
+  const rows = lines.filter((line) => line.started !== true).map(({ file, git, other }) => ({ file, git, other }));
+  assert.deepEqual(rows.map(({ file }) => file).sort(), ['noisy.test.mjs', 'quiet.test.mjs'], 'one row a file');
+  assert.deepEqual(rows.find(({ file }) => file === 'quiet.test.mjs'), { file: 'quiet.test.mjs', git: 0, other: 2 }, 'its own two, and none of the neighbour`s');
+  assert.deepEqual(rows.find(({ file }) => file === 'noisy.test.mjs'), { file: 'noisy.test.mjs', git: 0, other: NOISY }, 'what it started itself');
   const [noisy, quiet] = [readFileSync(path.join(dir, 'noisy-done'), 'utf8'), readFileSync(path.join(dir, 'quiet-alive'), 'utf8')];
   assert.notEqual(noisy, quiet, 'the two files ran in processes of their own');
 });

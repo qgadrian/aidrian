@@ -11,7 +11,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import childProcess, { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import fs, { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import fs, { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -1307,6 +1308,8 @@ test('the bridge imports only built-ins, local files, the move translator and th
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'skill-catalog.mjs', 'triage-confirm.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
+  // The service reader, which imports the usage reader leaf beside node: built-ins and nothing else, held below.
+  allowed.add('../lib/hosts/opencode-service.mjs');
   allowed.delete('./agent-export.mjs');
   // Only the standalone Node check loads project settings, never the bridge.
   allowed.delete('./triage-confirm.mjs');
@@ -1322,10 +1325,13 @@ test('the bridge imports only built-ins, local files, the move translator and th
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-service.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
   const translator = readFileSync(path.join(dir, '../lib/hosts/opencode-move.mjs'), 'utf8');
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
+  const service = readFileSync(path.join(dir, '../lib/hosts/opencode-service.mjs'), 'utf8');
+  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['./opencode-transcript.mjs']);
+  assert.doesNotMatch(service, /\brequire\(/u);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'call.mjs'), 'utf8')).filter(each => !each.startsWith('node:')), ['../lib/review-dispatch.mjs']);
   for (const half of ['agents.mjs', 'route-select.mjs', 'skill-catalog.mjs']) {
@@ -3426,7 +3432,7 @@ test('an idle the announce check wins leaves the review step owed, and a later i
   assert.equal(context.synthetics.length, 2, 'two send-backs, one each from the two checks that had something to say');
 });
 
-test('embedded entry limits the reader to root usage and keeps the ordinary entry context-only', async t => {
+test('embedded entry limits the reader to root usage, and the ordinary entry with no service record keeps the sample', async t => {
   for (const invalid of [undefined, null, {}, { message: { list() {} } }, { listMessages() {} }]) {
     assert.throws(() => createEmbeddedPlugin(invalid), TypeError);
   }
@@ -3487,9 +3493,10 @@ test('embedded entry limits the reader to root usage and keeps the ordinary entr
   for (const stop of stops.slice(1)) assert.equal(stop.usage_lines, undefined);
   // The sample is keyed to the usage read answering nothing, not to the client's absence. So the read that gave lines
   // and the muted idle that measured nothing carry none, while the throwing read, the read left past the deadline and
-  // the entry with no client each leave the session the sample its ceiling fires on.
+  // the ordinary entry, which reads the running service and finds no record in the test's own state folder, each leave
+  // the session the sample its ceiling fires on.
   for (const stop of stops.slice(0, 2)) assert.equal(stop.context_sample, undefined, 'lines, then an idle that measured nothing');
-  assert.deepEqual(stops.slice(2).map((stop) => stop.context_sample?.tokens), [12000, 12000, 12000], 'a throwing read, a read past the deadline, and no client at all');
+  assert.deepEqual(stops.slice(2).map((stop) => stop.context_sample?.tokens), [12000, 12000, 12000], 'a throwing read, a read past the deadline, and no service record');
 });
 
 test('root idle without a client re-arms the real token reminder after compaction', { skip: WITHOUT_POSIX }, async () => {
@@ -3571,6 +3578,145 @@ test('a declared client whose read fails still sends the context sample, and the
   assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null }, 'the sample survives the failed read');
   assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, 'and session.handoff.maxTokens fires on it');
   assert.doesNotMatch(JSON.stringify(sent(calls[0])), /private-error/u, 'the read`s own error reaches no payload');
+});
+
+// The running service, as the bridge reads it with no client of its own: a record in a state folder of the case's own,
+// and a loopback route behind the header the record's password makes. `answer(sessionID, url)` gives a page, a status
+// number, or `{ page, delay }`. `record: false` writes no record, so the state folder names no service at all.
+const SERVICE_PASSWORD = 'fixture-service-password';
+async function fixtureService(t, answer, { record = true } = {}) {
+  const asked = [];
+  const header = `Basic ${Buffer.from(`opencode:${SERVICE_PASSWORD}`).toString('base64')}`;
+  const timers = new Set();
+  const service = createServer((request, response) => {
+    const url = new URL(request.url, 'http://fixture');
+    asked.push(`${url.pathname}${url.search}`);
+    if (request.headers.authorization !== header) return response.writeHead(401).end('{}');
+    const reply = answer(url.pathname.split('/')[3], url);
+    if (typeof reply === 'number') return response.writeHead(reply).end('{}');
+    const send = () => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply.page ?? reply));
+    if (!reply.delay) return send();
+    const timer = setTimeout(() => { timers.delete(timer); send(); }, reply.delay);
+    timers.add(timer);
+  });
+  await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    for (const timer of timers) clearTimeout(timer);
+    return new Promise((resolve) => service.close(resolve));
+  });
+  const state = mkdtempSync(path.join(tmpdir(), 'aidrian-bridge-service-'));
+  mkdirSync(path.join(state, 'opencode'));
+  const file = path.join(state, 'opencode', 'service.json');
+  if (record) writeFileSync(file, JSON.stringify({ id: 'svc', version: '2.7.0', url: `http://127.0.0.1:${service.address().port}`, pid: 1, password: SERVICE_PASSWORD }));
+  return { asked, state, file, env: { ...HOOK_ENV, XDG_STATE_HOME: state } };
+}
+
+// A finished reply as the service's message route lists it, with its usage and a body the projection must drop.
+const serviceReply = (id, input) => ({ id, type: 'assistant', finish: 'stop', time: { created: 1 },
+  model: { providerID: 'local', id: 'probe' }, content: [{ type: 'text', text: 'private-body' }],
+  tokens: { input, output: 4, cache: { read: 0, write: 0 } } });
+const realStop = (scripts) => fakeSpawn((child, call) => {
+  hookCall(path.join(scripts, 'hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })
+    .then((result) => answers(child, result));
+});
+
+// The whole engine on this host: with no client handed to it, the bridge reads the running service through the real
+// reader, pages it as the reader asks, and the real Stop hook takes the history path, so the cost ratio reaches the
+// model. maxTokens is off, so only the cost trigger can be what fired.
+test('a root idle with no client reads its usage from the running service, and the cost ratio reaches the model', { skip: WITHOUT_POSIX }, async (t) => {
+  const directory = guardedCheckout('service-usage-stop');
+  writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { mode: 'ask' } } }));
+  const { asked, env } = await fixtureService(t, (sessionID, url) => (url.searchParams.get('cursor') === 'cur_2'
+    ? { data: [serviceReply('msg_last', 200000)], cursor: { next: null } }
+    : { data: [{ id: 'msg_user', type: 'user', text: 'private-prompt', time: { created: 0 } }, serviceReply('msg_first', 1000)], cursor: { next: 'cur_2' } }));
+  const last = { type: 'assistant', id: 'msg_last', finish: 'stop', tokens: { input: 200000, cache: { read: 0, write: 0 } } };
+  const context = fakeContext({ sessions: { ses_service: { location: { directory } } }, messages: { ses_service: [last] } });
+  const scripts = path.join(PLUGIN, 'scripts');
+  const { calls, idle } = await stopBridge('service-usage', { context, spawn: realStop(scripts), scripts, env });
+  await idle('ses_service');
+  assert.deepEqual(asked, ['/api/session/ses_service/message?limit=100&order=asc', '/api/session/ses_service/message?limit=100&cursor=cur_2'],
+    'the reader`s own pages, ascending and then a bare cursor');
+  const lines = sent(calls[0]).usage_lines.trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((line) => [line.message.id, line.message.usage.input_tokens]), [['msg_first', 1000], ['msg_last', 200000]]);
+  assert.equal(sent(calls[0]).context_sample, undefined, 'the lines, not the sample, reach the hook');
+  assert.doesNotMatch(JSON.stringify(sent(calls[0])), /private-body|private-prompt|fixture-service-password|transcript_path/u);
+  assert.match(context.synthetics[0]?.text ?? '', /each call costs 4\.4 times what it would in a fresh session/u,
+    'C = 200,000 over W + B = 1,000 + 44,000: the cost ratio, which the sample alone never carries');
+});
+
+// The service route's deadline, not the in-process one: a page the service takes 1.5 s to send is still read.
+test('the service read keeps the route`s ten-second deadline, not the in-process one second', { skip: WITHOUT_POSIX }, async (t) => {
+  const { asked, env } = await fixtureService(t, () => ({ page: { data: [serviceReply('msg_slow', 12000)], cursor: { next: null } }, delay: 1500 }));
+  const context = fakeContext({ sessions: { ses_slow: { location: { directory: OWN_DIR } } }, messages: { ses_slow: [] } });
+  const { calls, idle } = await stopBridge('service-slow', { context, env });
+  await idle('ses_slow');
+  assert.equal(asked.length, 1);
+  assert.equal(JSON.parse(sent(calls[0]).usage_lines).message.usage.input_tokens, 12000, 'a read past one second still answered');
+});
+
+// The trigger that works today survives every way the service read answers nothing. Driven through the idle call and
+// the real Stop hook, for the reason the declared-client case above gives. The errored, tokenless reply is the accepted
+// residual of docs/providers/opencode.md: the reader refuses it, so the read answers nothing and only the ceiling fires.
+test('a service read that answers nothing still sends the context sample, and the real ceiling fires on it', { skip: WITHOUT_POSIX }, async (t) => {
+  const failures = {
+    unauthorized: { record: { password: 'not-the-service-password' } },
+    'not-found': { answer: () => 404 },
+    refused: { answer: () => 500 },
+    'errored reply': { answer: () => ({ data: [{ id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } }, serviceReply('msg_a', 10000)], cursor: { next: null } }) },
+    'no record': { record: false },
+  };
+  const scripts = path.join(PLUGIN, 'scripts');
+  for (const [name, { answer = () => assert.fail('no request'), record = true }] of Object.entries(failures)) {
+    const directory = guardedCheckout(`service-failed-${name.replace(/\W/gu, '-')}`);
+    writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
+    const service = await fixtureService(t, answer, { record: record !== false });
+    if (typeof record === 'object') {
+      const written = JSON.parse(readFileSync(service.file, 'utf8'));
+      writeFileSync(service.file, JSON.stringify({ ...written, ...record.password && { password: record.password } }));
+    }
+    const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 9000, cache: { read: 1000, write: 0 } } };
+    const context = fakeContext({ sessions: { ses_failed: { location: { directory } } }, messages: { ses_failed: [reply] } });
+    const { calls, idle } = await stopBridge(`service-failed-${name.replace(/\W/gu, '-')}`, { context, spawn: realStop(scripts), scripts, env: service.env });
+    await idle('ses_failed');
+    assert.equal(service.asked.length, record === false ? 0 : 1, `${name}: the service was asked, unless there is none`);
+    assert.equal(sent(calls[0]).usage_lines, undefined, `${name}: a read that answered nothing supplies no lines`);
+    assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null }, `${name}: the sample survives the failed read`);
+    assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, `${name}: and session.handoff.maxTokens fires on it`);
+    assert.doesNotMatch(JSON.stringify(sent(calls[0])), /fixture-service-password|not-the-service-password/u, `${name}: no credential in the payload`);
+  }
+});
+
+// The accepted residual's second half, held so the provider document's claim stays true: when the latest reply itself
+// errored, the usage read answers nothing and contextSample needs a last reply finished with `stop`, so the session
+// gets no session-length reminder until a later reply finishes.
+test('a session whose latest reply errored gets neither usage nor a sample, as the provider document states', { skip: WITHOUT_POSIX }, async (t) => {
+  const errored = { id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 2 } };
+  const { asked, env } = await fixtureService(t, () => ({ data: [serviceReply('msg_a', 10000), errored], cursor: { next: null } }));
+  const context = fakeContext({ sessions: { ses_errored: { location: { directory: OWN_DIR } } },
+    messages: { ses_errored: [{ type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 10000, cache: { read: 0, write: 0 } } }, errored] } });
+  const { calls, idle } = await stopBridge('service-errored', { context, env });
+  await idle('ses_errored');
+  assert.equal(asked.length, 1);
+  assert.equal(sent(calls[0]).usage_lines, undefined);
+  assert.equal(sent(calls[0]).context_sample, undefined);
+});
+
+// An environment that names neither a state folder nor a home names no service record, so the bridge reads none
+// rather than the account's: os.homedir() would otherwise find this process's own home.
+test('a bridge environment with no state folder and no home reads no service record', { skip: WITHOUT_POSIX }, async (t) => {
+  const { asked, state } = await fixtureService(t, () => ({ data: [serviceReply('msg_a', 12000)], cursor: { next: null } }));
+  const home = mkdtempSync(path.join(tmpdir(), 'aidrian-bridge-home-'));
+  mkdirSync(path.join(home, '.local'), { recursive: true });
+  symlinkSync(state, path.join(home, '.local', 'state'));
+  const original = process.env.HOME;
+  process.env.HOME = home;
+  t.after(() => { process.env.HOME = original; });
+  const context = fakeContext({ sessions: { ses_bare: { location: { directory: OWN_DIR } } }, messages: { ses_bare: [] } });
+  const { calls, idle } = await stopBridge('service-bare', { context, env: { PATH: '/usr/bin:/bin' } });
+  await idle('ses_bare');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(asked, [], 'the account`s own record was never read');
+  assert.equal(sent(calls[0]).usage_lines, undefined);
 });
 
 // The session start and the plugin's text: the bridge set up with the start routes of the generated list, on a fake

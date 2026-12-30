@@ -17,7 +17,7 @@ Each host runs a different part of this, and only ever for the main session; a s
 | Host | Stop reminder | Plan offer |
 | --- | --- | --- |
 | Claude Code | Reads the transcript: the cost ratio and the `maxTokens` ceiling | Yes, at `ExitPlanMode` |
-| OpenCode | At root idle, from a [context sample](providers/opencode.md#hooks) of the last completed response, so only `maxTokens` applies; a bridge given a history reader gets the cost ratio too | No: no plan-approval event |
+| OpenCode | At root idle, from the [running service's history](providers/opencode.md#the-usage-read-over-the-service), or an embedded host's own reader: the cost ratio and the `maxTokens` ceiling. When that read answers nothing, from a [context sample](providers/opencode.md#hooks) of the last completed response, so only `maxTokens` applies | No: no plan-approval event |
 | Codex | Nothing: its rollout is not read and it supplies no context sample | No |
 
 Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,
@@ -31,8 +31,8 @@ On a stop where the [announce check](hooks.md#announced-work) sends the agent ba
 
 When the main session ends a turn on a host that supplies its usage history, as Claude Code's transcript does, the
 Stop hook reads that history and computes the cost ratio `r`: how many times more each call costs here than it would
-in a fresh session. On a host that supplies only a context sample, as OpenCode's default bridge does, there is no `r`,
-and only the token ceiling below can fire.
+in a fresh session. On a host that supplies only a context sample, as OpenCode does when its usage read answers
+nothing, there is no `r`, and only the token ceiling below can fire.
 Once `r` reaches `costRatio`, and again each time it doubles since the last firing in `ask` mode, or climbs a step
 of `max(costRatio − 1, 1)` in `auto`, the hook sends the agent back for one more turn, with `r` and an estimate of `N`,
 the calls the work left must take before a handoff pays back, such as:

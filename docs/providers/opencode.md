@@ -3287,8 +3287,10 @@ compaction boundaries reach the shared reminder as `usage_lines`. An incomplete 
 passed to conversation checks. A failed, refused or timed-out read falls back to the context sample described below, so
 `maxTokens` can still fire; the cost ratio cannot.
 
-The default server entry has no reader and checks `maxTokens` from the last completed assistant response at
-root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
+The default server entry has no client of its own, so at the same root idle it reads the session's history from the
+running service instead ([The usage read over the service](#the-usage-read-over-the-service)), with that route's
+ten-second deadline. When that read answers nothing, it checks `maxTokens` from the last completed assistant response
+at root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
 observation establishes a baseline. A compaction during that transition can go undetected.
@@ -4543,9 +4545,44 @@ that session, at any length.
 
 **What a read that answers nothing leaves unreachable: the cost ratio, the break-even estimate and the spend figure.**
 They need the whole history, and the reader returns nothing rather than a part of one. The token ceiling,
-`session.handoff.maxTokens`, still fires from the context sample, which needs no history, once the bridge uses the
+`session.handoff.maxTokens`, still fires from the context sample, which needs no history, because the bridge sends the
 sample whenever the usage read produced no lines. A project that needs the cost ratio on a very long session does not
 get it from this route.
+
+**The bridge reads it at every measured root idle.** With no client of its own, which is every entry but the
+[embedded one](#hooks), the bridge calls `readServiceUsage` for the root session at the idle where it would otherwise
+take only a context sample: a root's idle with no send-back of the bridge's own active. It finds the record from the
+service process's own environment, `XDG_STATE_HOME` or else `HOME`, and reads none when that environment names neither.
+Which trigger reaches the session then turns on what the read answers:
+
+| The read | What the Stop hook gets | What can fire |
+| --- | --- | --- |
+| `read`, with lines | `usage_lines` | The cost ratio with its break-even estimate, and `maxTokens`, as on Claude Code |
+| `read`, empty, or any `failed` reason: no record, a stopped service, a 401, a 404, another status, the deadline, the budget, a refused row | `context_sample`, when the last reply finished with `stop` | `maxTokens` alone |
+| Either, when the session's latest reply errored | Nothing | Nothing, until a later reply finishes |
+
+The reason a read failed goes no further than the bridge: no payload, trace line or notice carries it.
+`test/opencode-bridge.test.mjs` drives each row through the idle call and the real Stop hook over a fixture service,
+and shows a page sent after 1.5 seconds still read, which the reader's one-second default would have dropped. On
+OpenCode 2.7.0, on 2026-12-30, the same call from a plain process against the running service answered `read` for a
+live root session in 22 ms: 2 pages, 371,165 bytes, 38 calls. That a bridge the service loaded delivers the resulting
+cost-ratio reminder to a live session is not verified.
+
+**Accepted residual: an errored reply with no tokens.** The shared reader keeps refusing a finished assistant reply
+with no tokens (finish `"error"`), as a decide quorum ruled, its losing side conceding (ledger
+`<state>/quorum/before-the-opencode-bridge-wiring-relies-on-the-shared-trans-e42b479-e42b47933ce21a52c277e5a3f21a50e3f6ca2651.json`).
+Two consequences follow, and both are accepted:
+
+1. One such reply anywhere in a history makes the usage read answer nothing, so the cost ratio, the break-even estimate
+   and the spend figure are unreachable for that session, while the ceiling still fires from the context sample. The
+   measurement above found it in 2 of 4 long sessions.
+2. When the session's **latest** reply errored, the ceiling is lost as well: `contextSample` in
+   `lib/hosts/opencode-transcript.mjs` needs a last reply finished with `stop`, and the usage read fails too, so that
+   session gets no session-length reminder until a later reply finishes.
+
+No evidence shows that such a reply bills nothing and leaves the first and last context unchanged, and the
+[cost model](../handoff.md#the-reminder) reads both from those calls. **Reversal trigger:** measured evidence that a
+tokenless errored reply bills nothing and leaves the first and last context unchanged.
 
 ## Historical price estimates
 

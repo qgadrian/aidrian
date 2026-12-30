@@ -183,6 +183,9 @@ const bucketCases = [
   ['empty summary', (p) => bucket(p, docs({ 'rules.md': { summary: ' ' } })), /kb\/rules\.md needs a one-line "summary"/],
   ['summary on two lines', (p) => bucket(p, docs({ 'rules.md': { summary: 'The\nrules.' } })), /kb\/rules\.md needs a one-line "summary"/],
   ['summary with a tab', (p) => bucket(p, docs({ 'rules.md': { summary: 'The\trules.' } })), /kb\/rules\.md needs a one-line "summary"/],
+  // Every field a command prints is one field of one line: an escape drives the terminal, and U+2028 is a line of its own.
+  ['summary with a terminal escape', (p) => bucket(p, docs({ 'rules.md': { summary: 'The \u001b[2Krules.' } })), /kb\/rules\.md needs a one-line "summary"/],
+  ['summary with a Unicode line separator', (p) => bucket(p, docs({ 'rules.md': { summary: 'The\u2028rules.' } })), /kb\/rules\.md needs a one-line "summary"/],
   ['summary over 160 characters', (p) => bucket(p, docs({ 'rules.md': { summary: 'x'.repeat(161) } })), /"summary" is 161 characters, over knowledge\.summaryChars \(160\): search matches a word of the path/],
   ['summary over a knowledge.summaryChars the project raised', (p) => { writeConfig(p, { version: 1, knowledge: { summaryChars: 200 } }); bucket(p, docs({ 'rules.md': { summary: 'x'.repeat(201) } })); }, /"summary" is 201 characters, over knowledge\.summaryChars \(200\)/],
   ['knowledge.summaryChars that is not a whole number above 0', (p) => writeConfig(p, { version: 1, knowledge: { summaryChars: 0 } }), /"knowledge\.summaryChars"/],
@@ -338,6 +341,21 @@ for (const [name, change, expected] of sourceCases) {
   });
 }
 
+test('a local source whose folder name holds a control character adds no bucket: its docs leave with that folder in front', (t) => {
+  const project = validProject(t);
+  const { source, label } = localSource(t, project);
+  // The project's own index cannot see this half of the path, and it is what route, search and index write and a
+  // session opens: only the source folder differs from the source the case above loads.
+  const moved = path.join(path.dirname(source), `${path.basename(source)}-a\tb`);
+  renameSync(source, moved);
+  t.after(() => rmSync(moved, { recursive: true, force: true }));
+  writeFileSync(path.join(project, '.aidrian.local.json'), JSON.stringify({ sources: [moved] }));
+  const { buckets, errors } = loadKnowledge(project);
+  assert.deepEqual(errors, [`${moved}: ${JSON.stringify(moved)}: the source folder has a control character in its name, which every command that lists docs would write into a line of its own: move it`]);
+  assert.deepEqual(buckets.map((bucket) => bucket.id), ['kb'], 'and the project bucket still loads');
+  assert.equal(label.length > 0, true);
+});
+
 test('a local source of another version adds none of its buckets', (t) => {
   const project = validProject(t);
   const { source } = localSource(t, project);
@@ -455,16 +473,25 @@ test('initBucket drafts within the project\'s knowledge.summaryChars, the file n
   writeFileSync(path.join(dir, 'notes/wide.md'), `# ${'w'.repeat(22)}\u{1f600} and more text to cut\n`);
   rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 24 } }));
+  // No index may name that file, so an index written without it would stop every knowledge command until it is renamed,
+  // and this command could not be run again: it writes nothing and says which file to rename.
+  assert.throws(() => initBucket(findProject(dir), 'notes'), /^Error: "notes\/a\\tb\\nc\.md": has a control character in its name, which no index may name: rename it\nnothing was written: rename those files and run this again$/u);
+  assert.equal(existsSync(path.join(dir, '.aidrian/knowledge')), false, 'and it wrote nothing');
+  renameSync(path.join(dir, 'notes/a\tb\nc.md'), path.join(dir, 'notes/abc.md'));
   const { warnings } = initBucket(findProject(dir), 'notes');
-  assert.deepEqual(warnings, ['"notes/a\\tb\\nc.md": has a control character in its name, which no index may hold; left out: rename the file']);
+  assert.deepEqual(warnings, [], 'the same command then writes the index');
   const written = JSON.parse(readFileSync(path.join(dir, '.aidrian/knowledge/notes.json'), 'utf8')).docs;
-  assert.equal(Object.hasOwn(written, 'a\tb\nc.md'), false, 'the doc no index may name is not in it');
+  assert.equal(written['abc.md'].summary, 'abc', 'the renamed doc among them');
   assert.equal(written[' a  spaced  name .md'].summary, 'a spaced name', 'a run of spaces in a file name becomes one, as in the drafted prose');
   assert.equal(written['wide.md'].summary, `${'w'.repeat(22)}…`, 'the cut leaves no half of a character before the ellipsis');
   assert.equal([...written['wide.md'].summary].length, 23, 'every code unit of it is a whole character');
-  const { errors } = loadKnowledge(dir);
-  assert.deepEqual(errors, ['"notes/a\\tb\\nc.md": has a control character in its name, which no entry in .aidrian/knowledge/notes.json may name: rename the file, or delete it'],
-    'and the check names the file it left out, by the one thing that can be done about it');
+  assert.deepEqual(loadKnowledge(dir).errors, [], 'and the index it wrote passes the check that reads it');
+  // A file renamed back, or written by hand, is named by the check with the one thing that can be done about it.
+  renameSync(path.join(dir, 'notes/abc.md'), path.join(dir, 'notes/a\tb\nc.md'));
+  assert.deepEqual(loadKnowledge(dir).errors, [
+    '.aidrian/knowledge/notes.json: "docs": notes/abc.md does not exist',
+    '"notes/a\\tb\\nc.md": has a control character in its name, which no entry in .aidrian/knowledge/notes.json may name: rename the file, or delete it',
+  ]);
   // A config this call cannot read whole would draft against the default and write an index the project's own check rejects.
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 0 } }));
   rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });
@@ -496,5 +523,7 @@ test('indexedAlways: an index\'s always docs from its text alone, as paths from 
     [index({ dir: 'docs', always: 'rules.md' }), /"always" must be a list of doc paths/u],
     [index({ dir: 'docs', always: ['../x.md'] }), /"always": "\.\.\/x\.md" must be a relative \.md path inside the bucket/u],
     [index({ dir: 'docs', always: ['rules.txt'] }), /must be a relative \.md path/u],
+    // The same name docPath refuses: a reader of the index text alone must not count a doc the check will not have.
+    [index({ dir: 'docs', always: ['a\tb.md'] }), /k\/10\.json: "always": "docs\/a\\tb\.md" has a control character in its name: rename the file/u],
   ]) assert.throws(() => indexedAlways(text, 'k/10.json'), why, text);
 });

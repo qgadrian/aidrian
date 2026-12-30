@@ -61,7 +61,7 @@ Use one bucket per owner, so each team edits its own folder and its own index.
   Every `always` doc also needs its entry in `docs`.
 - `docs`: one entry per doc in the bucket.
   - `summary`: one line saying what the doc covers, at most [`knowledge.summaryChars`](config.md#keys) characters, 160 by
-    default. Search matches it, so name the topics.
+    default, and no control characters. Search matches it, so name the topics.
   - `tags`: the tags whose agents should read this doc. Optional; a doc with no tags is found by search.
 
 Doc paths are relative to `dir` and must stay inside it.
@@ -207,9 +207,10 @@ from the declaration and writes no record. Coverage does not prove that anyone r
 For each index it fails when the file is malformed, its name is not a valid id, `dir` does not exist or is not a folder inside the project,
 a path leaves its bucket, or a key is unknown.
 A symlink fails too when it leads an index or a bucket outside the project, or a doc outside its bucket.
-A doc whose file name holds a control character, such as a tab or a line break, fails as well, and `init` leaves such a
-file out with a warning: `route`, `search` and `index` write one path a line, in tab-separated fields, and a session
-opens the path it reads there, so a name that would be a row of its own is refused where the index names it.
+A control character in a doc's file name, in a local source's folder name, or in a summary, such as a tab, a line break
+or a terminal escape, fails as well, and `init` writes no index while a folder holds such a name, so the same command
+works once the file is renamed: `route`, `search` and `index` write one doc a line, in tab-separated fields, and a
+session opens the path it reads there, so a field that would be a row of its own is refused where the index names it.
 It warns, and still passes, on a tag outside the [tags](../plugins/aidrian/skills/knowledge/SKILL.md#tags) the plugin's agents ask for,
 with the closest one when the tag looks like a typo, and on a `description` still `Docs in <dir>.` from `init`.
 A note counts the docs with no tags that are not `always`: no agent routes to them.

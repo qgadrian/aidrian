@@ -156,6 +156,12 @@ function loadBucket(source, name, errors, warnings = [], summaryChars = DEFAULTS
   const shown = (rel) => (source.local ? path.join(root, rel) : rel);
   const label = source.local ? source.label : null;
   const out = docs.map((doc) => ({ ...doc, path: shown(doc.path), source: label }));
+  // A local source's docs leave with the source's own root in front, which the index of this bucket never sees: the
+  // whole path is what a command writes and a session opens, so the rule holds for it too.
+  if (source.local && (CONTROL.test(root) || CONTROL.test(source.label))) {
+    errors.push(`${quotedPath(root)}: the source folder has a control character in its name, which every command that lists docs would write into a line of its own: move it`);
+    return null;
+  }
   // The docs of each tag, in "docs" order.
   const tags = {};
   for (const doc of out) {
@@ -225,6 +231,8 @@ export function indexedAlways(text, file) {
   return (raw.always ?? []).map((doc) => {
     const rel = bucketDoc(joinedInside(dir, doc));
     if (!rel) throw new Error(notInBucket(`${file}: "always"`, doc));
+    // The same name docPath refuses, so this reader and the check agree on which docs a session is held to.
+    if (CONTROL.test(rel)) throw new Error(`${file}: "always": ${quotedPath(rel)} has a control character in its name: rename the file`);
     return rel;
   });
 }
@@ -257,7 +265,7 @@ function docEntry(entry, where, errors, summaryChars) {
   }
   checkKeys(entry, ['summary', 'tags'], where, errors);
   let summary = entry.summary;
-  if (typeof summary !== 'string' || summary.trim() === '' || /[\t\n\r]/.test(summary)) {
+  if (typeof summary !== 'string' || summary.trim() === '' || CONTROL.test(summary)) {
     errors.push(`${where} needs a one-line "summary" of what the doc covers`);
     summary = '';
   } else if (summary.length > summaryChars) {
@@ -444,18 +452,20 @@ export function initBucket(project, folder) {
   if (existsSync(path.join(root, file))) throw new Error(`${file} already exists; edit it instead`);
   const docs = {};
   const warnings = [];
+  // Nothing is written while a file name holds a control character: no index may name it, so an index written without it
+  // would stop every knowledge command until the file is renamed, and this command could not be run again.
+  const unnameable = markdownFiles(root, rel).filter((doc) => CONTROL.test(doc));
+  if (unnameable.length) {
+    throw new Error([...unnameable.map((doc) => `${quotedPath(doc)}: has a control character in its name, which no index may name: rename it`), 'nothing was written: rename those files and run this again'].join('\n'));
+  }
   for (const doc of markdownFiles(root, rel)) {
     if (linksOutside(root, doc, rel)) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
       continue;
     }
-    if (CONTROL.test(doc)) {
-      warnings.push(`${quotedPath(doc)}: has a control character in its name, which no index may hold; left out: rename the file`);
-      continue;
-    }
     // The limit and the one line hold for the file name a doc with no heading and no sentence falls back to, as they do
     // for a draft read from the doc: either way the index this writes must pass the check that reads it, and a file name
-    // may hold a tab or a line break, or be spaces alone. The name with its suffix is left, which is never empty.
+    // may be spaces alone. The name with its suffix is left then, which is never empty.
     const name = doc.slice(rel.length + 1);
     const drafted = draftSummary(readFileSync(path.join(root, doc), 'utf8'), summaryChars) || path.basename(doc, '.md');
     docs[name] = { summary: cutTo(oneLine(drafted) || oneLine(name), summaryChars), tags: [] };

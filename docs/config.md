@@ -1858,25 +1858,47 @@ hold the record for as long as gh takes, past the wait another writer gives the 
 In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 
-**Residuals, stated rather than fixed.** The two flags bind the read to a base and a head, and to nothing else, so what stays
-open is the patch itself: the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a
-read may be of a patch another call has since overwritten, and `record` cannot tell. That is a property of what `diff` writes,
-which these flags do not change. Closing it takes the artifact an issue session already gets,
-`product-feedback-<head>-<hash>.patch`, whose name is the hash of its own bytes and whose first line says what it is of, read
-back at record time as [`diffRead`](#in-an-issue-session) reads it. Until the standalone `diff` writes one too, a supersede
-trusts the session's word that its read is of the patch it names, and the skill says to read the one this run took.
+**Residuals, stated rather than fixed.** They share one cause: the write is bound to values read before it, never to the
+comparison whose findings it retires. Each one below is that property seen from a different side, so each reopens on its own
+condition and none closes by comparing a further value, which would be the next round of the same edge. What is at stake is the
+product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status` reads a retired item exactly
+as it reads an answered one, so a wrong retirement leaves the Human no trace. Simplifying the mechanism instead was weighed and
+not taken: the mark already carries `{ at, head }`, so a reader could hold it to the head it names with no new data, and that
+retires nothing past the next push, asking a fresh product read after every one.
 
-The second is the window the two checks leave between them: a push that lands while the run waits for the record's lock. The
-wait is what opens that window, and any refusing command opens one: `updateRecord` throws under the lock before it writes,
-`answer` refuses there over the Human's own answer, and two concurrent supersedes make it themselves, since the byte
-comparison throws under the lock too. So these are not two rare events that must coincide; the holder makes the window, the
-longer it holds the likelier a push lands inside it, and the five seconds a waiter gives the lock is the bound. What the lock
-compares is bytes and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same
-bytes back, and reads as no write at all. A head read inside the lock closes this and holds the record for as long as gh takes,
-past that five seconds, which is the trade this pair of checks is the settled side of.
-Closing it belongs with the artifact above, so a read carries which patch it was of and no write-time race decides anything.
-The mark already carries `{ at, head }`, so a reader could hold it to the head it names with no new data; that is deliberately
-not taken, because it would retire nothing past the next push and so ask for a fresh product read after every one.
+- **The patch a read was of.** The two flags bind a base and a head, so what stays open is the patch itself: `diff.patch` beside
+  the record is one file a later `diff` call replaces, so a read may be of a patch another call has since overwritten, and
+  `record` cannot tell. That is a property of what `diff` writes, which these flags do not change. Until the standalone `diff`
+  writes one, a supersede trusts the session's word that its read is of the patch it names, and the skill says to read the one
+  this run took. **What would reopen it:** the standalone `diff` writing the artifact an issue session already gets,
+  `product-feedback-<head>-<hash>.patch`, whose name is the hash of its own bytes and whose first line says what it is of, read
+  back at record time as [`diffRead`](#in-an-issue-session) reads it.
+- **The items the read was over.** The write is bound to the record's bytes, not to the items the product manager was shown, so a
+  finding another session records at the same base and head during the read is in the snapshot and gets marked although that read
+  never saw it. **What would reopen it:** the run naming the items its read was over, which is the cheaper of the two routes,
+  since the skill already writes every one of them to `<state>/tmp/product-feedback-<number>-items.json` and `record` already
+  re-reads under its lock; the compare-and-swap to copy is the one this command already runs over the triage store, which refuses
+  with "a decision was recorded in the audits while this run read them". Keying it to a record *version* instead needs a new
+  field: `RECORD_VERSION` is this file's format number, and a mismatch makes `readRecord` return null, which reads as no run.
+- **The window before the write.** A push that lands while the run waits for the record's lock. The wait is what opens that
+  window, and any refusing command opens one: `updateRecord` throws under the lock before it writes, `answer` refuses there over
+  the Human's own answer, and two concurrent supersedes make it themselves, since the byte comparison throws under the lock too.
+  So these are not two rare events that must coincide; the holder makes the window, the longer it holds the likelier a push lands
+  inside it, and the five seconds a waiter gives the lock is the bound. What the lock compares is bytes and not whether anything
+  wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and reads as no write at all.
+  A head read inside the lock closes the push half and holds the record for as long as gh takes, past that five seconds, which is
+  the trade this pair of checks is the settled side of. The **retarget** half of this window is not mitigated at all, and differs
+  from the interval [auto-merge accepts](#when-it-is-on) for exactly one reason: there the merge names the head the gate judged,
+  so a push in the seconds after the check cannot land, and `--match-head-commit` is that binding. A retarget has no equivalent
+  binding on any route, and this interval runs on through the merge and, for a persona record, the nested triage lock.
+  **What would reopen it:** the write naming the comparison it retires from, which the artifact above carries, with a reader that
+  validates that identity rather than a third value compared before the write.
+
+The base branch's *commit* is not compared, which is no new hole: the handed read's own rule accepts the same case, in the same
+words, where a base that takes in commits the head has too moves the merge base forward, as when a pull request this one is
+stacked on lands with a merge commit ([In an issue session](#in-an-issue-session)). That acceptance is unconditional for the
+merge-base-forward case; only its rewritten-base half asks for `projectRun.forgeProtectionAccepted` or a base that is not the
+default branch, which an attended `record` does not inherit.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

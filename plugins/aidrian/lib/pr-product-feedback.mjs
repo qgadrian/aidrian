@@ -678,13 +678,16 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   // as long as gh takes, past the wait another writer gives the same lock.
   // What it reads is the record's bytes, which is narrower than whether anything wrote: a `post` that edits its own
   // comment and is given the same id writes the same bytes back, and reads here as no write at all.
-  // The accepted residual is a push that lands while this run waits for the lock. The wait is what opens that window,
-  // and any refusing command opens one: `updateRecord` throws under the lock before it writes, `answer` refuses there
-  // over the Human's own answer, and on this path two concurrent supersedes produce it themselves, since the byte
-  // comparison below throws under the lock too. So the two are not independent rarities that must coincide — the
-  // holder makes the window, and the longer it holds the likelier the push lands inside it, bounded by the five
-  // seconds jsonl.mjs gives a waiter. Closing it belongs with the diff artifact (docs/config.md#product-feedback),
-  // not with a third race at write time.
+  // The accepted residual is a push, or a retarget, that lands while this run waits for the lock. The wait is what
+  // opens that window, and any refusing command opens one: `updateRecord` throws under the lock before it writes,
+  // `answer` refuses there over the Human's own answer, and on this path two concurrent supersedes produce it
+  // themselves, since the byte comparison below throws under the lock too. So the two are not independent rarities
+  // that must coincide — the holder makes the window, and the longer it holds the likelier the push lands inside it,
+  // bounded by the five seconds jsonl.mjs gives a waiter. The retarget half is mitigated by nothing: the comparable
+  // interval auto-merge accepts is accepted because the merge names the head the gate judged
+  // (`--match-head-commit`, docs/config.md § When it is on), and no route binds a retarget that way, while this
+  // interval runs on through the merge and the nested triage lock below. Closing it belongs with the diff artifact
+  // and a reader that validates it (docs/config.md#product-feedback), not with a third value compared before the write.
   const stale = supersede ? recordText(file) : null;
   if (supersede) {
     const again = pullRequest(value, { forge, remotes });

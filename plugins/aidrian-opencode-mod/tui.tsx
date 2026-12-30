@@ -111,13 +111,14 @@ export default Plugin.define({
       onCleanup(reader.dispose)
       // The project's own knowledge docs, so the reads this harness asked for are counted apart from
       // the rest. One owner again: a directory's answer that arrives after the view moved is dropped,
-      // and the reader hands the view only the index of the directory that is current.
+      // and the reader hands the view only the index of the directory that is current. The setter goes
+      // to the reader as it is, so every index the reader shows, an empty one included, is the view's.
       type Index = { root?: string, docs: string[], unavailable?: boolean, directory?: string }
       const [index, setIndex] = createSignal<Index>({ docs: [] })
       const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
       const binary = context.options.binary
       const docsReader = knowledgeReader(
-        (next: Index) => setIndex(() => next),
+        setIndex,
         binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),
       )
       createEffect(() => docsReader.update(directory(), revision()))

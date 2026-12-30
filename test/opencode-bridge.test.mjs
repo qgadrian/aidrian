@@ -3800,10 +3800,13 @@ test('the compaction request gets the start lines, then the checklist, as system
   const blocked = await startBridge('compaction-block', { spawn: mixed, routes: [COMPACT_ROUTE, refuser], events: { ...EVENTS, PreCompact: 'compaction' } });
   const refused = request('ses_main');
   assert.equal(await blocked.context.hooks.compaction(refused), undefined);
-  // The two routes run together, so the order they are recorded in is the runner's, not the fixture's: the names are
-  // held as a set, and both have to be in it.
-  assert.deepEqual(ran(blocked.calls).map(([name]) => name).sort(),
-    ['hook-compact-refuses.mjs', 'hook-compact.mjs', 'hook-session-start.mjs'], 'both routes ran, and the start before them');
+  // The start's own call first, in full, because its place is the bridge's rule and not the runner's choice. Only the
+  // two peers after it are held as a set, since those two run together and the order they are recorded in is the
+  // runner's: a set over all three would pass with a route run ahead of the start.
+  const [startCall, ...peers] = ran(blocked.calls);
+  assert.deepEqual(startCall, ['hook-session-start.mjs'], 'the start ran before either compaction route');
+  assert.deepEqual([...peers].sort((a, b) => (a[0] < b[0] ? -1 : 1)),
+    [['hook-compact-refuses.mjs'], ['hook-compact.mjs']], 'both routes ran, in whichever order the runner took them');
   assert.deepEqual(refused.system.slice(1), [startPart(ROOT_LINES)],
     'a block OpenCode cannot apply adds nothing, the checklist its successful peer supplied included');
   assert.deepEqual(refused.messages, [], 'the conversation stays as it was');

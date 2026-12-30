@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents, checkout, stream } from './opencode-proof.mjs';
+import { setupSteps } from './opencode-setup-trace.mjs';
 
 import { proofVersion } from './opencode-proof-version.mjs';
 
@@ -142,7 +143,8 @@ export function verifyCombined(trace, observations, received) {
   verifyResults(observations, received);
   assert.deepEqual(received, calls.filter(call => call.name === 'add_issue_comment'));
   const steps = trace.map(({ step, script, status }) => [step, script, status]);
-  assert.deepEqual(steps.shift(), ['setup', undefined, 6]);
+  // The session guards route the blocking tool hook, so this setup published what its own guards are read against.
+  assert.deepEqual(steps.splice(0, 2), setupSteps(6, 'registered'));
   assert.deepEqual(steps.shift(), ['run', 'hook-session-start.mjs', 0]);
   for (const { name } of calls) {
     const merge = name === 'merge_pull_request';
@@ -159,7 +161,8 @@ export function verifyGithub(trace, sent, observations, received, dir, emit = ()
   const payloads = sanitize(sent, dir);
   verifyResults(observations, received);
   const steps = trace.map(({ step, script, status }) => [step, script, status]);
-  assert.deepEqual(steps.shift(), ['setup', undefined, 2]);
+  // Both routes of this setup are the GitHub guard's, on the blocking tool hook, so the receipt says registered.
+  assert.deepEqual(steps.splice(0, 2), setupSteps(2, 'registered'));
   for (let i = 0; i < namespaces.length; i++) {
     assert.deepEqual(steps.splice(0, 3), [['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0]]);
   }
@@ -174,7 +177,7 @@ export function verifyChild(events, trace, sent, observations, received, shell, 
   const { root, child } = verifyDispatch(events, kind, childCalls.map(toolName));
   const [bash, github] = mergeGuards;
   assert.deepEqual(trace.map(({ step, script, status }) => [step, script, status]), [
-    ['setup', undefined, 2], ...[bash, ...namespaces.map(() => github)].flatMap(({ script }) => [
+    ...setupSteps(2, 'registered'), ...[bash, ...namespaces.map(() => github)].flatMap(({ script }) => [
       ['run', script, 2], ['refuse', undefined, 'hook'], ['run', script, 0],
     ]),
   ]);

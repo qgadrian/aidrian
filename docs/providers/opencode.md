@@ -3755,12 +3755,19 @@ from its own environment instead, and the service's copy reaches only the servic
 macOS 26.7.5 the managed service's own sessions wrote `setup` and every hook exit to the file, one `setup` for each
 project folder it loaded the plugin for ([Install trial outside a checkout](#install-trial-outside-a-checkout)).
 
+Read a row by what it says, not by where it sits. Each row is written where its own registration or call reached, so
+which hooks a session routes, and which of them OpenCode refuses, decide what stands between any two rows: more than
+one ordering is correct, and the table below fixes none. The one position the bridge does fix is the receipt's own:
+`registerAll` in `opencode/bridge.mjs` writes that row as soon as the two registrations it reports on have been
+attempted, so nothing registered after it can change what it says.
+
 | `step` | When | `status` |
 | --- | --- | --- |
 | `setup` | Once, when OpenCode loads the plugin | Successful callback registrations excluding `create.before`. Default: 5 (`execute.after`, `experimental.idle`, `context`, `prompt` and `compaction`). Session guards: 6 (adds `execute.before`; both stop routes share idle). No Node or unreadable route list: 2 (`context` and `compaction` for notices). |
-| `off` | Once, at setup, when it found no Node, before `setup` | `node` |
+| `receipt` | Once per setup, so that its absence never has to be interpreted | `registered`, this setup published the identifier a [guard receipt](../hooks.md#the-guard-receipt) is read against; `unregistered`, it published nothing; or `shell`, it registered the blocking tool hook but not `create.before`, so no shell of the session carries the identifier and no reader there can read a receipt as its own. The status reports those two registrations and no others, so no other refusal changes it. `test/guard-receipt-bridge.test.mjs` holds each state against the setup that produces it |
+| `off` | Once, at setup, when it found no Node | `node` |
 | `unregistered` | Once per setup if the event subscription is missing or fails, including during delivery | `session.deleted`, without event data or error text |
-| `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk, before `setup` | The OpenCode hook, such as `execute.after`, with `script`, one line for each script it would have run (`create.before`, `context`, and `compaction` have no `script`), or `missing`, with the script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored |
+| `unregistered` | At setup, for each OpenCode hook that failed to register, and each route whose script is not on disk | The OpenCode hook, such as `execute.after`, or `missing` for a script not on disk at setup, whose route stays registered: each call checks again, as a `run` with `missing` until the script is restored. The `script` field is an optional attribution, not a measure of the loss: where the bridge can attribute the refusal to a named script it writes one row for each, and where it cannot it writes a single row with no `script`, which the hook in the status identifies. A scriptless row is never evidence that no script was lost, since the refused callback can be one that runs scripts. `test/opencode-bridge.test.mjs` holds rows of both shapes |
 | `run` | Each time it ran a script, or found it gone | The exit code or signal, `timeout` when it killed the script at its time, a start error's code, such as `ENOENT`, or `missing`, a script not on disk when the call came, which it does not spawn, or gone when it exited 1, and it runs again on the first call after it is restored; each of the last two ends that call alone, and on a blocking route refuses the call, a root session's own as much as a subagent's |
 | `skip` | A call, or a session's start, stop, prompt, compaction, or end, it sent nothing for, and once at setup for a route list it could not read | `status` (after a call that did not complete), `command` (after a shell call whose `command` is no text), `session` (no session id, a session's end included), `cwd` (after a shell call whose `workdir` names no folder here, such as one on another machine, or whose session's folder is gone or could not be read while its `workdir` is neither absolute nor `~`, before a start, stop, prompt, or compaction route whose session's folder is not on disk, and at the end of a root whose last folder is not on disk), `unguarded` (a tool whose name the leaf does not read, such as an MCP tool with no `info`, with `count`, how many such calls this setup has met), `read` (a walk that did not finish ([Session ids](#session-ids)), before a start or a prompt or compaction route, and the end of a session the bridge cannot tell is a root ([Session end](#session-end))), `subagent` (child idle without `SubagentStop`, idle with unreadable ancestry even with guards on, or child end since only roots run `SessionEnd`), or `routes` (at setup: `routes.generated.json` is missing or no JSON list, so no tool hook is registered) |
 | `refuse` | A call the before-call hook refused | `unknown` (unidentified tool, before route selection), `move` (direct session move), `hook` (a script's exit 2), `rewrite` (conflicting rewrites or an unsupported `subagent` replacement), `spawn` (a call whose script did not start, and that nothing else refused in words), or `codemode` (a call in code mode) |
@@ -3770,8 +3777,13 @@ project folder it loaded the plugin for ([Install trial outside a checkout](#ins
   entry, and that `opencode --version` prints 2.0 or later.
 - An `off` line: no Node on the service's `PATH`. Set `PATH` or `AIDRIAN_NODE`, then restart the service
   ([Running aidrian](#running-aidrian)).
-- An `unregistered` line: OpenCode refused that hook, so the scripts it names do not run in that process, or the
-  script is `missing` from the installed package at setup. A missing script is checked again on each call, so it runs
+- A `receipt` line reading `unregistered`: expected of any install that asks for no session guards, and no failure.
+  It says this setup published nothing a guard receipt can be read against, which is what an install with no tool
+  guard to vouch for has to say ([the guard receipt](../hooks.md#the-guard-receipt)).
+- An `unregistered` line: OpenCode refused that hook, so nothing the bridge would have run on it runs in that process,
+  or the script is `missing` from the installed package at setup. The hook in the status is what identifies the
+  refusal; the `script` field attributes it to a named script only where the bridge can, so an absent one says
+  nothing about whether a script was lost. A missing script is checked again on each call, so it runs
   once restored, with no restart; until then it runs nothing, and a script missing when its call checks it, or gone
   when it exits 1, refuses the call on a blocking route, a root session's own as much as a subagent's. The bridge gives the session a notice of it, as
   of `off` and of `routes`; when `context` is the hook that did not register, the trace is the sign.

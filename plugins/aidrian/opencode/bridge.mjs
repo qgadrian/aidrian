@@ -35,7 +35,8 @@
 // setup's: OpenCode 2.4.1 runs setup once for each Location, and again when it loads the plugin anew.
 //
 // With AIDRIAN_OPENCODE_TRACE naming an absolute file, it appends one JSON line a step, { at, step, script?, status?,
-// count? }: `setup` once, `off` once at setup when it found no Node, `unregistered` for a hook OpenCode refused and for a
+// count? }: `receipt` once at setup, `setup` once, `off` once at setup when it found no Node,
+// `unregistered` for a hook OpenCode refused and for a
 // route whose script is not on disk, `run` for each script it ran or found `missing`, `skip` for a call it sent
 // nothing for, a start's included, `refuse` for a call it refused, and `send-back` for a session it sent back. A call
 // whose tool name the leaf cannot read runs no script. Before execution it gets `refuse` with status `unknown`;
@@ -262,8 +263,10 @@ function routesOf(file, scripts, events, trace, notices, guards) {
   return routes;
 }
 
-// Traces and keeps a notice for the OpenCode hook `hook` that did not register, with the `scripts` it would have run,
-// and `what` is lost when it says more than that they do not run.
+// Traces and keeps a notice for the OpenCode hook `hook` that did not register, attributed to the `scripts` the caller
+// could name, and `what` is lost when it says more than that they do not run. A caller that gives `what` gives no
+// scripts, so the row carries the hook alone even where the refused callback would have run one, such as the session's
+// start script on `context`: the attribution is optional, and only the hook identifies such a row.
 function lost(trace, notices, hook, scripts, what) {
   if (scripts.length === 0) trace('unregistered', { status: hook });
   for (const script of scripts) trace('unregistered', { script, status: hook });

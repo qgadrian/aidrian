@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { SESSION_ID } from '../aidrian/lib/fs.mjs';
+import { MAX_MEMBERS } from '../aidrian/lib/session-family.mjs';
 import { rows } from './rows.mjs';
 
 const run = promisify(execFile);
@@ -66,11 +68,9 @@ export function atLaunchDirectory(directory, workspaceID) {
 }
 
 const SESSION = /^ses_[a-zA-Z0-9]+$/u;
-// A member id the CLI's `--member` check takes: an OpenCode id that is also within SESSION_ID's 128 characters
-// (lib/fs.mjs), since one id the CLI refuses makes the whole snapshot exit 1 and blanks the cockpit.
-const MEMBER = /^ses_[a-zA-Z0-9]{1,124}$/u;
-// The most members one snapshot reads, the CLI's MAX_MEMBERS (lib/session-snapshot.mjs).
-const MAX_MEMBERS = 64;
+// A member id: an OpenCode id that the CLI's `--member` check, SESSION_ID, also takes, since one id the CLI refuses
+// makes the whole snapshot exit 1 and blanks the cockpit.
+const member = (id) => typeof id === 'string' && SESSION.test(id) && SESSION_ID.test(id);
 
 export function localTarget(binary, directory, session, workspaceID) {
   if (typeof binary !== 'string' || !isAbsolute(binary)) return;
@@ -79,11 +79,11 @@ export function localTarget(binary, directory, session, workspaceID) {
 }
 
 // The sessions of the family `family`, the ids the TUI has loaded for the root `root`, that the snapshot reads plan
-// marks of: each once, the root left out, ids MEMBER takes alone, at most MAX_MEMBERS. A child records its marks under its own
+// marks of: each once, the root left out, ids `member` takes alone, at most MAX_MEMBERS. A child records its marks under its own
 // id, so the root's row shows a plan a child marked only through these (docs/providers/opencode.md).
 export function memberIds(family, root) {
   const ids = family && typeof family[Symbol.iterator] === 'function' ? [...new Set(family)] : [];
-  return ids.filter((id) => id !== root && typeof id === 'string' && MEMBER.test(id)).slice(0, MAX_MEMBERS);
+  return ids.filter((id) => id !== root && member(id)).slice(0, MAX_MEMBERS);
 }
 
 // `members`, when the target has it, is read at each call, so a family that grows between polls reaches the next read

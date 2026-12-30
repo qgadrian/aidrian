@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
 import { localTarget, memberIds, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { SESSION_ID } from '../plugins/aidrian/lib/fs.mjs';
+import { MAX_MEMBERS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
@@ -379,6 +381,18 @@ test('memberIds passes the loaded family without the root, as session ids, at mo
   const [longest, over] = [`ses_${'a'.repeat(124)}`, `ses_${'a'.repeat(125)}`];
   assert.deepEqual([longest.length, over.length], [128, 129]);
   assert.deepEqual(memberIds(['ses_Root', longest, over], 'ses_Root'), [longest]);
+});
+
+test('memberIds holds the CLI`s own member limits, imported rather than copied', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/snapshot.mjs', import.meta.url), 'utf8');
+  assert.match(source, /import \{[^}]*\bSESSION_ID\b[^}]*\} from '\.\.\/aidrian\/lib\/fs\.mjs'/u);
+  assert.match(source, /import \{[^}]*\bMAX_MEMBERS\b[^}]*\} from '\.\.\/aidrian\/lib\/session-family\.mjs'/u);
+  assert.doesNotMatch(source, /MAX_MEMBERS = |\{1,12\d\}/u, 'no copy of either limit');
+  const children = Array.from({ length: MAX_MEMBERS + 1 }, (_, index) => `ses_Child${index}`);
+  assert.equal(memberIds(children, 'ses_Root').length, MAX_MEMBERS);
+  const over = `ses_${'a'.repeat(125)}`;
+  assert.equal(SESSION_ID.test(over), false);
+  assert.deepEqual(memberIds([over], 'ses_Root'), [], 'an id SESSION_ID refuses is never passed');
 });
 
 test('a family that grows between refreshes keeps the published rows, the key and the poll', async t => {

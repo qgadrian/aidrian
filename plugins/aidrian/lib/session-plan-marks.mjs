@@ -9,6 +9,8 @@ import { hasHidden } from './hidden-text.mjs';
 import { sessionFolder } from './session-folder.mjs';
 import { appendRows } from './session-rows.mjs';
 
+export { MAX_MEMBERS } from './session-family.mjs';
+
 export const PLANS = 'plans.jsonl';
 export const PLANS_MAX_BYTES = 16 * 1024;
 const PLAN_KEYS = ['at', 'kind', 'plan'];

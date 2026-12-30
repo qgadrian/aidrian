@@ -25,7 +25,7 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { planCheckouts } from './session-plan-checkouts.mjs';
-import { isPlanRow, PLANS, PLANS_MAX_BYTES } from './session-plan-marks.mjs';
+import { isPlanRow, MAX_MEMBERS, PLANS, PLANS_MAX_BYTES } from './session-plan-marks.mjs';
 import { changesSummary, headBranchOf, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
@@ -55,10 +55,6 @@ export const displayText = (text, cap = DISPLAY_CAPS.name) => [...String(text).r
 
 const OPTIONS = Object.fromEntries([...['session', 'transcript', 'ticket-prefixes', 'deadline-ms'].map((name) => [name, { type: 'string' }]),
   ...['json', 'line'].map((name) => [name, { type: 'boolean' }]), ['member', { type: 'string', multiple: true }]]);
-// The most `--member` ids one snapshot reads: the sessions of a family whose marks join the session's own
-// (lib/session-plan-marks.mjs markedGroups).
-export const MAX_MEMBERS = 64;
-
 // Whether `members`, the `--member` ids, may be read for `session`: none, or each a session id, at most MAX_MEMBERS,
 // beside a `--session`, since a member's marks join that session's own.
 const validMembers = (members, session) => members.length === 0

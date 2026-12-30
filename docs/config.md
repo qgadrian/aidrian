@@ -189,7 +189,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `review.productFeedback.allWidths` | `null`, the default, or `{ "files": [...] }`: when a pull request changes a listed file, the persona walk does each in-scope browser task once per width of `review.visual.viewports`. Read from the working copy, as `maxPersonas` is. It multiplies the walks by the widths: [Walking every width](#walking-every-width). |
 | `review.productFeedback.auto` | `true` makes a pull request that changes a user-facing file owe [product feedback](#product-feedback). `false`, the default. Read from the default branch and the base, never the working copy: it is on when either says true. With neither list below, it is an error here, and `status` reads it as clear. |
 | `review.productFeedback.files` | The globs, or `re:` patterns, of the user-facing files. `null`, the default, uses `review.visual.targets[].files`. Read from the default branch and the base, as their union. |
-| `review.productFeedback.decidedBy` | Who settles a product feedback item only the Human settles otherwise: `"human"`, the default, or `"product-manager"`, a `product-manager` agent's verdict. Read from the default branch and the base: it is `"product-manager"` only when both say so. Any other value is a config error: [Who decides](#who-decides). |
+| `review.productFeedback.decidedBy` | Who settles a product feedback item only the Human settles otherwise: `"human"`, the default, or `"product-manager"`, a `product-manager` agent's verdict. Read from the default branch and the base: it is `"product-manager"` only when both say so, so the branch that sets it still reads `"human"`. It never replaces an answer the Human gave, and it settles more than the choices. Any other value is a config error: [Who decides](#who-decides). |
 | `review.productFeedback` in `.aidrian.local.json` | This machine's choice: `{ "auto": true }` or `{ "auto": false }`, and no other key. Read only from the main checkout's file. It wins over the branches both ways: [Product feedback](#product-feedback). |
 | `terms.file` | The [terms file](#terms) of banned terms and their replacements, relative to the project root; `null` turns the rule off. |
 | `docs.wrapLimit` | The longest line, in characters, allowed in a Markdown file an agent writes; `0` turns the check off. |
@@ -1491,9 +1491,10 @@ call or a CLI, has no width and is walked once. `aidrian pr resolve` decides it 
 
 ### Who decides
 
-`decidedBy` says who settles what only the Human settles otherwise: a product choice, and any decision on a minor item or
-a defect other than `defer` or `fix-now`. `"human"`, the default, keeps them the Human's. `"product-manager"` lets the run
-settle them with no person, from a `product-manager` agent's verdict judged against the project's definition docs:
+`decidedBy` says who settles what only the Human settles otherwise. `"human"`, the default, keeps every one of those the
+Human's. `"product-manager"` lets the run settle these with no person, from a `product-manager` agent's verdict judged
+against the project's definition docs: a product choice, whatever it decides; any decision on a minor item; and `defer`
+with a reason on a defect. Any other decision on a defect stays the Human's, with it on or off.
 
 ```json
 "review": { "productFeedback": { "auto": true, "files": ["src/**"], "decidedBy": "product-manager" } }
@@ -1501,6 +1502,14 @@ settle them with no person, from a `product-manager` agent's verdict judged agai
 
 - `status` reads it from GitHub, at the default branch and at the base, as it reads `auto`: it is on only when both
   say `"product-manager"`, so a branch can never turn it on. A working copy's value, and `.aidrian.local.json`, count for nothing.
+  The branch that sets it therefore reads `decided_by` `"human"` itself, in `status --json` and in `items --json`, until
+  it is merged and the base has it too. That is the read working, not a key misspelled: the spelling of a key a project
+  file gets wrong is a config error, which `aidrian check` names.
+- **The Human's answer stands.** The key delegates who decides an item still open, never who may overwrite a decision
+  already made. Once the Human answered an item, `answer` refuses every other answerer on it, a `--by product-manager`
+  verdict and a session's decision alike, and the run's gate keeps no hand-over verdict over it either. Only
+  `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal holds nothing back:
+  the Human's answer stands, so `status` still reads the item as answered.
 - A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
   which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
   The verdicts: a `defect` takes `fix-now`, then its re-check, or `defer` with a reason; a `minor` item takes `defer` with
@@ -1514,6 +1523,16 @@ settle them with no person, from a `product-manager` agent's verdict judged agai
 - `record`, carrying a persona item onto a new report, reads it from GitHub too, when the item's decision is a
   `--by product-manager` one: such an item is open for the carry only where `status` would owe it.
 - `--by human` stays the Human's own word, held by the answer rule; nothing the product manager or a session writes is one.
+- **What it costs, beyond the choices.** A `defer` with a reason on a defect counts as answered, so a pull request whose
+  only open item is an observed blocker or friction the product manager deferred reaches the ready mark and the merge
+  with that defect unfixed and no person in it. The reason is in the record and in the feedback comment, and nothing
+  else tracks it: a team that wants a deferred defect filed answers `issue` instead, which stays the Human's. Weigh this
+  before setting the key; `"human"` leaves every defect but a `fix-now` to a person.
+- **What it does not weigh.** A verdict is judged against the project's definition docs, by kind and by who gave it, and
+  by nothing else: the item carries no decision class and no `reversible` answers, so the gate never routes a hard or
+  hard-to-undo product call through [`aidrian decisions resolve` or `aidrian quorum route`](../plugins/aidrian/skills/knowledge/references/decisions.md)
+  the way a decision an agent returns is routed. A choice that is hard to undo clears as an ordinary one. Where that
+  matters, keep `"human"` for now, or add the item to the project's own decision ledger.
 - A project run's issue session settles through the run's gate ([In an issue session](#in-an-issue-session)).
 
 ### The commands

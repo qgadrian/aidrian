@@ -38,7 +38,7 @@ import { parseArgs } from 'node:util';
 import { attemptOf, systemReal } from './attempt-clone.mjs';
 import { DECISION_NEEDS, decisionProblem, FINAL, readTriage, recordDecision, reportName, sidecarName, sidecarProblems, today, TRIAGE_FILE } from './audits.mjs';
 import { commandConfig, DEFAULTS, loadConfig, stateDirProblem, strictConfigFromText } from './config.mjs';
-import { appliedHandOver, askQuestion, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, itemState, labelOf, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
+import { appliedHandOver, askQuestion, AUDIT_KEY, cleanTitle, decisionFields, decisionOf, HANDED, HANDED_MOST, handedStands, heldFor, humanAnswer, itemState, labelOf, openDecisions, KINDS, noteFeedbackFolder, PERSONA, PRODUCT_MANAGER, readRecord, RECORD_VERSION, recordPath } from './feedback-record.mjs';
 import { readDrop, writeDrop } from './drop-file.mjs';
 import { feedbackOwnShell, feedbackOwnShellHost } from './hosts/index.mjs';
 import { shellQuote } from './review/dispatch.mjs';
@@ -665,13 +665,13 @@ export function recordHandedRead({ state, root, pr, limited, handOver, id, decid
 }
 
 // The product manager's verdicts and re-checks of a hand-over, on the merged `items`, in place (recordHandedRead). A
-// verdict the item's table refuses (tableProblem), or one on an item the Human answered, is left out; a gap found again
-// takes nothing from the verdict an earlier hand-over gave it. Left out too is a re-check of an item with no fix-now, or a
-// confirmation at the head the item was found at.
+// verdict the item's table refuses (tableProblem), or one on an item the Human answered (humanAnswer, the same read
+// `answer` takes), is left out; a gap found again takes nothing from the verdict an earlier hand-over gave it. Left out
+// too is a re-check of an item with no fix-now, or a confirmation at the head the item was found at.
 function applyVerdicts(items, handOver, pr, at) {
   for (const { title, verdict } of handOver.items) {
     const item = items.find((each) => each.source === PRODUCT_MANAGER && each.title === title);
-    if (!item || item.answer?.by === 'human') continue;
+    if (!item || humanAnswer(item, item.answer)) continue;
     const entry = { ...verdict, by: PRODUCT_MANAGER, via: HANDED, date: at.slice(0, 10), at };
     if (verdict && !tableProblem(item, entry)) item.answer = entry;
     else if (item.answer?.via === HANDED) item.answer = null;
@@ -789,7 +789,18 @@ function notFinalProblem(item, decision, entry) {
   return `decided is not final, so ${JSON.stringify(item.title)} would stay owed: record the Human's final decision with --by human instead, such as documented --doc '<path#section>' when a doc now records it, issue --issue <key>, or defer --reason '<why>'`;
 }
 
-// `answer`: decided only on a held item, decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
+// Why this answer may not take the place of the one that stands, or null: an answer the Human gave (humanAnswer) is the
+// Human's own to change, so only `--by human` replaces it. A product manager's verdict and a session's decision are
+// both refused, whatever review.productFeedback.decidedBy says: that key delegates who decides an item still open, never
+// who may overwrite a decision already made, and the record keeps one answer an item, with no second opinion beside it.
+// A refusal leaves the answer that stands, so `status` reads the item as answered and the pull request is not held.
+function replacedProblem(item, current, { by }) {
+  const stood = humanAnswer(item, current);
+  if (!stood || by === 'human') return null;
+  return `the Human answered ${JSON.stringify(item.title)} already, with ${stood.decision}: only the Human changes that answer, with --by human`;
+}
+
+// `answer`: decided only on a held item, the Human's standing answer (replacedProblem), decisionProblem, allowedDecisions, and the table, then, for a persona item, one decision in triage.json. Its
 // time sets it apart from a decision the record found under the key, so the item can count again: it is after the item's
 // `adopted_at`, by a millisecond when the clock reads the same or earlier.
 // The checks run again on the decision read under the lock the write takes: another `answer` may release a hold or give
@@ -806,7 +817,7 @@ function answer({ argv: [value, id, decision], values, project, forge, remotes, 
   const at = new Date(Math.max(now().getTime(), Number.isNaN(adopted) ? 0 : adopted + 1)).toISOString();
   const entry = { decision, issue: values.issue ?? null, url: values.url ?? null, reason: values.reason ?? null, doc: values.doc ?? null, by: values.by ?? null, date: today(), at };
   const refuse = (current) => {
-    const problem = notFinalProblem(item, decision, current) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
+    const problem = notFinalProblem(item, decision, current) ?? replacedProblem(item, current, entry) ?? decisionProblem(entry) ?? openProblem(item, decision, current) ?? tableProblem(item, entry);
     if (problem) throw new Error(`nothing was recorded: ${problem}`);
   };
   refuse(decisionOf(item, triage));

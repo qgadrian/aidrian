@@ -1895,6 +1895,58 @@ test('answer --by product-manager settles a choice only where the team lets the 
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'product-manager', '--reason', 'Ship it']).code, 3, 'decided stays the Human\'s');
 });
 
+// review.productFeedback.decidedBy delegates who decides an item still open, never who may overwrite a decision already
+// made: both write paths read the Human's standing answer (humanAnswer) before they write, and only `--by human`
+// replaces it. Without the check, the late verdict took the Human's answer's place, under the same lock, on either path.
+test('a later verdict never replaces the answer the Human gave, on either write path, and the Human changes their own', (t) => {
+  const r = repo(t);
+  const title = 'Which time zone the export uses';
+  const items = itemsFile(r, [{ source: 'product-manager', title, kind: 'choice' }, { source: 'product-manager', title: 'The empty state could say more', kind: 'minor' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/product/export.md#Time zones']).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF2', 'drop', '--by', 'human', '--reason', 'it reads well enough']).code, 0);
+  const stood = recordOf(r).items.map(({ answer }) => [answer.decision, answer.by]);
+  for (const [argv, options] of [[['PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING }], [['PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], {}], [['PF2', 'defer', '--reason', 'next cycle'], { files: DECIDING }]]) {
+    const refused = run(t, r, ['answer', '7', ...argv], options);
+    assert.equal(refused.code, 3, argv.join(' '));
+    assert.match(refused.err.join('\n'), /the Human answered .* already, with (?:documented|drop): only the Human changes that answer, with --by human/u);
+    assert.deepEqual(recordOf(r).items.map(({ answer }) => [answer.decision, answer.by]), stood, 'the answer that stands is untouched');
+  }
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'nothing_open', 'the refusal holds nothing back: the Human answered it');
+  // The Human changes their own answer, on the same item, whoever else the team lets decide.
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'human'], { files: DECIDING }).code, 0);
+  assert.deepEqual(recordOf(r).items[0].answer.decision, 'issue');
+  // The run's gate's path reads the same answer: a hand-over's verdict on it is left out, and the record keeps the Human's.
+  handed(r, { items: [{ source: 'product-manager', title, kind: 'choice', verdict: { decision: 'drop', reason: 'not ours' } }] }, { decidedBy: 'product-manager' });
+  assert.deepEqual(recordOf(r).items[0].answer, { decision: 'issue', issue: 'ENG-9', url: null, reason: null, doc: null, by: 'human', date: today(), at: recordOf(r).items[0].answer.at });
+});
+
+// The persona path writes to triage.json, which the Audit inbox shares, so it takes the same refusal.
+test('a verdict never replaces the Human\'s answer on a persona item either, and records nothing in triage.json', (t) => {
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Known gaps']).code, 0);
+  const stood = readTriage(r.audits).reports[REPORT].F1;
+  const refused = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING });
+  assert.equal(refused.code, 3);
+  assert.match(refused.err.join('\n'), /the Human answered "A rule to decide" already, with documented: only the Human changes that answer, with --by human/u);
+  assert.deepEqual(readTriage(r.audits).reports[REPORT].F1, stood, 'triage.json is untouched');
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', 'the doc is wrong'], { files: DECIDING }).code, 0, 'the Human changes their own');
+});
+
+// A decision the record found under a persona item's key, and did not copy there, answers nothing (itemState), so it
+// stands in nobody's way: the product manager settles such an item where the team lets it decide.
+test('a decision the record only adopted is no answer the Human gave, so a verdict still settles that item', (t) => {
+  const r = repo(t);
+  decide(r, REPORT, 'F1', { decision: 'documented', by: 'human', doc: 'docs/rules.md#Known gaps' });
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
+  assert.ok(recordOf(r).items[0].unasked_decision, 'the record adopted the key with a decision under it');
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'unanswered');
+  const verdict = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING });
+  assert.equal(verdict.code, 0, verdict.err.join('\n'));
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'nothing_open');
+});
+
 test('status gives a choice the product manager\'s command where the team lets the product manager decide, and the Human\'s elsewhere', (t) => {
   const r = repo(t);
   assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, [{ source: 'product-manager', title: 'Which time zone the export uses', kind: 'choice' }])]).code, 0);

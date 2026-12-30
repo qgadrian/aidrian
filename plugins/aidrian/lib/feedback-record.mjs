@@ -83,6 +83,17 @@ export function openDecisions(item, entry) {
   return allowedDecisions({ decision: verdict ? { ...entry, verdict: { value: verdict } } : entry });
 }
 
+// The answer the Human gave on this item, which only the Human replaces, or null. It is a final decision `by: human`,
+// apart from one the record found under the item's key and did not copy there (`unasked_decision`), which answers
+// nothing (itemState) and so stands in nobody's way. A `decided` is no answer either: it releases a held verdict, and
+// the item still owes a final decision, which review.productFeedback.decidedBy may let the product manager give.
+// Both write paths read it before they write: `answer` refuses any other answerer over it (replacedProblem), and a
+// hand-over's verdicts leave it alone (applyVerdicts). Delegating who decides an open item never delegates the Human's.
+export function humanAnswer(item, entry) {
+  if (entry?.by !== 'human' || !FINAL.includes(entry.decision)) return null;
+  return isObject(item?.unasked_decision) && sameDecision(entry, item.unasked_decision) ? null : entry;
+}
+
 // A re-check confirmed at another head than the one the item was found at. It reads no ancestry.
 const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confirmed' && typeof rechecked.head === 'string' && rechecked.head !== head;
 

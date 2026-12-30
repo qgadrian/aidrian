@@ -356,9 +356,13 @@ export function headReader(forge, prNumber, repo) {
 // attempt and a view may be read between the two. `mergeable` UNKNOWN is GitHub still computing that attempt, as it is
 // for the first seconds after a push, so it says nothing either way and this says nothing with it: the caller then
 // reports the read that failed, which is true of a conflict it could not yet see as well.
+// One of these forge enums as a word, or null for a field that is no string: an array holding "CONFLICTING", say,
+// would otherwise stringify into the word itself and read as the state it names.
+export const enumWord = (value) => (typeof value === 'string' ? value.toUpperCase() : null);
+
 export function conflictsWithBase(view) {
-  const mergeable = String(view?.mergeable ?? '').toUpperCase();
-  const status = String(view?.mergeStateStatus ?? '').toUpperCase();
+  const mergeable = enumWord(view?.mergeable);
+  const status = enumWord(view?.mergeStateStatus);
   if (mergeable !== 'CONFLICTING' && status !== 'DIRTY') return null;
   const base = typeof view?.baseRefName === 'string' && view.baseRefName.trim() ? view.baseRefName : 'its base';
   return `the pull request conflicts with ${base}, so GitHub starts no pull_request workflow for this head: `
@@ -430,8 +434,8 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   }
   const now = String(again?.headRefOid ?? '').toLowerCase();
   if (now !== String(sha).toLowerCase()) return SHA.test(now) ? { movedTo: now } : { error: fallback };
-  if (again?.baseRefName !== view.baseRefName) {
-    return { error: `${fallback} (the pull request moved to ${String(again?.baseRefName ?? 'another base')} while its policy was read: run the command again)` };
+  if (typeof again?.baseRefName === 'string' && again.baseRefName !== view.baseRefName) {
+    return { error: `${fallback} (the pull request moved to ${again.baseRefName} while its policy was read: run the command again)` };
   }
   // Every state this verdict rests on, read again after the network read it waited on: a deploy app can post a check,
   // and a push to the base can make the pull request unmergeable, each with this head and this base unchanged.
@@ -452,17 +456,20 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // Three states that read alike and are not: a pull request now merging into another branch than the one its policy
   // was read on, which a `--wait` poll can see where the within-call comparison above cannot; a read that gave no base
   // commit, which establishes nothing; and that branch having moved since.
-  if (branch !== undefined && branch !== again.baseRefName) {
-    return { error: `${fallback} (the pull request now merges into ${String(again.baseRefName ?? 'another base')}, and its declaration was read on ${branch}: run the command again)` };
+  const baseNow = typeof again.baseRefName === 'string' && again.baseRefName !== '' ? again.baseRefName : null;
+  if (baseNow === null) return { error: `${fallback} (the read gave no base branch for this pull request, so nothing says which branch its declaration is from)` };
+  if (typeof branch === 'string' && branch !== baseNow) {
+    return { error: `${fallback} (the pull request now merges into ${baseNow}, and its declaration was read on ${branch}: run the command again)` };
   }
-  if (!SHA.test(String(again.baseRefOid ?? ''))) {
-    return { error: `${fallback} (the read gave no commit for ${String(again.baseRefName ?? 'the base')}, so nothing says the declaration still comes from the commit it merges into)` };
+  const baseCommit = String(again.baseRefOid ?? '').toLowerCase();
+  if (!SHA.test(baseCommit)) {
+    return { error: `${fallback} (the read gave no commit for ${baseNow}, so nothing says the declaration still comes from the commit it merges into)` };
   }
-  if (String(again.baseRefOid).toLowerCase() !== String(at ?? '').toLowerCase()) {
-    return { error: `${fallback} (${again.baseRefName} moved to ${String(again.baseRefOid).slice(0, 7)} `
+  if (baseCommit !== String(at ?? '').toLowerCase()) {
+    return { error: `${fallback} (${baseNow} moved to ${baseCommit.slice(0, 7)} `
       + 'while this pull request was read, so the declaration came from a commit it no longer merges into: run the command again)' };
   }
-  const mergeableNow = String(again.mergeable ?? '').toUpperCase();
+  const mergeableNow = enumWord(again.mergeable);
   // A mergeability GitHub is still computing says nothing either way, and a conflict it has not computed yet is the one
   // this verdict would be given over. That is a state that has not settled, not a read with no answer, so `UNKNOWN` is
   // the `pending` verdict: a caller with `--wait` polls it out, and one without retries the call, where an error would
@@ -475,7 +482,7 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // Any other value is a field this read did not give, or one this plugin does not know: a read with no answer, which
   // says which field it was rather than consuming a caller's whole wait budget on a poll that cannot settle.
   if (mergeableNow !== 'MERGEABLE') {
-    return { error: `${fallback} (the read answered ${mergeableNow === '' ? 'no mergeable field' : `mergeable ${mergeableNow}`}, which says nothing about whether this pull request can merge)` };
+    return { error: `${fallback} (the read answered ${mergeableNow === null ? 'no mergeable field' : `mergeable ${mergeableNow}`}, which says nothing about whether this pull request can merge)` };
   }
   // The draft state of the freshest read that gave one: this last read, then the view that found no check, then the
   // head read's, which the caller falls back to. A state read once is never dropped for a later read's silence.

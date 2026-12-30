@@ -425,6 +425,19 @@ test('a repository that declares it runs no check on the forge reads apart from 
     assert.equal(errors.at(-1), `error: gh returned no checks for this pull request (the read answered ${said}, `
       + 'which says nothing about whether this pull request can merge)');
   }
+  // A field that is no string says nothing, where stringifying it would read the word it holds as the state it names.
+  for (const mergeable of [['MERGEABLE'], ['UNKNOWN'], { state: 'MERGEABLE' }, 7]) {
+    assert.equal(await runChecks(['7'], config, forge([], none, false, { mergeable }), () => [], agrees), 3, JSON.stringify(mergeable));
+    assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the read answered no mergeable field, '
+      + 'which says nothing about whether this pull request can merge)');
+  }
+  assert.equal(conflictsWithBase({ mergeable: ['CONFLICTING'], baseRefName: 'main' }), null, 'nor does it read as a conflict');
+  // A base commit that differs only in case is the same commit, as every other commit comparison here reads it.
+  assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefOid: commit.toUpperCase() }), () => [], agrees), 0);
+  // A read that gave no base branch establishes neither a retarget nor a branch to hold to.
+  assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefName: null }), () => [], agrees), 3);
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the read gave no base branch for this '
+    + 'pull request, so nothing says which branch its declaration is from)');
   // And the wait does poll that pending out: one poll, one policy read, and the verdict once GitHub has computed it.
   let polls = 0;
   let policyReads = 0;
@@ -449,13 +462,32 @@ test('a repository that declares it runs no check on the forge reads apart from 
   assert.deepEqual([waited, polls, policyReads], [0, 1, 1], 'one poll, one policy read, and the verdict once GitHub answered');
   assert.match(lines.at(-1), /^unchecked: no check on the forge/u);
   // A retarget between polls reads as what it is: the pull request merges into another branch than the one its policy
-  // was read on, which the within-call comparison cannot see, and which the branch's own commit would otherwise read as
-  // a move of a branch that never moved. The run's wrapper names the branch it asked about, so this is read where the
-  // cached answer is the caller's: a poll whose pull request has been retargeted since the first one.
-  assert.deepEqual(verdictNow(forge([], { ...none, baseRefName: 'release/9' }), 7, null, declared,
-    { ...counted, confirm: () => ({ declined: null, at: commit, branch: 'main' }) }),
-  { error: 'gh returned no checks for this pull request (the pull request now merges into release/9, and its '
-      + 'declaration was read on main: run the command again)' });
+  // was read on, which the within-poll comparison cannot see, and which the branch's own commit would otherwise read as
+  // a move of a branch that never moved. Driven through the run's own cache, over two polls of one `--wait`: the first
+  // is pending on a check still running, the second finds the pull request on another branch at another commit.
+  let turn = 0;
+  let cached = 0;
+  const retargeted = {
+    checks: () => [],
+    change: (ref, fields) => {
+      if (fields.includes('number')) return { number: 7, headRefOid: head, isDraft: false };
+      const base = turn === 0 ? 'main' : 'release/9';
+      if (fields.startsWith('baseRefName')) {
+        // The first poll has no answer from GitHub about merging yet, so it is pending and the policy it read stays;
+        // the second finds the pull request on another branch, at that branch's own commit.
+        return { baseRefName: base, baseRefOid: turn === 0 ? commit : 'a'.repeat(40), headRefOid: head, isDraft: false, statusCheckRollup: [], mergeable: turn === 0 ? 'UNKNOWN' : 'MERGEABLE', mergeStateStatus: 'CLEAN' };
+      }
+      return { ...none, baseRefName: base };
+    },
+  };
+  const retargetedRun = await runChecks(['7', '--wait', '--timeout-sec', '70'], config, retargeted, () => [], {
+    baseDeclines: (pull) => { cached += 1; return { declined: null, at: commit, branch: pull.baseRefName }; },
+    sleep: async () => { turn += 1; },
+    now: () => turn * 30_000,
+  });
+  assert.deepEqual([retargetedRun, cached, turn], [3, 1, 1], 'the policy is read once, on the branch of the poll that read it');
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the pull request now merges into '
+    + 'release/9, and its declaration was read on main: run the command again)');
   // A rollup that read never gave is no empty rollup: it is a read that said nothing, worded apart from the check that
   // really did arrive.
   assert.equal(await runChecks(['7'], config, forge([], none, false, { statusCheckRollup: null }), () => [], agrees), 3);

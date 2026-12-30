@@ -185,12 +185,18 @@ const DECLARING_THEM = `${TRANSCRIPT_ADR} decided that this adapter declares non
   + 'that prints a session as JSON supplies neither a host-kept path nor that separator, so it reopens nothing: the '
   + 'record`s Consequences name the two things that do, and only together. Read it before declaring any of these.';
 
+// The record's Decision section, over text in either line ending: a checkout with git's conversion on holds
+// `## Decision\r\n`, and a heading matched with the carriage return still attached finds no section, which would read
+// here as a record that no longer names the fields - a failure about the checkout, not about the decision.
+const decisionSection = (text) => text.replace(/\r\n?/gu, '\n').split(/^## /mu).find((section) => section.startsWith('Decision\n'));
+
 test('it declares none of the transcript fields its decision record names, so the Stop hook`s transcript checks stay off', () => {
   // The names come from the record, not from a reader of it, and from the adapter that declares all four, so a renamed
   // field fails here instead of leaving an absence pinned under a name nothing would declare again.
   const record = readFileSync(path.join(import.meta.dirname, '..', TRANSCRIPT_ADR), 'utf8');
-  const decision = record.split(/^## /mu).find((section) => section.startsWith('Decision\n'));
+  const decision = decisionSection(record);
   assert.ok(decision, `${TRANSCRIPT_ADR} has no Decision section, so these field names rest on nothing`);
+  assert.equal(decisionSection(record.replace(/\r?\n/gu, '\r\n')), decision, 'the same section in a CRLF checkout');
   assert.deepEqual(TRANSCRIPT_FIELDS.filter((name) => !decision.includes(`\`${name}\``)), [],
     `the Decision section of ${TRANSCRIPT_ADR} no longer names every field held absent below`);
   assert.deepEqual(TRANSCRIPT_FIELDS.filter((name) => typeof claudeCode[name] !== 'function'), [],

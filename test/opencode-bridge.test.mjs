@@ -3787,12 +3787,25 @@ test('the compaction request gets the start lines, then the checklist, as system
   // The refusal the prompt route has a case for, on this route too: PreCompact blocks on exit 2 (lib/hook-result.mjs)
   // while `compaction` is out of EVENTS (routes.mjs), so the shared apply (session-hooks.mjs) drops the text and the
   // request goes on. A routed hook owns the whole checklist, a refusal included, so the native text does not step in
-  // either. The run of the script is asserted because a case with no route run would show the same empty system.
-  const blocked = await startBridge('compaction-block', { spawn: startSpawn(() => ({ status: 2, stderr: 'no' })), routes: [COMPACT_ROUTE], events: { ...EVENTS, PreCompact: 'compaction' } });
+  // either. The run of each script is asserted because a case with no route run would show the same empty system.
+  //
+  // Two routes, one refusing and one supplying a checklist, because combineHookResults merges a peer's block with a
+  // peer's context (lib/hook-result.mjs): one refusing hook alone leaves `context` null, so whether the shared apply
+  // reads `block` at all is unobservable, and dropping that half of its condition passes every assertion. With the
+  // second hook the merged verdict carries both, and the checklist a successful peer supplied is what must not arrive.
+  const refuser = Object.freeze({ ...COMPACT_ROUTE, script: 'hook-compact-refuses.mjs' });
+  const mixed = startSpawn((call) => (path.basename(call.args[0]) === refuser.script
+    ? { status: 2, stderr: 'no' }
+    : { status: 0, stdout: `${checklist}\n` }));
+  const blocked = await startBridge('compaction-block', { spawn: mixed, routes: [COMPACT_ROUTE, refuser], events: { ...EVENTS, PreCompact: 'compaction' } });
   const refused = request('ses_main');
   assert.equal(await blocked.context.hooks.compaction(refused), undefined);
-  assert.deepEqual(ran(blocked.calls), [['hook-session-start.mjs'], ['hook-compact.mjs']], 'the refused route ran');
-  assert.deepEqual(refused.system.slice(1), [startPart(ROOT_LINES)], 'a block OpenCode cannot apply adds nothing');
+  // The two routes run together, so the order they are recorded in is the runner's, not the fixture's: the names are
+  // held as a set, and both have to be in it.
+  assert.deepEqual(ran(blocked.calls).map(([name]) => name).sort(),
+    ['hook-compact-refuses.mjs', 'hook-compact.mjs', 'hook-session-start.mjs'], 'both routes ran, and the start before them');
+  assert.deepEqual(refused.system.slice(1), [startPart(ROOT_LINES)],
+    'a block OpenCode cannot apply adds nothing, the checklist its successful peer supplied included');
   assert.deepEqual(refused.messages, [], 'the conversation stays as it was');
 });
 

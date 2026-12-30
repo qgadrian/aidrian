@@ -356,7 +356,9 @@ host.
 every tool the bridge cannot identify is refused (`plugins/aidrian/opencode/bridge.mjs`), OpenCode's own
 `opencode_*`, `automation_*` and `generate_image` tools among them, so an install that gained the checks on an upgrade
 nobody asked for would lose tools that worked. Native and MCP tools keep working and are guarded, in Code Mode as much
-as directly: the outer `execute` wrapper runs no route and each call its program makes is judged like any other call,
+as directly: the outer `execute` wrapper runs no route and each tool call its program makes is judged like any other
+call, while what a program does without a tool call, such as `fetch()`, reaches no hook, and the wrapper is refused
+while OpenCode's `codemode_agents` or `full_codemode` flag is on,
 which the opt-in's own section gives
 ([optional session guards](providers/opencode.md#optional-session-guards), [its limits](providers/opencode.md#limits)).
 The checks are scoped to attended work in a task worktree: they authorize neither merging nor unattended work.

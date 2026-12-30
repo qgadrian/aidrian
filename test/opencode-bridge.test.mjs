@@ -39,7 +39,7 @@ import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDis
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
+import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_FLAG_REFUSAL, CODEMODE_UNREAD_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
@@ -107,7 +107,10 @@ const asGiven = (value) => ({ [AS_GIVEN]: value });
 // with no `id` of its own is given with the id asked for, as OpenCode 2.4.1's Session.Info always carries one;
 // `asGiven(value)` gives value as it is. `app` is 2.4.0's { name, version, channel }; `reads` lists the ids it was
 // asked for, and `hooks` each registration by its name.
-function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, toolHook, shellHook, sessionHook, messages = {}, synthetic, subscribe } = {}) {
+// `toolList` is the registry's tool list, `tool.list()`: by default one with no tool a Code Mode flag registers, and none
+// at all when it is null.
+function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, toolHook, shellHook, sessionHook, messages = {}, synthetic, subscribe,
+  toolList = async () => [{ name: 'shell' }, { name: 'execute' }, { name: 'interrupt', options: { namespace: 'opencode.session' } }] } = {}) {
   const hooks = {};
   const reads = [];
   const synthetics = [];
@@ -115,7 +118,7 @@ function fakeContext({ sessions = {}, app, location = { directory: OWN_DIR }, to
   return {
     ...(app === undefined ? {} : { app }),
     location,
-    tool: { hook: toolHook ?? keep },
+    tool: { hook: toolHook ?? keep, ...(toolList === null ? {} : { list: toolList }) },
     shell: { hook: shellHook ?? keep },
     event: { subscribe: subscribe ?? (() => ({ async *[Symbol.asyncIterator]() {} })) },
     session: {
@@ -280,19 +283,73 @@ test('before execution an unidentified tool is refused even without a matching r
 // Code Mode's `execute` does no job of its own: each tool its program calls reaches execute.before itself, in code mode,
 // and is judged there (scripts/opencode-codemode-proof.mjs). So the wrapper runs no route, a `*` one included, and is
 // refused nothing, while anything that only spells its name stays an unidentified tool.
+// What OpenCode 2.7.0 hands execute.before for Code Mode's own `execute` (scripts/opencode-codemode-proof.mjs).
+const WRAPPER_INFO = Object.freeze({ name: 'execute', description: 'Run JavaScript', options: {} });
+const wrapperEvent = (fields = {}) => beforeEvent({ tool: 'execute', codemode: false, info: WRAPPER_INFO, input: { code: 'return "x"' }, ...fields });
+
+// Code Mode's `execute` does no job of its own: each tool its program calls reaches execute.before itself, in code mode,
+// and is judged there (scripts/opencode-codemode-proof.mjs). So the wrapper runs no route, a `*` one included, while
+// anything that only spells its name stays an unidentified tool: no info, another tool's, a namespace, or code mode.
 test('before execution the Code Mode wrapper runs no route and is refused nothing, and a call that only spells its name is refused', async () => {
   const trace = path.join(ROOT, 'trace-wrapper-before.jsonl');
   const { context, calls } = await bridge({ events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
     routes: routesFile('wrapper-before.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
-  const fire = (fields) => context.hooks['execute.before'](beforeEvent({ tool: 'execute', input: { code: 'return "x"' }, ...fields }));
-  for (const fields of [{}, { codemode: false }, { info: { name: 'execute', options: {} } }, { sessionID: undefined }]) await fire(fields);
+  const fire = (fields) => context.hooks['execute.before'](wrapperEvent(fields));
+  for (const fields of [{}, { codemode: undefined }, { info: { name: 'execute' } }, { sessionID: undefined }]) await fire(fields);
   assert.equal(calls.length, 0, 'the wrapper sent nothing to any route');
   assert.deepEqual(traceLines(trace).filter((line) => line.step !== 'setup').map(({ step, status }) => [step, status]),
     Array(4).fill(['skip', 'wrapper']));
-  for (const fields of [{ codemode: true }, { info: { name: 'execute', options: { namespace: 'srv' } } }]) {
+  const shellInfo = { name: 'shell', description: 'Run a shell command', options: {} };
+  for (const fields of [{ info: undefined }, { info: null }, { info: {} }, { info: shellInfo }, { info: { name: 'Execute', options: {} } },
+    { codemode: true }, { info: { name: 'execute', options: { namespace: 'srv' } } }]) {
     await assert.rejects(fire(fields), /cannot identify this OpenCode tool/u, JSON.stringify(fields));
   }
+  // A native call another plugin renamed to `execute` keeps its own info, so it is refused rather than skipped.
+  await assert.rejects(context.hooks['execute.before'](beforeEvent({ tool: 'execute', info: shellInfo })), /cannot identify this OpenCode tool/u);
   assert.equal(calls.length, 0);
+});
+
+// The wrapper runs only while the registry shows no Code Mode flag that gives a program calls no hook sees: agent(),
+// agent.start() and llm() behind `codemode_agents`, which registers `structured_output`, and the rest of the runtime
+// behind `full_codemode`, which registers `cancel`. A list that cannot be read is read as both on.
+test('the Code Mode wrapper is refused while the registry shows codemode_agents or full_codemode on, or cannot be read', async (t) => {
+  const tools = (...extra) => async () => [{ name: 'shell' }, { name: 'execute' }, ...extra];
+  const cases = [
+    [tools({ name: 'structured_output', options: { codemode: false } }), CODEMODE_FLAG_REFUSAL(['codemode_agents'])],
+    [tools({ name: 'cancel', options: {} }), CODEMODE_FLAG_REFUSAL(['full_codemode'])],
+    [tools({ name: 'cancel' }, { name: 'structured_output' }), CODEMODE_FLAG_REFUSAL(['codemode_agents', 'full_codemode'])],
+    [async () => { throw new Error('registry gone'); }, CODEMODE_UNREAD_REFUSAL],
+    [() => { throw new Error('registry gone'); }, CODEMODE_UNREAD_REFUSAL],
+    [async () => ({ tools: [] }), CODEMODE_UNREAD_REFUSAL],
+    [async () => [null], CODEMODE_UNREAD_REFUSAL],
+    [null, CODEMODE_UNREAD_REFUSAL],
+  ];
+  for (const [toolList, message] of cases) {
+    const trace = path.join(ROOT, `trace-wrapper-flags-${cases.findIndex(([list]) => list === toolList)}.jsonl`);
+    const { context, calls } = await bridge({ context: fakeContext({ toolList }), events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
+      routes: routesFile('wrapper-flags.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
+    await assert.rejects(context.hooks['execute.before'](wrapperEvent()), { message }, message);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(traceLines(trace).filter((line) => line.step === 'refuse').map(({ status }) => status), ['codemode']);
+  }
+  // An MCP server's own tool that shares a flag tool's name is no sign of the flag, and the wrapper runs.
+  const mcp = await bridge({ context: fakeContext({ toolList: tools({ name: 'structured_output', options: { namespace: 'srv' } }) }), events: BLOCKING,
+    routes: routesFile('wrapper-flags-mcp.json', [preRoute()]) });
+  await mcp.context.hooks['execute.before'](wrapperEvent());
+  // A list that never answers is read as unreadable once its wait is up.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const hung = await bridge({ context: fakeContext({ toolList: () => new Promise(() => {}) }), events: BLOCKING,
+    routes: routesFile('wrapper-flags-hung.json', [preRoute()]) });
+  const waiting = assert.rejects(hung.context.hooks['execute.before'](wrapperEvent()), { message: CODEMODE_UNREAD_REFUSAL });
+  for (let tick = 0; tick < 20; tick += 1) { await settle(); t.mock.timers.tick(500); }
+  await waiting;
+});
+
+test('after a call the Code Mode wrapper is skipped without a read of the registry', async () => {
+  let read = 0;
+  const { calls, fire } = await bridge({ context: fakeContext({ toolList: async () => { read += 1; return [{ name: 'structured_output' }]; } }) });
+  await fire(shellEvent({ tool: 'execute', info: WRAPPER_INFO, input: { code: 'return 1' } }));
+  assert.deepEqual([calls.length, read], [0, 0]);
 });
 
 test('a direct MCP tool sharing the move spelling reaches its own permission route', async () => {
@@ -325,7 +382,7 @@ test('a call whose tool name the leaf cannot read spawns nothing, and the trace 
   const trace = path.join(ROOT, 'trace-unguarded.jsonl');
   const { calls, fire } = await bridge({ env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace } });
   await fire(shellEvent({ tool: 'linear_save_issue', input: { title: 'x' } }));
-  await fire(shellEvent({ tool: 'execute', input: {} }));
+  await fire(shellEvent({ tool: 'execute', info: { name: 'execute', options: {} }, input: {} }));
   await fire(shellEvent({ tool: 'opencode_models', input: {} }));
   assert.equal(calls.length, 0);
   assert.deepEqual(traceLines(trace).map(({ at, ...rest }) => rest), [

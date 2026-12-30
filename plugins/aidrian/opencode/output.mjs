@@ -40,6 +40,15 @@ export const CAPTURE_BYTES = 256 * 1024;
 // reason for a call no guard denied in words: a peer guard's own denial comes first where there is one.
 export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this call, so the call does not run.';
 
+// The refusals of Code Mode's outer `execute` on a blocking route (bridge.mjs codeModeRefusal). The wrapper runs only
+// while the registry shows neither Code Mode flag that gives a program calls no hook sees: CODEMODE_FLAG_REFUSAL names
+// the flags it shows on, and CODEMODE_UNREAD_REFUSAL stands in when the registry's tool list cannot be read.
+export const CODEMODE_FLAG_REFUSAL = (flags) => `Blocked: OpenCode's ${flags.join(' and ')} ${flags.length === 1 ? 'flag is' : 'flags are'} on, `
+  + 'so a Code Mode program can start subagents and make model calls (agent(), agent.start(), llm()) that no aidrian hook sees, '
+  + 'and with session guards on a Code Mode program does not run. Turn the flag off, or call the tool directly.';
+export const CODEMODE_UNREAD_REFUSAL = 'Blocked: aidrian cannot read the tools OpenCode registered, so it cannot tell whether a Code Mode '
+  + 'program could start subagents no aidrian hook sees, and with session guards on a Code Mode program does not run.';
+
 // A question OpenCode cancelled because nothing attends the run. OpenCode 2.6.7 offers the question tool whoever is
 // there, and its unattended runner cancels each question with a message of its own, which ends "Continue without an
 // answer; make reasonable assumptions and state them", so a step that must ask is handed a licence to proceed instead

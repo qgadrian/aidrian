@@ -184,7 +184,7 @@ Never report the guards as live: no config file shows a registration took effect
   rule, write rule, GitHub or tracker check, agent gate, or config guard runs there, so the recipe's
   own switches are all that hold a session. Root and child Stop run either way, so a subagent's report is still checked
   and the `Handoff file:` a brief named is still written. `"sessionGuards": true` on the entry is for attended work in a task
-  worktree, refuses unknown tools, judges each call inside Code Mode as a direct one, and authorizes no merge and no
+  worktree, refuses unknown tools, judges each tool call inside Code Mode as a direct one, and authorizes no merge and no
   unattended work. This brief names no answer to the session-guard question: it is asked at the end of step 4, after
   this dispatch has returned, and the session's own step 5 report names it.
 - Never write `.aidrian.local.json`: the config guard refuses a subagent's write of its switches. Return the recipe's

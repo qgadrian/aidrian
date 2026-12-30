@@ -53,14 +53,46 @@ export function standardToolName(tool, info) {
   return `mcp__${namespace}__${normalized(name)}`;
 }
 
-// Whether the call is Code Mode's own `execute`, the wrapper that runs a program of other tools, read as infoRead gives
-// its `info` and with the event's `codemode` flag. It has no standard name, since it does no job of its own: each tool
-// its program calls reaches the hooks itself, under that tool's own name and info with `codemode` true, and is judged
-// there like a direct call (scripts/opencode-codemode-proof.mjs). The wrapper is never in code mode and carries no
-// namespace: OpenCode gives it `{ name: 'execute', options: {} }`, so a namespaced tool, or a call inside a program,
-// never reads as it.
+// Whether the call is Code Mode's own `execute`, the wrapper that runs a program of other tools, from the event's own
+// `tool`, its raw `info` (never infoRead's, which drops a name that has no namespace) and its `codemode` flag. It has no
+// standard name, since it does no job of its own: each tool its program calls reaches the hooks itself, under that
+// tool's own name and info with `codemode` true, and is judged there like a direct call
+// (scripts/opencode-codemode-proof.mjs). OpenCode 2.7.0 gives the wrapper an info named `execute` with no namespace,
+// and the reading in test/opencode-names.test.mjs holds it to the one registration of that name. A call with no info,
+// with another tool's info, in code mode, or under a namespace is no wrapper, so it stays an unidentified tool.
 export function codeModeWrapper(tool, info, codemode) {
-  return tool === 'execute' && codemode !== true && info?.namespace === undefined;
+  if (tool !== 'execute' || codemode === true) return false;
+  try {
+    return info?.name === 'execute' && info.options?.namespace === undefined;
+  } catch {
+    return false;
+  }
+}
+
+// The tools OpenCode 2.7.0 registers only while one of its Code Mode flags is on, each with that flag: with
+// `codemode_agents` a program can start subagents with agent() and agent.start() and make model calls with llm(), and
+// `full_codemode` turns on the rest of Code Mode's unfinished runtime. Neither makes a tool call, so no hook sees them,
+// and the registry's tool list is the one place a plugin can read either flag from, whatever set it: OPENCODE_FLAGS,
+// a config's `experimental`, `all_flags`, or the build channel. test/opencode-names.test.mjs holds each registration
+// to its flag in the host's bundle.
+export const CODEMODE_FLAG_TOOLS = Object.freeze({ structured_output: 'codemode_agents', cancel: 'full_codemode' });
+
+// The Code Mode flags the registry's tool list `tools` (the plugin context's `tool.list()`) shows on, in a list, empty
+// when none is, or null when the list, or an entry of it, cannot be read, which a caller reads as on.
+export function codeModeFlags(tools) {
+  try {
+    if (!Array.isArray(tools)) return null;
+    const on = new Set();
+    for (const tool of tools) {
+      // An entry with no name is no list this reads, so it reads as none.
+      if (typeof tool?.name !== 'string') return null;
+      const flag = Object.hasOwn(CODEMODE_FLAG_TOOLS, tool?.name) ? CODEMODE_FLAG_TOOLS[tool.name] : undefined;
+      if (flag && tool.options?.namespace === undefined) on.add(flag);
+    }
+    return [...on].sort();
+  } catch {
+    return null;
+  }
 }
 
 // The part of a tool's `info` that standardToolName reads, as plain JSON: its own `name` and its `options.namespace`,

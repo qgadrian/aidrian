@@ -5,7 +5,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { verify } from '../scripts/opencode-codemode-proof.mjs';
+import { CODEMODE_FLAG_REFUSAL } from '../plugins/aidrian/opencode/output.mjs';
+import { verify, verifyFlagged } from '../scripts/opencode-codemode-proof.mjs';
 
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-proof.json', import.meta.url), 'utf8'));
 const run = () => structuredClone(recorded);
@@ -32,5 +33,19 @@ test('the verifier rejects the wrapper refused, a code-mode call refused unjudge
     const changed = run();
     change(changed);
     assert.throws(() => verify(changed), name);
+  }
+});
+
+// The flagged runs: the bridge's own refusal of the wrapper, as the model reads it, with nothing run inside.
+test('the flagged runs: the wrapper refused for the flag, nothing inside it run, and every other shape rejected', () => {
+  const flagged = (flag) => ({ events: [recorded.events[0]], received: [],
+    trace: [...recorded.trace.slice(0, 3), { step: 'refuse', status: 'codemode' }, { step: 'run', script: 'hook-stop.mjs', status: 0 }],
+    results: [{ role: 'tool', tool_call_id: 'call_root_0', content: JSON.stringify({ error: { message: CODEMODE_FLAG_REFUSAL([flag]) } }) }] });
+  for (const flag of ['codemode_agents', 'full_codemode']) {
+    assert.equal(verifyFlagged(flagged(flag), flag), '2.7.0');
+    assert.throws(() => verifyFlagged(flagged(flag), flag === 'full_codemode' ? 'codemode_agents' : 'full_codemode'), 'another flag named');
+    assert.throws(() => verifyFlagged({ ...flagged(flag), events: recorded.events }, flag), 'the program ran');
+    assert.throws(() => verifyFlagged({ ...flagged(flag), received: [['save_issue', 'first']] }, flag), 'the server saw a call');
+    assert.throws(() => verifyFlagged({ ...run(), results: flagged(flag).results }, flag), 'the wrapper skipped');
   }
 });

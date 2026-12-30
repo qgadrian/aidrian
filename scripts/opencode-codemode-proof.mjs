@@ -6,12 +6,15 @@
 // call reached execute.before in code mode under its own name with the program's own arguments, that the tracker guard
 // judged each of them as it judges a direct call (lib/tracker-guard.mjs): the first write refused before the server saw
 // it, the read and the retry allowed, the worktree list refused as an unidentified tool, and that the program read each
-// refusal as a thrown error. `node scripts/opencode-codemode-proof.mjs --record` also writes the run to
+// refusal as a thrown error. Two more runs turn on `codemode_agents`, then `full_codemode`, and hold that the bridge
+// refused the wrapper itself. `node scripts/opencode-codemode-proof.mjs --record` also writes the run to
 // test/fixtures/opencode-codemode-proof.json, which the test holds the verifier to.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { run } from './opencode-identity-proof.mjs';
 import { isolateProject } from './opencode-mcp-proof.mjs';
 import { failedStage, stage } from './opencode-proof-stage.mjs';
@@ -118,7 +121,29 @@ export function verify({ events, received, trace, results }) {
   return version;
 }
 
-export function codemodeProbe() {
+// The same run with one Code Mode flag on through OPENCODE_FLAGS, `codemode_agents` or `full_codemode`: the bridge reads
+// the flag's tool in the registry's list and refuses the wrapper, so its program never runs, no inner call reaches a
+// hook, and the server sees nothing.
+export function verifyFlagged({ events, received, trace, results }, flag) {
+  const version = stage('the tool calls', () => {
+    const observed = proofVersion(events[0].version);
+    assert.deepEqual(events, [{ version: observed, ...CALLS[0] }]);
+    return observed;
+  });
+  stage('the calls the server received', () => assert.deepEqual(received, []));
+  stage('the session guard trace', () => {
+    const refusals = trace.filter(row => row.step === 'refuse').map(row => row.status);
+    assert.deepEqual(refusals, ['codemode']);
+    assert.equal(trace.some(row => row.step === 'skip' && row.status === 'wrapper'), false);
+  });
+  stage('the result the model saw', () => {
+    assert.deepEqual(results.map(row => row.tool_call_id), ['call_root_0']);
+    assert.match(results[0].content, new RegExp(`OpenCode's ${flag} flag is on`, 'u'));
+  });
+  return version;
+}
+
+export function codemodeProbe(flag) {
   let results;
   return {
     configure,
@@ -130,6 +155,7 @@ export function codemodeProbe() {
       const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
       const trace = lines('trace').map(({ at, ...row }) => row);
       const evidence = { events, results, received: lines('received'), trace };
+      if (flag) return verifyFlagged(evidence, flag);
       const version = verify(evidence);
       if (process.argv.includes('--record')) {
         const source = `OpenCode ${version}, node scripts/opencode-codemode-proof.mjs, sessionGuards true, inert local stdio server`;
@@ -140,11 +166,19 @@ export function codemodeProbe() {
   };
 }
 
+// The host's own launch with OPENCODE_FLAGS added to the environment the identity proof builds for it.
+const flagged = flag => (command, args, options) => promisify(execFile)(command, args, { ...options, env: { ...options.env, OPENCODE_FLAGS: flag } });
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  await run(codemodeProbe()).then(version => {
+  try {
+    const version = await run(codemodeProbe());
     console.log(`OpenCode ${version}: the Code Mode wrapper ran no route; inside it the tracker guard refused the first write, allowed the read and the retry, and refused the unidentified worktree list; the server saw only the read and the retry.`);
-  }).catch(error => {
+    for (const flag of ['codemode_agents', 'full_codemode']) {
+      await run(codemodeProbe(flag), { launch: flagged(flag) });
+      console.log(`OpenCode ${version} with OPENCODE_FLAGS=${flag}: the bridge refused the wrapper, no inner call ran, and the server saw nothing.`);
+    }
+  } catch (error) {
     console.error(`Code Mode proof failed at ${failedStage(error) ?? 'an unnamed stage'}. ${error.message}`);
     process.exitCode = 1;
-  });
+  }
 }

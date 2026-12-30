@@ -55,13 +55,13 @@ import { fileURLToPath } from 'node:url';
 
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
-import { codeModeWrapper, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
+import { codeModeFlags, codeModeWrapper, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, settledTurn, skipped } from './call.mjs';
 import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
 import { briefFor, dropBriefs, launchOf, noteLaunch, rememberBrief } from './briefs.mjs';
-import { appendContext, BLOCKING_HOOK, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
+import { appendContext, BLOCKING_HOOK, CODEMODE_FLAG_REFUSAL, CODEMODE_UNREAD_REFUSAL, isFile, run, sayUnanswered, settle, transform } from './output.mjs';
 import { readRoutes, selectRoutes } from './route-select.mjs';
 import { admits, DELETED_EVENT, eventsFor, GUARDS } from './routes.mjs';
 import { addChecklist, addPromptPart, compactionHook, contextHook, namesHook, noticeHook, promptFields, sessionRoutes, started } from './session-hooks.mjs';
@@ -312,6 +312,30 @@ function lost(trace, notices, hook, scripts, what) {
   notices.push(`OpenCode did not register aidrian's ${hook} hook, so ${said} in this session.`);
 }
 
+// The longest the bridge waits on the registry's tool list before it reads the list as unreadable.
+const TOOL_LIST_MS = 5000;
+
+// The refusal of Code Mode's outer `execute` on the blocking hook, or null when it may run: it runs only while the
+// registry's tool list, read on every call so a flag turned on mid-session counts, shows neither Code Mode flag on
+// (codeModeFlags). A list that cannot be read in time is read as both on, so the wrapper fails closed.
+async function codeModeRefusal(runner) {
+  let timer;
+  try {
+    const list = runner.context?.tool?.list;
+    const tools = typeof list === 'function' ? await Promise.race([
+      Promise.resolve().then(() => list.call(runner.context.tool)),
+      new Promise((resolve) => { timer = setTimeout(resolve, TOOL_LIST_MS, null); timer.unref?.(); }),
+    ]) : null;
+    const flags = codeModeFlags(tools);
+    if (flags === null) return { status: 'codemode', reason: CODEMODE_UNREAD_REFUSAL };
+    return flags.length ? { status: 'codemode', reason: CODEMODE_FLAG_REFUSAL(flags) } : null;
+  } catch {
+    return { status: 'codemode', reason: CODEMODE_UNREAD_REFUSAL };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function refuseMove(runner, event) {
   // sessionCall verifies the caller id and supplies no fallback directory.
   // Even a literal directory change has no permission verdict for the native tool.
@@ -345,8 +369,11 @@ function toolSteps(runner, hook, given) {
       const info = infoRead(event?.info);
       const name = standardToolName(event?.tool, info);
       if (name === null) {
-        // Code Mode's wrapper is judged by the calls its program makes, each of which reaches this hook on its own.
-        if (codeModeWrapper(event?.tool, info, event?.codemode)) {
+        // Code Mode's wrapper is judged by the tool calls its program makes, each of which reaches this hook on its own,
+        // and runs only while no flag gives the program a way past the hooks (codeModeRefusal).
+        if (codeModeWrapper(event?.tool, event?.info, event?.codemode)) {
+          const refusal = blocking ? await codeModeRefusal(runner) : null;
+          if (refusal) return { refusal };
           runner.trace('skip', { status: 'wrapper' });
           return null;
         }

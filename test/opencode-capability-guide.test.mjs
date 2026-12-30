@@ -120,7 +120,7 @@ test('the section that documents the option gives the reason its default is fals
   // before it, and no blanket refusal of a code-mode call, which the section says Code Mode is no longer subject to.
   const bridgeSource = read('plugins/aidrian/opencode/bridge.mjs');
   assert.match(bridgeSource, /if \(blocking\) return \{ refusal: \{ status: 'unknown'/u, 'the unknown-tool refusal moved');
-  assert.match(bridgeSource, /if \(codeModeWrapper\(event\?\.tool, info, event\?\.codemode\)\)/u, 'the bridge reads no Code Mode wrapper');
+  assert.match(bridgeSource, /if \(codeModeWrapper\(event\?\.tool, event\?\.info, event\?\.codemode\)\)/u, 'the bridge reads no Code Mode wrapper');
   assert.match(read('plugins/aidrian/lib/hosts/opencode-names.mjs'), /export function codeModeWrapper\(/u, 'the leaf exports no codeModeWrapper');
   assert.doesNotMatch(read('plugins/aidrian/opencode/output.mjs'), /event\?\.codemode === true/u, 'a code-mode call is refused unjudged again');
   // Red: the section states the default alone, as it did before this, and cites nothing for it.

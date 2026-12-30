@@ -1,3 +1,5 @@
+// The MCP identity proof's verifier (scripts/opencode-mcp-proof.mjs) and the project isolation the live probes share.
+// checks-removed: the retired --enforce mode asserted the outer Code Mode execute and the inner code-mode call were refused, which the bridge no longer does; scripts/opencode-codemode-proof.mjs and test/opencode-codemode-proof.test.mjs hold the new behaviour.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';

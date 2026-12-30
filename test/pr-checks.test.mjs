@@ -504,8 +504,11 @@ test('the origin this checkout serves is read through the reader the command use
   // origin the pull request's url names, and lets the default reader answer.
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-origin-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // process-proof: the reader under test runs git itself, so the origin it reads must be a real repository's
   const git = (...args) => assert.equal(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status, 0, args.join(' '));
+  // process-proof: a repository with no origin cannot show the reader taking a git result for a string
   git('init', '-q');
+  // process-proof: the url this case compares is the one git itself gives back, not one the case wrote down
   git('remote', 'add', 'origin', 'git@github.com:acme/notes.git');
   const commit = 'a'.repeat(40);
   const pull = { baseRefName: 'main', baseRefOid: commit, url: 'https://github.com/acme/notes/pull/7' };
@@ -518,6 +521,7 @@ test('the origin this checkout serves is read through the reader the command use
   assert.equal(baseDeclinesNoChecks(project, pull, { git: answers, configFile: () => '.config.json' }), null,
     'the origin this checkout really has serves the pull request, so the declaration counts');
   // And the same repository pointed at another origin declines, so the comparison is doing the work.
+  // process-proof: the control needs the same reader to answer a different real origin
   git('remote', 'set-url', 'origin', 'git@github.com:upstream/notes.git');
   assert.match(baseDeclinesNoChecks(project, pull, { git: answers, configFile: () => '.config.json' }) ?? '',
     /^this checkout's origin does not serve github\.com\/acme\/notes/u);

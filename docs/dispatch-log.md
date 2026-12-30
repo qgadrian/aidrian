@@ -540,9 +540,9 @@ Every ref of every dispatch goes in **one** forge call. No transcript is read, a
 own status is read with `--no-optional-locks`, since the folder is another agent's live checkout.
 
 **What ends a dispatch.** A `stop` row of its agent that the hook did not [send it back](hooks.md#send-back-causes) at,
-or a call the host reported as finished, with a `completed` status or a wall time. A row the host wrote at the call's
-launch, as a background dispatch's is, does give a start, so a stop before it ended an earlier turn of that agent and
-never this one.
+or a call the host reported as finished, with a `completed` status or a wall time. **No time of a `dispatch` row is
+read as a turn's boundary**, not even a background launch's: the row is stamped when the hook after the call runs,
+which a fast child can finish before, so a filter on it could drop the very stop it was meant to tell apart.
 
 **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
 ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
@@ -591,8 +591,8 @@ line counts them all.
   answers for another repository, and one whose destination could not be read is unread for that reason instead, never
   reported as another repository's; a setting git did not answer for is unread too, and no lower setting stands in for
   it. A remote that maps its branches to tracking refs by a refspec of its own, `remote.<name>.push`, has its ref left
-  alone, since this view applies no refspec: its repository still judges the artifact, and what the branch pushed is
-  unread. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+  alone, since this view applies no refspec: its repository is read all the same, so such an artifact is still judged
+  foreign or not, and what the branch pushed stays unread. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —

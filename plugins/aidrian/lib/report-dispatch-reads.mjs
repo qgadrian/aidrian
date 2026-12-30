@@ -166,16 +166,17 @@ export function branchReader(project, { git = runGit, base } = {}) {
 }
 
 // Where a branch pushes, and to which repository: `{ ref, repo, failed }`. `ref` is the remote-tracking ref of its push
-// remote (pushRemote), `repo` that remote's own repository, and `failed` a read that gave no answer, which is never a
-// repository of its own and never a reading that the branch belongs elsewhere.
+// remote (pushRemote), or null where there is none to compare — a remote that maps its branches by a refspec of its
+// own, whose ref may be another branch's, and a setting no read answered. `repo` is that remote's own repository, and
+// `failed` says the repository itself could not be read, which is never a repository of its own and never a reading
+// that the branch belongs elsewhere. The two are apart because a refspec hides the ref and not the repository: such an
+// artifact is still judged foreign or not, while what it pushed stays unread.
 function pushDestination(branch, root, git) {
   const name = pushRemote(branch, root, git);
   if (name === null) return { ref: null, repo: null, failed: true };
   const mapped = mapsItsOwnRefs(name, root, git);
   const { repo, failed } = remoteRepository(name, root, git);
-  // A remote with a refspec of its own: its repository is still read, so an artifact's repository is still judged, and
-  // the ref is not, so nothing is counted against a tracking ref that may be another branch's.
-  return { ref: mapped === false ? `refs/remotes/${name}/${branch}` : null, repo, failed: failed || mapped !== false };
+  return { ref: mapped === false ? `refs/remotes/${name}/${branch}` : null, repo, failed };
 }
 
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.
@@ -187,9 +188,9 @@ function remoteFacts({ branch, destination, root, git, base }) {
   const head = `refs/heads/${branch}`;
   const behind = base ? countCommits(`${head}..${base}`, root, git) : null;
   const where = destination ?? pushDestination(branch, root, git);
-  if (where.failed) return { pushed: null, unpushed: null, behind, foreign: false, failed: true };
   const remote = where.ref;
-  const pushed = remote === null ? null : hasRef(remote, root, git);
+  if (where.failed || remote === null) return { pushed: null, unpushed: null, behind, foreign: false, failed: true };
+  const pushed = hasRef(remote, root, git);
   // With no remote branch of that name, every commit the branch holds past the base is unpushed.
   const range = pushed === true ? `${remote}..${head}` : base && `${base}..${head}`;
   const unpushed = pushed === null || !range ? null : countCommits(range, root, git);

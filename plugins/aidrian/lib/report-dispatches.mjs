@@ -81,14 +81,12 @@ function endTimes(rows) {
     const at = Date.parse(row.ts);
     if (Number.isFinite(at)) ends.set(agentKey(row), [...(ends.get(agentKey(row)) ?? []), at]);
   }
-  // A row the host wrote at the call's launch, as a background dispatch's is, does give a start: a stop before it
-  // ended an earlier turn of that agent and never this one. A row written at the end gives none, so every stop of the
-  // agent answers for it.
+  // No time of a row is read as a turn's boundary, not even a background launch's: the `dispatch` row is stamped when
+  // the hook after the call runs, which a fast child can finish before, so a filter on it could drop the very stop it
+  // was meant to tell apart. The agent's last stop answers for each of its dispatches, as above.
   return (row) => {
     const times = ends.get(agentKey(row)) ?? [];
-    const launched = row.background === true ? Date.parse(row.ts) : NaN;
-    const own = Number.isFinite(launched) ? times.filter((at) => at >= launched) : times;
-    return own.length ? Math.max(...own) : null;
+    return times.length ? Math.max(...times) : null;
   };
 }
 

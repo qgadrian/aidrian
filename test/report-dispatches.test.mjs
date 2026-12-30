@@ -682,7 +682,10 @@ test('a branch two of an agent\'s rows asked the forge about keeps one line of g
   assert.equal(textOf(summary).split('\n').filter((line) => line.includes('fix/shared')).length, 1);
 });
 
-test('a stop before a background launch ended an earlier turn, not the one it launched', () => {
+test('no time of a dispatch row is read as a turn boundary, not even a background launch\'s', () => {
+  // The `dispatch` row is stamped when the hook after the call runs, which a fast child can finish before, so a filter
+  // on it could drop the very stop it was meant to tell apart. Both turns read as ended by the agent's own last stop,
+  // which is the cost the doc states for reading an agent rather than a turn.
   const { read } = incident();
   const rows = [
     dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
@@ -690,8 +693,21 @@ test('a stop before a background launch ended an earlier turn, not the one it la
     dispatch('ses_again', 'Resumed in the background', '2026-12-30T10:00:00.000Z', { background: true, resumed: true }),
   ];
   const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
-  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
-  // The row of a background launch is written when it starts, so it says the 09:30 stop was not its own.
-  assert.deepEqual([turns['Resumed in the background'].ended, turns['Resumed in the background'].ended_at], [false, null]);
-  assert.deepEqual([turns['First turn'].ended, turns['First turn'].ended_at], [true, '2026-12-30T09:30:00.000Z']);
+  assert.deepEqual(summary.dispatches.map((run) => [run.ended, run.ended_at]), [
+    [true, '2026-12-30T09:30:00.000Z'],
+    [true, '2026-12-30T09:30:00.000Z'],
+  ]);
+});
+
+test('a remote with a refspec of its own still says which repository an artifact belongs to', () => {
+  const { read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    'config --get branch.fix/one.pushRemote': says('fork\n'),
+    'config --get remote.fork.push': says('refs/heads/*:refs/heads/mirror/*\n'),
+    'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null));
+  // The repository was read, so the mismatch with the row's own is a fact; only the ref is missing.
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed], [true, null, null]);
 });

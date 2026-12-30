@@ -5,7 +5,7 @@
     "check-runs.test.mjs": 750,
     "check.test.mjs": 850,
     "cli.test.mjs": 3600,
-    "config-guard.test.mjs": 800,
+    "config-guard.test.mjs": 500,
     "config.test.mjs": 700,
     "git-answers.test.mjs": 1350,
     "handoff-continue-background.test.mjs": 4100,

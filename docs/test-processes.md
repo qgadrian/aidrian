@@ -28,20 +28,65 @@ request's `Tests (Node N, S/6)` jobs with the budget on. A file's count is in it
 and a machine with `claude` and `codex` on PATH, which runs more of `test/hosts.test.mjs`.
 
 <a id="a-count-the-machine-moves"></a>
-**A count the machine moves.** A file's count is partly a reading of the machine it ran on, so the largest count seen
-is taken from a loaded machine too, not from the quietest run. The plugin asks git the same few questions many times and
-keeps each answer for the process ([git-answers.mjs](../plugins/aidrian/lib/git-answers.mjs)), but it keeps one only when
-no file or folder the answer was read from was written while git ran. For a folder in no repository, as a fixture
-project is, the evidence covers every folder above it, the machine's shared temporary folder among them, so another
-process making a temporary folder of its own while git runs costs that one call its answer, and the ask starts git
-again. The loss is per call, not for good: the first call no such write lands in is kept, and the asks after it start no
-git, which is why `test/git-answers.test.mjs` takes one of five asks keeping an answer as proof that the folders above
-hold no repository. So the file pays the question again as often as those writes keep landing, and a machine that other
-suites keep busy makes it pay most of them. `test/config-guard.test.mjs` run alone spent 307 git calls on a quiet machine and 432 on a
-loaded one, in 11 s and 44 s; the growth is in the kept questions alone, where its 78 `worktree list` calls, which are
-never kept, are the same in both. So a file whose count moves with the machine gets the margin of the rule above around
-its largest count, which covers load rather than growth; a count measured beside other suites is no baseline to compare
-a branch against.
+**A count the machine moves.** A file's count is partly a reading of the machine it ran on, through polling loops and
+the hosts it finds, so the largest count seen is taken from a loaded machine too, not from the quietest run. What the
+machine no longer moves is the questions the plugin keeps git's answers to. It asks git the same few many times and
+keeps each answer for the process ([git-answers.mjs](../plugins/aidrian/lib/git-answers.mjs)), and keeps one only when
+no file or folder the answer was read from was written while git ran.
+
+Git finds a repository by climbing from the folder it was started in, so for a folder in no repository, as a fixture
+project is, that climb reaches the root through folders the rest of the machine shares, among them the temporary folder
+every test file's own state folder is made in. **Two** answers survive a write in one of those while git ran, each held
+to the bytes a folder with no repository gives, with nothing on stdout:
+
+- git's own report that it climbed as far as it goes and found no repository, and nothing it said beside it.
+  `NO_REPOSITORY` holds both reports git makes of that climb, the one that reached the root and the one that stopped at
+  a mount point, which is what a machine whose temporary folder is a mount of its own gets.
+- a config key that is nowhere, exit 1 with nothing on stderr, from a read git runs outside a repository too, which is
+  every form but `config --local`. A repository standing above for that moment could only have added a key, never taken
+  one away, so a miss under more config files is a miss under these.
+
+Every other answer still turns on when those folders were last written. Among them the exit 1 of a read git refuses
+outside a repository, such as `ls-files --error-unmatch`, whose 128 against 1 is how the harness reads whether a machine
+may follow a team default; and anything git said beside the answer, since a repository of the moment is what it would be
+about. **Which** folder each one is, rather than when it was written, is evidence for every answer, so another folder
+put in one's place, or a filesystem mounted over one, still ends a kept answer.
+What the config exception gives up is a folder above the user's config moved aside and back while git ran, which hides
+the file without changing it or its own folder. No layout is protected from that as such: these times are of the folders
+git climbed **from the call's own folder**, so they cover a config only where it happens to sit above that one, and a
+config under the user's home read from a checkout elsewhere never was. The exposure is uniform now rather than a matter
+of where the folder sits.
+In a repository nothing changes at all: the climb stops at the checkout's own root, so the folders it covers are the
+checkout's own.
+
+Git says what it found in the language of the shell it ran in, and the rule above reads it in English, so under another
+language a file keeps fewer answers and starts git for each one it lost. Its count, and so its budget, would follow the
+shell it ran in. `scripts/test-state.mjs` therefore asks git in `C` for every test file, as it clears the git variables
+a shell carries and for the same reason, and `test/test-state.test.mjs` holds it to that from a shell carrying a
+translated locale.
+
+Before that rule every answer in no repository was lost to a write above, which made a file's count a reading of the
+machine's load rather than of the file. What a count costs is read by running `test/config-guard.test.mjs` alone with
+`TMPDIR` set to a folder of its own, against the same run under the machine's own temporary folder. That folder goes
+**outside** the machine's temporary folder and outside every checkout, under the session's own state folder for
+instance: one inside the temporary folder still has the shared folder above the fixtures and reads the same churn the
+run is meant to exclude, and one inside a checkout puts a repository above them, which is another climb altogether.
+On one 11-core machine, by the highest 1-minute load average each run itself reported:
+
+| cache | what is above the fixtures | 1-minute load | git calls | seconds |
+| --- | --- | --- | --- | --- |
+| before the rule | a folder of the run's own | 21.90 | 313 | 28.1 |
+| before the rule | the machine's temporary folder, written in | 54.41 | 3362 | 180.9 |
+| with the rule | a folder of the run's own | 29.56 | 316 | 30.1 |
+| with the rule | the machine's temporary folder, written in | 53.25 | 318 | 66.9 |
+
+With nothing shared above it the file costs about 315 either way, which is what the file itself is worth. Under the
+machine's own folder, while other processes make and remove folders of their own in it, the rule before this one paid
+3362 for the same work and this one pays 318. Set `TMPDIR` that way to read what a file costs, since a count taken under
+the shared folder reads the machine as much as the file; this file's entry is 1.5 times the 325 it starts there, its 318
+git calls and its 7 others together as the rule above counts them, rounded up to the next 50. Read `uptime` beside every
+count even so: the seconds still follow the machine, as the rows above show, and processor load alone costs no
+answers — only writes in that folder do, which is why the rows name both.
 
 A file over its budget has two ways out. Run its commands and hooks in the test's process
 ([Commands](#commands-in-the-tests-process), [Hooks](contributing.md#hooks-in-the-tests-process)), or add or raise its entry, by the

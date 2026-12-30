@@ -4,7 +4,7 @@
 // `~/.local/state/aidrian`. A test that sets XDG_STATE_HOME itself wins.
 //
 // Git: a global config file that holds only a user identity and no automatic maintenance, and no system file, so no test
-// reads the developer's git config.
+// reads the developer's git config, and one language, so git says what it found in the words the code under test reads.
 //
 // Temporary files: TMPDIR points inside that folder, so what the tests and the hooks they spawn write to the
 // temporary folder, such as a hook's block counts, goes there too; the process that made the folder deletes it when it
@@ -88,6 +88,11 @@ if (!process.env.AIDRIAN_TEST_STATE) {
   writeFileSync(gitconfig, '[user]\n\tname = aidrian tests\n\temail = tests@aidrian.invalid\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n');
   process.env.GIT_CONFIG_GLOBAL = gitconfig;
   process.env.GIT_CONFIG_NOSYSTEM = '1';
+  // And one language: git says what it found in the language of the shell it ran in, while lib/git-answers.mjs reads
+  // its report of a folder in no repository in English to keep that answer (git-answers.mjs NO_REPOSITORY). So a
+  // developer whose shell carries a translated locale would keep fewer answers and pay more git calls for the same
+  // file than a runner does, and a budget taken here would fail there or pass too easily.
+  for (const name of ['LC_ALL', 'LANG', 'LANGUAGE']) process.env[name] = 'C';
   process.on('exit', () => rmSync(state, { recursive: true, force: true }));
 }
 

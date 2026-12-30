@@ -10,6 +10,13 @@
 // own "there is none", where the same files prove it: no repository, no such key, no such ref. "No such path" in a commit is
 // not among them: git says the same while a fetch has brought the commit and not yet its tree. A commit, tree, or file
 // named by its full id never changes, so a kept answer about one is still right after git drops the object.
+//
+// Git finds a repository by climbing from the folder it was started in, so those folders are read for every answer. In no
+// repository the climb reaches the root, and a folder shared with the rest of the machine, such as its temporary folder,
+// is among them; a file made or removed in one while git ran would cost the answer. What a repository standing in one of
+// them for that moment could have changed is what `aboveDecides` asks, which keeps two answers through such a write and
+// gives up what each of them costs. Which folder each one is stays evidence for every answer, so a folder put in
+// another's place, or a filesystem mounted over one, still ends a kept answer.
 
 import { accessSync, constants, lstatSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -49,7 +56,9 @@ const flagsOf = (args, allowed) => args.filter(isFlag).every((arg) => allowed.in
 // Each question git's answer is kept for, by subcommand: what its arguments make it read beside the repository's folders
 // and config, as { refs, none, remotes }, or null for a form that is not kept. `refs` are the refs it resolves; `none` says
 // whether its exit 1, "there is none", comes from those files alone: true, or 'absent' when the ref is nowhere; `remotes`
-// that it reads a remote, which an old repository may keep in files beside its config; and `index` that it reads the index.
+// that it reads a remote, which an old repository may keep in files beside its config; `index` that it reads the index;
+// and `anywhere` that git runs it in no repository too, so its exit 1 there is no sign that one was found
+// (`aboveDecides`). Every other form git refuses outside a repository, where it exits 128 instead.
 const QUESTIONS = {
   'rev-parse'(args) {
     if (args.length && args.every((arg) => FOLDER_FLAGS.has(arg))) return { refs: [] };
@@ -66,7 +75,8 @@ const QUESTIONS = {
     // With no read option, one name is a read and two are a write.
     if (!args.length || !args.every((arg) => !isFlag(arg) || CONFIG_FLAGS.has(arg)) || reads > 1) return null;
     if (names.length !== (args.includes('--list') ? 0 : 1)) return null;
-    return { refs: [], none: true };
+    // Without --local, which git refuses outside a repository, it reads the files a folder in no repository has too.
+    return { refs: [], none: true, anywhere: !args.includes('--local') };
   },
   remote(args) {
     if (!args.length || (args.length === 1 && args[0] === '-v')) return { refs: [], remotes: true };
@@ -111,7 +121,7 @@ function textOf(file, marks, options) {
   if (file === '/dev/null') return '';
   const read = readRegular(file, options);
   // Its folder's mark too: a folder or link swapped and put back changes nothing in the file itself.
-  marks.push(read?.mark ?? '', folderMark(path.dirname(file)));
+  marks.push(read?.mark ?? '', ...folderMark(path.dirname(file)));
   const text = read ? read.text : ABSENT;
   const last = texts.get(file);
   if (last === text) return last;
@@ -120,12 +130,14 @@ function textOf(file, marks, options) {
   return text;
 }
 
-// A mark of `folder`, or of the nearest one above it that is there: any file made, moved, or removed in it changes the mark.
+// A mark of `folder`, or of the nearest one above it that is there: [place, written], which folder it is, so another put
+// in its place, or a filesystem mounted over it, is not the same one, and when its entries last changed, which any file
+// made, moved, or removed in it changes. The two are held apart because `aboveDecides` reads only the second of them.
 function folderMark(folder) {
   for (let at = folder; ; at = path.dirname(at)) {
     if (!entry(at)) continue;
     const { dev, ino, ctimeNs } = lstatSync(at, { bigint: true });
-    return `${dev}:${ino}:${ctimeNs}`;
+    return [`${dev}:${ino}`, `${ctimeNs}`];
   }
 }
 
@@ -181,27 +193,34 @@ const HEAD_TEXT = new RegExp(`^(?:ref:[ \\t]*refs/[^ \\t\\n\\r]+|${SHA})[ \\t\\n
 // A setting that brings in another config file, moves the work tree, or keeps refs in another format.
 const UNPLAIN = /include|refstorage|worktree\s*=/iu;
 
-// What the answer to `question` in the repository `cwd` is in is read from: { seen, marks, absent, outside }, a list of values to
-// compare one by one, a mark of each file and folder read, which any write changes, whether the ref it names is nowhere, and
+// What the answer to `question` in the repository `cwd` is in is read from: { seen, marks, above, absent, outside }, a list of values to
+// compare one by one, a mark of each file and folder read, which any write changes, a mark of each folder git climbed
+// through to find the repository, whether the ref it names is nowhere, and
 // whether `cwd` is in no repository, with no `.git` in it or above it. Null when that is not a plain repository: a `.git`
 // that is a link, a folder that could itself be a bare repository or that git would pass over, an UNPLAIN config, or
 // remotes in files of their own. `configs` are the config files outside the repository.
 function evidence(cwd, question, configs) {
   const marks = [];
+  // Which folder each one git climbed through is goes with the rest of the evidence; when it was last written goes in
+  // `above`, which `aboveDecides` says when to read.
+  const climb = [];
+  const above = [];
   const text = (file, options) => textOf(file, marks, options);
   let top = cwd;
   let dot;
   for (; ; top = path.dirname(top)) {
-    marks.push(folderMark(top));
+    const [place, written] = folderMark(top);
+    climb.push(place);
+    above.push(written);
     if (entry(path.join(top, 'HEAD'))) return null;
     dot = entry(path.join(top, '.git'));
     if (dot) break;
     if (path.dirname(top) === top) {
       const outer = configs.map((file) => text(file, { follow: true }));
-      return outer.some((each) => each !== ABSENT && UNPLAIN.test(each)) ? null : { seen: outer, marks, outside: true };
+      return outer.some((each) => each !== ABSENT && UNPLAIN.test(each)) ? null : { seen: [...climb, ...outer], marks, above, outside: true };
     }
   }
-  const seen = [top, placeOf(lstatSync(top, { bigint: true })), placeOf(dot)];
+  const seen = [...climb, top, placeOf(lstatSync(top, { bigint: true })), placeOf(dot)];
   let own = path.join(top, '.git');
   if (dot.isFile()) {
     const pointer = text(own);
@@ -216,7 +235,7 @@ function evidence(cwd, question, configs) {
   if (!folders.every((stat) => stat?.isDirectory()) || entry(path.join(common, 'reftable'))) return null;
   for (const name of ['objects', 'refs']) accessSync(path.join(common, name), constants.X_OK);
   seen.push(own, common, shared, ...folders.map(placeOf));
-  marks.push(folderMark(own), folderMark(common));
+  marks.push(...folderMark(own), ...folderMark(common));
   // The user's own config files are often links to a folder of settings.
   const settings = [...configs.map((file) => text(file, { follow: true })), text(path.join(common, 'config')), text(path.join(own, 'config.worktree'))];
   if (settings.some((each) => each !== ABSENT && UNPLAIN.test(each))) return null;
@@ -233,14 +252,14 @@ function evidence(cwd, question, configs) {
     if (found === null) return null;
     absent = !found;
   }
-  return { seen, marks, absent };
+  return { seen, marks, above, absent };
 }
 
 // Where the ref `name` is in the git folder `folder`, with a mark of each folder between the two added to `marks`: one of
 // them swapped and put back changes nothing in the folders below it.
 function placeIn(folder, name, marks) {
   const file = path.join(folder, name);
-  for (let at = path.dirname(path.dirname(file)); at.length > folder.length; at = path.dirname(at)) marks.push(folderMark(at));
+  for (let at = path.dirname(path.dirname(file)); at.length > folder.length; at = path.dirname(at)) marks.push(...folderMark(at));
   return file;
 }
 
@@ -337,6 +356,36 @@ function isAnswer({ status, stderr }, { none }, { absent, outside }) {
   return status === 128 && outside === true && /^fatal: not a git repository/u.test(stderr);
 }
 
+// Git's own report that it climbed as far as it goes and found no repository: to the root, or to a mount point, where
+// it stops unless told to cross one, as it does on a machine whose temporary folder is a mount of its own. Both forms
+// as git 2.98.0 gives them. Its other 128s name what it found of the moment instead, such as a `.git` file pointing at
+// no repository, or a repository of a format it will not read, and a folder with none gives none of those.
+const NO_REPOSITORY = /^fatal: not a git repository \((?:or any of the parent directories\): \.git|or any parent up to mount point [^\n]+\)\r?\nStopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.)\r?\n?$/u;
+
+// Whether the time each folder git climbed through was last written decides whether `result` is kept. It says that no
+// repository stood in one of them while git ran, which matters for every answer a repository there could have given.
+// Two answers it could not, each held to the bytes a folder with no repository gives: git's own report that it climbed
+// as far as it goes and found no repository, and a config key that is nowhere, from a read git runs `anywhere`, since
+// a repository's own config could only have added a key, never taken one away. Those two are the answer for a folder
+// with no repository whatever was written above it, so a folder shared with the rest of the machine costs them nothing.
+//
+// Every other answer keeps those times, among them the exit 1 of a read git refuses outside a repository, such as
+// `ls-files --error-unmatch` or `config --local`: in no repository git exits 128 for one of those, so its exit 1 says a
+// repository answered it. So does anything git said beside the answer, since a repository of a moment is what it would
+// be about: a warning that its format is one git will not read comes with the same exit 1 as a config key that is
+// nowhere.
+//
+// What the second of the two gives up is a folder above the user's config moved aside and back while git ran, which
+// hides the file without changing it or its own folder. No layout is protected from that as such: the times here are
+// of the folders git climbed from the call's own folder, so they cover the config only where it happens to sit above
+// that one, and a config under the user's home read from a checkout elsewhere was never covered. Which folder each one
+// is, rather than when it was written, is evidence like any other and is compared for every answer.
+function aboveDecides({ outside }, { status, stdout, stderr }, { anywhere }) {
+  if (outside !== true || stdout !== '') return true;
+  if (status === 128) return !NO_REPOSITORY.test(stderr);
+  return !(status === 1 && anywhere === true && stderr === '');
+}
+
 // `ask()`'s result, which runs `git <args>` in `cwd` under `env`, or a kept one that is still true. `form` names the options
 // that shape the result, or is null for a call that is never kept. `systemConfig()` gives the system's config files, as git
 // names them, or null.
@@ -349,10 +398,11 @@ export function keptAnswer(call, ask, systemConfig) {
   if (known && same(known.seen, before.seen)) return { ...known.result };
   const result = ask();
   if (result.error || !isAnswer(result, at.question, before) || typeof result.stdout !== 'string' || result.stdout.length > LONGEST) return result;
-  // Kept only when no file was written while git ran, not even with the same text again, so the answer and the texts beside
-  // it are of one moment.
+  // Kept only when no file the answer was read from was written while git ran, not even with the same text again, so the
+  // answer and the texts beside it are of one moment.
   const after = orNull(at.read);
   if (!after || !same(before.seen, after.seen) || !same(before.marks, after.marks)) return result;
+  if (aboveDecides(before, result, at.question) && !same(before.above, after.above)) return result;
   size += EACH_KEPT + at.key.length + result.stdout.length;
   kept.set(at.key, { seen: before.seen, result: { ...result } });
   return result;

@@ -157,6 +157,7 @@ functional('the reader reports why it stopped, once, and returns what it returne
   const cases = [
     ['session-id', 'not-a-session', () => page([])],
     ['request-failed', sessionID, async () => { throw new Error('unavailable'); }],
+    ['request-failed', sessionID, () => { throw new Error('unavailable'); }],
     ['malformed', sessionID, () => ({ data: 'none' })],
     ['malformed', sessionID, () => null],
     ['too-large', sessionID, () => page([{ type: 'user', id: 'msg_long', text: 'é'.repeat(4 * 1024 * 1024) }])],
@@ -185,6 +186,23 @@ functional('the reader reports why it stopped, once, and returns what it returne
   assert.equal(await readTranscript({ sessionID, readPage: whole, onStop: (why) => heard.push(why) }), await read(whole));
   assert.deepEqual(heard, []);
   assert.equal(await readTranscript({ sessionID, readPage: () => page([errored]), onStop: () => { throw new Error('x'); } }), null);
+});
+
+test('a listener whose promise rejects changes no outcome and leaves no unhandled rejection', async t => {
+  const unhandled = [];
+  const listen = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', listen);
+  t.after(() => process.off('unhandledRejection', listen));
+  let settled = false;
+  const onStop = () => new Promise((_, reject) => setImmediate(() => { settled = true; reject(new Error('listener failed')); }));
+  assert.equal(await readTranscript({ sessionID, readPage: () => page([{ id: 'msg_err', type: 'assistant', finish: 'error' }]),
+    onStop }), null);
+  // The read returned before the listener settled: it never waits for one.
+  assert.equal(settled, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, true);
+  assert.deepEqual(unhandled, []);
 });
 
 test('the reader reports its deadline as the stop, while a page is awaited and after one came', async t => {

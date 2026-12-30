@@ -72,14 +72,17 @@ export async function readTranscript(options) {
 // `session-id`, `request-failed` (readPage threw or rejected), `deadline`, `malformed` (no `data` array, or more rows
 // than asked), `too-large` (the pages as measured here passed MAX_BYTES), `rejected` (a row without an id or type, an
 // id an earlier page carried, or one the visitor refused), `cursor-missing`, `cursor-repeated`, and `page-bound`
-// (MAX_PAGES read with a cursor left, whose page was never checked), and `error` for any other throw inside the read.
-// It changes no outcome: a throw from it is ignored.
+// (MAX_PAGES read with a cursor left, whose page was never checked, or a recheck requested on the last page, which
+// no budget is left to start), and `error` for any other throw inside the read.
+// It changes no outcome: a throw or a rejected promise from it is ignored, and the read never waits for it.
 export async function visitMessages({ sessionID, readPage, ms = 1000, onStop }, visit, recheck) {
   const stop = (reason) => {
     try {
-      onStop?.(reason);
+      // A listener's failure is not the read's: a returned promise is neither awaited nor left to reject unhandled.
+      const heard = onStop?.(reason);
+      if (typeof heard?.then === 'function') heard.then(undefined, () => {});
     } catch {
-      // A listener's failure is not the read's.
+      // Ignored, as above.
     }
     return null;
   };
@@ -97,10 +100,10 @@ export async function visitMessages({ sessionID, readPage, ms = 1000, onStop }, 
     let remaining = MAX_BYTES;
     let page = { order: 'asc' };
     for (let i = 0; i < MAX_PAGES; i += 1) {
-      const request = readPage({ sessionID, limit: PAGE, ...page }, controller.signal);
       let response;
       try {
-        response = await Promise.race([request, late]);
+        // Inside the guard, so a source that throws reports what one that rejects does.
+        response = await Promise.race([readPage({ sessionID, limit: PAGE, ...page }, controller.signal), late]);
       } catch {
         return stop('request-failed');
       }

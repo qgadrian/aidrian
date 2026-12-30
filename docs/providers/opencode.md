@@ -4520,7 +4520,7 @@ page; the client keeps only its counts and first failure, never a page, and `pag
 One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
 value less than or equal to 200`.
 
-**Measured on OpenCode 2.7.0, on 2026-12-30, through that module and within its bounds.** One first-page request,
+**Measured on OpenCode 2.7.0, on 2026-12-30, through that module, before it had the streaming byte limit.** One first-page request,
 `limit=3&order=asc`, answered 200 with the session's oldest entries first, so the route accepts the ascending order
 the reader asks for and `first` is the session's oldest request. Four root sessions of this machine, by cumulative
 tokens on the session record, each read in under half a second:

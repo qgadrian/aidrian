@@ -8,7 +8,7 @@ import { childTurn, reviewDispatch } from '../plugins/aidrian/opencode/call.mjs'
 import { reviewLoopOwed } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { isProofEntry } from './opencode-embedded-history-proof.mjs';
 import { runSkillProof } from './opencode-health-proof.mjs';
-import { install, passFor, pull } from './opencode-review-receipt-proof.mjs';
+import { hostRelease, install, passFor, pull } from './opencode-review-receipt-proof.mjs';
 
 const agent = 'aidrian-architect';
 const description = 'Review fixture architecture';
@@ -85,6 +85,7 @@ function observerPlugin(root, file) {
 function prepare(project) {
   const { dir, file } = project;
   const system = install(project, [agent]);
+  const release = hostRelease(project.run);
   const idles = path.join(path.dirname(dir), 'idles');
   const settings = file('opencode.json');
   const current = JSON.parse(readFileSync(settings, 'utf8'));
@@ -158,7 +159,7 @@ function prepare(project) {
       const woken = verifyIdle(rows, { root: rows[0].sessionID, pr: 7, head });
       verifyRetirement({ delivered, child, markers, pr: 7, head,
         files: readdirSync(folder).length, launches, receipts });
-      console.log(`OpenCode 2.6.7: ${woken} child results woke the root inside the turn the Stop route read, and its`,
+      console.log(`OpenCode ${release}: ${woken} child results woke the root inside the turn the Stop route read, and its`,
         `send-back named both briefs of ${child}, oldest first, retired the superseded one and asked for a fresh child.`);
     },
   };

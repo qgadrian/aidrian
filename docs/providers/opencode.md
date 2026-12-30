@@ -4566,6 +4566,32 @@ these prices. Neither row prices writes: GPT-5.5 lists no rate and Astra's 30-mi
 mapped to the recorded counts. [Dispatch estimates](../dispatch-log.md#model-prices) omit that model's usage in
 the affected row, not its priced siblings. This does not change costs reported directly by OpenCode.
 
+## Live probe readings
+
+Each row is one probe's last live run: the host it ran on and what it answered. A probe here starts a real OpenCode,
+so no job in this repository runs one — `npm run check` passes whatever state they are in, and a reading taken on an
+older release says nothing about the host installed today.
+
+| Probe | Host version | Verdict |
+| --- | --- | --- |
+| `scripts/opencode-assignment-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
+
+`node scripts/opencode-proof-readings.mjs` compares every row with the host on this machine, so an agent about to quote
+one of these probes learns first whether anyone has run it here. It exits non-zero for a row taken on another release
+and for a row taken here that failed, and says which, because the answers differ: the first asks for a run, the second
+says this host has already answered and the claim does not hold on it. It starts nothing itself: run the probe named,
+then move its row. The embedded-SDK probes have no row, because the
+version they read is a pinned dependency their own run asserts, not the host of the day.
+
+`scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
+OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with
+`a background task was still listed at the idle the route read`, the root's own `background` holding the completed
+`aidrian-architect` subagent where 2.6.7 left it empty. What the rest of its criterion does on this host is therefore
+unread, and the send-back claims below it stand on the 2.6.7 run alone until someone settles that listing.
+
 ## Limits
 
 A successful idle means the turn ended, not that the original assignment is complete.

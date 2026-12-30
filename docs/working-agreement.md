@@ -80,7 +80,11 @@ How to build, check, and release a change is in [contributing.md](contributing.m
   A claim about what a host does carries no version at all, a minor line as much as a patch: unscoped it is falsifiable
   against the host of the day, where one scoped to a release is true forever and so goes stale unread rather than false.
   A record of what was observed keeps the version it was read on, as the Verified column and the trial sections of
-  `docs/providers/opencode.md` do.
+  `docs/providers/opencode.md` do. A live probe records its own in
+  [§ Live probe readings](providers/opencode.md#live-probe-readings) and names that release from the run rather than
+  writing it in; `node scripts/opencode-proof-readings.mjs` says which rows were taken on another release and which
+  were taken on this host and failed. No job starts such a probe, so a reading older than the host in front of you is
+  an untested claim, not a check.
 - Support what shipped in about the last five years: current macOS, Linux distributions, shells, Node, and git.
   An older or stripped-down platform, such as an old macOS or BusyBox, gets no fallback, version note, or gate.
   A review finding that only such a platform meets is out of scope: answer it with this rule, and change nothing.

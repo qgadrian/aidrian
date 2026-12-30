@@ -65,6 +65,12 @@ export function allowedDecisions(item) {
 
 // Whether an item still waits for a final outcome: no entry, a priority alone, or a decision that is not final.
 export const untriaged = (item) => !FINAL.includes(item.decision?.decision);
+
+// The decision the Human made, which nobody else replaces, or null: a final one `by: human`. A `decided` is none; it
+// releases a held verdict and leaves the item waiting for a final outcome, which an agent may then give. Both commands
+// that write a decision read it before they write: `aidrian audits record` (audits-cli.mjs) and `aidrian pr
+// product-feedback answer`, through the answer a feedback item counts (feedback-record.mjs humanAnswer).
+export const humanDecision = (entry) => (entry?.by === 'human' && FINAL.includes(entry.decision) ? entry : null);
 export const TRIAGE_FILE = 'triage.json';
 
 // The plugin's agents a finding names as its owner, in the words the Human reads. A project agent has no entry, and

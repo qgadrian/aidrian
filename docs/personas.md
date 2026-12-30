@@ -382,6 +382,10 @@ file names the other commands take.
   `covered` need `--reason`; `decided` needs `--reason`, the decision, and `--by`; `documented` needs `--doc`, a file
   of the project and one of its headings, as written or as its slug, kept as the slug. `--by` is `human` or an agent role. A finding of a replaced report is recorded under
   that report. It refuses an id the report does not offer, and a `triage.json` it cannot read.
+  An answer the Human gave is theirs to change: over an item whose entry holds a final decision `by: human`, it records
+  nothing without `--by human`, so no agent's decision and no session's takes the Human's place. A `decided` is no such
+  answer, and `rank` changes no decision, so neither is held. The same entry is what
+  [`aidrian pr product-feedback answer`](config.md#who-decides) writes for a persona item, and it refuses the same.
 - `verdict <report> <keys> breaks|conforms|silent --by ROLE --reason TEXT`: records a [rule verdict](#rule-verdicts),
   which changes no item's state.
 - `rank <report> <keys> urgent|high|medium|low --by WHO [--reason TEXT]`: sets the item's triage priority, and keeps

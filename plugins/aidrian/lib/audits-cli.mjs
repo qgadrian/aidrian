@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 import { parseReport } from './audit-import.mjs';
 import {
   trackerReportTitle,
-  allowedDecisions, liveReport, TRIAGE_UNREADABLE, decisionProblem, DECISIONS, DOC_FORMS, held, verdictCitation, verdictProblem, VERDICTS, itemWords, slugOf, PRIORITIES, priorityProblem, untriaged, taskNumbers, listAudits, OWNER_WORDS, pendingGroups, proseProblems, readTriage, recordDecision, reportName, reportTitle, searchLabels, sidecarName, sidecarProblems, today,
+  allowedDecisions, liveReport, TRIAGE_UNREADABLE, decisionProblem, DECISIONS, DOC_FORMS, held, humanDecision, verdictCitation, verdictProblem, VERDICTS, itemWords, slugOf, PRIORITIES, priorityProblem, untriaged, taskNumbers, listAudits, OWNER_WORDS, pendingGroups, proseProblems, readTriage, recordDecision, reportName, reportTitle, searchLabels, sidecarName, sidecarProblems, today,
 } from './audits.mjs';
 import { commandConfig } from './config.mjs';
 import { isObject } from './fs.mjs';
@@ -371,6 +371,14 @@ function write(dir, name, keys, entry, said) {
   if (missing.length || !targets.length) {
     const which = !missing.length ? 'No key was given' : missing.length > 1 ? `${missing.length} keys name no item` : 'One key names no item';
     return fail(`${which} open to triage through ${owner.title}, so nothing was recorded; \`aidrian audits pending <report> --json\` gives each item's key and its record command`);
+  }
+  // An answer the Human gave is theirs to change (humanDecision): no agent's decision and no session's takes its place,
+  // here or through `aidrian pr product-feedback answer`, which writes the same entry for a persona item. A priority
+  // (rank) changes no decision, and `--by human` is the Human's own word, so neither is held.
+  const replaced = entry.decision && entry.by !== 'human' ? targets.filter(({ item }) => humanDecision(item.decision)) : [];
+  if (replaced.length) {
+    const lines = replaced.map(({ item }) => `- ${itemWords(item)}: the Human answered it ${item.decision.decision}`);
+    return fail(['Nothing was recorded. Only the Human changes an answer the Human gave, with --by human:', ...lines].join('\n'));
   }
   // The one rule `pending` prints as each item's allowed_decisions.
   const refused = entry.decision ? targets.filter(({ item }) => !allowedDecisions(item).includes(entry.decision)) : [];

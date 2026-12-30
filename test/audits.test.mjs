@@ -768,6 +768,30 @@ test('record: decided waits for a final outcome, documented cites a doc, rank se
   noIds(text);
 });
 
+// The same entry `aidrian pr product-feedback answer` writes for a persona item: an answer the Human gave is theirs to
+// change, so no agent's decision and no session's records over it here either.
+test('record refuses any answerer but the Human over a decision the Human made, and a decided or a priority holds nothing', async (t) => {
+  const { audits, run } = project(t);
+  assert.equal((await run('import', NEW, '--not-rechecked', 'F2,F3', '--carried-forward', 'F1', '--write')).status, 0);
+  const entry = () => JSON.parse(readFileSync(path.join(audits, 'triage.json'), 'utf8')).reports[NEW].F6;
+  assert.equal((await run('record', NEW, 'F6', 'drop', '--reason', 'the words read well enough', '--by', 'human')).status, 0);
+  const stood = entry();
+  for (const argv of [['issue', '--issue', 'ABC-9', '--by', 'product-manager'], ['fix-now', '--by', 'ux-specialist'], ['drop', '--reason', 'not ours']]) {
+    const refused = await run('record', NEW, 'F6', ...argv);
+    assert.equal(refused.status, 1, argv.join(' '));
+    assert.match(refused.stderr, /^Nothing was recorded\. Only the Human changes an answer the Human gave, with --by human:\n- .*: the Human answered it drop\n$/u);
+    assert.deepEqual(entry(), stood, 'the decision the Human made is untouched');
+  }
+  noIds((await run('record', NEW, 'F6', 'issue', '--issue', 'ABC-9', '--by', 'product-manager')).stderr);
+  assert.equal((await run('rank', NEW, 'F6', 'high', '--by', 'product-manager')).status, 0, 'a priority changes no decision');
+  assert.equal((await run('record', NEW, 'F6', 'issue', '--issue', 'ABC-9', '--by', 'human')).status, 0, 'the Human changes their own');
+  assert.equal(entry().decision, 'issue');
+  // A decided is no answer: it releases a held verdict and leaves the item waiting, so an agent may still give the outcome.
+  assert.equal((await run('verdict', NEW, 'F7', 'silent', '--by', 'product-manager', '--reason', 'searched the hours docs')).status, 0);
+  assert.equal((await run('record', NEW, 'F7', 'decided', '--reason', 'block past times', '--by', 'human')).status, 0);
+  assert.equal((await run('record', NEW, 'F7', 'fix-now', '--by', 'ux-specialist')).status, 0, 'a decided holds no later decision');
+});
+
 test('record takes the audit_key pending prints, so a walk and the run it replaces never mix up one id; several keys land whole or not at all', async (t) => {
   const { root, audits, run } = project(t);
   assert.equal((await run('import', NEW, '--not-rechecked', 'F2,F3', '--carried-forward', 'F1', '--write')).status, 0);

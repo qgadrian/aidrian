@@ -1494,7 +1494,8 @@ call or a CLI, has no width and is walked once. `aidrian pr resolve` decides it 
 `decidedBy` says who settles what only the Human settles otherwise. `"human"`, the default, keeps every one of those the
 Human's. `"product-manager"` lets the run settle these with no person, from a `product-manager` agent's verdict judged
 against the project's definition docs: a product choice, whatever it decides; any decision on a minor item; and `defer`
-with a reason on a defect. Any other decision on a defect stays the Human's, with it on or off.
+with a reason on a defect. On a defect it adds nothing else: `fix-now` is a session's to give with it on or off, and
+every other decision there stays the Human's, either way.
 
 ```json
 "review": { "productFeedback": { "auto": true, "files": ["src/**"], "decidedBy": "product-manager" } }
@@ -1502,14 +1503,17 @@ with a reason on a defect. Any other decision on a defect stays the Human's, wit
 
 - `status` reads it from GitHub, at the default branch and at the base, as it reads `auto`: it is on only when both
   say `"product-manager"`, so a branch can never turn it on. A working copy's value, and `.aidrian.local.json`, count for nothing.
-  The branch that sets it therefore reads `decided_by` `"human"` itself, in `status --json` and in `items --json`, until
-  it is merged and the base has it too. That is the read working, not a key misspelled: the spelling of a key a project
-  file gets wrong is a config error, which `aidrian check` names.
+  The branch that sets it therefore reads `decided_by` `"human"` in `status --json` itself, until it is merged and the
+  base has it too. That is the read working, not a key misspelled: the spelling of a key a project file gets wrong is a
+  config error, which `aidrian check` names.
 - **The Human's answer stands.** The key delegates who decides an item still open, never who may overwrite a decision
-  already made. Once the Human answered an item, `answer` refuses every other answerer on it, a `--by product-manager`
-  verdict and a session's decision alike, and the run's gate keeps no hand-over verdict over it either. Only
-  `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal holds nothing back:
-  the Human's answer stands, so `status` still reads the item as answered.
+  already made. Once the Human answered an item, every write path refuses another answerer on it: `answer` refuses a
+  `--by product-manager` verdict and a session's decision alike, `aidrian audits record` refuses the same over the
+  Human's decision on a persona finding, which is the same entry, and the run's gate keeps no hand-over verdict over
+  it either. Only `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal holds
+  nothing back: the Human's answer stands, so `status` still reads the item as answered. An item the Human's own entry
+  leaves owed, such as a `defer` on a minor item with no reason, is still open, and whoever the team lets decide may
+  answer it.
 - A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
   which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
   The verdicts: a `defect` takes `fix-now`, then its re-check, or `defer` with a reason; a `minor` item takes `defer` with

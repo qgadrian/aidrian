@@ -1899,6 +1899,7 @@ test('answer --by product-manager settles a choice only where the team lets the 
 // made: both write paths read the Human's standing answer (humanAnswer) before they write, and only `--by human`
 // replaces it. Without the check, the late verdict took the Human's answer's place, under the same lock, on either path.
 test('a later verdict never replaces the answer the Human gave, on either write path, and the Human changes their own', (t) => {
+  // process-proof: the refusal must hold against the record `record` itself wrote, from git's own remotes and committed config.
   const r = repo(t);
   const title = 'Which time zone the export uses';
   const items = itemsFile(r, [{ source: 'product-manager', title, kind: 'choice' }, { source: 'product-manager', title: 'The empty state could say more', kind: 'minor' }]);
@@ -1923,6 +1924,7 @@ test('a later verdict never replaces the answer the Human gave, on either write 
 
 // The persona path writes to triage.json, which the Audit inbox shares, so it takes the same refusal.
 test('a verdict never replaces the Human\'s answer on a persona item either, and records nothing in triage.json', (t) => {
+  // process-proof: the entry under guard is the one recordDecision wrote in triage.json beside a real record.
   const r = repo(t);
   recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Known gaps']).code, 0);
@@ -1934,9 +1936,24 @@ test('a verdict never replaces the Human\'s answer on a persona item either, and
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', 'the doc is wrong'], { files: DECIDING }).code, 0, 'the Human changes their own');
 });
 
+// An item the Human's own entry leaves owed is still open: the protected answer is the one the item counts, by the table
+// of itemState, so a `defer` the Human gave a minor item with no reason never locks the command `status` prints.
+test('an entry of the Human\'s that answers nothing leaves the item open to whoever the team lets decide', (t) => {
+  // process-proof: the command under test is the one status itself prints for that item, not one this test spells.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A tiny polish item', { severity: 'polish' })]);
+  decide(r, REPORT, 'F1', { decision: 'defer', by: 'human' });
+  const owed = status(t, r);
+  assert.deepEqual([owed.json.reason, owed.json.owed[0].command], ['unanswered', "aidrian pr product-feedback answer 7 PF1 defer --reason '<why>'"]);
+  const answered = run(t, r, ['answer', '7', 'PF1', 'defer', '--reason', 'next cycle']);
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(status(t, r).json.reason, 'nothing_open');
+});
+
 // A decision the record found under a persona item's key, and did not copy there, answers nothing (itemState), so it
 // stands in nobody's way: the product manager settles such an item where the team lets it decide.
 test('a decision the record only adopted is no answer the Human gave, so a verdict still settles that item', (t) => {
+  // process-proof: only a real record run adopts a key that already holds a decision, which is the case under test.
   const r = repo(t);
   decide(r, REPORT, 'F1', { decision: 'documented', by: 'human', doc: 'docs/rules.md#Known gaps' });
   recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);

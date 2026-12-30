@@ -380,14 +380,15 @@ function toolSteps(runner, hook, given) {
 // and its record is found from the service's own environment alone: one with neither a state folder nor a home names
 // no record, so it reads none rather than the account's. Every failed read is null, never zero usage, and its reason
 // goes no further: the caller sends the context sample instead, and a payload carries no word of the service's.
-// Either source is read only for the idle's own reply (idleReply), and its lines count only when their last call is
-// that reply: a history that ends on an earlier reply, or on a newer one that landed while the pages were read, would
-// hand Stop a call this idle did not make, so it is null as a failed read is, and the caller sends the idle's sample.
+// Either source is read only for the idle's own reply (idleReply), and its lines count only when their final row is
+// that reply: a history that ends on anything else, an earlier reply, a newer one, or a compaction boundary that
+// landed while the pages were read, would hand Stop a call or a boundary this idle did not see, so it is null as a
+// failed read is, and the caller sends the idle's sample.
 // Accepted residual: this read runs on every such root idle, before Stop's own earlier exits, bounded by the route's
 // ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled handoff check.
 async function usageOf(runner, sessionID, replyID) {
   const lines = runner.historyClient ? await readClientUsage(runner.historyClient, sessionID) : await serviceLines(runner, sessionID);
-  return lines && lastCallOf(lines) === replyID ? lines : null;
+  return lines && finalCallOf(lines) === replyID ? lines : null;
 }
 
 async function serviceLines(runner, sessionID) {
@@ -398,14 +399,10 @@ async function serviceLines(runner, sessionID) {
   return read.status === 'read' ? read.lines : null;
 }
 
-// The message id of the last assistant call in the reader's own JSON Lines, read from the end.
-function lastCallOf(lines) {
-  const rows = lines.trimEnd().split('\n');
-  for (let i = rows.length - 1; i >= 0; i -= 1) {
-    const row = JSON.parse(rows[i]);
-    if (row.type === 'assistant') return row.message.id;
-  }
-  return null;
+// The message id of the reader's own final JSON Lines row when that row is a call, else null.
+function finalCallOf(lines) {
+  const row = JSON.parse(lines.trimEnd().split('\n').at(-1));
+  return row.type === 'assistant' ? row.message.id : null;
 }
 
 // The idle's own measured reply, `{ id, sample }`, or null when the idle ends on no reply whose usage belongs to it:

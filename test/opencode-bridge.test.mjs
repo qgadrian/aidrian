@@ -3727,6 +3727,12 @@ async function staleIdles(t, source) {
     'history ends on an earlier reply': { history: [over], idle: [completedReply('msg_new', 1000)], sample: 1000 },
     'history ends on a newer reply': { history: [serviceReply('msg_small', 1000), serviceReply('msg_newer', 20000)],
       idle: [completedReply('msg_small', 1000)], sample: 1000 },
+    // A compaction that completed after the idle, while the pages were read: the history's last row is that boundary,
+    // not the idle's reply, so Stop gets the idle's own sample at the old boundary, and the reply that already fired
+    // never spends the new boundary's one firing.
+    'history ends on a compaction after the reply': { primed: true,
+      history: [over, { id: 'msg_compact', type: 'compaction', status: 'completed', time: { created: 2 } }],
+      idle: [completedReply('msg_a', 20000)], sample: 20000 },
     // A reply that reached its output limit is terminal and reports its usage, so its history is this idle's own.
     'output-limited reply': { history: [{ ...over, finish: 'length' }], lines: true, fires: 1 },
     // And when its history is not, its own sample reaches the ceiling.

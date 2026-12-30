@@ -49,9 +49,17 @@ function repo(t) {
   // Checks that pass and, while they run, take the target away or move the folder on the way to it behind a link.
   writeFileSync(path.join(dir, 'removes.mjs'), "import { rmSync } from 'node:fs';\nrmSync('src/app.mjs');\nprocess.exit(0);\n");
   writeFileSync(path.join(dir, 'swaps.mjs'), "import { renameSync, symlinkSync } from 'node:fs';\nrenameSync('src', 'elsewhere');\nsymlinkSync('elsewhere', 'src');\nprocess.exit(0);\n");
-  // A check that takes the folder's write permission away between the write and the restore, so the file cannot be put
+  // A check that takes the target's write permission away between the write and the restore, so the file cannot be put
   // back: it passes first, like any check that has to, and fails once the mutation is in place.
-  writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src', 0o500);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src/app.mjs', 0o400);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // Checks that stand for a second agent writing in this worktree while the mutation run holds it. `edits.mjs` and
+  // `writes.mjs` pass, as the run's first check has to, and write while they do: one into the target, one beside it.
+  writeFileSync(path.join(dir, 'edits.mjs'), "import { appendFileSync } from 'node:fs';\nappendFileSync('src/app.mjs', 'export const live = 1;\\n');\nprocess.exit(0);\n");
+  writeFileSync(path.join(dir, 'writes.mjs'), "import { writeFileSync } from 'node:fs';\nwriteFileSync('src/live.mjs', 'export const live = 1;\\n');\nprocess.exit(0);\n");
+  // Checks that write once the mutation is in place, and fail there as the run's second check is meant to: one commits
+  // the mutated file, so HEAD holds the mutation a checkout would bring back; one puts its own text in the target.
+  writeFileSync(path.join(dir, 'commits.mjs'), ["import { execFileSync } from 'node:child_process';", "import { readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) execFileSync('git', ['-c', 'commit.gpgsign=false', '-c', 'user.email=t@example.com', '-c', 'user.name=Tester', 'commit', '-q', '-am', 'theirs']);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  writeFileSync(path.join(dir, 'takes.mjs'), ["import { readFileSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) writeFileSync('src/app.mjs', 'export const theirs = 1;\\n');", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
   // Two tracked paths holding one file's bytes: a write through either changes both, while a checkout replaces one.
@@ -198,7 +206,7 @@ test('a target the restore could not reproduce is refused at the write, after th
   assert.equal(marked.status, 0, marked.stderr);
   const edited = `${before}export const local = 1;\n`;
   for (const [check, held, says] of [
-    [[process.execPath, '-e', ''], edited, /^mutate: src\/app\.mjs does not hold what a checkout of HEAD would put there, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk\. Nothing was mutated$/mu],
+    [[process.execPath, '-e', ''], edited, /^mutate: src\/app\.mjs does not hold what HEAD holds, though git called the tree clean, as a path marked assume-unchanged does: it carries uncommitted work that status hid, so commit the fix first, by docs\/test-practice\.md, Keep the evidence of a run\. Nothing was mutated$/mu],
     // The local edit cleared, so only the second path the check gives it is left to refuse.
     [[process.execPath, 'links.mjs'], before, /^mutate: src\/app\.mjs is shared with another path now, which the check that just ran made it: a write would not reach the file a restore replaces\. Nothing was mutated$/mu],
   ]) {
@@ -232,20 +240,65 @@ test('a check that takes the target away, or moves the folder on the way to it, 
 });
 
 test('a file that could not be put back is a status of its own, whatever the check said about it', (t) => {
-  // process-proof: a restore that fails needs a real checkout against a real folder, whose permissions only a filesystem has.
+  // process-proof: a restore that fails needs a real write to a real file, whose permissions only a filesystem has.
   const { dir, source } = repo(t);
   let ran;
   try {
-    // process-proof: only a real run has a file to leave behind, and a real git to fail at putting it back.
+    // process-proof: only a real run has a file to leave behind, and a real write to fail at putting it back.
     ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, 'locks.mjs']);
   } finally {
-    // Writable again before the folder is read or removed, whatever the run left.
-    chmodSync(path.join(dir, 'src'), 0o700);
+    // Writable again before the file is read or removed, whatever the run left.
+    chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
   }
   assert.equal(ran.status, 3, ran.stdout + ran.stderr);
-  assert.match(ran.stderr, /^mutate: src\/app\.mjs could not be restored from HEAD \(.+\): restore it by hand before anything else$/mu);
+  assert.match(ran.stderr, /^mutate: src\/app\.mjs could not be put back \(EACCES\): put it right by hand before anything else$/mu);
   assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away$/mu);
   assert.notEqual(source(), SOURCE, 'the file is left as the mutation wrote it, which is what the status says');
+});
+
+test('a write the check made while it ran stops the run before the mutation, and that write stays on disk', (t) => {
+  for (const [check, says, left] of [
+    // The target itself, as a second agent editing the file under review leaves it: the mutation was worked out from
+    // the text that was there before, so writing it now would take the edit away, and so would the restore after it.
+    ['edits.mjs', /^mutate: src\/app\.mjs changed since this run read it, while the check ran: the mutation was worked out from the text that was there then, so writing it now would take that change away, and the restore after it would take it away again\. Nothing was mutated$/mu, `${SOURCE}export const live = 1;\n`],
+    // Any other path of the worktree: the restore would not reach it, but the check judged a tree this run did not
+    // find, and the clean-tree read at the start says nothing about work that arrived since.
+    ['writes.mjs', /^mutate: the working tree changed while the check ran \(\?\? src\/live\.mjs\), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation\. Nothing was mutated$/mu, SOURCE],
+  ]) {
+    // process-proof: each of these checks leaves the tree it ran in changed, so each needs a repository of its own.
+    const { dir, source } = repo(t);
+    // process-proof: the refusal lands between the check's own run and the write, which only a real run has an order for.
+    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, check]);
+    assert.equal(ran.status, 2, `${check}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, says, check);
+    assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
+    assert.equal(source(), left, `${check}: the check's own write is still there`);
+    if (check === 'writes.mjs') assert.equal(readFileSync(path.join(dir, 'src/live.mjs'), 'utf8'), 'export const live = 1;\n', 'the path the check added is untouched');
+  }
+});
+
+test('the file comes back from the bytes this run read, even where HEAD moved under it, and never over another write', (t) => {
+  for (const [check, status, says, left] of [
+    // A second agent commits while the mutation is in place, as one sharing the worktree does: HEAD then holds the
+    // mutation, so a checkout of the path out of HEAD would put the mutation back and call the file restored.
+    ['commits.mjs', 0, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away$/mu, SOURCE],
+    // That agent writes its own text into the target instead: this run's copy over it would take that write away, so
+    // the file is left as it is, which is a status of its own whatever the check said about the mutation.
+    ['takes.mjs', 3, /^mutate: src\/app\.mjs holds neither this run's mutation nor the bytes it read, so something else wrote it after the mutation landed: it is left as it is, because this run's copy over it would take that write away\. Put it right by hand before anything else$/mu, 'export const theirs = 1;\n'],
+  ]) {
+    // process-proof: each of these checks leaves a commit or a write of its own behind, so each needs a repository of its own.
+    const { dir, source } = repo(t);
+    // process-proof: the restore runs as the command ends, after a check that wrote in the same worktree, which no call inside this process shows.
+    const ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, check]);
+    assert.equal(ran.status, status, `${check}: ${ran.stdout}${ran.stderr}`);
+    assert.match(ran.stderr, says, check);
+    assert.equal(source(), left, `${check}: the bytes this run read, or the write it would not go over`);
+    if (check !== 'commits.mjs') continue;
+    // process-proof: what HEAD holds is git's own answer, and it is what a checkout of the path would have put on disk.
+    const head = spawnSync('git', ['show', 'HEAD:src/app.mjs'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(head.status, 0, head.stderr);
+    assert.equal(head.stdout, SOURCE.replaceAll(NEEDLE, ''), 'HEAD holds the mutation the check committed, which is what a checkout of it would bring back');
+  }
 });
 
 test('an unclean tree, and a check that cannot tell an empty selection, are refused before anything is mutated', (t) => {

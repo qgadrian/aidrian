@@ -57,15 +57,26 @@ claims about `aidrian pr checks`.
   clean tree comes first.
 - Make the mutation with `node scripts/mutate.mjs --file <path> --from '<literal>' [--to '<text>'] -- <check>`. It runs
   the check on the file as it stands, where it has to pass; replaces every occurrence of the literal; reads the file
-  back; runs the check again; and restores the file from HEAD. It holds the clean-tree rule above for you, and the file
-  must be one tracked regular path that no second path shares and that HEAD can reproduce byte for byte, since nothing
-  else comes back whole from a checkout of HEAD; it reads the target again after the check, because a check can move,
-  share or replace it in between. It exits 0 only when the file
+  back; runs the check again; and puts the file back by writing the very bytes it read. It holds the clean-tree rule
+  above for you, and the file must be one tracked regular path that no second path shares and whose bytes on disk are
+  the bytes HEAD holds, since a path git calls clean while it differs from HEAD carries uncommitted work that status
+  hid; it reads the target again after the check, because a check can move, share or replace it in between.
+  It exits 0 only when the file
   really changed **and** the check went from passing to failing; 1 when the check passed with the fix taken away, which
   is a case that pins nothing; 2 when nothing was mutated, including when the check did not pass beforehand, where a
   case that fails already and a run that refused to judge itself — one whose name filter selected no case, a setup
-  error, a budget over its limit — are told from the mutation's own doing; and 3 when the file could not be put back and
-  is still mutated, which outranks whatever the check said and is the one status to act on at once.
+  error, a budget over its limit — are told from the mutation's own doing; and 3 when the file was left other than the
+  run found it, which outranks whatever the check said and is the one status to act on at once.
+- **A mutation run is a writer, and it holds the worktree for two whole check runs.** It never checks the path out of
+  HEAD to restore it, and it reads the file and the tree again right before the write. The clean tree it found at the
+  start says nothing about work that arrived since: a checkout of HEAD writes the committed bytes over an edit no
+  commit holds, the next row's restore takes that edit away again, and the dirty guard reports it only afterwards —
+  which is how one file was checked out over a live edit at row 5 of 40. So a change to the target since the run read
+  it stops the run before the write, a change anywhere in the tree stops it too, and a file holding neither the
+  mutation nor the bytes the run read is left exactly as it is. Run nothing else that writes in that worktree
+  meanwhile: an agent dispatched to re-read or review the branch is a writer too whenever its verification runs this,
+  a proof script, or a formatter, which the `orchestration` skill says in the orchestrator's own words,
+  in `references/review-rules.md` § A writer in a worktree.
   A mutation is itself an untested claim, and one that edited nothing reports a verdict all the same: on one branch
   three did, two because the sentence they targeted wraps across lines, which the helper names as such, and one because
   it stripped a single mention and left nine others, which replacing every occurrence prevents. The case then passed and

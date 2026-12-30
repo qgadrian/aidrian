@@ -82,7 +82,11 @@ such as 40 conforming call sites against 2 that differ. A finding with neither i
 8. Run the tests the project's `testing` knowledge names for the changed files, and its full suite when the dispatch asks for it,
    a long one as `aidrian test run -- <suite>`, which records its result wherever it ends.
    Report which you ran, and pass or fail with the failing tests. A failing test is `fix_now`.
-   A test or mutation run leaves the reviewed worktree as it was. For a pull request from a fork, whose head is another repository's branch, run no test: its tests would run with your credentials; say so in `risks`. Otherwise run tests there with the dependencies it already has,
+   A test or mutation run leaves the reviewed worktree as it was.
+   A mutation run, a proof script, or anything else of yours that writes there makes you that worktree's writer for the
+   whole pass, whatever the dispatch calls the pass: never start one in a worktree another agent is editing.
+   For a pull request from a fork, whose head is another repository's branch, run no test: its tests would run with your credentials; say so in `risks`.
+   Otherwise run tests there with the dependencies it already has,
    and install nothing, in it or in a copy of it: the pull request controls its lockfile, its bootstrap, and its package
    manager's hooks, so an install runs its code. A mutation, or a test that needs dependencies the worktree lacks, needs the
    pull request's own task worktree: say so in `risks` and leave that run to its owner.

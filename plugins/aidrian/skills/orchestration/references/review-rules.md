@@ -14,6 +14,27 @@ Before triage or any fix on a pull request's branch:
 3. Whoever makes a fix starts with `git pull --ff-only`. Until then the checkout can be behind,
    so triage and search read the fetched head `@{u}`, never the working tree: `git show @{u}:<path>`, `git grep <pattern> @{u}`.
 
+## A writer in a worktree
+
+A **writer** is any agent whose work puts bytes in a checkout. That is settled by what the agent runs, never by what
+its dispatch is called: a reviewer is a writer for the whole of its pass whenever its verification runs a mutation, a
+proof script, a formatter, a generator, a build, or a test that writes outside a disposable folder. "Read-only" in a
+review brief means the agent files no finding by editing the branch and commits nothing; it does not mean the
+verification it was asked for leaves the tree untouched. Review is read-only in what it decides, not always in what it
+runs.
+
+- **One writer at a time in one worktree**, a verifying reviewer counted as one. Two writers in a worktree have no
+  order between a write of one and a read, write, or restore of the other: a mutation run restores its target and takes
+  the other's live edit with it, and the dirty guard that would have caught it read the tree before that edit arrived.
+- Review passes run in parallel only while every one of them stays read-only in what it runs. A pass that needs to
+  verify by writing waits for the worktree, gets a worktree of its own from `aidrian worktree new` at the reviewed
+  head, or hands that run back with what it needs run, as its agent instructions say.
+- The same holds the other way: start no review pass that verifies by writing in a worktree where a fix round is live,
+  and start no fix round in one where such a pass is running. Ask the owner, or wait for the result, as § A review
+  round says.
+- A reviewer that finds the tree changed under its own run reports what it read as not run, with the reason: a check
+  whose tree moved mid-run judged a tree nobody will see again.
+
 ## A head's checks as evidence
 
 `aidrian pr checks <n>` gives one verdict for the head it names, and no verdict but exit 0 lets a step go on:

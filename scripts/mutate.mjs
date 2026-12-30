@@ -6,16 +6,25 @@
 //
 // It runs the words after `--` as an argument list, with no shell, on the file as it stands, where the check has to
 // pass. Then it replaces every occurrence of `--from` in `--file` with `--to`, empty by default, which strips it, runs
-// the check again, and restores the file from HEAD whatever that run did.
+// the check again, and writes the bytes it read back to the file whatever that run did.
 //
 // Exit: 0 when the mutation changed the file and the check went from passing to failing, which is the case pinning the
 // fix; 1 when the check passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated,
 // including when the check did not pass before the mutation, where whatever it says afterwards is not about it; and 3
-// when the file could not be put back and is still mutated, which outranks whatever the check said.
+// when the file was left other than this run found it, still mutated or holding what something else wrote, which
+// outranks whatever the check said.
 //
 // It refuses to start unless `git status --porcelain` prints nothing, by the rule in docs/test-practice.md, Keep the
 // evidence of a run: a restore from the index would take the session's own uncommitted work with the mutation, and a
 // case that then failed because the fix is gone reads exactly like one that failed for the reason under test.
+//
+// The file comes back from the very bytes this run read, never from a checkout of the path out of HEAD, and the file
+// and the tree are read again right before the write. Both are the same rule: a mutation run holds a worktree for as
+// long as two whole check runs, and a tree one agent found clean is not the tree another agent leaves it. A checkout
+// of HEAD then puts the committed bytes over an edit no commit holds, and the clean-tree read at the start says
+// nothing about work that arrived since. So a change to the file since this run read it stops the run before the
+// write, a change anywhere in the tree stops it too, and a file holding neither this run's mutation nor the bytes it
+// read is left exactly as it is: writing this run's copy over it is the loss the restore exists to prevent.
 //
 // The refusals exist because a mutation is itself an untested claim, and a mutation that edited nothing reports a
 // verdict all the same. Three shapes have been seen in one branch: a literal that never matched because the sentence it
@@ -143,26 +152,43 @@ if (green.error) refuse(`the check could not start (${green.error.code ?? green.
 if (green.signal) refuse(`the check was ended by ${green.signal} on the file as it stands, so it judged nothing`, { ran: true });
 if (green.status !== 0) refuse(`the check exited ${green.status} on the file as it stands, with nothing mutated yet, so what it says is not about the mutation: a case that fails already, or a run that refused to judge itself, such as one whose name filter selected no case`, { ran: true });
 
-// The file as it was, from the commit and never the index, whatever happened after the write. Says so when the restore
-// failed: a mutation left behind is worse than one never made. Defined, and armed for a signal, before the first write,
-// so every path from here on puts the file back.
+// What the mutation puts on disk, as bytes, so what is there can be told from it without decoding anything.
+const mutated = Buffer.from(after, 'utf8');
+
+// The file as it was, written back from the very bytes this run read, whatever happened after the write: a checkout of
+// the path out of HEAD puts the committed bytes there instead, which is another agent's loss whenever that agent
+// edited the path while this run held the worktree. It writes over this run's own mutation and over nothing else: a
+// file holding anything but that was written by something other than this run, and these bytes over it would take that
+// away. Says so whenever the file did not come back: a mutation left behind is worse than one never made. Defined, and
+// armed for a signal, before the first write, so every path from here on puts the file back.
 function restore() {
-  const done = git('checkout', 'HEAD', '--', file);
-  let back = done.status === 0;
+  let standing;
   try {
-    back = back && readFileSync(file, 'utf8') === before;
-  } catch {
-    back = false;
+    standing = readFileSync(file);
+  } catch (error) {
+    process.stderr.write(`mutate: ${file} could not be read to put it back (${error.code ?? error.message}): put it right by hand before anything else\n`);
+    return false;
   }
-  if (!back) process.stderr.write(`mutate: ${file} could not be restored from HEAD (${(done.stderr || '').trim() || 'the file still differs'}): restore it by hand before anything else\n`);
-  return back;
+  if (standing.equals(bytes)) return true;
+  if (!standing.equals(mutated)) {
+    process.stderr.write(`mutate: ${file} holds neither this run's mutation nor the bytes it read, so something else wrote it after the mutation landed: it is left as it is, because this run's copy over it would take that write away. Put it right by hand before anything else\n`);
+    return false;
+  }
+  try {
+    writeFileSync(file, bytes);
+    if (readFileSync(file).equals(bytes)) return true;
+    process.stderr.write(`mutate: ${file} does not hold the bytes this run read, though they were written back to it: put it right by hand before anything else\n`);
+  } catch (error) {
+    process.stderr.write(`mutate: ${file} could not be put back (${error.code ?? error.message}): put it right by hand before anything else\n`);
+  }
+  return false;
 }
 
-// A refusal after the file was written: it says whether the file came back, and a file left mutated has a status of its
-// own, because the tree is then not as this run found it and no other exit says that.
+// A refusal after the file was written: it says whether the file came back, and a file left other than this run found
+// it has a status of its own, because the tree is then not as this run found it and no other exit says that.
 function undo(problem) {
   const back = restore();
-  process.stderr.write(`mutate: ${problem}, and ${back ? 'was restored from HEAD. Nothing was mutated' : 'is still mutated: restore it by hand before anything else'}\n`);
+  process.stderr.write(`mutate: ${problem}, and ${back ? 'was put back. Nothing was mutated' : 'is left as it is: put it right by hand before anything else'}\n`);
   process.exit(back ? 2 : 3);
 }
 
@@ -172,14 +198,14 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   });
 }
 
-// The last reads before the write, and the ones the restore stands on: HEAD has to hold the very bytes a checkout would
-// put on disk, through whatever filter the path has, or the restore would put something else there — a path marked
-// assume-unchanged holds local edits under a clean status — and the path must still be a regular file of its own, since
-// the check that just ran could have linked or replaced it. The earlier reads were of the file as this run found it,
-// which by now is a different claim.
+// The last reads before the write. HEAD has to hold the very bytes that are on disk, through whatever filter the path
+// has: where it does not, though `git status` called the tree clean, the path carries uncommitted work that status hid,
+// as one marked assume-unchanged does, and the clean tree the rule in docs/test-practice.md asks for is not what this
+// run has. The path must still be a regular file of its own, since the check that just ran could have linked or
+// replaced it.
 const committed = git('cat-file', '--filters', `--path=${tracked}`, `HEAD:${tracked}`);
-if (committed.status !== 0) refuse(`HEAD holds no copy of ${file} to restore it from (${(committed.stderr || '').trim() || `exit ${committed.status}`})`, { ran: true });
-if (committed.stdout !== before) refuse(`${file} does not hold what a checkout of HEAD would put there, though git called the tree clean, as a path marked assume-unchanged does: a restore would put the committed bytes there and lose what is on disk`, { ran: true });
+if (committed.status !== 0) refuse(`HEAD holds no copy of ${file} to read against what is on disk (${(committed.stderr || '').trim() || `exit ${committed.status}`})`, { ran: true });
+if (committed.stdout !== before) refuse(`${file} does not hold what HEAD holds, though git called the tree clean, as a path marked assume-unchanged does: it carries uncommitted work that status hid, so commit the fix first, by docs/test-practice.md, Keep the evidence of a run`, { ran: true });
 let now;
 let leads;
 try {
@@ -192,6 +218,21 @@ if (!now.isFile() || now.nlink > 1) refuse(`${file} is ${now.isFile() ? 'shared 
 // Parents and all: a folder on the way turned into a link would take the write elsewhere, while the restore stays on
 // the tracked path.
 if (leads !== real) refuse(`${file} leads to another file now than before the check ran: a write would land there, where a restore replaces the tracked path`, { ran: true });
+
+// The file and the tree again, now that the check has run: the first reads of both were two check runs ago, which is
+// long enough for another agent holding this worktree to have written in it. A mutation worked out from text that is
+// no longer on disk would be written over whatever replaced it, and the restore after it would put this run's copy
+// back over that too, so neither the file nor the tree may have moved since this run read them.
+let onDisk;
+try {
+  onDisk = readFileSync(file);
+} catch (error) {
+  refuse(`${file} could not be read again before the write (${error.code ?? error.message})`, { ran: true });
+}
+if (!onDisk.equals(bytes)) refuse(`${file} changed since this run read it, while the check ran: the mutation was worked out from the text that was there then, so writing it now would take that change away, and the restore after it would take it away again`, { ran: true });
+const since = git('status', '--porcelain');
+if (since.status !== 0) refuse(`git could not read the working tree again before the write (${(since.stderr || since.error?.message || '').trim() || `exit ${since.status}`})`, { ran: true });
+if (since.stdout.trim()) refuse(`the working tree changed while the check ran (${since.stdout.trim().split('\n')[0].trim()}), so another writer holds this worktree: the check judged a tree this run did not find, and what it says is not about the mutation`, { ran: true });
 
 // A write can leave the file cut short before it throws, so what follows a failed write is a restore like any other.
 try {

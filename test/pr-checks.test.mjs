@@ -448,9 +448,9 @@ test('a repository that declares it runs no check on the forge reads apart from 
   }
   assert.deepEqual(verdictNow(forge([], { ...none, baseRefName: '' }, false, { baseRefName: 'main' }), 7, null, declared,
     { ...counted, confirm: () => ({ declined: null, at: commit, branch: '' }) }),
-  { error: 'gh returned no checks for this pull request (the read that took the declaration gave no base branch, so '
-      + 'nothing says which branch it was read on: run the command again)' },
-  'and a declaration read on a view with no base name says that, rather than a move to the branch the last read gave');
+  { error: 'gh returned no checks for this pull request (this read gave no base branch, and the declaration was read '
+      + 'on a branch this run did not name: run the command again)' },
+  'a read with no base name is no destination and no origin, whichever side of the comparison it is on');
   // And the wait does poll that pending out: one poll, one policy read, and the verdict once GitHub has computed it.
   let polls = 0;
   let policyReads = 0;
@@ -474,6 +474,26 @@ test('a repository that declares it runs no check on the forge reads apart from 
   });
   assert.deepEqual([waited, polls, policyReads], [0, 1, 1], 'one poll, one policy read, and the verdict once GitHub answered');
   assert.match(lines.at(-1), /^unchecked: no check on the forge/u);
+  // And a poll whose own view gave no base branch, under a declaration a poll before it read: the comparison has
+  // nothing to compare, so the cached policy is not accepted for a branch this poll never established.
+  let round = 0;
+  const silentBase = {
+    checks: () => [],
+    change: (ref, fields) => {
+      if (fields.includes('number')) return { number: 7, headRefOid: head, isDraft: false };
+      if (fields.startsWith('baseRefName')) {
+        return { baseRefName: 'main', baseRefOid: commit, headRefOid: head, isDraft: false, statusCheckRollup: [], mergeable: round === 0 ? 'UNKNOWN' : 'MERGEABLE', mergeStateStatus: 'CLEAN' };
+      }
+      return round === 0 ? none : { ...none, baseRefName: null };
+    },
+  };
+  assert.equal(await runChecks(['7', '--wait', '--timeout-sec', '70'], config, silentBase, () => [], {
+    baseDeclines: () => ({ declined: null, at: commit }),
+    sleep: async () => { round += 1; },
+    now: () => round * 30_000,
+  }), 3);
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (this read gave no base branch, and '
+    + 'the declaration was read on main: run the command again)');
   // A retarget between polls reads as what it is: the pull request merges into another branch than the one its policy
   // was read on, which the within-poll comparison cannot see, and which the branch's own commit would otherwise read as
   // a move of a branch that never moved. Driven through the run's own cache, over two polls of one `--wait`: the first

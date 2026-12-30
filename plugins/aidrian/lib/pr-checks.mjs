@@ -471,10 +471,15 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // was read on, which a `--wait` poll can see where the within-call comparison above cannot; a read that gave no base
   // commit, which establishes nothing; and that branch having moved since.
   if (nowBase === null) return { error: `${fallback} (the read gave no base branch for this pull request, so nothing says which branch its declaration is from)` };
-  const readOn = refName(branch);
-  if (branch !== undefined && readOn === null) {
-    return { error: `${fallback} (the read that took the declaration gave no base branch, so nothing says which branch it was read on: run the command again)` };
+  // A poll whose own view gave no base branch, under a declaration a poll before it read: the comparison above has
+  // nothing to compare, so the base would be taken from the last read alone and the cached policy accepted for a branch
+  // this poll never established.
+  if (branch !== undefined && wasBase === null) {
+    return { error: `${fallback} (this read gave no base branch, and the declaration was read on ${refName(branch) ?? 'a branch this run did not name'}: run the command again)` };
   }
+  // The branch the cached declaration was read on: a run whose first view gave none is the case above, so what is left
+  // here is a name, and the comparison is between two names or it does not happen.
+  const readOn = refName(branch);
   if (readOn !== null && readOn !== nowBase) {
     return { error: `${fallback} (the pull request now merges into ${nowBase}, and its declaration was read on ${readOn}: run the command again)` };
   }

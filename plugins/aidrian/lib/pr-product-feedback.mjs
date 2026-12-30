@@ -592,16 +592,24 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
       foundAgain.add(kept);
     } else added.push({ id: null, source: PRODUCT_MANAGER, title, kind, owner: PRODUCT_MANAGER, head: pr.head, rechecked: null, answer: null });
   }
-  // `--supersede`: this run's product-manager read replaces the earlier one, so each product-manager item the earlier
-  // read found, this one did not find again, and nobody has decided is marked with this read (`superseded`, { at,
-  // head }), and `status` owes it no answer (itemState). It is marked and kept, never dropped, so the record still
-  // reads as the audit trail of every read; `items --json` gives the mark beside the item's `superseded` state.
+  // `--supersede`: this run's product-manager read replaces the earlier one, so a product-manager item is marked with
+  // this read (`superseded`, { at, head }) when the earlier read found it, no input title equalled it, and nobody has
+  // decided it, and `status` then owes it no answer (itemState). It is marked and kept, never dropped, and `items --json`
+  // gives the mark beside the item's `superseded` state: that an item was retired, and under which head the run
+  // recorded it, the value given as `--read-head`, held to the head the forge reports, which readStands checks twice
+  // before the lock. It does not show which patch the product manager read, which nothing records, since another
+  // `diff` call can replace the file that read was of while that value still matches. Nor does it show that the
+  // retirement was right, since the mark carries no base and no patch identity. What the record keeps
+  // is the mark that stands and not a history: a read that finds the item again deletes it (`delete kept.superseded`
+  // above), so a second retirement leaves only its own mark and the first one is gone from the record.
   // An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a
   // supersede writes no decision and removes none, so it is no way around the refusal recordDecision makes over the
   // Human's answer. A persona item is never marked: its read is one walk's personas, and an item another walk never
   // reached is no evidence; the sidecar's `carried_forward` is where a persona run accounts for an earlier finding.
   // The mark names the read that first retired the item, and a later read that does not find it either leaves it as it
   // is: the record says which read replaced the one that found the item, which a mark overwritten every run would not.
+  // Only while the item stays retired, though: a read that finds it again deletes the mark, so a later retirement
+  // starts a new one and the earlier read is not kept beside it.
   if (supersede) {
     for (const item of items) {
       if (item.source !== PRODUCT_MANAGER || foundAgain.has(item) || FINAL.includes(item.answer?.decision) || isObject(item.superseded)) continue;
@@ -678,13 +686,18 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   // as long as gh takes, past the wait another writer gives the same lock.
   // What it reads is the record's bytes, which is narrower than whether anything wrote: a `post` that edits its own
   // comment and is given the same id writes the same bytes back, and reads here as no write at all.
-  // The accepted residual is a push that lands while this run waits for the lock. The wait is what opens that window,
-  // and any refusing command opens one: `updateRecord` throws under the lock before it writes, `answer` refuses there
-  // over the Human's own answer, and on this path two concurrent supersedes produce it themselves, since the byte
-  // comparison below throws under the lock too. So the two are not independent rarities that must coincide — the
-  // holder makes the window, and the longer it holds the likelier the push lands inside it, bounded by the five
-  // seconds jsonl.mjs gives a waiter. Closing it belongs with the diff artifact (docs/config.md#product-feedback),
-  // not with a third race at write time.
+  // The accepted residual is a push, or a retarget, that lands between this read and the write. The window opens here
+  // and closes at the write, so it is wider than the wait for the lock: past the lock come mergeItems, the forge call
+  // teamDecider makes for a carry, and the wait for the triage lock, and none of them reads the head or base again.
+  // A lock another command holds lengthens it, and any refusing command holds one: `updateRecord` throws under the
+  // lock before it writes, `answer` refuses there over the Human's own answer, and on this path two concurrent
+  // supersedes produce it themselves, since the byte comparison below throws under the lock too. So the two are not
+  // independent rarities that must coincide — a holder lengthens the window, and the five seconds jsonl.mjs gives a
+  // waiter bounds that part alone. The retarget half is mitigated by nothing: the comparable
+  // interval auto-merge accepts is accepted because the merge names the head the gate judged
+  // (`--match-head-commit`, docs/config.md § When it is on), and no route binds a retarget that way, while this
+  // interval runs on through the merge and the nested triage lock below. Closing it belongs with the diff artifact
+  // and a reader that validates it (docs/config.md#product-feedback), not with a third value compared before the write.
   const stale = supersede ? recordText(file) : null;
   if (supersede) {
     const again = pullRequest(value, { forge, remotes });
@@ -726,9 +739,11 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     });
   });
   // An item this run marked carries this run's time, so the line says what the supersede did without the merge
-  // reporting it past the two locks above.
-  const marked = written.items.filter((item) => item.superseded?.at === written.recorded_at).length;
-  const replaced = marked ? `, superseding ${marked} the earlier read found` : '';
+  // reporting it past the two locks above. It names those items, not a count of them: `items` lists every item that
+  // stands marked, earlier reads' included, and carries no `recorded_at` to tell them apart, so the ids here are the
+  // only place a reader learns which marks are this run's.
+  const marked = written.items.filter((item) => item.superseded?.at === written.recorded_at).map((item) => item.id);
+  const replaced = marked.length ? `, superseding ${marked.length} the earlier read found (${marked.join(' ')})` : '';
   console.log(`recorded ${written.items.length} item${written.items.length === 1 ? '' : 's'} for #${pr.number} at ${pr.head.slice(0, 7)}${replaced}: ${file}`);
   return 0;
 }

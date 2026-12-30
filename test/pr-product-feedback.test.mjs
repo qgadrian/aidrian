@@ -596,7 +596,9 @@ test('record --supersede marks the product-manager items a fresh read did not fi
   const fresh = itemsFile(r, [choice('Which refund reaches a split bill')], 'fresh.json');
   const added = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE]);
   assert.equal(added.code, 0, added.err.join('\n'));
-  assert.match(added.out.join('\n'), /recorded 4 items for #7 at .*, superseding 3 the earlier read found/u);
+  // The line names the items this run marked, by id. `items` lists every item that stands marked, earlier reads'
+  // included, and carries no `recorded_at`, so this line is the only place a reader learns which marks are this run's.
+  assert.match(added.out.join('\n'), /recorded 4 items for #7 at .*, superseding 3 the earlier read found \(PF1 PF2 PF3\)/u);
   const owed = status(t, r).json.owed;
   assert.deepEqual(owed.map(({ id, title }) => [id, title]), [['PF4', 'Which refund reaches a split bill']], 'the fresh read is what is owed, and nothing beside it');
   const after = recordOf(r);

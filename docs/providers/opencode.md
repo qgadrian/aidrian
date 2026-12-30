@@ -4508,9 +4508,12 @@ keeps its own private, and measures each page by its bytes as they came rather t
 It answers `read` with the JSON Lines, empty for a history with no usage, or `failed` with the read that failed, never
 zero usage: `absent` or `unreadable` for the service record, `unauthorized` for a 401, `not-found` for a 404,
 `refused` for any other status, `unreachable` for no usable answer, `too-large` for a body past what is left of the
-byte budget, `deadline` and `aborted` for time, `incomplete` when the reader stopped with history left, and `rejected`
-when every page came and the reader still refused the history.
-`incomplete` covers both the budget and a row the reader refuses mid-history; `pages` and `bytes` say how far it got.
+byte budget or for pages past it as the reader measures them, `deadline` and `aborted` for time, `malformed` for a page
+without a `data` array or with more than 100 entries, `rejected` for a row the reader refuses on any page, with history
+left or not, `cursor-missing` for a page with neither a next cursor nor `null` for the end, `cursor-repeated` for a
+cursor an earlier page named, and `incomplete` only for the 20-page bound reached with a cursor left. The client sees
+every page, so it names the stop itself, in the order `visitMessages` checks a page, and checks a row by handing that
+page alone to the same reader; `pages` and `bytes` say how far it got.
 One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
 value less than or equal to 200`.
 
@@ -4521,10 +4524,10 @@ tokens on the session record, each read in under half a second:
 
 | Cumulative tokens | Pages | Bytes | Time | Outcome |
 | --- | --- | --- | --- | --- |
-| 23.9 M | 20 | 8,513,675 | 423 ms | `incomplete`: past the 8 MiB budget at the twentieth page, with history left |
-| 9.6 M | 8 | 3,595,881 | 302 ms | `incomplete`: refused an errored reply on page 8 |
+| 23.9 M | 20 | 8,513,675 | 423 ms | `incomplete`: past the 8 MiB budget at the twentieth page, with history left. Taken before the streaming byte limit, and not taken again: that limit closes the twentieth page unread, so the read now fails as `too-large` with 19 pages counted |
+| 9.6 M | 8 | 3,595,881 | 302 ms | `incomplete` then: refused an errored reply on page 8, which this module now names `rejected` |
 | 2.5 M | 9 | 6,602,055 | 350 ms | `read`: complete, 547 lines, the last page empty at 50 bytes |
-| 0.8 M | 9 | 4,807,241 | 384 ms | `incomplete`: refused an errored reply on page 9 |
+| 0.8 M | 9 | 4,807,241 | 384 ms | `incomplete` then: refused an errored reply on page 9, which this module now names `rejected` |
 
 Pages held 100 entries at 219 KB to 1.4 MB each. **The deadline is not what stops a long read on this machine; the
 budget is**, at about 2,000 entries, and before it, a row the reader refuses. In two of the four sessions an

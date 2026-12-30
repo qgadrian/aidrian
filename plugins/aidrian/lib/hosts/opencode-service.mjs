@@ -156,12 +156,14 @@ const failureOf = (status) => STATUS[status] ?? (['unreachable', 'too-large'].in
 // The reader's query reaches the route verbatim, so its ascending first page and bare-cursor pages after are the
 // requests made, and a cursor never travels beside an order, which the route refuses with 400 InvalidCursorError.
 // A failed request throws an Error whose message is only the reason. `failure` keeps the first reason, and
-// `pages`, `bytes` and `more` say how far the read got. `bytes` is the length of the bodies as they came, which is the
+// `pages` and `bytes` say how far the read got. `bytes` is the length of the bodies as they came, which is the
 // measure visitMessages spends its budget in for a body sent as compact JSON, as the service sends it. Each request
 // may read only what is left of MAX_BYTES, so a page that would overspend the budget fails as `too-large` unread.
+// The client also keeps what stopReason needs to say why the reader stopped on a page that came back: the last page,
+// and the ids and cursors of the pages before it.
 export function serviceClient(route, { ms = READ_MS, call = send } = {}) {
   const client = {
-    failure: null, pages: 0, bytes: 0, more: false,
+    failure: null, pages: 0, bytes: 0, last: null, measured: 0, ids: new Set(), cursors: new Set(),
     message: {
       async list({ sessionID, ...query } = {}, { signal } = {}) {
         const { status, page, bytes } = await requestPage(route, messagePath(sessionID, query),
@@ -170,14 +172,42 @@ export function serviceClient(route, { ms = READ_MS, call = send } = {}) {
           client.failure ??= failureOf(status);
           throw new Error(failureOf(status));
         }
+        // The reader asked again, so it took every row and the cursor of the page before.
+        if (client.last) {
+          for (const message of client.last.data) client.ids.add(message.id);
+          client.cursors.add(client.last.cursor.next);
+        }
         client.pages += 1;
         client.bytes += bytes;
-        client.more = page?.cursor?.next !== null;
+        client.measured += Buffer.byteLength(JSON.stringify(page));
+        client.last = page;
         return page;
       },
     },
   };
   return client;
+}
+
+// visitMessages' page size, which opencode-transcript.mjs keeps private, as it does MAX_BYTES.
+const PAGE = 100;
+
+// Why the reader stopped on a page the client served, in the order visitMessages checks it: the page's shape, the byte
+// budget as it measures it, each row, and then the cursor. A row is checked by handing that page alone, as the last
+// one, to the same reader, and by the ids of the pages before it, so the rule it applies is its own.
+// A cursor that is a fresh non-empty string, on a page whose rows it took, leaves only the page bound as the stop: the
+// deadline, the one other, is settled before this is asked. No page at all is a session id the reader refused.
+async function stopReason(client, sessionID) {
+  const { last } = client;
+  if (!last) return 'rejected';
+  if (!Array.isArray(last.data) || last.data.length > PAGE) return 'malformed';
+  if (client.measured > MAX_BYTES) return 'too-large';
+  if (last.data.some(message => client.ids.has(message?.id))) return 'rejected';
+  const alone = await readTranscript({ sessionID, readPage: async () => ({ data: last.data, cursor: { next: null } }) });
+  if (alone === null) return 'rejected';
+  const cursor = last.cursor?.next;
+  if (typeof cursor !== 'string' || !cursor) return 'cursor-missing';
+  if (client.cursors.has(cursor)) return 'cursor-repeated';
+  return 'incomplete';
 }
 
 // The session's usage as the JSON Lines session-length.mjs reads, through the shared reader, with this route's
@@ -187,11 +217,16 @@ export function serviceClient(route, { ms = READ_MS, call = send } = {}) {
 // - `absent` or `unreadable`: no service record this reader can use.
 // - `unauthorized`, `not-found`, `refused`, `unreachable`: the request failed, as a 401, a 404, another status,
 //   or no usable answer.
-// - `too-large`: a page's body passed what was left of the 8 MiB budget, and was closed there unread.
+// - `too-large`: a page's body passed what was left of the 8 MiB budget, and was closed there unread, or the pages
+//   that came passed it as the reader measures them, by serialising each again.
 // - `deadline`: the read ran out of time. `aborted`: the caller's signal ended it.
-// - `incomplete`: the reader stopped with more history left, which is its page or byte budget, or a page it refused.
-//   `pages` and `bytes` say how far it got.
-// - `rejected`: every page came back and the reader still refused the history, for a row it cannot project.
+// - `malformed`: a page came back without a `data` array, or with more than the 100 entries asked for.
+// - `rejected`: the reader refused a row it cannot project, such as an errored reply, on any page, with history
+//   left or not, or a row whose id an earlier page already carried. With no page asked for, the session id itself.
+// - `cursor-missing`: a page ended with no next cursor and no `null` for the end, so the rest cannot be asked for.
+// - `cursor-repeated`: a page named a cursor an earlier page did, so the history loops.
+// - `incomplete`: the reader reached its 20-page bound with a cursor left, so history remains.
+// `pages` and `bytes` say how far the read got.
 export async function readServiceUsage(sessionID, { env = process.env, home = homedir(), ms = READ_MS, call = send,
   signal } = {}) {
   const service = readService(serviceFile(env, home));
@@ -206,6 +241,6 @@ export async function readServiceUsage(sessionID, { env = process.env, home = ho
   let reason;
   if (signal?.aborted) reason = 'aborted';
   else if (performance.now() - started >= ms) reason = 'deadline';
-  else reason = client.failure ?? (client.more ? 'incomplete' : 'rejected');
+  else reason = client.failure ?? await stopReason(client, sessionID);
   return { status: 'failed', reason, pages, bytes };
 }

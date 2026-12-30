@@ -219,6 +219,57 @@ test('the byte budget is shared across pages: two that each fit alone fail toget
     { asked: 2, failure: 'too-large', pages: 1, bytes: pages[0].length });
 });
 
+// The pages a history serves, in order, through the injected transport, and the reason a read of them fails for.
+const stopOf = async (pages) => {
+  const state = mkdtempSync(join(tmpdir(), 'aidrian-client-stop-'));
+  mkdirSync(join(state, 'opencode'));
+  writeFileSync(join(state, 'opencode', 'service.json'), JSON.stringify({ url: 'http://127.0.0.1:1', password: PASSWORD }));
+  let asked = 0;
+  const call = async () => ({ ok: true, status: 200, body: [Buffer.from(pages[asked++])] });
+  const result = await readServiceUsage('ses_stop', { env: { XDG_STATE_HOME: state }, call });
+  assert.equal(result.status, 'failed');
+  return { reason: result.reason, pages: result.pages };
+};
+const row = (id) => ({ id, type: 'user', time: { created: 1 } });
+const pageOf = (data, cursor) => JSON.stringify({ data, cursor });
+
+test('a page with no next cursor and no end is its own failure, not history left', async () => {
+  assert.deepEqual(await stopOf([pageOf([row('msg_a')], { previous: null })]), { reason: 'cursor-missing', pages: 1 });
+  assert.deepEqual(await stopOf([pageOf([row('msg_a')], { previous: null, next: '' })]),
+    { reason: 'cursor-missing', pages: 1 });
+});
+
+test('a cursor an earlier page named is a loop, not history left', async () => {
+  assert.deepEqual(await stopOf([pageOf([row('msg_a')], { next: 'cur_1' }), pageOf([row('msg_b')], { next: 'cur_1' })]),
+    { reason: 'cursor-repeated', pages: 2 });
+});
+
+test('a row the reader refuses fails as rejected on any page, with history left or not', async () => {
+  const errored = { id: 'msg_err', type: 'assistant', finish: 'error' };
+  // Mid-history: the page still has a valid cursor, which once read as history left.
+  assert.deepEqual(await stopOf([pageOf([row('msg_a'), errored], { next: 'cur_1' }), pageOf([], { next: null })]),
+    { reason: 'rejected', pages: 1 });
+  // A refused row beside a missing cursor is the row: the reader checks rows first.
+  assert.deepEqual(await stopOf([pageOf([errored], { previous: null })]), { reason: 'rejected', pages: 1 });
+  // An id an earlier page carried is a row the reader refuses, though that page alone would pass.
+  assert.deepEqual(await stopOf([pageOf([row('msg_a')], { next: 'cur_1' }), pageOf([row('msg_a')], { next: null })]),
+    { reason: 'rejected', pages: 2 });
+});
+
+test('a page out of the route\'s shape is malformed, not a refused row', async () => {
+  assert.deepEqual(await stopOf([pageOf('none', { next: null })]), { reason: 'malformed', pages: 1 });
+  const over = Array.from({ length: 101 }, (_, i) => row(`msg_${i}`));
+  assert.deepEqual(await stopOf([pageOf(over, { next: null })]), { reason: 'malformed', pages: 1 });
+});
+
+test('pages within the byte budget as sent and past it as the reader measures them are too-large', async () => {
+  // `1E9` is three bytes as sent and ten once serialised again, so this page fits as it came and not as measured.
+  const page = `{"data":[{"id":"msg_n","type":"user","n":[${Array(1024 * 1024).fill('1E9').join(',')}]}],"cursor":{"next":null}}`;
+  assert.ok(Buffer.byteLength(page) < MAX_BYTES);
+  assert.ok(Buffer.byteLength(JSON.stringify(JSON.parse(page))) > MAX_BYTES);
+  assert.deepEqual(await stopOf([page]), { reason: 'too-large', pages: 1 });
+});
+
 test('the request goes to the service directly, never through a proxy the environment names', { timeout: 20000 }, async t => {
   const { env, asked } = await stub(t);
   // A proxy that records what reaches it and refuses it with 502, so a request sent through it fails. Closing without

@@ -79,11 +79,17 @@ export function localTarget(binary, directory, session, workspaceID) {
 }
 
 // The sessions of the family `family`, the ids the TUI has loaded for the root `root`, that the snapshot reads plan
-// marks of: each once, the root left out, ids `member` takes alone, at most MAX_MEMBERS. A child records its marks under its own
-// id, so the root's row shows a plan a child marked only through these (docs/providers/opencode.md).
-export function memberIds(family, root) {
+// marks of: each once, the root left out, ids `member` takes alone, at most MAX_MEMBERS, the most recently created
+// first by `createdOf(id)`, the session's created time, and those with none after them in the family's order. The
+// family lists sessions in the order the TUI remembered them, so neither end is the newest. A child records its marks
+// under its own id, so the root's row shows a plan a child marked only through these (docs/providers/opencode.md).
+export function memberIds(family, root, createdOf = () => undefined) {
   const ids = family && typeof family[Symbol.iterator] === 'function' ? [...new Set(family)] : [];
-  return ids.filter((id) => id !== root && member(id)).slice(0, MAX_MEMBERS);
+  const created = (id) => {
+    const at = createdOf(id);
+    return Number.isFinite(at) ? at : -Infinity;
+  };
+  return ids.filter((id) => id !== root && member(id)).toSorted((a, b) => created(b) - created(a) || 0).slice(0, MAX_MEMBERS);
 }
 
 // `members`, when the target has it, is read at each call, so a family that grows between polls reaches the next read

@@ -330,7 +330,7 @@ export default Plugin.define({
         const target = localTarget(context.options.binary, directory(), root(), workspace())
         // A child marks a plan under its own id, so the loaded family goes with the root's: read at each poll, and kept
         // out of the refresh's key, so a growing family neither clears the rows nor restarts the poll.
-        const family = target && { ...target, members: () => memberIds(sessions.family(root()), root()) }
+        const family = target && { ...target, members: () => memberIds(sessions.family(root()), root(), id => sessions.get(id)?.time?.created) }
         const stop = start(family, prefs())
         if (stop) onCleanup(stop)
       })

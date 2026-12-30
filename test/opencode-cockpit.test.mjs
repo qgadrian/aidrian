@@ -383,6 +383,25 @@ test('memberIds passes the loaded family without the root, as session ids, at mo
   assert.deepEqual(memberIds(['ses_Root', longest, over], 'ses_Root'), [longest]);
 });
 
+// OpenCode's `sessions.family` is the order the TUI remembered each session in: a children load lists them newest first,
+// and a child created after it goes on the end, so neither end of the list is the newest.
+test('memberIds keeps the 64 most recently created of a 70-child family, whatever order the family lists them in', () => {
+  const children = Array.from({ length: 70 }, (_, index) => `ses_Child${index}`);
+  const created = new Map(children.map((id, index) => [id, 1_000 + index]));
+  const createdOf = (id) => created.get(id);
+  const newest = children.slice(-64);
+  // A load of the first 69, newest first, then the newest child created live, on the end.
+  const loaded = [...children.slice(0, 69).toReversed(), children[69]];
+  for (const family of [loaded, children, children.toReversed()]) {
+    const passed = memberIds(['ses_Root', ...family], 'ses_Root', createdOf);
+    assert.ok(passed.includes(children[69]), 'the newest child is passed');
+    assert.deepEqual(new Set(passed), new Set(newest), 'the 64 newest, the 6 oldest left out');
+  }
+  // A session whose created time the TUI has not loaded is passed only after every one it has.
+  const unknown = memberIds(['ses_Root', 'ses_Unknown', ...loaded], 'ses_Root', createdOf);
+  assert.ok(!unknown.includes('ses_Unknown') && unknown.includes(children[69]));
+});
+
 test('memberIds holds the CLI`s own member limits, imported rather than copied', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/snapshot.mjs', import.meta.url), 'utf8');
   assert.match(source, /import \{[^}]*\bSESSION_ID\b[^}]*\} from '\.\.\/aidrian\/lib\/fs\.mjs'/u);
@@ -425,7 +444,7 @@ test('a family that grows between refreshes keeps the published rows, the key an
 test('the cockpit passes its loaded family as the snapshot`s members', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
-  assert.match(cockpit, /members: \(\) => memberIds\(sessions\.family\(root\(\)\), root\(\)\)/u);
+  assert.match(cockpit, /members: \(\) => memberIds\(sessions\.family\(root\(\)\), root\(\), id => sessions\.get\(id\)\?\.time\?\.created\)/u);
 });
 
 // The two progress misses traced on real projects (docs/handoff.md#plan-progress), rebuilt in a disposable repository:

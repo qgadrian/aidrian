@@ -2231,7 +2231,10 @@ The measure never shows without the phase word. A plan with no slice shows the p
 alone, and a phase the snapshot could not name shows no row at all, so no measure ever stands by itself.
 A child session [marks a plan under its own id](#session-ids), so the cockpit passes the root's family to the snapshot
 as `--member` ids ([The snapshot](../handoff.md#the-snapshot)): the sessions the TUI has loaded for that root, the root
-left out, at most 64. A plan a child marked then shows on its root's row, in one group with the root's own marks,
+left out, at most 64. Past 64 the most recently created survive, by each session's created time as the TUI holds it,
+and a session whose time it has not loaded goes after them: the family lists sessions in the order the TUI remembered
+them, newest first from a load of the children and newest last for a child started after it (read in OpenCode 2.7.0's
+bundled TUI), so neither end of that list is the newest. A plan a child marked then shows on its root's row, in one group with the root's own marks,
 which the root's checkout and worktrees come before. The list is read at each refresh and is not part of what clears the rows, so a family
 that grows keeps the rows shown and the poll running. A child the TUI has not loaded is not passed, and its mark
 shows nowhere until it is. Two live plans marked in one family show no row, with `progress` under

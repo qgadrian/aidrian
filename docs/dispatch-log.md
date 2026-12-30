@@ -507,6 +507,57 @@ Most costly sessions, top 3:
 day, model, and effort, and each of the most costly sessions, and `kept_logged` and `sides_kept_logged`, each a count of `sessions` and their `cost_usd`.
 `--prs` belongs to the default view and to `reviews`.
 
+### Dispatches
+
+`aidrian report dispatches` reconciles each dispatch of the window against what it left in the repository, rather than
+against whether it is still alive. It answers the question a dispatcher cannot answer from its own turn: of the agents
+it dispatched, which are holding work that nobody has landed.
+
+```console
+$ aidrian report dispatches --session ses_1a2b
+Dispatches, from /home/you/.local/state/aidrian/projects/notes-1a2b3c4d/dispatch-log.jsonl, since 6h: 3 in session ses_1a2b
+Not settled, worst first: 3
+  1. aidrian-harness-mechanic "Worktree with no hooks" (ses_9f12), dispatched 2026-12-30T09:20:00.000Z, no stop row, quiet 4h03m: work only this worktree holds
+     fix/hooks-refusal: 1 commit the remote does not have, 9 behind the base branch
+  2. aidrian-harness-mechanic "Two writers in one worktree" (ses_9f13), dispatched 2026-12-30T09:21:00.000Z, no stop row, quiet 2h54m: pushed, and its pull request is still a draft
+     fix/mutate-restore: pushed, 9 behind the base branch
+     pull request 1423: open, draft, 25 passed / 0 failed / 0 pending
+  3. aidrian-harness-mechanic "Decider limits" (ses_9f14), dispatched 2026-12-30T09:22:00.000Z, no stop row, quiet 4h01m: no branch and no pull request
+Ended, with nothing left behind: 0
+```
+
+**What it joins.** The log's [`dispatch`](#dispatch-after-each-agent-tool-call) rows say which agent was dispatched, and
+its [`stop`](#stop-when-a-subagent-ends) rows whether one ever ended. The session's
+[pull request ledger](hooks.md#session-ledger) says which branch and which pull request that agent's own shell wrote,
+under its `agentId`: a subagent's call carries its parent's session id, so a dispatcher's own ledger already holds its
+dispatches' branches. Git then says what became of each branch and the forge what became of each pull request.
+No transcript is read, and nothing is written.
+
+**The state of each dispatch**, worst first: `unpushed`, a branch holding commits the remote does not have or a worktree
+holding uncommitted work; `unknown`, an artifact of its own that could not be read; `draft`, everything pushed and an
+open pull request still a draft; `none`, no branch and no pull request at all; `pushed`, anything else. Whether a stop
+row ended it is a field of its own, not a state: an agent that reported and left a commit in its worktree is the same
+unlanded work as one that never reported, so both are listed. A dispatch is **settled**, and only counted, when a stop
+row ended it and its state is `none` or `pushed`. Ties are broken by a dispatch with no stop row first, then by the
+longest quiet: the age of the last row the dispatch wrote, which is never a reading of whether it runs.
+
+- `--session ID` reads one session's dispatches, as a dispatcher reads its own; with none, every session's in the
+  window, and the line counts them. `--since` is `6h` by default, the hours a dispatcher's own turn covers, and the
+  newest 64 dispatches are read, with a `Partial:` line for the rest.
+- A dispatch whose dispatcher was a subagent is left out: those are that subagent's to reconcile. A `dispatch` row
+  written before `main_thread` existed carries none and stays.
+- `--json` prints `session`, `sessions`, `dispatches`, each with its `state`, `ended`, `ended_at`, `quiet_ms`,
+  `ledger_read`, `branches` and `changes`, then `cut` and `unread`.
+
+**Its limits.** A read that fails answers nothing, never an empty value: a ledger that cannot be read leaves every
+dispatch of that session `unknown` rather than "no branch and no pull request", a branch git says nothing about never
+reads as pushed, a pull request the forge did not answer for never reads as ready, and `unread` and the `Partial:` line
+name each kind of read it has none from. The ledger carries only what its own writer could record
+([Session ledger](hooks.md#session-ledger)), so an agent that pushed in a way no row names has no branch here, and a
+dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
+A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
+`unpushed` until it is cleaned up; its pull request line says `merged` where the ledger recorded the number.
+
 ### When the report is incomplete
 
 Every view says so under its first line, and `--json` carries the same facts in `coverage`:

@@ -88,7 +88,7 @@
       "tags": []
     },
     "dispatch-log.md": {
-      "summary": "Dispatch log rows (dispatch, stop, session, hook_deny) and aidrian report: costs, tokens, doc reads, reviews, health thresholds.",
+      "summary": "Dispatch log rows (dispatch, stop, session, hook_deny) and aidrian report: costs, tokens, doc reads, unlanded dispatches, reviews, health thresholds.",
       "tags": []
     },
     "adopting.md": {

@@ -100,6 +100,14 @@ with the numbers; the same message sent again within 10 minutes goes through.
 
 For separate answers, wait for each handback before the next resume. For independent tasks, separate agents
 can work in parallel under the worktree rules. An acknowledgment is not completion.
+
+A notice is not the only reading of a dispatch, and silence is no reading at all:
+`aidrian report dispatches --session <this session>` ranks every dispatch of the window by the branch, commits and pull
+request it left, from rows already written, with nothing to wait for. Read it before you report what your dispatches
+are doing, before you treat a quiet one as working, and before you redispatch. One it shows unsettled is unlanded work
+whatever it reported: a commit the remote does not have, an uncommitted change in its worktree, or a draft nobody
+marked ready is a dispatch waiting to be landed, not one in flight. A dispatch with no branch and no pull request an
+hour in has produced nothing, and its brief needs sending again or its agent replacing.
 Check every obligation against any combined answer. For urgent retractions or corrections, follow
 [Retracting or replacing a brief](#retracting-or-replacing-a-brief) immediately.
 

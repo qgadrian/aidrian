@@ -17,7 +17,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
-import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
+import { INFERENCES, MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
@@ -1026,6 +1026,36 @@ test('quorum reuses only a complete ledger at the current hash after check exits
 test('quorum restarts the debate for an open ledger or a failed check at the current hash', () => {
   const ledger = quorumTexts['SKILL.md'].split('\n## Ledger\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(ledger, /- An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over\./u);
+});
+
+// A judge writes `inferences[].citations` from its brief alone, and `checkDecideEvidence` holds those citations to the
+// same form as every other, in all three modes. A brief that names only "citations" invites a bare ref, which carries no
+// quote, is dropped, and leaves a ruling that holds an inference invalid after it is written. The fields come from
+// INFERENCES, the schema the check holds the answer to, so a field added or renamed there fails this with the briefs.
+test('every judge brief spells an inference citation as the same object the schema requires', () => {
+  const entry = INFERENCES.items;
+  const citation = entry.properties.citations.items;
+  const count = { 1: 'one', 2: 'two', 3: 'three', 4: 'four' }[citation.required.length];
+  for (const [mode, from, to] of [
+    ['decide', '- `inferences`: one entry per `inference:` line', 'Moderation:'],
+    ['plan', '- `inferences`: one entry per `inference:` line', 'Moderation governs'],
+    ['product', '`inferences`, one entry per `inference:` line', 'On a rule, also return'],
+  ]) {
+    const text = quorumTexts[`modes/${mode}.md`].replace(/\s+/gu, ' ');
+    const at = text.indexOf(from);
+    assert.notEqual(at, -1, `${mode}: the ruling brief names inferences`);
+    const bullet = text.slice(at, text.indexOf(to, at));
+    for (const field of entry.required) assert.ok(bullet.includes(`"${field}"`), `${mode}: the brief names "${field}"`);
+    // A comma-separated list of quoted names, so a value in the example, as the "ref" of {"kind": "ref"}, is no field.
+    // As a set: the order the brief shows the fields in is the author's, and reordering the schema breaks no judge.
+    const shown = bullet.match(/"citations": \[\{\s*("[^"]+"(?:,\s*"[^"]+")*)\s*\}\]/u);
+    assert.ok(shown, `${mode}: the brief spells an inference's citations as an object of its own field names`);
+    const fields = [...shown[1].matchAll(/"([^"]+)"/gu)].map(([, field]) => field);
+    assert.deepEqual(fields.toSorted(), [...citation.required].toSorted(), `${mode}: the brief shows the schema's required fields`);
+    assert.ok(bullet.includes(`same objects as every other citation, all ${count} fields required`), mode);
+    assert.match(bullet, /a bare ref carries no quote and is dropped/u, mode);
+    assert.match(bullet, /"holds": true needs one citation that passes/u, mode);
+  }
 });
 
 test('quorum reports participation independently of validation and sanitizes every diagnostic path', () => {

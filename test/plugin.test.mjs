@@ -1035,7 +1035,6 @@ test('quorum restarts the debate for an open ledger or a failed check at the cur
 test('every judge brief spells an inference citation as the same object the schema requires', () => {
   const entry = INFERENCES.items;
   const citation = entry.properties.citations.items;
-  const shape = `"citations": [{${citation.required.map((field) => `"${field}"`).join(', ')}}]`;
   const count = { 1: 'one', 2: 'two', 3: 'three', 4: 'four' }[citation.required.length];
   for (const [mode, from, to] of [
     ['decide', '- `inferences`: one entry per `inference:` line', 'Moderation:'],
@@ -1047,7 +1046,11 @@ test('every judge brief spells an inference citation as the same object the sche
     assert.notEqual(at, -1, `${mode}: the ruling brief names inferences`);
     const bullet = text.slice(at, text.indexOf(to, at));
     for (const field of entry.required) assert.ok(bullet.includes(`"${field}"`), `${mode}: the brief names "${field}"`);
-    assert.ok(bullet.includes(shape), `${mode}: the brief spells the citation as ${shape}`);
+    // As a set: the order the brief shows the fields in is the author's, and reordering the schema breaks no judge.
+    const shown = bullet.match(/"citations": \[\{([^}\]]*)\}\]/u);
+    assert.ok(shown, `${mode}: the brief spells an inference's citations as an object of its own fields`);
+    const fields = [...shown[1].matchAll(/"([^"]+)"/gu)].map(([, field]) => field);
+    assert.deepEqual(fields.toSorted(), [...citation.required].toSorted(), `${mode}: the brief shows the schema's required fields`);
     assert.ok(bullet.includes(`same objects as every other citation, all ${count} fields required`), mode);
     assert.match(bullet, /a bare ref carries no quote and is dropped/u, mode);
     assert.match(bullet, /"holds": true needs one citation that passes/u, mode);

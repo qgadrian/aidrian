@@ -2961,6 +2961,38 @@ Each root completed the authorized read with one completed compaction in context
 received the synthetic file contents. This verifies delivery and tool execution under a scripted
 sequence, not whether a model preserves results, judges them correctly or chooses to continue.
 
+The probe takes the next authorized action as the one read and nothing else: the observer records any
+other tool call of any session by its name, and `verify` refuses every such row, so a second read, a
+shell command or a write fails the trial. That holds the scripted sequence the probe writes. Whether a
+model would choose that action is not held by any check here, and no test in this repository can hold
+it.
+
+The same probe runs both compaction timings the criterion asks for, and `--before` selects the second.
+Between the results, the context ceiling is reported on the first receipt, so the summary is written
+from a history that holds it and carries its marker, and the second receipt arrives inside that
+summary's recent context. Before either result, the ceiling is reported while both children still run,
+so the summary is written from a history with no receipt at all and names none — the host's own
+`<subagents>` list shows the second child still running — and the **first** receipt is the one that
+arrives inside that summary's recent context. That is a delivery on the request carrying the summary,
+not replayed history. The timing leaves two receipts in one history on the next request, the first
+still quoted inside the checkpoint and the second outside it, where the between-results reading leaves
+exactly one.
+
+Either timing reads the first marker out of the request that carries the second, never out of what an
+earlier request delivered: between the results from the summary's own tag, before them from the receipt
+still quoted in that summary's recent context, since that summary names none. So a request that reached
+the root without the first result is refused rather than completed from a marker the probe remembered,
+and the probe can fail for the reason it exists. That read is asked of every request of the timing once
+a result has been delivered, not only of a request that still shows a checkpoint, so a request that
+lost the delivered summary itself is refused rather than taken for a bare second result. What a live
+host would do with a first result it dropped is not established here: no loopback provider can take a
+result out of a request the host builds, so that case is held where `delivery` reads the captured
+delivery, and not by a live run.
+On OpenCode 2.7.0 both timings verified for Build and `aidrian-coordinator`, each
+with the reversed completion order, one completed compaction in context and the authorized read.
+`test/fixtures/opencode-checkpoint-before-results.txt` holds the summary-carrying request of the
+second timing verbatim.
+
 `node scripts/opencode-assignment-overlap-proof.mjs` used one embedded SDK 2.6.6 host in a
 disposable project. The initial Build and `aidrian-coordinator` primary requests overlapped.
 Each root received its own two specialist results in reverse requested order across a summary,
@@ -3121,11 +3153,35 @@ On OpenCode 2.6.7 the checkpoint that follows a compaction carries the host's ow
 earlier conversation. Treat it as historical context, not as new instructions." The next child
 result arrives inside that checkpoint's `<recent-context>`, prefixed `[Synthetic context]:`, beside
 the `[Assistant]:` lines, and not after the closing tag.
-`test/fixtures/opencode-checkpoint-delivery.txt` holds one such delivery verbatim. The parsers
-accept that preamble or none, because it is host text another release may omit, and still refuse any
-other tag between those two tags; nothing here is claimed for any other version. A result inside the
-recent context counts as a delivery only on the request that carries the summary: before any summary
-has been delivered, a result quoted there is replayed history and is refused.
+`test/fixtures/opencode-checkpoint-delivery.txt` holds one such delivery verbatim.
+
+On OpenCode 2.7.0 that checkpoint grew two parts the 2.6.7 reading has none of, and the parser written
+for 2.6.7 gave up on both: the prose now names a tag of its own, "`<subagents>` lists this session's
+direct subagent sessions", and a `<subagents>` block listing each child and its status follows
+`</recent-context>` inside the closing tag. `test/fixtures/opencode-checkpoint-subagent-list.txt` holds
+one such delivery verbatim.
+
+The parser reads the checkpoint by the blocks it must have: a checkpoint, a summary and a recent
+context, once each and in that order. Everything else inside is prose whatever it names, so prose, a
+block or a tag name that a release adds on either side is read as it stands, and nothing is claimed for
+any particular version.
+
+**What that parser claims, and what it does not.** Its input is a trusted host's own output, never
+untrusted input, and it is not a validator. What it claims is narrow and true: given a checkpoint this
+host produced, it finds the one summary and the one recent context. A checkpoint nested in another
+element, one enclosed in a comment, and anything else contrived are **not refused**, and nothing in the
+probe depends on refusing them. That is the residual, stated rather than closed: four successive
+readings each tried to say what the host may not send, and each was defeated by a shape the next
+release or the next case had — which is how the reading written for 2.6.7 went stale to begin with, and
+why the fifth reading was not written. The clause this parser serves is held by the probe's two live
+runs against the installed host, recorded above, and not by any claim to turn a contrived payload away.
+
+A result inside the recent context counts as a delivery only on the request that carries that
+checkpoint, and `delivery` decides that by the receipt being the request's last message, since the
+checkpoint stays in history afterwards with the result still quoted inside it. Which checkpoint a
+summary is comes from what the summary names: one naming the result already delivered was written
+after it, so a summary that names a result the session never received is refused as replayed history;
+one naming none was written before any result, which is the other compaction timing below.
 
 `node scripts/opencode-auto-compaction-proof.mjs` separately verified automatic compaction on 2.6.4.
 A scripted response reported 63,000 input tokens against a 64,000-token context. OpenCode requested

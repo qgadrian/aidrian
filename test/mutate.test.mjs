@@ -34,6 +34,10 @@ const CHECK = [
 
 // A source longer than one read of the file: the command reads an open file in chunks until a read answers with
 // nothing, so a file of several chunks is what shows that it joins them in order and leaves none out.
+// Accepted residual: a short read with more bytes behind it has no case here. A read of a regular file answers short
+// only at its end, so staging one would take a file whose reads this repository's platforms do not give — a pipe or a
+// character device, which no mutation is of, and which bring their own blocking. The loop ends on a read of nothing
+// for that reason rather than on a short one, and this case covers every chunk boundary a file has.
 const LONG = [`export const first = '${NEEDLE} a run of its own';`, `export const padding = '${'x'.repeat(150_000)}';`, ''].join('\n');
 
 // A repository holding the source and the check, both committed, so the tree starts clean.

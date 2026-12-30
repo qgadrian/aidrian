@@ -166,6 +166,9 @@ const mutated = Buffer.from(after, 'utf8');
 // What no read in one process can close is the race under it, another writer appending between any two of these
 // calls; what it can do is never mistake part of a file for the whole of it, whatever any stat said. The worktree
 // rule is what keeps that writer away (docs/test-practice.md).
+// Accepted residual: joining the chunks holds them and the joined copy at once, so the run's peak is twice the file
+// it mutates. A mutation is of a tracked source file, which is the size a person edits, and the alternative is a
+// single buffer sized from a stat, which is the sample this reader exists to do without.
 const CHUNK = 64 * 1024;
 
 function contents(fd) {

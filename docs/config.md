@@ -1543,7 +1543,8 @@ every other decision there stays the Human's, either way.
 
 ```sh
 aidrian pr product-feedback status <PR> [--json]
-aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager] [--diff <file>]
+aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager]
+                                        [--supersede --read-head <sha> [--read-by product-manager]] [--diff <file>]
 aidrian pr product-feedback answer <PR> <item> <decision> [--by <who>] [--reason <text>] [--issue <key>] [--url <url>] [--doc <path#section>]
 aidrian pr product-feedback recheck <PR> <item> confirmed|reopened [--note <text>]
 aidrian pr product-feedback post <PR> --body-file <file>
@@ -1569,7 +1570,8 @@ differ. Review the updated file and run the reported `post` command in an indepe
 An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `stale_read`,
 whether `status` owes the read again, as its `stale_read` row says; `limited`; `human_answer`, as above; and each
-item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
+item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, the read that `superseded` it
+or null, and the command that answers it. A `superseded` item takes no command and no `ask`: a fresh read stands for it.
 No command joins the values it takes with `|`, which a shell runs as a pipeline.
 A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
 `needs`, such as `--doc '<path#section>'` for `documented`, or null.
@@ -1792,12 +1794,14 @@ from `gh pr view`, never from an argument, and holds `version`, `pr`, `repo`, `h
 `null`, `read_by`, `comment_id`, `recorded_at`, and `items`. The answer rule reads `recorded_at`, which only `record` writes.
 `limited` is whether the pull request comes from outside the team, by the reads and the rule of `aidrian pr resolve`; `record`
 exits 3 and writes nothing when gh does not say. The [product feedback post rule](hooks.md#bash-rules) reads it.
-A persona item also keeps `adopted_at`, when `record` adopted its key.
+A persona item also keeps `adopted_at`, when `record` adopted its key, and a `product-manager` item a later read superseded keeps
+`superseded`, that read's `at` and `head`.
 
 `--report` names the run's report in the audits folder, and `--items` a JSON list. A persona item is `{ "audit_key": "<report>#<id>" }`,
 as `aidrian audits pending --json` prints it; a product-manager item is `{ "source": "product-manager", "title": "...", "kind": "..." }`.
 A run names itself: with no report and no items, `record` refuses, and names the read to run, unless the run says so with
-`--none-found --read-by product-manager`, which the record keeps as `read_by`. A report with no findings counts as a run.
+`--none-found --read-by product-manager`, which the record keeps as `read_by`, as `--read-by product-manager` beside a
+`--supersede` does. A report with no findings counts as a run.
 A title is kept on one line, with no control or format character, at most 200 characters, and `record` refuses one under 8,
 which a question to the Human could not name apart from its other words.
 An item is sorted into a kind, taking the first that fits:
@@ -1810,6 +1814,60 @@ An item is sorted into a kind, taking the first that fits:
 an `audit_key` the sidecar lacks, a sidecar finding left out, a sidecar of another pull request, and a sidecar whose `head` is
 not the head gh reports now. It keeps every earlier item, and never lowers a kind. Each item keeps the `head` it was found at,
 which a re-check's head must differ from. `Not reached` lines and doc gaps are no items, and never hold.
+
+A second `record` adds to the items of the earlier one: it is no correction of that read, and without `--supersede` a fresh read
+of a pull request whose branch has meanwhile settled what the first read raised leaves more owed than before, not less.
+`--supersede` is how a run says its product-manager read replaces the earlier one. Each `product-manager` item the earlier read
+found, this run did not find again, and nobody has decided is marked with this read, as `superseded`, `{ at, head }`, and `status`
+owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, so the record still reads as the audit trail of
+every read, and `items` gives its `state` as `superseded` with the mark beside it, so a reader tells a superseded read from the live one.
+An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a supersede writes
+no decision and removes none, so it is no way around the refusal `aidrian audits record` makes over the Human's own answer.
+A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
+the read that first retired the item, and a later read that does not find it either leaves it as it is, so the record says which
+read replaced the one that found the item.
+It is read strictly: a record whose item carries a `superseded` whose `at` does not come back from a date unchanged, as
+`toISOString` writes it, or whose `head` is no commit id, or that carries one on a persona item, throws as any other item it
+cannot read does.
+So no mark nobody wrote, `{}` and two empty strings alike, clears a gate.
+
+`--supersede` needs this run's own product-manager read, since that is what it says replaced the earlier one, and is refused
+without one: items with `source` `product-manager`, or `--read-by product-manager` where that read found nothing, which goes
+beside a `--report` too, and which `--none-found` gives for a run that found nothing at all. A run that walked personas and took
+no product read may not give it. It marks no persona item either: a persona read is one walk's personas, and an item another walk
+never reached is no evidence about it, so a later report accounts for an earlier finding through its sidecar's `carried_forward`.
+Since a supersede retires items, it also names the head its read was of, `--read-head <sha>`, held to the head gh reports now
+exactly as a sidecar's `head` is: a read taken before a push would otherwise retire the items of a read of the head that push
+made, and the record's lock orders the writes but can tell nothing about the input. The two go together, and neither is taken
+alone. The refusal names both heads, as the sidecar's does, and the read of the new head is the way on.
+That head is read from the forge once more right before the record's lock, and refused there by the same line: between the first
+read of it and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock itself, and a session
+that recorded a read of a newer head in that window would have its items retired by this older read.
+Under the lock, the record must still be byte for byte the file that read saw, whatever the head says, since a write that
+changed it in that window is one this read knows nothing about; otherwise nothing is recorded, and the line says to read what
+the record holds now and record the read again. Changed bytes are what the refusal needs, not a write: a write that left the
+file as it was passes, which the residual below names. The forge read stays outside the lock on purpose: one inside it would
+hold the record for as long as gh takes, past the wait another writer gives the same lock.
+In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
+and the run's gate merges it ([In an issue session](#in-an-issue-session)).
+
+**Residuals, stated rather than fixed.** `--read-head` binds the read to a commit id and to nothing else, so two things it
+cannot tell stay open. A pull request retargeted to another base keeps its head, so a read of the old comparison still passes;
+and the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a read may be of a
+patch another call has since overwritten. Both are properties of what `diff` writes and of a read's own evidence, which this
+flag does not change: closing them takes an immutable diff artifact carrying its base and head, as an issue session's
+`product-feedback-<head>-<hash>.patch` already is, validated at record time. Until then a supersede trusts the session's word
+that its read is of the diff it names.
+
+The third is the window the two checks above leave between them: a push that lands after the second head read while the run
+waits for the lock, where the record's bytes did not change, so the push goes unseen. What the lock compares is those bytes
+and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and
+reads here as no write at all, so such a holder leaves that window open. A head read inside the lock closes it and holds the
+record for as long as gh takes, past the five seconds another writer waits for the same lock, which is the trade this pair of
+checks is the settled side of.
+Closing it for good takes two things together, neither a write-time race: the diff artifact above, so a read carries which
+comparison it was of, and a reader that holds a mark to the head it names, so a mark never clears a gate on a revision the
+read it stands for never saw.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps
@@ -1842,6 +1900,9 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 | `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed | `fix-now` counts only once re-checked as confirmed at a different head |
 | `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
 
+An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this
+table would say: that read replaced the one that found it. A decision outranks the mark on every path, so a supersede hides no
+answer and keeps none from being written; an item answered after it was marked counts by the table above, as any other does.
 A decision with no `by` is the session's. `answer` checks this table and refuses what would not count; a held item takes the
 Human's `decided` first, and `status` names that command for it. `answer` takes `decided` only there, to release the hold:
 on any other item, a `product-manager` item included, it is refused, and the Human's decision is recorded as a final one,

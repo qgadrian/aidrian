@@ -1,0 +1,53 @@
+# A second read of the same pull request
+
+Read this before step 3 of a run where `items --json` already showed a record, which is every `--full` run and every
+run started again after the head moved. A first run skips it.
+
+## A second `record` adds; it corrects nothing
+
+`aidrian pr product-feedback record` appends. A second one adds its items beside the earlier read's, and takes nothing
+away. So a fresh read of a branch that has meanwhile settled what the first read raised leaves **more** owed than
+before, not less: the earlier read's choices stay owed, and the new read's land beside them.
+
+There is no reset and no in-place correction. `--supersede` is the one sanctioned way to say that this run's
+product-manager read replaced the earlier one.
+
+## The command
+
+```sh
+aidrian pr product-feedback record '<pr>' --items <items file> --supersede --read-head <head>
+```
+
+- `--read-head <head>` is the `head` from `items --json`, the head step 2's read was of. `record` refuses when gh
+  reports another head, which means the pull request changed under the read: start again from step 1, as step 3 says.
+  It reads that head once more right before it writes, so the refusal can also come after the walk, and it refuses too
+  when another session changed the record in that window, saying to read what the record holds now and record again.
+  A write that left the record as it was, such as a comment edit, passes: the refusal needs changed contents.
+  `--supersede` and `--read-head` go together; neither is taken alone. Take the head once, before step 1, and give that
+  same value here: a head read again after the walk would say nothing about what the product manager read.
+  What it binds is the commit id, and not which diff the read was of: a retarget to another base keeps the head, and
+  `diff.patch` is one file a later `diff` call replaces. So take the diff in step 2 of this run and read that one, and
+  do not reuse a patch from an earlier run (docs/config.md § Product feedback states this residual).
+- `--report <report file>` goes with it as on a first run, and `--items` lists the persona findings as well.
+- `--read-by product-manager` says this run's product read found nothing, which a run carrying a persona report gives
+  beside its `--report`. Without a report and with nothing found at all, the run is
+  `--none-found --read-by product-manager --supersede --read-head <head>`.
+- `--supersede` needs this run's own product read, named by its items or by `--read-by product-manager`: a run that
+  walked personas and took no product read may not give it.
+
+## What it does, and does not do
+
+- Each product-manager item the earlier read found, this run did not find again, and nobody has decided is marked with
+  this read and owed nothing. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
+  read under `superseded`, so the comment and the reply can tell a superseded read from the live one.
+- Nothing is dropped. Every item stays in the record, which is the audit trail of every read, and the mark names the
+  read that first retired the item; a later read that does not find it either leaves that mark as it is.
+- No decision is touched. An item holding any final decision, the Human's or a verdict, is left exactly as it stands
+  and is never marked, so a supersede writes no answer and removes none.
+- A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was.
+- No persona item is ever marked: a persona read is one walk's personas, and an item another walk never reached is no
+  evidence about it. A later report accounts for an earlier finding through its sidecar's `carried_forward`, which the
+  `persona-audit` skill writes.
+
+Report the superseded items in the reply, by title, as items this read found settled: the `record` line says how many
+it superseded.

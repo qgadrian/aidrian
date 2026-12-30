@@ -10,7 +10,9 @@ import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { isWorktreeRow } from '../plugins/aidrian/lib/session-links-writer.mjs';
+import { cliCall } from './cli-call.mjs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -410,6 +412,78 @@ test('the cockpit passes its loaded family as the snapshot`s members', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
   assert.match(cockpit, /members: \(\) => memberIds\(sessions\.family\(root\(\)\), root\(\)\)/u);
+});
+
+// The two progress misses traced on real projects (docs/handoff.md#plan-progress), rebuilt in a disposable repository:
+// a main checkout with linked worktrees, a state folder apart from it with the plan in its `plans/`, and the mark made by
+// `aidrian plan set` under an OpenCode session id. The row is read as the cockpit reads it, through readSnapshot and the
+// real CLI, from the main checkout, and each case reads it once before the mark, so the mark is what decides.
+function tracedMiss(t, worktrees) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-traced-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [main, state] = [join(root, 'project'), join(root, 'state')];
+  mkdirSync(join(main, '.aidrian'), { recursive: true });
+  mkdirSync(join(state, 'plans'), { recursive: true });
+  writeFileSync(join(main, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state } }));
+  const steps = [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start'],
+    ...worktrees.map(([branch, name, base = 'main']) => ['worktree', 'add', '-q', '-b', branch, join(root, name), base])];
+  // process-proof: the snapshot lists the worktrees with a real `git worktree list`, so they must be real worktrees.
+  for (const args of steps) execFileSync('git', args, { cwd: main, stdio: 'ignore' });
+  const plan = (name, { branch, worktree }) => {
+    const slices = ['complete', 'in_progress', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n\`\`\`yaml\nslice_id: "S${index + 1}"\nstatus: "${status}"\n\`\`\`\n`);
+    const decision = ['workspace_decision:', '  mode: "worktree"', `  branch_name: ${JSON.stringify(branch)}`, `  worktree_path: ${JSON.stringify(worktree)}`, '  rationale: "traced"'];
+    writeFileSync(join(state, 'plans', name), `---\nstatus: "ready"\n${decision.join('\n')}\n---\n\n# A plan\n\n${slices.join('\n')}`);
+    return join(state, 'plans', name);
+  };
+  const mark = async (file, id) => {
+    const { status, stderr } = await cliCall(['plan', 'set', file, 'S2', 'in_progress'], { cwd: main, env: { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: id } });
+    assert.deepEqual([status, stderr], [0, ''], 'the mark is made and recorded');
+  };
+  const planRow = async (members) => plain((await readSnapshot({ binary, directory: main, session: rootId, members })).summary)
+    .find((line) => line.startsWith('📋 Plan:'));
+  return { root, main, state, plan, mark, planRow };
+}
+const rootId = 'ses_TracedRoot';
+
+test('traced miss 1 renders a plan row', async (t) => {
+  // The plan names the worktree's branch without its `feat/` prefix, and the session wrote no links.jsonl.
+  const fx = tracedMiss(t, [['feat/hsk3-like-accept', 'hsk3-like-accept']]);
+  const file = fx.plan('hsk3-like-plan.md', { branch: 'hsk3-like-accept', worktree: join(fx.root, 'hsk3-like-accept') });
+  // process-proof: the unmarked row, from the CLI the cockpit starts, is the baseline the mark must change.
+  assert.equal(await fx.planRow(), undefined, 'unmarked, no group names the plan');
+  await fx.mark(file, rootId);
+  // process-proof: the marked row, from a fresh CLI run, shows the plans.jsonl record `aidrian plan set` wrote reaching the cockpit.
+  assert.match(await fx.planRow() ?? '', /^📋 Plan: implementing/u);
+});
+
+test('traced miss 2 renders a plan row', async (t) => {
+  // The plan names the task worktree, and the root's only links row names a slice worktree branched from it.
+  const fx = tracedMiss(t, [['feat/tbl-task', 'tbl-task'], ['feat/tbl-task-s1', 'tbl-task-s1', 'feat/tbl-task']]);
+  const file = fx.plan('tbl-task-implementation.md', { branch: 'feat/tbl-task', worktree: join(fx.root, 'tbl-task') });
+  // The row shape the ledger's Bash hook writes for an `aidrian worktree new` (lib/session-links-writer.mjs isWorktreeRow).
+  const folder = join(fx.state, 'sessions', rootId);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const link = { at: new Date(Date.now() - 60_000).toISOString(), kind: 'worktree', host: null, path: null, branch: 'feat/tbl-task-s1', cwd: join(fx.root, 'tbl-task-s1') };
+  assert.ok(isWorktreeRow(link), 'the row is one the ledger writer writes');
+  writeFileSync(join(folder, 'links.jsonl'), `${JSON.stringify(link)}\n`, { mode: 0o600 });
+  // process-proof: with the links row alone, the real CLI must still find no plan, or the mark would prove nothing.
+  assert.equal(await fx.planRow(), undefined, 'unmarked, the slice worktree the row names is not the plan`s');
+  await fx.mark(file, rootId);
+  // process-proof: after the mark, the CLI the cockpit starts reads plans.jsonl beside that links row and draws the plan.
+  assert.match(await fx.planRow() ?? '', /^📋 Plan: implementing/u);
+});
+
+test('a child`s mark renders on the root`s row through members', async (t) => {
+  const child = 'ses_TracedChild';
+  const fx = tracedMiss(t, [['feat/hsk3-like-accept', 'hsk3-like-accept']]);
+  const file = fx.plan('hsk3-like-plan.md', { branch: 'hsk3-like-accept', worktree: join(fx.root, 'hsk3-like-accept') });
+  // process-proof: before the child marks, even the member's id passed finds no plan through the real CLI.
+  assert.equal(await fx.planRow(() => [child]), undefined, 'unmarked, the member names no plan');
+  await fx.mark(file, child);
+  // process-proof: the root's row without its loaded family must not show the child's mark, read by the real CLI.
+  assert.equal(await fx.planRow(), undefined, 'a child`s mark reaches the root only through members');
+  // process-proof: the `--member` argument readSnapshot passes is what lets the real CLI read the child's plans.jsonl.
+  assert.match(await fx.planRow(() => [child]) ?? '', /^📋 Plan: implementing/u);
 });
 
 test('known PR conflicts rank with failures and are separate from CI counts', () => {

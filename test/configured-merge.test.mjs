@@ -566,6 +566,11 @@ test('the host row qualifies merge trust by the recorded hold, as the gate does'
   const page = flat(read('docs/providers/opencode.md'));
   assert.ok(page.includes('[Merge trust](../review.md#merge-trust) belongs on that list only for a session with a **recorded hold**'),
     'merge trust is listed among what still decides, unqualified');
+  // And it is really off the list itself, not merely qualified in a sentence after it: a row put back into the list
+  // while the qualifying sentence stayed is the shape that made this read as an oversight in the first place.
+  const list = page.slice(page.indexOf('It is one row. The team'), page.indexOf('each still decide'));
+  assert.ok(list.length > 0 && list.length < 400, list);
+  assert.doesNotMatch(list, /merge.trust/iu, `merge trust is back in the list of what still decides: ${list}`);
   assert.ok(page.includes('is not asked for the bot\u2019s pass or the Human\u2019s sign-off at all'.replace(/\u2019/gu, "'")), page.slice(0, 0));
   // The gate really does gate that limb on the hold, which the case above drives end to end.
   assert.match(read('plugins/aidrian/lib/pr-auto-merge.mjs'), /else if \(unattended\(\)\) \{/u, 'the gate no longer gates merge trust on the hold');

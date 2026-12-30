@@ -537,3 +537,324 @@ test('a store that cannot be written costs the reminder nothing', async (t) => {
   assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, [evidence]);
   assert.deepEqual(readDispatchNote(store(state), 'ses_root').sent, [SENT]);
 });
+
+// The stall this mechanism exists for: `aidrian pr review` named a reviewer in an earlier turn, the session wrote a
+// sentence about it and ended the turn, and the check that reads the current turn alone sees nothing. The obligation
+// reaches it as an open `dispatch_owed` row of the same session instead (lib/dispatch-owed.mjs). The checkout carries a
+// `.git` written by hand rather than by `git init`, because the reader joins on the repository the origin names and no
+// case here needs a commit.
+function owedProject(t, { repository = 'https://github.com/acme/notes.git' } = {}) {
+  const dir = base(t, 'aidrian-continuation-owed-');
+  const cwd = path.join(dir, 'project');
+  mkdirSync(path.join(cwd, '.aidrian'), { recursive: true });
+  mkdirSync(path.join(cwd, '.git', 'objects'), { recursive: true });
+  mkdirSync(path.join(cwd, '.git', 'refs', 'heads'), { recursive: true });
+  writeFileSync(path.join(cwd, '.git/HEAD'), 'ref: refs/heads/main\n');
+  writeFileSync(path.join(cwd, '.git/config'),
+    `[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = ${repository}\n`);
+  const state = path.join(dir, 'state');
+  mkdirSync(state, { recursive: true });
+  writeFileSync(path.join(cwd, '.aidrian/config.json'), JSON.stringify({ version: 1,
+    names: { human: 'Adrian', ai: 'HAL9K' }, state: { dir: state }, github: { reviewLoop: 'auto' } }));
+  // The host is named, because the owed read happens only on a host whose adapter declares it records the `dispatch`
+  // row that closes an owed one (lib/hosts/*.mjs `dispatchRows`). Claude Code declares it; Codex declares it false.
+  const env = { ...process.env, TMPDIR: path.join(dir, 'tmp'), CLAUDECODE: '1' };
+  mkdirSync(env.TMPDIR);
+  delete env.AIDRIAN_SHELL_PID;
+  const log = (...rows) => writeFileSync(path.join(state, 'dispatch-log.jsonl'),
+    rows.map((row) => `${JSON.stringify(row)}\n`).join(''));
+  let turns = 0;
+  const transcript = (...entries) => {
+    turns += 1;
+    const file = path.join(dir, `session-${turns}.jsonl`);
+    writeFileSync(file, `${entries.map((each) => JSON.stringify(each)).join('\n')}\n`);
+    return file;
+  };
+  // A settled stop of the main session that carries no review step of its own, as every host sends one.
+  const stop = (fields = {}) => hookCall(HOOK, { cwd, env, input: JSON.stringify({ hook_event_name: 'Stop',
+    session_id: 'ses_root', cwd, stop_hook_active: false, background: [], ...fields }) });
+  return { stop, state, log, transcript };
+}
+
+const owedRowOf = (fields = {}) => ({ event: 'dispatch_owed', ts: new Date().toISOString(), session_id: 'ses_root',
+  main_thread: true, repo: 'acme/notes', pr: 42, head: HEAD, ...fields });
+const dispatchRowOf = (fields = {}) => ({ event: 'dispatch', ts: new Date().toISOString(), session_id: 'ses_root',
+  main_thread: true, resumed: false, agent_id: 'agent-1', agent_type: 'aidrian:code-reviewer', ...fields });
+const OWES = [{ kind: 'dispatch', pr: 42, head: HEAD }];
+// A folded turn of a host that reads a transcript: the Human's prompt and the reply the turn ended on, which is what
+// turnActions leaves as the last action when the turn holds no review step of its own.
+const REPLIED = [{ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'ship it' } },
+  { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'The reviewer is up next.' }] } }];
+// The same turn with the review command in it, so turnActions appends the step the command printed and the turn's own
+// last action is that step rather than the reply.
+const call = (id, name, input) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+const result = (id, content) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content, is_error: false }] } });
+const RAN_REVIEW = (pr = 42) => [REPLIED[0],
+  call('k', 'Skill', { skill: 'aidrian:pr-review-loop' }), result('k', 'Launching skill: aidrian:pr-review-loop'),
+  call('r', 'Bash', { command: `aidrian pr review ${pr}` }),
+  result('r', JSON.stringify({ status: 'dispatch', pr, repo: 'acme/notes', head: HEAD,
+    dispatch: [{ pr, repo: 'acme/notes', head: HEAD, agent: 'code-reviewer', pass: 'local' }] })),
+  REPLIED[1]];
+
+test('an owed row of an earlier turn reaches the Stop hook as this turn\'s review step', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  const first = await stop();
+  assert.equal(first.status, 2, 'the turn-local check sees nothing; the row is what names the obligation');
+  assert.match(first.stderr, /^The review workflow requested a reviewer for #42\./u);
+  assert.match(first.stderr, new RegExp(`current head against ${HEAD}`, 'u'));
+  assert.match(first.stderr, /Never repeat a dispatch\./u);
+  // Nothing the row carries reaches the session as words: no repository name, and the row has no text field to leak.
+  assert.doesNotMatch(first.stderr, /acme|notes/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+  // Told once: the second stop on the unchanged log is silent, and the record still holds the one obligation.
+  const again = await stop();
+  assert.deepEqual([again.status, again.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+test('a dispatch of the session\'s main thread after the owed row discharges it', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf(), dispatchRowOf());
+  const quiet = await stop();
+  assert.deepEqual([quiet.status, quiet.stderr], [0, '']);
+  assert.equal(readReviewNote(store(state), 'ses_root'), null, 'nothing was named, so nothing was recorded');
+  // A dispatch that closes nothing leaves the session reminded: a subagent's, and a resumed agent's.
+  for (const fields of [{ main_thread: false }, { resumed: true }]) {
+    const { stop: next, log: rows } = owedProject(t);
+    rows(owedRowOf(), dispatchRowOf(fields));
+    assert.equal((await next()).status, 2, JSON.stringify(fields));
+  }
+  // The state folder is shared by every worktree on this machine, so a row of another repository names nothing here.
+  const elsewhere = owedProject(t, { repository: 'https://github.com/other/repo.git' });
+  elsewhere.log(owedRowOf());
+  const other = await elsewhere.stop();
+  assert.deepEqual([other.status, other.stderr], [0, '']);
+});
+
+// Which stop names an obligation another check preempted, and which does not (docs/hooks.md#the-continuation-object).
+// The stop that send-back causes names nothing, for two reasons this fixture holds both of: a caused stop runs a check
+// only where the turn's transcript shows which check already sent it back, and there is no transcript here, so none
+// runs; and this check names no review step on a caused stop in any case. A later settled stop names it here because
+// the source is an open row, which outlives the turn; a step only a turn or a payload held is no such promise, and the
+// doc says so rather than this case standing for one.
+test('the stop an announce send-back caused names no obligation, and the next settled stop does', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  const announced = await stop({ last_assistant_message: 'I will start the review loop now.' });
+  assert.equal(announced.status, 2);
+  assert.match(announced.stderr, /announces work/u);
+  // The session replies again without dispatching, and the host fires Stop with the chain's own mark. Nothing is read
+  // or recorded there, and no reminder goes out, however the session replied.
+  const caused = await stop({ stop_hook_active: true, last_assistant_message: 'Still thinking about it.' });
+  assert.deepEqual([caused.status, caused.stderr], [0, '']);
+  assert.equal(readReviewNote(store(state), 'ses_root'), null, 'nothing is consumed on a caused stop either');
+  // The row is untouched and this stop is given nothing else, so it reads the log and names it. That is this fixture's
+  // own path and no promise of a later naming: a stop given a step still pending reads no log, once the record is full
+  // that read still happens and withholds every row it finds, and a session that goes idle inside that turn may reach
+  // no further stop at all.
+  const settled = await stop();
+  assert.equal(settled.status, 2);
+  assert.match(settled.stderr, /requested a reviewer for #42\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+test('a check before the review-loop one leaves the owed row for the next stop', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  // The announce check fires on the last message alone and comes first, so this send-back names no obligation, and
+  // an obligation the session never heard of must not be consumed.
+  const announced = await stop({ last_assistant_message: 'I will start the review loop now.' });
+  assert.equal(announced.status, 2);
+  assert.match(announced.stderr, /announces work/u);
+  assert.doesNotMatch(announced.stderr, /#42/u);
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  // The next stop reads the same row again, because nothing consumed it, and names it.
+  const owed = await stop();
+  assert.equal(owed.status, 2);
+  assert.match(owed.stderr, /requested a reviewer for #42/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+test('the same owed row names the obligation on a host whose transcript the check folds', async (t) => {
+  const { stop, state, log, transcript } = owedProject(t);
+  log(owedRowOf());
+  // The turn holds a Human prompt and one assistant reply, so turnActions folds a `reply` action and the turn's last
+  // action is that reply. A step taken from the turn's last action alone would never reach the check here.
+  const first = await stop({ transcript_path: transcript(...REPLIED) });
+  assert.equal(first.status, 2, 'the payload step is no longer shadowed by the turn\'s reply');
+  assert.match(first.stderr, /^The review workflow requested a reviewer for #42\./u);
+  // The record governs supplied evidence, so the obligation is recorded exactly when the reason named it, and the
+  // next settled stop on the unchanged state is silent.
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+  const again = await stop({ transcript_path: transcript(...REPLIED) });
+  assert.deepEqual([again.status, again.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+// One send-back an obligation, whichever source named the step (docs/hooks.md#the-continuation-object). The turn and the
+// open row name the same obligation here, the turn's step wins the wording, and the obligation is recorded all the same:
+// a reminder that went out unrecorded would come back from that row at the next stop whose turn names no step.
+test('a step the turn itself named records its obligation, so the row behind it fires no second time', async (t) => {
+  // Attribution first: with no row in the log at all, this turn still earns the send-back, so the step under test
+  // comes from the transcript and not from a row. The record holds it even there, and the same turn is silent next
+  // time: the record governs the obligation on every stop where a step can be named, whichever source names it.
+  const bare = owedProject(t);
+  const alone = await bare.stop({ transcript_path: bare.transcript(...RAN_REVIEW()) });
+  assert.equal(alone.status, 2, 'the turn itself names the review step');
+  assert.match(alone.stderr, /^The review workflow requested a reviewer for #42\./u);
+  assert.deepEqual(readReviewNote(store(bare.state), 'ses_root').seen, OWES);
+  const twice = await bare.stop({ transcript_path: bare.transcript(...RAN_REVIEW()) });
+  assert.deepEqual([twice.status, twice.stderr], [0, ''], 'one send-back an obligation, with no row in the log at all');
+  const { stop, state, log, transcript } = owedProject(t);
+  log(owedRowOf());
+  const first = await stop({ transcript_path: transcript(...RAN_REVIEW()) });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /^The review workflow requested a reviewer for #42\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES, 'the turn named it, so the record holds it');
+  // The reviewer stayed undispatched, so the row is still open, and the next turn names no step of its own. Before this
+  // was recorded the row produced a second reminder for the one obligation.
+  const next = await stop({ transcript_path: transcript(...REPLIED) });
+  assert.deepEqual([next.status, next.stderr], [0, '']);
+  // A payload step of the same obligation is just as silent: the record, not the source, is what bounds it.
+  const payload = await stop({ review_evidence: { kind: 'dispatch', pr: 42, head: HEAD } });
+  assert.deepEqual([payload.status, payload.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+});
+
+// The reverse order of the case above, which it did not cover: the row is named first, and the turn names the same step
+// afterwards. The record holds the obligation either way, so the second source is silent either way — a record that
+// bound the supplied step alone would send a second reminder for the one obligation here (docs/hooks.md#the-continuation-object).
+test('an obligation named from the log is not named again by a later turn that holds the same step', async (t) => {
+  const { stop, state, log, transcript } = owedProject(t);
+  log(owedRowOf());
+  const first = await stop();
+  assert.equal(first.status, 2, 'the row names it first');
+  assert.match(first.stderr, /requested a reviewer for #42\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES);
+  // The reviewer is still undispatched, so the row is still open and this turn runs the command again and ends on its
+  // step. Both sources now name the one obligation, and the session has already been told of it.
+  const again = await stop({ transcript_path: transcript(...RAN_REVIEW()) });
+  assert.deepEqual([again.status, again.stderr], [0, ''], 'the turn names what the record already holds');
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen, OWES, 'and nothing is recorded twice');
+  // A step of another pull request from the same turn is its own obligation and is still named, so what the record
+  // suppresses is the obligation and not the source.
+  const other = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.equal(other.status, 2);
+  assert.match(other.stderr, /requested a reviewer for #43\./u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [42, 43]);
+});
+
+// With rows open for two pull requests, every stop but the first used to read the same newest row and suppress it, so
+// the older obligation stayed hidden until the newer left the window, while docs/dispatch-log.md promises deferral.
+test('a second stop names the obligation the first one deferred, not the one it already named', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf({ pr: 42, ts: new Date(Date.now() - 600_000).toISOString() }), owedRowOf({ pr: 43 }));
+  const first = await stop();
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /requested a reviewer for #43\./u, 'the newest obligation first');
+  const second = await stop();
+  assert.equal(second.status, 2, 'the deferred obligation reaches the session at a later stop');
+  assert.match(second.stderr, /requested a reviewer for #42\./u);
+  // #43 was told of first and nothing says it finished, so the send-back that names #42 names it beside it, by number.
+  assert.match(second.stderr, /told of #43 earlier/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [43, 42]);
+  // Both are now recorded, so a third stop on the unchanged log is silent.
+  const third = await stop();
+  assert.deepEqual([third.status, third.stderr], [0, '']);
+});
+
+// At capacity the record evicts its oldest entry, and an evicted obligation reads as never told. Driven through the
+// real hook and the real record, because the cycling is a property of the two together: the log keeps every row, so an
+// evicted one would be selected again and each reminder would cost another still-open entry.
+test('a record at capacity is read as owing nothing more from the log, so no announced row comes round again', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  const open = OBLIGATION_CAP + 1;
+  // One open row a pull request, oldest first, so the newest is the highest number and the stops walk down.
+  log(...Array.from({ length: open }, (each, at) =>
+    owedRowOf({ pr: at + 1, ts: new Date(Date.now() - (open - at) * 60_000).toISOString() })));
+  const named = [];
+  for (let at = 0; at < open; at += 1) {
+    const answer = await stop();
+    const shown = /requested a reviewer for #(\d+)\./u.exec(answer.stderr)?.[1];
+    if (shown) named.push(Number(shown));
+    else assert.deepEqual([answer.status, answer.stderr], [0, ''], `stop ${at + 1} named nothing`);
+  }
+  // Eight reminders, one a pull request, newest first; the ninth stop is silent rather than evicting #9's entry to
+  // name #1, which is what let an already announced row be named again.
+  assert.deepEqual(named, Array.from({ length: OBLIGATION_CAP }, (each, at) => open - at));
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), named);
+  assert.equal(readReviewNote(store(state), 'ses_root').seen.length, OBLIGATION_CAP);
+  // And it stays silent: no row is named a second time while the record is full.
+  const after = await stop();
+  assert.deepEqual([after.status, after.stderr], [0, '']);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), named);
+});
+
+// Two sources naming different pull requests, where the one the check prefers was already announced. Each candidate is
+// asked whether it is still pending before it may exclude the next source, so the obligation nothing has told the
+// session of is the one that reaches it; before that order, the announced candidate won the stop and was then cleared,
+// and the unseen one went unreported for as long as its rival kept being supplied.
+test('an announced payload step does not hide an unseen owed row of another pull request', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  const step = { kind: 'dispatch', pr: 77, head: OTHER };
+  // The session was told of #77 at an earlier stop, and that is the step the host keeps supplying.
+  const first = await stop({ review_evidence: step });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /requested a reviewer for #77\./u);
+  // Now a command of a later turn leaves an owed row for #42, which nothing has told the session of.
+  log(owedRowOf());
+  const next = await stop({ review_evidence: step });
+  assert.equal(next.status, 2, 'the unseen obligation reaches the session, not the announced one');
+  assert.match(next.stderr, /requested a reviewer for #42\./u);
+  assert.doesNotMatch(next.stderr, /reviewer for #77/u);
+  // #77 was told of first, so it rides along as a blocked sibling, by number, and both are now recorded once each.
+  assert.match(next.stderr, /told of #77 earlier/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [77, 42]);
+  // With both told of, the same pair of sources is silent again.
+  const quiet = await stop({ review_evidence: step });
+  assert.deepEqual([quiet.status, quiet.stderr], [0, '']);
+});
+
+test('an announced step the turn named does not hide an unseen owed row of another pull request', async (t) => {
+  const { stop, state, log, transcript } = owedProject(t);
+  // The session was told of #43 from its own turn at an earlier stop.
+  const first = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /requested a reviewer for #43\./u);
+  // A later turn runs the command for #43 again, so the turn still ends on that step, while an owed row for #42 waits.
+  log(owedRowOf());
+  const next = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.equal(next.status, 2, 'the told step of the turn no longer ends the check before the row is read');
+  assert.match(next.stderr, /requested a reviewer for #42\./u);
+  assert.doesNotMatch(next.stderr, /reviewer for #43/u);
+  assert.deepEqual(readReviewNote(store(state), 'ses_root').seen.map((each) => each.pr), [43, 42]);
+  // And once both are told of, the same turn and the same row are silent.
+  const quiet = await stop({ transcript_path: transcript(...RAN_REVIEW(43)) });
+  assert.deepEqual([quiet.status, quiet.stderr], [0, '']);
+});
+
+// A host that records no `dispatch` row can never close an owed one, so reading the log there would remind a session
+// that had dispatched its reviewer: a false reminder, which costs more than a missed one. The gate is the capability
+// the host adapter declares, never the host's name (docs/providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder).
+test('a host that records no dispatch row is never reminded from the log', async (t) => {
+  const { stop, state, log } = owedProject(t);
+  log(owedRowOf());
+  // Codex, which its payload's own `turn_id` names (lib/hosts/codex.mjs payloadMark), declares `dispatchRows` false.
+  const codex = await stop({ turn_id: 'turn-7', last_assistant_message: 'The review step is recorded.' });
+  assert.deepEqual([codex.status, codex.stderr], [0, ''], 'no owed read, so no reminder and nothing recorded');
+  assert.equal(readReviewNote(store(state), 'ses_root'), null);
+  // The same store, the same row, the same session: only the host differs, so the declared capability is what decided
+  // it. Claude Code records the closing row, so there the obligation is named.
+  const claude = await stop();
+  assert.equal(claude.status, 2);
+  assert.match(claude.stderr, /requested a reviewer for #42/u);
+  // A payload that carries a step is still handled on such a host, so the gate takes nothing away from a host that
+  // supplies one. This proves the handling and not the delivery: the field is injected here, and on Codex nothing
+  // fills it, since only OpenCode's bridge does and that adapter reads no transcript either
+  // (docs/providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder).
+  const { stop: other } = owedProject(t);
+  const supplied = await other({ turn_id: 'turn-8', review_evidence: { kind: 'dispatch', pr: 42, head: HEAD } });
+  assert.equal(supplied.status, 2);
+  assert.match(supplied.stderr, /requested a reviewer for #42/u);
+});

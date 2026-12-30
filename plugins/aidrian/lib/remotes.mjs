@@ -43,9 +43,10 @@ export const namesChange = (text, repo, pr) => new RegExp(`(?<![\\w./-])${repo.r
 export const repoFlag = (project, repo, options) =>
   (typeof repo === 'string' && repo !== '' && remoteRepos(project, options).some((each) => each !== repoName(repo)) ? ` --repo ${repo}` : '');
 
-// This repository's `owner/name`, from its origin, or null.
-export function originRepo(project) {
-  const { status, stdout } = readOriginUrl(project.root);
+// This repository's `owner/name`, from its origin, or null. `options` are the git read's, such as a hook's bounded
+// `timeout`, as repoFlag's are.
+export function originRepo(project, options) {
+  const { status, stdout } = readOriginUrl(project.root, options);
   return status === 0 ? repoName(stdout) : null;
 }
 

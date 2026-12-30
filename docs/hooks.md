@@ -47,7 +47,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code; OpenCode (native summary context); not Codex, which [discards the hook's plain stdout](providers/codex.md#the-compaction-checklist-does-not-reach-codex) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session already costs more per call | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`) |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode with [session guards](providers/opencode.md#optional-session-guards), handoff reporting only | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -2904,6 +2904,10 @@ On Codex, whose rollout is not read, and on OpenCode, which reads no transcript 
 it is silent: nothing there derives a draft from the turn, so no send-back follows one.
 What obliges the session on those hosts is the project's own rule and the line
 [`aidrian pr checks`](config.md#keys) prints on a green draft, which every host runs the same way.
+The review step itself, as against a draft, reaches this check from the turn when the turn ends on one, else from the
+payload, else from an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row
+of the session (`lib/dispatch-owed.mjs`) on a host whose adapter declares `dispatchRows`, which today is Claude Code
+and OpenCode.
 It runs after the announce check and before the merge hand-back check.
 
 The file-backed Stop uses one regular descriptor and captures its end once. It scans backwards to the last qualifying
@@ -2944,8 +2948,21 @@ starts reviewers or approves work. The session must recheck scope, ownership and
 against the reported commit before continuing the existing review, never duplicating a dispatch.
 An earlier request to pause or only report still governs, even if a reminder appears.
 
-On a host with no transcript to read, the review step reaches the hook as the payload's `review_evidence` instead,
-which carries the stage, the pull request and the commit and nothing else. Each such obligation sends the turn back
+Where the turn does not end on its own review step, the step reaches the hook as the payload's `review_evidence`,
+which carries the stage, the pull request and the commit and nothing else. A host with no transcript to read supplies
+it from the turn it saw, where its adapter has something that watches the turn: OpenCode's bridge fills that field, and
+nothing fills it on Codex, which also reads no transcript, so this check reaches a native Codex session from no source
+at all ([its limits](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder)). Where the payload carries none, the hook reads it from an open
+[`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the stopping session
+instead: the row `aidrian pr review` minted before it printed a dispatch step, which no later `dispatch` row of the
+session's main thread closed. It is the only way an obligation from an earlier turn reaches a check that reads this turn
+alone, and it happens on a host whose adapter declares `dispatchRows`, including one whose transcript this check folds:
+a `dispatch` row is the only thing that closes an owed row, so where a host writes none, as
+[Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder) writes none, the read is off and a session that
+dispatched its reviewer is not reminded anyway. What closes such a row is
+a dispatch, not the dispatch of the reviewers the step named, so the send-back asks for the same recheck rather than
+claiming the work is undone; the row's own page states what it does not prove, the bounded read and the fail-open list.
+A turn that ends on its own review step uses that step and never the payload's. Each such obligation sends the turn back
 once: the [continuation object](#the-continuation-object) records it in the project's continuation store, so the same
 evidence after the host's own process restarted, or after the session resumed, adds no second send-back. A changed
 commit, a changed stage or another pull request is its own obligation and is still named. That send-back also names
@@ -2963,10 +2980,37 @@ name each suppress nothing: the obligation is owed again, since a missed reminde
 Nothing is recorded on a stop a hook caused, where the check never reads the evidence, or with `github.reviewLoop`
 off, where no send-back could follow. A write the disk refuses records nothing and costs no check its send-back.
 
-Only the send-back that names the obligation records it. The record is read before the checks run and written by the
+Only the send-back that names the obligation records it, and it records it whichever source named the step: the turn, the
+payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row. The
+record then governs the obligation and not the source, in both directions: an obligation it holds is named no second
+time, whichever source names that step next. The same obligation reaches one stop from the turn and the next from a row
+of the log, or the other way round, so a record that bound one source alone would send a second reminder for one
+obligation whenever the sources swapped places. The record is read and written on every stop where a step can be named,
+including one with neither a step in the payload nor an owed row, where the turn's own step is the only source:
+reading without writing would leave such a step repeatable, and writing without reading would suppress nothing.
+Neither happens
+on a stop a hook caused, or with the review loop off, where this check never names a step at all. The store itself is
+opened only once a check asks about a step, so a stop that names none opens none.
+What the source still decides is the wording the record adds, the blocked siblings and the issued
+briefs below, which ride a supplied step alone. The record is read before the checks run and written by the
 review-loop check itself, so a check before it in the order, such as the [announce check](#announced-work), which fires
-on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation: the
-next idle still names it. The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
+on a host with no transcript from the turn's last message alone, ends the turn without consuming the obligation.
+The stop that send-back causes does not name it either, for two reasons that are about a caused stop rather than about
+this obligation: a caused stop runs a check only where the turn's own transcript shows which check already sent it back
+([send-backs per turn](#send-backs-per-turn)), so on a host that writes none, or with no transcript to read, no check
+runs on it at all; and this check names no review step on a caused stop even where one does run.
+What that leaves is an obligation nothing has consumed, and no promise that anything names it later.
+Whether it is named again depends on its source still naming it at some later settled stop, which is not guaranteed.
+An open `dispatch_owed` row stays in the log, but a later settled stop reads that log only when nothing it is given
+names a step still pending, and once the record is full that read still happens and withholds every row it finds, so
+the row is a source that outlives the turn rather than a reread any stop promises.
+A step only the turn held is gone once a new turn begins, and a step only the payload held returns only while the host
+still supplies it.
+A session that replies again after the announce send-back and goes idle inside that turn may also reach no further
+stop at all until something wakes it.
+So the obligation is not consumed, and it may still never be named: that is what telling checks apart by their own
+send-backs costs, and it is why the row, which outlives the turn, is the source that survives this.
+The host's own answer ([OpenCode](providers/opencode.md#hooks)) and this record hold
 together; the record backs that answer across a restart rather than replacing it.
 
 A send-back a new obligation earns names the blocked siblings beside it: one entry a pull request, each as the session

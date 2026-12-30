@@ -10,9 +10,14 @@
 // - The review-loop check (lib/stop-review-loop.mjs): under config.json `github.reviewLoop` "auto", the turn opened or
 //   updated a draft pull request and ran no review after it, as lib/transcript-actions.mjs turnActions reads the turn since the
 //   Human's last prompt. The agent is sent back to run the `pr-review-loop` skill. It comes third: work the run still
-//   owes comes before the wording of its report. It reads Claude Code transcripts only. A host with no transcript reader
-//   supplies the turn's review step as `review_evidence` instead, and the continuation object (lib/continuation.mjs)
-//   records each obligation this check names, so the same evidence after the host's process restarted sends the turn
+//   owes comes before the wording of its report. The draft half reads Claude Code transcripts only. The review step
+//   reaches it as the payload's `review_evidence`, which a host with no transcript reader supplies from the turn's own
+//   step, or, where the payload carries none, from an open `dispatch_owed` row of this session (lib/dispatch-owed.mjs):
+//   the row `aidrian pr review` minted before it printed a dispatch step, which no later `dispatch` row of the
+//   session's main thread closed, which is how an obligation from an earlier turn reaches a check that folds this turn
+//   alone. On every host, a turn that ends on its own review step uses that step instead. The continuation object
+//   (lib/continuation.mjs) records each obligation this check names, so the same evidence after the host's process
+//   restarted, or an unchanged log at the next stop, sends the turn
 //   back no second time. A check before this one in the order ends the turn without consuming the obligation.
 //   Such a host also supplies the dispatches it made as `dispatch_evidence`, each the child session and the handoff
 //   file its brief named, and the same send-back names them and the briefs issued before them, so a session whose
@@ -120,7 +125,7 @@ async function stopWithTranscript(input, project, config, host, reader) {
   const settled = input.stop_hook_active === false;
   const caused = input.stop_hook_active === true;
   if (settled || caused) {
-    const review = await obligations(project, config, input);
+    const review = await obligations(project, config, input, host);
     const transcript = host.capabilities.transcripts === false ? null : reader;
     const hasReply = typeof review.input.last_assistant_message === 'string' && review.input.last_assistant_message.trim();
     const payload = transcript && !hasReply
@@ -183,8 +188,9 @@ export const handle = withAttemptWarning('Stop', body);
 if (isMain(import.meta.url)) await runHook(handle);
 
 // The payload the checks read, the callback that records the obligation it names, and the obligations the session was
-// told of before that this one does not supersede, as `{ input, announced, siblings }`. On a
-// host that supplies the turn's review step as `review_evidence`, because it has no transcript to read it from, the
+// told of before that this one does not supersede, as `{ input, announced, siblings }`. The review step is the
+// payload's `review_evidence`, which a host with no transcript to read it from supplies, else the one an open
+// `dispatch_owed` row of this session names (owedStep). The
 // continuation object (lib/continuation.mjs) carries that obligation in the payload only while the session has not been
 // told about it: an obligation already recorded, including one a restarted host process supplied again, reaches the
 // checks as null. The record itself is written by `announced`, which only the branch of the review-loop check that
@@ -196,32 +202,104 @@ if (isMain(import.meta.url)) await runHook(handle);
 // named again by the reminder a newer one earns; naming one records nothing, since it is in the record already.
 // Nothing is read or recorded on a stop a hook caused, where that check never reads the
 // evidence, or with the review loop off, where no send-back could follow. Every other payload is the host's own.
-async function obligations(project, config, input) {
-  const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null };
-  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto' || !input.review_evidence) return none;
+async function obligations(project, config, input, host) {
+  const none = { input, announced: null, siblings: [], dispatches: [], earlier: [], announcedDispatch: null, told: null };
+  if (input.stop_hook_active !== false || config.github.reviewLoop !== 'auto') return none;
+  // With no step in the payload, the review step an open `dispatch_owed` row of this session names
+  // (lib/dispatch-owed.mjs): the row `aidrian pr review` minted before it printed the step, which no later `dispatch`
+  // row of the session's main thread closed. It is read before the record is, so a stop with nothing owed opens no
+  // store, and `unread`, which says which read failed, is ignored knowingly: the only channel this hook has is the log
+  // that read could not read. A row from an earlier turn is how this check sees an obligation at all, since the turn it
+  // folds holds the current one alone.
   const { projectStore } = await import('../lib/handoff-continue.mjs');
-  const { blockedSiblings, earlierDispatches, pendingDispatches, pendingObligation, recordDispatches, recordObligation } =
-    await import('../lib/continuation.mjs');
-  const store = projectStore(project, config);
-  const review_evidence = pendingObligation(store, input.session_id, input.review_evidence);
+  const { blockedSiblings, earlierDispatches, obligationsHeld, OBLIGATION_CAP, pendingDispatches, pendingObligation,
+    recordDispatches, recordObligation } = await import('../lib/continuation.mjs');
+  // Opened on first use alone: projectStore asks git which checkouts the project has, so a stop with nothing supplied
+  // and nothing owed pays for no git call. Every read and write below shares this one store.
+  let opened;
+  const store = () => (opened ??= projectStore(project, config));
+  // The record is what the owed read selects against, so the row it answers is the newest obligation this session has
+  // not been told of, never one the record already holds (lib/dispatch-owed.mjs). The review-loop check asks the same
+  // predicate about the step it settles on, whichever source gave it, so an obligation the record holds is named no
+  // second time by a turn that names it again. It is handed over even where nothing is supplied and no row is owed,
+  // because that is exactly the stop where a turn's own step would otherwise repeat a reminder the record already
+  // holds; it reads nothing until the check calls it, so a stop with no step at all still opens no store.
+  const told = (obligation) => pendingObligation(store(), input.session_id, obligation) === null;
+  // The log is read only on a host that declares it records a `dispatch` row, since that row is the only thing that
+  // closes an owed one: where none is ever written, every owed row would stay open and a session that did dispatch its
+  // reviewer would be reminded anyway, which is the false reminder this design exists to avoid. The capability is the
+  // host adapter's own, never its name, so shared code branches on no host (test/host-coupling.test.mjs).
+  const owedRead = host.capabilities.dispatchRows === true;
+  // What the log's own selection asks: the step above, and, before it, whether the record is full. The record keeps its
+  // newest OBLIGATION_CAP obligations, so one more reminder drops the oldest, which then reads as never told: the log
+  // still holds its row, the next stop selects it again, and each reminder evicts another entry that is still open, so
+  // a session with more open rows than the record can hold would hear them in a circle.
+  // What this counts is the entries the note holds, never the obligations still open: an entry stays counted after a
+  // dispatch closed its row and after a newer head superseded it, and the note lives a day from its last write, not
+  // from each entry's. So a session told of OBLIGATION_CAP obligations inside one note's life reads as owing nothing
+  // more from this log until that note expires, however many of those rows have since been closed, and an owed row
+  // minted just after the last of those reminders can lose most of its own day. Nothing here counts closures, and no
+  // gate is added for that: the cost is a missed reminder and never a false one, and the pull request states it as a
+  // residual (docs/working-agreement.md#rules-for-every-change).
+  // It is asked only once the read has a row it would otherwise answer, so a stop with nothing owed still opens no
+  // store. A step the host supplies is not gated: that record and its cap are older than this read, and nothing in
+  // this log decides them.
+  const owedTold = (obligation) =>
+    obligationsHeld(store(), input.session_id) >= OBLIGATION_CAP || told(obligation);
+  // A candidate is asked whether it is still pending before it may exclude the next source, never after. A supplied
+  // step the session has already been told of used to stop the log from being read and was then cleared below, so a row
+  // naming another pull request, which nothing had told the session of, went unreported for as long as the host kept
+  // supplying that step. The order is the whole fix: the same reads, asked in the order that lets an unseen obligation
+  // through.
+  const pendingPayload = input.review_evidence && !told(input.review_evidence) ? input.review_evidence : null;
+  const supplied = pendingPayload ?? (owedRead ? await owedStep(project, config, input, owedTold) : null);
+  // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
+  // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
+  // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings
+  // and the issued briefs, which stay empty here.
+  if (!supplied) return { ...none, told, announced: (step) => recordObligation(store(), input.session_id, step) };
+  // The synthesized step passes the same pending read the payload's does, so a second stop on an unchanged log is
+  // silent: the record, not the log, is what bounds the reminder to one.
+  const review_evidence = pendingObligation(store(), input.session_id, supplied);
   // The dispatch record of the same store: the briefs this session issued and has not been told of, which only the
   // send-back that names them records. They ride the same send-back, so a payload with no review step reads and
   // records nothing.
-  const dispatches = pendingDispatches(store, input.session_id, input.dispatch_evidence);
+  const dispatches = pendingDispatches(store(), input.session_id, input.dispatch_evidence);
   return {
     input: review_evidence === input.review_evidence ? input : { ...input, review_evidence },
-    announced: (step) => recordObligation(store, input.session_id, step),
+    // Called for the step the reason names, whichever source gave it: a step the turn itself named may be the very
+    // obligation an open row holds, and a reminder that went out unrecorded would come back from that row at the next
+    // stop with no transcript step (docs/hooks.md#review-loop-check promises one send-back an obligation). Nothing is
+    // recorded where no store was opened, which is a stop with neither a supplied step nor an owed row, exactly as before.
+    announced: (step) => recordObligation(store(), input.session_id, step),
     // Read before the check runs, as the record is, so the reason names what the record held before this obligation.
-    siblings: blockedSiblings(store, input.session_id, review_evidence),
+    siblings: blockedSiblings(store(), input.session_id, review_evidence),
     dispatches,
-    earlier: earlierDispatches(store, input.session_id, dispatches),
-    announcedDispatch: (sent) => recordDispatches(store, input.session_id, sent),
+    earlier: earlierDispatches(store(), input.session_id, dispatches),
+    announcedDispatch: (sent) => recordDispatches(store(), input.session_id, sent),
+    // The same read the owed selection uses, for the step the check settles on, whichever source gave it: the record
+    // bounds the reminder to one an obligation, and a step the turn named again after its send-back is that same
+    // obligation. It reads only; the write is `announced`, from the branch that names the step.
+    told: (step) => pendingObligation(store(), input.session_id, step) === null,
   };
+}
+
+// The review step an open `dispatch_owed` row of the stopping session names, or null: the obligation alone, which is
+// the three fields the record's own shape validates, with no repository name and no text, so nothing a row carries
+// reaches the model as words (lib/review-dispatch.mjs). `told` says the session already heard an obligation, so the
+// answer is the newest one it has not. A read it cannot stand behind yields null, and the stop goes on.
+async function owedStep(project, config, input, told) {
+  try {
+    const { owedObligation } = await import('../lib/dispatch-owed.mjs');
+    return owedObligation(project, config, input.session_id, { seen: told }).obligation;
+  } catch {
+    return null;
+  }
 }
 
 // The reason of the first of the four checks that sends this stop back, or null. On a stop a hook caused, a check runs
 // only when sentBack lets it. `transcript` is a captured descriptor reader, or null on a host without a transcript.
-function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [] }) {
+function checkReason(input, transcript, config, host, review = { announced: null, siblings: [], dispatches: [], earlier: [], told: null }) {
   const { names } = config;
   const { reviewLoop } = config.github;
   const settled = input.stop_hook_active === false;
@@ -248,7 +326,8 @@ function checkReason(input, transcript, config, host, review = { announced: null
   const checks = [
     [ANNOUNCE_LEAD, () => announcedWork(input, null, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
     [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced,
-      siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch })],
+      siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch,
+      told: review.told })],
     [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, null, turn(), { human: names.human, unread })],
     [HAND_BACK_LEAD, () => handBack(input, null, { human: names.human }) ?? (unread() ? inboxOwed(input, null, { human: names.human }) : null)],
   ];

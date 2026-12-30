@@ -7,6 +7,12 @@
 // The turn is what lib/transcript-actions.mjs turnActions reads: since the Human's last prompt, so a draft opened before the
 // Human wrote, such as before a request to stop, never counts. Pure: the hook passes in the payload and the actions.
 //
+// The review step it names comes from the turn when the turn ends on one, and from the payload otherwise, whether a
+// transcript was read or not: a settled turn normally ends on a reply, so the turn's last action is a step only where
+// turnActions appended one. The payload's step is the one a host with no transcript reader supplies, and the one the
+// Stop hook reads from an open `dispatch_owed` row of this session (lib/dispatch-owed.mjs), which is how an obligation
+// from an earlier turn reaches a check that reads this turn alone.
+//
 // A background task of the session's own still running does not hold the check. A turn that relays several task results
 // at once is where a draft or a dispatch the same message names slides past, so it is the turn this check exists for,
 // and the end of a task discharges no review the turn still owes. The reminder names a running task among the reasons
@@ -18,8 +24,8 @@ const DISPATCH_LEAD = 'The review workflow requested a reviewer for #';
 const RUNNING_LEAD = 'The review workflow has an unfinished split review for #';
 export const reviewStepFeedback = reason => reason.startsWith(DISPATCH_LEAD) || reason.startsWith(RUNNING_LEAD);
 
-// Whether `reason`, the text of one Stop send-back, told the session about a supplied review step, so the obligation it
-// named is on the continuation record now (lib/continuation.mjs recordObligation). A host that supplies the step and
+// Whether `reason`, the text of one Stop send-back, told the session about a review step, so the obligation it
+// named is on the continuation record now (lib/continuation.mjs recordObligation), whichever source named that step. A host that supplies the step and
 // keeps its own "supplied once a turn" map reads this before it commits that map: any of the other checks may win the
 // stop instead, and on a host with no transcript nothing re-derives the step from the turn, so a map committed on
 // supply alone would drop the obligation for the rest of the turn (opencode/bridge.mjs). Several hooks' reasons reach
@@ -38,27 +44,52 @@ export const reviewStepTold = (reason) => typeof reason === 'string' &&
 // turnActions), so a draft after a review is a new pull request, or an update of another. The reason names every draft
 // still owed, once each, by its number, or as one with no number shown, so its one send-back in the turn asks for each.
 const pullOf = (action) => (Number.isSafeInteger(action?.pr) && action.pr > 0 ? action.pr : null);
+// Whether `action` is a review step this check can name: the stage, the pull request and the full head a review
+// command's own result carries (lib/review-dispatch.mjs reviewEvidence). One test, applied to the turn's last action as
+// well as to the step, so a turn that ends on a reply, which every settled turn normally does, no longer shadows a step
+// the payload supplies. It weakens no guard: the step is tested exactly as before.
+const reviewStep = (action) => pullOf(action) !== null && ['dispatch', 'running'].includes(action.kind)
+  && typeof action.head === 'string' && /^[a-f0-9]{40}$/u.test(action.head);
 const SETTLES = new Set(['review', 'merge']);
 const samePull = (a, b) => a === null || b === null || a === b;
 export function reviewLoopOwed(input, actions, { reviewLoop, human = 'the Human', announced = null, siblings = [],
-  dispatches = [], earlier = [], announcedDispatch = null } = {}) {
+  dispatches = [], earlier = [], announcedDispatch = null, told = null } = {}) {
   if (reviewLoop !== 'auto') return null;
   const draft = draftReminder(actions, human);
-  const fromTranscript = actions?.at(-1);
+  // The turn's own step, when the turn ends on one: turnActions appends it after the actions it folded, so a last
+  // action that is no review step means the turn holds none, and the payload's step is read instead.
+  // The record governs the obligation and not the source that named it, for the message as well as for the write: a
+  // step the turn names again, after a send-back this session already heard for that pull request, stage and head,
+  // would otherwise be a second reminder for one obligation. `told` is the caller's read of the same record `announced`
+  // writes, so the two cannot disagree; a stop whose caller opened no store passes none, and records and suppresses
+  // nothing, as before (scripts/hook-stop.mjs obligations, docs/hooks.md#the-continuation-object).
+  //
+  // It is asked of each candidate before that candidate may exclude the next source, never after. A step the turn named
+  // that the session has already heard of used to win the stop and then end it, so a step the payload carried for
+  // another pull request, unseen, went unreported behind it. The turn's step still wins where it is still pending.
+  const last = actions?.at(-1);
+  const named = reviewStep(last) ? last : null;
+  const fromTranscript = named && !told?.(named) ? named : null;
   const step = fromTranscript ?? input.review_evidence;
-  if (input.stop_hook_active !== false || !pullOf(step) || !['dispatch', 'running'].includes(step.kind) ||
-      typeof step.head !== 'string' || !/^[a-f0-9]{40}$/u.test(step.head)) return draft;
+  if (input.stop_hook_active !== false || !reviewStep(step)) return draft;
+  if (told?.(step)) return draft;
   const lead = step.kind === 'running' ? RUNNING_LEAD : DISPATCH_LEAD;
-  // The dispatch record governs supplied evidence alone, as the siblings do, so a transcript step names neither.
+  // The briefs the record names ride a supplied step alone, as the siblings do, so a step the transcript gave names
+  // neither: what the record holds for either is the obligation itself, recorded below.
   const issued = fromTranscript ? '' : briefs(dispatches, earlier);
   const reminder = `${lead}${step.pr}. Recheck scope, ownership and the current head against ${step.head}. ` +
     'Continue the existing review only if authorized and still pending on that head. Stop for a pause, cancellation, report-only request, missing owner or approval. Never repeat a dispatch.' +
-    // The siblings are the record's, which governs supplied evidence alone, so a transcript step names none: the turn
-    // it reads is the whole evidence there.
+    // The siblings are the record's wording for a supplied step, so a step the transcript gave names none: the turn it
+    // reads is the whole evidence there.
     (fromTranscript ? '' : besides(siblings, step.pr)) + issued;
-  // The reason is this payload's evidence, not the transcript's, so the caller may record the obligation it names: only
-  // a reason this function returns reaches the session, and only this branch names the step (lib/continuation.mjs).
-  if (!fromTranscript) announced?.(step);
+  // The obligation this reason names is recorded whichever source named it: only a reason this function returns reaches
+  // the session, and only this branch names a step, so the record holds exactly what the session was told
+  // (lib/continuation.mjs). A step the turn itself named may be the obligation an open `dispatch_owed` row holds, and a
+  // reminder that went out unrecorded would come back from that row at the next stop whose turn names no step, against
+  // the one send-back an obligation that docs/hooks.md#review-loop-check promises. What the source still decides is the
+  // wording: the siblings and the briefs above ride a supplied step alone. The caller records nothing where it opened no
+  // store, which is a stop with neither a supplied step nor an owed row (scripts/hook-stop.mjs obligations).
+  announced?.(step);
   if (issued) announcedDispatch?.(dispatches);
   return draft ? `${draft} ${reminder}` : reminder;
 }

@@ -493,10 +493,35 @@ export async function runReview(args, config, project, deps = {}) {
       const { recordSignal, roundLimitSignal } = await import('../lesson-signals.mjs');
       recordSignal(project, roundLimitSignal({ repo: result.repo, pr: result.pr, maxRounds: result.max_rounds, rounds: result.round, ...sessionIdentity(deps.env ?? process.env) }), { config });
     }
+    // The step the command names, as a row, before it is printed: a completion artifact cannot record work never
+    // started, which is the whole point of the row (lib/dispatch-owed.mjs). A failure to write one is a missed
+    // reminder, never a lost result, so the step still prints exactly as it would with no row at all. `console.log`
+    // can throw on a closed pipe, as under `| head`, so a row may stand for a step no session read: one reminder that
+    // asks for a recheck, bounded by the continuation record, and named in the pull request body.
+    if (result.status === 'dispatch') await mintOwed(result, project, config, deps.env ?? process.env);
     console.log(JSON.stringify(result, null, 2));
     return EXIT[result.status] ?? 1;
   } catch (error) {
     console.error(`aidrian pr review: ${error.message}`);
     return 1;
+  }
+}
+
+// Appends the `dispatch_owed` row of a printed dispatch step, or writes none: with telemetry off, where the host names
+// no session to join the closing `dispatch` row to, or where the append itself fails. The row carries the result's own
+// repository, pull request and head, and whether the session's main thread ran the command, never the host's name for
+// an agent (lib/dispatch-owed.mjs owedRow). On a host whose adapter answers no agent name, every row is minted
+// main-thread, and what keeps a subagent's step from the root session is that its shell carries its own session id:
+// owedRow's comment states what a host that breaks that has to do.
+async function mintOwed(result, project, config, env) {
+  try {
+    const { appendEvent, stamp } = await import('../dispatch-log.mjs');
+    const { owedRow } = await import('../dispatch-owed.mjs');
+    const { session, agent } = sessionIdentity(env);
+    if (typeof session !== 'string' || session === '') return;
+    appendEvent(project, config, owedRow({ ts: stamp(Date.now()), session, mainThread: agent === null || agent === undefined,
+      repo: result.repo, pr: result.pr, head: result.head }));
+  } catch {
+    // A row the state folder refuses costs the session one reminder, never its review step.
   }
 }

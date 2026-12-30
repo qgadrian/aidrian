@@ -361,6 +361,13 @@ export default {
     sessionStartedAt: (input) => idTime(input.session_id),
     // Codex keeps its own transcript format, which lib/transcript.mjs does not read.
     transcripts: false,
+    // Codex has no Agent tool, so the hook that writes a `dispatch` row never runs here and the log holds none
+    // (docs/providers/codex.md). A `dispatch_owed` row of a Codex session could therefore never be closed, and a
+    // session that did dispatch its reviewer would be reminded all the same, so the owed read is off here
+    // (lib/dispatch-owed.mjs). With `transcripts` false above and no bridge of its own to fill a payload's
+    // `review_evidence`, which only OpenCode's does, the review-loop check reaches a native Codex session from no
+    // source at all; docs/providers/codex.md states that limit rather than this file claiming a reachable step.
+    dispatchRows: false,
     trackerGuard: {
       verified: 'source',
       evidence: 'rust-v0.166.0 source, a live codex exec call of the Linear app, and a recorded payload; no live hook has run',

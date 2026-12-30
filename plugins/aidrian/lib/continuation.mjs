@@ -8,7 +8,11 @@
 // host's own process (plugins/aidrian/opencode/bridge.mjs `reviewTurns`), which forgets it when the process restarts or
 // the session resumes. The record in the project's continuation store (lib/handoff-markers.mjs `review-<session>.json`)
 // backs that answer across a restart; it does not replace it, and the two hold together. A host with a transcript reader
-// keeps reading its own send-backs instead (lib/transcript.mjs SENT_BACK): the record only governs supplied evidence.
+// keeps reading its own send-backs instead (lib/transcript.mjs SENT_BACK), so inside one turn the record decides nothing
+// there. Across turns it decides on every host: the obligation of any reason that named a step is recorded, because the
+// same obligation can reach the next stop from a `dispatch_owed` row of the log instead of from the turn
+// (lib/dispatch-owed.mjs), and one send-back an obligation is the promise. What stays the supplied step's alone is the
+// wording the record adds: the blocked siblings and the briefs issued (lib/stop-review-loop.mjs).
 //
 // An obligation is kept conservatively. A repeat within a day of the same pull request, stage and head is dropped, while
 // a changed head, a changed stage or another pull request is its own obligation: a false send-back costs more than a
@@ -86,6 +90,13 @@ export function blockedSiblings(store, session, evidence, { now = Date.now() } =
   }
   return [...byPull.values()];
 }
+
+// How many obligations the record holds for `session`, at most OBLIGATION_CAP. A caller that would earn one more
+// reminder than the record can hold reads this first: noteReview keeps the newest OBLIGATION_CAP entries, so recording
+// another drops the oldest, and an obligation no longer in the record reads as never told and can be named again, each
+// reminder costing another still-open entry. Reads only, and 0 wherever the record is empty, refused, unreadable or
+// another session's, so a record it cannot read holds nothing back.
+export const obligationsHeld = (store, session, { now = Date.now() } = {}) => seenBy(store, session, now).length;
 
 // Records the obligation `evidence` names as one `session` has now been told about, so no later idle names it again.
 // Returns the file, or null when it records nothing: evidence that names no obligation, one already recorded, a refused

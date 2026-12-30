@@ -5,7 +5,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -283,7 +283,7 @@ test('a check that takes the target away, or moves the folder on the way to it, 
   }
 });
 
-test('a target the run cannot write to is refused before anything is mutated, and one locked while the check ran still comes back', (t) => {
+test('a target the run cannot write to is refused before anything is mutated, and one locked while the check ran comes back in its bytes and says the mode did not', (t) => {
   // process-proof: what a write may do to a file is the filesystem's own answer, and only a real file has permissions.
   const { dir, source } = repo(t);
   // Read-only before the run: the write bit is none of git's business, so `git status` calls the tree clean and the
@@ -291,6 +291,7 @@ test('a target the run cannot write to is refused before anything is mutated, an
   chmodSync(path.join(dir, 'src/app.mjs'), 0o400);
   let refused;
   let ran;
+  let left;
   try {
     // process-proof: opening the file for writing is the run's own step, and a refusal there is an exit status of its own.
     refused = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, ...CHECKS_SOURCE]);
@@ -299,6 +300,9 @@ test('a target the run cannot write to is refused before anything is mutated, an
     // handle carries the right to write from the moment it was opened, so the restore is not at the mercy of a check.
     // process-proof: a handle opened before a check and written through after it is an order only a real run has.
     ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, 'locks.mjs']);
+    // Read before the reset below, which is this fixture's own doing and not the run's: what the run left is the mode
+    // the check set, and a caller has no such `finally`.
+    left = statSync(path.join(dir, 'src/app.mjs')).mode & 0o777;
   } finally {
     // Writable again before the file is read or removed, whatever the runs left.
     chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
@@ -306,9 +310,15 @@ test('a target the run cannot write to is refused before anything is mutated, an
   assert.equal(refused.status, 2, refused.stdout + refused.stderr);
   assert.match(refused.stderr, /^mutate: src\/app\.mjs could not be opened to write to it \(EACCES\)\. Nothing was mutated$/mu);
   assert.doesNotMatch(refused.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
-  assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  // The bytes come back through the handle, which carries the right to write from the moment it was opened, so the
+  // mode the check took away stops no restore. It does stop the verdict: the tree is not as this run found it while
+  // the file is one a caller cannot write, so the run says which mode went where and ends at 3, and the mode is left
+  // for a person rather than written over, as another writer's byte would be.
+  assert.equal(ran.status, 3, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /^mutate: src\/app\.mjs holds the bytes this run read again, but the check that just ran changed its mode from 0600 to 0400: the mode is left as it is, because one this run did not set is no more its own to write over than a byte would be\. Put the mode right by hand$/mu);
   assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away$/mu);
   assert.equal(source(), SOURCE, 'the file is back, though the check took the write bit away while it ran');
+  assert.equal(left, 0o400, 'the mode the check set is left as it is');
 });
 
 test('a write the check made while it ran stops the run before the mutation, and that write stays on disk', (t) => {

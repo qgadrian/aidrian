@@ -11,8 +11,8 @@
 // Exit: 0 when the mutation changed the file and the check went from passing to failing, which is the case pinning the
 // fix; 1 when the check passed with the fix taken away, which is a case that pins nothing; 2 when nothing was mutated,
 // including when the check did not pass before the mutation, where whatever it says afterwards is not about it; and 3
-// when the file was left other than this run found it, still mutated or holding what something else wrote, which
-// outranks whatever the check said.
+// when the file was left other than this run found it, still mutated, holding what something else wrote, or under a
+// name or a mode the check changed, which outranks whatever the check said.
 //
 // It refuses to start unless `git status --porcelain` prints nothing, by the rule in docs/test-practice.md, Keep the
 // evidence of a run: a restore from the index would take the session's own uncommitted work with the mutation, and a
@@ -219,10 +219,14 @@ function restore() {
   return false;
 }
 
-// The file holds what this run found; whether the **name** still leads to it is a second question, and the answer is no
-// wherever the check moved the target aside, left a link in its place, or gave it a second name. The bytes are back in
-// the file this run mutated either way, and that is all a restore can do, but the tree is then not as this run found
-// it, so it says so and counts as no restore: what is left for a person to put right is the name, not the content.
+// The permission bits of a mode, as a person reads them, so a message about one names what `chmod` takes.
+const bits = (mode) => (mode & 0o7777n).toString(8).padStart(4, '0');
+
+// The file holds what this run found; whether the **name** still leads to it, and whether the file is still the one a
+// caller can use, are two further questions, and the answer is no wherever the check moved the target aside, left a
+// link in its place, gave it a second name, or changed its mode. The bytes are back in the file this run mutated in
+// every one of those cases, and that is all a restore can do, but the tree is then not as this run found it, so it
+// says so and counts as no restore: what is left for a person to put right is the name or the mode, not the content.
 function named() {
   let there;
   let leads;
@@ -236,7 +240,17 @@ function named() {
     return false;
   }
   const itself = there.dev === kind.dev && there.ino === kind.ino;
-  if (there.isFile() && there.nlink === 1n && itself && leads === real) return true;
+  if (there.isFile() && there.nlink === 1n && itself && leads === real) {
+    // The one file, under its own name, holding the bytes this run read: all that is left is its mode. A check that
+    // took the write bit away, or the execute bit, leaves a file a caller cannot use as it found it, and a verdict of
+    // 0 would say the tree is as this run found it when it is not. The mode is not put back: one this run did not set
+    // is another writer's doing just as a byte is, and the restore writes over no such thing.
+    if (there.mode !== kind.mode) {
+      process.stderr.write(`mutate: ${file} holds the bytes this run read again, but the check that just ran changed its mode from ${bits(kind.mode)} to ${bits(there.mode)}: the mode is left as it is, because one this run did not set is no more its own to write over than a byte would be. Put the mode right by hand\n`);
+      return false;
+    }
+    return true;
+  }
   const what = itself && leads !== real ? 'moved the folder on the way to it'
     : there.isFile() && there.nlink > 1n ? `gave it ${there.nlink} names`
       : 'put something else there';

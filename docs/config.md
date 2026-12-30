@@ -1867,17 +1867,19 @@ and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 
 **Residuals, stated rather than fixed.** They share one cause: the write is bound to values read before it, never to the
 comparison whose findings it retires. Each one below is that property seen from a different side, and each reopens on its own
-condition. They do not all close the same way. The first is **local**: what it compares, the items the read was over, is in the
-record, and every cooperating writer needs the record's own lock, so a comparison under that lock cannot be interleaved with and
-closes it, the way the triage check beside it already works. The other two are **of the forge**: a head, a base, and a patch all
-live outside the record, so no value read before the write settles them, and comparing one more would be the next round of the
-same edge.
+condition. They do not all close the same way, and the two below that can close are **local**, each in its own way. The patch a
+read was of is a file this command writes, so a per-read artifact settles it. The items a read was over are in the record, and
+every cooperating writer needs the record's own lock, so a comparison under that lock cannot be interleaved with and settles
+them, the way the triage check beside it already works. Only the window before the write is **of the forge**: the head, the base
+and the comparison all live outside the record, so no value read before the write settles it, and comparing one more would be
+the next round of the same edge.
 What is at stake is the product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status`
 drops a retired item from `owed` exactly as it drops an answered one, so a wrong retirement is invisible to the gate. A reader
 has more than the gate, though not proof: `items` keeps the item and gives its state as `superseded`, and `items --json` gives
-the mark, the `at` and `head` of the read that retired it. That shows **that** an item was retired and by a read of which head;
-it does not show that the retirement was right, since the mark carries no base and no patch identity, so a retarget at the same
-head leaves a mark that reads exactly like a sound one.
+the mark, the `at` and the `head` **recorded for the supersede**. That shows that an item was retired and under which head the
+run recorded it; it is not the head whose patch the product manager read, which nothing here records, since another `diff` call
+can replace the file that read was of while `--read-head` still matches. Nor does it show that the retirement was right: the
+mark carries no base and no patch identity, so a retarget at the same head leaves a mark that reads exactly like a sound one.
 Simplifying the mechanism instead was weighed and not taken: the mark already carries `{ at, head }`, so a reader could hold it
 to the head it names with no new data, and that retires nothing past the next push, asking a fresh product read after every one.
 

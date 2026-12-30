@@ -9,6 +9,7 @@
 
 import { foldCase, isWithin, resolvedPath } from './fs.mjs';
 import { linkGroups, listedRows } from './session-links.mjs';
+import { markedGroups } from './session-plan-marks.mjs';
 
 // The checkout the folder `cwd` is in, as { path, branch }, or null when no checkout holds it. `path` is the worktree-list
 // entry whose resolved path holds the resolved folder `cwd` innermost, prunable entries skipped, or the checkout `top`
@@ -61,7 +62,11 @@ const branchOf = (entry) => (typeof entry.branch === 'string' ? entry.branch : n
 // 1. the checkout the session runs in, as sessionCheckout gives it;
 // 2. each worktree the session's **own** `links.jsonl` rows say it created and git still lists;
 // 3. each earlier session's rows in turn, nearest first, as rowReader hands them down — the order `linksOf` gives
-//    `links.source`.
+//    `links.source`;
+// 4. the plans the session's own `plans.jsonl` and those of `members`, its family's sessions, name, and 5.. each
+//    earlier session's handed-down marks, nearest first (lib/session-plan-marks.mjs markedGroups): a `{ marked, listed }`
+//    group, which names plans by file name rather than checkouts, so a plan the session marked is its plan wherever its
+//    path or branch points.
 // A generator, so a group is built only while no earlier one has decided: the first group with any match decides, a
 // refusal included, and the groups after it are never read. So the checkout wins — it is where the session's edits land
 // and its guards apply, while a created worktree may be one of several it handed to subagents — and every session that
@@ -72,8 +77,11 @@ const branchOf = (entry) => (typeof entry.branch === 'string' ? entry.branch : n
 // `list` is the worktree-list thunk the `worktrees` section shares; one that cannot be read leaves group 1 the folder
 // git named for this one, as before, and the link groups no candidate at all, since no row can be confirmed against a
 // list that is not there. `rows` is the session's rowReader, null without a session, which leaves group 1 alone and the
-// behaviour today's. A `links.jsonl` of the session's own that cannot be read names `progress` in `errors` and ends the
-// walk: once the file is a source of the answer, a failure to read it is one the section says.
+// behaviour today's. With `refused`, a session was given and its folder could not be had, so `rows` is null for a read
+// that failed rather than for no session: once group 1 decides nothing, one marked group whose record cannot be read
+// follows, which names `progress` in `errors` where the scan holds a plan, as the session's own unreadable
+// `plans.jsonl` does. A `links.jsonl` of the session's own that cannot be read names `progress` in `errors` and ends the
+// walk before the marked groups: once the file is a source of the answer, a failure to read it is one the section says.
 // **A links-derived candidate takes its path from the row's `cwd` and its branch from the list entry of that path,
 // never from the row's own `branch`.** The row's branch is the one the worktree was created with, so trusting it would
 // let a worktree since switched to another task's branch match the plan it was made for; the entry carries the branch
@@ -84,7 +92,7 @@ const branchOf = (entry) => (typeof entry.branch === 'string' ? entry.branch : n
 // switched or cleaned up and recreated for another task. Dropping the plan the row was made for is not enough there:
 // the folder's *new* task may have a plan of its own, naming this very path, and following the live branch to it would
 // show another task's progress as this session's — the one thing the whole candidate walk exists to prevent.
-export function* planCheckouts(cwd, top, list, rows, errors) {
+export function* planCheckouts(cwd, top, list, rows, errors, members = [], refused = false) {
   const worktrees = () => {
     try {
       return list();
@@ -94,13 +102,21 @@ export function* planCheckouts(cwd, top, list, rows, errors) {
   };
   const here = sessionCheckout(cwd, worktrees(), top);
   yield here === null ? [] : [here];
-  if (rows === null) return;
+  if (rows === null) {
+    if (refused) yield { marked: () => null, listed: () => [] };
+    return;
+  }
   try {
     for (const { group } of linkGroups(rows)) yield createdCheckouts(group, worktrees);
   } catch {
     errors.add('progress');
+    return;
   }
+  yield* markedGroups(rows, () => listedCheckouts(worktrees()), { members, errors });
 }
+
+// The checkouts of the worktree list `list` that git does not mark prunable, each { path, branch } as git lists it.
+const listedCheckouts = (list) => list.filter((each) => each.prunable !== true).map((each) => ({ path: each.path, branch: branchOf(each) }));
 
 // The checkouts the worktree rows of `group` name: the path of the list entry each row's `cwd` is, string for string,
 // and that entry's own branch (listedRows), newest row first, less those the session no longer owns (switchedAway).

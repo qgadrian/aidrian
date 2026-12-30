@@ -452,7 +452,7 @@ test('the sweep deletes a reservation only when it is a regular file', { skip: W
 test('appendSessionFile appends the ledger and the check-run record in place, within its cap, and nothing else', { skip: WITHOUT_POSIX }, () => {
   const { state } = stateWithSessions();
   const folder = sessionFolder(state, 'appender', NONE);
-  assert.deepEqual(APPENDED_FILES, ['prs.jsonl', 'links.jsonl', 'checks.jsonl']);
+  assert.deepEqual(APPENDED_FILES, ['prs.jsonl', 'links.jsonl', 'checks.jsonl', 'plans.jsonl']);
   assert.ok(SESSION_FILES.includes('checks.jsonl'), 'the sweep deletes the check-run record too');
   assert.equal(appendSessionFile(folder, 'checks.jsonl', 'r\n', { maxBytes: 10 }), true);
   assert.ok(SESSION_FILES.includes('prs.jsonl'), 'the sweep deletes it too');
@@ -568,4 +568,16 @@ test('links.jsonl is a session file appended in place: written, appended, and sw
   const old = oldFolder(sessions, 'old-links', 31, ['links.jsonl', path.basename(temporaryName(path.join(sessions, 'old-links'), 'links.jsonl')), 'links.jsonl.bak']);
   assert.notEqual(sessionFolder(state, 'links-2', NONE), null);
   assert.deepEqual(readdirSync(old), ['links.jsonl.bak'], 'the sweep deletes links.jsonl and its temporary file, and nothing it did not delete before');
+});
+
+test('plans.jsonl is a session file appended in place, and the sweep deletes it with its folder', { skip: WITHOUT_POSIX }, () => {
+  assert.ok(SESSION_FILES.includes('plans.jsonl'), 'a session file, so the sweep deletes it');
+  assert.ok(APPENDED_FILES.includes('plans.jsonl'), 'appended in place');
+  const { state, sessions } = stateWithSessions();
+  const folder = sessionFolder(state, 'plans-1', NONE);
+  assert.equal(appendSessionFile(folder, 'plans.jsonl', '{"a":1}\n', { maxBytes: 1024 }), true);
+  assert.equal(readFileSync(path.join(folder, 'plans.jsonl'), 'utf8'), '{"a":1}\n');
+  const old = oldFolder(sessions, 'old-plans', 31, ['plans.jsonl', reservationName('plans.jsonl', 29_000_000)]);
+  assert.notEqual(sessionFolder(state, 'plans-2', NONE), null);
+  assert.equal(existsSync(old), false, 'the folder goes once the sweep emptied it');
 });

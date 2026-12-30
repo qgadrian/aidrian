@@ -738,6 +738,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   ├── prs.jsonl             the session's pull request ledger, one row per pull request a Bash call touched (hooks.md#session-ledger)
 │   ├── links.jsonl           the worktrees the session's aidrian worktree new calls created, one row each (hooks.md#session-ledger)
 │   ├── checks.jsonl          the session's check-run record, one row per test run a Bash call or aidrian finished (hooks.md#check-runs)
+│   ├── plans.jsonl           the local plans the session marked, a row per aidrian plan set or record that exited 0, unless a retained row of that plan is dated at or before it (#marking-a-plan)
 │   ├── prs-cache.json        the ledger's pull requests as the forge last answered, and when it was last asked
 │   ├── merged-heads-cache.json  the merged pull requests' head commits, and when the forge was last asked
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
@@ -782,8 +783,9 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
   group the user's primary group whose id is the user's id, as Debian, Ubuntu, and Fedora give each user, whose umask
   002 makes folders 0775. `/tmp`, root's and sticky, passes. A state folder not there yet is checked by the nearest
   folder above it before anything is made. Each file is written as a
-  temporary file, mode 0600, renamed over it, under the cache names alone, with three exceptions: the check-run record
-  `checks.jsonl`, appended and read the same way within 64 KB (`lib/check-runs.mjs`), and the ledger
+  temporary file, mode 0600, renamed over it, under the cache names alone, with four exceptions: the check-run record
+  `checks.jsonl`, appended and read the same way within 64 KB (`lib/check-runs.mjs`), the plans the session marked
+  `plans.jsonl`, appended the same way within 16 KB (`lib/session-plan-marks.mjs`, [Marking a plan](#marking-a-plan)), and the ledger
   `prs.jsonl` and the session's links `links.jsonl`, which `lib/session-rows.mjs` appends to in place through the helper's `appendSessionFile` for the
   [session ledger hook](hooks.md#session-ledger), no-follow, mode 0600, only while it is a regular file with one link
   this user alone may read, and the snapshot reads the ledger's last 256 KB, and the last 64 KB of the links, through `readSessionTail` under the same checks,
@@ -797,7 +799,8 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
   `..` in a repository whose folder is named `sessions`; the snapshot reads the lesson inbox and the audits folder under
   the same rule. Nor does a disk whose modes cannot keep it to its user, such as one mounted with fixed modes:
   the snapshot's cached sections are then null, with their names in its `errors`. Creating a session folder removes the
-  others untouched for 30 days, deleting only the cache files, the ledger, and the links, their temporary files, and their
+  others untouched for 30 days, deleting only the cache files, the ledger, the links, the check-run record, and the
+  plans record, their temporary files, and their
   reservations that are regular files, then the folder once empty.
 - A chain floor in `handoffs/.continue/` may name its `parent`, the session that handed off
   ([The chain](handoff.md#the-chain)). The snapshot follows those names to the folders of the earlier sessions and reads
@@ -1167,16 +1170,35 @@ A decision that changes what any slice must do is content, so it never goes in a
   which could hide what follows it: one is written in a code span, a pair of single backticks on one line. A text file is UTF-8.
 - The file is a `.md` file directly in the state folder's own `plans/`, not in a subfolder, with every symlink resolved, and one git does not track:
   a `state.dir` may lie in a checkout. It is checked by path and written by path, which hostile code that shares the folder can still race.
-  The command asks nothing about who runs it. On a host with the guards, the [write guard](hooks.md#agent-gates) reads the file as a path the call writes,
+  The command checks nothing about who runs it: it records the session the host names (below), and allows or refuses nothing by it.
+  On a host with the guards, the [write guard](hooks.md#agent-gates) reads the file as a path the call writes,
   so a session no Human attends marks only the plans it may write, and writes `plan`, the action,
   and the file out in full, with no variable, glob, or `~`. The hold has that guard's limits: what a script or another program runs is not read,
   nor what a program or script built at run time runs, and a host with no guard holds nothing.
 - `--by` is the caller's word: no record and no note is a gate's approval, whatever handoff file it names.
 - These marks are what `aidrian session snapshot` counts in its `progress` section, and so what a status line and the
   [Claude mod's band](claude-mod.md#what-it-shows) show for the plan whose own `workspace_decision` names this checkout
-  ([Plan progress](handoff.md#plan-progress)). Since the command asks nothing about who runs it, the count is of the
+  ([Plan progress](handoff.md#plan-progress)). Since the command checks nothing about who runs it, the count is of the
   slices a caller **declared** complete, which is how every surface words it; nothing there checks a slice's own marker,
   and nothing in the snapshot writes one.
+- A mark also makes the plan this session's for that section. The session record below names who ran it, and where no
+  checkout or created worktree resolves a plan, the plans the session marked resolve, then the plans of the sessions it
+  was handed off from ([A marked group matches by file name](handoff.md#marked-plans)). A marked plan stays this
+  session's until it is `complete`, so a session that marks a second live plan shows neither.
+- Exit 0 also records the mark in `plans.jsonl`, as a row `{ at, kind: "plan", plan }`, `plan` the plan's file name, in the folder of the session
+  the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
+  The mark appends no row when a retained row of that plan is dated at or before it. The snapshot ignores rows more
+  than 60 seconds ahead of its own clock, and an ancestor's rows count only up to its handoff time. An append that
+  reaches 16 KB compacts the record, which can drop old rows, a plan's mark included.
+  Exit 0 then prints nothing more, since the record holds the mark.
+  The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
+  [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
+  subagent files under the main session, one in any Codex thread under `CODEX_SESSION_ID`, and one in an OpenCode
+  child under the child's own id. A shell whose host names no session, or an id that fails `SESSION_ID`, records nothing
+  and prints nothing.
+  The record is fail-open: one it cannot write, as in a sandbox or where `plans.jsonl` is a symlink or a named pipe,
+  leaves the plan marked, stdout and the exit status as they were, and prints one line on stderr naming the session.
+  A refusal or a failed write of the plan records nothing.
 - Exit 2 says why it refused, and wrote nothing. Besides the rules above: a slice the plan lacks or holds twice, one with no fenced block of its own
   or no `status:` line it can read, a notes field whose end it cannot tell, `--plan complete` with a slice not complete or with no slice, an empty record,
   two `## Revision history` sections, or a code fence left open before the entry. Exit 1 is an unknown option, an

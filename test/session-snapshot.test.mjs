@@ -16,7 +16,9 @@ import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
 import { foreignRecords, RECORD_FILE_CAP, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
+import { rowReader } from '../plugins/aidrian/lib/session-links.mjs';
 import { planCheckouts, sessionCheckout } from '../plugins/aidrian/lib/session-plan-checkouts.mjs';
+import { isPlanRow, markedGroups, PLANS, PLANS_MAX_BYTES } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { reviewSection, reviewStage } from '../plugins/aidrian/lib/session-snapshot-review.mjs';
 import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { auditsSection, lessonsSection, PLANS_SCAN, progressSection, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
@@ -2703,7 +2705,9 @@ test('the candidate groups decide in order, and the shipped rules run unchanged 
     for (const [name, text] of Object.entries(files)) writeFileSync(path.join(dir, name), plans[text] ?? text);
     const errors = new Set();
     let ancestors = 0;
-    const reader = { own: () => own, ancestor: (index) => (ancestors++, index === 0 ? inherited : null) };
+    // The marked groups read plans.jsonl through the same reader; this fake holds no marks, so `ancestors` counts the
+    // link groups alone, which is what this case is about (the marked groups have their own case below).
+    const reader = { own: (name) => (name === PLANS ? [] : own), ancestor: (index, name) => (name === PLANS ? null : (ancestors++, index === 0 ? inherited : null)) };
     const groups = planCheckouts(env.dir, env.dir, list, rows ? reader : null, errors);
     return { progress: progressSection(ctx, groups, errors), errors: [...errors], ancestors };
   };
@@ -2763,6 +2767,218 @@ test('the candidate groups decide in order, and the shipped rules run unchanged 
     { progress: null, errors: ['progress'], ancestors: 0 }, 'a links.jsonl that cannot be read names progress in errors and ends the walk');
   assert.deepEqual(read({ 'main-plan.md': 'main-plan.md' }, { own: null }), { progress: { plan: 'main-plan.md', phase: 'implementing', slices: marked, branch: 'main', checkout: env.dir }, errors: [], ancestors: 0 },
     'and the section keeps the plan an earlier group resolved, which it never had to read a row for');
+});
+
+// One row of a session's plans.jsonl, as `aidrian plan set` and `aidrian plan record` append it (lib/session-plan-marks.mjs).
+const planRow = (plan, at = Date.now() - 60_000) => ({ at: new Date(at).toISOString(), kind: 'plan', plan });
+// `rows` as the plans.jsonl of the session `id` under the state folder `state`.
+function writePlans(state, id, rows) {
+  const folder = path.join(state, 'sessions', id);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(folder, PLANS), rows.map((row) => `${JSON.stringify(row)}\n`).join(''), { mode: 0o600 });
+  return folder;
+}
+
+// The groups after today's three: the plans the session marked, then each handoff ancestor's handed-down marks. Both
+// traced misses are here: a session in a worktree whose plan names a branch without its `feat/` prefix, so group 1
+// refuses on the branch and no links row exists; and an orchestrator whose only links row names a slice worktree
+// branched from the task worktree the plan names, so no group's path matches.
+test('a marked plan resolves after the checkout and link groups, by its file name, with the shipped rules inside the group', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const [task, slice] = ['task', 'task-s1'].map((name) => path.join(env.base, 'trees', name));
+  for (const tree of [task, slice]) mkdirSync(tree, { recursive: true });
+  const entry = (at, branch, prunable = false) => ({ path: at, main: at === env.dir, head: 'a', branch, locked: false, prunable });
+  const listed = [entry(env.dir, 'main'), entry(task, 'feat/task-accept'), entry(slice, 'feat/task-s1')];
+  const slices = ['complete', 'in_progress', 'pending'];
+  const marked = counts({ total: 3, complete: 1, inProgress: 1, pending: 1 });
+  const plans = {
+    'short-branch.md': planText({ worktree: task, branch: 'task-accept', slices }),
+    'task-plan.md': planText({ worktree: task, branch: 'feat/task-accept', slices }),
+    'main-plan.md': planText({ worktree: env.dir, branch: 'main', slices }),
+    'other-plan.md': planText({ worktree: path.join(env.base, 'trees', 'unlisted'), slices }),
+    'finished.md': planText({ status: 'complete', worktree: task, slices: ['complete'] }),
+    'not-a-plan.md': '# no frontmatter\n',
+  };
+  // The section for a session in `cwd` whose own links rows are `own` and whose own marks are `marks` — null for a
+  // plans.jsonl that cannot be read — and whose nearest earlier session marked `inherited`: { progress, errors, pulled },
+  // the last counting the reads of a plans.jsonl the section asked for, the session's own and each ancestor's.
+  const read = (names, { cwd = env.dir, top = cwd, own = [], marks = [], inherited = [], list = () => listed } = {}) => {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    for (const name of names) writeFileSync(path.join(dir, name), plans[name]);
+    const errors = new Set();
+    const pulled = { own: 0, ancestor: 0 };
+    const reader = {
+      own: (name) => (name === PLANS ? (pulled.own++, marks) : own),
+      ancestor: (index, name) => {
+        if (name === PLANS && index === 0) pulled.ancestor++;
+        if (index > 0) return null;
+        return name === PLANS ? inherited.map((plan) => planRow(plan)) : [];
+      },
+    };
+    const groups = planCheckouts(cwd, top, list, reader, errors);
+    return { progress: progressSection(ctx, groups, errors), errors: [...errors], pulled };
+  };
+  const mark = (...names) => names.map((name) => planRow(name));
+  const resolved = (plan, branch, checkout, slicesOf = marked, phase = 'implementing') => ({ plan, phase, slices: slicesOf, branch, checkout });
+  // Traced shape 1: the session is in the worktree, git lists it on `feat/task-accept`, and the plan names
+  // `task-accept`, so group 1 refuses on the branch. The mark names the plan itself, so no branch refuses it there; a
+  // short name is still another branch, so the plan ties to no checkout, and its review to nothing.
+  const inTree = { cwd: task };
+  assert.deepEqual(read(['short-branch.md'], inTree), { progress: null, errors: [], pulled: { own: 1, ancestor: 1 } }, 'unmarked, the branch refuses it and nothing else names it');
+  assert.deepEqual(read(['short-branch.md'], { ...inTree, marks: mark('short-branch.md') }),
+    { progress: resolved('short-branch.md', null, null), errors: [], pulled: { own: 1, ancestor: 0 } },
+    'group 4: the plan the session marked, and no checkout, since `task-accept` is not the branch git lists');
+  // Traced shape 2: the orchestrator's only links row names the slice worktree, and the plan names the task worktree.
+  const orchestrator = { own: [worktreeRow({ branch: 'feat/task-s1', cwd: slice })] };
+  assert.deepEqual(read(['task-plan.md'], orchestrator).progress, null, 'unmarked, no group`s path matches');
+  assert.deepEqual(read(['task-plan.md'], { ...orchestrator, marks: mark('task-plan.md') }).progress, resolved('task-plan.md', 'feat/task-accept', task));
+  // The checkout and link groups come first, so every plan that resolves today resolves the same, and the record is
+  // never read.
+  assert.deepEqual(read(['main-plan.md', 'task-plan.md'], { marks: mark('task-plan.md') }),
+    { progress: resolved('main-plan.md', 'main', env.dir), errors: [], pulled: { own: 0, ancestor: 0 } }, 'group 1 decides over a different marked plan');
+  // Inside the group the shipped rules: finished plans dropped where two or more match, two still live refuse, and the
+  // refusal decides as a match does.
+  assert.deepEqual(read(['finished.md', 'task-plan.md'], { marks: mark('finished.md', 'task-plan.md') }).progress, resolved('task-plan.md', 'feat/task-accept', task),
+    'a finished marked plan is dropped beside a live one');
+  assert.deepEqual(read(['finished.md'], { marks: mark('finished.md') }).progress, resolved('finished.md', 'feat/task-accept', task, counts({ total: 1, complete: 1 }), 'done'),
+    'a single finished marked plan still counts');
+  assert.deepEqual(read(['task-plan.md', 'other-plan.md', 'main-plan.md'], { cwd: slice, marks: mark('task-plan.md', 'other-plan.md'), inherited: ['main-plan.md'] }),
+    { progress: null, errors: ['progress'], pulled: { own: 1, ancestor: 0 } }, 'two live marked plans refuse, and the plan an ancestor marked is not tried');
+  assert.deepEqual(read(['task-plan.md'], { marks: mark('task-plan.md', 'task-plan.md') }).progress, resolved('task-plan.md', 'feat/task-accept', task),
+    'two marks of one plan are one plan');
+  // A mark is display data that names a file: a gone plan, and a file that is no plan of this shape, are no candidate.
+  assert.deepEqual(read(['task-plan.md'], { cwd: slice, marks: mark('gone.md') }), { progress: null, errors: [], pulled: { own: 1, ancestor: 1 } }, 'a marked plan that is gone');
+  assert.deepEqual(read(['task-plan.md', 'not-a-plan.md'], { cwd: slice, marks: mark('not-a-plan.md') }).progress, null, 'a marked file with no frontmatter');
+  // The tie: a marked plan whose own path names no listed worktree resolves with no checkout and no branch, so no
+  // review is tied to it.
+  assert.deepEqual(read(['other-plan.md'], { marks: mark('other-plan.md') }).progress, resolved('other-plan.md', null, null));
+  assert.deepEqual(read(['task-plan.md'], { marks: mark('task-plan.md'), list: () => [entry(env.dir, 'main'), entry(task, 'feat/task-accept', true)] }).progress,
+    resolved('task-plan.md', null, null), 'a prunable entry ties nothing');
+  // An ancestor's marks come after the session's own, and only while undecided.
+  assert.deepEqual(read(['task-plan.md'], { cwd: slice, inherited: ['task-plan.md'] }),
+    { progress: resolved('task-plan.md', 'feat/task-accept', task), errors: [], pulled: { own: 1, ancestor: 1 } }, 'group 5: the nearest ancestor`s marks');
+  // A plans.jsonl of the session's own that cannot be read is a source of the answer, so the section says so and ends.
+  assert.deepEqual(read(['task-plan.md'], { cwd: slice, marks: null, inherited: ['task-plan.md'] }),
+    { progress: null, errors: ['progress'], pulled: { own: 1, ancestor: 0 } }, 'an unreadable own plans.jsonl names progress in errors');
+  assert.deepEqual(read(['main-plan.md'], { marks: null }).progress, resolved('main-plan.md', 'main', env.dir), 'and is never read where an earlier group decided');
+  // With no plan in plans/ no mark can name one, so the record is not read at all.
+  assert.deepEqual(read([], { cwd: slice, marks: null }), { progress: null, errors: [], pulled: { own: 0, ancestor: 0 } }, 'an empty plans folder reads no record');
+  // And where no earlier group held a candidate, so nothing has listed plans/ yet: a folder no checkout holds, and no
+  // folder git reported for it.
+  assert.deepEqual(read([], { cwd: path.join(env.base, 'trees'), top: null, marks: null }), { progress: null, errors: [], pulled: { own: 0, ancestor: 0 } },
+    'with no earlier candidate the plans folder is still listed before the record is read');
+  // A failed links read still ends the walk before the marked groups, as today.
+  assert.deepEqual(read(['task-plan.md'], { cwd: slice, own: null, marks: mark('task-plan.md') }),
+    { progress: null, errors: ['progress'], pulled: { own: 0, ancestor: 0 } }, 'an unreadable links.jsonl ends the walk');
+});
+
+// Derived from the function rather than restated: over today's groups, an appended marked group that names nothing
+// changes no answer and no error, so the groups 1-3 keep their meaning whatever follows them.
+test('an empty marked group after today`s groups changes no answer the checkout and link groups give', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const tree = path.join(env.base, 'trees', 'a');
+  mkdirSync(tree, { recursive: true });
+  const fixtures = {
+    'main.md': planText({ worktree: env.dir, slices: ['complete', 'pending'] }),
+    'tree.md': planText({ worktree: tree, branch: 'feat/a', slices: ['in_progress'] }),
+    'other.md': planText({ worktree: tree, branch: 'feat/b', slices: ['pending'] }),
+    'done.md': planText({ status: 'complete', worktree: env.dir, slices: ['complete'] }),
+  };
+  const shapes = [
+    only({ path: env.dir, branch: null }), only({ path: env.dir, branch: 'main' }), only(null),
+    [[], [{ path: tree, branch: 'feat/a' }]], [[{ path: env.dir, branch: null }], [{ path: tree, branch: 'feat/a' }]],
+    [[{ path: tree, branch: 'feat/b' }]], [[{ path: env.dir, branch: null }, { path: tree, branch: 'feat/a' }]],
+  ];
+  const empty = () => [...markedGroups({ own: () => [], ancestor: () => null }, () => [])];
+  const answers = [];
+  for (const names of [['main.md'], ['tree.md'], ['main.md', 'tree.md'], ['main.md', 'done.md'], ['other.md', 'tree.md'], []]) {
+    for (const name of readdirSync(dir)) rmSync(path.join(dir, name), { recursive: true, force: true });
+    for (const name of names) writeFileSync(path.join(dir, name), fixtures[name]);
+    for (const groups of shapes) {
+      const [today, after] = [new Set(), new Set()];
+      const expected = { progress: progressSection(ctx, groups, today), errors: [...today] };
+      assert.deepEqual({ progress: progressSection(ctx, [...groups, ...empty()], after), errors: [...after] }, expected, `${names} over ${JSON.stringify(groups)}`);
+      answers.push(expected.progress?.plan ?? null);
+    }
+  }
+  assert.ok(answers.includes('main.md') && answers.includes('tree.md') && answers.includes(null), `the fixtures reach a match and a miss: ${answers}`);
+});
+
+// Through the real reader: an ancestor hands its marks down up to its hop, on any repository, so a project whose remotes
+// cannot be read still inherits them.
+test('a plan the ancestor marked before its hop resolves, one it marked after does not, and the remotes are not asked', (t) => {
+  const env = setup(t);
+  const ctx = snapshotContext(findProject(env.dir), { session: null, transcript: null, validId: false }, new Set());
+  const dir = plansFolder(ctx.state);
+  const parent = 'mom-1';
+  writeFileSync(path.join(dir, 'early.md'), planText({ worktree: path.join(env.base, 'unlisted'), slices: ['complete', 'pending'] }));
+  writeFileSync(path.join(dir, 'late.md'), planText({ worktree: path.join(env.base, 'unlisted'), slices: ['pending'] }));
+  const own = writePlans(ctx.state, ID, []);
+  const hopAt = Date.now() - 10 * 60_000;
+  let remotes = 0;
+  const read = (rows) => {
+    writePlans(ctx.state, parent, rows);
+    const reader = rowReader({
+      own, files: { [PLANS]: PLANS_MAX_BYTES, 'links.jsonl': 64 * 1024 }, chain: () => [{ id: parent, hopAt }], remotes: () => (remotes++, null),
+      state: ctx.state, checkouts: ctx.checkouts, checks: { [PLANS]: isPlanRow }, unscoped: [PLANS],
+    });
+    const errors = new Set();
+    const found = progressSection(ctx, planCheckouts(env.dir, env.dir, () => [], reader, errors), errors);
+    return { plan: found?.plan ?? null, phase: found?.phase ?? null, errors: [...errors] };
+  };
+  assert.deepEqual(read([planRow('early.md', hopAt - 60_000)]), { plan: 'early.md', phase: 'implementing', errors: [] }, 'marked before the hop: handed down');
+  assert.deepEqual(read([planRow('late.md', hopAt + 60_000)]), { plan: null, phase: null, errors: [] }, 'marked after the hop: the ancestor`s, not this session`s');
+  assert.deepEqual(read([planRow('early.md', hopAt - 60_000), { ...planRow('late.md', hopAt - 60_000), extra: 1 }]).plan, 'early.md', 'a row of another shape is no mark');
+  // The links groups ask the remotes once and end the walk on null; the plan rows never ask.
+  assert.equal(remotes, 3, 'one remotes read a reader, for the links ancestor alone');
+});
+
+// The OpenCode cockpit's family: a child session records its marks under its own id, so the root's snapshot reads them
+// only where `--member` names the child, and each member's rows pass the checks the session's own rows pass.
+test('a member`s marks join the session`s own marked group, each row held to the checks of the session`s own', { skip: WITHOUT_POSIX }, (t) => {
+  const env = setup(t);
+  const state = env.projectState();
+  const dir = plansFolder(state);
+  const unlisted = path.join(env.base, 'trees', 'unlisted');
+  writeFileSync(path.join(dir, 'child.md'), planText({ worktree: unlisted, slices: ['complete', 'pending'] }));
+  writeFileSync(path.join(dir, 'other.md'), planText({ worktree: unlisted, slices: ['pending'] }));
+  const progress = (...members) => {
+    const { status, json } = env.run(['--session', ID, ...members.flatMap((id) => ['--member', id])]);
+    assert.equal(status, 0, members.join(' '));
+    return { plan: json.progress?.plan ?? null, phase: json.progress?.phase ?? null, errors: json.errors.filter((name) => name === 'progress') };
+  };
+  writePlans(state, 'child-1', [planRow('child.md')]);
+  assert.deepEqual(progress(), { plan: null, phase: null, errors: [] }, 'a child`s mark is not the session`s without --member');
+  assert.deepEqual(progress('child-1'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'with it, the child`s mark is group 4`s');
+  assert.deepEqual(progress(ID, 'child-1', 'child-1'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'the session`s own id and a repeat add nothing');
+  // A second live plan in one family refuses, so a row that passed no check would show here as a refusal.
+  writePlans(state, 'child-2', [planRow('other.md')]);
+  assert.deepEqual(progress('child-1', 'child-2'), { plan: null, phase: null, errors: ['progress'] }, 'two live plans marked in one family refuse');
+  writePlans(state, 'child-2', [{ ...planRow('other.md'), extra: 1 }, { at: 'yesterday', kind: 'plan', plan: 'other.md' }, planRow('other.md', Date.now() + 10 * 60_000)]);
+  assert.deepEqual(progress('child-1', 'child-2'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'a malformed row and one dated ahead are no marks');
+  // A member that cannot be read is said, and the group is built from the members that could be.
+  // A symlink is refused by the line that refuses a named pipe (session-folder.mjs readSessionTail), at no process; it
+  // leads to valid marks of a second live plan, so a reader that followed it would refuse the group instead.
+  const linked = path.join(state, 'sessions', 'child-3');
+  mkdirSync(linked, { recursive: true, mode: 0o700 });
+  symlinkSync(path.join(writePlans(state, 'child-4', [planRow('other.md')]), PLANS), path.join(linked, PLANS));
+  assert.deepEqual(progress('child-3', 'child-1'), { plan: 'child.md', phase: 'implementing', errors: ['progress'] }, 'an unreadable member names progress, and the others still count');
+  assert.deepEqual(progress('child-9', 'child-1'), { plan: 'child.md', phase: 'implementing', errors: [] }, 'a member with no folder marked nothing');
+});
+
+test('--member needs --session, at most 64 members, and session ids', (t) => {
+  const env = setup(t);
+  const members = (count) => Array.from({ length: count }, (_, index) => ['--member', `child-${index}`]).flat();
+  for (const args of [['--member', 'child-1'], ['--session', ID, ...members(65)], ['--session', ID, '--member', 'bad id'], ['--session', ID, '--member', '../x']]) {
+    const { status, stdout, stderr } = env.run(args);
+    assert.deepEqual([status, stdout], [1, ''], args.slice(0, 4).join(' '));
+    assert.match(stderr, /\[--member ID\]/u);
+  }
+  assert.equal(env.run(['--session', ID, ...members(64)]).status, 0, '64 members are allowed');
 });
 
 // What the matching costs, which is what a status line pays every refresh: the pairwise form asked the filesystem for

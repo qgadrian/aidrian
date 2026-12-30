@@ -4,7 +4,8 @@
 // A chain floor names the session that handed off as its `parent` (lib/handoff-markers.mjs noteFrom). `lineage` walks
 // those names back, nearest first; `rowReader` reads the rows of the session's own files, then each ancestor's, each
 // file at most once a snapshot, and gives an ancestor's rows only as they were when it handed off, and only those it
-// hands down: a created, pushed, or worktree row on a repository the project's remotes name. `ticketsOf` holds every rule
+// hands down: a created, pushed, or worktree row on a repository the project's remotes name, and every row of a file whose rows
+// name no repository, as `plans.jsonl`'s. `ticketsOf` holds every rule
 // of the tickets, and `linksOf` the snapshot's worktree, from the rows of `links.jsonl` that lib/session-links-writer.mjs
 // gives the ledger's hook. Nothing here starts a process on a row's value, or makes a filesystem call on one; an ancestor's folder
 // is found by its full id alone, through existingSessionFolder, which creates and sweeps nothing. This file names no
@@ -76,22 +77,29 @@ const timely = (row, now) => {
   return Number.isFinite(at) && at <= now + AHEAD_MS;
 };
 
-// Whether an ancestor hands `row` down: a kind of HANDED_DOWN, on one of `repos`, host and path equal as strings; a row
-// with no repository only when `repos` is empty.
-const handedDown = (row, repos) => HANDED_DOWN.has(row.kind)
-  && (row.host === null && row.path === null ? repos.length === 0 : repos.some((repo) => repo.host === row.host && repo.path === row.path));
+// Whether an ancestor hands `row`, a row of the file `name`, down: every row of a file of `unscoped`, whose rows name no
+// repository, as a plan row names a file of this project's own state folder, which already scopes it to the project;
+// else a kind of HANDED_DOWN, on one of `repos`, host and path equal as strings; a row with no repository only when
+// `repos` is empty.
+const handedDown = (row, name, unscoped, repos) => unscoped.includes(name) || (HANDED_DOWN.has(row.kind)
+  && (row.host === null && row.path === null ? repos.length === 0 : repos.some((repo) => repo.host === row.host && repo.path === row.path)));
 
 // The one reader of a snapshot's row groups. `own` is the session's own folder, `files` each file's name and the most
 // of the session's own that is read, `chain()` its lineage, `remotes()` the repositories the project's remotes name or
 // null, `state` and `checkouts` what existingSessionFolder takes, and `checks` a file's row check, by its name, which a row
-// of it must pass, as a row time must, to be read at all. Each is asked at most once, and only when needed:
+// of it must pass, as a row time must, to be read at all, and `unscoped` the names of the files whose rows name no
+// repository, which an ancestor hands down without the remotes read. Each is asked at most once, and only when needed:
 // the lineage once an ancestor's rows are, and the remotes once there is an ancestor. Each file is read at most once.
 //   own(name)            the session's own rows, timely, or null when the file cannot be read
 //   ancestor(index, name) the rows the ancestor at `index` hands down, read from its file's last ANCESTOR_MAX_BYTES and
 //                        cut at its hop; null past the last ancestor, once the walk ended: a refused folder or file ends
-//                        it, and so do remotes that cannot be read; a missing folder gives []
+//                        it, and so do remotes that cannot be read, for every file but those of `unscoped`, whose
+//                        rows name no repository and which ask none; a missing folder gives []
 //   inherited(name)      each ancestor's rows of `name` in turn, nearest first, read only as they are pulled
-export function rowReader({ own, files, chain, remotes, state, checkouts, checks = {}, now = Date.now(), read = readRows }) {
+//   member(id, name)     the rows of the session `id`, a member of this session's family its caller names, held to the
+//                        checks of the session's own and read to the same cap; null when its folder is refused or its
+//                        file cannot be read, and [] for a session with no folder
+export function rowReader({ own, files, chain, remotes, state, checkouts, checks = {}, unscoped = [], now = Date.now(), read = readRows }) {
   const kept = (name) => (row) => timely(row, now) && (checks[name]?.(row) ?? true);
   const memo = new Map();
   const once = (key, make) => {
@@ -105,12 +113,13 @@ export function rowReader({ own, files, chain, remotes, state, checkouts, checks
   const ancestor = (index, name) => once(`${index}:${name}`, () => {
     const hop = ancestors()[index];
     if (!hop || (index > 0 && ancestor(index - 1, name) === null)) return null;
-    const handed = repos();
+    // Rows that name no repository ask no remotes, so their walk does not end where the remotes cannot be read.
+    const handed = unscoped.includes(name) ? [] : repos();
     if (!Array.isArray(handed)) return null;
     const { folder, refused } = folderOf(hop.id);
     if (refused) return null;
     const rows = folder === null ? [] : read(folder, name, { maxBytes: ANCESTOR_MAX_BYTES });
-    return rows?.filter((row) => kept(name)(row) && Date.parse(row.at) <= hop.hopAt && handedDown(row, handed)) ?? null;
+    return rows?.filter((row) => kept(name)(row) && Date.parse(row.at) <= hop.hopAt && handedDown(row, name, unscoped, handed)) ?? null;
   });
   function* inherited(name) {
     for (let index = 0; ; index += 1) {
@@ -119,17 +128,24 @@ export function rowReader({ own, files, chain, remotes, state, checkouts, checks
       yield rows;
     }
   }
-  return { own: ownRows, ancestor, inherited };
+  const member = (id, name) => once(`member:${id}:${name}`, () => {
+    const { folder, refused } = folderOf(id);
+    if (refused) return null;
+    if (folder === null) return [];
+    return read(folder, name, { maxBytes: files[name] })?.filter(kept(name)) ?? null;
+  });
+  return { own: ownRows, ancestor, inherited, member };
 }
 
 // What one snapshot of the session `session` shares between its sections: { store(), names(), rows, origin() }. `store()`
 // is the continuation store of the state folder `state`, opened once, and `names()` its one listing (storeNames), which
 // the handoff section and the lineage both read. `rows` is the rowReader of the session's own folder `folder`, null with
-// none, over the files of `files`, a ledger row passing the ref check of `forge` (session-prs.mjs ledgerRowCheck), and
+// none, over the files of `files`, a ledger row passing the ref check of `forge` (session-prs.mjs ledgerRowCheck), a row of
+// another file the check `checks` gives for its name, `unscoped` as rowReader takes it, and
 // `origin()` origin's `{ host, path }` or null, as originRepository records it, with no `url.<base>.insteadOf` rewrite,
 // read once, when first asked: it and the rows' remotes share one `git config` read in `cwd`, with `git`, runGit's
 // options. `io` replaces storeNames, sessionFolderNames, and readRows for a test that counts their calls.
-export function sessionLinks({ state, checkouts, maxChain, folder, session, cwd, files, forge = null, git = {}, now = Date.now(), io = {} }) {
+export function sessionLinks({ state, checkouts, maxChain, folder, session, cwd, files, checks = {}, unscoped = [], forge = null, git = {}, now = Date.now(), io = {} }) {
   let store;
   let names;
   let origin;
@@ -138,7 +154,7 @@ export function sessionLinks({ state, checkouts, maxChain, folder, session, cwd,
   const sessionNames = () => (io.sessionNames ?? sessionFolderNames)(state, { checkouts });
   const config = memoGit(git);
   const rows = folder === null ? null : rowReader({
-    own: folder, files, now, state, checkouts, checks: { [LINKS]: isWorktreeRow, [LEDGER]: ledgerRowCheck(forge) }, read: io.readRows,
+    own: folder, files, now, state, checkouts, checks: { ...checks, [LINKS]: isWorktreeRow, [LEDGER]: ledgerRowCheck(forge) }, unscoped, read: io.readRows,
     chain: () => lineage(storeOf(), session, { now, names: namesOf(), sessionNames }),
     remotes: () => remoteRepos(cwd, config),
   });

@@ -8,7 +8,8 @@
 // appends one dated entry to `## Revision history`. Neither touches another byte: the edit works on the plan's own text,
 // and never writes YAML again. What a slice must do is planning-agent's, and so are the statuses `ready` and
 // `open-questions`, which say a plan is decision-complete, and every plan git tracks.
-// Exit 0 prints the lines it changed, old and new. Exit 2 gives the reason, and writes nothing. An unknown option, an
+// Exit 0 prints the lines it changed, old and new, and records the session the host names as one that marked the plan
+// (markSession), which never changes the plan, the output, or the exit status. Exit 2 gives the reason, and writes nothing. An unknown option, an
 // invalid config.json, a plan another process keeps locked, or a write the system refuses exits 1, and leaves the plan
 // as it was. docs/project-folder.md#marking-a-plan has the rules. Which plan a session no Human attends may edit is the
 // write guard's to judge, before the command runs (unattended-shell.mjs planTarget).
@@ -20,13 +21,15 @@ import { parseArgs } from 'node:util';
 
 import { today } from './audits.mjs';
 import { commandConfig } from './config.mjs';
-import { isFile, joinSpelled, readOnce, systemPath } from './fs.mjs';
+import { isFile, joinSpelled, readOnce, SESSION_ID, systemPath } from './fs.mjs';
 import { runGit, underGit, withoutLocation } from './git.mjs';
 import { hasHidden, HIDDEN, plainLine } from './hidden-text.mjs';
+import { sessionIdentity } from './hosts/index.mjs';
 import { LOCKED, withLocks } from './jsonl.mjs';
 import { fenceOf, LIST_ITEM } from './markdown-sections.mjs';
 import { apply, EMPTY, fieldAt, lineEnd, oneLineValue, outline, ownBlock, refuse, REFUSED, sectionEnd, sliceName, slices, SLICE_STATUSES, statusOf, uncommented } from './plan-file.mjs';
-import { projectAt, stateDir } from './project.mjs';
+import { projectAt, projectCheckouts, stateDir } from './project.mjs';
+import { recordPlanMark } from './session-plan-marks.mjs';
 import { usageLines } from './usage.mjs';
 
 // Without `ready` and `open-questions`: they say the plan is decision-complete, which planning-agent alone asserts.
@@ -57,9 +60,11 @@ export function planCommand([action, ...args]) {
     // Before the project is looked up, which asks git: a bad argument costs no process.
     const make = edit(rest, values);
     const project = projectAt(path.resolve(values.project ?? '.'));
-    const file = planFile(given, stateDir(project, { config: commandConfig(project) }));
+    const state = stateDir(project, { config: commandConfig(project) });
+    const file = planFile(given, state);
     const changes = change(file, make);
     console.log(visible([file, ...(changes.length ? changes.flatMap(shown) : ['nothing to change: the plan holds that already'])]));
+    markSession(project, state, file);
     return 0;
   } catch (error) {
     const refused = error.code === REFUSED;
@@ -68,6 +73,23 @@ export function planCommand([action, ...args]) {
     console.error(visible(error.lines ?? [error.message]));
     return refused ? 2 : 1;
   }
+}
+
+// Records that the session the host names marked the plan `file`, in its folder under `state` (lib/session-plan-marks.mjs).
+// Fail-open: a record that cannot be written changes neither the plan, the output, nor the exit status, and gets one
+// line on stderr naming the session. A shell whose host names no session, or an id that fails SESSION_ID, records
+// nothing and says nothing, as test-run.mjs reads it: the host names no session to this shell.
+function markSession(project, state, file) {
+  let session;
+  let written = false;
+  try {
+    session = sessionIdentity(process.env).session;
+    if (typeof session !== 'string' || !SESSION_ID.test(session)) return;
+    written = recordPlanMark({ state, checkouts: projectCheckouts(project), session, plan: path.basename(file) });
+  } catch {
+    // Written stays false; a session not read yet says nothing.
+  }
+  if (!written && session) console.error(visible([`the plan is marked, and not recorded for session ${session}: this shell cannot write the session's folder under ${state}`]));
 }
 
 // One change as the command prints it.

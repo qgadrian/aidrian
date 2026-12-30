@@ -4,7 +4,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -13,6 +13,7 @@ import { GATE_CONFIG } from '../plugins/aidrian/lib/git.mjs';
 import { noteFrom, openStore, storeNames } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { originRepository } from '../plugins/aidrian/lib/session-links-writer.mjs';
+import { PLANS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { readRows } from '../plugins/aidrian/lib/session-rows.mjs';
 import { snapshot } from '../plugins/aidrian/lib/session-snapshot.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
@@ -499,6 +500,133 @@ test('the progress section resolves through the session`s own worktree rows with
   const here = reads('links.jsonl', planOf(env.dir, 'main'));
   assert.deepEqual(here.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { ...slices, pending: 1 } }, 'and resolved through the checkout the session runs in');
   assert.deepEqual([through.reads, here.reads], [1, 1], 'one read of the session`s links.jsonl either way: the sections share the one memoized reader');
+});
+
+// The marks come through the same memoized reader as links.jsonl: one read of each plans.jsonl a snapshot, the
+// session's own and its parent's, however many sections or groups ask.
+test('plans.jsonl is read once a snapshot through the shared reader, the session`s own and the parent`s it hands down', { skip: WITHOUT_POSIX }, () => {
+  const env = setup();
+  env.ledger(ID, []);
+  env.hop(ID, PARENT);
+  env.ledger(PARENT, []);
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(path.join(env.base, 'unlisted'), 'feat/task'));
+  const marks = (id, plan, at) => writeFileSync(path.join(env.folder(id), PLANS), `${JSON.stringify({ at, kind: 'plan', plan })}\n`, { mode: 0o600 });
+  marks(ID, 'other-plan.md', new Date().toISOString());
+  marks(PARENT, 'task-plan.md', new Date(Date.now() - 60 * 60_000).toISOString());
+  const counted = new Map();
+  const snap = inProcess(env, {
+    io: {
+      readRows: (folder, name, options) => {
+        const key = `${path.basename(folder)}/${name}`;
+        counted.set(key, (counted.get(key) ?? 0) + 1);
+        return readRows(folder, name, options);
+      },
+    },
+  });
+  assert.deepEqual(snap.progress, { plan: 'task-plan.md', phase: 'implementing', slices: { total: 2, complete: 1, inProgress: 0, blocked: 0, pending: 1, other: 0 } },
+    'the parent`s mark, handed down');
+  assert.deepEqual([counted.get(`${ID}/${PLANS}`), counted.get(`${PARENT}/${PLANS}`)], [1, 1], JSON.stringify([...counted]));
+});
+
+// A plan row names no repository, so a parent hands its marks down where git cannot read the remotes, which hand
+// nothing else down (the case 'remotes that git cannot read hand nothing down').
+test('remotes that git cannot read still hand a parent`s marks down, before its hop and not after', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ failRemotes: true });
+  env.ledger(ID, []);
+  const hopAt = Date.now() - 10 * 60_000;
+  env.hop(ID, PARENT, hopAt);
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(path.join(env.base, 'unlisted'), 'feat/task'));
+  const marks = (at) => writeFileSync(path.join(env.folder(PARENT), PLANS), `${JSON.stringify({ at: new Date(at).toISOString(), kind: 'plan', plan: 'task-plan.md' })}\n`, { mode: 0o600 });
+  marks(hopAt - 60_000);
+  const before = env.run(['--session', ID]);
+  assert.deepEqual([before.progress?.plan, before.errors.includes('progress')], ['task-plan.md', false], 'marked before the hop');
+  marks(hopAt + 60_000);
+  assert.equal(env.run(['--session', ID]).progress, null, 'marked after the hop');
+});
+
+// What a person sees through the command: the review tie of a marked plan, and a plans.jsonl that is a named pipe.
+test('review: a marked plan ties its review to the worktree its own path names; one naming no listed worktree ties none', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ branch: 'feat/x', remotes: ORIGIN });
+  env.ledger(ID, [row({ kind: 'created', number: 7, cwd: env.dir }, 1)]);
+  env.answer(answerFor([7]));
+  const reviews = path.join(env.projectState, 'reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  const record = { version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds: [{ head: HEAD, at: AT, open: 3 }], passes: {}, signoffs: {}, overrides: [], failures: {},
+    outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [] };
+  writeFileSync(path.join(reviews, 'pr-7-review-acme--notes.json'), JSON.stringify(record), { mode: 0o600 });
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  const plan = path.join(plans, 'task-plan.md');
+  // The branch_name lacks the `feat/` prefix, so group 1 refuses the plan; the mark resolves it.
+  writeFileSync(plan, planOf(env.dir, 'x'));
+  const read = () => {
+    const json = env.run(['--session', ID]);
+    return { plan: json.progress?.plan ?? null, tied: json.review?.tied ?? null, errors: json.errors };
+  };
+  assert.deepEqual(read(), { plan: null, tied: false, errors: [] }, 'unmarked: no plan, and no tie');
+  const marks = path.join(env.folder(ID), PLANS);
+  writeFileSync(marks, `${JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), kind: 'plan', plan: 'task-plan.md' })}\n`, { mode: 0o600 });
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'marked, with a branch_name that is only a suffix of feat/x: the marked plan, and no tie');
+  writeFileSync(plan, planOf(env.dir, 'feat/x'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: true, errors: [] }, 'marked: tied through the entry its own path names, on the very branch git lists');
+  // The plan was written for feat/a, and its worktree has since switched to feat/x, the branch of pull request 7.
+  writeFileSync(plan, planOf(env.dir, 'feat/a'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'a worktree switched to another task`s branch: still the marked plan, and that task`s pull request ties none');
+  writeFileSync(plan, planOf(path.join(env.base, 'unlisted'), 'feat/x'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'a path no listed worktree spells: resolved, and tied to nothing');
+  rmSync(marks);
+  // process-proof: only a real named pipe shows the read refuses it without waiting
+  spawnSync('mkfifo', [marks]);
+  const piped = env.run(['--session', ID]);
+  assert.deepEqual([piped.progress, piped.errors.includes('progress')], [null, true], 'an own plans.jsonl that cannot be read names progress');
+});
+
+// A suffix is no branch: a plan recorded on feat/task, in a worktree now on release/feat/task, is another task's.
+test('review: a marked plan recorded on feat/task ties no review of a worktree on release/feat/task', { skip: WITHOUT_POSIX }, () => {
+  const env = setup({ branch: 'release/feat/task', remotes: ORIGIN });
+  env.ledger(ID, [row({ kind: 'created', number: 7, cwd: env.dir }, 1)]);
+  env.answer({ data: { r0: { pullRequest: node(7, { headRefName: 'release/feat/task' }) } } });
+  const reviews = path.join(env.projectState, 'reviews');
+  mkdirSync(reviews, { recursive: true, mode: 0o700 });
+  const record = { version: 1, revision: 0, pr: 7, repo: 'acme/notes', rounds: [{ head: HEAD, at: AT, open: 3 }], passes: {}, signoffs: {}, overrides: [], failures: {},
+    outcome: { status: 'fix_required', head: HEAD, at: AT }, pending: [] };
+  writeFileSync(path.join(reviews, 'pr-7-review-acme--notes.json'), JSON.stringify(record), { mode: 0o600 });
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  const plan = path.join(plans, 'task-plan.md');
+  writeFileSync(path.join(env.folder(ID), PLANS), `${JSON.stringify({ at: new Date(Date.now() - 60_000).toISOString(), kind: 'plan', plan: 'task-plan.md' })}\n`, { mode: 0o600 });
+  const read = () => {
+    const json = env.run(['--session', ID]);
+    return { plan: json.progress?.plan ?? null, tied: json.review?.tied ?? null, errors: json.errors };
+  };
+  writeFileSync(plan, planOf(env.dir, 'release/feat/task'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: true, errors: [] }, 'the same branch: tied');
+  writeFileSync(plan, planOf(env.dir, 'feat/task'));
+  assert.deepEqual(read(), { plan: 'task-plan.md', tied: false, errors: [] }, 'feat/task against release/feat/task: the marked plan, and no tie');
+});
+
+// A session folder that is refused is a read that failed, not a call with no session: once the checkout decides
+// nothing, the marks it may hold could have named a plan, so the section says which read failed.
+test('progress: a refused session folder names progress once the checkout decides nothing; no --session names nothing', { skip: WITHOUT_POSIX }, () => {
+  const env = setup();
+  const plans = path.join(env.projectState, 'plans');
+  mkdirSync(plans, { recursive: true });
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(path.join(env.base, 'unlisted'), 'feat/task'));
+  const elsewhere = path.join(env.base, 'elsewhere');
+  mkdirSync(elsewhere, { mode: 0o700 });
+  mkdirSync(path.join(env.projectState, 'sessions'), { recursive: true, mode: 0o700 });
+  symlinkSync(elsewhere, path.join(env.projectState, 'sessions', ID));
+  const refused = env.run(['--session', ID]);
+  assert.deepEqual([refused.progress, refused.errors.includes('progress')], [null, true], 'a session folder that is a symlink: its marks could not be read');
+  const none = env.run([]);
+  assert.deepEqual([none.progress, none.errors.includes('progress')], [null, false], 'no session at all: no read failed');
+  writeFileSync(path.join(plans, 'task-plan.md'), planOf(env.dir, 'main'));
+  const decided = env.run(['--session', ID]);
+  assert.deepEqual([decided.progress?.plan, decided.errors.includes('progress')], ['task-plan.md', false], 'the checkout decided, so no mark could change the answer');
 });
 
 // The tie's other half is the repository the plan's checkout fetches from, and **one origin read answers for one

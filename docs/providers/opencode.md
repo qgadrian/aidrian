@@ -2215,7 +2215,7 @@ muted and marked `Snapshot stale` until a successful read. Changing root session
 settings clears them, as does losing local access. A mounted view refreshes every minute by default.
 Partial and stale results are marked. Remove the entry to uninstall.
 
-One row shows the session's own [local plan](../handoff.md#plan-progress): the phase word the plan's own fields give,
+<a id="the-cockpits-plan-row"></a>One row shows the session's own [local plan](../handoff.md#plan-progress): the phase word the plan's own fields give,
 then the measure that phase calls for, as `📋 Plan: implementing · 2/4 complete`
 ([What the row shows behind the phase word](../handoff.md#the-plan-row)). It counts the slices
 **marked** complete, never work left or an estimate of it, since what a slice holds is what the session that marked it
@@ -2233,6 +2233,20 @@ Where no round was read, or nothing tied the two, the row falls back
 to `📋 Plan: in review · 4/4 complete` and shows no round and no finding count.
 The measure never shows without the phase word. A plan with no slice shows the phase word
 alone, and a phase the snapshot could not name shows no row at all, so no measure ever stands by itself.
+A child session [marks a plan under its own id](#session-ids), so the cockpit passes the root's family to the snapshot
+as `--member` ids ([The snapshot](../handoff.md#the-snapshot)): the sessions the TUI has loaded for that root, the root
+left out, at most 64. Past 64 the most recently created survive, by each session's created time as the TUI holds it,
+and a session whose time it has not loaded goes after them: the family lists sessions in the order the TUI remembered
+them, newest first from a load of the children and newest last for a child started after it (read in OpenCode 2.7.0's
+bundled TUI), so neither end of that list is the newest. A plan a child marked then shows on its root's row, in one group with the root's own marks,
+which the root's checkout and worktrees come before. The list is read at each refresh and is not part of what clears the rows, so a family
+that grows keeps the rows shown and the poll running. The first poll starts inside the view's reactive effect, so the
+list is read untracked there, and a child the TUI loads meanwhile waits for the next poll rather than restarting this one.
+A child the TUI has not loaded is not passed, and its mark
+shows nowhere until it is. A session resumed by hand from a brief has no handoff parent here, so after a handoff it
+shows none of the earlier family's marked plans, including those only its loaded children marked, until a session of the
+new family marks one. Two live plans marked in one family show no row, with `progress` under
+"Unavailable or partial". Verified by `node --test` (`test/opencode-cockpit.test.mjs`), not live.
 The panel adds, under the row, the full sentence the compact row has no room for,
 `2 of 4 slices marked complete (50%)` — the one place any surface shows a percentage, and none for a plan whose own
 status is already `complete`, which shows `4 of 4 slices marked complete`: finished plans are kept as the durable
@@ -3762,6 +3776,9 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   nothing for an unfinished walk.
 - A subagent's own shell names the child session in `OPENCODE_SESSION_ID`, so that command run there shows none of
   the root session's pull requests, and a run it records is [not the root's](#runs-that-outlast-a-call).
+  An `aidrian plan` mark made there files its [session record](../project-folder.md#marking-a-plan) under the child's
+  own id, never the root's. Verified by `node --test` (`test/plan-cli.test.mjs`), not live. The cockpit reaches it
+  only by passing the child as a `--member` of the root's snapshot ([the plan row](#the-cockpits-plan-row)).
 - A command in an OpenCode that was itself started from a Claude Code or Codex shell reads the outer host's session:
   the variables of that host stay in its environment, and detection asks OpenCode's variables last. A hook the bridge
   runs is OpenCode's by its `opencode` mark, whatever variables the process inherited. A background service that a

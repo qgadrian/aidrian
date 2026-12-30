@@ -1303,8 +1303,13 @@ printed; the person who runs the stop line sees the session first with `claude a
 The caller passes the session: it reads no host variable and no stdin.
 
 ```text
-aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]
+aidrian session snapshot [--session ID] [--transcript PATH] [--member ID]... [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]
 ```
+
+`--member` names a session of the same family, such as a subagent the session dispatched, whose
+[plan marks](#marked-plans) join the session's own. It is repeatable, up to 64, needs `--session`, and each id must
+pass `SESSION_ID`, or the command prints its usage and exits 1. A host whose subagents already record under the main
+session passes none; the [OpenCode cockpit](providers/opencode.md#session-ids) passes the family it has loaded.
 
 `--json`, the default, prints one object:
 
@@ -1320,7 +1325,7 @@ aidrian session snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A
 | `tickets` | A list of `{ key, source }`, 10 at most, `[]` when none: each key of `--ticket-prefixes`, such as `ABC-123`, or `#42`, that the current branch, a branch the session's ledger or an earlier session's recorded, or a pull request `prs` shows names; `source` is `branch`, `ledger`, or `pr` ([The tickets](#the-tickets)). Null, and in `errors`, for a bad prefix list; when the session's own ledger or `links.jsonl` cannot be read, the keys of the other rules, with `tickets` in `errors`. |
 | `ticket` | Deprecated: the first entry of `tickets`, the same `{ key, source }` object, or null when `tickets` is `[]` or null, and never in `errors`. Kept only for an `aidrian-mod` older than the one that reads `tickets`, which reads this key alone; removed 30 days after the `aidrian-mod` release that reads `tickets` ships, or at the next major version of `aidrian` or `aidrian-mod`, whichever comes first. |
 | `links` | `{ branch, worktree, source }` or null: the worktree the session created with `aidrian worktree new`, while git still lists it, `source` `own`, else the one an earlier session created, `inherited` ([The worktree](#the-worktree)). |
-| `progress` | `{ plan, phase, slices }` or null: the one local plan that resolves to the session's own checkout, or to a worktree the session's own ledger says it created ([Plan progress](#plan-progress)), `plan` its file name, `phase` how far it stands, and `slices` `{ total, complete, inProgress, blocked, pending, other }`, counting the slices it *marks* complete. Null, with `errors` not naming it, when no plan resolves, as for most sessions; null, or what it could read, with `progress` in `errors`, when a read failed. |
+| `progress` | `{ plan, phase, slices }` or null: the one local plan that resolves to the session's own checkout, to a worktree the session's own ledger says it created, or to a plan the session or a session before it marked ([Plan progress](#plan-progress)), `plan` its file name, `phase` how far it stands, and `slices` `{ total, complete, inProgress, blocked, pending, other }`, counting the slices it *marks* complete. Null, with `errors` not naming it, when no plan resolves, as for most sessions; null, or what it could read, with `progress` in `errors`, when a read failed. |
 | `review` | `{ pr, stage, round, maxRounds, open, owed, outcome, headMoved }` or null: this machine's [review record](review.md) for the session's newest own open supported pull request ([Review stage](#review-stage)), `stage` the one word for how that review stands. Null, with `errors` not naming it, when there is no such pull request or this machine keeps no record for it; null, with `review` in `errors`, when the record file cannot be read, when `prs` failed, and when the state folder is inside a checkout or is not the user's own. |
 | `errors` | The names of the sections that failed, never their error text. |
 <!-- aidrian:decision id=snapshot-legacy-ticket status=confirmed class=product-behaviour domain=product date=2026-11-20 pr=439 -->
@@ -1346,8 +1351,9 @@ Without `--session`, `handoff`, `prs`, `review`, `links`, and `worktrees.mergedN
 not name them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
 `progress` reads its first candidate, the checkout the session runs in, without a session: a plan belongs to a checkout
 and its branch, not to whoever reads it, so a call without `--session` resolves exactly what the checkout resolves. Its
-other candidates are the worktrees a session's own ledger says it created, so they are there only when a session is
-given, and without one the checkout answers alone ([Plan progress](#plan-progress)).
+other candidates are the worktrees a session's own ledger says it created and the plans the session, its `--member`
+sessions, or its handoff ancestors [marked](#marked-plans), so they are there only when a session is given, and without
+one the checkout answers alone ([Plan progress](#plan-progress)).
 A session id that fails `SESSION_ID` writes nothing, and names `handoff`, `prs`, `review`, `worktrees`, and `links` in
 `errors`.
 More than 32 ticket prefixes, or one that is not a letter and up to 15 letters or digits, make `tickets` null.
@@ -1615,8 +1621,9 @@ The snapshot reads no host variable, so a host that gives its shell calls no ses
 
 <a id="plan-progress"></a>**Plan progress.** `progress` counts how far the session's own [local plan](project-folder.md#marking-a-plan) is
 marked. It reads what the snapshot already holds, so it starts no process: the current folder, the top folder git
-reported for it when the project was opened, the worktree list the `worktrees` section reads once a run, and the
-`links.jsonl` rows the [`links`](#the-worktree) section reads through the same reader.
+reported for it when the project was opened, the worktree list the `worktrees` section reads once a run, the
+`links.jsonl` rows the [`links`](#the-worktree) section reads, and the `plans.jsonl` rows of the plans the session
+marked, both through the same reader.
 
 **Which checkouts a plan may be found by.** A plan names a folder, and the session is in one — but the session a person
 watches is often not the folder the work is in. An **orchestrating** session writes the plan, creates its worktree with
@@ -1629,6 +1636,8 @@ and the first group with any match decides, a refusal included; the groups after
 | 1 | The checkout the session runs in | Where its edits land and its guards apply. First, so every session that resolves a plan today resolves the same plan, from the same reads. |
 | 2 | Each worktree the session's **own** `links.jsonl` rows say it created, while git still lists it | The session's own record of what it made. A plan naming such a worktree is this session's plan, by the session's own ledger. |
 | 3 | Each earlier session's rows in turn, nearest first, as that session hands them down | A handoff hands the task over with the worktree, the same lineage `links` reports as `inherited`. |
+| 4 | The plans the session's own `plans.jsonl` names, the plans it [marked](project-folder.md#marking-a-plan) with `aidrian plan set` or `aidrian plan record`, together with those each `--member` session's `plans.jsonl` names, as one family | The session that marks a plan owns it, wherever the plan's path or branch points. Last but one, so no plan that groups 1–3 resolve changes. |
+| 5.. | Each earlier session's marks in turn, nearest first, up to its handoff | A handoff hands the plan over with the task, along the same lineage as group 3. |
 
 A links-derived candidate takes its **path** from the row's `cwd`, which must be, string for string, the path of an
 entry of the worktree list that git does not mark prunable, and its **branch from that entry**, never from the row's
@@ -1652,12 +1661,35 @@ Never by time: not a plan's modification time, and not a row's either, though a 
 session created that worktree. The newest worktree a session created is not the task in flight — an orchestrator that
 creates S1's worktree and then S2's would show S2's plan while S1's slice is the one being implemented — so the group
 order above is the only ordering, and within a group the newest row of each key decides, as it does for `links`.
-Within a group the rules below are the shipped ones, unchanged: the `complete` plans are dropped where two or more
+Within a group, a marked group included, the rules below are the shipped ones, unchanged: the `complete` plans are dropped where two or more
 match, two still live refuse, and one plan matched through two candidates of one group is one plan, since the scan
 holds each entry of `plans/` once. One scan of `plans/` serves every group, so a second group costs no listing and no
 second head read.
-A session with no `links.jsonl`, and a call with no `--session`, leave group 1 to answer alone, which is today's
-behaviour in full.
+A call with no `--session` leaves group 1 to answer alone; one whose session folder is refused does too, and says so
+when group 1 decides nothing (the table below). A session with no `links.jsonl` and no `plans.jsonl`, and
+no earlier session that hands either down, does the same.
+
+<a id="marked-plans"></a>**A marked group matches by file name.** Groups 4 and 5.. hold plan file names, not checkouts.
+A plan matches when its file name is among the group's marks and the scan holds its head as a plan, with a frontmatter
+block. No path or branch decides that match. A mark names the plan itself, while a path names a folder whose ownership
+can lapse, so the `branch_name` refusal of the checkout groups does not apply here. That is how a plan whose
+`branch_name` lacks the `feat/` prefix of its worktree's branch, and an orchestrator's plan that names the task
+worktree while its links row names a slice worktree, still resolve.
+The `review` tie for a marked plan takes its checkout and branch from the worktree list entry that the plan's own
+absolute `worktree_path` spells, with git not marking it prunable, and whose branch the plan's `branch_name`, where
+both name one, is that very branch. A suffix or short name is another branch: `x` does not name `feat/x`, and
+`feat/task` does not name `release/feat/task`. A plan with no `branch_name` ties on its path alone. Where no entry
+matches, both are null, no review is tied, and the row keeps its fraction. So a worktree switched from the plan's
+`feat/a` to another task's `feat/b` still shows the marked plan, and never `feat/b`'s review round or findings under it,
+and a plan that records `x` on a worktree of `feat/x` shows its fraction with no review.
+An earlier session hands down every plan row it wrote up to its handoff, on any repository. Such a row names a file in
+this project's own state folder, so it is already scoped to the project, and the walk does not ask for the remotes.
+So a project whose remotes cannot be read still inherits marks, while its created and worktree rows are not handed down.
+The `plans.jsonl` of each session is read at most once a snapshot, through the same reader as `links.jsonl`. A
+member's is read to the same 16 KiB cap and held to the same row checks as the session's own, so a row of another
+shape, or one dated more than 60 seconds ahead of the snapshot's clock, is no mark. Each is
+read only when groups 1–3 decided nothing and the scan holds at least one plan, since otherwise no mark could change
+the answer.
 
 The session's checkout is the **innermost** entry of that list whose resolved path holds the resolved current folder,
 entries git marks prunable skipped: a task worktree under `.worktrees/` lies inside the main checkout, so both hold the
@@ -1733,9 +1765,12 @@ What a failure does. The two shapes the sections share decide it, and which one 
 
 | Case | What `progress` is |
 | --- | --- |
-| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names a candidate of any group, every plan that names one is already `complete`, or no group holds a candidate at all — neither an entry of the worktree list nor the folder git reported for this one holds the current folder, and no row of the session's ledger names a worktree git still lists | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another checkout has answered the question: it is not this session's. A plan whose path names this folder while its `branch_name` names another branch than the one this checkout is on is such a plan too: it was written for another task at this path, and refusing it shows nothing rather than a stale plan's progress. A plan of the `current_branch` or `new_branch` mode carries no `worktree_path`, so it names no checkout and lands here too, with nothing shown and nothing refused: a plan with no path is the shape this reader does not support, and it is the rare one, since task work is planned in a worktree and [issue-plan](agents-and-skills.md) records the path `aidrian worktree new --plan` printed. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a checkout with one finished plan and no other still counts it. |
+| No plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names a candidate of any group and no mark names a plan there, every plan that names one is already `complete`, or no group holds a candidate at all — neither an entry of the worktree list nor the folder git reported for this one holds the current folder, and no row of the session's ledger names a worktree git still lists | Null, and **`errors` does not name it**: that is unsupported, not failed, as `worktrees.mergedNotCleaned` is for an origin the forge does not serve. Nothing was refused. Most sessions have no plan, and a readable plan that names another checkout has answered the question: it is not this session's. A plan whose path names this folder while its `branch_name` names another branch than the one this checkout is on is such a plan too: it was written for another task at this path, and refusing it shows nothing rather than a stale plan's progress. A plan of the `current_branch` or `new_branch` mode carries no `worktree_path`, so it names no checkout and lands here too, with nothing shown and nothing refused: a plan with no path is the shape this reader does not support, and it is the rare one, since task work is planned in a worktree and [issue-plan](agents-and-skills.md) records the path `aidrian worktree new --plan` printed. Where two or more plans match and each one's own `status:` is `complete`, dropping the finished ones leaves none live, and a finished plan is no longer the session's work, so the checkout stands as one no plan named; the single `complete` plan is not dropped, so a checkout with one finished plan and no other still counts it. |
 | A plan is there that cannot be read: an entry that is no regular file this user owns, such as a folder, a symlink, or a named pipe; one whose frontmatter block has no closing `---` inside the 4 KiB read; one whose frontmatter the reader refuses; or a resolved plan past the 1 MiB cap, whose slices or `status:` lines the parser refuses, or whose whole text no longer names a candidate of the group that matched it, or whose own `status:` crossed the `complete` boundary where that status selected it among two or more matching plans, as a file replaced between the head read and the whole one does | What it could read — for a resolved plan whose own text failed, its name with no counts — and **`progress` in `errors`**, as `tickets` keeps the keys of its other rules: the read failed, and a reader that cannot read says which read failed rather than passing off an empty value as the answer. So one unreadable stale plan marks the section partial without blinding it to the plan that did resolve. |
-| Two or more plans still match within one group once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. The refusal decides as a match does, so no later group is tried. |
+| Two or more plans still match within one group once the `complete` ones are dropped | Null, and **`progress` in `errors`**: either could be the plan in force, and a count from the wrong one would be a guess dressed as a measurement. `aidrian plan` refuses a field held twice for the same reason. The refusal decides as a match does, so no later group is tried. In a marked group, every plan the session marked that is not `complete` counts as live, a plan it forgot or one whose slices are all still pending included, so an old mark can make the row refuse. The writer skips a mark's row only when a retained row of that plan is dated at or before it. The snapshot ignores rows more than 60 seconds ahead of its clock, and an ancestor's rows count only up to its handoff time ([Marking a plan](project-folder.md#marking-a-plan)). A mark stops counting in four ways. Its plan's own `status:` becomes `complete`, through `aidrian plan set <file> --plan complete`, which needs every slice complete. Its plan file leaves `plans/`. Compaction at the record's 16 KiB cap drops its row. Or the session folder that holds the mark is [swept](project-folder.md#local-state), which happens once no write has touched it for 30 days. |
+| The session's own `plans.jsonl` cannot be read, such as a named pipe, or `--session` names a session whose folder is refused, such as a symlink or one whose permissions changed, the scan holds a plan, and no earlier group has decided | Null, and **`progress` in `errors`**, as for the session's own `links.jsonl`: the file is a source of the answer. A refused folder is a read that failed, not a call with no `--session`, which names nothing. An earlier session's `plans.jsonl` that cannot be read ends the walk without a word. |
+| A `--member` session's `plans.jsonl` cannot be read, or its folder is refused | What it could read: the group is built from the session's own marks and those of the members that could be read, and **`progress` in `errors`**, as an unreadable stale plan head marks the section partial. A member with no session folder marked nothing, and `errors` does not name it. |
+| A mark names a plan that is gone from `plans/`, or a file there that is no plan of this shape | That mark is no candidate, and **`errors` does not name it**: the plan is gone, which answers the question, and the other marks of the group still decide. |
 | The session's own `links.jsonl` cannot be read, so the candidates it names cannot be built, and no earlier group has decided | Null, and **`progress` in `errors`**, beside the `links` the same failure names: the file is a source of the answer, so a failure to read it is one this section says too. Where an earlier group has already decided, the file is never read and only `links` names it, since no row could have changed the answer. An earlier session's rows that cannot be read end the walk without a word, as they do for `links`: a refused ancestor and no further ancestor read the same. |
 | `plans/` cannot be listed, it holds more than 512 `.md` entries, or the state folder is inside a checkout or not the user's own | Null, and **`progress` in `errors`**: above the cap the scan would have to stop early, and answering "no plan" from a listing it never finished would stand in for a read that never happened. |
 
@@ -1762,8 +1797,8 @@ and never from `prs`, so a `prs` that is null or stale cannot make it wrong. The
 | `not started` | There is at least one slice and every one is `pending`. |
 | `null` | None holds: a plan with no slice whose own status names none of the first three rows, and one whose slices carry only words no command writes. |
 
-What `slices` counts is what the caller declared, since `aidrian plan` asks nothing about who marks a slice
-([Marking a plan](project-folder.md#marking-a-plan)): a slice status is a **marker a caller writes**, and no gate
+What `slices` counts is what the caller declared, since `aidrian plan` checks nothing about who marks a slice, though it
+records the session the host names ([Marking a plan](project-folder.md#marking-a-plan)): a slice status is a **marker a caller writes**, and no gate
 checks it, so the count is of the slices **marked** complete, never work left or an estimate of it. A slice is marked
 `complete` just before that slice's own commit, so the fraction saturates before review and merge, and the phase word
 beside it is what reports that window. The cockpit's detail panel says it in the row itself,
@@ -1830,7 +1865,9 @@ that section at once, as at a cache file or the ledger of the session's folder, 
 The progress section starts no process of any kind, so it moves neither arithmetic: it reads one directory listing, at
 most 512 heads of 4 KiB, and the one plan that resolved, whatever its candidate groups, and takes the session's checkout
 from the worktree list the `worktrees` section already read and the worktrees it created from the rows the `links`
-section reads, each file of them read once a snapshot however many sections ask for it.
+section reads, each file of them read once a snapshot however many sections ask for it. It also reads the
+`plans.jsonl` of the session, of each `--member` session, and of each handoff ancestor, each at most once a snapshot and
+only when groups 1–3 decided nothing and the scan holds a plan ([Marked plans](#marked-plans)).
 Matching those plans against those candidates asks the filesystem where a spelling lands **once a spelling a snapshot**,
 over every group and the whole-text recheck of the plan that matched, and a plan whose path is a candidate's own
 spelling asks nothing at all: a folder of retained plans against the worktrees a session created costs plans plus

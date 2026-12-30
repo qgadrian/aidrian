@@ -25,6 +25,7 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { planCheckouts } from './session-plan-checkouts.mjs';
+import { isPlanRow, MAX_MEMBERS, PLANS, PLANS_MAX_BYTES } from './session-plan-marks.mjs';
 import { changesSummary, headBranchOf, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
@@ -40,7 +41,12 @@ export const FORGE_BUDGET_MS = 4000;
 export const MERGED_HEADS = Object.freeze({ name: 'merged-heads-cache.json', windowMs: 60_000, cap: 1024 * 1024 });
 export const PRS_CACHE = Object.freeze({ name: 'prs-cache.json', windowMs: 60_000, cap: 1024 * 1024 });
 // The session files the row reader reads, each with the most of the session's own it reads (lib/session-links.mjs).
-const ROW_FILES = Object.freeze({ [LEDGER]: LEDGER_MAX_BYTES, [LINKS]: LINKS_MAX_BYTES });
+const ROW_FILES = Object.freeze({ [LEDGER]: LEDGER_MAX_BYTES, [LINKS]: LINKS_MAX_BYTES, [PLANS]: PLANS_MAX_BYTES });
+// The row checks the snapshot adds to the reader's own.
+const ROW_CHECKS = Object.freeze({ [PLANS]: isPlanRow });
+// The files whose rows name no repository, which an ancestor hands down whole, without the remotes read
+// (lib/session-links.mjs rowReader, lib/session-plan-marks.mjs).
+const ROW_UNSCOPED = Object.freeze([PLANS]);
 
 // The longest text displayText keeps, in code points: a title, a name (a branch, an owner, a repository, a check, a
 // slug, or a ticket key), and a path or URL.
@@ -50,22 +56,27 @@ export const DISPLAY_CAPS = Object.freeze({ title: 200, name: 100, path: 1024 })
 export const displayText = (text, cap = DISPLAY_CAPS.name) => [...String(text).replace(HIDDEN, '')].slice(0, cap).join('');
 
 const OPTIONS = Object.fromEntries([...['session', 'transcript', 'ticket-prefixes', 'deadline-ms'].map((name) => [name, { type: 'string' }]),
-  ...['json', 'line'].map((name) => [name, { type: 'boolean' }])]);
+  ...['json', 'line'].map((name) => [name, { type: 'boolean' }]), ['member', { type: 'string', multiple: true }]]);
+// Whether `members`, the `--member` ids, may be read for `session`: none, or each a session id, at most MAX_MEMBERS,
+// beside a `--session`, since a member's marks join that session's own.
+const validMembers = (members, session) => members.length === 0
+  || (session !== undefined && members.length <= MAX_MEMBERS && members.every((id) => SESSION_ID.test(id)));
 
 export const commands = {
   session: {
-    usage: 'snapshot [--session ID] [--transcript PATH] [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]',
+    usage: 'snapshot [--session ID] [--transcript PATH] [--member ID]... [--ticket-prefixes A|B] [--deadline-ms N] [--json|--line]',
     about: "print the session's status for a status line, as JSON or one plain line: handoff, pull requests, lessons, worktrees, decisions, audits, tickets, links, a plan's progress, and its review",
     run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
       const deadline = values['deadline-ms'] ?? String(FORGE_BUDGET_MS);
       const budget = /^\d{1,4}$/u.test(deadline) ? Number(deadline) : 0;
-      if (positionals.join(' ') !== 'snapshot' || (values.json && values.line) || budget < 1 || budget > FORGE_BUDGET_MS) {
+      const members = values.member ?? [];
+      if (positionals.join(' ') !== 'snapshot' || (values.json && values.line) || budget < 1 || budget > FORGE_BUDGET_MS || !validMembers(members, values.session)) {
         console.error(usageLines('session', commands.session.usage, 'usage: ').join('\n'));
         return 1;
       }
       const snap = snapshot({
-        cwd: process.cwd(), session: values.session ?? null, transcript: values.transcript ?? null,
+        cwd: process.cwd(), session: values.session ?? null, transcript: values.transcript ?? null, members,
         ticketPrefixes: values['ticket-prefixes'] ?? '', budgetMs: budget,
       });
       process.stdout.write(`${values.line ? snapshotLine(snap) : JSON.stringify(snap)}\n`);
@@ -75,7 +86,7 @@ export const commands = {
 };
 
 // The snapshot of the folder `cwd`, for the session `session` whose transcript is `transcript` (each null when not
-// given). In a folder with no project every section is null, `errors` is empty, and nothing is written. In one whose
+// given), whose family's sessions `members` name: their plan marks join the session's own, its id among them ignored. In a folder with no project every section is null, `errors` is empty, and nothing is written. In one whose
 // project is not its own, the sections that file could have moved are null and `errors` names them
 // (unavailableSections). `io` is for a
 // test that counts the reads of lib/session-links.mjs sessionLinks, and of the change requests' cache (`cachedValue`).
@@ -132,7 +143,7 @@ const emptySnapshot = (cwd, session, transcript, validId) => ({
   errors: [],
 });
 
-function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '', budgetMs = FORGE_BUDGET_MS, io = {} }) {
+function snapshotOf({ cwd, session = null, transcript = null, members = [], ticketPrefixes = '', budgetMs = FORGE_BUDGET_MS, io = {} }) {
   const validId = typeof session === 'string' && SESSION_ID.test(session);
   const out = emptySnapshot(cwd, session, transcript, validId);
   const errors = new Set();
@@ -153,7 +164,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   const { project, state, checkouts, folder } = ctx;
   // What the handoff, prs, and tickets sections share: one store listing, one read of each session file and of the
   // remotes, and one of the change requests, for the prs section before the worktrees section spends the budget.
-  const links = validId ? sessionLinks({ state, checkouts, maxChain: ctx.config.session.handoff.maxChain, folder, session, cwd, files: ROW_FILES, forge: forgeFor(cwd), git: KILL, io }) : null;
+  const links = validId ? sessionLinks({ state, checkouts, maxChain: ctx.config.session.handoff.maxChain, folder, session, cwd, files: ROW_FILES, checks: ROW_CHECKS, unscoped: ROW_UNSCOPED, forge: forgeFor(cwd), git: KILL, io }) : null;
   if (validId && transcript !== null) section('handoff', () => handoffSection(ctx, links, session, transcript));
   const forge = forgeBudget(budgetMs);
   const changes = validId ? once(() => sessionChanges(ctx, links, cwd, forge, io)) : null;
@@ -167,7 +178,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   section('decisions', () => ({ provisional: unconfirmed(scanDecisions(project, { unindexed: false, config: ctx.config })) }));
   section('audits', () => auditsSection(ctx));
   // Inside the worktree thunk's scope: the candidate checkouts share that one read, `project.top`, git's own answer for this folder, and the rows the `links` section reads through the same memoized reader (planCheckouts), so the section starts no git call and adds no read of its own.
-  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors) });
+  planSections(ctx, { section, errors, changes, origin: home.repoIn, groups: () => planCheckouts(cwd, project.top, worktrees, links?.rows ?? null, errors, familyOf(members, session), session !== null && !links?.rows) });
   section('tickets', () => ticketsSection(cwd, ticketPrefixes, { links, changes }, errors));
   // Without --session there are no links to read, and so no error, as for prs.
   if (session !== null) section('links', () => shownLink(linksOf(links?.rows ?? null, worktrees)));
@@ -251,6 +262,9 @@ function once(read) {
     return done.value;
   };
 }
+
+// The family's sessions as `members` name them, each once and the session's own id left out.
+const familyOf = (members, session) => [...new Set(members)].filter((id) => id !== session);
 
 const needed = (value) => {
   if (value === null || value === undefined) throw new Error('missing');

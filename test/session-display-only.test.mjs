@@ -40,6 +40,8 @@ const ALLOWED = {
   'lib/session-prs.mjs': ['session rows module'],
   'lib/session-links.mjs': ['session rows module', 'links writer module', 'readHop', 'storeNames', 'lineage'],
   'lib/session-links-writer.mjs': ['session rows module'],
+  // The writer of plans.jsonl, which appends a row and reads none of the session links.
+  'lib/session-plan-marks.mjs': ['session rows module'],
   'lib/session-rows.mjs': [],
   'lib/handoff-markers.mjs': ['readHop', 'storeNames'],
   'lib/handoff-continue.mjs': ['parent'],

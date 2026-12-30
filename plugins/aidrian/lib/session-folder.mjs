@@ -9,7 +9,7 @@
 // and is still the folder's own path at each write, read, and sweep (boundFolder), so a folder above it swapped for a
 // symlink since gets none. Its files are written as a temporary file and a rename, mode 0600, under the names in
 // SESSION_FILES alone, with one exception: the files of APPENDED_FILES, the pull request ledger `prs.jsonl`, `links.jsonl`,
-// and the check-run record `checks.jsonl`, which lib/session-rows.mjs and lib/check-runs.mjs read by their tail through
+// the plans a session marked `plans.jsonl`, and the check-run record `checks.jsonl`, which lib/session-rows.mjs and lib/check-runs.mjs read by their tail through
 // readSessionTail, and append to in place through appendSessionFile,
 // no-follow, mode 0600, only while it is a regular file with one link this user alone may read, and rewrites each through
 // writeSessionFile when it is past its cap or an append would pass it; a file's reservation for one fixed
@@ -29,7 +29,7 @@ import { readOwnFile, SESSION_ID } from './handoff-markers.mjs';
 export const SWEEP_DAYS = 30;
 const DAY = 24 * 60 * 60 * 1000;
 // The files a session folder holds: nothing else is written there, and the sweep deletes nothing else.
-export const SESSION_FILES = Object.freeze(['usage.json', 'prs.jsonl', 'links.jsonl', 'prs-cache.json', 'merged-heads-cache.json', 'checks.jsonl']);
+export const SESSION_FILES = Object.freeze(['usage.json', 'prs.jsonl', 'links.jsonl', 'prs-cache.json', 'merged-heads-cache.json', 'checks.jsonl', 'plans.jsonl']);
 // The random part of a temporary file's name, and the names of the temporary files, `.<file>.<pid>.<token>.tmp`.
 const TOKEN = /^[0-9a-f]{12}$/u;
 const newToken = () => randomBytes(6).toString('hex');
@@ -41,9 +41,9 @@ export const reservationName = (name, index) => `${name}.${index}.lock`;
 export const SESSION_RESERVATION = new RegExp(String.raw`^(?:${SESSION_FILES.map(escaped).join('|')})\.\d+\.lock$`, 'u');
 // A temporary file or a reservation is created only where nothing is, and never through a symlink.
 const CREATE = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
-// The files appended to in place, never renamed over but to compact them: the session ledger, the session's links, and
-// the check-run record.
-export const APPENDED_FILES = Object.freeze(['prs.jsonl', 'links.jsonl', 'checks.jsonl']);
+// The files appended to in place, never renamed over but to compact them: the session ledger, the session's links, the
+// check-run record, and the plans the session marked (lib/session-plan-marks.mjs).
+export const APPENDED_FILES = Object.freeze(['prs.jsonl', 'links.jsonl', 'checks.jsonl', 'plans.jsonl']);
 // An append opens where no symlink is, and never waits on a named pipe.
 const APPEND = constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 

@@ -252,6 +252,18 @@ test('an ancestor hands down created, pushed, and worktree rows on the project`s
   assert.equal(none, 0, 'no ancestor: no remotes read');
 });
 
+test('an ancestor hands down every row of an unscoped file, and a row of a scoped file by its repository alone, whatever its kind', { skip: WITHOUT_POSIX }, () => {
+  const { state } = fixture();
+  const own = sessionWith(state, 'kid-u', []);
+  const mom = sessionWith(state, 'mom-u', [ledgerRow({ kind: 'plan', path: 'other/repo', branch: 'scoped-plan' }), ledgerRow({ branch: 'mine' })]);
+  writeFileSync(path.join(mom, 'plans.jsonl'), [{ at: at(10), kind: 'note', host: 'github.com', path: 'other/repo', branch: 'any-kind' }]
+    .map((row) => `${JSON.stringify(row)}\n`).join(''), { mode: 0o600 });
+  const reader = rowReader({ own, files: { ...FILES, 'plans.jsonl': 16 * KB }, chain: () => [{ id: 'mom-u', hopAt: NOW }], remotes: () => REMOTES,
+    state, checkouts: [], now: NOW, unscoped: ['plans.jsonl'] });
+  assert.deepEqual(reader.ancestor(0, 'prs.jsonl').map(({ branch }) => branch), ['mine'], 'a plan kind in a scoped file is held to its repository');
+  assert.deepEqual(reader.ancestor(0, 'plans.jsonl').map(({ branch }) => branch), ['any-kind'], 'any kind in an unscoped file is handed down');
+});
+
 test('in a checkout whose origin is a fork and whose upstream its parent, a parent`s created ref on either is handed down', { skip: WITHOUT_POSIX }, () => {
   const { state } = fixture();
   const repo = path.join(ROOT, `fork-${states}`);

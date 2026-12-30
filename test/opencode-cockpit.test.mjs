@@ -3,14 +3,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentEntries, agentRows, elapsedLabel, familySpend, familySpends, profileLabel, rows, runStart, snapshotLines, spendLabel } from '../plugins/aidrian-opencode-mod/rows.mjs';
 import { agentAnimation, agentStatus } from '../plugins/aidrian-opencode-mod/agent-status.mjs';
-import { localTarget, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { localTarget, memberIds, readSnapshot, snapshotRefresh } from '../plugins/aidrian-opencode-mod/snapshot.mjs';
+import { SESSION_ID } from '../plugins/aidrian/lib/fs.mjs';
+import { MAX_MEMBERS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { isWorktreeRow } from '../plugins/aidrian/lib/session-links-writer.mjs';
+import { cliCall } from './cli-call.mjs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -347,6 +351,203 @@ test('switches discard rows and cancel reads; re-entry starts without cached res
     await Promise.resolve();
     assert.equal(view.notice, 'Snapshot unavailable');
   }
+});
+
+test('readSnapshot passes one --member per id the target`s members give, read at each call', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'cockpit-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const log = join(directory, 'argv');
+  const fake = join(directory, 'aidrian');
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\nprintf '{"session":{"id":"${session}"}}\\n'\n`, { mode: 0o755 });
+  const argv = () => readFileSync(log, 'utf8').trim().split('\n');
+  const head = ['session', 'snapshot', '--session', session, '--json', '--deadline-ms', '4000'];
+  const family = [];
+  const target = { binary: fake, directory, session, members: () => family };
+  // process-proof: the argument list is what the CLI process receives, which only a process records.
+  await readSnapshot(target);
+  assert.deepEqual(argv(), head, 'no member, no --member');
+  family.push('ses_ChildA', 'ses_ChildB');
+  // process-proof: the second call reads the grown family, as a later poll does.
+  await readSnapshot(target);
+  assert.deepEqual(argv(), [...head, '--member', 'ses_ChildA', '--member', 'ses_ChildB']);
+});
+
+test('memberIds passes the loaded family without the root, as session ids, at most 64', () => {
+  const children = Array.from({ length: 70 }, (_, index) => `ses_Child${index}`);
+  assert.deepEqual(memberIds(['ses_Root', 'ses_A', '--help', 'ses_A', 'ses_B'], 'ses_Root'), ['ses_A', 'ses_B']);
+  assert.deepEqual(memberIds(['ses_Root', ...children], 'ses_Root'), children.slice(0, 64));
+  assert.deepEqual(memberIds(undefined, 'ses_Root'), []);
+  // Every id passed must pass the CLI's SESSION_ID, at most 128 characters, or the snapshot exits 1 and the row blanks.
+  const [longest, over] = [`ses_${'a'.repeat(124)}`, `ses_${'a'.repeat(125)}`];
+  assert.deepEqual([longest.length, over.length], [128, 129]);
+  assert.deepEqual(memberIds(['ses_Root', longest, over], 'ses_Root'), [longest]);
+});
+
+// OpenCode's `sessions.family` is the order the TUI remembered each session in: a children load lists them newest first,
+// and a child created after it goes on the end, so neither end of the list is the newest.
+test('memberIds keeps the 64 most recently created of a 70-child family, whatever order the family lists them in', () => {
+  const children = Array.from({ length: 70 }, (_, index) => `ses_Child${index}`);
+  const created = new Map(children.map((id, index) => [id, 1_000 + index]));
+  const createdOf = (id) => created.get(id);
+  const newest = children.slice(-64);
+  // A load of the first 69, newest first, then the newest child created live, on the end.
+  const loaded = [...children.slice(0, 69).toReversed(), children[69]];
+  for (const family of [loaded, children, children.toReversed()]) {
+    const passed = memberIds(['ses_Root', ...family], 'ses_Root', createdOf);
+    assert.ok(passed.includes(children[69]), 'the newest child is passed');
+    assert.deepEqual(new Set(passed), new Set(newest), 'the 64 newest, the 6 oldest left out');
+  }
+  // A session whose created time the TUI has not loaded is passed only after every one it has.
+  const unknown = memberIds(['ses_Root', 'ses_Unknown', ...loaded], 'ses_Root', createdOf);
+  assert.ok(!unknown.includes('ses_Unknown') && unknown.includes(children[69]));
+});
+
+test('memberIds holds the CLI`s own member limits, imported rather than copied', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/snapshot.mjs', import.meta.url), 'utf8');
+  assert.match(source, /import \{[^}]*\bSESSION_ID\b[^}]*\} from '\.\.\/aidrian\/lib\/fs\.mjs'/u);
+  assert.match(source, /import \{[^}]*\bMAX_MEMBERS\b[^}]*\} from '\.\.\/aidrian\/lib\/session-family\.mjs'/u);
+  assert.doesNotMatch(source, /MAX_MEMBERS = |\{1,12\d\}/u, 'no copy of either limit');
+  const children = Array.from({ length: MAX_MEMBERS + 1 }, (_, index) => `ses_Child${index}`);
+  assert.equal(memberIds(children, 'ses_Root').length, MAX_MEMBERS);
+  const over = `ses_${'a'.repeat(125)}`;
+  assert.equal(SESSION_ID.test(over), false);
+  assert.deepEqual(memberIds([over], 'ses_Root'), [], 'an id SESSION_ID refuses is never passed');
+});
+
+test('a family that grows between refreshes keeps the published rows, the key and the poll', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const view = {};
+  const seen = [];
+  const start = snapshotRefresh((data, notice) => Object.assign(view, { data, notice }), (target, signal) => {
+    seen.push(target.members());
+    view.pending = { ...Promise.withResolvers(), signal };
+    return view.pending.promise;
+  });
+  const family = ['ses_ChildA'];
+  const base = localTarget(binary, process.cwd(), session);
+  let stop = start({ ...base, members: () => [...family] }, { seconds: 60 });
+  t.after(() => stop?.());
+  const first = { summary: [], details: [] };
+  view.pending.resolve(first);
+  await Promise.resolve();
+  family.push('ses_ChildB');
+  t.mock.timers.tick(60000);
+  assert.deepEqual(seen, [['ses_ChildA'], ['ses_ChildA', 'ses_ChildB']], 'the running poll reads the grown family');
+  assert.equal(view.data, first);
+  const polled = view.pending;
+  stop();
+  assert.ok(polled.signal.aborted);
+  stop = start({ ...base, members: () => ['ses_ChildC'] }, { seconds: 60 });
+  assert.deepEqual([view.data, view.notice], [first, 'Loading…'], 'another member list is the same target: the rows stay');
+});
+
+test('the cockpit passes its loaded family as the snapshot`s members', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
+  assert.match(cockpit, /members: \(\) => untrack\(\(\) => memberIds\(sessions\.family\(root\(\)\), root\(\), id => sessions\.get\(id\)\?\.time\?\.created\)\)/u);
+});
+
+// The first poll runs inside the effect that starts it, and readSnapshot calls `members()` before its first await: a
+// tracked family read there would restart the poll, and abort its snapshot, each time the TUI loads another child.
+test('the cockpit`s first poll reads the family untracked, so a loaded child does not restart it', async () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  const cockpit = source.slice(source.indexOf('function Cockpit('), source.indexOf('context.ui.slot('));
+  const effect = cockpit.slice(cockpit.indexOf('createEffect(() => {\n        revision()'), cockpit.indexOf('return (', cockpit.indexOf('revision()')));
+  // A fake of Solid's runtime: reads count only while an effect runs and nothing untracks them.
+  let tracking = false;
+  const tracked = [];
+  const read = (name, value) => { if (tracking) tracked.push(name); return value; };
+  const createEffect = fn => { tracking = true; try { fn(); } finally { tracking = false; } };
+  const untrack = fn => { const was = tracking; tracking = false; try { return fn(); } finally { tracking = was; } };
+  const sessions = {
+    family: () => read('sessions.family', [session, 'ses_ChildA', 'ses_ChildB']),
+    get: id => read('sessions.get', { time: { created: id.length } }),
+  };
+  const cleanups = [];
+  const members = [];
+  // The real refresh with readSnapshot's synchronous start: it reads the members before anything awaits.
+  const start = snapshotRefresh(() => {}, target => { members.push(target.members()); return new Promise(() => {}); });
+  new Function('createEffect', 'untrack', 'revision', 'localTarget', 'context', 'directory', 'root', 'workspace', 'memberIds',
+    'sessions', 'start', 'prefs', 'onCleanup', effect)(
+    createEffect, untrack, () => read('revision'), localTarget, { options: { binary } }, () => read('directory', process.cwd()),
+    () => read('root', session), () => read('workspace'), memberIds, sessions, start, () => read('prefs', { seconds: 60 }),
+    fn => cleanups.push(fn));
+  for (const stop of cleanups) stop();
+  assert.deepEqual(members, [['ses_ChildA', 'ses_ChildB']], 'the first poll read the family');
+  assert.deepEqual(tracked.filter(name => name.startsWith('sessions.')), [], 'no family or session read tracked by the effect');
+  assert.ok(tracked.includes('root') && tracked.includes('prefs'), 'the effect still tracks what keys the refresh');
+});
+
+// The two progress misses traced on real projects (docs/handoff.md#plan-progress), rebuilt in a disposable repository:
+// a main checkout with linked worktrees, a state folder apart from it with the plan in its `plans/`, and the mark made by
+// `aidrian plan set` under an OpenCode session id. The row is read as the cockpit reads it, through readSnapshot and the
+// real CLI, from the main checkout, and each case reads it once before the mark, so the mark is what decides.
+function tracedMiss(t, worktrees) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'cockpit-traced-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const [main, state] = [join(root, 'project'), join(root, 'state')];
+  mkdirSync(join(main, '.aidrian'), { recursive: true });
+  mkdirSync(join(state, 'plans'), { recursive: true });
+  writeFileSync(join(main, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state } }));
+  const steps = [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'start'],
+    ...worktrees.map(([branch, name, base = 'main']) => ['worktree', 'add', '-q', '-b', branch, join(root, name), base])];
+  // process-proof: the snapshot lists the worktrees with a real `git worktree list`, so they must be real worktrees.
+  for (const args of steps) execFileSync('git', args, { cwd: main, stdio: 'ignore' });
+  const plan = (name, { branch, worktree }) => {
+    const slices = ['complete', 'in_progress', 'pending'].map((status, index) => `### Slice S${index + 1}\n\n\`\`\`yaml\nslice_id: "S${index + 1}"\nstatus: "${status}"\n\`\`\`\n`);
+    const decision = ['workspace_decision:', '  mode: "worktree"', `  branch_name: ${JSON.stringify(branch)}`, `  worktree_path: ${JSON.stringify(worktree)}`, '  rationale: "traced"'];
+    writeFileSync(join(state, 'plans', name), `---\nstatus: "ready"\n${decision.join('\n')}\n---\n\n# A plan\n\n${slices.join('\n')}`);
+    return join(state, 'plans', name);
+  };
+  const mark = async (file, id) => {
+    const { status, stderr } = await cliCall(['plan', 'set', file, 'S2', 'in_progress'], { cwd: main, env: { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: id } });
+    assert.deepEqual([status, stderr], [0, ''], 'the mark is made and recorded');
+  };
+  const planRow = async (members) => plain((await readSnapshot({ binary, directory: main, session: rootId, members })).summary)
+    .find((line) => line.startsWith('📋 Plan:'));
+  return { root, main, state, plan, mark, planRow };
+}
+const rootId = 'ses_TracedRoot';
+
+test('traced miss 1 renders a plan row', async (t) => {
+  // The plan names the worktree's branch without its `feat/` prefix, and the session wrote no links.jsonl.
+  const fx = tracedMiss(t, [['feat/hsk3-like-accept', 'hsk3-like-accept']]);
+  const file = fx.plan('hsk3-like-plan.md', { branch: 'hsk3-like-accept', worktree: join(fx.root, 'hsk3-like-accept') });
+  // process-proof: the unmarked row, from the CLI the cockpit starts, is the baseline the mark must change.
+  assert.equal(await fx.planRow(), undefined, 'unmarked, no group names the plan');
+  await fx.mark(file, rootId);
+  // process-proof: the marked row, from a fresh CLI run, shows the plans.jsonl record `aidrian plan set` wrote reaching the cockpit.
+  assert.match(await fx.planRow() ?? '', /^📋 Plan: implementing/u);
+});
+
+test('traced miss 2 renders a plan row', async (t) => {
+  // The plan names the task worktree, and the root's only links row names a slice worktree branched from it.
+  const fx = tracedMiss(t, [['feat/tbl-task', 'tbl-task'], ['feat/tbl-task-s1', 'tbl-task-s1', 'feat/tbl-task']]);
+  const file = fx.plan('tbl-task-implementation.md', { branch: 'feat/tbl-task', worktree: join(fx.root, 'tbl-task') });
+  // The row shape the ledger's Bash hook writes for an `aidrian worktree new` (lib/session-links-writer.mjs isWorktreeRow).
+  const folder = join(fx.state, 'sessions', rootId);
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const link = { at: new Date(Date.now() - 60_000).toISOString(), kind: 'worktree', host: null, path: null, branch: 'feat/tbl-task-s1', cwd: join(fx.root, 'tbl-task-s1') };
+  assert.ok(isWorktreeRow(link), 'the row is one the ledger writer writes');
+  writeFileSync(join(folder, 'links.jsonl'), `${JSON.stringify(link)}\n`, { mode: 0o600 });
+  // process-proof: with the links row alone, the real CLI must still find no plan, or the mark would prove nothing.
+  assert.equal(await fx.planRow(), undefined, 'unmarked, the slice worktree the row names is not the plan`s');
+  await fx.mark(file, rootId);
+  // process-proof: after the mark, the CLI the cockpit starts reads plans.jsonl beside that links row and draws the plan.
+  assert.match(await fx.planRow() ?? '', /^📋 Plan: implementing/u);
+});
+
+test('a child`s mark renders on the root`s row through members', async (t) => {
+  const child = 'ses_TracedChild';
+  const fx = tracedMiss(t, [['feat/hsk3-like-accept', 'hsk3-like-accept']]);
+  const file = fx.plan('hsk3-like-plan.md', { branch: 'hsk3-like-accept', worktree: join(fx.root, 'hsk3-like-accept') });
+  // process-proof: before the child marks, even the member's id passed finds no plan through the real CLI.
+  assert.equal(await fx.planRow(() => [child]), undefined, 'unmarked, the member names no plan');
+  await fx.mark(file, child);
+  // process-proof: the root's row without its loaded family must not show the child's mark, read by the real CLI.
+  assert.equal(await fx.planRow(), undefined, 'a child`s mark reaches the root only through members');
+  // process-proof: the `--member` argument readSnapshot passes is what lets the real CLI read the child's plans.jsonl.
+  assert.match(await fx.planRow(() => [child]) ?? '', /^📋 Plan: implementing/u);
 });
 
 test('known PR conflicts rank with failures and are separate from CI counts', () => {

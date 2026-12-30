@@ -3432,13 +3432,25 @@ The raw boundaries belong to each complete list item, joined paragraph or synthe
 splitting and outside-source attribution; removing text cannot turn literal data into a verified command.
 Complete single-backtick spans are opaque to outer separators and retain their original source intervals.
 Both bare and existing quoted candidates obey the same surrounding ownership: partial formatting of `xargs`
-or its target does not remove that association. A quoted candidate ignores only its own code wrapper, never
-surrounding literal data. Quoted eligibility still reads only the first non-directory command inside the span.
+or its target does not remove that association. Original closed single/double-quoted ownership is read before
+provisional prose joining. It remains literal across projected separators and code wrappers; even partial
+overlap with a candidate withholds credit. Code is opaque only when no surrounding original quote is open.
+A quoted candidate ignores the xargs hazard contributed by its exact own code span only after its ordinary
+first non-directory invocation qualifies. Later commands or arguments named xargs in that own span do not
+veto the selected command. Outer tokens, other code spans and surrounding literal ownership still apply.
+The selected command still requires its exact execution key: a run of `npm test` does not verify `npm test -- xargs`.
+Quoted eligibility never discovers a later command.
 In outer prose only, an unescaped ASCII apostrophe immediately between Unicode letters or numbers is a provisional
 word join, outside code and explicit literals. A single contraction or possessive does not make the suite literal.
-Two such joins bracketing a candidate in the same segment, without intervening code or literal boundaries, remain
-ambiguous with single-quoted shell concatenation and therefore unverified. This can withhold ordinary prose too;
-an independent direct code claim or separate item with finished-run evidence is the recovery.
+An original closed pair bracketing a candidate remains ambiguous with quoted shell data and therefore unverified,
+even across separators or inline code. This can withhold ordinary prose too. Code formatting inside that region
+is not recovery. Replace the ambiguous claim with an independent item outside it, backed by finished-run evidence.
+The accepted wording limit is narrow: a bare statement such as “The developers' npm test passed.” remains
+unverified even when an ordinary run is recorded, because its unmatched apostrophe cannot safely be distinguished
+from an unclosed shell literal. Use a separate Markdown item, such as “- `npm test` passed.”, keeping possessive
+context out of that item. It still requires matching execution evidence and all scope/count checks.
+Do not merely append a supported item while retaining the ambiguous claimed-pass item: every unresolved
+occurrence survives. This limit accepts uncertainty in wording, never false verification or a claim that execution failed.
 Original display text and UTF-16 coordinates remain unchanged; execution commands use the unchanged shell lexer.
 These unresolved occurrences follow the existing pull request body and first subagent-stop checks. Unchanged
 old body occurrences retain their exemption one for one, matched by command, clause and unresolved classification.

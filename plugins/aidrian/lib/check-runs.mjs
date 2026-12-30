@@ -654,7 +654,7 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
         const invocation = segment ? readInvocation(segment) : null;
         if (!invocation || !isTestRun(invocation, testing)) continue;
         const key = commandKey(invocation);
-        const unresolved = code ? bareReason(syntax, source) : 'unmapped';
+        const unresolved = code ? bareReason(syntax, source, code) : 'unmapped';
         if (unresolved) claims.push({ clause: clause.trim(), key, counts, commits, unresolved, source });
         else keys.push(key);
       }
@@ -704,7 +704,7 @@ function originalRange(ranges, start, end) {
 }
 
 // One claim-only view retains original UTF-16 coordinates. Code is opaque to outer shell separators; its hazard
-// metadata survives separately. Word joins are provisional: paired joins can still enclose literal shell data.
+// metadata survives separately. Original closed quotes outrank provisional joins and projected separators.
 // This does not change execution lexing or infer that prose/code ran.
 function bareOwnership(unit) {
   const codes = [...unit.matchAll(/`([^`\n]+)`/gu)].map((match) => ({
@@ -714,30 +714,34 @@ function bareOwnership(unit) {
   const chars = unit.split('');
   // Uppercase also preserves the existing sentence split before an opening backtick.
   for (const code of codes) chars.fill('X', code.start, code.end);
-  const joins = [];
-  const barriers = [];
+  const literals = closedLiterals(unit, codes);
   let quote = null;
   for (let at = 0; at < unit.length; at += 1) {
     const code = codes.find((span) => span.start === at);
-    if (code) { barriers.push(at); at = code.end - 1; continue; }
+    if (code) { at = code.end - 1; continue; }
     const char = unit[at];
-    if (char === '\\' && quote !== "'") { barriers.push(at); at += 1; continue; }
+    if (char === '\\' && quote !== "'") { at += 1; continue; }
     if (quote) {
-      if (char === quote) { quote = null; barriers.push(at); }
+      if (char === quote) quote = null;
       continue;
     }
     // Classify a complete preceding code point; suffix-only property matching can lose astral letters on Node 26.
     if (char === "'" && /^[\p{L}\p{N}]$/u.test(Array.from(unit.slice(0, at)).at(-1) ?? '') &&
         /^[\p{L}\p{N}]/u.test(unit.slice(at + 1))) {
       chars[at] = '’';
-      joins.push(at);
     } else if (char === "'" || char === '"') {
+      // Accepted wording limit: trailing possessives cannot prove prose rather than an unclosed literal.
       quote = char;
-      barriers.push(at);
     }
   }
   const projection = chars.join('');
-  const { segments, spans } = lexPipeline(projection);
+  // Keep clause recognition unchanged, but never let a projected join turn a closed literal's end into an opener.
+  // Restore raw closed regions only for ownership lexing, so genuinely outside commands keep their boundaries.
+  for (const { start, end } of literals) {
+    for (let at = start; at < end; at += 1) chars[at] = unit[at];
+  }
+  const ownershipText = chars.join('');
+  const { segments, spans } = lexPipeline(ownershipText);
   const ownership = segments.map((tokens, index) => {
     const [start, end] = spans[index];
     let cursor = start;
@@ -749,21 +753,41 @@ function bareOwnership(unit) {
         if (!token.operator && !token.fd && !token.fdDup) mapped = false;
         continue;
       }
-      const at = projection.indexOf(source, cursor);
+      const at = ownershipText.indexOf(source, cursor);
       if (at < cursor || at + source.length > end) { mapped = false; continue; }
       cursor = at + source.length;
       words.push({ start: at, end: cursor, literal: source !== token.text });
     }
-    const xargs = hasXargs(tokens) || codes.some((code) => code.start >= start && code.end <= end &&
+    const xargs = hasXargs(tokens);
+    const codeHazards = codes.filter((code) => code.start >= start && code.end <= end &&
       lexPipeline(code.content).segments.some(hasXargs));
-    const localJoins = joins.filter((at) => at >= start && at < end);
-    const ambiguous = localJoins.slice(1).flatMap((at, index) => {
-      const before = localJoins[index];
-      return barriers.some((barrier) => barrier > before && barrier < at) ? [] : [{ start: before, end: at + 1 }];
-    });
-    return { start, end, mapped, words, xargs, ambiguous };
+    return { start, end, mapped, words, xargs, codeHazards };
   });
-  return { projection, codes, ownership };
+  return { projection, codes, ownership, literals };
+}
+
+// Original quote state, not the prose projection: a code wrapper cannot end an already-open literal.
+// Unmatched intra-word joins alone supply no closed interval; the existing projection judges unmatched boundaries.
+function closedLiterals(unit, codes) {
+  const literals = [];
+  let quote = null;
+  let start = 0;
+  for (let at = 0; at < unit.length; at += 1) {
+    const code = !quote && codes.find((span) => span.start === at);
+    if (code) { at = code.end - 1; continue; }
+    const char = unit[at];
+    if (char === '\\' && quote !== "'") { at += 1; continue; }
+    if (quote) {
+      if (char === quote) {
+        literals.push({ start, end: at + 1 });
+        quote = null;
+      }
+    } else if (char === "'" || char === '"') {
+      quote = char;
+      start = at;
+    }
+  }
+  return literals;
 }
 
 function hasXargs(tokens) {
@@ -771,14 +795,14 @@ function hasXargs(tokens) {
     path.posix.basename(token.text.replace(/^\(+/u, '')) === 'xargs');
 }
 
-function bareReason(syntax, source) {
+function bareReason(syntax, source, ownCode = null) {
   if (!source) return 'unmapped';
+  if (syntax.literals.some((range) => source.start < range.end && source.end > range.start)) return 'literal';
   const segment = syntax.ownership.find((each) => source.start >= each.start && source.end <= each.end);
   const words = segment?.words.filter((word) => source.start < word.end && source.end > word.start) ?? [];
   if (!segment?.mapped || !words.length) return 'unmapped';
-  if (words.some((word) => word.literal) ||
-      segment.ambiguous.some((range) => source.start >= range.start && source.end <= range.end)) return 'literal';
-  return segment.xargs ? 'xargs' : null;
+  if (words.some((word) => word.literal)) return 'literal';
+  return segment.xargs || segment.codeHazards.some((code) => code !== ownCode) ? 'xargs' : null;
 }
 
 // The original ranges of `clause` that are the writer's own: [] when it opens with "according to" an outside source,

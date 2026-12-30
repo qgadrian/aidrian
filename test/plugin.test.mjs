@@ -217,6 +217,38 @@ test('the orchestrator fans out disjoint slices in the ordered step, and sequenc
   assert.doesNotMatch(orchestrator, /wait for the rest|run in the background/);
 });
 
+// A security re-read and a fix round went into one worktree at once, because review was taken for read-only. It is
+// not: that reviewer's verification runs the branch's mutation runner, which writes, and one file was checked out of
+// HEAD over a live edit before the run stopped at row 5 of 40. The single-writer rule above says "writers" and nothing
+// said who one is, so the word is defined where the orchestrator dispatches, where the passes are listed, and in the
+// instructions of every reviewer that may run such a verification.
+test('a reviewer whose verification writes is a writer, so it shares a worktree with no other', () => {
+  const read = (rel) => readFileSync(path.join(PLUGIN, rel), 'utf8').replace(/\s+/g, ' ');
+  // The orchestrator's own file is three bytes under the cap the case above it holds, so the word it uses is defined
+  // in the skill its Core loop makes it load before any dispatch; the pointer from the one to the other is the rule.
+  const orchestrator = read('agents-src/coordination/orchestrator.md');
+  assert.match(orchestrator, /- No two writers in one worktree or on one file/);
+  assert.match(orchestrator, /Before the first editing dispatch, pull request step, or finding to close, load the `orchestration` skill\./);
+  // The one-line rule in that skill, and the section it sends the reader to.
+  assert.match(read('skills/orchestration/SKILL.md'), /- One writer at a time per worktree, a verifying reviewer too \(§ A writer in a worktree\)\./);
+  const rules = 'skills/orchestration/references/review-rules.md';
+  assert.ok(readFileSync(path.join(PLUGIN, rules), 'utf8').includes('\n## A writer in a worktree\n'), 'the section that rule names');
+  assert.match(read(rules), /Review is read-only in what it decides, not always in what it runs/);
+  assert.match(read(rules), /\*\*One writer at a time in one worktree\*\*, a verifying reviewer counted as one/);
+  assert.match(read(rules), /Review passes run in parallel only while every one of them stays read-only in what it runs/);
+  assert.match(read(rules), /start no review pass that verifies by writing in a worktree where a fix round is live/);
+  // Where the passes are dispatched, which is where "read-only" was read as a claim about what they run.
+  // The condition is in the dispatch instruction itself, so a dispatcher reading only its first words runs no pair
+  // into one worktree, and the writers it lists are the same ones the section lists, tests that write included.
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /Run in parallel every pass that stays read-only in what it runs, one agent each; run any other alone\./);
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /Read-only is about what a pass decides and records/);
+  assert.match(read('skills/pr-review-loop/references/review-plan.md'), /a mutation, a proof script, a formatter, a generator, a build, or a test that writes outside a disposable folder — is a \*\*writer\*\* for the whole of that pass, so it never runs beside another writer in one worktree, a fix round included/);
+  // Every reviewer that may run such a verification carries the same classification.
+  for (const agent of ['code-reviewer', 'critic', 'security-engineer']) {
+    assert.match(read(`agents-src/review/${agent}.md`), /makes you that worktree's writer for the whole pass, whatever the dispatch calls the pass: never start one in a worktree another agent is editing/, agent);
+  }
+});
+
 // A brief said "hospitality must not change", and the architect read it as the smallest diff to the shared picker:
 // it added a seam there for appointments instead of one entrypoint resolving a picker per mode, and the orchestrator
 // relayed that design without weighing the project's domain-separation invariant.

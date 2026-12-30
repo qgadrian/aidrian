@@ -65,8 +65,8 @@ Read `references/briefs.md` before independent session exchanges, the first brie
    In a round the bot is out, first run the `pr-review` skill on the current head, unless step 3 just did; its findings go through `pr-review-fix`.
    In these skills, route each fix to its owner by § 4, even where a skill says the session fixes it itself.
    The fixing agent commits and pushes; you run the `git ls-remote` check and post the replies.
-5. **The bot is out** and **a review round** are defined once, in `references/review-rules.md`, with the branch preflight,
-   the fix-pass cap, proportion, and the disposition actions that `pr-review-loop`, `pr-review-fix`, and `autopilot` share.
+5. `references/review-rules.md` defines **the bot is out**, **a review round**, the branch preflight, the fix-pass cap,
+   proportion, and the disposition actions `pr-review-loop`, `pr-review-fix`, and `autopilot` share.
 6. **The stop rule.** Stop rounds when review of the current head yields no `fix_now` and `aidrian pr checks <n>` does
    not fail, which proves nothing alone (§ A head's checks as evidence), or after config.json `github.maxReviewRounds`
    rounds (default 3) and any extra round granted at the cap:
@@ -97,6 +97,6 @@ in the same turn. If all remaining criteria are blocked, name each concrete bloc
 - `fix_now` goes to its owner, highest likelihood × impact first.
   The owner fixes every copy of the pattern, not only the flagged line; a copy it leaves is a finding (`references/briefs.md`).
   A fix no registry entry or skill default owns goes to `doc-updater` when it is docs only; otherwise ask the Human for its owner.
-- One fixing agent at a time per worktree.
+- One writer at a time per worktree, a verifying reviewer too (§ A writer in a worktree).
 - `accepted_residual` goes in the pull request body, through the `pr-write` skill.
-- Chase no rare edge case: `references/review-rules.md` § Proportion.
+- Chase no rare edge case (§ Proportion).

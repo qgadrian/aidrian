@@ -9,8 +9,10 @@
 //    its own text, rather than by a range, is what avoids the loss in the first place.
 // 2. A restore. A mutation run that restores the tree between mutations from the index takes the agent's own
 //    uncommitted fix with the mutation, and a case that then fails because the fix is gone reads exactly like one that
-//    fails for the reason under test. This repository ships no mutation helper to fix, so the requirement is stated in
-//    docs/test-practice.md, and the case at the end of this file holds the doc to it.
+//    fails for the reason under test. The same restore takes another agent's live edit when it comes from a checkout
+//    of HEAD: one file went that way at row 5 of 40 while a fix round held the same worktree. `scripts/mutate.mjs` is
+//    the helper that holds all of it (test/mutate.test.mjs), the requirement is stated in docs/test-practice.md for
+//    any run a session writes itself, and the case at the end of this file holds the doc to it.
 
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
@@ -371,4 +373,12 @@ test('the test-practice doc holds the section each refusal names, and what a pat
   assert.match(practice, /restore(?:s)? from that commit, never from the index or the base branch/u);
   assert.match(practice, /`git status --porcelain` prints nothing/u);
   assert.match(practice, /reads exactly like one that fails for the reason under test/u);
+  // What a restore does instead of a checkout of HEAD, and the window it has to read again: a run holds the worktree
+  // across two check runs, so the clean tree it started from says nothing about work that arrived since.
+  assert.match(practice, /puts the file back by writing the very bytes it read/u);
+  assert.match(practice, /It never checks the path out of HEAD to restore it, and it reads the file and the tree again right before the write/u);
+  assert.match(practice, /a file holding neither the mutation nor the bytes the run read is left exactly as it is/u);
+  // Who may hold the worktree while it runs, which is the other half of the same loss.
+  assert.match(practice, /A mutation run is a writer/u);
+  assert.match(practice, /an agent dispatched to re-read or review the branch is a writer too/u);
 });

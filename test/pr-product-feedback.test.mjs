@@ -695,6 +695,34 @@ test('--supersede names the head its read was of, and is refused when the head m
   assert.match(moved.err.join('\n'), /the head moved: --read-head says the product-manager read was of bbbbbbb, and gh reports aaaaaaa now/u);
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'the record is untouched');
   assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1']);
+
+  // The head is read again under the record's lock: a push between the first read of it and the lock would otherwise
+  // let this older read retire the items of a read of the head that push made.
+  let views = 0;
+  const pushes = (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') views += 1;
+    return fakeGh({ view: views > 1 ? { headRefOid: LATER } : {} }).gh(args);
+  };
+  const raced = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], {}, { gh: pushes });
+  assert.equal(raced.code, 3);
+  assert.match(raced.err.join('\n'), /the head moved: .* and gh reports bbbbbbb now/u);
+  assert.ok(views > 1, 'the head was read again, after the first check passed');
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'and nothing was written under the lock');
+});
+
+// Neither flag of a supersede is ignored by the hand-over: a run that gave one would otherwise read the gate's receipt
+// as having retired what it named, and the hand-over carries no supersede at all.
+test('--supersede and --read-head are refused in a project run\'s issue session, which hands the read over', (t) => {
+  // process-proof: the refusal must come from the command reading this checkout's own items file and committed config.
+  const r = repo(t);
+  const issue = { env: { [ATTEMPT_ENV]: 'launch/ENG-1.1/0123456789abcdef' } };
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
+  for (const flag of [['--supersede'], ['--read-head', HEAD], ['--supersede', '--read-head', HEAD]]) {
+    const refused = run(t, r, ['record', '7', '--items', items, ...flag], {}, issue);
+    assert.equal(refused.code, 3, flag.join(' '));
+    assert.match(refused.err.join('\n'), /goes with a record a session writes itself: an issue session hands the read over/u);
+    assert.deepEqual(refused.calls, [], `${flag.join(' ')}: it stops before the forge`);
+  }
 });
 
 test('a superseded mark is read strictly, so no mark nobody wrote clears a gate', (t) => {
@@ -703,12 +731,25 @@ test('a superseded mark is read strictly, so no mark nobody wrote clears a gate'
   const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
   assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
   const mark = (value) => { rewrite(r, (record) => { record.items[0].superseded = value; }); };
-  for (const [value, why] of [[{}, 'no read at all'], [{ at: '2026-12-30T00:00:00.000Z' }, 'no head'], [true, 'not an object']]) {
+  const WHEN = '2026-12-30T00:00:00.000Z';
+  const broken = [
+    [{}, 'no read at all'],
+    [{ at: WHEN }, 'no head'],
+    [{ head: HEAD }, 'no time'],
+    [true, 'not an object'],
+    [{ at: '', head: '' }, 'two empty strings'],
+    [{ at: WHEN, head: 'HEAD' }, 'a head that is no commit id'],
+    [{ at: WHEN, head: HEAD.slice(0, 7) }, 'a head shortened to its prefix'],
+    [{ at: 'yesterday', head: HEAD }, 'a time that cannot be read'],
+  ];
+  for (const [value, why] of broken) {
     mark(value);
-    const broken = status(t, r);
-    assert.equal(broken.code, 3, why);
-    assert.match(broken.err.join('\n'), /the superseded mark of item PF1 names no read/u);
+    const refused = status(t, r);
+    assert.equal(refused.code, 3, why);
+    assert.match(refused.err.join('\n'), /the superseded mark of item PF1 names no read/u, why);
   }
+  mark({ at: WHEN, head: HEAD });
+  assert.equal(status(t, r).json.state, 'clear', 'the mark the write leaves is read');
   // A persona item is one no supersede ever marks, so a mark on one is a record that cannot be read.
   rewrite(r, (record) => { delete record.items[0].superseded; });
   recorded(t, r, [finding('F1', 'The save button hides')], { report: NEXT });

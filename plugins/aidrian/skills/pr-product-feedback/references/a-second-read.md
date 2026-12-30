@@ -20,7 +20,9 @@ aidrian pr product-feedback record '<pr>' --items <items file> --supersede --rea
 
 - `--read-head <head>` is the `head` from `items --json`, the head step 2's read was of. `record` refuses when gh
   reports another head, which means the pull request changed under the read: start again from step 1, as step 3 says.
-  `--supersede` and `--read-head` go together; neither is taken alone.
+  It reads that head from the forge again under the record's lock, so the refusal can also come after the walk.
+  `--supersede` and `--read-head` go together; neither is taken alone. Take the head once, before step 1, and give that
+  same value here: a head read again after the walk would say nothing about what the product manager read.
 - `--report <report file>` goes with it as on a first run, and `--items` lists the persona findings as well.
 - `--read-by product-manager` says this run's product read found nothing, which a run carrying a persona report gives
   beside its `--report`. Without a report and with nothing found at all, the run is

@@ -1825,8 +1825,10 @@ An item holding any final decision is left exactly as it stands, whoever gave it
 no decision and removes none, so it is no way around the refusal `aidrian audits record` makes over the Human's own answer.
 A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
 the read that first retired the item, and a later read that does not find it either leaves it as it is, so the record says which
-read replaced the one that found the item. It is read strictly: a record whose item carries a `superseded` that is not an `at` and
-a `head`, or that carries one on a persona item, throws as any other item it cannot read does, so no mark nobody wrote clears a gate.
+read replaced the one that found the item.
+It is read strictly: a record whose item carries a `superseded` whose `at` does not read as a time or whose `head` does
+not read as a commit id, or that carries one on a persona item, throws as any other item it cannot read does.
+So no mark nobody wrote, `{}` and two empty strings alike, clears a gate.
 
 `--supersede` needs this run's own product-manager read, since that is what it says replaced the earlier one, and is refused
 without one: items with `source` `product-manager`, or `--read-by product-manager` where that read found nothing, which goes
@@ -1837,8 +1839,20 @@ Since a supersede retires items, it also names the head its read was of, `--read
 exactly as a sidecar's `head` is: a read taken before a push would otherwise retire the items of a read of the head that push
 made, and the record's lock orders the writes but can tell nothing about the input. The two go together, and neither is taken
 alone. The refusal names both heads, as the sidecar's does, and the read of the new head is the way on.
-In a project run's issue session `--supersede` is refused: that session hands the read over, and the run's gate merges it
-([In an issue session](#in-an-issue-session)).
+That head is read from the forge again under the record's lock, before anything of the earlier record is read, and refused there
+by the same line: between the first read of it and the lock come the read of who opened the pull request, the sidecar, and the
+wait for the lock itself, and a session that recorded a read of a newer head in that window would have its items retired by this
+older read.
+In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
+and the run's gate merges it ([In an issue session](#in-an-issue-session)).
+
+**Residual, stated rather than fixed.** `--read-head` binds the read to a commit id and to nothing else, so two things it cannot
+tell stay open. A pull request retargeted to another base keeps its head, so a read of the old comparison still passes;
+and the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a read may be of a
+patch another call has since overwritten. Both are properties of what `diff` writes and of a read's own evidence, which this
+flag does not change: closing them takes an immutable diff artifact carrying its base and head, as an issue session's
+`product-feedback-<head>-<hash>.patch` already is, validated at record time. Until then a supersede trusts the session's word
+that its read is of the diff it names.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

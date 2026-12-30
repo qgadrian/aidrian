@@ -185,14 +185,21 @@ export function heldFolders(root) {
 // An item's id as `record` gives it. It goes into commands a person pastes, so a file changed by hand gives no other text.
 const ITEM_ID = /^PF[1-9]\d*$/u;
 
+// A commit id as the record keeps one, which is how every head in it is written.
+const COMMIT = /^[0-9a-f]{40}$/u;
+
 // The mark a supersede leaves, read strictly, since it is what keeps an item off `status`: the two fields the write
-// sets, both strings, on a product-manager item alone, which is the only source a supersede ever marks. A record
-// holding any other shape throws, as one whose items cannot be read does: a `superseded: {}` nobody wrote would
-// otherwise retire an item, a persona item included, and read as a gate cleared by a run that never happened.
+// sets, in the forms the write sets them, on a product-manager item alone, which is the only source a supersede ever
+// marks. A record holding any other shape throws, as one whose items cannot be read does: a `superseded: {}`, or one
+// whose fields are empty strings, would otherwise retire an item, a persona item included, and read as a gate cleared
+// by a run that never happened. `at` is held to a time that can be read, as the item's other times are read, and
+// `head` to a commit id, so neither passes as a read nothing took.
 const supersededProblem = (item) => {
   if (item.superseded === undefined) return null;
   if (item.source !== PRODUCT_MANAGER) return `item ${item.id} is marked superseded, which only a product-manager item is`;
-  return isObject(item.superseded) && typeof item.superseded.at === 'string' && typeof item.superseded.head === 'string' ? null : `the superseded mark of item ${item.id} names no read, which is an at and a head`;
+  const mark = item.superseded;
+  const named = isObject(mark) && typeof mark.at === 'string' && !Number.isNaN(Date.parse(mark.at)) && COMMIT.test(typeof mark.head === 'string' ? mark.head : '');
+  return named ? null : `the superseded mark of item ${item.id} names no read, which is an at that reads as a time and a head that reads as a commit`;
 };
 
 const itemProblem = (item) => {

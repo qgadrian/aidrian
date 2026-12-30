@@ -643,9 +643,8 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     throw new Error('--supersede retires the items of the read it replaces, so it names the head that read was of, --read-head <sha>, and --read-head goes with it alone');
   }
   const pr = pullRequest(value, { forge, remotes }, `${VIEW_FIELDS},isCrossRepository`);
-  if (supersede && values['read-head'] !== pr.head) {
-    throw new Error(`the head moved: --read-head says the product-manager read was of ${String(values['read-head']).slice(0, 7)}, and gh reports ${pr.head.slice(0, 7)} now, so read the new head before superseding what the earlier read found`);
-  }
+  const headMoved = (head) => new Error(`the head moved: --read-head says the product-manager read was of ${String(values['read-head']).slice(0, 7)}, and gh reports ${head.slice(0, 7)} now, so read the new head before superseding what the earlier read found`);
+  if (supersede && values['read-head'] !== pr.head) throw headMoved(pr.head);
   if (!noneFound && !ran) throw new Error(notRun(pr.number));
   const limited = readLimited(forge, pr);
   const state = writingState(project);
@@ -654,6 +653,14 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   const file = recordPath(state, pr.repo, pr.number);
   mkdirSync(path.dirname(file), { recursive: true });
   const written = withLocks([file], () => {
+    // The head the read was of is held again under the lock, before anything of the earlier record is read: between
+    // the check above and this lock come readLimited, the sidecar, and the wait for the lock itself, and a session
+    // that recorded a read of a newer head in that window would have its items retired by this older read. The lock
+    // orders the writes and says nothing about the input, which is the same reason the triage read is held below.
+    if (supersede) {
+      const again = pullRequest(value, { forge, remotes });
+      if (values['read-head'] !== again.head) throw headMoved(again.head);
+    }
     const earlier = readRecord(file, pr);
     const needsTriage = sidecar || earlier?.items.some((item) => item.source === PERSONA);
     const triage = needsTriage ? readTriage(audits) : null;
@@ -802,7 +809,11 @@ function diffRead(drop, file, { host, owner, name, number }) {
 // no record, makes no forge call, and takes no persona walk. `pause` and `clock` are the wait's seams.
 function handOver({ argv: [value], values, project, now, pause, clock }) {
   if (values.report) throw new Error(WALK_IS_HUMAN);
-  if (values.supersede === true) throw new Error('--supersede goes with a record a session writes itself: an issue session hands the read over, and the run\'s gate merges it into the record');
+  // Neither flag of a supersede is ignored here: the hand-over carries no supersede, so a run that gave one would
+  // otherwise read its receipt as having retired what it named.
+  for (const flag of ['supersede', 'read-head']) {
+    if (values[flag] !== undefined) throw new Error(`--${flag} goes with a record a session writes itself: an issue session hands the read over, and the run's gate merges it into the record`);
+  }
   const read = handedItems(values.items);
   const noneFound = values['none-found'] === true;
   if (noneFound && values['read-by'] !== PRODUCT_MANAGER) throw new Error(`--none-found names the read: --read-by ${PRODUCT_MANAGER}`);

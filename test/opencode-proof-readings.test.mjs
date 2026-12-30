@@ -187,8 +187,8 @@ test('an absent host is no reading and no pass', () => {
 test('the command puts its verdict on stderr and its status on the process', (t) => {
   const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'readings-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  // process-proof: which stream a line reaches and what status the process exits with are observable only from
-  // outside the process. In process, `summarise`'s return value is all there is, and it is what the case above reads.
+  // In process, `summarise`'s return value is all there is, and the case above is what reads it.
+  // process-proof: which stream each line reaches and what status the process exits with are observable only from outside it.
   const command = (bin) => spawnSync(process.execPath, ['scripts/opencode-proof-readings.mjs'],
     { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } });
   const stub = (version) => {

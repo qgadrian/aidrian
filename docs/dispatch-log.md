@@ -543,7 +543,11 @@ own status is read with `--no-optional-locks`, since the folder is another agent
 dispatch, or a call the host reported as finished, with a `completed` status or a wall time. A resumed agent keeps its
 id and writes another `dispatch` row, so each stop belongs to the newest dispatch of that agent at or before it, and the
 first stop that belongs to a dispatch is the one that ended it: an earlier turn's stop never ends a later one, and a
-later turn's stop never ends a dispatch that was left with none.
+later turn's stop never ends a dispatch that was left with none. An agent id is an id inside its own session, so a stop
+is read only against dispatches of the session that holds it, and every `dispatch` row of the log gives the turns,
+including one this view does not list, so a turn the window or `main_thread` left out still owns its own stop.
+A ledger row carries an agent and no turn, so it belongs to the turn it falls in, the same way: the draft one turn left
+behind is no artifact of the next turn's task, and the next turn's push is no activity of the turn before it.
 
 **The state of each dispatch**, worst first: `unpushed`, a branch holding commits the remote does not have or a worktree
 holding uncommitted work; `unknown`, an artifact of its own that could not be read; `draft`, everything pushed and an
@@ -553,11 +557,13 @@ unlanded work as one that never reported, so both are listed. A dispatch is **se
 row ended it and its state is `none` or `pushed`. Ties are broken by a dispatch with no stop row first, then by the
 longest quiet: the age of the last row the dispatch wrote, which is never a reading of whether it runs.
 
-**The worktrees line** holds the checkouts of this repository git lists now, by the branch each one is on, that hold
-unpushed commits or uncommitted work and that no dispatch above names: the ledger records a branch from its first push
-or a `gh pr` call, so an agent that created a worktree, committed, and stopped before pushing leaves no row of its own,
-and this is the one line its work shows in. It is git's own list, so a checkout made by any means is read, and one
-removed and made again elsewhere is read where it is now. Which dispatch a checkout belongs to is not knowable from it,
+**The worktrees line** holds the checkouts of this repository git lists now, the main checkout among them, by the branch
+each one is on, that hold unpushed commits or uncommitted work and that no dispatch above names: the ledger records a
+branch from its first push or a `gh pr` call, so an agent that created a worktree, committed, and stopped before pushing
+leaves no row of its own, and this is the one line its work shows in. It is git's own list, so a checkout made by any
+means is read, and one removed and made again elsewhere is read where it is now — a dispatch's own branch too, which is
+read in the checkout git lists for it rather than in the folder its ledger row named. A checkout on no branch, as a
+detached one is, carries nothing to compare with a remote and is in no line. Which dispatch a checkout belongs to is not knowable from it,
 which is why they sit under the list rather than in it, and the repository has only one `origin`, so no line names it.
 A branch whose work is all pushed is in no line at all; one git could not read keeps a line, since a read that failed
 is no reading of a clean tree. The worst 10 are named, by uncommitted work and then by commits no remote has, and the
@@ -568,11 +574,18 @@ line counts them all.
   newest 64 dispatches are read, with a `Partial:` line for the rest.
 - A dispatch whose dispatcher was a subagent is left out: those are that subagent's to reconcile. A `dispatch` row
   written before `main_thread` existed carries none and stays.
+- A branch is compared with **the remote it tracks**, `branch.<name>.remote` and `.merge`, so work pushed to a fork is
+  not reported as unpushed; `origin/<branch>` stands in only where git says the branch tracks nothing, and a tracking
+  read git did not answer leaves the remote state unread.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A branch of a repository other than
-  origin's keeps its local facts — the branch here, and its worktree's own state — while origin's refs say nothing
-  about what that remote holds, so its commits are unread and such a dispatch is never settled.
+  origin's, and of any repository at all when origin itself cannot be named, keeps its local facts — the branch here,
+  and its checkout's own state — while this checkout's refs say nothing about what that remote holds, so its commits
+  are unread and such a dispatch is never settled.
+- A branch's line carries every fact the readers confirmed beside the reads that failed, so a checkout whose status
+  came back dirty says so even where the commit counts did not answer, and `git did not answer for the rest` closes
+  such a line.
 - Every text a row carries — a description, an agent type, an id — is printed without the characters no display text
   keeps, so a newline or an escape sequence in one cannot forge a row of this report.
 - `--json` prints `session`, `sessions`, `dispatches`, each with its `state`, `ended`, `ended_at`, `quiet_ms`,
@@ -590,6 +603,10 @@ newline. The ledger carries only what its own writer could record
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
 `unpushed` until it is cleaned up; its pull request line says `merged` beside it.
+Two residuals stay, each a place where the view reads less than it says and no cheap read tells the difference:
+a forge answer that resolved some refs and left others out of its data, which the adapter gives as the same `null` a
+branch with no pull request gives, so such a branch's draft state reads as none rather than unread; and a checkout on no
+branch, whose commits belong to no name this view compares.
 
 ### When the report is incomplete
 

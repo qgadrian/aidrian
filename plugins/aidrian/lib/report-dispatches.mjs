@@ -74,41 +74,59 @@ function dispatchRows(rows, { sinceMs, session, mainOnly }) {
     .sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
 }
 
+// Which agent a row is of, within its session: an id is only an id inside the session that holds it, so a stop of one
+// session never reaches a dispatch of another, however the hosts mint their ids.
+const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
+
+// The turns of each agent, oldest first: every `dispatch` row of the log, not only the ones this view lists, so a turn
+// the window or `main_thread` left out still owns its own stop.
+function turnsOf(rows) {
+  const turns = new Map();
+  for (const row of rows) {
+    if (row.event !== 'dispatch' || typeof row.agent_id !== 'string') continue;
+    const at = Date.parse(row.ts);
+    if (Number.isFinite(at)) turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), at]);
+  }
+  for (const [key, starts] of turns) turns.set(key, starts.sort((a, b) => a - b));
+  return turns;
+}
+
+// The turn of `key` that a thing at `at` belongs to, or null: the newest dispatch of that agent at or before it.
+const turnAt = (turns, key, at) => turns.get(key)?.filter((start) => start <= at).at(-1) ?? null;
+
 // When each dispatch ended, by the dispatch row itself. A stop the hook sent the agent back at ended nothing
 // ([`stop`](docs/dispatch-log.md): `sent_back` true, with its causes), so it is no stop here. A resumed agent keeps its
 // id and writes another dispatch row, so each stop belongs to the newest dispatch of that agent at or before it, and
 // the first stop that belongs to a dispatch is the one that ended it: a stop before a dispatch is an earlier turn's,
 // and a later turn's stop never ends a dispatch that was left with none.
-function endTimes(rows, dispatches) {
-  const turns = new Map();
-  for (const row of dispatches) turns.set(row.agent_id, [...(turns.get(row.agent_id) ?? []), Date.parse(row.ts)].sort((a, b) => a - b));
+function endTimes(rows, turns) {
   const ends = new Map();
   for (const row of rows) {
     if (row.event !== 'stop' || typeof row.agent_id !== 'string' || row.sent_back === true) continue;
     const at = Date.parse(row.ts);
-    const starts = turns.get(row.agent_id);
-    if (!Number.isFinite(at) || starts === undefined) continue;
-    const turn = starts.filter((start) => start <= at).at(-1);
-    if (turn === undefined) continue;
-    const key = `${row.agent_id}\n${turn}`;
+    const turn = Number.isFinite(at) ? turnAt(turns, agentKey(row), at) : null;
+    if (turn === null) continue;
+    const key = `${agentKey(row)}\n${turn}`;
     ends.set(key, Math.min(ends.get(key) ?? Infinity, at));
   }
-  return (row) => ends.get(`${row.agent_id}\n${Date.parse(row.ts)}`) ?? null;
+  return (row) => ends.get(`${agentKey(row)}\n${Date.parse(row.ts)}`) ?? null;
 }
 
-// What `agentId`'s own commands recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the artifact
-// together, since a number is a repository's own and two repositories hold branches of one name. A branch comes with
-// the folder of its newest row, which is the worktree the agent worked in, and with the `rank` that row's kind gives a
-// forge lookup, as the snapshot's own refs carry it (lib/session-prs.mjs sessionRefs). A branch git would refuse is in
-// neither, as the ledger's own readers leave it out.
+// What one turn of `agentId` recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the
+// artifact together, since a number is a repository's own and two repositories hold branches of one name. A branch
+// comes with the folder of its newest row, which is the worktree that turn worked in, and with the `rank` that row's
+// kind gives a forge lookup, as the snapshot's own refs carry it (lib/session-prs.mjs sessionRefs). A branch git would
+// refuse is in neither, as the ledger's own readers leave it out.
+// `window` is the turn's own span, `[from, to)`: a ledger row carries an agent and no turn, so a row belongs to the
+// newest turn at or before it, as a stop does, and the draft one turn left is no artifact of the next turn's task.
 const RANKS = Object.freeze({ created: 'own', pushed: 'own', touched: 'open' });
-function artifactsOf(ledger, agentId) {
+function artifactsOf(ledger, agentId, [from, to] = [-Infinity, Infinity]) {
   const branches = new Map();
   const numbers = new Map();
   const keep = (held, at) => held === undefined || held.at <= at;
   for (const row of ledger) {
     const at = Date.parse(row?.at);
-    if (row?.agentId !== agentId || !Number.isFinite(at)) continue;
+    if (row?.agentId !== agentId || !Number.isFinite(at) || at < from || at >= to) continue;
     const place = { at, host: row.host, path: row.path, repo: repoOf(row) };
     if (readableBranch(row.branch) && keep(branches.get(`${place.repo}\n${row.branch}`), at)) {
       branches.set(`${place.repo}\n${row.branch}`, { ...place, branch: row.branch, cwd: typeof row.cwd === 'string' ? row.cwd : null, rank: RANKS[row.kind] ?? 'own' });
@@ -207,8 +225,8 @@ function changesFor({ branches, numbers }, answers) {
 // One dispatch row with what it left behind, over the readers `read`. `ledgerUnread` is the session's whole ledger
 // failing to read: every artifact of this dispatch is then unknown, never none, since "no branch and no pull request"
 // is itself a finding and must come from a ledger that answered.
-function runOf(row, { ledger, ledgerUnread, stopped, read, now }) {
-  const { branches, numbers } = artifactsOf(ledger, row.agent_id);
+function runOf(row, { ledger, ledgerUnread, stopped, window, now }) {
+  const { branches, numbers } = artifactsOf(ledger, row.agent_id, window);
   return {
     session_id: row.session_id,
     agent_id: row.agent_id,
@@ -227,17 +245,33 @@ function runOf(row, { ledger, ledgerUnread, stopped, read, now }) {
 }
 
 // The git facts of every branch the dispatches named, by its key, each read once however many dispatches touched it.
-function branchFacts(runs, read) {
+// `trees` is the checkout git lists for a branch now, by branch name: a ledger row's folder is where that push ran,
+// which a worktree removed and made again elsewhere no longer is, so the current checkout is what is read and the row's
+// folder stands in only where git lists none.
+function branchFacts(runs, read, trees) {
   const facts = new Map();
   for (const { branches } of runs) {
     for (const branch of branches) {
       const key = `${branch.repo}\n${branch.branch}`;
       if (facts.has(key)) continue;
-      const answer = read.branch ? read.branch(branch) ?? { ...UNREAD_BRANCH, failed: true } : UNREAD_BRANCH;
-      facts.set(key, { branch: branch.branch, repo: branch.repo, cwd: branch.cwd, ...answer });
+      const cwd = trees.get(branch.branch) ?? branch.cwd;
+      const answer = read.branch ? read.branch({ ...branch, cwd }) ?? { ...UNREAD_BRANCH, failed: true } : UNREAD_BRANCH;
+      facts.set(key, { branch: branch.branch, repo: branch.repo, cwd, ...answer });
     }
   }
   return facts;
+}
+
+// The checkouts git lists now, by the branch each one is on, and whether the list could be read at all. One read serves
+// both the branches the dispatches named and the line below them.
+function checkoutsNow(read, unread) {
+  if (!read.worktrees) return { trees: new Map(), listed: false };
+  const found = read.worktrees();
+  if (found === null) {
+    unread.add('the worktree list');
+    return { trees: new Map(), listed: false };
+  }
+  return { trees: new Map(found.filter((tree) => readableBranch(tree.branch)).map((tree) => [tree.branch, tree.cwd])), listed: true };
 }
 
 // Each dispatch of the window with what it left behind, worst first (STATES, then a dispatch no stop ended, then the
@@ -250,18 +284,25 @@ function branchFacts(runs, read) {
 export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = Date.now(), mainOnly = true, read = {} } = {}) {
   const found = dispatchRows(rows, { sinceMs, session, mainOnly });
   const dispatches = found.slice(0, MAX_DISPATCHES);
-  const endedAt = endTimes(rows, dispatches);
+  const turns = turnsOf(rows);
+  const endedAt = endTimes(rows, turns);
+  const unread = new Set();
+  const { trees, listed } = checkoutsNow(read, unread);
   const sessions = [...new Set(dispatches.map((row) => row.session_id))];
   const ledgers = new Map(sessions.map((id) => [id, read.ledger ? read.ledger(id) : []]));
-  const runs = dispatches.map((row) => runOf(row, {
-    ledger: ledgers.get(row.session_id) ?? [],
-    ledgerUnread: ledgers.get(row.session_id) === null,
-    stopped: endedAt(row),
-    read,
-    now,
-  }));
+  const runs = dispatches.map((row) => {
+    const from = Date.parse(row.ts);
+    const next = turns.get(agentKey(row))?.find((start) => start > from) ?? Infinity;
+    return runOf(row, {
+      ledger: ledgers.get(row.session_id) ?? [],
+      ledgerUnread: ledgers.get(row.session_id) === null,
+      stopped: endedAt(row),
+      window: [from, next],
+      now,
+    });
+  });
   const answers = changesOf(runs, read);
-  const facts = branchFacts(runs, read);
+  const facts = branchFacts(runs, read, trees);
   const told = runs.map((run) => {
     const branches = run.branches.map((branch) => facts.get(`${branch.repo}\n${branch.branch}`));
     const changes = changesFor(run, answers);
@@ -269,13 +310,12 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
     return { ...rest, state: stateOf({ ledgerUnread, branches, changes }), branches, changes };
   });
   told.sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state) || Number(a.ended) - Number(b.ended) || b.quiet_ms - a.quiet_ms);
-  const unread = new Set();
   if (sessions.some((id) => ledgers.get(id) === null)) unread.add('a pull request ledger');
   for (const run of told) {
     if (run.branches.some((branch) => branch.failed)) unread.add('git');
     if (run.changes.some((change) => change.unread)) unread.add('the forge');
   }
-  const worktrees = loneWorktrees(told, { read, unread });
+  const worktrees = loneWorktrees(told, { read, unread, trees, listed });
   return { session, sessions, dispatches: told, worktrees, cut: found.length - dispatches.length, unread: [...unread].sort() };
 }
 
@@ -286,19 +326,14 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
 // agent and no session — so they are listed under the dispatches, not among them.
 // A branch whose work is all pushed is in no line: every repository has the checkouts of finished tasks. A branch git
 // could not read keeps a line of its own, since a read that failed is no reading of a clean tree.
-function loneWorktrees(runs, { read, unread }) {
-  if (!read.worktrees) return [];
-  const trees = read.worktrees();
-  if (trees === null) {
-    unread.add('the worktree list');
-    return [];
-  }
+function loneWorktrees(runs, { read, unread, trees, listed }) {
+  if (!listed) return [];
   const named = new Set(runs.flatMap((run) => run.branches.map((branch) => branch.branch)));
   const found = new Map();
-  for (const tree of trees) {
-    if (!readableBranch(tree.branch) || named.has(tree.branch) || found.has(tree.branch)) continue;
-    const answer = read.branch ? read.branch({ branch: tree.branch, cwd: tree.cwd }) ?? { ...UNREAD_BRANCH, failed: true } : UNREAD_BRANCH;
-    found.set(tree.branch, { branch: tree.branch, repo: null, cwd: tree.cwd, ...answer });
+  for (const [branch, cwd] of trees) {
+    if (named.has(branch)) continue;
+    const answer = read.branch ? read.branch({ branch, cwd }) ?? { ...UNREAD_BRANCH, failed: true } : UNREAD_BRANCH;
+    found.set(branch, { branch, repo: null, cwd, ...answer });
   }
   const held = [...found.values()].filter((branch) => branch.unpushed > 0 || branch.dirty === true || branch.failed);
   if (held.some((branch) => branch.failed)) unread.add('git');
@@ -320,21 +355,23 @@ export function quietFor(ms) {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
 }
 
-// One branch's line: what the remote does not have, what no commit holds, and how far behind the base it is.
+// One branch's line: every fact the readers confirmed, then what they could not read. A read that failed never hides a
+// confirmed one — a worktree whose status came back dirty says so even where the commit counts did not answer — and a
+// confirmed fact never hides a failed read, since the reader acts on both.
 function branchLine({ branch, repo, local, pushed, unpushed, dirty, behind, foreign, failed }) {
   const name = repo === null ? displayed(branch) : `${displayed(branch)} (${displayed(repo)})`;
-  if (foreign) return `${name}: another repository, so its commits are not read here`;
-  if (failed) return `${name}: git could not read it`;
-  if (local === false) return `${name}: gone from this checkout${pushed === true ? ', still on the remote' : ''}`;
   const parts = [];
   const commits = (count) => `${count} commit${count === 1 ? '' : 's'}`;
-  if (unpushed === null && pushed === false) parts.push('never pushed');
-  else if (unpushed === null) parts.push('commits not counted');
-  else if (pushed === false) parts.push(`never pushed, ${commits(unpushed)} of its own`);
-  else if (unpushed > 0) parts.push(`${commits(unpushed)} the remote does not have`);
-  else parts.push('pushed');
+  if (local === false) parts.push(`gone from this checkout${pushed === true ? ', still on the remote' : ''}`);
+  else if (unpushed !== null && pushed === false) parts.push(`never pushed, ${commits(unpushed)} of its own`);
+  else if (unpushed !== null && unpushed > 0) parts.push(`${commits(unpushed)} the remote does not have`);
+  else if (unpushed !== null) parts.push('pushed');
+  else if (pushed === false) parts.push('never pushed');
   if (dirty === true) parts.push('uncommitted changes');
   if (Number.isFinite(behind) && behind > 0) parts.push(`${behind} behind the base branch`);
+  if (foreign) parts.push('another repository, so its commits are not read here');
+  else if (unpushed === null && local !== false) parts.push('commits not counted');
+  if (failed) parts.push('git did not answer for the rest');
   return `${name}: ${parts.join(', ')}`;
 }
 

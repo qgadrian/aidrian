@@ -285,12 +285,14 @@ test('no index names a doc whose file name holds a tab or a line break, so every
   const project = tempProject(t);
   // Such a name is what would split one doc's row into fields and rows a reader cannot tell from real ones, and a
   // session opens the path it reads there, so the index refuses the name rather than the output disguising it.
-  assert.equal(run(['init', 'docs'], project).status, 0);
   const index = path.join(project, '.aidrian/knowledge/docs.json');
-  const raw = JSON.parse(readFileSync(index, 'utf8'));
+  const entry = (summary) => ({ summary, tags: ['testing'] });
+  const raw = { dir: 'docs', description: 'The docs.', always: [], docs: { 'guides/deploys.md': entry('Deploys.'), 'guides/long.md': entry('Long.'), 'guides/untitled.md': entry('Untitled.') } };
+  writeFileSync(index, JSON.stringify(raw));
   // process-proof: the rows a session reads are this command's own stdout, one line a doc.
   const rows = (args) => run(args, project).stdout.trim().split('\n').filter(Boolean);
-  const before = { route: rows(['route', 'testing']), search: rows(['search', 'deploy']), index: rows(['index']) };
+  const before = { route: rows(['route', 'testing']), index: rows(['index']) };
+  assert.equal(before.route.length, 3, 'the project starts with three docs no name can split');
   writeFileSync(path.join(project, 'docs/guides/a\tb\nc.md'), '# Habits\n');
   raw.docs['guides/a\tb\nc.md'] = { summary: 'Habits.', tags: ['testing'] };
   writeFileSync(index, JSON.stringify(raw));

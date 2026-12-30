@@ -96,6 +96,7 @@ try {
   refuse(`${file} could not be read (${error.code ?? error.message})`);
 }
 if (!kind.isFile()) refuse(`${file} is no regular file, so what is written to it is not what a restore from HEAD brings back`);
+if (kind.nlink > 1) refuse(`${file} is one of ${kind.nlink} paths holding these very bytes, and a write through it changes every one of them, where a restore from HEAD replaces this path alone`);
 const listed = git('ls-files', '--error-unmatch', '-z', '--', file);
 const paths = listed.status === 0 ? listed.stdout.split('\0').filter(Boolean) : [];
 if (paths.length !== 1) refuse(`${file} names ${paths.length === 0 ? 'no file git tracks in this worktree, so a restore from HEAD would not bring it back' : `${paths.length} tracked files, and a mutation is of one`}`);

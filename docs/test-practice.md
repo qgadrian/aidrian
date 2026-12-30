@@ -50,7 +50,8 @@ claims about `aidrian pr checks`.
 - Make the mutation with `node scripts/mutate.mjs --file <path> --from '<literal>' [--to '<text>'] -- <check>`. It runs
   the check on the file as it stands, where it has to pass; replaces every occurrence of the literal; reads the file
   back; runs the check again; and restores the file from HEAD. It holds the clean-tree rule above for you, and the file
-  must be one tracked regular path, since nothing else comes back from a checkout of HEAD. It exits 0 only when the file
+  must be one tracked regular path that no second path shares, since nothing else comes back whole from a checkout of
+  HEAD. It exits 0 only when the file
   really changed **and** the check went from passing to failing; 1 when the check passed with the fix taken away, which
   is a case that pins nothing; 2 when nothing was mutated, including when the check did not pass beforehand, where a
   case that fails already and a run that refused to judge itself — one whose name filter selected no case, a setup

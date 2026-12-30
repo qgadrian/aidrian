@@ -239,7 +239,7 @@ export function emptyFilter(filters, cases, { why = 'unwritten' } = {}) {
 const UNCOUNTED = {
   reporter: 'because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter.',
   unwritten: 'because this run wrote no count of them: run it again, or with no filter.',
-  files: 'because no test file of this run left a count of its own. Either every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart. Check the file still holds the case, and run it with isolation on.',
+  files: 'because no test file of this run left a count of its own. Either it selected no test file, or every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart. Check that the selection names a file and that the file still holds the case, and run it with isolation on.',
 };
 
 const FILTER_WAY_OUT = 'Read the case name from the test file and filter on words it holds, or run the file with no filter (docs/test-practice.md, Keep the evidence of a run).';

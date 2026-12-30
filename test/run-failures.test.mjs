@@ -213,7 +213,7 @@ test('a name filter that selected no case refuses the run, and one that selected
   const [unwritten] = emptyFilter(['a case'], null, { why: 'unwritten' });
   assert.match(unwritten, /^The test cases the name filter selected could not be counted, because this run wrote no count of them: run it again, or with no filter\.$/u);
   const [unfiled] = emptyFilter(['a case'], null, { why: 'files' });
-  assert.match(unfiled, /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check the file still holds the case, and run it with isolation on\.$/u);
+  assert.match(unfiled, /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either it selected no test file, or every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check that the selection names a file and that the file still holds the case, and run it with isolation on\.$/u);
   // A reason this never heard of still says the count could not be read, never that the filter passed.
   assert.equal(emptyFilter(['a case'], null, { why: 'nothing of the sort' }).length, 1);
   // The pattern's own words are an argument of the run, which the summary these lines reach carries none of.

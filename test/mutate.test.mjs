@@ -5,7 +5,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -49,6 +49,9 @@ function repo(t) {
   writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src', 0o500);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // A committed symlink, and a file git is told to ignore: neither is a path a checkout of HEAD brings back as text.
   symlinkSync('src/app.mjs', path.join(dir, 'link.mjs'));
+  // Two tracked paths holding one file's bytes: a write through either changes both, while a checkout replaces one.
+  writeFileSync(path.join(dir, 'src/twin.mjs'), SOURCE);
+  linkSync(path.join(dir, 'src/twin.mjs'), path.join(dir, 'src/twinned.mjs'));
   writeFileSync(path.join(dir, 'ignored.txt'), `${NEEDLE}\n`);
   // An ignored file whose own name holds a `*`: as a pathspec it would match the tracked file beside it, and the file
   // written and the file checked out would be two different ones.
@@ -111,6 +114,8 @@ test('a mutation that changes nothing reports no verdict at all, and names which
     [['--file', 'src/ap*.mjs', '--from', NEEDLE], /^mutate: src\/ap\*\.mjs names no file git tracks in this worktree, so a restore from HEAD would not bring it back\. Nothing was mutated and nothing ran$/mu],
     // A symlink would take the write to wherever it points, and give back the link rather than the text.
     [['--file', 'link.mjs', '--from', NEEDLE], /^mutate: link\.mjs is no regular file, so what is written to it is not what a restore from HEAD brings back\. Nothing was mutated and nothing ran$/mu],
+    // A second path holding the same bytes: the write would reach it and the restore would not.
+    [['--file', 'src/twin.mjs', '--from', NEEDLE], /^mutate: src\/twin\.mjs is one of 2 paths holding these very bytes, and a write through it changes every one of them, where a restore from HEAD replaces this path alone\. Nothing was mutated and nothing ran$/mu],
     // An option given twice: which of the two files it would have mutated is no run's to rely on.
     [['--file', 'src/app.mjs', '--file', 'src/nothing.mjs', '--from', NEEDLE], /^mutate: --file given more than once, so which of them decides is this reader's to pick and no run's to rely on\. Nothing was mutated and nothing ran$/mu],
     // A word in the place of an option name, as `--from` with no value of its own leaves, is read as no literal.

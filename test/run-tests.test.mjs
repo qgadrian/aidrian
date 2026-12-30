@@ -486,7 +486,7 @@ test('a name filter that selected no test case fails a run whose runner passed, 
   const where = folder(t);
   const refused = /^The name filter selected no test case, so this run proves nothing about one: node counts each test file it ran as one passing test of its own\. Read the case name from the test file and filter on words it holds, or run the file with no filter \(docs\/test-practice\.md, Keep the evidence of a run\)\.$/mu;
   const replaced = /^The test cases the name filter selected could not be counted, because this run names its own test reporter, which is where the count comes from: run it without --test-reporter, or with no filter\.$/mu;
-  const unfiled = /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check the file still holds the case, and run it with isolation on\.$/mu;
+  const unfiled = /^The test cases the name filter selected could not be counted, because no test file of this run left a count of its own\. Either it selected no test file, or every file it ran registered no case, as a file left without its test block has, or the run turned process isolation off and node counted no file apart\. Check that the selection names a file and that the file still holds the case, and run it with isolation on\.$/mu;
   for (const [args, more, status, says] of [
     [['--test-name-pattern=zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],
     [['--test-name-pattern', 'zzz-no-such-case-zzz', 'quiet.test.mjs'], {}, 1, refused],

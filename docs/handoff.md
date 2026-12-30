@@ -2099,8 +2099,9 @@ other user replace ([Local state](project-folder.md#local-state)). The hooks and
 `samplesFolder`. Any other gives no samples, so `B` is the config value or 44,000.
 A read is one small file, so no stop and no snapshot scans transcripts. The samples come
 from Claude Code transcripts only, never from a host's usage lines: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
-host with no transcripts records none. Using them needs only a complete usage history: on OpenCode with one, Stop
-prices a resume from the samples Claude Code saved for the project, by the order above.
+host with no transcripts records none. Reading them needs a complete usage history: on OpenCode with one, Stop can
+price a resume from the eligible samples Claude Code saved for the project, by the order above, so only when
+`resumeTokens` is unset and 5 or more are eligible.
 `aidrian session snapshot --json` shows the value in use as `handoff.resume`.
 
 ## Config

@@ -374,15 +374,17 @@ test('the summary limit is knowledge.summaryChars: the limit itself passes, one 
     return loadKnowledge(project).errors;
   };
   assert.deepEqual(at(160), [], '160 characters, the default limit, is valid');
-  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either is still matched without it']);
+  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower in a crowded search']);
   assert.deepEqual(at(161, 161), [], 'a project that needs the room raises the limit, in one line a reviewer sees');
   assert.equal(at(162, 161).length, 1, 'and the raised limit is a limit in turn');
-  // The way out the error names, read off the search it is about: a word in the path or a tag is found without being
-  // in the summary, so taking it out of a summary at the limit costs no route.
-  writeConfig(project, { version: 1 });
-  bucket(project, docs({ 'sub/testing.md': { summary: 'How to run them.', tags: ['testing'] } }));
-  const { buckets } = loadKnowledge(project);
-  assert.deepEqual(searchKnowledge(buckets, ['testing']).map((hit) => hit.path), ['kb/sub/testing.md'], 'the word is in the path and the tag, not the summary');
+  // The way out the error names, read off the search it is about: one doc, whose path holds the word, with and without
+  // that word in its summary.
+  const indexed = (summary) => [{ docs: [{ path: 'kb/sub/testing.md', summary, tags: [] }] }];
+  assert.equal(searchKnowledge(indexed('Testing: how to run them.'), ['testing'])[0].score, 2, 'the path and the summary each score a point');
+  assert.equal(searchKnowledge(indexed('How to run them.'), ['testing'])[0].score, 1, 'and the path alone still matches, a point lower');
+  // What that point costs: `search` gives at most `limit` hits, so the lower score is what a crowded search drops.
+  const crowd = [{ docs: [{ path: 'kb/a.md', summary: 'Testing a rule.', tags: ['testing'] }, { path: 'kb/sub/testing.md', summary: 'How to run them.', tags: [] }] }];
+  assert.deepEqual(searchKnowledge(crowd, ['testing'], 1).map((hit) => hit.path), ['kb/a.md'], 'a search with no room for the lower score drops it');
 });
 
 test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary of every bucket', (t) => {
@@ -444,6 +446,15 @@ test('initBucket drafts within the project\'s knowledge.summaryChars, the file n
   };
   assert.deepEqual(draft(), { 'rules.md': 111, [`${'n'.repeat(40)}.md`]: 40 }, 'both drafts are within the default 160');
   assert.deepEqual(draft({ summaryChars: 24 }), { 'rules.md': 24, [`${'n'.repeat(40)}.md`]: 24 }, 'a lower limit cuts the drafted text and the file name alike');
+  // A file name may hold a tab or a line break, which a summary may not, and a cut may land inside a character.
+  writeFileSync(path.join(dir, 'notes/a\tb\nc.md'), '');
+  writeFileSync(path.join(dir, 'notes/wide.md'), `# ${'w'.repeat(22)}\u{1f600} and more text to cut\n`);
+  draft({ summaryChars: 24 });
+  const written = JSON.parse(readFileSync(path.join(dir, '.aidrian/knowledge/notes.json'), 'utf8')).docs;
+  assert.equal(written['a\tb\nc.md'].summary, 'a b c', 'the whitespace of a file name becomes a space, as the drafted prose does');
+  assert.equal(written['wide.md'].summary, `${'w'.repeat(22)}…`, 'the cut leaves no half of a character before the ellipsis');
+  assert.equal([...written['wide.md'].summary].length, 23, 'every code unit of it is a whole character');
+  assert.deepEqual(loadKnowledge(dir).errors, [], 'so the index it wrote passes the check that reads it');
   // A config this call cannot read whole would draft against the default and write an index the project's own check rejects.
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 0 } }));
   rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });

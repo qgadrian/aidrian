@@ -228,9 +228,9 @@ Because it has no warn mode and nothing pinned, the check reports the room left 
 own, with the longest summary of every bucket, the limit, and the characters left: a summary is reworded whenever its
 doc gains a topic, often in a change that has nothing to do with the index, and that line is what tells such a change
 the limit is one word away.
-A summary at the limit has two ways on: a word already in the doc's path or in one of its tags is still matched without
-it, because search reads all three, though the doc then ranks a point lower among as many matches; or the project raises
-`knowledge.summaryChars`, which the error names.
+A summary at the limit has two ways on: a word already in the doc's path or in one of its tags still matches without it,
+because search reads all three, though the doc then scores a point lower and `search` gives at most eight hits, so it can
+fall out of a crowded search; or the project raises `knowledge.summaryChars`, which the error names.
 
 ## Indexing a repository that has docs but no buckets
 

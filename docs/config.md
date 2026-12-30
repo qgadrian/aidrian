@@ -2260,9 +2260,9 @@ nothing is pinned: `aidrian check` fails at one character over, in whatever chan
 that from being a cliff. The check prints a `summaries:` line of its own, with the longest summary of every bucket, the
 limit, and the characters left under it, so a session sees the room before it spends it. And a project whose summaries need more room
 raises the key, in one line a reviewer sees, instead of cutting words that `aidrian-knowledge search` matches — though a
-word already in the doc's path or in one of its tags is still matched without it, since search reads all three.
-Taking it out of the summary costs the point the summary match adds, so the doc can rank lower among as many matches,
-and `search` returns the best eight: a word that only the summary carries stays.
+word already in the doc's path or in one of its tags still matches without it, since search reads all three.
+Taking it out costs the point the summary match adds, and `search` gives at most eight hits, so the doc can fall out of
+a crowded search: a word that only the summary carries stays.
 
 Under the default `"enforce": "warn"`, the warnings print on stderr, and the check still passes.
 `aidrian check` prints the `always` total and, on the line after it, the summary room; the warning below is one line, wrapped here:

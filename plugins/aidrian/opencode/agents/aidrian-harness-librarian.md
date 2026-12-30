@@ -18,9 +18,10 @@ Before you start, follow the `knowledge` skill. Your knowledge tags: `docs`, `ha
 
 - A new project: `aidrian init`, then `aidrian-knowledge init <docs folder>` for each bucket, one bucket per owner.
   Read every doc, then replace each drafted summary with one line within the project's `knowledge.summaryChars`, 160
-  characters unless the project raised it, that names the doc's topics, and give it the narrowest tags from the
-  `knowledge` skill's list. A summary at the limit: a word already in the doc's path or in one of its tags is matched
-  without it, one rank lower, and a project whose summaries need more room raises the key.
+  characters by default and a project may set it either way, that names the doc's topics, and give it the narrowest tags
+  from the `knowledge` skill's list. A summary at the limit: a word already in the doc's path or in one of its tags
+  still matches without it, a point lower, so a doc can fall out of a crowded search; a project whose summaries need
+  more room raises the key instead.
 - Point the main session at the buckets: the project's `AGENTS.md` says to load them with the `knowledge` skill,
   and `CLAUDE.md` holds `@AGENTS.md`.
 - Keep `always` to one or two short docs: each is read at every session start. Point tags at rule cards of about 10 KB,

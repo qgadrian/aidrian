@@ -10,9 +10,10 @@ import { fileBytes, insidePath, isDirectory, isFile, isObject, joinedInside, lin
 const BUCKET_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TAG = /^[a-z][a-z0-9_]*$/;
 // What to do instead of cutting a word out of a summary, since search reads the path and the tags as well (searchKnowledge).
-// It still matches without the word in the summary; only the score the summary adds, and so the order among as many
-// matches, is lost, which is why this says matched rather than ranked.
-const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either is still matched without it';
+// It still matches without the word in the summary, a point lower: `search` gives at most eight hits, so a doc that
+// matched on its summary as well can fall out of a crowded search once the word comes out, which this says rather than
+// promising the word costs nothing.
+const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower in a crowded search';
 // A path as a diagnostic names it, quoted as JSON and with the characters JSON leaves raw escaped (screen-check.mjs).
 const quotedPath = (file) => JSON.stringify(file).replace(/[\u007f-\u009f\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
@@ -440,11 +441,12 @@ export function initBucket(project, folder) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
       continue;
     }
-    // The limit holds for the file name a doc with no heading and no sentence falls back to, as it does for a draft read
-    // from the doc: either way the index this writes must pass the check that reads it.
+    // The limit and the one line hold for the file name a doc with no heading and no sentence falls back to, as they do
+    // for a draft read from the doc: either way the index this writes must pass the check that reads it, and a file name
+    // may hold a tab or a line break, or be spaces alone. The name with its suffix is left, which is never empty.
+    const name = doc.slice(rel.length + 1);
     const drafted = draftSummary(readFileSync(path.join(root, doc), 'utf8'), summaryChars) || path.basename(doc, '.md');
-    const summary = cutTo(drafted, summaryChars);
-    docs[doc.slice(rel.length + 1)] = { summary, tags: [] };
+    docs[name] = { summary: cutTo(oneLine(drafted) || oneLine(name), summaryChars), tags: [] };
   }
   if (Object.keys(docs).length === 0) throw new Error([...warnings, `${rel}: has no .md files`].join('\n'));
 
@@ -470,12 +472,18 @@ function draftSummary(text, summaryChars) {
     sentence = /^.*?[.!?](?=\s|$)/.exec(prose)?.[0] ?? prose;
     break;
   }
-  return cutTo([heading, sentence].filter(Boolean).join(': ').replace(/\s+/g, ' '), summaryChars);
+  return cutTo(oneLine([heading, sentence].filter(Boolean).join(': ')), summaryChars);
 }
 
-// `text` within `summaryChars` characters, the last one an ellipsis where it was cut.
+// `text` as one line: every run of whitespace, a tab or a line break included, becomes one space, and the ends are trimmed.
+const oneLine = (text) => text.replace(/\s+/gu, ' ').trim();
+
+// `text` within `summaryChars` characters, the last one an ellipsis where it was cut. The cut never splits a surrogate
+// pair: half a character counts against the limit like any other code unit, and search would show it as a replacement.
 function cutTo(text, summaryChars) {
-  return text.length > summaryChars ? `${text.slice(0, summaryChars - 1).trimEnd()}…` : text;
+  if (text.length <= summaryChars) return text;
+  const end = /[\ud800-\udbff]$/u.test(text.slice(0, summaryChars - 1)) ? summaryChars - 2 : summaryChars - 1;
+  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 function writeJson(file, value) {

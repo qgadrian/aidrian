@@ -39,8 +39,8 @@ A topic that already has a real doc is never `generate`. Ask only when two modes
    - Rules and behavior in plain prose. No line numbers, commit hashes, or branch names: they go stale.
    - A `## Sources` section with the evidence links. On an update, keep every link already there and add the new ones.
    - A new doc gets its entry in its bucket's index: a summary within the project's `knowledge.summaryChars`, 160
-     characters unless the project raised it, that names its topics, and the narrowest tags from the `knowledge` skill's list.
-     `aidrian check` prints the longest summary of every bucket and the characters left under that limit.
+     characters by default and a project may set it either way, that names its topics, and the narrowest tags from the
+     `knowledge` skill's list. `aidrian check` prints the longest summary of every bucket and the characters left under it.
      Add a doc to `always` only when the user asks: every `always` doc costs context in every session.
 6. **Check.** Run `aidrian check`, and `aidrian lint budget` when `always` changed. Fix what they report.
    Never raise a limit to make a check pass.

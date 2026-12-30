@@ -3748,6 +3748,8 @@ through the `events` seam. None means no OpenCode hook or session read gives the
   nothing for an unfinished walk.
 - A subagent's own shell names the child session in `OPENCODE_SESSION_ID`, so that command run there shows none of
   the root session's pull requests, and a run it records is [not the root's](#runs-that-outlast-a-call).
+  An `aidrian plan` mark made there files its [session record](../project-folder.md#marking-a-plan) under the child's
+  own id, never the root's. Verified by `node --test` (`test/plan-cli.test.mjs`), not live.
 - A command in an OpenCode that was itself started from a Claude Code or Codex shell reads the outer host's session:
   the variables of that host stay in its environment, and detection asks OpenCode's variables last. A hook the bridge
   runs is OpenCode's by its `opencode` mark, whatever variables the process inherited. A background service that a

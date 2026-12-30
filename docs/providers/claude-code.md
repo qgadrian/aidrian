@@ -344,6 +344,8 @@ dispatch log were both the main session's id, never another one; the live runs u
 [Handoff continuation](#handoff-continuation) show it follows a clear and is a background session's own. The
 snapshot's [worktree links](adding-a-host.md#session-links) are still written by the PostToolUse Bash hook, under the
 payload's `session_id`, since Codex's shell variable is not its hooks' id in a subagent, and one writer serves both hosts.
+So an `aidrian plan` mark made in a subagent files its [session record](../project-folder.md#marking-a-plan) under the
+main session, as the subagent's shell names it. Verified by `node --test` (`test/plan-cli.test.mjs`), not live.
 
 The payload names no start time. The adapter reads one from the session's transcript, the first `timestamp` in its first
 64 KB (`capabilities.sessionStartedAt`), for the [stale body rule](../hooks.md#bash-rules): 598 of the 600 transcripts read on

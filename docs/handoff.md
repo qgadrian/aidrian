@@ -1761,8 +1761,8 @@ and never from `prs`, so a `prs` that is null or stale cannot make it wrong. The
 | `not started` | There is at least one slice and every one is `pending`. |
 | `null` | None holds: a plan with no slice whose own status names none of the first three rows, and one whose slices carry only words no command writes. |
 
-What `slices` counts is what the caller declared, since `aidrian plan` asks nothing about who marks a slice
-([Marking a plan](project-folder.md#marking-a-plan)): a slice status is a **marker a caller writes**, and no gate
+What `slices` counts is what the caller declared, since `aidrian plan` checks nothing about who marks a slice, though it
+records the session the host names ([Marking a plan](project-folder.md#marking-a-plan)): a slice status is a **marker a caller writes**, and no gate
 checks it, so the count is of the slices **marked** complete, never work left or an estimate of it. A slice is marked
 `complete` just before that slice's own commit, so the fraction saturates before review and merge, and the phase word
 beside it is what reports that window. The cockpit's detail panel says it in the row itself,

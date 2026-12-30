@@ -8,7 +8,9 @@ import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { planCommand } from '../plugins/aidrian/lib/plan-cli.mjs';
+import { isPlanRow, PLANS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { cliCall } from './cli-call.mjs';
 
 const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
@@ -103,6 +105,7 @@ function fixture(t, text = PLAN, name = 'abc-483-implementation.md') {
   const file = path.join(plans, name);
   writeFileSync(file, text);
   const run = (...args) => cliCall(['plan', ...args], { cwd: dir });
+  run.as = (env, ...args) => cliCall(['plan', ...args], { cwd: dir, env });
   return { root, dir, state, plans, file, run, read: () => readFileSync(file, 'utf8') };
 }
 
@@ -657,6 +660,110 @@ test('bin/aidrian runs it as a process, and an unknown option exits 1 with nothi
   const before = fx.read();
   for (const args of [['set', fx.file, 'S1', 'blocked', '--text', 'x'], ['record', fx.file, '--by', 'a', '--text', 'x', '--note', 'y']]) assert.equal((await fx.run(...args)).status, 1, args.join(' '));
   assert.equal(fx.read(), before);
+});
+
+// The rows of the plans record of session `id` in the fixture's state folder, or null when it has no session folder.
+function planMarks(fx, id) {
+  const folder = path.join(fx.state, 'sessions', id);
+  if (!fs.existsSync(folder)) return null;
+  return readFileSync(path.join(folder, PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+// The environment of a shell of each host, as its adapter reads the session (lib/hosts/), and no other host's variable.
+const HOST_SHELLS = [
+  ['OpenCode', { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' }, 'ses_A'],
+  ['Claude Code', { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'claude-main' }, 'claude-main'],
+  ['Codex', { CODEX_SESSION_ID: 'codex-root', CODEX_THREAD_ID: 'codex-child' }, 'codex-root'],
+];
+
+test('records the session that marked the plan, on each host, for set and record', async (t) => {
+  for (const [host, variables, id] of HOST_SHELLS) {
+    const fx = fixture(t);
+    const env = { ...process.env, ...variables };
+    const set = await fx.run.as(env, 'set', fx.file, 'S1', 'in_progress');
+    assert.deepEqual([set.status, set.stderr], [0, ''], host);
+    const rows = planMarks(fx, id);
+    assert.equal(rows.length, 1, host);
+    assert.ok(isPlanRow(rows[0]), host);
+    assert.deepEqual([rows[0].kind, rows[0].plan], ['plan', 'abc-483-implementation.md'], host);
+    const recorded = await fx.run.as(env, 'record', fx.file, '--by', 'a', '--text', 'done');
+    assert.deepEqual([recorded.status, recorded.stderr], [0, ''], host);
+    assert.deepEqual(planMarks(fx, id).map(({ plan }) => plan), ['abc-483-implementation.md', 'abc-483-implementation.md'], `${host}: plan record records too`);
+  }
+});
+
+test('a mark with no host session, or one refused, records nothing', async (t) => {
+  const fx = fixture(t);
+  await accepted(fx, 'set', fx.file, 'S1', 'complete');
+  assert.equal(fs.existsSync(path.join(fx.state, 'sessions')), false, 'no session named: no sessions folder');
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
+  const refusedMark = await fx.run.as(env, 'set', fx.file, 'S9', 'complete');
+  assert.equal(refusedMark.status, 2);
+  assert.equal(planMarks(fx, 'ses_A'), null, 'a refusal writes no row');
+});
+
+test('a plans record the session folder refuses, a symlink or a named pipe, leaves the mark, its output, and its exit as they were, and says so once', { skip: process.platform === 'win32' && 'POSIX folder modes' }, async (t) => {
+  const env = { ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' };
+  const quiet = fixture(t);
+  const expected = await quiet.run('set', quiet.file, 'S1', 'complete');
+  for (const [kind, place] of [
+    ['a symlink', (fx, at) => {
+      writeFileSync(path.join(fx.root, 'elsewhere'), '');
+      symlinkSync(path.join(fx.root, 'elsewhere'), at);
+    }],
+    // process-proof: only a real named pipe at plans.jsonl shows the append neither blocks on it nor writes into it.
+    ['a named pipe', (_, at) => execFileSync('mkfifo', [at])],
+  ]) {
+    const fx = fixture(t);
+    const folder = path.join(fx.state, 'sessions', 'ses_A');
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+    chmodSync(path.join(fx.state, 'sessions'), 0o700);
+    place(fx, path.join(folder, PLANS));
+    const { status, stdout, stderr } = await fx.run.as(env, 'set', fx.file, 'S1', 'complete');
+    assert.deepEqual([status, stdout.replace(fx.file, quiet.file)], [0, expected.stdout], kind);
+    assert.deepEqual(changed(PLAN, fx.read()), [['status: "pending"', 'status: "complete"']], `${kind}: the plan is marked`);
+    assert.equal(stderr.trimEnd().split('\n').length, 1, `${kind}: ${stderr}`);
+    assert.match(stderr, /ses_A/u, kind);
+    if (kind === 'a symlink') assert.equal(readFileSync(path.join(fx.root, 'elsewhere'), 'utf8'), '', 'nothing written through the link');
+    else assert.ok(statSync(path.join(folder, PLANS)).isFIFO(), 'the pipe is left as it was');
+  }
+});
+
+test('a session id that fails SESSION_ID records nothing and says nothing', async (t) => {
+  const fx = fixture(t);
+  const odd = await fx.run.as({ ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'a/b' }, 'set', fx.file, 'S1', 'complete');
+  assert.deepEqual([odd.status, odd.stderr], [0, '']);
+  assert.deepEqual(changed(PLAN, fx.read()), [['status: "pending"', 'status: "complete"']], 'the plan is marked');
+  assert.equal(fs.existsSync(path.join(fx.state, 'sessions')), false, 'no sessions folder');
+});
+
+test('a host adapter that throws while naming the session leaves a finished mark at exit 0', async (t) => {
+  const fx = fixture(t);
+  t.mock.method(opencode, 'sessionId', () => {
+    throw new Error('adapter failed');
+  });
+  const thrown = await fx.run.as({ ...process.env, OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_A' }, 'set', fx.file, 'S1', 'blocked');
+  assert.deepEqual([thrown.status, thrown.stderr], [0, ''], 'a finished mark stays exit 0');
+  assert.match(fx.read(), /status: "blocked"/u);
+  assert.equal(fs.existsSync(path.join(fx.state, 'sessions')), false);
+});
+
+test('a plan row of another shape is refused', () => {
+  const at = new Date().toISOString();
+  assert.equal(isPlanRow({ at, kind: 'plan', plan: 'a.md' }), true);
+  for (const [why, row] of [
+    ['an extra key', { at, kind: 'plan', plan: 'a.md', session: 'x' }],
+    ['a missing key', { at, kind: 'plan' }],
+    ['another kind', { at, kind: 'worktree', plan: 'a.md' }],
+    ['a time that is none', { at: 'soon', kind: 'plan', plan: 'a.md' }],
+    ['a path in plan', { at, kind: 'plan', plan: 'plans/a.md' }],
+    ['a Windows path in plan', { at, kind: 'plan', plan: 'plans\\a.md' }],
+    ['no .md file', { at, kind: 'plan', plan: 'a.txt' }],
+    ['a hidden character', { at, kind: 'plan', plan: 'a\u001b[31m.md' }],
+    ['a line break', { at, kind: 'plan', plan: 'a\n.md' }],
+    ['no object', null],
+    ['a list', [at, 'plan', 'a.md']],
+  ]) assert.equal(isPlanRow(row), false, why);
 });
 
 test('the orchestrator asks one question before a record, and the skills name the command for a local plan', () => {

@@ -3604,7 +3604,7 @@ async function fixtureService(t, answer, { record = true } = {}) {
     for (const timer of timers) clearTimeout(timer);
     return new Promise((resolve) => service.close(resolve));
   });
-  const state = mkdtempSync(path.join(tmpdir(), 'aidrian-bridge-service-'));
+  const state = mkdtempSync(path.join(ROOT, 'bridge-service-'));
   mkdirSync(path.join(state, 'opencode'));
   const file = path.join(state, 'opencode', 'service.json');
   if (record) writeFileSync(file, JSON.stringify({ id: 'svc', version: '2.7.0', url: `http://127.0.0.1:${service.address().port}`, pid: 1, password: SERVICE_PASSWORD }));
@@ -3615,6 +3615,8 @@ async function fixtureService(t, answer, { record = true } = {}) {
 const serviceReply = (id, input) => ({ id, type: 'assistant', finish: 'stop', time: { created: 1 },
   model: { providerID: 'local', id: 'probe' }, content: [{ type: 'text', text: 'private-body' }],
   tokens: { input, output: 4, cache: { read: 0, write: 0 } } });
+// The same reply as the idle's own context lists it, the shape contextSample measures.
+const completedReply = (id, input) => ({ type: 'assistant', id, finish: 'stop', tokens: { input, cache: { read: 0, write: 0 } } });
 const realStop = (scripts) => fakeSpawn((child, call) => {
   hookCall(path.join(scripts, 'hook-stop.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env })
     .then((result) => answers(child, result));
@@ -3647,7 +3649,7 @@ test('a root idle with no client reads its usage from the running service, and t
 // The service route's deadline, not the in-process one: a page the service takes 1.5 s to send is still read.
 test('the service read keeps the route`s ten-second deadline, not the in-process one second', { skip: WITHOUT_POSIX }, async (t) => {
   const { asked, env } = await fixtureService(t, () => ({ page: { data: [serviceReply('msg_slow', 12000)], cursor: { next: null } }, delay: 1500 }));
-  const context = fakeContext({ sessions: { ses_slow: { location: { directory: OWN_DIR } } }, messages: { ses_slow: [] } });
+  const context = fakeContext({ sessions: { ses_slow: { location: { directory: OWN_DIR } } }, messages: { ses_slow: [completedReply('msg_slow', 12000)] } });
   const { calls, idle } = await stopBridge('service-slow', { context, env });
   await idle('ses_slow');
   assert.equal(asked.length, 1);
@@ -3696,22 +3698,73 @@ test('a session whose latest reply errored gets neither usage nor a sample, as t
     messages: { ses_errored: [{ type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 10000, cache: { read: 0, write: 0 } } }, errored] } });
   const { calls, idle } = await stopBridge('service-errored', { context, env });
   await idle('ses_errored');
-  assert.equal(asked.length, 1);
+  assert.deepEqual(asked, [], 'an idle that ends on no completed reply reads no history');
   assert.equal(sent(calls[0]).usage_lines, undefined);
   assert.equal(sent(calls[0]).context_sample, undefined);
+});
+
+// The history's usage belongs to the idle only when that idle ends on a completed primary reply, the condition the
+// context sample keeps: otherwise its last call is an earlier idle's, or one the provider document's table sends
+// nothing for, and the real Stop hook would measure it. Each idle checked below ends without such a reply while its
+// history holds a call past the ceiling, and nothing may fire on it.
+test('an idle that ends on no completed reply takes no usage from the service history', { skip: WITHOUT_POSIX }, async (t) => {
+  const scripts = path.join(PLUGIN, 'scripts');
+  const over = serviceReply('msg_a', 20000);
+  const cases = {
+    // A completed compaction after a reply that already fired: Stop resets the threshold at the new boundary, and the
+    // earlier call would spend that boundary's one firing before the next reply.
+    'compaction only': { primed: true, history: [over, { id: 'msg_compact', type: 'compaction', status: 'completed', time: { created: 2 } }] },
+    // A reply stopped before it reported usage: the reader skips it, so the history's last call is the earlier one.
+    'interrupted reply without usage': { history: [over, { id: 'msg_cut', type: 'assistant', time: { created: 2 } }] },
+    // An errored reply that still reports usage: the reader keeps it, and the provider document's table sends nothing.
+    'errored reply with usage': { history: [{ ...over, finish: 'error' }] },
+  };
+  for (const [name, { primed = false, history }] of Object.entries(cases)) {
+    const slug = name.replace(/\W/gu, '-');
+    const directory = guardedCheckout(`service-stale-${slug}`);
+    writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
+    const page = { data: [over], cursor: { next: null } };
+    const { asked, env } = await fixtureService(t, () => page);
+    const messages = [];
+    const context = fakeContext({ sessions: { ses_stale: { location: { directory } } }, messages: { ses_stale: messages } });
+    const { calls, idle } = await stopBridge(`service-stale-${slug}`, { context, spawn: realStop(scripts), scripts, env });
+    if (primed) {
+      messages.push(completedReply('msg_a', 20000));
+      await idle('ses_stale');
+      assert.equal(context.synthetics.length, 1, `${name}: the completed reply past the ceiling fires once`);
+      // The idle after the send-back is the send-back's own, which measures nothing.
+      await idle('ses_stale');
+    }
+    const before = { asked: asked.length, fired: context.synthetics.length };
+    page.data = history;
+    messages.splice(0, messages.length, ...history.map(({ id, type, finish, status, tokens }) => ({ id, type, finish, status, tokens })));
+    await idle('ses_stale');
+    assert.equal(asked.length, before.asked, `${name}: the idle with no completed reply reads no history`);
+    assert.equal(sent(calls.at(-1)).usage_lines, undefined, `${name}: and supplies no lines`);
+    assert.equal(sent(calls.at(-1)).context_sample, undefined, `${name}: nor a sample`);
+    assert.equal(context.synthetics.length, before.fired, `${name}: so nothing fires on it`);
+    if (!primed) continue;
+    // The boundary's firing is still there for the first reply after it.
+    page.data = [...history, serviceReply('msg_b', 20000)];
+    messages.push(completedReply('msg_b', 20000));
+    await idle('ses_stale');
+    assert.ok(sent(calls.at(-1)).usage_lines, `${name}: the next completed reply reads the history`);
+    assert.equal(context.synthetics.length, 2, `${name}: and the new boundary's reminder fires on it`);
+  }
 });
 
 // An environment that names neither a state folder nor a home names no service record, so the bridge reads none
 // rather than the account's: os.homedir() would otherwise find this process's own home.
 test('a bridge environment with no state folder and no home reads no service record', { skip: WITHOUT_POSIX }, async (t) => {
   const { asked, state } = await fixtureService(t, () => ({ data: [serviceReply('msg_a', 12000)], cursor: { next: null } }));
-  const home = mkdtempSync(path.join(tmpdir(), 'aidrian-bridge-home-'));
+  const home = mkdtempSync(path.join(ROOT, 'bridge-home-'));
   mkdirSync(path.join(home, '.local'), { recursive: true });
   symlinkSync(state, path.join(home, '.local', 'state'));
   const original = process.env.HOME;
   process.env.HOME = home;
   t.after(() => { process.env.HOME = original; });
-  const context = fakeContext({ sessions: { ses_bare: { location: { directory: OWN_DIR } } }, messages: { ses_bare: [] } });
+  // A completed reply, so the idle is one the service would be read for.
+  const context = fakeContext({ sessions: { ses_bare: { location: { directory: OWN_DIR } } }, messages: { ses_bare: [completedReply('msg_a', 12000)] } });
   const { calls, idle } = await stopBridge('service-bare', { context, env: { PATH: '/usr/bin:/bin' } });
   await idle('ses_bare');
   assert.equal(calls.length, 1);

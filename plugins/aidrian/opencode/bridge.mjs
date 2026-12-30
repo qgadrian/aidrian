@@ -380,8 +380,15 @@ function toolSteps(runner, hook, given) {
 // and its record is found from the service's own environment alone: one with neither a state folder nor a home names
 // no record, so it reads none rather than the account's. Every failed read is null, never zero usage, and its reason
 // goes no further: the caller sends the context sample instead, and a payload carries no word of the service's.
-async function usageOf(runner, sessionID) {
+// The service is read only for an idle that ends on a completed primary reply, which `completed`, the idle's own
+// contextSample, says: any other idle (a compaction alone, a reply cut off before its usage, an errored reply) would
+// hand Stop an earlier idle's call or one the provider document sends nothing for, so it gets what it got before the
+// service read existed. Accepted residual: this read runs on every such root idle, before Stop's own earlier exits,
+// bounded by the route's ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled
+// handoff check.
+async function usageOf(runner, sessionID, completed) {
   if (runner.historyClient) return readClientUsage(runner.historyClient, sessionID);
+  if (!completed) return null;
   const { env } = runner;
   const named = (value) => typeof value === 'string' && value !== '';
   if (!named(env.XDG_STATE_HOME) && !named(env.HOME)) return null;
@@ -416,7 +423,8 @@ function idleSteps(runner, hook) {
       const active = previous !== undefined && (!turn || previous === true || previous === turn);
       if (!active && previous !== undefined && runner.stops.get(sessionID) === previous) runner.stops.delete(sessionID);
       const measure = who.agent === null && !active;
-      const usage = measure && await usageOf(runner, sessionID);
+      const completed = measure && contextSample(messages);
+      const usage = measure && await usageOf(runner, sessionID, completed);
       const message = lastAssistantText(messages);
       // The ceiling, never silence, when the usage read answers nothing: the reader returns null rather than a
       // partial past visitMessages' byte budget or its deadline, and a stopped service, a refused credential, a
@@ -424,7 +432,7 @@ function idleSteps(runner, hook) {
       // hook-stop.mjs returns when it has neither the lines nor a sample, so keying the sample to the read's source
       // would cost the longest sessions the only trigger they have today. The sample carries session.handoff.maxTokens alone: the cost ratio, the break-even estimate and the
       // spend figure are unreachable without the lines.
-      const sample = measure && !usage && contextSample(messages);
+      const sample = !usage && completed;
       // A background task of this root's own is no reason to withhold the step: the idle where several task results land
       // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
       // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.

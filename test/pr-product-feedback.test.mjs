@@ -582,7 +582,7 @@ test('record keeps every unanswered item and never lowers a kind', (t) => {
 // items beside the first read's, which leaves more owed than before, so re-reading makes the gate worse. With it, the
 // fresh read replaces the earlier product-manager read: each item it did not find again is marked with this read and
 // owed nothing, and the record keeps every one of them.
-const SUPERSEDE = ['--supersede', '--read-head', HEAD];
+const SUPERSEDE = ['--supersede', '--read-head', HEAD, '--read-base', 'main'];
 
 test('record --supersede marks the product-manager items a fresh read did not find again, and the record keeps them', (t) => {
   // process-proof: the owed count across three reads is what status reads from the one record on disk, which record wrote itself.
@@ -673,28 +673,37 @@ test('--supersede never marks an item that holds a decision, and needs this run\
   assert.match(alone.err.join('\n'), /--read-by goes with --none-found, or with --supersede/u);
 });
 
-// A supersede retires items, so the read it stands for is held to the head gh reports now, as a sidecar's is: a read
-// taken before a push would otherwise retire what a read of the head that push made had found.
-test('--supersede names the head its read was of, and is refused when the head moved under it', (t) => {
+// A supersede retires items, so the read it stands for is held to what gh reports now: a read taken before a push, or
+// before a retarget, would otherwise retire what a read of the diff that push or retarget made had found. A read is of
+// a diff, and a diff is a base against a head, so a retarget that leaves the head alone moves the read all the same:
+// this is handedStands' rule, which counts a handed read only of that head against that base branch.
+test('--supersede names the head and the base its read was of, and is refused when either moved under it', (t) => {
   // process-proof: a refusal that recorded nothing is read back off the record file, which only a real record call leaves there.
   const r = repo(t);
   const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
   assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
   const fresh = itemsFile(r, [{ source: 'product-manager', title: 'Which refund reaches a split bill', kind: 'choice' }], 'fresh.json');
 
-  const neither = run(t, r, ['record', '7', '--items', fresh, '--supersede']);
-  assert.equal(neither.code, 3);
-  assert.match(neither.err.join('\n'), /--supersede retires the items of the read it replaces, so it names the head/u);
-  const spare = run(t, r, ['record', '7', '--items', fresh, '--read-head', HEAD]);
-  assert.equal(spare.code, 3, '--read-head is taken with --supersede alone');
-  assert.match(spare.err.join('\n'), /--read-head goes with it alone/u);
+  const pairing = /--supersede retires the items of the read it replaces, so it names what that read was of/u;
+  for (const flags of [['--supersede'], ['--supersede', '--read-head', HEAD], ['--supersede', '--read-base', 'main'], ['--read-head', HEAD], ['--read-base', 'main'], ['--read-head', HEAD, '--read-base', 'main']]) {
+    const refused = run(t, r, ['record', '7', '--items', fresh, ...flags]);
+    assert.equal(refused.code, 3, flags.join(' '));
+    assert.match(refused.err.join('\n'), pairing, flags.join(' '));
+  }
 
   // The read was of the head before the push, and gh reports the new one: nothing is recorded, and nothing retired.
-  const moved = run(t, r, ['record', '7', '--items', fresh, '--supersede', '--read-head', LATER]);
+  const moved = run(t, r, ['record', '7', '--items', fresh, '--supersede', '--read-head', LATER, '--read-base', 'main']);
   assert.equal(moved.code, 3);
-  assert.match(moved.err.join('\n'), /the head moved: --read-head says the product-manager read was of bbbbbbb, and gh reports aaaaaaa now/u);
+  assert.match(moved.err.join('\n'), /the product-manager read is of bbbbbbb against main, and #7 is at aaaaaaa against main now/u);
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'the record is untouched');
   assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1']);
+
+  // A retarget leaves the head exactly where it was, so the head alone would pass for a read of a comparison that is
+  // gone. The read was of main, and gh reports release: the diff it was of no longer exists, and nothing is retired.
+  const retargeted = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], ON_RELEASE);
+  assert.equal(retargeted.code, 3);
+  assert.match(retargeted.err.join('\n'), /the product-manager read is of aaaaaaa against main, and #7 is at aaaaaaa against release now/u);
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'the record is untouched');
 
   // The head is read once more right before the lock, after the read of who opened the pull request and the sidecar:
   // a push in that window would otherwise let this older read retire the items of a read of the head it made.
@@ -705,7 +714,7 @@ test('--supersede names the head its read was of, and is refused when the head m
   };
   const raced = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], {}, { gh: pushes });
   assert.equal(raced.code, 3);
-  assert.match(raced.err.join('\n'), /the head moved: .* and gh reports bbbbbbb now/u);
+  assert.match(raced.err.join('\n'), /the product-manager read is of aaaaaaa against main, and #7 is at bbbbbbb against main now/u);
   assert.ok(views > 1, 'the head was read again, after the first check passed');
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'and nothing was written');
 
@@ -734,16 +743,21 @@ test('--supersede names the head its read was of, and is refused when the head m
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1', 'PF9'], 'the other session\'s record stands, with nothing of this run in it');
   assert.ok(recordOf(r).items.every(({ superseded }) => superseded === undefined), 'and nothing of it was retired');
   assert.equal(lockedDuringRead, false, 'the forge read is taken without the record\'s lock, so gh never holds it');
+
+  // A run that names the base it really read records as any other does, so the check holds no honest read back.
+  const onRelease = run(t, r, ['record', '7', '--items', fresh, '--supersede', '--read-head', HEAD, '--read-base', 'release'], { ...ON_RELEASE, files: { [BASE_FILE]: configText() } });
+  assert.equal(onRelease.code, 0, onRelease.err.join('\n'));
+  assert.equal(recordOf(r).items[0].superseded.head, HEAD, 'the item the fresh read did not find is marked');
 });
 
 // Neither flag of a supersede is ignored by the hand-over: a run that gave one would otherwise read the gate's receipt
 // as having retired what it named, and the hand-over carries no supersede at all.
-test('--supersede and --read-head are refused in a project run\'s issue session, which hands the read over', (t) => {
+test('every flag of a supersede is refused in a project run\'s issue session, which hands the read over', (t) => {
   // process-proof: the refusal must come from the command reading this checkout's own items file and committed config.
   const r = repo(t);
   const issue = { env: { [ATTEMPT_ENV]: 'launch/ENG-1.1/0123456789abcdef' } };
   const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
-  for (const flag of [['--supersede'], ['--read-head', HEAD], ['--supersede', '--read-head', HEAD]]) {
+  for (const flag of [['--supersede'], ['--read-head', HEAD], ['--read-base', 'main'], ['--supersede', '--read-head', HEAD, '--read-base', 'main']]) {
     const refused = run(t, r, ['record', '7', '--items', items, ...flag], {}, issue);
     assert.equal(refused.code, 3, flag.join(' '));
     assert.match(refused.err.join('\n'), /goes with a record a session writes itself: an issue session hands the read over/u);

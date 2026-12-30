@@ -7,7 +7,7 @@ import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
-import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeReader, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
@@ -110,19 +110,18 @@ export default Plugin.define({
       createEffect(() => reader.update(props.id, key(), revision()))
       onCleanup(reader.dispose)
       // The project's own knowledge docs, so the reads this harness asked for are counted apart from
-      // the rest. One owner again: a directory's answer that arrives after the view moved is dropped.
-      // Each answer names the directory it came from, and counts only while that directory is current.
-      type Index = { root?: string, docs: string[], unavailable?: boolean, from?: string }
-      const [docs, setDocs] = createSignal<Index>({ docs: [] })
+      // the rest. One owner again: a directory's answer that arrives after the view moved is dropped,
+      // and the reader hands the view only the index of the directory that is current.
+      type Index = { root?: string, docs: string[], unavailable?: boolean, directory?: string }
+      const [index, setIndex] = createSignal<Index>({ docs: [] })
       const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
       const binary = context.options.binary
-      const docsReader = contextReader(
-        (index: Index | undefined) => setDocs(() => index ?? { docs: [] }),
-        binary && ((dir: string) => knowledgeDocs(binary, dir, revision()).then(index => ({ ...index, from: dir }))),
+      const docsReader = knowledgeReader(
+        (next: Index) => setIndex(() => next),
+        binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),
       )
-      createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))
+      createEffect(() => docsReader.update(directory(), revision()))
       onCleanup(docsReader.dispose)
-      const index = createMemo(() => knowledgeIndex(docs(), directory()))
       const rows = createMemo(() => contextBreakdown(reading(), index()) ?? [])
       const buckets = createMemo(() => props.detail ? contextBuckets(reading(), index()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))

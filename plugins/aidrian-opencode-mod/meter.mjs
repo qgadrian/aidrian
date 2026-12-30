@@ -236,6 +236,28 @@ export function contextReader(show, read) {
   return { update, dispose: () => { newest++; } };
 }
 
+// The knowledge index both views count against, read once per directory and refresh. `read` takes a
+// directory and answers its index; each answer is stamped with that directory, and `show` only ever
+// receives `knowledgeIndex` of the newest answer and the current directory. A view that moved
+// therefore sees an empty, unread-free index until the destination's own answer arrives, and never
+// the previous directory's Knowledge row or unread notice. A refresh in the same directory keeps the
+// answer it has until the next one lands.
+export function knowledgeReader(show, read) {
+  let answer;
+  let current;
+  const view = () => show(knowledgeIndex(answer, current));
+  const reader = contextReader(next => {
+    answer = next;
+    view();
+  }, read && (dir => read(dir).then(index => ({ ...index, from: dir }))));
+  function update(directory, revision) {
+    current = directory;
+    reader.update(directory ?? '', directory ?? null, revision);
+    view();
+  }
+  return { update, dispose: reader.dispose };
+}
+
 // Every bucket the reading names, largest first, for the cockpit panel, which has the room the
 // sidebar does not. The shares are the sidebar's, so both views divide the one estimate.
 export function contextBuckets(info, index) {

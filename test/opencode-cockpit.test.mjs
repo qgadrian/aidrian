@@ -1151,8 +1151,8 @@ test('one global layer carries every palette command, and one Refresh reaches ev
     'limits.update(providerOptions(), revision(), sessions.get(props.id)?.location, providers())',
     'revision()',
     'createEffect(() => reader.update(props.id, key(), revision()))',
-    'createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))',
-    'binary && ((dir: string) => knowledgeDocs(binary, dir, revision()).then(index => ({ ...index, from: dir }))),',
+    'createEffect(() => docsReader.update(directory(), revision()))',
+    'binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),',
   ];
   const taken = source.split('\n').map(line => line.trim()).filter(line => line.includes('revision()'));
   assert.ok(taken.length, 'nothing reads the refresh signal');

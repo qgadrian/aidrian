@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, knowledgeReader, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -415,6 +415,54 @@ test('a late reading cannot restore the breakdown the view stopped wanting', asy
   unsupported.update('ses', 'first:1023', 0);
   assert.deepEqual(shown.slice(3), [undefined], 'the view is told there is nothing to show');
   assert.equal(reads.length, started, 'and no read was started without a reading to call');
+});
+
+test('a view that moved shows the destination knowledge index only once its own answer lands', async () => {
+  // The sidebar and the cockpit both draw what this reader shows: the Knowledge row from the index,
+  // and the unread notice from its `unavailable`. Nothing else in the view holds the raw answer.
+  const shown = [];
+  const owed = [];
+  const reads = [];
+  const view = knowledgeReader(index => shown.push(index), dir => {
+    reads.push(dir);
+    return new Promise(resolve => owed.push(resolve));
+  });
+  const chat = { parts: [{ category: 'chat', role: 'user', title: 'hello', tokens: 100 }] };
+  const knowledge = index => contextBreakdown(chat, index).some(row => row.label === 'Knowledge');
+  const settle = async (at, answer) => {
+    owed[at](answer);
+    await setImmediate();
+  };
+
+  view.update('/p', 0);
+  await settle(0, { root: '/p', docs: ['docs/a.md'], unavailable: true });
+  assert.equal(knowledge(shown.at(-1)), true, 'the first directory counts its own index');
+  assert.equal(shown.at(-1).unavailable, true, 'and says its own index went unread');
+
+  // A refresh in the same directory keeps the answer it has until the next lands.
+  view.update('/p', 1);
+  assert.equal(knowledge(shown.at(-1)), true, 'a refresh does not blank the row it is refreshing');
+  await settle(1, { root: '/p', docs: ['docs/a.md'] });
+
+  // The view moves while the destination's answer is still owed.
+  view.update('/q', 1);
+  assert.deepEqual(reads, ['/p', '/p', '/q']);
+  const pending = shown.at(-1);
+  assert.equal(pending.directory, '/q', 'the pending index belongs to the destination');
+  assert.equal(knowledge(pending), false, 'and shows no Knowledge row from the previous directory');
+  assert.equal(pending.unavailable, undefined, 'nor its unread notice');
+
+  await settle(2, { root: '/q', docs: ['notes/b.md'], unavailable: true });
+  const resolved = shown.at(-1);
+  assert.deepEqual([resolved.directory, resolved.root, resolved.docs], ['/q', '/q', ['notes/b.md']], 'the destination\'s own index once it lands');
+  assert.equal(knowledge(resolved), true);
+  assert.equal(resolved.unavailable, true, 'with its own unread notice');
+
+  // A view with no directory, as with the detail off, counts against no index at all.
+  view.update(undefined, 1);
+  assert.equal(knowledge(shown.at(-1)), false);
+  assert.equal(shown.at(-1).unavailable, undefined);
+  view.dispose();
 });
 
 test('the cockpit lists every bucket on its own, largest first, named or as it comes', () => {

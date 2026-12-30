@@ -1189,7 +1189,9 @@ A decision that changes what any slice must do is content, so it never goes in a
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
   A plan the record already holds a row of gets no second one: the record keeps one row a plan, its first, whose `at`
   is what a handoff's cutoff reads, so marking one plan again and again never fills the file and compacts another live
-  plan's mark away. Exit 0 then prints nothing more, since the record holds the mark.
+  plan's mark away. Only a row dated at or before the new mark counts: one dated after it, as a clock set back leaves,
+  is a row the reader hides and the cutoff drops, so the mark appends a row of its own beside it.
+  Exit 0 then prints nothing more, since the record holds the mark.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
   subagent files under the main session, one in any Codex thread under `CODEX_SESSION_ID`, and one in an OpenCode

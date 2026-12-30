@@ -28,10 +28,11 @@ export const isPlanRow = (row) => row !== null && typeof row === 'object' && !Ar
 
 // Appends the row of the plan `plan`, a file name, to the plans record of `session` under the state folder `state`,
 // whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows. A plan the record already
-// holds a row of is not written again: the reader keeps one name a plan, and a handoff's cutoff asks only whether a row
-// of it is dated before the hop, which the first row answers. So the record holds one row a plan, its first, and
-// marking one plan again and again never fills the file and compacts another plan's mark away. Returns whether the
-// record holds the mark. Never throws.
+// holds a row of, dated at or before `now`, is not written again: the reader keeps one name a plan, and a handoff's
+// cutoff asks only whether a row of it is dated before the hop, which the first row answers. So the record holds one
+// row a plan, its first, and marking one plan again and again never fills the file and compacts another plan's mark
+// away. A row dated after `now`, as a clock set back leaves, is one the reader hides, so it holds no mark and a new
+// row is written beside it. Returns whether the record holds the mark. Never throws.
 export function recordPlanMark({ state, checkouts, session, plan, now = new Date() }) {
   try {
     const row = { at: now.toISOString(), kind: 'plan', plan };
@@ -41,7 +42,7 @@ export function recordPlanMark({ state, checkouts, session, plan, now = new Date
     const select = (lines, given) => {
       held = lines.some((line) => {
         const each = parsed(line);
-        return isPlanRow(each) && each.plan === plan;
+        return isPlanRow(each) && each.plan === plan && Date.parse(each.at) <= now.getTime();
       });
       return held ? [] : given;
     };

@@ -1865,10 +1865,12 @@ and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 **Residuals, stated rather than fixed.** They share one cause: the write is bound to values read before it, never to the
 comparison whose findings it retires. Each one below is that property seen from a different side, so each reopens on its own
 condition and none closes by comparing a further value, which would be the next round of the same edge. What is at stake is the
-product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status` reads a retired item exactly
-as it reads an answered one, so a wrong retirement leaves the Human no trace. Simplifying the mechanism instead was weighed and
-not taken: the mark already carries `{ at, head }`, so a reader could hold it to the head it names with no new data, and that
-retires nothing past the next push, asking a fresh product read after every one.
+product gate itself: owed feedback is what holds a draft and refuses both merge points, and `status` drops a retired item from
+`owed` exactly as it drops an answered one, so a wrong retirement is invisible to the gate. It is not invisible to a reader:
+`items` keeps the item, gives its state as `superseded`, and gives the read that retired it, so that command is where a
+retirement is checked and `status` is not. Simplifying the mechanism instead was weighed and not taken: the mark already carries
+`{ at, head }`, so a reader could hold it to the head it names with no new data, and that retires nothing past the next push,
+asking a fresh product read after every one.
 
 - **The patch a read was of.** The two flags bind a base and a head, so what stays open is the patch itself: `diff.patch` beside
   the record is one file a later `diff` call replaces, so a read may be of a patch another call has since overwritten, and
@@ -1880,16 +1882,21 @@ retires nothing past the next push, asking a fresh product read after every one.
 - **The items the read was over.** The write is bound to the record's bytes, not to the items the product manager was shown, so a
   finding another session records at the same base and head during the read is in the snapshot and gets marked although that read
   never saw it. **What would reopen it:** the run naming the items its read was over, which is the cheaper of the two routes,
-  since the skill already writes every one of them to `<state>/tmp/product-feedback-<number>-items.json` and `record` already
-  re-reads under its lock; the compare-and-swap to copy is the one this command already runs over the triage store, which refuses
-  with "a decision was recorded in the audits while this run read them". Keying it to a record *version* instead needs a new
-  field: `RECORD_VERSION` is this file's format number, and a mismatch makes `readRecord` return null, which reads as no run.
-- **The window before the write.** A push that lands while the run waits for the record's lock. The wait is what opens that
-  window, and any refusing command opens one: `updateRecord` throws under the lock before it writes, `answer` refuses there over
-  the Human's own answer, and two concurrent supersedes make it themselves, since the byte comparison throws under the lock too.
-  So these are not two rare events that must coincide; the holder makes the window, the longer it holds the likelier a push lands
-  inside it, and the five seconds a waiter gives the lock is the bound. What the lock compares is bytes and not whether anything
-  wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and reads as no write at all.
+  since `record` already re-reads under its lock and the compare-and-swap to copy is the one this command already runs over the
+  triage store, refusing with "a decision was recorded in the audits while this run read them". Those items are the ones `items`
+  listed before the product manager was dispatched, which the run would have to keep from that reading: the file the skill writes
+  at its record step holds this read's own findings, from the sidecar and the product read, and a run that found nothing writes
+  none at all, so it is no snapshot of what was reviewed. Keying it to a record *version* instead needs a new field as well as
+  the swap: `RECORD_VERSION` is this file's format number, and a mismatch makes `readRecord` return null, which reads as no run.
+- **The window before the write.** A push that lands between the last forge read and the write. It opens at that read and closes
+  at the write, so it is not only the wait for the record's lock: past the lock come the merge, the forge call `teamDecider`
+  makes for a carry, and a separate wait for the triage lock, with no head or base read again in any of them. A lock another
+  command holds lengthens it, and any refusing command holds one: `updateRecord` throws under the lock before it writes, `answer`
+  refuses there over the Human's own answer, and two concurrent supersedes make it themselves, since the byte comparison throws
+  under the lock too. So these are not two rare events that must coincide; a holder lengthens the window and the five seconds a
+  waiter gives the lock bounds that part of it alone, never the steps after the lock is taken. What the lock compares is bytes
+  and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and
+  reads as no write at all.
   A head read inside the lock closes the push half and holds the record for as long as gh takes, past that five seconds, which is
   the trade this pair of checks is the settled side of. The **retarget** half of this window is not mitigated at all, and differs
   from the interval [auto-merge accepts](#when-it-is-on) for exactly one reason: there the merge names the head the gate judged,

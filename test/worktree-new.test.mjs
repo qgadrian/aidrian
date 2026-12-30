@@ -37,7 +37,16 @@ function fixture(t, config = { version: 1 }, { origin = true } = {}) {
     }
     assert.fail('expected the call to be blocked');
   };
-  return { base, repo, git, create, blocked };
+  // The error a create called from `cwd`, a folder of this repository other than its root, is blocked with.
+  const fromBelow = (cwd, options) => {
+    try {
+      createWorktree(options, { cwd });
+    } catch (error) {
+      return error;
+    }
+    return assert.fail('expected the call to be blocked');
+  };
+  return { base, repo, git, create, blocked, fromBelow };
 }
 
 test('in a repository whose git folder is separate, a plan finds the base branch and the folder from the main checkout', (t) => {
@@ -144,7 +153,7 @@ test('a failing bootstrap keeps the worktree and reports the end of its output a
 });
 
 test('a new worktree no git hook can run in is refused by that path, and the worktree is kept for the fix', (t) => {
-  const { repo, git, create, blocked } = fixture(t);
+  const { repo, git, create, blocked, fromBelow } = fixture(t);
   // husky's folder, as the lesson met it: its install builds `.husky/_` and git ignores it, so it is in the main
   // checkout and in no worktree that never ran that install, where git then starts no hook and says nothing.
   mkdirSync(path.join(repo, '.husky/_'), { recursive: true });
@@ -155,10 +164,17 @@ test('a new worktree no git hook can run in is refused by that path, and the wor
   assert.equal(result.phase, 'hooks');
   assert.ok(result.reason.startsWith(`the worktree ${dir} was created, but no git hook can run in it: `), result.reason);
   assert.ok(result.reason.includes(path.join(dir, '.husky/_')), 'the path git looks at is named');
-  assert.ok(result.next.includes('git.worktrees.bootstrap in .aidrian/config.json'), result.next);
+  assert.ok(result.next.includes(`git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')}`), 'the file by its own path');
   assert.ok(result.next.includes(`run it inside ${dir}`), 'the fix runs inside the worktree this run left');
+  assert.ok(result.next.includes(`aidrian check --project ${dir}`), 'the repair ends at the command that judges it');
   assert.ok(!/remove|delete/u.test(result.next), 'removing it would leave the branch, and the next run at confirm-reuse');
   assert.equal(existsSync(dir), true, 'kept, as a failed bootstrap keeps it, so the fix can run in it');
+
+  // A call from a folder below the project root names the same file, which a path relative to that root would not.
+  mkdirSync(path.join(repo, 'sub'));
+  const below = fromBelow(path.join(repo, 'sub'), { branch: 'feat/z' });
+  assert.equal(below.phase, 'hooks');
+  assert.ok(below.nextStep.includes(`git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')}`), below.nextStep);
 
   // process-proof: a project that configures no hooks path at all is git's own default, and the gate must pass it.
   git('config', '--unset', 'core.hooksPath');
@@ -180,8 +196,9 @@ test('the hooks a bootstrap installs are judged after it ran, and one it leaves 
   const dir = path.join(repo, '.worktrees/y');
   assert.equal(result.phase, 'hooks');
   assert.ok(result.reason.includes(path.join(dir, '.hooks')), result.reason);
-  assert.ok(result.next.startsWith('Make git.worktrees.bootstrap in .aidrian/config.json install this checkout\'s git hooks'), result.next);
+  assert.ok(result.next.startsWith(`Make git.worktrees.bootstrap in ${path.join(repo, '.aidrian/config.json')} install this checkout's git hooks`), result.next);
   assert.ok(result.next.includes(`run its new value inside ${dir}`), 'the new value, since a fix to the key is not what the old one runs');
+  assert.ok(result.next.includes(`aidrian check --project ${dir}`), 'a bootstrap can exit 0 and leave the folder missing');
   assert.ok(result.next.includes('the value configured now runs with sh -c ') && result.next.includes('mkdir -p .husky/_'), 'the line offered is named as the value configured now');
 });
 

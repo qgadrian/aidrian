@@ -707,9 +707,8 @@ test('marking one plan again and again keeps the other plan`s mark and the first
   assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [['a-plan.md', '2026-11-18T08:00:00.000Z'], ['b-plan.md', '2026-11-18T08:01:00.000Z']]);
 });
 
-// A row dated ahead of the mark, as a clock set back leaves, holds no mark: the snapshot hides it while it is more than
-// 60 seconds ahead of its clock, as this 20 minutes is, and a handoff's cutoff drops it once it is dated after the hop.
-// Were it to suppress the new row, the plan would stay unmarked until the clock caught up with it.
+// The writer skips the append only when a retained row of the plan is dated at or before the mark, so a row dated
+// after it, as a clock set back leaves, does not stop the append.
 test('a row of the plan dated after the mark, from a clock set back, does not hold it: the mark writes a row of its own', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
@@ -718,7 +717,7 @@ test('a row of the plan dated after the mark, from a clock set back, does not ho
   assert.equal(mark(10), true, 'marked once the clock was set back');
   assert.equal(mark(20), true, 'marked again, before the ahead row is due');
   const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:10:00.000Z'], 'the row dated ahead holds nothing; the one at or before the mark holds it');
+  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:10:00.000Z'], 'the row dated ahead does not stop the append; the one at or before the mark does');
 });
 
 test('a mark with no host session, or one refused, records nothing', async (t) => {

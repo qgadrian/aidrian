@@ -738,7 +738,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   ├── prs.jsonl             the session's pull request ledger, one row per pull request a Bash call touched (hooks.md#session-ledger)
 │   ├── links.jsonl           the worktrees the session's aidrian worktree new calls created, one row each (hooks.md#session-ledger)
 │   ├── checks.jsonl          the session's check-run record, one row per test run a Bash call or aidrian finished (hooks.md#check-runs)
-│   ├── plans.jsonl           the local plans the session marked, one row per plan, written by its first aidrian plan set or record that exited 0, a second after a clock set back (#marking-a-plan)
+│   ├── plans.jsonl           the local plans the session marked, a row per aidrian plan set or record that exited 0, unless a retained row of that plan is dated at or before it (#marking-a-plan)
 │   ├── prs-cache.json        the ledger's pull requests as the forge last answered, and when it was last asked
 │   ├── merged-heads-cache.json  the merged pull requests' head commits, and when the forge was last asked
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
@@ -785,7 +785,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
   folder above it before anything is made. Each file is written as a
   temporary file, mode 0600, renamed over it, under the cache names alone, with four exceptions: the check-run record
   `checks.jsonl`, appended and read the same way within 64 KB (`lib/check-runs.mjs`), the plans the session marked
-  `plans.jsonl`, appended the same way within 16 KB, one row a plan while the clock runs forward (`lib/session-plan-marks.mjs`, [Marking a plan](#marking-a-plan)), and the ledger
+  `plans.jsonl`, appended the same way within 16 KB (`lib/session-plan-marks.mjs`, [Marking a plan](#marking-a-plan)), and the ledger
   `prs.jsonl` and the session's links `links.jsonl`, which `lib/session-rows.mjs` appends to in place through the helper's `appendSessionFile` for the
   [session ledger hook](hooks.md#session-ledger), no-follow, mode 0600, only while it is a regular file with one link
   this user alone may read, and the snapshot reads the ledger's last 256 KB, and the last 64 KB of the links, through `readSessionTail` under the same checks,
@@ -1187,13 +1187,9 @@ A decision that changes what any slice must do is content, so it never goes in a
   session's until it is `complete`, so a session that marks a second live plan shows neither.
 - Exit 0 also records the mark in `plans.jsonl`, as a row `{ at, kind: "plan", plan }`, `plan` the plan's file name, in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
-  A plan the record already holds a row of gets no second one: while the clock runs forward the record keeps one row a
-  plan, its first, whose `at` is what a handoff's cutoff reads, so marking one plan again and again never fills the
-  file and compacts another live plan's mark away. Only a row dated at or before the new mark counts. One dated after
-  it, as a clock set back leaves, holds no mark, for two separate limits: the snapshot hides a row more than 60 seconds
-  ahead of its own clock, so one 30 seconds ahead still shows, and an ancestor's cutoff drops every row dated after
-  that ancestor's handoff, by any margin. So the mark appends a second row of the plan beside it, and that append, like
-  any, can compact the record when it reaches 16 KB.
+  The mark appends no row when a retained row of that plan is dated at or before it. The snapshot ignores rows more
+  than 60 seconds ahead of its own clock, and an ancestor's rows count only up to its handoff time. An append that
+  reaches 16 KB compacts the record, which can drop old rows, a plan's mark included.
   Exit 0 then prints nothing more, since the record holds the mark.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code

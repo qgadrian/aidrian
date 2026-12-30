@@ -1,5 +1,5 @@
 import '../scripts/test-state.mjs';
-import { privateSupportCopy, withCountedSupport } from './review-support-fixture.mjs';
+import { privateSupportCopy, withCountedSupport, withDuplicateSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -232,6 +232,22 @@ test('withdrawn support makes auto-merge refuse a previously eligible overruled 
   assert.equal(json(withheld).reason, 'review');
   assert.match(json(withheld).why, /incomplete/u);
   assert.equal(withheld.calls.some(([method]) => /merge/iu.test(method)), false);
+});
+
+test('ambiguous private restoration cannot clear auto-merge after citation withdrawal', (t) => {
+  // process-proof: real committed consent and review gates must allow before private evidence is ambiguously restored.
+  const r = repo(t);
+  r.record((state) => { finished(state); withDuplicateSupport(state, HEAD); });
+  assert.equal(run(t, r, ['7', '--check', '--json']).code, 0);
+  const state = readLocalState(r.project, 7, 'acme/notes');
+  const adopted = privateSupportCopy(state, ['src/app.js:1', 'src/app.js:2']);
+  recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'backer', reviewer: 'backer',
+    findings: 0, fixed: 0, verdictsText: JSON.stringify([state.passes.backer.verdicts[0]]), ...adopted });
+  const denied = run(t, r, ['7', '--check', '--json']);
+  assert.equal(denied.code, 1);
+  assert.equal(json(denied).reason, 'review');
+  assert.match(json(denied).why, /incomplete/u);
+  assert.equal(denied.calls.some(([method]) => /merge/iu.test(method)), false);
 });
 
 test('both layers on, the Human\'s own pull request, and a finished review on its head: on, exit 0', (t) => {

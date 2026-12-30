@@ -1,10 +1,16 @@
 import '../scripts/test-state.mjs';
 import { summaryBody } from '../plugins/aidrian/lib/review/state.mjs';
 
-export function privateSupportCopy(state) {
-  const post = { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: (text) => text !== 'src/app.js:1' } };
+export function privateSupportCopy(state, hidden = ['src/app.js:1']) {
+  const post = { reading: { visibility: 'PRIVATE', inside: true }, checker: { allows: (text) => !hidden.includes(text) } };
   return { reading: post.reading, remote: [{ id: 1, author_association: 'MEMBER',
     body: summaryBody({ ...state, revision: state.revision + 10 }, null, 'received', post) }] };
+}
+
+export function withDuplicateSupport(state, head) {
+  withCountedSupport(state, head);
+  state.passes.backer.verdicts.push({ ...state.passes.backer.verdicts[0], evidence: 'src/app.js:2' });
+  return state;
 }
 
 // Persisted authority for consumer and locked-write tests; review-carry-overrule exercises real completing steps.

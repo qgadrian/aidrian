@@ -2629,7 +2629,12 @@ which the review step alone writes, are kept from the comment.
     or evidence. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
-    machine's own same-head result does not fill, is not counted as finished, so it runs again here. A
+    machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict
+    fields fill only when that flow/invariant/verdict identity occurs exactly once in both copies of the same-head
+    pass. Duplicate identities on either side leave missing citations unavailable: array position, order and a first
+    matching occurrence cannot identify withheld evidence. Surviving remote citations are never overwritten.
+    Fully available duplicate verdicts remain usable; another available backer cannot replace an ambiguous mandatory
+    backer. A
     missing `support` receipt is never filled from an older local completion. Intact provenance with fully restored
     eligible citation evidence can preserve a completed ruling; incomplete evidence or provenance cannot, and a
     subsequent attest with a remaining violation reopens the outcome. A

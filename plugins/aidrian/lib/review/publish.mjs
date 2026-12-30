@@ -889,6 +889,20 @@ const fillKeys = (target, source, only = null) => {
 };
 const matching = (list, entry, keys) => (Array.isArray(list) ? list : []).find((each) => isObject(each) && keys.every((key) => each[key] === entry[key])) ?? null;
 
+// A filtered citation has no occurrence identity. Neither array order nor a surviving sibling proves which local
+// citation belongs to it, so only a one-to-one identity group may fill missing fields.
+function uniqueVerdicts(verdicts) {
+  const groups = new Map();
+  for (const verdict of Array.isArray(verdicts) ? verdicts : []) {
+    if (!isObject(verdict)) continue;
+    const identity = [verdict.flow, verdict.invariant, verdict.verdict];
+    if (!identity.every((value) => typeof value === 'string' && value.trim() !== '')) continue;
+    const key = JSON.stringify(identity);
+    groups.set(key, groups.has(key) ? null : verdict);
+  }
+  return groups;
+}
+
 // `remote`, the higher-revision private copy a pull request's comment carried, with every field its checks withheld
 // filled from `local`, this machine's own record: a finding's title, body, evidence, reasons, file, line, and security
 // mark by its id and mint mark together (Q2-A2), and a string outside a finding by the entry's own key, with the head and
@@ -937,7 +951,8 @@ export function fillWithheld(remote, local) {
     const same = isObject(theirs) && sameHead(result.head, theirs.head);
     if (same) {
       fillKeys(result, theirs, ['contracts', 'cross_notes', 'dropped', 'files']);
-      for (const verdict of Array.isArray(result.verdicts) ? result.verdicts : []) fillKeys(verdict, matching(theirs.verdicts, verdict, ['flow', 'invariant', 'verdict']));
+      const localVerdicts = uniqueVerdicts(theirs.verdicts);
+      for (const [key, verdict] of uniqueVerdicts(result.verdicts)) fillKeys(verdict, localVerdicts.get(key));
     }
     // Both marks are read from the result as filled, never carried from either copy's marks alone, so the review step
     // does not count the pass as finished and runs it again here. A slice whose report is still not whole is marked

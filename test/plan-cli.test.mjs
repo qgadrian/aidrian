@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { planCommand } from '../plugins/aidrian/lib/plan-cli.mjs';
-import { isPlanRow, PLANS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
+import { isPlanRow, PLANS, recordPlanMark } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -689,8 +689,22 @@ test('records the session that marked the plan, on each host, for set and record
     assert.deepEqual([rows[0].kind, rows[0].plan], ['plan', 'abc-483-implementation.md'], host);
     const recorded = await fx.run.as(env, 'record', fx.file, '--by', 'a', '--text', 'done');
     assert.deepEqual([recorded.status, recorded.stderr], [0, ''], host);
-    assert.deepEqual(planMarks(fx, id).map(({ plan }) => plan), ['abc-483-implementation.md', 'abc-483-implementation.md'], `${host}: plan record records too`);
+    assert.deepEqual(planMarks(fx, id), rows, `${host}: plan record holds the mark too, as the one row its first mark wrote, and says nothing`);
   }
+});
+
+// The reader keeps one name a plan, so a row a plan already has adds nothing: written again on every mark, one plan
+// marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would drop the other
+// live plan's mark, so the snapshot would count one plan where the session marked two.
+test('marking one plan again and again keeps the other plan`s mark and the first mark`s time', (t) => {
+  const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
+  t.after(() => rmSync(state, { recursive: true, force: true }));
+  const mark = (plan, minute) => recordPlanMark({ state, checkouts: [], session: 'ses_A', plan, now: new Date(Date.UTC(2026, 10, 18, 8, minute)) });
+  assert.equal(mark('a-plan.md', 0), true);
+  assert.equal(mark('b-plan.md', 1), true);
+  for (let minute = 2; minute < 400; minute += 1) assert.equal(mark('a-plan.md', minute), true, 'a mark the record holds is recorded');
+  const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [['a-plan.md', '2026-11-18T08:00:00.000Z'], ['b-plan.md', '2026-11-18T08:01:00.000Z']]);
 });
 
 test('a mark with no host session, or one refused, records nothing', async (t) => {

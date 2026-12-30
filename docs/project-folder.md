@@ -785,7 +785,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
   folder above it before anything is made. Each file is written as a
   temporary file, mode 0600, renamed over it, under the cache names alone, with four exceptions: the check-run record
   `checks.jsonl`, appended and read the same way within 64 KB (`lib/check-runs.mjs`), the plans the session marked
-  `plans.jsonl`, appended the same way within 16 KB (`lib/session-plan-marks.mjs`, [Marking a plan](#marking-a-plan)), and the ledger
+  `plans.jsonl`, appended the same way within 16 KB, one row a plan (`lib/session-plan-marks.mjs`, [Marking a plan](#marking-a-plan)), and the ledger
   `prs.jsonl` and the session's links `links.jsonl`, which `lib/session-rows.mjs` appends to in place through the helper's `appendSessionFile` for the
   [session ledger hook](hooks.md#session-ledger), no-follow, mode 0600, only while it is a regular file with one link
   this user alone may read, and the snapshot reads the ledger's last 256 KB, and the last 64 KB of the links, through `readSessionTail` under the same checks,
@@ -1187,6 +1187,9 @@ A decision that changes what any slice must do is content, so it never goes in a
   session's until it is `complete`, so a session that marks a second live plan shows neither.
 - Exit 0 also appends `{ at, kind: "plan", plan }`, `plan` the plan's file name, to `plans.jsonl` in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
+  A plan the record already holds a row of gets no second one: the record keeps one row a plan, its first, whose `at`
+  is what a handoff's cutoff reads, so marking one plan again and again never fills the file and compacts another live
+  plan's mark away. Exit 0 then prints nothing more, since the record holds the mark.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
   subagent files under the main session, one in any Codex thread under `CODEX_SESSION_ID`, and one in an OpenCode

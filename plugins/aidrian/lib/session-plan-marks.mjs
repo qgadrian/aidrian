@@ -1,5 +1,5 @@
 // The plans a session marked: `plans.jsonl` in its session folder (lib/session-folder.mjs APPENDED_FILES), one row
-// `{ at, kind: "plan", plan }` for each `aidrian plan set` or `aidrian plan record` that exited 0 (lib/plan-cli.mjs),
+// `{ at, kind: "plan", plan }` for each plan an `aidrian plan set` or `aidrian plan record` that exited 0 marked first (lib/plan-cli.mjs),
 // `plan` the plan's file name in the state folder's `plans/`. Display data only: the `progress` section of
 // `aidrian session snapshot` reads it, through markedGroups, and no hook, gate, skill, or agent decides anything from it.
 // docs/project-folder.md#marking-a-plan, docs/handoff.md#plan-progress. This file names no host: the caller gives the
@@ -7,7 +7,7 @@
 
 import { hasHidden } from './hidden-text.mjs';
 import { sessionFolder } from './session-folder.mjs';
-import { appendRows } from './session-rows.mjs';
+import { appendRows, parsed } from './session-rows.mjs';
 
 export { MAX_MEMBERS } from './session-family.mjs';
 
@@ -27,14 +27,25 @@ export const isPlanRow = (row) => row !== null && typeof row === 'object' && !Ar
   && row.kind === 'plan' && typeof row.at === 'string' && Number.isFinite(Date.parse(row.at)) && isPlanName(row.plan);
 
 // Appends the row of the plan `plan`, a file name, to the plans record of `session` under the state folder `state`,
-// whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows with no key: every mark is
-// written. Returns whether it wrote. Never throws.
+// whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows. A plan the record already
+// holds a row of is not written again: the reader keeps one name a plan, and a handoff's cutoff asks only whether a row
+// of it is dated before the hop, which the first row answers. So the record holds one row a plan, its first, and
+// marking one plan again and again never fills the file and compacts another plan's mark away. Returns whether the
+// record holds the mark. Never throws.
 export function recordPlanMark({ state, checkouts, session, plan, now = new Date() }) {
   try {
     const row = { at: now.toISOString(), kind: 'plan', plan };
     if (!isPlanRow(row)) return false;
     const folder = sessionFolder(state, session, { checkouts });
-    return folder !== null && appendRows(folder, PLANS, [row], { maxBytes: PLANS_MAX_BYTES });
+    let held = false;
+    const select = (lines, given) => {
+      held = lines.some((line) => {
+        const each = parsed(line);
+        return isPlanRow(each) && each.plan === plan;
+      });
+      return held ? [] : given;
+    };
+    return folder !== null && (appendRows(folder, PLANS, [row], { maxBytes: PLANS_MAX_BYTES, select }) || held);
   } catch {
     return false;
   }

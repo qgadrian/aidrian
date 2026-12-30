@@ -160,11 +160,19 @@ const mutated = Buffer.from(after, 'utf8');
 
 // The whole of an open file, read from its start whatever the handle's position is, and the whole of a buffer written
 // over it. Both loop, because one read or one write answers with how much it did and no rule says that is all of it.
+// The read goes on to the file's end rather than to the size a stat gave, which is a sample of a moment: a file that
+// grew after it would otherwise come back as the prefix the sample asked for, and a prefix of the bytes this run read
+// compares equal to nothing, where it would pass for the file itself. What no read in one process can close is the
+// race under it, another writer appending between any two of these calls; what it can do is never mistake part of a
+// file for the whole of it. The worktree rule is what keeps that writer away (docs/test-practice.md).
 function contents(fd) {
-  const size = Number(fstatSync(fd, { bigint: true }).size);
-  const buffer = Buffer.alloc(size);
+  let buffer = Buffer.alloc(Number(fstatSync(fd, { bigint: true }).size) + 1);
   let read = 0;
-  for (let got = -1; read < size && got !== 0; read += got) got = readSync(fd, buffer, read, size - read, read);
+  for (let got = -1; got !== 0;) {
+    if (read === buffer.length) buffer = Buffer.concat([buffer, Buffer.alloc(buffer.length)]);
+    got = readSync(fd, buffer, read, buffer.length - read, read);
+    read += got;
+  }
   return buffer.subarray(0, read);
 }
 
@@ -210,14 +218,22 @@ function restore() {
 // it, so it says so and counts as no restore: what is left for a person to put right is the name, not the content.
 function named() {
   let there;
+  let leads;
   try {
     there = lstatSync(file, { bigint: true });
+    // The whole way to the file, not only its last step: a stat of the name follows a folder on the way that became a
+    // link, and answers for the file at the end of it, which is this very file under another path.
+    leads = realpathSync(file);
   } catch (error) {
     process.stderr.write(`mutate: ${file} holds the bytes this run read again, under a name that can no longer be read (${error.code ?? error.message}): the check that just ran moved it. Put the name right by hand\n`);
     return false;
   }
-  if (there.isFile() && there.nlink === 1n && there.dev === kind.dev && there.ino === kind.ino) return true;
-  process.stderr.write(`mutate: ${file} holds the bytes this run read again, but the name no longer leads to that file alone: the check that just ran ${there.isFile() && there.nlink > 1n ? `gave it ${there.nlink} names` : 'put something else there'}. Put the name right by hand\n`);
+  const itself = there.dev === kind.dev && there.ino === kind.ino;
+  if (there.isFile() && there.nlink === 1n && itself && leads === real) return true;
+  const what = itself && leads !== real ? 'moved the folder on the way to it'
+    : there.isFile() && there.nlink > 1n ? `gave it ${there.nlink} names`
+      : 'put something else there';
+  process.stderr.write(`mutate: ${file} holds the bytes this run read again, but the name no longer leads to that file alone: the check that just ran ${what}. Put the name right by hand\n`);
   return false;
 }
 

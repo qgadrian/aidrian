@@ -70,6 +70,9 @@ function repo(t) {
   // A check that puts another regular file holding the source's own bytes at the target's name: two names that resolve
   // to equal paths and hold equal bytes, and only a device and an inode tell the files apart.
   writeFileSync(path.join(dir, 'replaces.mjs'), ["import { readFileSync, renameSync, writeFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, `if (!held) { writeFileSync('src/fresh.mjs', ${JSON.stringify(SOURCE)}); renameSync('src/fresh.mjs', 'src/app.mjs'); }`, 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // `swaps.mjs` once the mutation is in place: the folder on the way to the target becomes a link to where it went, so
+  // a stat of the name answers for this very file, under a path that is not the tracked one.
+  writeFileSync(path.join(dir, 'swaps-after.mjs'), ["import { readFileSync, renameSync, symlinkSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) { renameSync('src', 'elsewhere'); symlinkSync('elsewhere', 'src'); }", 'process.exit(held ? 0 : 1);', ''].join('\n'));
   // The same swap, made by a check that passes, so it lands before the write: the name, the bytes and the resolved
   // path are all as they were, and the file behind them is another file.
   writeFileSync(path.join(dir, 'swapped.mjs'), ["import { renameSync, writeFileSync } from 'node:fs';", `writeFileSync('src/fresh.mjs', ${JSON.stringify(SOURCE)});`, "renameSync('src/fresh.mjs', 'src/app.mjs');", 'process.exit(0);', ''].join('\n'));
@@ -320,6 +323,9 @@ test('the file the run opened is the file it puts back, and a name that stopped 
     // The check puts another regular file holding the source's own bytes at the name: the paths resolve to the same
     // place and the bytes there are the bytes the run read, so a reader of either would call the file restored.
     ['replaces.mjs', 'put something else there', (dir) => assert.equal(readFileSync(path.join(dir, 'src/app.mjs'), 'utf8'), SOURCE, 'what the check put there is left where it is')],
+    // The check turns the folder on the way into a link: the name leads to this very file, by device and inode, and
+    // down a path that is not the tracked one, which git reads as the tracked path gone.
+    ['swaps-after.mjs', 'moved the folder on the way to it', (dir) => assert.equal(readFileSync(path.join(dir, 'elsewhere/app.mjs'), 'utf8'), SOURCE, 'the file under its new path holds the bytes the run read')],
   ]) {
     // process-proof: each of these checks rearranges the paths of the tree it ran in, so each needs a repository of its own.
     const { dir } = repo(t);

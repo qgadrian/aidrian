@@ -281,6 +281,28 @@ test('a doc from a local source prints its absolute path and, last, its source; 
   assert.equal(run(['route', 'testing'], project).status, 1);
 });
 
+test('every row of route, search and index is one line of fields, whatever a doc path holds', (t) => {
+  const project = tempProject(t);
+  // A file name may hold a tab or a line break on this platform's disks, and those are what would split one doc's row
+  // into fields and rows a reader cannot tell from real ones. Only the path differs from an ordinary doc here.
+  assert.equal(run(['init', 'docs'], project).status, 0);
+  const index = path.join(project, '.aidrian/knowledge/docs.json');
+  const raw = JSON.parse(readFileSync(index, 'utf8'));
+  writeFileSync(path.join(project, 'docs/guides/a\tb\nc.md'), '# Habits\n');
+  raw.docs['guides/a\tb\nc.md'] = { summary: 'Habits.', tags: ['testing'] };
+  writeFileSync(index, JSON.stringify(raw));
+  const escaped = 'docs/guides/a\\u0009b\\u000ac.md';
+  const rows = { route: escaped, search: `${escaped}\tHabits.`, index: `${escaped}\ttesting\tHabits.` };
+  // process-proof: the output a session reads is this command's own stdout, line by line.
+  for (const args of [['route', 'testing'], ['search', 'habits'], ['index']]) {
+    const { status, stdout } = run(args, project);
+    assert.equal(status, 0, args.join(' '));
+    const lines = stdout.trim().split('\n');
+    assert.deepEqual(lines.filter((line) => line.startsWith('docs/guides/a')), [rows[args[0]]], args.join(' '));
+    assert.equal(lines.length, new Set(lines).size, `${args.join(' ')}: one row a doc, with no row split into two`);
+  }
+});
+
 // A project with a docs folder, an empty project folder, and the .gitignore lines `aidrian init` writes.
 function tempProject(t) {
   const project = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-init-')));

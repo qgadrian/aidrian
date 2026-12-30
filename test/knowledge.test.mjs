@@ -374,7 +374,7 @@ test('the summary limit is knowledge.summaryChars: the limit itself passes, one 
     return loadKnowledge(project).errors;
   };
   assert.deepEqual(at(160), [], '160 characters, the default limit, is valid');
-  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower in a crowded search']);
+  assert.deepEqual(at(161), ['.aidrian/knowledge/kb.json: "docs": kb/rules.md: "summary" is 161 characters, over knowledge.summaryChars (160): search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower, which can drop it from the eight hits search gives by default, though search --all still lists it']);
   assert.deepEqual(at(161, 161), [], 'a project that needs the room raises the limit, in one line a reviewer sees');
   assert.equal(at(162, 161).length, 1, 'and the raised limit is a limit in turn');
   // The way out the error names, read off the search it is about: one doc, whose path holds the word, with and without
@@ -382,9 +382,11 @@ test('the summary limit is knowledge.summaryChars: the limit itself passes, one 
   const indexed = (summary) => [{ docs: [{ path: 'kb/sub/testing.md', summary, tags: [] }] }];
   assert.equal(searchKnowledge(indexed('Testing: how to run them.'), ['testing'])[0].score, 2, 'the path and the summary each score a point');
   assert.equal(searchKnowledge(indexed('How to run them.'), ['testing'])[0].score, 1, 'and the path alone still matches, a point lower');
-  // What that point costs: `search` gives at most `limit` hits, so the lower score is what a crowded search drops.
-  const crowd = [{ docs: [{ path: 'kb/a.md', summary: 'Testing a rule.', tags: ['testing'] }, { path: 'kb/sub/testing.md', summary: 'How to run them.', tags: [] }] }];
-  assert.deepEqual(searchKnowledge(crowd, ['testing'], 1).map((hit) => hit.path), ['kb/a.md'], 'a search with no room for the lower score drops it');
+  // What that point costs, as the transition it is: one doc competing on a tag, and one slot. The doc keeps the slot
+  // while its summary carries the word, and loses it to the tag once the word comes out.
+  const crowd = (summary) => [{ docs: [{ path: 'kb/sub/testing.md', summary, tags: [] }, { path: 'kb/a.md', summary: 'A rule.', tags: ['testing'] }] }];
+  assert.deepEqual(searchKnowledge(crowd('Testing: how to run them.'), ['testing'], 1).map((hit) => hit.path), ['kb/sub/testing.md'], 'with the word in its summary it holds the one slot');
+  assert.deepEqual(searchKnowledge(crowd('How to run them.'), ['testing'], 1).map((hit) => hit.path), ['kb/a.md'], 'and without it the doc is out of the default results');
 });
 
 test('aidrian check reports the room left under knowledge.summaryChars, for the longest summary of every bucket', (t) => {

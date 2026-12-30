@@ -10,10 +10,10 @@ import { fileBytes, insidePath, isDirectory, isFile, isObject, joinedInside, lin
 const BUCKET_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TAG = /^[a-z][a-z0-9_]*$/;
 // What to do instead of cutting a word out of a summary, since search reads the path and the tags as well (searchKnowledge).
-// It still matches without the word in the summary, a point lower: `search` gives at most eight hits, so a doc that
-// matched on its summary as well can fall out of a crowded search once the word comes out, which this says rather than
-// promising the word costs nothing.
-const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower in a crowded search';
+// It still matches without the word in the summary, a point lower: `search` gives the best eight by default, so a doc
+// that matched on its summary as well can drop out of that list once the word comes out, which this says rather than
+// promising the word costs nothing. `search --all` lists every match either way.
+const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower, which can drop it from the eight hits search gives by default, though search --all still lists it';
 // A path as a diagnostic names it, quoted as JSON and with the characters JSON leaves raw escaped (screen-check.mjs).
 const quotedPath = (file) => JSON.stringify(file).replace(/[\u007f-\u009f\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 

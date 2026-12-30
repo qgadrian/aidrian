@@ -104,11 +104,9 @@ function coverageError() {
 function run() {
   const { buckets, config, project } = knowledge();
   const sourceOf = new Map(indexRows(buckets).map((doc) => [doc.path, doc.source]));
-  // Every row is one line of tab-separated fields, and a doc path may hold a tab or a line break: left as they are,
-  // those would split one doc's row into fields and rows a reader cannot tell from real ones, so each field leaves with
-  // its control characters escaped. A path without one is unchanged, which is every path of a project that has none.
-  const field = (text) => String(text).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  const line = (doc, ...columns) => [doc, ...columns, ...(sourceOf.get(doc) ? [sourceOf.get(doc)] : [])].map(field).join('\t');
+  // One row a doc, in tab-separated fields, with every path as it is on disk, which a session opens and `coverage`
+  // compares: a path that would split the row into lines is refused by the index instead (docPath in knowledge.mjs).
+  const line = (doc, ...columns) => [doc, ...columns, ...(sourceOf.get(doc) ? [sourceOf.get(doc)] : [])].join('\t');
 
   if (command === 'route') {
     const docs = routed(buckets, config);

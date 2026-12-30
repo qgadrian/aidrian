@@ -207,6 +207,9 @@ from the declaration and writes no record. Coverage does not prove that anyone r
 For each index it fails when the file is malformed, its name is not a valid id, `dir` does not exist or is not a folder inside the project,
 a path leaves its bucket, or a key is unknown.
 A symlink fails too when it leads an index or a bucket outside the project, or a doc outside its bucket.
+A doc whose file name holds a control character, such as a tab or a line break, fails as well, and `init` leaves such a
+file out with a warning: `route`, `search` and `index` write one path a line, in tab-separated fields, and a session
+opens the path it reads there, so a name that would be a row of its own is refused where the index names it.
 It warns, and still passes, on a tag outside the [tags](../plugins/aidrian/skills/knowledge/SKILL.md#tags) the plugin's agents ask for,
 with the closest one when the tag looks like a typo, and on a `description` still `Docs in <dir>.` from `init`.
 A note counts the docs with no tags that are not `always`: no agent routes to them.

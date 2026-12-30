@@ -448,15 +448,23 @@ test('initBucket drafts within the project\'s knowledge.summaryChars, the file n
   };
   assert.deepEqual(draft(), { 'rules.md': 111, [`${'n'.repeat(40)}.md`]: 40 }, 'both drafts are within the default 160');
   assert.deepEqual(draft({ summaryChars: 24 }), { 'rules.md': 24, [`${'n'.repeat(40)}.md`]: 24 }, 'a lower limit cuts the drafted text and the file name alike');
-  // A file name may hold a tab or a line break, which a summary may not, and a cut may land inside a character.
+  // A file name may hold spaces, and a cut may land inside a character; a name holding a tab or a line break is no doc
+  // any index may name, so it is left out with a warning instead of drafted into one the check would then refuse.
+  writeFileSync(path.join(dir, 'notes/ a  spaced  name .md'), '');
   writeFileSync(path.join(dir, 'notes/a\tb\nc.md'), '');
   writeFileSync(path.join(dir, 'notes/wide.md'), `# ${'w'.repeat(22)}\u{1f600} and more text to cut\n`);
-  draft({ summaryChars: 24 });
+  rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 24 } }));
+  const { warnings } = initBucket(findProject(dir), 'notes');
+  assert.deepEqual(warnings, ['"notes/a\\tb\\nc.md": has a control character in its name, which no index may hold; left out: rename the file']);
   const written = JSON.parse(readFileSync(path.join(dir, '.aidrian/knowledge/notes.json'), 'utf8')).docs;
-  assert.equal(written['a\tb\nc.md'].summary, 'a b c', 'the whitespace of a file name becomes a space, as the drafted prose does');
+  assert.equal(Object.hasOwn(written, 'a\tb\nc.md'), false, 'the doc no index may name is not in it');
+  assert.equal(written[' a  spaced  name .md'].summary, 'a spaced name', 'a run of spaces in a file name becomes one, as in the drafted prose');
   assert.equal(written['wide.md'].summary, `${'w'.repeat(22)}…`, 'the cut leaves no half of a character before the ellipsis');
   assert.equal([...written['wide.md'].summary].length, 23, 'every code unit of it is a whole character');
-  assert.deepEqual(loadKnowledge(dir).errors, [], 'so the index it wrote passes the check that reads it');
+  const { errors } = loadKnowledge(dir);
+  assert.deepEqual(errors, ['"notes/a\\tb\\nc.md": has a control character in its name, which no entry in .aidrian/knowledge/notes.json may name: rename the file, or delete it'],
+    'and the check names the file it left out, by the one thing that can be done about it');
   // A config this call cannot read whole would draft against the default and write an index the project's own check rejects.
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 0 } }));
   rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });

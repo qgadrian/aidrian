@@ -14,6 +14,8 @@ const TAG = /^[a-z][a-z0-9_]*$/;
 // that matched on its summary as well can drop out of that list once the word comes out, which this says rather than
 // promising the word costs nothing. `search --all` lists every match either way.
 const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower, which can drop it from the eight hits search gives by default, though search --all still lists it';
+// The characters no doc path may hold: they would split one path a line into lines, or drive a terminal.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 // A path as a diagnostic names it, quoted as JSON and with the characters JSON leaves raw escaped (screen-check.mjs).
 const quotedPath = (file) => JSON.stringify(file).replace(/[\u007f-\u009f\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
@@ -145,7 +147,9 @@ function loadBucket(source, name, errors, warnings = [], summaryChars = DEFAULTS
 
   for (const doc of markdownFiles(root, dir)) {
     if (doc !== `${dir}/README.md` && !docs.some((known) => known.path === doc)) {
-      errors.push(`${doc}: has no entry in ${file}; add it to "docs" with a summary, or delete it`);
+      // A name no index may hold has no entry it could be given: the way on is the name, not the index.
+      if (CONTROL.test(doc)) errors.push(`${quotedPath(doc)}: has a control character in its name, which no entry in ${file} may name: rename the file, or delete it`);
+      else errors.push(`${doc}: has no entry in ${file}; add it to "docs" with a summary, or delete it`);
     }
   }
 
@@ -230,6 +234,10 @@ function docPath(root, dir, doc, where, seen, errors) {
   const rel = bucketDoc(insidePath(root, dir, doc));
   if (!rel) {
     errors.push(notInBucket(where, doc));
+  } else if (CONTROL.test(rel)) {
+    // Every command that lists docs writes one path a line, in tab-separated fields, and a session opens what it reads
+    // there: a name holding a tab or a line break would be a row of its own, so no index may name one.
+    errors.push(`${where}: ${quotedPath(rel)} has a control character in its name, which every command that lists docs would write into a line of its own: rename the file`);
   } else if (!isFile(path.join(root, rel))) {
     errors.push(`${where}: ${rel} does not exist`);
   } else if (seen.includes(rel)) {
@@ -439,6 +447,10 @@ export function initBucket(project, folder) {
   for (const doc of markdownFiles(root, rel)) {
     if (linksOutside(root, doc, rel)) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
+      continue;
+    }
+    if (CONTROL.test(doc)) {
+      warnings.push(`${quotedPath(doc)}: has a control character in its name, which no index may hold; left out: rename the file`);
       continue;
     }
     // The limit and the one line hold for the file name a doc with no heading and no sentence falls back to, as they do

@@ -281,26 +281,32 @@ test('a doc from a local source prints its absolute path and, last, its source; 
   assert.equal(run(['route', 'testing'], project).status, 1);
 });
 
-test('every row of route, search and index is one line of fields, whatever a doc path holds', (t) => {
+test('no index names a doc whose file name holds a tab or a line break, so every row of route, search and index is one line', (t) => {
   const project = tempProject(t);
-  // A file name may hold a tab or a line break on this platform's disks, and those are what would split one doc's row
-  // into fields and rows a reader cannot tell from real ones. Only the path differs from an ordinary doc here.
+  // Such a name is what would split one doc's row into fields and rows a reader cannot tell from real ones, and a
+  // session opens the path it reads there, so the index refuses the name rather than the output disguising it.
   assert.equal(run(['init', 'docs'], project).status, 0);
   const index = path.join(project, '.aidrian/knowledge/docs.json');
   const raw = JSON.parse(readFileSync(index, 'utf8'));
+  // process-proof: the rows a session reads are this command's own stdout, one line a doc.
+  const rows = (args) => run(args, project).stdout.trim().split('\n').filter(Boolean);
+  const before = { route: rows(['route', 'testing']), search: rows(['search', 'deploy']), index: rows(['index']) };
   writeFileSync(path.join(project, 'docs/guides/a\tb\nc.md'), '# Habits\n');
   raw.docs['guides/a\tb\nc.md'] = { summary: 'Habits.', tags: ['testing'] };
   writeFileSync(index, JSON.stringify(raw));
-  const escaped = 'docs/guides/a\\u0009b\\u000ac.md';
-  const rows = { route: escaped, search: `${escaped}\tHabits.`, index: `${escaped}\ttesting\tHabits.` };
-  // process-proof: the output a session reads is this command's own stdout, line by line.
-  for (const args of [['route', 'testing'], ['search', 'habits'], ['index']]) {
-    const { status, stdout } = run(args, project);
-    assert.equal(status, 0, args.join(' '));
-    const lines = stdout.trim().split('\n');
-    assert.deepEqual(lines.filter((line) => line.startsWith('docs/guides/a')), [rows[args[0]]], args.join(' '));
-    assert.equal(lines.length, new Set(lines).size, `${args.join(' ')}: one row a doc, with no row split into two`);
-  }
+  // process-proof: the refusal a session meets is this command's own exit code and stderr.
+  const refused = run(['route', 'testing'], project);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /docs\.json: "docs": "docs\/guides\/a\\tb\\nc\.md" has a control character in its name, which every command that lists docs would write into a line of its own: rename the file/u);
+  assert.equal(refused.stdout, '', 'and it prints no row at all');
+  // Renaming the file is the way on, and every row is then one line again, as it was.
+  renameSync(path.join(project, 'docs/guides/a\tb\nc.md'), path.join(project, 'docs/guides/abc.md'));
+  raw.docs['guides/abc.md'] = raw.docs['guides/a\tb\nc.md'];
+  delete raw.docs['guides/a\tb\nc.md'];
+  writeFileSync(index, JSON.stringify(raw));
+  assert.deepEqual(rows(['route', 'testing']), [...before.route, 'docs/guides/abc.md'], 'one line a doc');
+  assert.deepEqual(rows(['index']).length, before.index.length + 1);
+  assert.equal(readFileSync(path.join(project, rows(['route', 'testing']).at(-1)), 'utf8'), '# Habits\n', 'and the routed path opens the file');
 });
 
 // A project with a docs folder, an empty project folder, and the .gitignore lines `aidrian init` writes.

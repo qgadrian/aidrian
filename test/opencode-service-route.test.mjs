@@ -252,7 +252,8 @@ test('a record whose service has stopped is a failed read, not an absence, and n
   assert.deepEqual(await main(['ses_one'], { XDG_STATE_HOME: state }), { status: 'unreachable', rows: null });
   // A body that is not a page is the same kind of answer: the read failed, and no page of none is invented for it.
   const route = { origin: 'http://127.0.0.1:1', authorization: 'Basic x' };
-  const notJson = async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('not json'); } });
+  // Streamed, as the transport answers, so the body reaches the parser and fails there.
+  const notJson = async () => ({ ok: true, status: 200, body: new Response('{"data": not json').body });
   assert.deepEqual(await readPage(route, 'ses_one', {}, notJson), { status: 'unreachable', rows: null, cursor: undefined });
   // Four refusals, four shapes: none of them is any other.
   const statuses = ['no session id given', 'no such entry type', 'no service records itself where this command can read it', 'unreachable'];

@@ -14,7 +14,7 @@
 // as `env -C "$W"` or a `cd` after `;`, has `folder: 'unknown'` too, which no other row has: its trees are null, never
 // those of the session's own checkout, so it supports no claim held to a tree (unplaced). One aidrian ran itself while the
 // folder's files changed has `filesChanged: true` and null trees too: it ran on no one tree.
-// A known zero exit covers a run with only `&&` separators unless its counts show a failure.
+// A known zero exit covers a run only under carriesStatus's whole-command proof, unless its owned counts show a failure.
 // Otherwise the counts decide: positive passes and zero failures support a pass, failures show a failure,
 // and missing counts leave the run unjudged. A known nonzero exit also leaves passing counts unjudged:
 // another step on the line could have failed. A call whose output the host kept in a file,
@@ -29,7 +29,7 @@ import { runGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
-import { aidrianArgs, lexPipeline, readInvocation, shellPlain, sourceOf, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, commandLines, lexPipeline, lexSubstitutions, readInvocation, shellPlain, sourceOf, walkCommands } from './shell-lex.mjs';
 
 // The record's name in the session folder (lib/session-folder.mjs APPENDED_FILES), and the most it grows: a write that
 // would pass it keeps the newest rows within half of it.
@@ -123,36 +123,94 @@ function fullKey(invocation) {
 // Whether the readInvocation result runs tests: a word list of TEST_PREFIXES, a configured full suite or changed-files
 // command, `node --test`, or `aidrian test changed`.
 export function isTestRun(invocation, testing = {}) {
+  return attributedTest(invocation, testing, invocationAssociation(invocation));
+}
+
+function attributedTest(invocation, testing, association) {
   if (invocation.dynamic) return false;
+  const key = fullKey(invocation);
+  if (startsWith(key, 'xargs')) return false;
+  if (builtInRun(invocation)) return true;
+  if (aidrianArgs(invocation)) return false;
+  // Configuration may name a suite, but cannot prove an unknown carrier's arguments inert.
+  if (executableAssociation(association)) return false;
+  const configured = [...(testing.fullSuite ?? []), ...(testing.changedCommand ? [testing.changedCommand] : [])].map(keyOfText);
+  return configured.some((prefix) => prefix && startsWith(key, prefix));
+}
+
+// Independent of configuration: an arbitrary configured prefix is no proof of ordinary argument ownership.
+function builtInRun(invocation) {
   const words = aidrianArgs(invocation)?.map((token) => token.text);
   if (words) return words[0] === 'test' && words[1] === 'changed';
   const key = fullKey(invocation);
-  // xargs builds its runs from input the record cannot read; configuration cannot grant it test credit.
-  if (startsWith(key, 'xargs')) return false;
-  if (key.startsWith('node ') && key.split(' ').includes('--test')) return true;
-  const configured = [...(testing.fullSuite ?? []), ...(testing.changedCommand ? [testing.changedCommand] : [])].map(keyOfText);
-  return [...TEST_PREFIXES, ...configured].some((prefix) => prefix && startsWith(key, prefix));
+  return (key.startsWith('node ') && key.split(' ').includes('--test')) ||
+    TEST_PREFIXES.some((prefix) => startsWith(key, prefix));
 }
 
 // The first configured command's key, unless its pipeline-connected component contains xargs. A separate component
 // does not revoke the key: configuration for an ordinary runner remains independent.
 function keyOfText(text) {
-  const { segments, separators } = lexPipeline(String(text));
+  const { segments, separators, invocations, associations } = commandAttribution(String(text));
   for (let index = 0; index < segments.length; index += 1) {
-    if (xargsInvocation(segments[index])) return '';
+    if (executableAssociation(associations[index])) return '';
     if (!['|', '|&'].includes(separators[index])) break;
   }
-  return segments[0] ? fullKey(readInvocation(segments[0])) : '';
+  return invocations[0] ? fullKey(invocations[0]) : '';
 }
 
-const xargsInvocation = (segment) => startsWith(fullKey(readInvocation(segment)), 'xargs');
+const executableAssociation = (association) => association === 'actual' || association === 'potential';
+
+// Only negative provenance is taken from substitution bodies; they never become top-level run candidates.
+function substitutionXargs(substitutions) {
+  return substitutions.some((body) => commandLines(body).some((line) =>
+    lexPipeline(line).segments.some((tokens) => {
+      const invocation = readInvocation(tokens);
+      return hasXargs(tokens) || hasXargs(invocation.args) || startsWith(fullKey(invocation), 'xargs');
+    })));
+}
+
+function xargsAssociation(tokens, invocation, original) {
+  const substitutions = lexSubstitutions(original);
+  if (substitutionXargs(substitutions)) return 'potential';
+  if (startsWith(fullKey(invocation), 'xargs')) return invocation.dynamic || invocation.uncertain ? 'potential' : 'actual';
+  if (!hasXargs(tokens) && !hasXargs(invocation.args)) return 'none';
+  return !invocation.dynamic && !invocation.uncertain && builtInRun(invocation) &&
+    substitutions.length === 0 ? 'ordinary' : 'potential';
+}
+
+// Public invocation-only readers have no segment span; the retained argument sources still establish hazards.
+function invocationAssociation(invocation) {
+  const tokens = [{ text: invocation.word }, ...invocation.args];
+  const original = [invocation.word, ...invocation.args.map((token) => sourceOf(token) ?? token.text)].join(' ');
+  return xargsAssociation(tokens, invocation, original);
+}
+
+// Preserve original indices and source slices: skipped directory changes still govern status ownership.
+function commandAttribution(text) {
+  const parsed = lexPipeline(text);
+  const invocations = parsed.segments.map((segment) => readInvocation(segment));
+  const associations = parsed.segments.map((tokens, index) => {
+    const span = parsed.spans[index];
+    return span ? xargsAssociation(tokens, invocations[index], text.slice(...span)) : 'potential';
+  });
+  return { ...parsed, invocations, associations };
+}
+
+function carriesStatus({ segments, separators, invocations, associations }) {
+  return segments.length > 0 && separators.length === segments.length && invocations.length === segments.length &&
+    associations.length === segments.length && separators.at(-1) === null &&
+    separators.slice(0, -1).every((separator) => separator === '&&') &&
+    segments.every((segment) => segment.length > 0) &&
+    invocations.every((invocation) => invocation.program && !invocation.negated && !invocation.dynamic && !invocation.uncertain) &&
+    !associations.includes('potential');
+}
 
 // Whether the readInvocation result runs one of `testing.fullSuite` as written, with no more arguments: `npm test -- f`
 // runs one file, and is no full suite.
 export function isFullSuite(invocation, testing = {}) {
   if (invocation.dynamic) return false;
   const key = fullKey(invocation);
-  return !startsWith(key, 'xargs') && (testing.fullSuite ?? []).map(keyOfText).includes(key);
+  return !executableAssociation(invocationAssociation(invocation)) && (testing.fullSuite ?? []).map(keyOfText).includes(key);
 }
 
 // The test runs on the top level of `command`, as { key, folder, carries }: `folder` the folder it runs in, `cwd` when
@@ -163,23 +221,28 @@ export function isFullSuite(invocation, testing = {}) {
 // shell's folder, and a relative one neither without it. Nothing else of the line, such as a redirection, is judged.
 // A directory change the lexer does not read as one (`builtin cd`, `chdir`, or one inside `eval`, a sourced file, a
 // function, or an alias) is not followed.
-// `carries` is whether the line's exit status of 0 says the run exited 0: not negated, and no separator but `&&`. After
+// `carries` is whether the line's exit status of 0 says the run exited 0: all original invocations are static and
+// nonnegated, no potential executable xargs association, and every link is `&&`. After
 // `;` or `||` the run may not have run at all, or another command's status is the line's.
 // A run the lexer marks `uncertain`, which the shell may never run, as behind `repeat 0` or `command -v`, is no run.
 // A run inside a substitution or a nested shell is not read.
 export function testRuns(command, cwd, testing = {}) {
-  const { segments, separators } = lexPipeline(command);
+  return attributedRuns(command, cwd, testing, commandAttribution(command));
+}
+
+function attributedRuns(command, cwd, testing, parsed) {
+  const { segments, invocations } = parsed;
+  const carries = carriesStatus(parsed);
   const entries = walkCommands(command, cwd).filter((entry) => entry.line === command);
   const runs = [];
   let next = 0;
   segments.forEach((segment, index) => {
-    const invocation = readInvocation(segment);
+    const invocation = invocations[index];
     // walkCommands leaves the directory changes out, and keeps every other segment, in order.
     if (CHANGES_DIRECTORY.has(invocation.program)) return;
     const entry = entries[next];
     next += 1;
-    if (segment.length === 0 || invocation.uncertain || !isTestRun(invocation, testing)) return;
-    const carries = !invocation.negated && separators.every((separator) => separator === '&&' || separator === null || separator === undefined);
+    if (segment.length === 0 || invocation.uncertain || !attributedTest(invocation, testing, parsed.associations[index])) return;
     const told = entry !== undefined && entry.folder === entry.chained;
     runs.push({ key: commandKey(invocation), folder: told ? entry.folder ?? null : null, carries });
   });
@@ -370,11 +433,12 @@ export function checkRows({
   command, cwd, output, persisted = null, exitZero, exitNonzero = false, testing = {}, agentId = null, turnId,
   at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
 }) {
-  const runs = testRuns(command, cwd, testing);
+  const parsed = commandAttribution(command);
+  const runs = attributedRuns(command, cwd, testing, parsed);
   if (!runs.length) return [];
   const text = outputText(output, persisted);
   const counts = runCounts(text);
-  const shared = lexPipeline(command).segments.some(xargsInvocation);
+  const shared = parsed.associations.some(executableAssociation);
   const trees = new Map();
   return runs.flatMap(({ key, folder, carries }) => {
     if (!keep(folder, key)) return [];
@@ -651,7 +715,7 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
         const code = syntax.codes.find((span) => span.start === source?.start && span.end === source?.end);
         const parsed = code ?? claimCode(match[1]);
         const invocation = parsed.invocations[parsed.selected];
-        if (!invocation || !isTestRun(invocation, testing)) continue;
+        if (!invocation || !attributedTest(invocation, testing, parsed.associations[parsed.selected])) continue;
         const key = commandKey(invocation);
         const unresolved = code ? bareReason(syntax, source, code) : 'unmapped';
         if (unresolved) claims.push({ clause: clause.trim(), key, counts, commits, unresolved, source });
@@ -760,8 +824,8 @@ function bareOwnership(unit) {
     }
     const xargs = hasXargs(tokens);
     const codeHazards = codes.filter((code) => code.start < end && code.end > start &&
-      !literals.some((literal) => literal.start <= code.start && code.end <= literal.end) &&
-      (code.actualXargs || code.segments.some(hasXargs)));
+      !literals.some((literal) => literal.start <= code.start && code.end <= literal.end && literal.substitutionFree) &&
+      code.associations.some((association) => association !== 'none'));
     return { start, end, mapped, words, xargs, codeHazards };
   });
   return { projection, codes, ownership, literals };
@@ -780,7 +844,7 @@ function closedLiterals(unit, codes) {
     if (char === '\\' && quote !== "'") { at += 1; continue; }
     if (quote) {
       if (char === quote) {
-        literals.push({ start, end: at + 1 });
+        literals.push({ start, end: at + 1, substitutionFree: lexSubstitutions(unit.slice(start, at + 1)).length === 0 });
         quote = null;
       }
     } else if (char === "'" || char === '"') {
@@ -798,24 +862,16 @@ function hasXargs(tokens) {
 
 // Preserve segment indices: later invocations inform only negative attribution, never positive selection.
 function claimCode(content) {
-  const parsed = lexPipeline(content);
-  const invocations = parsed.segments.map((segment) => readInvocation(segment));
-  const selected = invocations.findIndex((invocation) => !CHANGES_DIRECTORY.has(invocation.program));
-  const actualXargs = invocations.some((invocation) => startsWith(fullKey(invocation), 'xargs'));
-  return { ...parsed, invocations, selected, actualXargs };
+  const parsed = commandAttribution(content);
+  const selected = parsed.invocations.findIndex((invocation) => !CHANGES_DIRECTORY.has(invocation.program));
+  return { ...parsed, selected };
 }
 
 function independentOwnCode(code) {
-  const { segments, separators, invocations, selected } = code;
+  const { invocations, selected, associations } = code;
   const ordinary = invocations[selected];
   if (!ordinary || ordinary.negated || ordinary.uncertain || ordinary.dynamic) return false;
-  // Unknown hazard-bearing normalization is not evidence that xargs is merely an ordinary argument.
-  if (segments.some((tokens, index) => hasXargs(tokens) &&
-      (invocations[index].uncertain || invocations[index].dynamic))) return false;
-  if (!code.actualXargs) return true;
-  // Whole-span status attribution, like testRuns.carries: no detached or failure-masking prefix/suffix.
-  return separators.length === segments.length && separators.at(-1) === null &&
-    separators.slice(0, -1).every((separator) => separator === '&&');
+  return !associations.some(executableAssociation) || carriesStatus(code);
 }
 
 function bareReason(syntax, source, ownCode = null) {

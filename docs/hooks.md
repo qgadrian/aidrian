@@ -3437,14 +3437,23 @@ provisional prose joining. It remains literal across projected separators and co
 overlap with a candidate withholds credit. Code is opaque only when no surrounding original quote is open.
 A quoted candidate can ignore the xargs hazard contributed by its exact own code span only after its ordinary
 first non-directory invocation qualifies statically, without negation or uncertain/dynamic attribution.
-An ordinary argument named xargs is not an xargs invocation. If the span contains an actual normalized xargs
-invocation (including supported wrappers and paths), every link throughout the span must be `&&`, with complete
-lexer metadata. Pipes (`|`, `|&`), `||`, semicolons, background `&`, and any unknown or detached link retain the
+A statically recognized built-in runner's ordinary argument named xargs is not an xargs invocation; a configured
+prefix alone cannot prove argument ownership. Claims and recordings share the distinction between ordinary arguments,
+actual normalized xargs and potential executable association. An unpeeled carrier such as external `time`,
+an unknown wrapper with an xargs argument, or xargs in an executable substitution remains potential, not ordinary.
+Potential association stays unresolved even with only `&&`; external `time` is not normalized as the shell keyword.
+If the span contains actual normalized xargs (including supported wrappers and paths), every link throughout
+the span must be `&&`, with complete lexer metadata, and every original invocation must be static, certain and
+nonnegated, including skipped directory changes. No precise group analysis is inferred. Pipes (`|`, `|&`), `||`,
+semicolons, background `&`, and any unknown or detached link retain the
 unresolved hazard, including links before or after the selected command. The safe `&&` case verifies only the
 selected ordinary command, not xargs; it restores no shared-output counts. Unknown hazard-bearing invocation
 normalization is not proof of an ordinary argument. No blanket link restriction applies to spans without hazards.
 Outer tokens, other external code spans and surrounding literal ownership still apply. A code span exports no
-hazard only when one original closed literal contains its entire wrapper-inclusive range. Partial overlap or
+hazard only when one original closed literal contains its entire wrapper-inclusive range and the shared shell lexer
+finds no executable substitution in that exact original quoted slice. Single-quoted backticks and escaped backticks
+in double quotes can qualify; unescaped backticks or `$(...)` in double quotes cannot. All contributors in a literal
+with a substitution stay conservative, without guessing which nested text owns which output. Partial overlap or
 several disjoint literal regions cannot grant that exemption; any candidate overlap still withholds credit.
 Thus literal backticks cannot taint a genuinely outside claim, without making sentence punctuation a shell boundary.
 The selected command still requires its exact execution key: a run of `npm test` does not verify `npm test -- xargs`.
@@ -3495,17 +3504,24 @@ started in and the host sends the home folder as its cwd, the run goes only to t
 There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any
 config of the line, the defaults included, reads on it counts once, by its command and folder, so a run in no project,
-or one only another project's config reads, withholds the count. An excluded `xargs` invocation also withholds it:
-removing its eligibility does not transfer its output to another command.
+or one only another project's config reads, withholds the count. Actual or potential executable `xargs` association
+also withholds both pass and fail counts, even when filtering leaves one eligible row: removing its eligibility does
+not transfer its output to another command. Ordinary runner arguments, such as `npm test -- xargs`, retain their
+exact key and owned counts. Configuration cannot turn an unresolved carrier into a test run.
 
 Claude Code runs the hook only for a call that exited 0, so there a run passed unless its counts show a failure, when
-the line's status is the run's: no separator but `&&` before or after it. After `;` or `||` the run may not have run,
+the line's status is the run's: complete `&&` links, no negated, dynamic or uncertain original invocation, and no
+potential executable xargs association. This is the same status proof used by own-span claims, before directory
+changes are skipped: absolute `env -C` proves a folder, not a successful inverted group. Known actual xargs can
+retain this all-`&&` status proof but never contributes owned counts. Without either status proof or owned counts,
+the ordinary row is `unjudged` with null counts, not a fabricated failure. Negation alone does not remove legitimately
+owned counts, so direct reported failures still count. After `;` or `||` the run may not have run,
 or another command's status is the line's. Such a run, a run behind a pipe, and every run on Codex, which runs the hook
 for a failed call too and sends no exit status, is judged by its counts alone: passed with a pass count above 0 and a
 fail count of 0, failed with a fail count above 0, and `unjudged` when it printed no count. A counts-only verdict reads
 the runner's summary, not the command's exit, so a script that runs the tests and then fails a later step reads as
 passed there: an accepted limit until a host sends an exit status.
-OpenCode reports the completed command's exit code. A zero exit supports a pass under the same separator
+OpenCode reports the completed command's exit code. A zero exit supports a pass under the same status-ownership
 rules as Claude Code. A nonzero exit leaves passing counts `unjudged` because another step could have
 failed. The record retains the counts, and reported test failures still count as failures.
 The counts come from one family of summary lines, summed over every line of it and never added to another family's,

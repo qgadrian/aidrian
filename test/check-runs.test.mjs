@@ -334,6 +334,99 @@ const UNSAFE_OWN_XARGS = [
   '! npm test && xargs printf', 'npm test && $RUNNER xargs',
 ];
 const DIRECTORY_PREFIX_CLAIM = "`cd /w && cd /w && cd /w && cd /w && env -S 'npm test'` passed.";
+const EXECUTABLE_LITERAL_CLAIMS = [
+  'echo "`xargs npm test`" and `npm test` passed.',
+  'echo "$(printf x)`xargs npm test`" and `npm test` passed.',
+];
+const INERT_LITERAL_CLAIMS = [
+  "echo '`xargs npm test`' and `npm test` passed.",
+  'echo "\\`xargs npm test\\`" and `npm test` passed.',
+];
+const POTENTIAL_XARGS = [
+  'npm test || /usr/bin/time xargs printf', 'npm test | /usr/bin/time xargs printf',
+  'npm test && /usr/bin/time xargs printf', 'npm test && unknown-wrapper xargs printf',
+  'npm test && $RUNNER xargs printf', 'npm test && printf "$(xargs printf)"',
+];
+const groupedNegation = (dir) => `! (cd ${dir} && env -C ${dir} npm test && xargs printf)`;
+
+for (const text of [...EXECUTABLE_LITERAL_CLAIMS, ...INERT_LITERAL_CLAIMS]) {
+  test(`substitution-free literal proof: ${text}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, EXECUTABLE_LITERAL_CLAIMS.includes(text) ? 'xargs' : undefined);
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length,
+        EXECUTABLE_LITERAL_CLAIMS.includes(text) ? 1 : 0);
+    }
+  });
+}
+for (const command of [groupedNegation('/w'), ...POTENTIAL_XARGS]) {
+  test(`shared attribution withholds uncertain composite: ${command}`, () => {
+    const tree = () => ({ tree: 't', trackedTree: 't' });
+    assert.equal(testRuns(command, '/w')[0]?.carries, false);
+    for (const output of ['', JEST_PASS, 'Tests: 2 failed, 5 total\n']) {
+      for (const lineRuns of [null, 1, 2]) {
+        const rows = checkRows({ command, cwd: '/w', output, exitZero: true, tree, lineRuns, keep: () => true });
+        assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+      }
+    }
+  });
+  test(`shared attribution claim keeps independent evidence insufficient: ${command}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, ownOnly });
+      assert.equal(claims[0]?.unresolved, 'xargs');
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+  });
+}
+test('shared association cannot be granted by configuration or keep filtering', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const carrier of ['/usr/bin/time xargs printf', 'unknown-wrapper xargs printf', 'make smoke xargs']) {
+    const testing = { fullSuite: [carrier, 'npm test', 'make smoke'] };
+    assert.deepEqual(testRuns(carrier, '/w', testing), []);
+    assert.deepEqual(passClaims(`\`${carrier}\` passed.`, { section: null, testing }), []);
+    assert.equal(isFullSuite(invocation(carrier), testing), false);
+    assert.equal(isFullSuite(invocation('npm test'), { fullSuite: [`npm test | ${carrier}`] }), false);
+    const rows = checkRows({ command: `npm test && ${carrier} && env -C /other make smoke`,
+      cwd: '/w', testing, output: JEST_PASS, exitZero: true, tree, lineRuns: 1, keep: folder => folder === '/w' });
+    assert.deepEqual(rows.map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+      [['npm test', 'unjudged', null, null]]);
+  }
+});
+test('shared association retains normalized argument provenance behind env split strings', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  const command = "npm test && env -S 'unknown-wrapper xargs printf'";
+  assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+    .map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+  for (const ownOnly of [false, true]) {
+    assert.equal(passClaims(`\`${command}\` passed.`, { section: null, ownOnly })[0]?.unresolved, 'xargs');
+    const external = "`env -S 'npm test -- xargs'` and `npm test` passed.";
+    const claims = passClaims(external, { section: null, ownOnly });
+    assert.equal(claims.length, 2);
+    assert.equal(claims.find(claim => claim.key === 'npm test')?.unresolved, 'xargs');
+  }
+  const ordinary = "env -S 'npm test -- xargs'";
+  assert.deepEqual(checkRows({ command: ordinary, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+    .map(({ command: key, status, pass, fail }) => [key, status, pass, fail]), [['npm test -- xargs', 'passed', 5, 0]]);
+});
+test('shared status and argument proof retain attributable ordinary controls', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of ['npm test', 'npm test -- xargs', 'npx vitest run -- xargs', 'make smoke']) {
+    const rows = checkRows({ command, cwd: '/w', testing: { fullSuite: ['make smoke'] },
+      output: JEST_PASS, exitZero: true, tree });
+    assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]), [['passed', 5, 0]], command);
+  }
+  for (const command of ['npm test && xargs printf', 'cd /w && env -C /w npm test && env X=1 /usr/bin/xargs printf']) {
+    assert.equal(testRuns(command, '/w')[0].carries, true);
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+      .map(({ status, pass, fail }) => [status, pass, fail]), [['passed', null, null]]);
+  }
+  for (const command of ['! npm test', '! (cd /w && env -C /w npm test)', 'npm test && $RUNNER']) {
+    assert.equal(testRuns(command, '/w')[0].carries, false);
+  }
+  assert.deepEqual(checkRows({ command: '! npm test', cwd: '/w', output: 'Tests: 1 failed, 1 total\n',
+    exitZero: true, tree }).map(({ status, fail }) => [status, fail]), [['failed', 1]]);
+});
 test('directory-prefix position does not consume invocation normalization depth', () => {
   for (const ownOnly of [false, true]) {
     const claims = passClaims(DIRECTORY_PREFIX_CLAIM, { section: null, ownOnly });
@@ -1111,7 +1204,7 @@ test('configured xargs gets no PostToolUse row, push-first classification, or cl
 
 test('both real claim consumers keep ambiguous same-key occurrences unverified beside a supported run', async (t) => {
   // process-proof: both real consumers require a project, branch and persisted child evidence.
-  const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
+  const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test', '/usr/bin/time xargs printf'] } } });
   const session = 'xargs-unresolved';
   const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
   await call('hook-bash-post.mjs', postPayload('xargs printf && ! npm test', {
@@ -1184,6 +1277,7 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
       });
     }
   }
+  await t.test('shared attribution reaches independent real consumers and the production recorder', (t) => sharedAttributionConsumers(t, dir));
   for (const text of CLOSED_CLAIMS) {
     await t.test(`PR preserves original literal: ${text}`, () => assert.match(judge(text) ?? '', /unverified/u));
     await t.test(`subagent preserves original literal: ${text}`, async () => {
@@ -1251,6 +1345,84 @@ test('both real claim consumers keep ambiguous same-key occurrences unverified b
   assert.equal((await stop('xargs npm test passed.')).status, 0, 'unreadable ledger remains no judgment, not verified');
 });
 
+async function sharedAttributionConsumers(t, dir) {
+  // process-proof: persisted PostToolUse rows, real branch/tree and both actual consumer handlers, no decision mocks.
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  // Reuse the exact standalone row already produced above, not a second invocation of the same recording.
+  const standalone = 'xargs-unresolved';
+  assert.deepEqual(recorded(standalone).map(({ status, pass }) => [status, pass]), [['passed', 5]]);
+  const judge = (text, session) => prBody(`gh pr create --draft --title x --body-file - <<'EOF'\n${BODY([text])}EOF`, {
+    cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+  });
+  const stop = (text, session) => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: text, stop_hook_active: false,
+  });
+  for (const text of [...EXECUTABLE_LITERAL_CLAIMS, ...INERT_LITERAL_CLAIMS]) {
+    const unsafe = EXECUTABLE_LITERAL_CLAIMS.includes(text);
+    await t.test(`PR substitution proof with standalone evidence: ${text}`, () => {
+      if (unsafe) assert.match(judge(text, standalone) ?? '', /unverified.*xargs/u);
+      else {
+        assert.equal(judge(text, standalone), null);
+        assert.match(judge(text, 'shared-empty') ?? '', /no run/u);
+      }
+    });
+    await t.test(`subagent substitution proof with standalone evidence: ${text}`, async () => {
+      const sent = await stop(text, standalone);
+      assert.equal(sent.status, unsafe ? 2 : 0, sent.stderr);
+      if (unsafe) assert.match(sent.stderr, /unverified.*xargs/u);
+      else assert.equal((await stop(text, 'shared-empty')).status, 2);
+    });
+  }
+  for (const [index, command] of [groupedNegation(dir), ...POTENTIAL_XARGS].entries()) {
+    const text = `\`${command}\` passed.`;
+    await t.test(`PR independent shared-attribution refusal: ${command}`, () =>
+      assert.match(judge(text, standalone) ?? '', /unverified.*xargs/u));
+    await t.test(`subagent independent shared-attribution refusal: ${command}`, async () => {
+      const sent = await stop(text, standalone);
+      assert.equal(sent.status, 2, sent.stderr);
+      assert.match(sent.stderr, /unverified.*xargs/u);
+    });
+    for (const [outputIndex, stdout] of ['', JEST_PASS].entries()) {
+      const session = `shared-composite-${index}-${outputIndex}`;
+      const sent = await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout }));
+      assert.equal(sent.status, 0);
+      await t.test(`production shared-attribution row: ${index}/${outputIndex}`, () => {
+        assert.deepEqual(recorded(session).map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
+          [['npm test', 'unjudged', null, null]]);
+      });
+      await t.test(`PR composite-only shared evidence: ${index}/${outputIndex}`, () => {
+        assert.match(judge(text, session) ?? '', /unverified.*xargs/u);
+        assert.match(judge('`npm test` passed.', session) ?? '', /no run/u, 'recorder cannot manufacture an ordinary pass');
+      });
+      await t.test(`subagent composite-only shared evidence: ${index}/${outputIndex}`, async () => {
+        assert.equal((await stop(text, session)).status, 2);
+        assert.equal((await stop('`npm test` passed.', session)).status, 2, 'recorder cannot manufacture an ordinary pass');
+      });
+    }
+  }
+  for (const [index, command] of ['npm test && xargs printf',
+    `cd ${dir} && env -C ${dir} npm test && env X=1 /usr/bin/xargs printf`, 'npm test -- xargs'].entries()) {
+    // The safe unprefixed and argument rows were independently recorded and asserted by the enclosing fixture.
+    const session = ['own-span-record-4', 'shared-positive-directory', 'own-span-record-5'][index];
+    if (index === 1) await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+    await t.test(`production shared-attribution positive: ${command}`, () => {
+      assert.deepEqual(recorded(session).map(({ status, pass, fail }) => [status, pass, fail]),
+        [['passed', index === 2 ? 5 : null, index === 2 ? 0 : null]]);
+    });
+    await t.test(`PR shared-attribution positive: ${command}`, () => {
+      assert.equal(judge(`\`${command}\` passed.`, session), null);
+      assert.match(judge(`\`${command}\` passed.`, 'shared-empty') ?? '', /no run/u);
+      if (index === 2) assert.match(judge(`\`${command}\` passed.`, standalone) ?? '', /no run/u);
+    });
+    await t.test(`subagent shared-attribution positive: ${command}`, async () => {
+      assert.equal((await stop(`\`${command}\` passed.`, session)).status, 0);
+      assert.equal((await stop(`\`${command}\` passed.`, 'shared-empty')).status, 2);
+      if (index === 2) assert.equal((await stop(`\`${command}\` passed.`, standalone)).status, 2);
+    });
+  }
+}
+
 // Another session removed this session's starting worktree: the host sends the home folder as its cwd, and the session
 // runs its tests after a `cd` into a worktree that still exists. The run is recorded in that worktree's project.
 test('a run after a cd is recorded when the call\'s own folder holds no project', async () => {
@@ -1297,6 +1469,12 @@ test('a run after a cd is recorded when the call\'s own folder holds no project'
     await call(`xargs npx jest ${separator} env -C ${smoke} make smoke`, session);
     assert.deepEqual(recorded(session).map(({ command, status: actual, pass, fail }) => [command, actual, pass, fail]),
       [['make smoke', status, null, null]], 'excluded xargs cannot donate cross-project output');
+  }
+  for (const [index, separator] of ['&&', '||', '|'].entries()) {
+    const session = `potential-cross-${index}`;
+    await call(`env -C ${smoke} make smoke ${separator} /usr/bin/time xargs printf`, session);
+    assert.deepEqual(recorded(session).map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+      [['make smoke', 'unjudged', null, null]], 'potential executable output stays shared after project selection');
   }
 });
 

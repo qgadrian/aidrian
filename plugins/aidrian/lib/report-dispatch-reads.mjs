@@ -34,17 +34,17 @@ export function ledgerReader(project, state) {
 // `() => [{ branch, cwd }] | null`: the checkouts of this repository git lists now, each with the branch it is on, the
 // main checkout among them, since an agent can leave work in any of them. It is git's own list and not a record of what
 // was created, so a worktree removed and made again at another path is read where it is now, and one made by any means
-// at all is read, not only one `aidrian worktree new` recorded. A detached checkout is on no branch, so it carries
-// nothing to compare against a remote and is left out. Null when git could not list them, which the view reports as a
-// read it has none from.
+// at all is read, not only one `aidrian worktree new` recorded. A checkout on no branch, as a detached one is, carries
+// no name to compare against a remote: it is answered with `branch: null`, which the view counts and says it did not
+// read, rather than leaving the gap unsaid. Null when git could not list them, which the view reports as a read it has
+// none from.
 export function worktreeReader(project, { git = runGit } = {}) {
   return () => {
     const main = mainRoot(project.root, READ);
     if (typeof main !== 'string') return null;
     try {
       return listWorktrees(main, { timeoutMs: READ.timeout, killSignal: READ.killSignal })
-        .filter((tree) => typeof tree.branch === 'string')
-        .map((tree) => ({ branch: tree.branch, cwd: tree.path ?? null }));
+        .map((tree) => ({ branch: typeof tree.branch === 'string' ? tree.branch : null, cwd: tree.path ?? null }));
     } catch {
       return null;
     }
@@ -65,13 +65,13 @@ function hasRef(ref, root, git) {
   return read.status === 1 ? false : null;
 }
 
-// The remote-tracking ref the branch itself is set to push to, as `branch.<name>.remote` and `.merge` name it, or null
-// when it has none and `undefined` when git did not answer. A branch that tracks a fork is compared with that fork's
-// own ref, so work pushed there is never reported as unpushed; `origin/<branch>` stands in only where git says the
-// branch tracks nothing. The value is built from the names git answered with and read back as a ref, so no part of its
-// text reaches git as an option.
-function upstreamRef(branch, root, git) {
-  const read = git(['rev-parse', '--symbolic-full-name', `${branch}@{upstream}`], root, READ);
+// The remote-tracking ref the branch pushes to, `<branch>@{push}`, which git resolves from `branch.<name>.pushRemote`,
+// `remote.pushDefault`, and then the branch's own upstream: in a triangular setup a branch fetches from one remote and
+// pushes to another, and what says whether work left this machine is where it goes, never where it comes from. Null
+// when the branch has none, and `undefined` when git did not answer, which leaves the remote state unread.
+// The value is read back as a remote-tracking ref, so no part of git's answer reaches it as an option.
+function pushRef(branch, root, git) {
+  const read = git(['rev-parse', '--symbolic-full-name', `${branch}@{push}`], root, READ);
   if (read.status !== 0) return read.status === 128 ? null : undefined;
   const ref = read.stdout.trim();
   return /^refs\/remotes\/[^\s]+$/u.test(ref) ? ref : null;
@@ -132,7 +132,7 @@ function remoteFacts({ branch, foreign, root, git, base }) {
   const head = `refs/heads/${branch}`;
   const behind = base ? countCommits(`${head}..${base}`, root, git) : null;
   if (foreign) return { pushed: null, unpushed: null, behind, failed: behind === null };
-  const tracked = upstreamRef(branch, root, git);
+  const tracked = pushRef(branch, root, git);
   const remote = tracked ?? `refs/remotes/origin/${branch}`;
   const pushed = tracked === undefined ? null : hasRef(remote, root, git);
   // With no remote branch of that name, every commit the branch holds past the base is unpushed.

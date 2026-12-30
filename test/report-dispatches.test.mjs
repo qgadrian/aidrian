@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { branchReader } from '../plugins/aidrian/lib/report-dispatch-reads.mjs';
-import { formatDispatches, LOOSE, MAX_WORKTREES, quietFor, settled, STATES, summarizeDispatches } from '../plugins/aidrian/lib/report-dispatches.mjs';
+import { formatDispatches, quietFor } from '../plugins/aidrian/lib/report-dispatches-text.mjs';
+import { LOOSE, MAX_WORKTREES, settled, STATES, summarizeDispatches } from '../plugins/aidrian/lib/report-dispatches.mjs';
 
 const NOW = Date.parse('2026-12-30T13:23:00.000Z');
 const SESSION = 'ses_dispatcher';
@@ -365,10 +366,10 @@ test('a branch no longer in this checkout is read as gone, with nothing asked of
   assert.deepEqual(calls, ['rev-parse --verify --quiet refs/heads/fix/gone^{commit}']);
 });
 
-test('a branch is compared with the remote it tracks, so work pushed to a fork is not unpushed', () => {
+test('a branch is compared with the remote it pushes to, so work pushed to a fork is not unpushed', () => {
   const { calls, read } = gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
-    'rev-parse --symbolic-full-name fix/one@{upstream}': says('refs/remotes/fork/fix/one\n'),
+    'rev-parse --symbolic-full-name fix/one@{push}': says('refs/remotes/fork/fix/one\n'),
     'rev-parse --verify --quiet refs/remotes/fork/fix/one^{commit}': says('c0ffee'),
     'rev-list --count refs/remotes/fork/fix/one..refs/heads/fix/one': says('0\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('2\n'),
@@ -378,15 +379,15 @@ test('a branch is compared with the remote it tracks, so work pushed to a fork i
   assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
 });
 
-test('a branch that tracks nothing is compared with origin, and an unanswered tracking read is unread', () => {
+test('a branch that pushes nowhere by name is compared with origin, and an unanswered read is unread', () => {
   const tracked = (answer) => gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
-    'rev-parse --symbolic-full-name fix/one@{upstream}': answer,
+    'rev-parse --symbolic-full-name fix/one@{push}': answer,
     'rev-parse --verify --quiet refs/remotes/origin/fix/one^{commit}': says('c0ffee'),
     'rev-list --count refs/remotes/origin/fix/one..refs/heads/fix/one': says('1\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
   }[line] ?? null));
-  // git exits 128 for a branch with no upstream: origin's own ref stands in.
+  // git exits 128 for a branch with no push destination of its own: origin's own ref stands in.
   assert.equal(tracked({ status: 128, stdout: '', stderr: 'no upstream' }).read({ branch: 'fix/one', cwd: null }).unpushed, 1);
   // Any other failure is a read with no answer, so the remote state is unread rather than origin's.
   const unread = tracked({ status: null, stdout: '', stderr: '' }).read({ branch: 'fix/one', cwd: null });
@@ -498,4 +499,74 @@ test('a branch is read in the checkout git lists for it, not in the folder an ol
   assert.equal(find(summary, 'ses_stranded').state, 'unpushed');
   // The branch is a dispatch's own, so the worktrees line below leaves it out.
   assert.deepEqual(summary.worktrees, []);
+});
+
+test('a foreground dispatch keeps the artifacts its agent recorded before the row was written', () => {
+  // A host writes a foreground call's dispatch row once the call is over, so its own time is after everything the
+  // child's shell recorded. One turn owns all of its agent's rows, whatever the times say.
+  const { read } = incident();
+  const rows = [dispatch('ses_fore', 'A foreground slice', '2026-12-30T12:30:00.000Z', { background: false, status: 'completed', duration_ms: 600_000 })];
+  const ledger = [
+    pushRow('ses_fore', 'fix/foreground', '2026-12-30T12:25:00.000Z'),
+    prRow('ses_fore', 1450, '2026-12-30T12:26:00.000Z'),
+  ];
+  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => ledger, branch: () => pushed(), changes: (refs) => refs.map(() => change(1450)) } });
+  const run = find(summary, 'ses_fore');
+  assert.deepEqual(run.branches.map((each) => each.branch), ['fix/foreground']);
+  assert.deepEqual(run.changes.map((each) => each.number), [1450]);
+  assert.equal(run.state, 'draft');
+  assert.equal(settled(run), false, 'a draft nobody marked ready is no settled dispatch');
+});
+
+test('two turns asking about one branch keep their own lookups in the one call', () => {
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
+    dispatch('ses_again', 'Second turn', '2026-12-30T10:00:00.000Z', { resumed: true }),
+  ];
+  const ledger = [
+    pushRow('ses_again', 'fix/shared', '2026-12-30T09:10:00.000Z'),
+    row('touched', 'ses_again', '2026-12-30T10:10:00.000Z', { branch: 'fix/shared' }),
+  ];
+  const asked = [];
+  const summary = summarizeDispatches(rows, {
+    sinceMs: 0,
+    session: SESSION,
+    now: NOW,
+    read: {
+      ...read,
+      ledger: () => ledger,
+      branch: () => pushed(),
+      changes: (refs) => {
+        asked.push(...refs.map((ref) => ref.rank));
+        return refs.map((ref) => change(ref.rank === 'open' ? 1500 : 1400, { isDraft: ref.rank === 'open' }));
+      },
+    },
+  });
+  // The push asks for the user's own pull request and the `gh pr` call for an open one: both ranks go in the one call.
+  assert.deepEqual(asked.sort(), ['open', 'own']);
+  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
+  assert.deepEqual(turns['First turn'].changes.map((each) => each.number), [1400]);
+  assert.deepEqual(turns['Second turn'].changes.map((each) => each.number), [1500]);
+});
+
+test('a checkout on no branch is counted as work this view did not read', () => {
+  const summary = summaryOf({ worktrees: () => [{ branch: null, cwd: '/w/detached' }, { branch: 'fix/hooks-refusal', cwd: '/w/one' }] });
+  assert.equal(summary.detached, 1);
+  assert.match(textOf(summary), /Partial: 1 checkout is on no branch, whose work this view does not read\./u);
+});
+
+test('a branch git lists no checkout for has no status read anywhere', () => {
+  const ledger = [pushRow('ses_stranded', 'fix/hooks-refusal', '2026-12-30T09:38:00.000Z', '/w/now-another-branch')];
+  const asked = [];
+  summaryOf({
+    ledger: () => ledger,
+    worktrees: () => [{ branch: 'fix/other-task', cwd: '/w/now-another-branch' }],
+    branch: ({ branch, cwd }) => {
+      asked.push([branch, cwd]);
+      return pushed({ worktree: cwd });
+    },
+  });
+  // The folder the row named now holds another branch, so nothing of this branch is read there.
+  assert.deepEqual(asked.find(([branch]) => branch === 'fix/hooks-refusal'), ['fix/hooks-refusal', null]);
 });

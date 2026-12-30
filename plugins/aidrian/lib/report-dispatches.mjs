@@ -9,7 +9,7 @@
 // This module starts no process: report-dispatch-reads.mjs holds the readers, report.mjs is the command.
 
 import { isRefName } from './git.mjs';
-import { hasHidden, HIDDEN } from './hidden-text.mjs';
+import { hasHidden } from './hidden-text.mjs';
 
 // What a dispatch's artifacts say about it, worst first. `unpushed` is work one worktree alone holds; `unknown` is a
 // dispatch an artifact of which could not be read; `draft` is work pushed and reviewed that nobody marked ready;
@@ -21,17 +21,6 @@ export const STATES = Object.freeze(['unpushed', 'unknown', 'draft', 'none', 'pu
 // The states that are a loose end whoever reported: the reader acts on these even where the dispatch ended.
 export const LOOSE = Object.freeze(['unpushed', 'unknown', 'draft']);
 
-// What each state means in the view's own words, after the dispatch's own line. `none` says what the ledger holds, not
-// what the dispatch did: the ledger records a branch from a push or a `gh pr` call, so an agent that committed and
-// never pushed has no row of its own here, and the worktrees line below the list is where such work shows.
-const WORDS = Object.freeze({
-  unpushed: 'work only this worktree holds',
-  unknown: 'an artifact of its own could not be read',
-  draft: 'pushed, and its pull request is still a draft',
-  none: 'no branch and no pull request recorded',
-  pushed: 'pushed, with no draft of its own',
-});
-
 // The most dispatches one view reconciles, newest first: each one costs a git call or four, and a window wide enough to
 // hold hundreds is a window nobody is reconciling a turn's work against. The view says when the cap cut the list.
 export const MAX_DISPATCHES = 64;
@@ -39,14 +28,6 @@ export const MAX_DISPATCHES = 64;
 // The most worktrees the line below the list names, worst first: a repository worked in for a while holds the
 // checkouts of many finished tasks, and the ones a reader acts on are the ones holding the most.
 export const MAX_WORKTREES = 10;
-
-// The longest text from a row this view prints, in code points, and what it keeps: a description, an agent type and an
-// id are written by a model or a host and shown to a reader as they are, so a control character or a newline in one
-// could forge a row of this report (`displayText` in lib/session-snapshot.mjs keeps the same promise for the snapshot).
-const DISPLAY_CAP = 120;
-// A path is longer than a name and is printed whole, as the snapshot's own path cap allows (DISPLAY_CAPS.path).
-const PATH_CAP = 1024;
-export const displayed = (text, cap = DISPLAY_CAP) => [...String(text).replace(HIDDEN, '')].slice(0, cap).join('');
 
 // A branch no reader answered for: nothing is known, so no state reads it as pushed.
 const UNREAD_BRANCH = Object.freeze({ local: null, pushed: null, unpushed: null, dirty: null, behind: null, worktree: null, foreign: false, failed: false });
@@ -58,6 +39,11 @@ const reportedDone = (row) => row.status === 'completed' || Number.isFinite(row.
 // A branch name this view may pass to git: the ledger's own check (lib/session-prs.mjs), repeated where the name leaves
 // this module for a command.
 export const readableBranch = (branch) => typeof branch === 'string' && isRefName(branch) && !hasHidden(branch);
+
+// What a branch lookup is keyed by: its repository, its name, and the rank the asking row's kind gives it. The rank is
+// part of the question the forge is asked — an `open` lookup takes an open pull request first and an `own` one the
+// token user's own — so two turns that ask differently about one branch keep their own answers, in the same call.
+const branchKey = (branch) => `${branch.repo}\n${branch.branch}\n${branch.rank}`;
 
 // How a repository is named in a key and in the view: `github.com/owner/name`, as the ledger holds its two fields, and
 // null for a row that names none, as a worktree row of a checkout with no origin.
@@ -79,20 +65,30 @@ function dispatchRows(rows, { sinceMs, session, mainOnly }) {
 const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 
 // The turns of each agent, oldest first: every `dispatch` row of the log, not only the ones this view lists, so a turn
-// the window or `main_thread` left out still owns its own stop.
+// the window or `main_thread` left out still owns its own stop. A row's own time is **not** the turn's start: a host
+// writes the row of a foreground call once the call is over, so the agent's shell wrote its ledger rows before it. A
+// turn therefore starts at its row's time less the wall time the host reported, which a background row has none of
+// because the row was written at its launch.
 function turnsOf(rows) {
   const turns = new Map();
   for (const row of rows) {
     if (row.event !== 'dispatch' || typeof row.agent_id !== 'string') continue;
     const at = Date.parse(row.ts);
-    if (Number.isFinite(at)) turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), at]);
+    if (Number.isFinite(at)) turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), at - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0)]);
   }
   for (const [key, starts] of turns) turns.set(key, starts.sort((a, b) => a - b));
   return turns;
 }
 
-// The turn of `key` that a thing at `at` belongs to, or null: the newest dispatch of that agent at or before it.
-const turnAt = (turns, key, at) => turns.get(key)?.filter((start) => start <= at).at(-1) ?? null;
+// The turn of `key` that a thing at `at` belongs to, or null: the newest turn of that agent at or before it, and the
+// agent's one turn whenever it has only one, whatever the times say. One turn owns everything its agent ever recorded,
+// so no reading of when a row was written can take a lone dispatch's own artifacts or its own stop away from it.
+function turnAt(turns, key, at) {
+  const starts = turns.get(key);
+  if (starts === undefined) return null;
+  if (starts.length === 1) return starts[0];
+  return starts.filter((start) => start <= at).at(-1) ?? null;
+}
 
 // When each dispatch ended, by the dispatch row itself. A stop the hook sent the agent back at ended nothing
 // ([`stop`](docs/dispatch-log.md): `sent_back` true, with its causes), so it is no stop here. A resumed agent keeps its
@@ -110,6 +106,14 @@ function endTimes(rows, turns) {
     ends.set(key, Math.min(ends.get(key) ?? Infinity, at));
   }
   return (row) => ends.get(`${agentKey(row)}\n${Date.parse(row.ts)}`) ?? null;
+}
+
+// The span of one turn, `[from, to)`, among its agent's turn starts: an agent with one turn owns everything it ever
+// recorded, and with more, each turn runs from its own start to the next turn's.
+function turnWindow(row, starts) {
+  if (starts.length < 2) return [-Infinity, Infinity];
+  const from = Date.parse(row.ts) - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0);
+  return [from, starts.find((start) => start > from) ?? Infinity];
 }
 
 // What one turn of `agentId` recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the
@@ -178,7 +182,7 @@ function changeFacts(ref, row, { failed, asked }) {
 function refsOf(runs) {
   const refs = new Map();
   for (const { branches, numbers } of runs) {
-    for (const branch of branches) refs.set(`${branch.repo}\n${branch.branch}`, { host: branch.host, path: branch.path, number: null, branch: branch.branch, rank: branch.rank, repo: branch.repo });
+    for (const branch of branches) refs.set(branchKey(branch), { host: branch.host, path: branch.path, number: null, branch: branch.branch, rank: branch.rank, repo: branch.repo });
     for (const number of numbers) refs.set(`${number.repo}#${number.number}`, { host: number.host, path: number.path, number: number.number, branch: null, rank: null, repo: number.repo });
   }
   return [...refs];
@@ -213,7 +217,7 @@ function changesOf(runs, read) {
 // branch ref and a number ref that name one pull request print once, and an unread ref keeps its own line.
 function changesFor({ branches, numbers }, answers) {
   const found = new Map();
-  for (const key of [...numbers.map((number) => `${number.repo}#${number.number}`), ...branches.map((branch) => `${branch.repo}\n${branch.branch}`)]) {
+  for (const key of [...numbers.map((number) => `${number.repo}#${number.number}`), ...branches.map(branchKey)]) {
     const change = answers.get(key);
     if (change === undefined) continue;
     const id = change.unread ? key : `${change.repo}#${change.number}`;
@@ -245,16 +249,17 @@ function runOf(row, { ledger, ledgerUnread, stopped, window, now }) {
 }
 
 // The git facts of every branch the dispatches named, by its key, each read once however many dispatches touched it.
-// `trees` is the checkout git lists for a branch now, by branch name: a ledger row's folder is where that push ran,
-// which a worktree removed and made again elsewhere no longer is, so the current checkout is what is read and the row's
-// folder stands in only where git lists none.
+// `trees` is the checkout git lists for a branch now, by branch name, and it is the only folder whose state is read:
+// a ledger row's folder is where that push ran, which a worktree removed, moved or switched to another task no longer
+// is, and reading a status there would show another branch's work as this one's. A branch git lists no checkout for is
+// a branch nobody is working in, whose commits are still read from its refs.
 function branchFacts(runs, read, trees) {
   const facts = new Map();
   for (const { branches } of runs) {
     for (const branch of branches) {
       const key = `${branch.repo}\n${branch.branch}`;
       if (facts.has(key)) continue;
-      const cwd = trees.get(branch.branch) ?? branch.cwd;
+      const cwd = trees.get(branch.branch) ?? null;
       const answer = read.branch ? read.branch({ ...branch, cwd }) ?? { ...UNREAD_BRANCH, failed: true } : UNREAD_BRANCH;
       facts.set(key, { branch: branch.branch, repo: branch.repo, cwd, ...answer });
     }
@@ -265,13 +270,16 @@ function branchFacts(runs, read, trees) {
 // The checkouts git lists now, by the branch each one is on, and whether the list could be read at all. One read serves
 // both the branches the dispatches named and the line below them.
 function checkoutsNow(read, unread) {
-  if (!read.worktrees) return { trees: new Map(), listed: false };
+  if (!read.worktrees) return { trees: new Map(), listed: false, detached: 0 };
   const found = read.worktrees();
   if (found === null) {
     unread.add('the worktree list');
-    return { trees: new Map(), listed: false };
+    return { trees: new Map(), listed: false, detached: 0 };
   }
-  return { trees: new Map(found.filter((tree) => readableBranch(tree.branch)).map((tree) => [tree.branch, tree.cwd])), listed: true };
+  const named = found.filter((tree) => readableBranch(tree.branch));
+  // A checkout on no branch holds commits under no name this view compares, so it is read nowhere; the report counts
+  // them rather than leaving the gap unsaid.
+  return { trees: new Map(named.map((tree) => [tree.branch, tree.cwd])), listed: true, detached: found.length - named.length };
 }
 
 // Each dispatch of the window with what it left behind, worst first (STATES, then a dispatch no stop ended, then the
@@ -287,17 +295,16 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
   const turns = turnsOf(rows);
   const endedAt = endTimes(rows, turns);
   const unread = new Set();
-  const { trees, listed } = checkoutsNow(read, unread);
+  const { trees, listed, detached } = checkoutsNow(read, unread);
   const sessions = [...new Set(dispatches.map((row) => row.session_id))];
   const ledgers = new Map(sessions.map((id) => [id, read.ledger ? read.ledger(id) : []]));
   const runs = dispatches.map((row) => {
-    const from = Date.parse(row.ts);
-    const next = turns.get(agentKey(row))?.find((start) => start > from) ?? Infinity;
+    const window = turnWindow(row, turns.get(agentKey(row)) ?? []);
     return runOf(row, {
       ledger: ledgers.get(row.session_id) ?? [],
       ledgerUnread: ledgers.get(row.session_id) === null,
       stopped: endedAt(row),
-      window: [from, next],
+      window,
       now,
     });
   });
@@ -316,7 +323,7 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
     if (run.changes.some((change) => change.unread)) unread.add('the forge');
   }
   const worktrees = loneWorktrees(told, { read, unread, trees, listed });
-  return { session, sessions, dispatches: told, worktrees, cut: found.length - dispatches.length, unread: [...unread].sort() };
+  return { session, sessions, dispatches: told, worktrees, detached, cut: found.length - dispatches.length, unread: [...unread].sort() };
 }
 
 // The checkouts of this repository, as git lists them now, whose branch no dispatch above accounts for and which hold
@@ -340,82 +347,4 @@ function loneWorktrees(runs, { read, unread, trees, listed }) {
   // Worst first: a tree holding uncommitted work, then the most commits no remote has.
   held.sort((a, b) => Number(b.dirty === true) - Number(a.dirty === true) || (b.unpushed ?? 0) - (a.unpushed ?? 0));
   return held;
-}
-
-// A time from a row, in the one form this view reads it by: `Date.parse` takes some strings holding a newline, so the
-// row's own text is never printed. `unknown` for a time that does not parse, and for a stop the host reported itself.
-function stamp(text) {
-  const at = Date.parse(text);
-  return Number.isFinite(at) ? new Date(at).toISOString() : 'with its own report';
-}
-
-// `5h20m`, `20m`, or `0m`: how long a dispatch has been quiet, to the minute.
-export function quietFor(ms) {
-  const minutes = Math.max(0, Math.floor(ms / 60_000));
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h${String(minutes % 60).padStart(2, '0')}m`;
-}
-
-// One branch's line: every fact the readers confirmed, then what they could not read. A read that failed never hides a
-// confirmed one — a worktree whose status came back dirty says so even where the commit counts did not answer — and a
-// confirmed fact never hides a failed read, since the reader acts on both.
-function branchLine({ branch, repo, local, pushed, unpushed, dirty, behind, foreign, failed }) {
-  const name = repo === null ? displayed(branch) : `${displayed(branch)} (${displayed(repo)})`;
-  const parts = [];
-  const commits = (count) => `${count} commit${count === 1 ? '' : 's'}`;
-  if (local === false) parts.push(`gone from this checkout${pushed === true ? ', still on the remote' : ''}`);
-  else if (unpushed !== null && pushed === false) parts.push(`never pushed, ${commits(unpushed)} of its own`);
-  else if (unpushed !== null && unpushed > 0) parts.push(`${commits(unpushed)} the remote does not have`);
-  else if (unpushed !== null) parts.push('pushed');
-  else if (pushed === false) parts.push('never pushed');
-  if (dirty === true) parts.push('uncommitted changes');
-  if (Number.isFinite(behind) && behind > 0) parts.push(`${behind} behind the base branch`);
-  if (foreign) parts.push('another repository, so its commits are not read here');
-  else if (unpushed === null && local !== false) parts.push('commits not counted');
-  if (failed) parts.push('git did not answer for the rest');
-  return `${name}: ${parts.join(', ')}`;
-}
-
-// One pull request's line: its state, whether it is still a draft, and its checks.
-function changeLine({ number, repo, branch, state, draft, checks, unread }) {
-  const named = number === null ? `the pull request of ${displayed(branch ?? '')}` : `pull request ${number}`;
-  if (unread) return `${named} (${displayed(repo)}): the forge did not answer`;
-  const counts = checks === null ? '' : `, ${checks.passed} passed / ${checks.failed} failed / ${checks.pending} pending`;
-  return `pull request ${number} (${displayed(repo)}): ${state ?? 'state unknown'}${draft ? ', draft' : ''}${counts}`;
-}
-
-// One dispatch: its agent and task, whether a stop row ended it and how long it has been quiet, then a line per branch
-// and pull request. The quiet is on every line, ended or not: an agent whose report came an hour ago and whose commit
-// is still in its worktree is as unlanded as one that never reported.
-function runLines(run, place) {
-  const task = run.description === null ? '' : ` "${displayed(run.description)}"`;
-  const ended = run.ended ? `ended ${stamp(run.ended_at)}` : 'no stop row';
-  const head = `  ${place}. ${displayed(run.agent_type ?? 'an agent')}${task} (${displayed(run.agent_id)}), dispatched ${stamp(run.at)}, ${ended}, quiet ${quietFor(run.quiet_ms)}: ${WORDS[run.state]}`;
-  return [head, ...run.branches.map((branch) => `     ${branchLine(branch)}`), ...run.changes.map((change) => `     ${changeLine(change)}`)];
-}
-
-// The view's text: every dispatch that is not settled, worst first, then the settled ones counted, then the worktrees
-// holding work that no dispatch of the list accounts for.
-export function formatDispatches(summary, { file, since, notes = [] } = {}) {
-  const { dispatches, sessions, session } = summary;
-  const counted = `${sessions.length} session${sessions.length === 1 ? '' : 's'}`;
-  const scope = session === null ? counted : `session ${displayed(session)}`;
-  const lines = [`Dispatches, from ${displayed(file, PATH_CAP)}, since ${displayed(since)}: ${dispatches.length} in ${scope}`, ...notes];
-  const open = dispatches.filter((run) => !settled(run));
-  if (!dispatches.length) lines.push('No dispatch in the window: nothing to reconcile.');
-  else if (!open.length) lines.push(`Every dispatch ended and left nothing hanging: ${dispatches.length}.`);
-  else {
-    lines.push(`Not settled, worst first: ${open.length}`);
-    open.forEach((run, index) => lines.push(...runLines(run, index + 1)));
-    const done = dispatches.length - open.length;
-    if (done) lines.push(`Ended, with nothing left behind: ${done}`);
-  }
-  if (summary.worktrees.length) {
-    const shown = summary.worktrees.slice(0, MAX_WORKTREES);
-    const rest = summary.worktrees.length - shown.length;
-    lines.push(`Worktrees holding work no dispatch above accounts for, from the branch each one is on: ${summary.worktrees.length}${rest ? `, the worst ${shown.length}` : ''}`);
-    for (const branch of shown) lines.push(`     ${branchLine(branch)}`);
-  }
-  if (summary.cut) lines.push(`Partial: ${summary.cut} older dispatch${summary.cut === 1 ? '' : 'es'} in the window are not here; the newest ${MAX_DISPATCHES} are.`);
-  if (summary.unread.length) lines.push(`Partial: ${summary.unread.join(' and ')} could not be read, so a dispatch may be missing an artifact here.`);
-  return lines.join('\n');
 }

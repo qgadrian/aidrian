@@ -123,7 +123,8 @@ export const commands = {
       if (view === 'dispatches') {
         // The log says what was dispatched; the ledger, git, and the forge say what each dispatch left in the
         // repository. Every read answers null when it fails, and the view names what it could not read.
-        const { formatDispatches, summarizeDispatches } = await import('./report-dispatches.mjs');
+        const { summarizeDispatches } = await import('./report-dispatches.mjs');
+        const { formatDispatches } = await import('./report-dispatches-text.mjs');
         const { branchReader, changesReader, ledgerReader, worktreeReader } = await import('./report-dispatch-reads.mjs');
         let state = null;
         try {

@@ -8,7 +8,7 @@ import { withGitFacts, withoutGitFacts } from '../git.mjs';
 import { signoffHost } from '../remotes.mjs';
 import { holdsMerge, listOf, notedPlan, parseFindings, recordFindings } from './findings.mjs';
 import { answersFor, parseVerdicts } from './flows.mjs';
-import { completedRulingAnswers } from './evidence.mjs';
+import { completedRulingAnswers, completedRulingSupport } from './evidence.mjs';
 import { closingRange, readReading } from './dispatch.mjs';
 import { releaseHolds } from './holds.mjs';
 import { recordHumanSignoff, signoffCompanion } from './signoff-store.mjs';
@@ -79,6 +79,8 @@ export function recordPass(project, args) {
 
 function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, accepted = 0, verdictsText = null, findingsText = null, remote = null, reading = undefined }) {
   const state = current(project, pr, repo, remote, reading);
+  const support = completedRulingSupport(state);
+  const unmoved = support.size ? completedDecisionUnmoved(state) : () => {};
   // The record's round count, as the step reads an exec reviewer's findings (stages.mjs): a quiet push keeps it. A head
   // whose round no step opened yet reads the round before, and the step that opens it reads the pass again
   // (findings.mjs rereadAt).
@@ -127,9 +129,20 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
     mint, securityPass: note?.security === true, paths: gitPaths(project.root).at(head), listed: Array.isArray(note?.listed) ? note.listed : null,
     plan: notedPlan(state), stage: note?.stage ?? null, range: closingRange(project.root, base), released,
   });
-  reopenOutcome(state);
-  writeLocalState(project, state, { repo, decide: () => reopenOutcome(state) });
+  reopenOutcome(state, support);
+  writeLocalState(project, state, { repo, decide: (...args) => { reopenOutcome(state, support); unmoved(...args); } });
   return recorded;
+}
+
+// Independent passes can be merged and rechecked against the opening support. A different completion or plan
+// cannot: takeRecorded does not reconcile that authority. A concurrent incomplete outcome is safe only when this
+// write also reopens it from the effective evidence; otherwise refuse instead of restoring the finished outcome.
+function completedDecisionUnmoved(state) {
+  const outcome = structuredClone(state.outcome);
+  return unchangedReview(state.pr, (s) => ({
+    rounds: s?.rounds, plan: s?.planNote, disputes: s?.disputes, invariants: s?.invariants, rulings: s?.overrulings,
+    outcome: state.outcome?.status === 'incomplete' && s?.outcome?.status === 'incomplete' && sameCommit(s.outcome.head, outcome.head) ? outcome : s?.outcome,
+  }));
 }
 
 // A finished outcome (`received`, `none_needed`) holds no pass of its plan with a finding open, and auto-merge
@@ -139,7 +152,7 @@ function writePass(project, { pr, repo, pass, head, reviewer, findings, fixed, a
 // as `incomplete` on the head it covered, so both wait until the next step judges that head again. A violated verdict
 // does the same unless the completed step counted a ruling that still answers those exact recording identities.
 // Rechecked after the locked merge, so an independent attest cannot restore a stale finished outcome.
-function reopenOutcome(state) {
+function reopenOutcome(state, support) {
   const outcome = isObject(state.outcome) ? state.outcome : null;
   if (!outcome || !FINISHED.has(outcome.status) || typeof outcome.head !== 'string') return;
   const passes = isObject(state.passes) ? state.passes : {};
@@ -152,7 +165,7 @@ function reopenOutcome(state) {
   }
   for (const id of ids) {
     for (const verdict of listOf(passes[id]?.verdicts)) {
-      if (verdict?.verdict !== 'violated' || completedRulingAnswers(state, { head: outcome.head, flow: verdict.flow, invariant: verdict.invariant })) continue;
+      if (verdict?.verdict !== 'violated' || completedRulingAnswers(state, { head: outcome.head, flow: verdict.flow, invariant: verdict.invariant }, support)) continue;
       const reason = `${id} reports flow ${verdict.flow}, invariant ${verdict.invariant} violated after the review of ${outcome.head.slice(0, 7)} finished: run \`aidrian pr review\` again`;
       noteOutcome(state, { status: 'incomplete', head: outcome.head, reason });
       return;

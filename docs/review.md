@@ -884,9 +884,22 @@ invariants show that a ruling already counted for that exact pair, and the rulin
 recording. An own-head dispute must also retain its matching recording identities; a counted carry names the earlier
 ruling's head. Raw ruling presence, a stale answer, or missing or malformed completed evidence grants no exception:
 run the next review step. Recording identical violated text again gives it a new identity and reopens the review.
-An unrelated attest preserves a counted ruling while those identities are unchanged, including a judge's ruling
-after a switch changes; the next step reads the switches again. Holds-only verdicts do not reopen by themselves.
-The attest checks again after merging concurrent writes under the record lock, before saving.
+An unrelated attest preserves a counted ruling while those identities and its backing evidence are unchanged,
+including a judge's ruling after a switch changes; the next step reads the switches again.
+
+An overrule rests on another reviewer's `holds` or `not_affected` evidence, not the ruling alone. Before replacing
+a pass, attest saves the backing citations, verdicts, heads and reviewer identities within the completed plan for
+its counted dispute pairs. With a violation still present, withdrawing that support, answering `cannot_verify`,
+changing its citation or head, or losing reviewer independence reopens the outcome. Another remaining backer does
+not excuse a changed existing citation: the completed snapshot does not say which citation was validated.
+Identical backing evidence from the same reviewer on the same head may get a new recording id without reopening;
+violated recording ids remain strict. A finding-only release compares the effective judgments it preserves, not
+an empty verdict input. Holds-only verdicts with no violation do not reopen by themselves.
+
+The attest compares the merged passes with that detached opening support again under the record lock, before
+saving. If a concurrent write changes the completed decision or plan instead, it refuses the write and asks for a
+retry; it cannot safely reconcile new authority. It does not recompute the review, reread judge switches, or delete
+the ruling.
 
 ## Paths
 

@@ -1,4 +1,5 @@
 import '../scripts/test-state.mjs';
+import { withCountedSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -159,6 +160,25 @@ test('a violated attest makes the real merge hook refuse the exact formerly fini
   // process-proof: the refused pre-tool hook cannot have changed the checkout's head.
   assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
   assert.equal(readLocalState(r.project, 5, 'acme/notes').outcome.status, 'incomplete');
+});
+
+test('withdrawn support makes the real merge hook refuse a previously eligible overruled review', async (t) => {
+  // process-proof: origin and the actual committed head must pass every hook gate before support is withdrawn.
+  const r = repo(t);
+  r.record(5, (state) => withCountedSupport(state, r.commit));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  const allowed = await hook();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0 });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  // process-proof: a refused hook must leave the real disposable checkout at its previously eligible head.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
 });
 
 test('the deny quotes record text clipped, so a long reason keeps the message short and still names the pull request and the next step', (t) => {

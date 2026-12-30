@@ -1,4 +1,5 @@
 import '../scripts/test-state.mjs';
+import { withCountedSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -208,6 +209,19 @@ test('a violated attest makes the auto-merge check refuse the exact formerly fin
   assert.equal(json(result).head, HEAD);
   assert.match(json(result).why, /incomplete/u);
   assert.equal(result.calls.some(([method]) => /merge/iu.test(method)), false, 'the refused check has no merge effect');
+});
+
+test('withdrawn support makes auto-merge refuse a previously eligible overruled review without merge effects', (t) => {
+  // process-proof: the same committed team policy and machine consent must allow this head before evidence withdrawal.
+  const r = repo(t);
+  r.record((state) => { finished(state); withCountedSupport(state, HEAD); });
+  assert.equal(run(t, r, ['7', '--check', '--json']).code, 0, 'unrelated gates allow the completed review');
+  recordPass(r.project, { pr: 7, repo: 'acme/notes', head: HEAD, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0, verdictsText: '[]' });
+  const denied = run(t, r, ['7', '--check', '--json']);
+  assert.equal(denied.code, 1);
+  assert.equal(json(denied).reason, 'review');
+  assert.match(json(denied).why, /incomplete/u);
+  assert.equal(denied.calls.some(([method]) => /merge/iu.test(method)), false);
 });
 
 test('both layers on, the Human\'s own pull request, and a finished review on its head: on, exit 0', (t) => {

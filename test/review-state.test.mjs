@@ -1,4 +1,5 @@
 import '../scripts/test-state.mjs';
+import { withCountedSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs, { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -377,6 +378,97 @@ test('locked attest reevaluates merged violated recordings before saving a finis
       assert.match(saved.outcome.reason, /p.*pay.*total/u);
     }
     assert.equal(interleave, null);
+  }
+});
+
+test('completed support preserves identical, unrelated, legacy and release attestations without new ruling authority', (t) => {
+  const project = lockingProject(t);
+  const head = 'f'.repeat(40);
+  const old = 'e'.repeat(40);
+  let pr = 440;
+  for (const kind of ['identical', 'reason', 'unrelated', 'judge switch off', 'counted carry', 'legacy own', 'release', 'changed head', 'another backer']) {
+    pr++;
+    const state = withCountedSupport(emptyState(pr, 'o/r'), head);
+    if (kind === 'judge switch off') state.overrulings[0].by = 'judge:critic';
+    if (kind === 'legacy own') delete state.overrulings[0].answers;
+    if (kind === 'counted carry') {
+      state.overrulings[0].head = old;
+      state.disputes.items[0] = { flow: 'pay', invariant: 'total', carried_from: old };
+    }
+    if (kind === 'another backer') {
+      state.passes.other = structuredClone(state.passes.backer);
+      state.planNote.current.push('other');
+      state.planNote.passes.other = { reviewer: 'other' };
+    }
+    if (kind === 'release') {
+      state.passes.backer.list = [];
+      state.passes.backer.carried = [{ id: 'R1-1', mint: '00000001', title: 'Old residual', severity: 'medium', disposition: 'accepted_residual', state: 'accepted', accepted_by: 'table', attested: old }];
+    }
+    writeLocalState(project, state);
+    const verdicts = structuredClone(state.passes.backer.verdicts);
+    if (kind === 'reason') verdicts[0].reason = 'the same evidence, explained differently';
+    if (kind === 'another backer') verdicts[0].evidence = 'src/app.js:2';
+    recordPass(project, { pr, repo: 'o/r', head: kind === 'changed head' ? old : head,
+      pass: kind === 'unrelated' ? 'unselected' : 'backer', reviewer: 'backer', findings: 0, fixed: 0,
+      verdictsText: kind === 'release' ? null : JSON.stringify(verdicts),
+      ...(kind === 'release' ? { findingsText: JSON.stringify([{ id: 'R1-1', title: 'Old residual', severity: 'medium', likelihood: 'contrived', affects: 'users', cost: 'bounded', state: 'fixed' }]) } : {}),
+    });
+    const saved = readLocalState(project, pr, 'o/r');
+    assert.equal(saved.outcome.status, ['changed head', 'another backer'].includes(kind) ? 'incomplete' : 'received', kind);
+    assert.deepEqual(saved.overrulings, state.overrulings, kind);
+    if (kind === 'release') {
+      assert.deepEqual(saved.passes.backer.verdicts, verdicts, 'release retains the effective backing judgments');
+      assert.equal(saved.index['R1-1'].state, 'fixed');
+    }
+  }
+});
+
+test('withdrawn support is rechecked under lock and changed completed authority refuses without writing', (t) => {
+  const project = lockingProject(t);
+  const head = 'f'.repeat(40);
+  const original = fs.openSync;
+  let interleave;
+  t.mock.method(fs, 'openSync', (file, ...args) => {
+    if (interleave && String(file).includes('.lock.')) {
+      const change = interleave;
+      interleave = null;
+      change();
+    }
+    return original(file, ...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  for (const change of ['withdraw', 'attest', 'plan', 'dispute', 'outcome', 'revoked']) {
+    const pr = 460 + ['withdraw', 'attest', 'plan', 'dispute', 'outcome', 'revoked'].indexOf(change);
+    writeLocalState(project, withCountedSupport(emptyState(pr, 'o/r'), head));
+    const target = recordFile(project, pr, 'o/r');
+    let bytes;
+    interleave = () => {
+      if (change === 'attest') {
+        recordPass(project, { pr, repo: 'o/r', head, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0 });
+        return;
+      }
+      const concurrent = readLocalState(project, pr, 'o/r');
+      if (change === 'withdraw') concurrent.passes.backer.verdicts = [];
+      if (change === 'plan') concurrent.planNote.passes.backer.reviewer = 'critic';
+      if (change === 'dispute') concurrent.disputes.items[0].answers = ['another-recording'];
+      if (change === 'outcome') concurrent.outcome.at = 'another-completion';
+      if (change === 'revoked') concurrent.outcome.status = 'incomplete';
+      writeLocalState(project, concurrent);
+      bytes = fs.readFileSync(target, 'utf8');
+    };
+    const run = () => recordPass(project, { pr, repo: 'o/r', head, pass: 'unrelated', reviewer: 'other', findings: 0, fixed: 0 });
+    if (['withdraw', 'attest'].includes(change)) {
+      run();
+      const saved = readLocalState(project, pr, 'o/r');
+      assert.equal(saved.outcome.status, 'incomplete', 'the opening read still had support; only the locked decision sees withdrawal');
+      assert.deepEqual(saved.passes.backer.verdicts, []);
+      assert.ok(saved.passes.unrelated, 'the independent attest itself was retained');
+    } else {
+      assert.throws(run, /changed while.*run.*again/iu, change);
+      assert.equal(fs.readFileSync(target, 'utf8'), bytes, 'unsafe authority reconciliation writes nothing');
+    }
+    assert.equal(interleave, null, 'the independent write occurred');
   }
 });
 

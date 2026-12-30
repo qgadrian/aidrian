@@ -5,7 +5,7 @@ import test from 'node:test';
 
 import { reviewProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { lastSignoff } from '../plugins/aidrian/lib/review-gate.mjs';
-import { answersFor } from '../plugins/aidrian/lib/review/flows.mjs';
+import { answersFor, citationProblem, flowState } from '../plugins/aidrian/lib/review/flows.mjs';
 import { recordFindings } from '../plugins/aidrian/lib/review/findings.mjs';
 import { postedCopy } from '../plugins/aidrian/lib/review/publish.mjs';
 import { recordOverrule, recordPass } from '../plugins/aidrian/lib/review/run.mjs';
@@ -16,6 +16,62 @@ const AGENTS = ['agent:code-reviewer', 'agent:security-engineer'];
 const answer = (verdict) => ({ flow: 'booking', invariant: 'unspecified', verdict, evidence: 'src/booking/a.js:1', reason: 'it saves with no lock' });
 // The independent model, which reads the whole change again after any push, answering `verdict`.
 const engine = (verdict) => async () => ({ status: 'done', findings: [], verdicts: [answer(verdict)], dropped: [] });
+
+test('withdrawing independent support reopens genuinely completed own-head and carried overrulings', async (t) => {
+  const flows = { booking: { files: ['src/booking/**'], require: AGENTS } };
+  // process-proof: real review steps must validate the citations, complete the dispute, and carry its ruling over history.
+  const r = repo(t, { baseConfig: { version: 1, github: { maxReviewRounds: 5 }, review: { flows } }, change: (write) => write('src/booking/a.js', '1\n') });
+  const first = await r.step({ exec: engine('cannot_verify') });
+  const backer = first.dispatch.find((pass) => pass.agent === 'code-reviewer');
+  for (const pass of first.dispatch) {
+    recordPass(r.project, { pr: 7, repo: 'o/r', pass: pass.pass, head: first.head, reviewer: pass.agent, findings: 0, fixed: 0,
+      verdictsText: pass === backer ? holdsAll(pass, 'src/booking/a.js:1') : JSON.stringify([answer('violated')]) });
+  }
+  assert.equal((await r.step({ exec: engine('cannot_verify') })).status, 'fix_required');
+  recordOverrule(r.project, { pr: 7, repo: 'o/r', flow: 'booking', invariant: 'unspecified', head: first.head, by: 'Tester', reason: 'caller locks' });
+  assert.equal((await r.step({ exec: engine('cannot_verify') })).status, 'received');
+  const own = readLocalState(r.project, 7);
+  // A second genuine completion backs the same violation with not_affected, rather than fabricated authority.
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: backer.pass, head: first.head, reviewer: backer.agent, findings: 0, fixed: 0,
+    verdictsText: JSON.stringify([answer('not_affected')]) });
+  assert.equal((await r.step({ exec: engine('cannot_verify') })).status, 'received');
+  r.write('src/app.js', 'export const app = 2;\n');
+  r.commit();
+  assert.equal((await r.step({ exec: engine('cannot_verify') })).status, 'received');
+  const carried = readLocalState(r.project, 7);
+  assert.equal(carried.disputes.items[0].carried_from, first.head);
+  const target = recordFile(r.project, 7, 'o/r');
+  for (const [label, completed] of [['own head', own], ['carry', carried]]) {
+    const backing = completed.passes[backer.pass];
+    const verdicts = Object.values(completed.passes).flatMap((pass) => pass.verdicts.map((verdict) => ({ ...verdict, reviewer: pass.reviewer })));
+    assert.deepEqual([...new Set(verdicts.filter((v) => ['holds', 'not_affected'].includes(v.verdict)).map((v) => v.reviewer))], [backer.agent], 'no third reviewer can hide withdrawal of the only independent support');
+    assert.equal(backing.verdicts[0].verdict, label === 'carry' ? 'not_affected' : 'holds');
+    assert.equal(flowState([{ id: 'unspecified' }], verdicts, (evidence) => citationProblem(evidence, { root: r.project.root, head: completed.outcome.head }), new Set(['unspecified'])).signed, true, label);
+    for (const [name, replacement, reviewer, expected] of [
+      ['cannot verify', [answer('cannot_verify')], backer.agent, 'incomplete'],
+      ['empty', [], backer.agent, 'incomplete'],
+      ['omitted', null, backer.agent, 'incomplete'],
+      ['changed citation', backing.verdicts.map((v) => ({ ...v, evidence: 'src/booking/a.js:2' })), backer.agent, 'incomplete'],
+      ['lost reviewer independence', backing.verdicts, 'security-engineer', 'incomplete'],
+      ['identical support', backing.verdicts, backer.agent, 'received'],
+    ]) {
+      await t.test(`${label}: ${name}`, () => {
+        writeFileSync(target, JSON.stringify(completed));
+        recordPass(r.project, { pr: 7, repo: 'o/r', pass: backer.pass, head: backing.head, reviewer, findings: 0, fixed: 0,
+          verdictsText: replacement === null ? null : JSON.stringify(replacement) });
+        const saved = readLocalState(r.project, 7);
+        assert.equal(saved.outcome.status, expected);
+        assert.notEqual(saved.passes[backer.pass].recording, backing.recording, 'identical backing is allowed a fresh recording');
+        assert.deepEqual(saved.overrulings, completed.overrulings, 'no ruling is deleted or replaced');
+        assert.ok(answersFor(saved, saved.overrulings[0], true), 'the violated identities did not change');
+        if (['cannot verify', 'empty', 'omitted'].includes(name)) {
+          const current = Object.values(saved.passes).flatMap((pass) => pass.verdicts.map((verdict) => ({ ...verdict, reviewer: pass.reviewer })));
+          assert.equal(flowState([{ id: 'unspecified' }], current, () => null, new Set(['unspecified'])).signed, false, 'the ruling alone cannot close this invariant');
+        }
+      });
+    }
+  }
+});
 
 test('an overrule carries over a push that touches nothing the flow covers, and a new violated verdict asks again', async (t) => {
   const flows = { booking: { files: ['src/booking/**'], require: AGENTS } };
@@ -75,7 +131,7 @@ test('an overrule carries over a push that touches nothing the flow covers, and 
   assert.equal(reviewProblem(state, pushed), null, 'auto-merge reads the finished review, as it does with a ruling on its own head');
   recordPass(r.project, { pr: 7, repo: 'o/r', pass: other.pass, head: pushed, reviewer: other.agent, findings: 0, fixed: 0,
     verdictsText: JSON.stringify([answer('holds')]) });
-  assert.equal(readLocalState(r.project, 7).outcome.status, 'received', 'the completed carry survives an unrelated attestation too');
+  assert.equal(readLocalState(r.project, 7).outcome.status, 'incomplete', 'reattesting backing evidence on a different head needs the next step to validate it');
 
   r.write('src/app.js', 'export const app = 3;\n');
   const again = r.commit();

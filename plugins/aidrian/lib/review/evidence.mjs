@@ -13,11 +13,32 @@ import { isObject } from '../fs.mjs';
 import { FINISHED, sameCommit, SHA_FULL } from './state.mjs';
 import { captureKeys, readManifest } from './visual.mjs';
 import { runPlanCommand } from './base-worktree.mjs';
+import { listOf, notedPlan } from './findings.mjs';
+
+// Detached support identities, not new citation validation. The completed step checked the evidence; a changed
+// citation cannot borrow that check, even if another backer remains, because the snapshot does not name which won.
+// Recording ids and prose reasons are deliberately absent: only violated recordings require exact id continuity.
+function rulingSupport(state, { flow, invariant }) {
+  const rows = (notedPlan(state) ?? []).flatMap(({ id, reviewer }) =>
+    listOf(state.passes?.[id]?.verdicts).filter((v) => v?.flow === flow && v.invariant === invariant)
+      .map((verdict) => ({ id, reviewer, result: state.passes[id], verdict })));
+  const violators = new Set(rows.filter(({ verdict }) => verdict.verdict === 'violated').map(({ reviewer }) => reviewer));
+  return new Set(rows.filter(({ reviewer, verdict }) => textOf(reviewer) !== null && !violators.has(reviewer) &&
+    ['holds', 'not_affected'].includes(verdict.verdict) && textOf(verdict.evidence) !== null)
+    .map(({ id, reviewer, result, verdict }) => JSON.stringify([id, reviewer, result.reviewer, result.head, verdict.verdict, verdict.evidence])));
+}
+
+// Capture before recordFindings or releaseHolds mutates a pass. Only already-counted pairs establish this baseline.
+export function completedRulingSupport(state) {
+  return new Map(listOf(state.disputes?.items)
+    .filter((pair) => isObject(pair) && completedRulingAnswers(state, { ...pair, head: state.outcome?.head }))
+    .map((pair) => [JSON.stringify([pair.flow, pair.invariant]), rulingSupport(state, pair)]));
+}
 
 // Whether the completed step already counted a ruling for these exact recordings. Its head-bound snapshots,
 // not a raw ruling or today's switches, establish authority. A carry is counted only where that step named it.
 // Older snapshots lacking that evidence ask for another step; the live step's legacy interpretation stays unchanged.
-export function completedRulingAnswers(state, { head, flow, invariant }) {
+export function completedRulingAnswers(state, { head, flow, invariant }, support = null) {
   if (!FINISHED.has(state.outcome?.status) || !sameCommit(state.outcome?.head, head)) return false;
   const pair = (entry) => isObject(entry) && textOf(entry.flow) !== null && textOf(entry.invariant) !== null;
   const answers = (entry) => entry.answers === undefined ||
@@ -32,6 +53,11 @@ export function completedRulingAnswers(state, { head, flow, invariant }) {
   const matches = (entry) => entry.flow === flow && entry.invariant === invariant;
   const dispute = state.disputes.items.find(matches);
   if (!dispute || state.invariants.items.some(matches)) return false;
+  const before = support?.get(JSON.stringify([flow, invariant]));
+  if (before) {
+    const now = rulingSupport(state, { flow, invariant });
+    if ([...before].some((entry) => !now.has(entry))) return false;
+  }
   if (!carried(dispute) && !answersFor(state, dispute, false)) return false;
   const from = carried(dispute) ? dispute.carried_from : head;
   return Array.isArray(state.overrulings) && state.overrulings.some((ruling) =>

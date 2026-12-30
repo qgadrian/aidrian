@@ -1552,6 +1552,17 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   and a Bash command by the paths it writes, such as `>`, `sed -i`, `cp`, `mv`, and `rm`.
 - Unlike that rule, it follows each `cd`, and reads the command line of `sh -c` and `bash -c`.
   After a `cd` to a folder it cannot name, such as `cd "$dir"`, a relative path counts when its name is one of the files or the project folder.
+- It also reads attached heredoc and here-string input of a shell recognized as reading stdin. A quoted body fed to
+  `bash` is code; the same body fed to `cat`, or protected path names printed by `echo`, stay data. A shell given a
+  script operand or `-c` does not execute its redirected body merely because it exists. Direct writes use the shell
+  invocation's wrapper directory, retain the possible locations after a failed `cd`, and do not let a child's
+  directory changes move later parent commands. Recognized interpreter code nested in that input keeps the
+  interpreter policy below.
+  This read conservatively enumerates attached bodies, including bodies for named descriptors; it does not simulate
+  final stdin redirection precedence, reconstruct pipeline input, load scripts, or infer dynamic input. It shares the
+  existing six-level traversal bound and deadline policy. Only the config guard's shared target reader opts into this
+  behavior; guards using its targets inherit the improved visibility without changing their protected files or
+  enforcement contexts. The main-checkout write reader's default shell-input limitation remains unchanged.
 - An interpreter given code on its command line or its input, such as `python3 -c`, `node -e`, `perl -e`, `ruby -e`, or a heredoc,
   counts as a write to each of the files its code or its other words name, whatever the code calls.
   Only code that is nothing but reads runs: in Python `json.load(open(p))` and `open(p).read()`,

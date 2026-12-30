@@ -44,6 +44,29 @@ function fixture(t, config = { version: 1, git: { mainCheckout: { guard: true } 
 
 const edit = (file, cwd, tool = 'Edit') => checkTool({ tool_name: tool, tool_input: { file_path: file }, cwd }, { env: ENV });
 
+test('shell-input writes are explicit opt-in and retain directory target provenance', () => {
+  const command = "env -C /project/sub bash <<'EOF'\nrm a\nEOF\nrm parent";
+  assert.deepEqual(bashWrites(command, '/project').map(row => row.files), [['/project/parent']]);
+  assert.deepEqual(bashWrites(command, '/project', { shells: true }).map(row => row.files), [['/project/parent']], 'inline opt-in is not stdin opt-in');
+  const rows = bashWrites(command, '/project', { shellInputs: true });
+  assert.deepEqual(rows.map(row => row.files), [['/project/sub/a'], ['/project/parent']]);
+  assert.equal(rows[0].unsure, false);
+  assert.deepEqual(rows[0].via.map(token => token.text), ['/project/sub']);
+  assert.deepEqual(rows[1].via, []);
+  const moved = bashWrites("cd sub; bash <<'EOF'\nrm a\nEOF", '/project', { shellInputs: true, followCd: true })[0];
+  assert.deepEqual(moved.files, ['/project/a', '/project/sub/a']);
+  assert.equal(moved.cds[0].shown, 'cd sub');
+  const unknown = bashWrites("bash <<'EOF'\ncd \"$unknown\"; rm a\nEOF", '/project', { shellInputs: true, followCd: true })[0];
+  assert.equal(unknown.unsure, true);
+  assert.deepEqual(unknown.files, ['/project/a']);
+  const isolated = bashWrites("bash <<'EOF'\ncd sub; rm child\nEOF\nrm parent", '/project', { shellInputs: true, followCd: true });
+  assert.deepEqual(isolated.map(row => row.files), [['/project/child', '/project/sub/child'], ['/project/parent']]);
+  const glob = bashWrites("env -C /elsewhere bash <<'EOF'\nrm a*\nEOF", '/project', { shellInputs: true, globs: true })[0];
+  assert.deepEqual(glob.dirs, ['/elsewhere']);
+  assert.equal(glob.glob, true);
+  assert.equal(glob.unsure, false);
+});
+
 test('main-checkout guards read ordered heredoc expansion and intentional shell input, not quoted data', async (t) => {
   const { repo } = fixture(t);
   for (const [name, command, denied] of [

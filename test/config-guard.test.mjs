@@ -7,7 +7,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS } from '../plugins/aidrian/lib/config-guard.mjs';
+import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS, writeLimitDenial, writesNothing, writeTargets } from '../plugins/aidrian/lib/config-guard.mjs';
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
@@ -84,12 +84,87 @@ test('interpreter input retains quoted second bodies and tab-stripped code indep
   }
 });
 
+test('config shell-input traversal preserves execution, directory ownership and nested interpreter policy', async (t) => {
+  const { dir } = project(t);
+  const shell = body => `bash <<'SCRIPT'\n${body}\nSCRIPT`;
+  const at = command => verdict(dir, subagent(dir, 'Bash', { command }));
+  assert.match(at('rm .aidrian/config.json') ?? '', /sets this project's agent gates/u, 'setup: ordinary protected write');
+  assert.equal(at('cat .aidrian/config.json'), null, 'setup: ordinary read');
+  const cases = [
+    ['single quoted body', shell('rm .aidrian/config.json'), true],
+    ['here-string', "sh -s <<< 'rm .aidrian/config.json'", true],
+    ['same quoted data', "cat <<'SCRIPT'\nrm .aidrian/config.json\nSCRIPT", false],
+    ['words in echo', shell("echo 'rm .aidrian/config.json'"), false],
+    ['words in printf', shell("printf '%s' 'rm .aidrian/config.json'"), false],
+    ['words in comment', shell('# rm .aidrian/config.json'), false],
+    ['script operand', "bash script.sh <<'SCRIPT'\nrm .aidrian/config.json\nSCRIPT", false],
+    ['inline operand ignores stdin', "bash -c 'echo ok' <<'SCRIPT'\nrm .aidrian/config.json\nSCRIPT", false],
+    ['inline still executes', "bash -c 'rm .aidrian/config.json' <<'SCRIPT'\necho ok\nSCRIPT", true],
+    ['wrapper directory', `env -C ${dir}/.aidrian ${shell('rm config.json')}`, true],
+    ['wrapper unrelated directory', `env -C ${dir}/src ${shell('rm config.json')}`, false],
+    ['cd failure retains old place', `cd src && ${shell('rm .aidrian/config.json')}`, true],
+    ['child cd then parent write', `${shell('cd src')}\nrm .aidrian/config.json`, true],
+    ['child cd target', shell('cd .aidrian && rm config.json'), true],
+    ['subshell restored in child', shell('(cd src); rm .aidrian/config.json'), true],
+    ['unknown child folder', shell('cd "$UNKNOWN" && rm .aidrian/config.json'), true],
+    ['absolute protected path', shell(`rm ${dir}/.aidrian/config.json`), true],
+    ['unrelated absolute path', shell(`rm ${dir}/src/unrelated.txt`), false],
+    ['glob', shell('rm .aidrian/conf*.json'), true],
+    ['git restoration', shell('git restore .aidrian/config.json'), true],
+    ['inline feeds input shell', 'bash -c "sh -s <<< \'rm .aidrian/config.json\'"', true],
+    ['input feeds inline shell', shell("sh -c 'rm .aidrian/config.json'"), true],
+    ['interpreter write inside input', shell("node -e \"require('fs').writeFileSync('.aidrian/config.json', '{}')\""), true],
+    ['interpreter read inside input', shell("node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8'))\""), false],
+    ['python input inside shell', shell("python3 - <<'PY'\nopen('.aidrian/config.json', 'w').write('{}')\nPY"), true],
+    ['opener before cd', `bash <<'SCRIPT'; cd src\nrm .aidrian/config.json\nSCRIPT`, true],
+    ['conservative attached fd bodies', "bash 3<<'A' <<'B'\nrm .aidrian/config.json\nA\necho ok\nB", true],
+    ['trailing substitution has no input segment', "bash <<'A'; <<B\necho ok\nA\n$(rm .aidrian/config.json)\nB", true],
+  ];
+  for (const [name, command, denied] of cases) {
+    await t.test(name, () => {
+      const answer = at(command);
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+  await t.test('main session keeps its existing permission', () => {
+    assert.equal(verdict(dir, { cwd: dir, tool_name: 'Bash', tool_input: { command: shell('rm .aidrian/config.json') } }), null);
+  });
+  const nested = (body, depth) => {
+    for (let i = 0; i < depth; i += 1) body = `bash <<'LEVEL${i}'\n${body}\nLEVEL${i}`;
+    return body;
+  };
+  await t.test('existing six-level boundary reads direct writes', () => assert.match(at(nested('rm .aidrian/config.json', 6)) ?? '', /sets this project's agent gates/u));
+  await t.test('existing depth bound does not invent a seventh body', () => assert.equal(at(nested('rm .aidrian/config.json', 7)), null));
+  await t.test('nested interpreter follows the same shell-input depth boundary', () => {
+    const body = "node -e \"require('fs').writeFileSync('.aidrian/config.json', '{}')\"";
+    assert.match(at(nested(body, 6)) ?? '', /sets this project's agent gates/u);
+    assert.equal(at(nested(body, 7)), null);
+  });
+  await t.test('machine switches keep their agent and attended-main policy', () => {
+    const found = findProject(dir);
+    const settings = loadConfig(found).config;
+    const input = subagent(dir, 'Bash', { command: shell('rm .aidrian.local.json') });
+    assert.ok(machineSwitchWriteDenial(input, found, settings));
+    assert.equal(machineSwitchWriteDenial({ ...input, agent_id: undefined }, found, settings), null);
+  });
+  await t.test('shared target count and empty-write policy retain their boundaries', () => {
+    const input = subagent(dir, 'Bash', { command: shell(`rm ${Array.from({ length: 1025 }, (_, i) => `f${i}`).join(' ')}`) });
+    assert.equal(writeTargets(input).files.length, 1025);
+    assert.match(writeLimitDenial(input, loadConfig(findProject(dir)).config)?.reason ?? '', /at most 1024/u);
+    assert.equal(writesNothing({ tool_name: 'Read', tool_input: { file_path: '.aidrian/config.json' }, cwd: dir }), true);
+    assert.equal(writesNothing(subagent(dir, 'Bash', { command: shell('echo ok') })), false, 'shell calls still consume guard budget');
+  });
+});
+
 test('config guard reads ordered body expansions and shell input without executing quoted data', async (t) => {
   const { dir } = project(t);
   for (const [name, command, denied] of [
     ['expanding second body', 'cat <<A <<B\nfirst\nA\n# $(rm .aidrian/config.json)\nB', true],
     ['quoted data', "cat <<A <<'B'\nfirst\nA\n$(rm .aidrian/config.json)\nB", false],
+    ['quoted shell input', "bash <<A <<'B'\nfirst\nA\nrm .aidrian/config.json\nB", true],
     ['exact delimiter', 'cat <<EOF\n EOF\n# $(rm .aidrian/config.json)\nEOF', true],
+    ['tab stripped input', "bash <<-'EOF'\n\trm .aidrian/config.json\n\tEOF", true],
   ]) {
     await t.test(name, () => {
       const answer = verdict(dir, subagent(dir, 'Bash', { command }));
@@ -1251,6 +1326,17 @@ test('a subagent may not write in the handoff continuation store, with or withou
     t.after(() => rmSync(state, { recursive: true, force: true }));
     const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
     const label = (toolInput) => `${config.agents ? 'gates' : 'no gates'}: ${JSON.stringify(toolInput)}`;
+    await t.test(`shell-input continuation store: ${config.agents ? 'gated' : 'ungated'}`, async () => {
+      const command = `bash <<'EOF'\nrm ${store}/armed-s1.json\nEOF`;
+      const input = subagent(dir, 'Bash', { command });
+      const blocked = await run(input);
+      assert.equal(blocked.status, 2);
+      assert.match(blocked.stderr, /the handoff continuation store/u);
+      assert.equal((await run({ ...input, agent_id: undefined, agent_type: undefined })).status, 0, 'main permission unchanged');
+    });
+    await t.test(`quoted continuation data: ${config.agents ? 'gated' : 'ungated'}`, async () => {
+      assert.equal((await run(subagent(dir, 'Bash', { command: `cat <<'EOF'\nrm ${store}/armed-s1.json\nEOF` }))).status, 0);
+    });
     for (const [tool, toolInput] of [
       ['Write', { file_path: path.join(store, 'armed-s1.json'), content: '{}' }],
       ['Edit', { file_path: path.join(store, 'from-s1.json'), old_string: '1', new_string: '2' }],

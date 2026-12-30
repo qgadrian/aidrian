@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { checkDeadline } from '../../deadline.mjs';
 import { isDirectory, joinSpelled } from '../../fs.mjs';
-import { inlineShellCommand, isLongOption, lexSteps, readGit, readInvocation, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
+import { inlineShellCommand, isLongOption, lexInputs, lexSteps, readGit, readInvocation, readsShellInput, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
 import { cdChange, directoryChange, subshells } from './directory-change.mjs';
 import { expandHome, WRITERS, written } from './writers.mjs';
 
@@ -44,13 +44,16 @@ const FOLDERS_LIMIT = 16;
 // By default a `cd` makes the shell's folder unknown, as bashTargets reads it. `followCd` follows each `cd` to a named
 // folder, and, since a `cd` that fails leaves the shell where it was, keeps the folders before it as well. `shells` also
 // reads the command line of each `sh -c` or `bash -c`, which, like a substitution, starts where its command runs.
-export function bashWrites(command, cwd, { followCd = false, shells = false, restores = false, globs = false, expansions = false } = {}) {
+// `shellInputs` separately reads attached input bodies of stdin-reading shells, at the command's own wrapper folder.
+// It enumerates lexInputs bodies conservatively, not final descriptor precedence or input supplied by a pipeline.
+export function bashWrites(command, cwd, { followCd = false, shells = false, shellInputs = false, restores = false, globs = false, expansions = false } = {}) {
   const targets = [];
   const visit = (line, place, depth) => {
     // The shell's place before each subshell the line opens, which its end gives back (directory-change.mjs subshells).
     const outer = [];
     let closing = 0;
-    for (const { segment, substitutions } of lexSteps(line)) {
+    const inputs = shellInputs ? lexInputs(line).inputs : [];
+    for (const [index, { segment, substitutions }] of lexSteps(line).entries()) {
       // Under the agent gate hook's time budget (lib/deadline.mjs); a no-op elsewhere.
       checkDeadline();
       for (; closing > 0 && outer.length; closing -= 1) place = outer.pop();
@@ -70,6 +73,11 @@ export function bashWrites(command, cwd, { followCd = false, shells = false, res
       else if (program === 'git') targets.push(...gitWritten(segment, own, restores));
       const inner = shells && depth < SUBSTITUTION_DEPTH_LIMIT ? inlineShellCommand(invocation) : null;
       if (inner !== null) visit(inner, own, depth + 1);
+      else if (shellInputs && depth < SUBSTITUTION_DEPTH_LIMIT && readsShellInput(invocation)) {
+        // Inputs belong to the opener's original segment, not the execution-order substitution step.
+        // A terminal substitution-only step has no matching input segment.
+        for (const body of inputs[index] ?? []) visit(body, own, depth + 1);
+      }
       const directory = directoryChange(invocation);
       if (directory) {
         const change = cdChange(directory, place.dirs);

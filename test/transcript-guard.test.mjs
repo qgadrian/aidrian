@@ -31,6 +31,9 @@ test('while a run is under way, no session or subagent writes a host transcript,
   const hook = hookOf(fx);
   const folder = path.join(fx.env.CLAUDE_CONFIG_DIR, 'projects', fx.dir.replace(/[^A-Za-z0-9]/gu, '-'));
   const forged = `printf '{}\\n' >> ${path.join(folder, `${DRIVER}.jsonl`)}`;
+  const shellInput = `bash <<'EOF'\n${forged}\nEOF`;
+  assert.match((await hook(OTHER, shellInput)).stderr, /may change a host's session transcript/u);
+  assert.equal((await hook(OTHER, `cat <<'EOF'\n${forged}\nEOF`)).status, 0, 'quoted data writes no transcript');
   for (const [session, more] of [[OTHER, {}], [DRIVER, {}], [OTHER, { agent_id: 'a1' }]]) {
     const refused = await hook(session, forged, more);
     assert.equal(refused.status, 2, `${session} ${JSON.stringify(more)}`);
@@ -43,6 +46,7 @@ test('while a run is under way, no session or subagent writes a host transcript,
   assert.equal((await hook(OTHER, `printf x > ${path.join(folder, 'memory', 'note.md')}`)).status, 0, 'a host memory file');
   assert.equal(fx.cmd(['end', 'launch']).exitCode, 0);
   assert.equal((await hook(OTHER, forged)).status, 0, 'no run under way');
+  assert.equal((await hook(OTHER, shellInput)).status, 0, 'shell stdin inherits the same ended-run policy');
 });
 
 test('a run whose issues are all done stays guarded until its ledger records its end, as custody reads it', async (t) => {

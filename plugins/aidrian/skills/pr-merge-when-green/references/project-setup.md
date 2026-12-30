@@ -44,8 +44,8 @@ A merge no Human asked for cannot reach any of this: auto-merge stays off in suc
 condition is the default branch naming a required check, and this key names none — so `requiredChecks` must be empty
 beside it, which is a config error when it is not. Only the declaration tells a repository with no checks from one
 whose workflows are merely late to register, so never infer it from a wait; and no branch grants it to itself, since
-the command counts it only where the branch this pull request merges into commits it too, in that commit's own project
-folder. A check the forge does report there, such as a deploy app's status, is judged by these lists as always
+the command counts it only where the base commit the forge names for this pull request commits it too, in that
+commit's own project folder. A check the forge does report there, such as a deploy app's status, is judged by these lists as always
 (docs/config.md § No forge checks).
 
 ## Auto-merge

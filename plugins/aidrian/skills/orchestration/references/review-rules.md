@@ -83,7 +83,8 @@ It is no draft rule, so it does not arrive as `unproven`: a head with no row at 
 Without that declaration the same head is exit 3, the read with no answer it has always been — a repository whose
 workflows are merely late to register answers exactly as one that has none, so only the declaration tells them apart.
 No step infers it, and no branch grants it to itself: the command takes the key from the checkout it runs in, as it
-takes the three check lists, and counts it only where the branch this pull request merges into commits it too.
+takes the three check lists, and counts it only where the base commit the forge names for this pull request commits it
+too.
 
 ## A ready pull request
 

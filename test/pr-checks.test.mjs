@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -307,7 +307,7 @@ test('a repository that declares it runs no check on the forge reads apart from 
   const counted = { draft: false, sha: head, declared: true };
   const mergeable = { mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head };
   // The view the forge gives for a head no check reported: the rollup is a list, and it is empty.
-  const none = { ...mergeable, statusCheckRollup: [], isDraft: false, url: 'https://github.com/acme/notes/pull/7' };
+  const none = { ...mergeable, statusCheckRollup: [], isDraft: false, url: 'https://github.com/acme/notes/pull/7', baseRefOid: 'e'.repeat(40) };
   const declared = { ...DEFAULTS.github, checks: 'none', requiredChecks: [] };
   const reason = 'no check on the forge, which config.json github.checks "none" declares this repository runs: '
     + 'nothing here proves this head, so the project\'s own CI is the evidence';
@@ -358,7 +358,7 @@ test('a repository that declares it runs no check on the forge reads apart from 
   // own, and a repository that expects checks asks for neither.
   asked.length = 0;
   assert.equal(verdictNow(forge([], none), 7, null, declared, counted).result.verdict, 'unchecked');
-  assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup,isDraft,url']]);
+  assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup,isDraft,url,baseRefOid']]);
   asked.length = 0;
   assert.deepEqual(verdictNow(forge([], none), 7, null, DEFAULTS.github, plain), { error: 'gh returned no checks for this pull request' });
   assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid']]);
@@ -403,7 +403,8 @@ test('a repository that declares it runs no check on the forge reads apart from 
   const pulls = [];
   assert.equal(await runChecks(['7'], config, forge([], { ...none, baseRefName: 'release/8' }), () => [],
     { baseDeclines: (pull) => { pulls.push(pull); return null; } }), 0);
-  assert.deepEqual(pulls, [{ baseRefName: 'release/8', url: 'https://github.com/acme/notes/pull/7' }]);
+  assert.deepEqual(pulls, [{ baseRefName: 'release/8', baseRefOid: 'e'.repeat(40), url: 'https://github.com/acme/notes/pull/7' }],
+    'the base commit the forge names rides with the branch, so the policy is read at that very commit');
   // The verdict has an exit of its own in the table every skill`s rows are held against, and it is 0: nothing on the
   // forge holds this head up. `github.reviewer` "none" ends `aidrian pr await-review` at exit 0 the same way.
   assert.equal(EXIT_BY_VERDICT.unchecked, 0);
@@ -415,55 +416,111 @@ test('the no-checks declaration counts only where the base branch commits it, re
   // of the policy can only hold a head back - a check list a branch edits names more checks to pass, or fewer, and a
   // head no named check passed on is `unproven`, never ready - while this key lifts a refusal, so it is read as a
   // ceiling key is: the base branch must commit it too.
-  const project = { root: '/repo', paths: { config: '.aidrian/config.json' } };
+  const project = { root: '/repo', paths: { config: 'notes/.config.json' } };
   const commit = 'a'.repeat(40);
-  const pull = { baseRefName: 'release/8', url: 'https://github.com/acme/notes/pull/7' };
-  // The git seam: the ref read, then the file read. Each case replaces what one of them answers.
-  const gitFor = (refs, files) => (args) => {
-    const [verb] = args;
-    if (verb === 'show-ref') return refs[args.at(-1)] ?? { status: 1, stdout: '', stderr: '' };
-    return files[args[1]] ?? { status: 128, stdout: '', stderr: `fatal: path does not exist in '${commit}'` };
-  };
+  const short = commit.slice(0, 7);
+  const at = `release/8 at ${short}`;
+  const pull = { baseRefName: 'release/8', baseRefOid: commit, url: 'https://github.com/acme/notes/pull/7' };
   const text = (github) => JSON.stringify({ version: 1, github });
-  const refs = { 'refs/remotes/origin/release/8': { status: 0, stdout: `${commit}\n`, stderr: '' } };
-  const files = { [`${commit}:.aidrian/config.json`]: { status: 0, stdout: text({ checks: 'none' }), stderr: '' } };
-  const seams = { git: gitFor(refs, files), configFile: () => '.aidrian/config.json', origin: () => 'git@github.com:acme/notes.git\n' };
-  assert.equal(baseDeclinesNoChecks(project, pull, seams), null, 'the branch it merges into commits it, so the declaration counts');
+  // The git seam, by the call each case is about: the origin read, the commit this checkout has or lacks, and the file
+  // at that commit. `git show` exits 128 for a path a commit has not got, as it does for its other fatal errors.
+  const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+  const gitFor = (over = {}) => (args) => {
+    const key = { 'rev-parse': 'object', config: 'remote.origin.url' }[args[0]] ?? args[1];
+    const answers = {
+      'remote.origin.url': ok('git@github.com:acme/notes.git\n'),
+      object: ok(`${commit}\n`),
+      [`${commit}:./notes/.config.json`]: ok(text({ checks: 'none' })),
+      ...over,
+    };
+    return answers[key] ?? { status: 128, stdout: '', stderr: `fatal: path does not exist in '${commit}'` };
+  };
+  // Each read answers as the production reader does, a git result and not a string: a seam that answered the origin
+  // with a string is what hid the reader's shape. The case below this one runs the origin reader itself.
+  const seams = (over) => ({
+    git: gitFor(over),
+    configFile: () => 'notes/.config.json',
+    origin: (root) => gitFor(over)(['config', '--get', 'remote.origin.url'], root),
+  });
+  assert.equal(baseDeclinesNoChecks(project, pull, seams()), null, 'the commit it merges into commits the key, so the declaration counts');
   // The branch read is the pull request's own, not the checkout's default: a release branch that expects checks is the
   // answer for a pull request onto it, whatever the default branch declares.
-  assert.equal(baseDeclinesNoChecks(project, pull, { ...seams, git: gitFor(refs, { [`${commit}:.aidrian/config.json`]: { status: 0, stdout: text({ requiredChecks: ['Tests'] }), stderr: '' } }) }),
-    'release/8 does not commit github.checks "none", and a branch does not lift this gate by itself');
-  assert.equal(baseDeclinesNoChecks(project, { ...pull, baseRefName: 'main' }, seams),
-    'this checkout has no refs/remotes/origin/main: fetch it, or run the command from a checkout that tracks main',
-    'the ref of the branch this pull request merges into, and no other');
-  assert.equal(baseDeclinesNoChecks(project, { ...pull, baseRefName: ' ' }, seams), 'the pull request named no base branch to read it from');
+  assert.equal(baseDeclinesNoChecks(project, pull, seams({ [`${commit}:./notes/.config.json`]: ok(text({ requiredChecks: ['Tests'] })) })),
+    `${at} does not commit github.checks "none", and a branch does not lift this gate by itself`);
+  // The commit is the forge's `baseRefOid`, so a checkout whose tracking ref predates the branch revoking the key
+  // cannot answer from the policy it had then: it is told to fetch the one commit the answer is about.
+  assert.equal(baseDeclinesNoChecks(project, pull, seams({ object: { status: 1, stdout: '', stderr: '' } })),
+    `this checkout does not have ${at}, the commit the pull request merges into: run git fetch origin release/8`);
+  for (const missing of [{ baseRefName: ' ' }, { baseRefOid: null }, { baseRefOid: 'HEAD' }, { baseRefOid: commit.slice(1) }]) {
+    assert.equal(baseDeclinesNoChecks(project, { ...pull, ...missing }, seams()),
+      'the pull request named no base branch and commit to read the declaration at', JSON.stringify(missing));
+  }
   // A clone with a fork and an upstream has a branch of that name on each, and gh's default repository can be the other
   // one, so a pull request this checkout's origin does not serve is declined rather than confirmed against its branch.
-  assert.match(baseDeclinesNoChecks(project, { ...pull, url: 'https://github.com/upstream/notes/pull/7' }, seams) ?? '',
+  assert.match(baseDeclinesNoChecks(project, { ...pull, url: 'https://github.com/upstream/notes/pull/7' }, seams()) ?? '',
     /^this checkout's origin does not serve github\.com\/upstream\/notes, whose release\/8 the declaration must be committed on: run aidrian pr checks from a checkout of that repository$/u);
   for (const bad of [undefined, 'https://github.com/acme/notes/issues/7']) {
-    assert.match(baseDeclinesNoChecks(project, { ...pull, url: bad }, seams) ?? '', /^this checkout's origin does not serve the pull request's repository/u, String(bad));
+    assert.match(baseDeclinesNoChecks(project, { ...pull, url: bad }, seams()) ?? '', /^this checkout's origin does not serve the pull request's repository/u, String(bad));
   }
-  assert.match(baseDeclinesNoChecks(project, pull, { ...seams, origin: () => null }) ?? '', /^this checkout's origin does not serve github\.com\/acme\/notes/u,
-    'and a checkout with no origin to compare confirms nothing');
-  // Every read that failed says which read it was, and none of them reads as a base that did not declare it.
-  assert.match(baseDeclinesNoChecks(project, pull, { ...seams, git: gitFor({ 'refs/remotes/origin/release/8': { status: 128, stdout: '', stderr: 'fatal: not a git repository\nmore' } }, files) }) ?? '',
-    /^refs\/remotes\/origin\/release\/8 could not be read \(fatal: not a git repository\)$/u);
-  assert.match(baseDeclinesNoChecks(project, pull, { ...seams, configFile: () => { throw new Error('git ls-tree failed'); } }) ?? '',
-    /^the project folder release\/8 commits could not be read \(git ls-tree failed\)$/u);
-  assert.equal(baseDeclinesNoChecks(project, pull, { ...seams, configFile: () => null }),
-    'release/8 commits no project folder that this plugin reads, so it declares nothing');
-  assert.equal(baseDeclinesNoChecks(project, pull, { ...seams, git: gitFor(refs, {}) }),
-    'release/8 commits no .aidrian/config.json, so it declares nothing');
-  // A committed config that does not parse, is of another version, or holds the contradicting pair is a policy nobody
-  // can read as the team meant it: it says so, where it used to read as a base that simply did not declare the key.
-  for (const [body, why] of [['{ not json', /invalid JSON/u], [text({ checks: 'none', requiredChecks: ['Tests'] }), /github\.checks is "none" while/u]]) {
-    const broken = gitFor(refs, { [`${commit}:.aidrian/config.json`]: { status: 0, stdout: body, stderr: '' } });
-    const said = baseDeclinesNoChecks(project, pull, { ...seams, git: broken }) ?? '';
-    assert.match(said, /^release\/8's \.aidrian\/config\.json could not be read \(/u, said);
+  assert.match(baseDeclinesNoChecks(project, pull, seams({ 'remote.origin.url': { status: 1, stdout: '', stderr: '' } })) ?? '',
+    /^this checkout's origin could not be read \(git exited 1\)$/u, 'a checkout with no origin confirms nothing, and says which read said so');
+  assert.match(baseDeclinesNoChecks(project, pull, seams({ 'remote.origin.url': { status: 128, stdout: '', stderr: 'fatal: not a git repository\nmore' } })) ?? '',
+    /^this checkout's origin could not be read \(fatal: not a git repository\)$/u);
+  // Every read that failed says which read it was, and none of them reads as a base that did not declare the key: a
+  // commit this checkout cannot read, a project-folder pointer that does not answer, a file the read could not give.
+  assert.match(baseDeclinesNoChecks(project, pull, seams({ object: { status: 128, stdout: '', stderr: 'fatal: bad object\nmore' } })) ?? '',
+    new RegExp(`^${at} could not be read \\(fatal: bad object\\)$`, 'u'));
+  assert.match(baseDeclinesNoChecks(project, pull, { ...seams(), configFile: () => { throw new Error('git ls-tree failed'); } }) ?? '',
+    new RegExp(`^the project folder ${at} commits could not be read \\(git ls-tree failed\\)$`, 'u'));
+  assert.equal(baseDeclinesNoChecks(project, pull, { ...seams(), configFile: () => null }),
+    `the project folder pointer of ${at} names no folder this plugin reads, so it declares nothing`);
+  assert.equal(baseDeclinesNoChecks(project, pull, seams({ [`${commit}:./notes/.config.json`]: { status: 128, stdout: '', stderr: 'fatal: path does not exist' } })),
+    `${at} commits no notes/.config.json, so it declares nothing`);
+  assert.match(baseDeclinesNoChecks(project, pull, seams({ [`${commit}:./notes/.config.json`]: { status: 141, stdout: '', stderr: 'fatal: the read was stopped' } })) ?? '',
+    new RegExp(`^notes/\\.config\\.json of ${at} could not be read \\(fatal: the read was stopped\\)$`, 'u'),
+    'a read that failed is no commit without that file');
+  // The file is read from the project root, as `git show <commit>:./<path>` resolves it, so a project below the
+  // repository root reads its own file rather than the root project's.
+  const asked = [];
+  baseDeclinesNoChecks(project, pull, { ...seams(), git: (args, cwd) => { asked.push([args.join(' '), cwd]); return gitFor()(args); } });
+  assert.deepEqual(asked.at(-1), [`show ${commit}:./notes/.config.json --`, '/repo']);
+  // A committed config that does not parse, is of another version, or holds the contradicting pair - including a
+  // `requiredChecks` whose value failed its own check, which would otherwise fall back to the empty list and hide the
+  // contradiction - is a policy nobody can read as the team meant it, and says so.
+  const broken = [['{ not json', /invalid JSON/u], [text({ checks: 'none', requiredChecks: ['Tests'] }), /github\.checks is "none" while/u],
+    [text({ checks: 'none', requiredChecks: 'CI' }), /"github\.requiredChecks" must be/u]];
+  for (const [body, why] of broken) {
+    const said = baseDeclinesNoChecks(project, pull, seams({ [`${commit}:./notes/.config.json`]: ok(body) })) ?? '';
+    assert.match(said, new RegExp(`^notes/\\.config\\.json of ${at} could not be read \\(`, 'u'), said);
     assert.match(said, why, said);
   }
-  assert.equal(baseDeclinesNoChecks(null, pull, seams), 'no project folder here, so the base branch cannot be read');
+  assert.equal(baseDeclinesNoChecks(null, pull, seams()), 'no project folder here, so the base branch cannot be read');
+});
+
+test('the origin this checkout serves is read through the reader the command uses, not through a shape a test chose', (t) => {
+  // Review round 3, R3-7: `readOriginUrl` answers with a git result, and the reader took it for a string, so every
+  // production call compared an empty origin and declined before it read any policy - the declaration could never count
+  // anywhere. Every other case stubs that read, so only a real repository shows it: this one makes one, gives it the
+  // origin the pull request's url names, and lets the default reader answer.
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-origin-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => assert.equal(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status, 0, args.join(' '));
+  git('init', '-q');
+  git('remote', 'add', 'origin', 'git@github.com:acme/notes.git');
+  const commit = 'a'.repeat(40);
+  const pull = { baseRefName: 'main', baseRefOid: commit, url: 'https://github.com/acme/notes/pull/7' };
+  const project = { root: dir, paths: { config: '.config.json' } };
+  // The commit read and the file read are the stubs here, since this repository holds no such commit; the origin is
+  // the real one. A declination naming the origin would mean the reader is reading that answer wrongly again.
+  const answers = (args) => (args[0] === 'rev-parse'
+    ? { status: 0, stdout: `${commit}\n`, stderr: '' }
+    : { status: 0, stdout: JSON.stringify({ version: 1, github: { checks: 'none' } }), stderr: '' });
+  assert.equal(baseDeclinesNoChecks(project, pull, { git: answers, configFile: () => '.config.json' }), null,
+    'the origin this checkout really has serves the pull request, so the declaration counts');
+  // And the same repository pointed at another origin declines, so the comparison is doing the work.
+  git('remote', 'set-url', 'origin', 'git@github.com:upstream/notes.git');
+  assert.match(baseDeclinesNoChecks(project, pull, { git: answers, configFile: () => '.config.json' }) ?? '',
+    /^this checkout's origin does not serve github\.com\/acme\/notes/u);
 });
 
 test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {

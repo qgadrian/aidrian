@@ -34,7 +34,7 @@ export const bodies = {
     delivered: '18c23d9059263e13da17f59f8f494fe8cc3c4517e4b2ad1dc2359a42b93278d3' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
     shared: '87e0c1cf82c331f3d95043ffc5f8c2e92f251c234df58876f780e57e658679b1',
-    delivered: 'f753a1f1f2079e2c4987c19dd3db628c208ab48f661089eba0ecd2ee252ae9d1' },
+    delivered: 'c179ec871c3bda56a253edc44b2e59a2eefe59b1c89634563200539e2fce5f07' },
   'lesson-triage': { url: new URL('./skill-bodies/lesson-triage.md', import.meta.url),
     shared: 'f2f1e763a97c5727e11194e634028c45e189e39d58899bac06517f59a8267b21',
     delivered: '9608ac93bb12b5b99a98aef0a6c2ea6f16084a095a17a7887b59bd8df5520937' },

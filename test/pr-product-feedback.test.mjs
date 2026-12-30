@@ -712,9 +712,14 @@ test('--supersede names the head its read was of, and is refused when the head m
   // That read must still hold at the write, whatever the head says: another session writing the record in the window
   // is the write this read knows nothing about, so the second view stages one, and the lock finds the record changed.
   // The forge read stays outside the lock, so gh never holds the record past the wait another writer gives it.
+  // The lock the command takes, as it stands on disk: an unreleased generation of the record's own lock.
+  const folder = path.dirname(r.file);
+  const locked = () => readdirSync(folder).filter((name) => /^record\.json\.lock\.\d+$/u.test(name)).some((name) => !existsSync(path.join(folder, `${name}.released`)));
   let reads = 0;
+  let lockedDuringRead = null;
   const meanwhile = (args) => {
     if (args[0] === 'pr' && args[1] === 'view' && (reads += 1) === 2) {
+      lockedDuringRead = locked();
       const record = recordOf(r);
       writeFileSync(r.file, JSON.stringify({ ...record, items: [...record.items, { ...record.items[0], id: 'PF9', title: 'A gap another session recorded' }] }));
     }
@@ -725,6 +730,7 @@ test('--supersede names the head its read was of, and is refused when the head m
   assert.match(overtaken.err.join('\n'), /the record of #7 was written while this run read the head, so nothing was recorded/u);
   assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1', 'PF9'], 'the other session\'s record stands, with nothing of this run in it');
   assert.ok(recordOf(r).items.every(({ superseded }) => superseded === undefined), 'and nothing of it was retired');
+  assert.equal(lockedDuringRead, false, 'the forge read is taken without the record\'s lock, so gh never holds it');
 });
 
 // Neither flag of a supersede is ignored by the hand-over: a run that gave one would otherwise read the gate's receipt

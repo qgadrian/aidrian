@@ -670,6 +670,11 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   // write, as the merge's read of the audits must below, and any write to the record since it refuses rather than any
   // one shape of write. It is taken outside the lock on purpose: a forge read inside it would hold the record for as
   // long as gh takes, past the wait another writer gives the same lock.
+  // Accepted residual: a push that lands after this read while the run waits for the lock, where the lock's holder
+  // wrote nothing, leaves the record's bytes unchanged and goes unseen. The likely holder writes the record — an
+  // `answer`, a `recheck`, a `post` that posted, or another `record` — and the bytes check sees that. Closing the rest
+  // belongs with an immutable diff artifact carrying its own base and head, not with a third race at write time
+  // (docs/config.md#product-feedback).
   const stale = supersede ? recordText(file) : null;
   if (supersede) {
     const again = pullRequest(value, { forge, remotes });

@@ -1850,13 +1850,22 @@ as gh takes, past the wait another writer gives the same lock.
 In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).
 
-**Residual, stated rather than fixed.** `--read-head` binds the read to a commit id and to nothing else, so two things it cannot
-tell stay open. A pull request retargeted to another base keeps its head, so a read of the old comparison still passes;
+**Residuals, stated rather than fixed.** `--read-head` binds the read to a commit id and to nothing else, so two things it
+cannot tell stay open. A pull request retargeted to another base keeps its head, so a read of the old comparison still passes;
 and the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a read may be of a
 patch another call has since overwritten. Both are properties of what `diff` writes and of a read's own evidence, which this
 flag does not change: closing them takes an immutable diff artifact carrying its base and head, as an issue session's
 `product-feedback-<head>-<hash>.patch` already is, validated at record time. Until then a supersede trusts the session's word
 that its read is of the diff it names.
+
+The third is the window the two checks above leave between them: a push that lands after the second head read while the run
+waits for the lock, where the lock's holder wrote nothing, so the record's bytes are unchanged and the push goes unseen. A
+head read inside the lock closes it and holds the record for as long as gh takes, past the five seconds another writer waits
+for the same lock, which is the trade this pair of checks is the settled side of: the likely holder of that lock, an `answer`,
+a `recheck`, a `post` that posted, or another `record`, writes the record, and the bytes check sees it. The remaining path
+needs a holder that wrote nothing and a push in the same instant.
+Closing it for good belongs with the diff artifact above, where the read carries its own identity and no write-time race
+decides anything.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

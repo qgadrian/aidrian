@@ -336,11 +336,14 @@ export async function continuation(handoff, host, project, working, session = nu
 const continues = ({ route, how }) => ['clear', 'background', 'compact'].includes(route) && typeof how === 'string';
 const SET_UP = 'to write the brief and set up the continuation: its continue step prints what to tell the user. Say that in one line';
 // What the auto reminder adds on the background and compact routes, where nothing the Human types follows the turn's end.
+// The compact route carries the host's own `how`, which names the service it needs, and what to do when the gate finds
+// this session is not one that service serves: it prints `continue: none`, and nothing compacts.
 const GOES_ON = {
-  background: ': a new session goes on with the work in the background, and this one does nothing more',
-  compact: ': this session then compacts in place, when the host\'s service serves it, and goes on with a summary of its own conversation',
+  background: () => ': a new session goes on with the work in the background, and this one does nothing more',
+  compact: (how) => `: ${how}. When that step prints \`continue: none\` instead, as for a session the service does not serve, ` +
+    'nothing compacts this one: say what it prints, and promise no compaction',
 };
-const goesOn = (route) => (Object.hasOwn(GOES_ON, route) ? GOES_ON[route] : '');
+const goesOn = (route, how) => (Object.hasOwn(GOES_ON, route) ? GOES_ON[route](how) : '');
 const askHow = (how) => `Say in it what a handoff takes from them: ${how}. `;
 
 // The message that sends the agent back for one more turn, in `ask` or `auto` mode. Doing nothing is a valid answer.
@@ -352,7 +355,7 @@ export function handoffReason(mode, { cost = null, tokens = null, next, route = 
   const head = `This session is long: ${found}. ${why}${notWorthIt(cost, next, userSaid(route, mode))}`;
   const clear = continues({ route, how });
   if (mode === 'auto') {
-    if (clear) return `${head}Otherwise run the session-handoff skill now ${SET_UP}, then end this turn${goesOn(route)}.`;
+    if (clear) return `${head}Otherwise run the session-handoff skill now ${SET_UP}, then end this turn${goesOn(route, how)}.`;
     return `${head}Otherwise run the session-handoff skill now to write the brief, ` +
       'then tell the user in one line that you wrote it, its path, and that the session-continue skill resumes it.';
   }
@@ -380,7 +383,7 @@ export function planApprovedContext(handoff, usage, { route = 'none', how = null
   if (handoff.mode === 'auto') {
     if (clear) {
       return `${head}Build here when the rest takes a few calls, or when ${said}. ` +
-        `Otherwise, before the first build step, run the session-handoff skill ${SET_UP}, end this turn, and do not start the build here${goesOn(route)}.`;
+        `Otherwise, before the first build step, run the session-handoff skill ${SET_UP}, end this turn, and do not start the build here${goesOn(route, how)}.`;
     }
     return `${head}Before the first build step, run the session-handoff skill to write the brief, then tell the user its path and that ` +
       `the session-continue skill resumes it. Build here instead when the rest takes a few calls, or when ${said}.`;

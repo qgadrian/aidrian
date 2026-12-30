@@ -202,6 +202,8 @@ test('a subagent and a session no Human attends may not run the compact route\'s
     `node -e "import('${lib}/opencode.mjs').then((m) => m.compactSession({ session: 'ses_a', sha256: 'f' }))"`,
     `node --input-type=module -e "import host from '${lib}/opencode.mjs'; host.capabilities.handoffContinue.compact({})"`,
     `node -e "require('${lib}/opencode.mjs').compactSession({})"`,
+    `node -e "import('${lib}/../handoff-continue.mjs').then((m) => m.continueBrief({ home: '/home/user' }))"`,
+    `node -e "import('${lib}/opencode-service.mjs')"`,
   ];
   for (const command of refused) {
     const why = /runs .*OpenCode's service call that only `aidrian handoff continue` makes once a brief passed its checks, outside that gate, and only the main session runs that gate/u;
@@ -212,6 +214,10 @@ test('a subagent and a session no Human attends may not run the compact route\'s
   for (const command of [
     'node --test test/opencode-service-client.test.mjs', `git diff ${lib}/opencode-service.mjs`, `node ${lib}/opencode-service.mjs`,
     'grep -rn compactSession plugins', 'aidrian handoff check brief.md', 'npm run check', `node -e "import('${lib}/opencode-history.mjs')"`,
+    // The module or an export named in a read or a commit, not run: each was refused while the guard matched any text.
+    'git log --grep=import --grep=handoffContinue',
+    'grep -n compact plugins/aidrian/lib/hosts/opencode-service.mjs',
+    'git add plugins/aidrian/lib/hosts/opencode-service.mjs && git commit -m "fix: compact route"',
   ]) assert.equal(ask(command), null, command);
 });
 

@@ -423,17 +423,24 @@ export function hostServiceDenial(input, { names: { human } }, { unattended = ()
 }
 
 // What of a service's gate-only call `write` (an adapter's `localService.write`) the text `text` runs, or null: its
-// module's file name, by any path, with one of its call names as a word, as `node .../<script> <call> '{...}'`, or
-// one of the exports that reach it with `import` or `require`, as a `node -e` script that imports the host adapter and
-// calls `m.<export>`. A name built at run time, or a copy of the module under another name made in an earlier call, is
-// not read (docs/hooks.md, Agent gates).
+// module, by any path, as a JavaScript runtime's script argument with one of its call names as a word, as
+// `node .../<script> <call> '{...}'`, or as what a dynamic import, a static import's `from`, or a require call loads; or one
+// of the exports that reach it, in a text with such a load, as a `node -e` script that imports the host adapter and
+// calls `m.<export>`. The module or an export named anywhere else, as in a grep, a diff, or a commit, is not a run. A
+// name built at run time, or a copy of the module under another name made in an earlier call, is not read
+// (docs/hooks.md, Agent gates).
+const RUNTIME = String.raw`(?<![\w.-])(?:node|nodejs|bun|deno|tsx)(?:\s+run)?(?:[\s,]+-\S+)*[\s,]+`;
+const LOAD = String.raw`(?<![\w$.])(?:(?:import|require)\s*\(\s*|from\s+)`;
+const LOADS = /(?<![\w$.])(?:import|require)\s*\(|(?<![\w$.])import\b[^;]*?\sfrom\s/u;
 function serviceWriteNamed(text, write, escape) {
   if (!write) return null;
   const word = (name) => new RegExp(String.raw`(?<![\w$-])${escape(name)}(?![\w$-])`, 'u');
-  const script = typeof write.script === 'string' && new RegExp(String.raw`(?<![\w.-])${escape(write.script)}(?![\w.-])`, 'iu').test(text);
-  if (script && (write.calls ?? []).some((name) => word(name).test(text))) return `its module ${write.script}`;
-  const loads = /(?<![\w$])(?:import|require)(?![\w$])/u.test(text);
-  const named = loads ? (write.exports ?? []).find((name) => word(name).test(text)) : undefined;
+  if (typeof write.script === 'string') {
+    const module = String.raw`(?:[^\s,()]*\/)?${escape(write.script)}(?![\w.-])`;
+    const runs = new RegExp(`${RUNTIME}${module}`, 'iu').test(text) && (write.calls ?? []).some((name) => word(name).test(text));
+    if (runs || new RegExp(`${LOAD}${module}`, 'iu').test(text)) return `its module ${write.script}`;
+  }
+  const named = LOADS.test(text) ? (write.exports ?? []).find((name) => word(name).test(text)) : undefined;
   return named === undefined ? null : `an import of ${named}`;
 }
 

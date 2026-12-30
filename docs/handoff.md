@@ -731,9 +731,10 @@ loses the thread.
 - **It needs the host's service to serve the session.** On OpenCode that is the machine's managed service, the one
   `service.json` records. A session started with `--standalone` or `--server <url>` is served elsewhere, so the call
   reaches no session of that id, the gate prints `continue: none`, and a person resumes the brief.
-- **Only the gate makes the call.** The host's call reads the service's address and password itself, so the agent
-  gates refuse a subagent, and a session no Human attends, a shell command that runs it outside the gate
-  ([Agent gates](hooks.md#agent-gates)).
+- **The gate makes the call.** The host's call reads the service's address and password itself, so the agent gates
+  refuse a subagent, and a session no Human attends, a shell command that runs the host's helper as a script with the
+  call's name, or loads it or one of the exports that reach it ([Agent gates](hooks.md#agent-gates)). A copy of the
+  helper under another name, or a name built at run time, still reaches the call; that residual is accepted.
 - **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
   come back to this same session, and records what still runs under Still running.
 - **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's

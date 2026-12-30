@@ -325,10 +325,11 @@ export default {
   // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
   // (lib/handoff-guard.mjs hostServiceDenial). `write` is the compact route's one service call, which only the handoff
   // gate makes, after its checks: the guard refuses a subagent and a session no Human attends a shell command that runs
-  // it outside the gate, by the module's file name with the call's name, or by an import of an export that reaches it.
+  // it outside the gate: the module run as a script with the call's name, or loaded, or an import of an export that
+  // reaches it, the gate's own continueBrief included.
   localService: {
     ports: [49374],
-    write: { script: 'opencode-service.mjs', calls: ['compact'], exports: ['serviceCall', 'compactSession', 'handoffContinue'] },
+    write: { script: 'opencode-service.mjs', calls: ['compact'], exports: ['serviceCall', 'compactSession', 'handoffContinue', 'continueBrief'] },
   },
   projectFolders: { agents: PROJECT_AGENT_FOLDER },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code

@@ -2237,7 +2237,9 @@ them, newest first from a load of the children and newest last for a child start
 bundled TUI), so neither end of that list is the newest. A plan a child marked then shows on its root's row, in one group with the root's own marks,
 which the root's checkout and worktrees come before. The list is read at each refresh and is not part of what clears the rows, so a family
 that grows keeps the rows shown and the poll running. A child the TUI has not loaded is not passed, and its mark
-shows nowhere until it is. Two live plans marked in one family show no row, with `progress` under
+shows nowhere until it is. A session resumed by hand from a brief has no handoff parent here, so after a handoff it
+shows none of the earlier family's marked plans, including those only its loaded children marked, until a session of the
+new family marks one. Two live plans marked in one family show no row, with `progress` under
 "Unavailable or partial". Verified by `node --test` (`test/opencode-cockpit.test.mjs`), not live.
 The panel adds, under the row, the full sentence the compact row has no room for,
 `2 of 4 slices marked complete (50%)` — the one place any surface shows a percentage, and none for a plan whose own

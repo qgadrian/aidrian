@@ -287,8 +287,9 @@ function reminder(handoff, marker, tokens, cost, continuation) {
 }
 
 // What the user said that makes a handoff not worth it: a fresh session needs someone to start it. With mode "auto" on
-// the background route it starts itself, so only a word to finish here counts; `ask` still asks someone who is there.
-const userSaid = (route, mode) => (mode === 'auto' && route === 'background'
+// the background route it starts itself, and on the compact route this session goes on, so only a word to finish here
+// counts; `ask` still asks someone who is there.
+const userSaid = (route, mode) => (mode === 'auto' && ['background', 'compact'].includes(route)
   ? 'the user already said to finish here'
   : 'the user already said to finish here or that they are not watching');
 
@@ -331,11 +332,15 @@ export async function continuation(handoff, host, project, working, session = nu
 
 // With the clear route, the session-handoff skill's continue step arms the continuation after the brief and prints the
 // line for the Human, who then clears the session; with the background route it starts the new session itself, and
-// prints where the work goes on. Either way this one does nothing more.
-const continues = ({ route, how }) => ['clear', 'background'].includes(route) && typeof how === 'string';
+// prints where the work goes on; with the compact route the host compacts this session once the turn ends.
+const continues = ({ route, how }) => ['clear', 'background', 'compact'].includes(route) && typeof how === 'string';
 const SET_UP = 'to write the brief and set up the continuation: its continue step prints what to tell the user. Say that in one line';
-// What the auto reminder adds on the background route, where nothing the Human types follows the turn's end.
-const goesOn = (route) => (route === 'background' ? ': a new session goes on with the work in the background, and this one does nothing more' : '');
+// What the auto reminder adds on the background and compact routes, where nothing the Human types follows the turn's end.
+const GOES_ON = {
+  background: ': a new session goes on with the work in the background, and this one does nothing more',
+  compact: ': this session then compacts in place and goes on with a summary of its own conversation',
+};
+const goesOn = (route) => (Object.hasOwn(GOES_ON, route) ? GOES_ON[route] : '');
 const askHow = (how) => `Say in it what a handoff takes from them: ${how}. `;
 
 // The message that sends the agent back for one more turn, in `ask` or `auto` mode. Doing nothing is a valid answer.

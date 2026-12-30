@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import {
   BRIEF_CALLS, handoffCost, handoffReason, handoffStatus, nextRatio, planApprovedContext, readMarker, RESUME_TOKENS, sampleReminder, sessionUsage, stopReminder, tokenCeiling,
 } from '../plugins/aidrian/lib/session-length.mjs';
@@ -607,6 +608,29 @@ test('with the background route, nothing is typed: auto ends the turn for good, 
   const question = planApprovedContext({ mode: 'ask', costRatio: 2, maxTokens: 0 }, LONG_USAGE, background);
   assert.match(question, /Say in it what a handoff takes from them: nothing to type/u);
   assert.match(question, /or when the user already said to finish here or that they are not watching\.$/u, 'the plan question keeps not watching');
+});
+
+test('with the compact route, nothing is typed: auto ends the turn and this session goes on with its summary; ask still asks someone there', () => {
+  const cost = handoffCost(LONG_USAGE);
+  const how = opencode.capabilities.handoffContinue.steps.compact;
+  assert.match(how, /^nothing to type\b/u);
+  const compact = { route: 'compact', how };
+  const watching = NOT_WORTH.replace(' or that they are not watching', '');
+  const auto = handoffReason('auto', { cost, next: ['x'], ...compact });
+  assert.ok(auto.startsWith(`${LONG}${watching}`), 'a compaction needs nobody to start anything, so nobody watching is no reason to stay');
+  assert.match(auto, /its continue step prints what to tell the user\. Say that in one line, then end this turn: this session then compacts in place and goes on with a summary of its own conversation\.$/u);
+  assert.doesNotMatch(auto, /a new session|session-continue skill resumes it/u, 'the route is the session going on, not a fresh one');
+  const ask = handoffReason('ask', { cost, next: ['x'], ...compact });
+  assert.ok(ask.includes(`Say in it what a handoff takes from them: ${how}. `));
+  assert.ok(ask.startsWith(`${LONG}${NOT_WORTH}`), 'ask asks the Human, so a Human who is not watching is still a reason to stay');
+
+  const offer = planApprovedContext({ mode: 'auto', costRatio: 2, maxTokens: 0 }, LONG_USAGE, compact);
+  assert.match(offer, /or when the user already said to finish here\. Otherwise, before the first build step, run the session-handoff skill to write the brief and set up the continuation: .* end this turn, and do not start the build here: this session then compacts in place and goes on with a summary of its own conversation\.$/u);
+  const question = planApprovedContext({ mode: 'ask', costRatio: 2, maxTokens: 0 }, LONG_USAGE, compact);
+  assert.ok(question.includes(`Say in it what a handoff takes from them: ${how}. `));
+  assert.match(question, /or when the user already said to finish here or that they are not watching\.$/u, 'the plan question keeps not watching');
+  // A route listed with no step is worded as none, as before.
+  assert.match(handoffReason('auto', { cost, next: ['x'], route: 'compact', how: null }), /the session-continue skill resumes it\.$/u);
 });
 
 test('the Stop hook and the plan hook word the route of the session host, and a host without it gets the none text', async (t) => {

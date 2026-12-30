@@ -80,6 +80,14 @@ const EXCEPTIONS = [
     line: /^const isMain = process\.argv\[1\] && path\.resolve\(process\.argv\[1\]\) === fileURLToPath\(import\.meta\.url\);$/u,
     reason: 'checks whether it runs as the main script; loads nothing',
   })),
+  // lib/hosts/opencode-service.mjs runs as its own command line for the compact handoff route's one service call
+  // (lib/hosts/opencode.mjs compactSession), so the credential stays in that process; the check loads nothing.
+  ...['process.argv[1]', 'process.argv[1]', 'import.meta.url'].map((loader) => ({
+    file: 'lib/hosts/opencode-service.mjs',
+    loader,
+    line: /^return Boolean\(process\.argv\[1\]\) && realpathSync\(process\.argv\[1\]\) === realpathSync\(fileURLToPath\(import\.meta\.url\)\);$/u,
+    reason: 'checks whether the service module runs as the main script; loads nothing',
+  })),
   // lib/hook-io.mjs isMain, which each hook script asks whether it runs as the main script, or a test imports its handle.
   ...['process.argv[1]', 'process.argv[1]'].map((loader) => ({
     file: 'lib/hook-io.mjs',

@@ -12,6 +12,7 @@ Keep:
 - Progress through a phased plan: which phases are done and which remain, with each phase's verification results and reviewers' verdicts word for word, or the path of the file that holds a verdict
 - Verification status: the last typecheck, lint, and test results: what passed, what failed, and why
 - Open review findings: each finding's owner, verdict, and status, word for word. Do not soften or re-judge them
+- Questions put to the user or another person that are still unanswered, word for word, with what waits on each answer. A question kept only in the conversation is lost with it
 - Dead ends: approaches tried and abandoned, with the reason, so they are not retried
 - Lessons noticed but not yet captured with the lesson skill, with their evidence. Capture is one command; a lesson kept only here is lost
 - Output preferences the user set in this session, so they do not silently reset

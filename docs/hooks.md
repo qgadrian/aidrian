@@ -3383,6 +3383,8 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   background while this one does nothing more, and a Human who is not watching is no reason to skip it; `ask` says
   nothing is typed, and still counts a Human who is not watching. A background route this machine or the base branch
   has not turned on is worded as the clear route the gate falls back to, read only on a stop that fires.
+  With `compact`, `auto` does the same and says this session then compacts in place and goes on with a summary of its
+  own conversation, and a Human who is not watching is no reason to skip it either; `ask` says nothing is typed.
   With `none`, or a route the host does not list, the text is as above.
 - Neither asks for a handoff when the session's chain is at the `maxChain` of every route the gate could take, which
   the gate would continue by no route: they read the gate's own check ([At the chain cap](handoff.md#the-reminder)), and the Stop hook records the

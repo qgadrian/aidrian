@@ -194,8 +194,10 @@ test('the guide gives `session.handoff.continue` the fallback the declared route
   const routes = continueRoutes(opencode);
   assert.deepEqual(guideContinue(PAGE), routes.length === 0 ? ['none'] : [...routes].sort(),
     'the Limits section names the routes the adapter declares, or the `none` an empty list falls back to');
-  // Red: a route the adapter gained, which the guide still says falls back to `none`, and a section that stops saying.
-  assert.notDeepEqual(guideContinue(PAGE), ['background']);
+  // The route the adapter lists, compact alone: the background route stays unlisted here.
+  assert.deepEqual(routes, ['compact']);
+  // Red: a route list the adapter emptied, which the guide still says runs `compact`, and a section that stops saying.
+  assert.notDeepEqual(guideContinue(PAGE), ['none']);
   assert.equal(guideContinue(PAGE.replaceAll('`session.handoff.continue`', 'continuation')), null);
 });
 

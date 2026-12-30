@@ -1,5 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,7 @@ import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
+import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { INFERENCES, MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
 import { anchorSection } from './doc-sections.mjs';
@@ -1371,17 +1373,17 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   const gate = step(handoff, 7);
   for (const words of ['the session-length reminder, the plan offer, a usage-limit warning, or the Human\'s request',
     'A checkpoint brief that a running skill writes and then works past skips this step',
-    'Unless step 1 printed `route: none`, nothing still runs: step 1 settled it', 'last written more than 15 minutes ago is refreshed first',
+    'Unless step 1 printed `route: none` or `compact`, nothing still runs: step 1 settled it', 'last written more than 15 minutes ago is refreshed first',
     'After step 6 exits 0, run `aidrian handoff continue <brief>`',
     '`continue: none`: print the resume instructions, and the `fallback:` line when there is one',
-    '`continue: clear` or `continue: background`: tell the Human the `fallback:` line when there is one, then the `say:` line and nothing else, and end the turn',
+    '`continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the `say:` line and nothing else, and end the turn',
     'Exit 1: do what its message names', 'A second refusal, or exit 2: print the resume instructions and the reason',
   ]) assert.ok(gate.includes(words), `step 7: ${words}`);
   // Step 1 settles running work only for the route the host runs, which the gate decides the same way (effectiveRoute).
   for (const words of ['When the session hands off now (step 7), run the read-only `aidrian handoff route`, with `--route <route>` when `--continue` gave one: it prints the route this host runs',
-    'Unless that is `route: none`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running is None',
+    'Unless that is `route: none` or `compact`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running is None',
     'starts a turn here after the gate: it cancels a clear continuation, and runs beside a background session',
-    'Otherwise wait for the ones the brief needs, stop the rest on purpose, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
+    'Otherwise, as their results still come back to this session, wait for the ones the brief needs, stop the rest on purpose, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
   assert.ok(step(handoff, 8).includes('unless step 7 printed them or told the `say:` line'));
   const instructions = handoff.split('## Resume instructions')[1].split('## Rules')[0];
   for (const words of ['default first message on its own line', '/aidrian:session-continue <slug>',
@@ -1398,7 +1400,7 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   ]) assert.ok(instructions.includes(words), `resume instructions: ${words}`);
   // In auto mode the Human already decided: a session that asks whether to hand off asks a settled question.
   assert.match(handoff, /- `"auto"`: never ask the Human whether to hand off or keep going, at those points or any other\. Judge it alone, and when a handoff is worth it, write the brief and run step 7; otherwise keep working\./);
-  assert.match(handoff, /8\. This skill commits, pushes, and ends nothing; the user decides when to close the session\. After `continue: clear` it ends the turn, and the Human clears the session; after `continue: background` it ends the turn and does nothing more\./);
+  assert.match(handoff, /8\. This skill commits, pushes, and ends nothing; the user decides when to close the session\. After `continue: clear` it ends the turn, and the Human clears the session; after `continue: background` it ends the turn and does nothing more; after `continue: compact` it ends the turn for the host to compact\./);
   const template = flat('plugins/aidrian/skills/session-handoff/references/brief-template.md');
   assert.match(template, /\| Supersedes: <brief or none> \| Chain: <n> Advice from/);
   assert.match(template, /`Chain: <n>` counts the automatic continuations in a row that led to this brief/);
@@ -2736,4 +2738,21 @@ test('the README and the Claude Code page state one minimum Claude Code version,
   assert.ok(readme && stated, 'both state it');
   assert.equal(readme, stated);
   assert.ok(page.includes(`From Claude Code ${stated}, a hook whose matcher is Bash gets those commands as Bash calls`), 'the Monitor section names the same version');
+});
+
+// The compaction checklist every native compaction and the PreCompact hook receive. The digest catches any change to
+// the text; the derived case reads the function's own answer, so the question line holds in the Keep list and nowhere
+// else, and the checklist still steps aside for typed instructions.
+test('the compaction checklist keeps a question still unanswered, in its Keep list', () => {
+  const checklist = summaryContext();
+  assert.equal(createHash('sha256').update(checklist).digest('hex'), 'e19ea86530a7ca3a8a2fe8490fb462b13cc7b4afb7bf5327edf0c6a70684140b',
+    'the checklist changed: re-read it, and the question line, before updating this digest');
+  const keep = checklist.slice(checklist.indexOf('\nKeep:\n'), checklist.indexOf('\nDiscard:\n'));
+  const discard = checklist.slice(checklist.indexOf('\nDiscard:\n'));
+  assert.ok(keep.length > 0 && discard.length > 0, 'both lists are there');
+  const asked = keep.split('\n').filter((line) => line.startsWith('- ') && /\bquestions?\b/u.test(line) && /\bunanswered\b/u.test(line));
+  assert.equal(asked.length, 1, 'one Keep line names an unanswered question');
+  assert.match(asked[0], /to the user or another person/u);
+  assert.doesNotMatch(discard, /\bunanswered\b/u);
+  assert.equal(summaryContext('keep only the test output'), null);
 });

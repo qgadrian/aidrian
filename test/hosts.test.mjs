@@ -18,6 +18,8 @@ import test from 'node:test';
 import { SESSION_HOOKS } from '../plugins/aidrian/opencode/bridge.mjs';
 import { DELETED_EVENT, EVENTS } from '../plugins/aidrian/opencode/routes.mjs';
 import { SKIP_OFF, SKIP_UNAVAILABLE, skipOf } from '../scripts/run-failures.mjs';
+import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { continuation, handoffReason } from '../plugins/aidrian/lib/session-length.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PLUGIN = path.join(ROOT, 'plugins/aidrian');
@@ -439,4 +441,20 @@ test('OpenCode publishes the guard receipt\'s setup when the install asks for se
   assert.ok(lines.some(({ step }) => step === 'setup'), `no models --standalone of ${ATTEMPTS} ran the bridge's setup within OpenCode's plugin.list wait`);
   assert.deepEqual(lines.filter(({ step }) => step === 'receipt').map(({ status }) => status), ['registered'],
     'the opt-in install published once what a guard receipt is read against');
+});
+
+// The real OpenCode adapter, from its declared capability through the hooks' continuation() to the reminder's words: a
+// case that hands handoffReason its own `how` passes while production would pass null.
+test('OpenCode words the compact route from its own step, through continuation, and the background default as none', async () => {
+  const opencode = HOSTS.find((host) => host.id === 'opencode');
+  const { steps } = opencode.capabilities.handoffContinue;
+  assert.equal(typeof steps.compact, 'string');
+  const routed = await continuation({ mode: 'auto', continue: 'compact' }, opencode, null, null, null);
+  assert.deepEqual(routed, { route: 'compact', how: steps.compact, capped: false });
+  const reason = handoffReason('auto', { tokens: 200_000, next: ['the context reaches 400k tokens'], ...routed });
+  assert.match(reason, /then end this turn: this session then compacts in place and goes on with a summary of its own conversation\.$/u);
+  // The default auto mode derives the background route, which this host does not list: it is worded as none.
+  const fallback = await continuation({ mode: 'auto', continue: 'background' }, opencode, null, null, null);
+  assert.deepEqual(fallback, { route: 'none', how: null, capped: false });
+  assert.match(handoffReason('auto', { tokens: 200_000, next: ['x'], ...fallback }), /the session-continue skill resumes it\.$/u);
 });

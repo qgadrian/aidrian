@@ -156,10 +156,16 @@ test('the registry finds its file edits by its tool names', () => {
   assert.equal(fileEditOf({ tool_name: 'write', tool_input: { path: 'a.md', content: 'x' } }).file, 'a.md');
 });
 
-test('its capabilities: no transcripts, no handoff route, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
+test('its capabilities: no transcripts, the compact handoff route alone, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
   const { capabilities } = opencode;
   assert.equal(capabilities.transcripts, false);
-  assert.deepEqual(capabilities.handoffContinue, { routes: [] });
+  const handoff = capabilities.handoffContinue;
+  assert.deepEqual(handoff.routes, ['compact'], 'no clear route, and no background route: this host starts no background session');
+  assert.deepEqual(Object.keys(handoff.steps), ['compact']);
+  assert.equal(typeof handoff.compact, 'function');
+  // Nothing that starts, stops, lists or opens another session, and nothing a clear needs.
+  for (const member of ['startBackground', 'startFolder', 'stopBackground', 'sessionEnded', 'attachLine', 'attachCommand', 'stopLine',
+    'findLine', 'replaceTerminal', 'startChoice', 'readAsked', 'keepsArmed', 'hookHostPid']) assert.equal(handoff[member], undefined, member);
   assert.deepEqual(capabilities.pushPermission(), { answer: 'unknown' });
   assert.equal(capabilities.trackerGuard.verified, 'none');
   assert.equal(capabilities.mergeGuard, false);

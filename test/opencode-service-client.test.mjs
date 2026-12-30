@@ -11,8 +11,8 @@ import { inspect, promisify } from 'node:util';
 // Above the module on purpose: a sibling that launches for its effects does so while the module is imported, before
 // any test body runs. `atImport` is what that import started, and must be nothing.
 import { launches, resetLaunches } from './launch-spy.mjs';
-import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceClient, serviceFile,
-  serviceRoute }
+import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceCall, serviceClient,
+  serviceFile, serviceRoute }
   from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
 
@@ -424,4 +424,83 @@ test('the module reaches no launcher a spy cannot see, and names no command that
   assert.ok(!/\brequire\b/u.test(code), 'the module reaches for require');
   assert.ok(!/child_process/u.test(code), 'the module imports node:child_process');
   assert.ok(!/opencode\s+api/u.test(code), 'the module runs opencode api');
+});
+
+// A service that answers the compact route as the 2.7.0 schema says, recording each request's method, path, header and
+// body. `ses_other` is answered with a compaction of another session, `ses_odd` with no compaction at all, `ses_gone`
+// with 404, and `ses_echo` with a 500 whose body repeats the header it was sent.
+const compactStub = async (t) => {
+  const asked = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => { body += chunk; });
+    request.on('end', () => {
+      asked.push({ method: request.method, url: request.url, authorization: request.headers.authorization ?? null,
+        type: request.headers['content-type'] ?? null, body });
+      const session = request.url.split('/')[3];
+      const send = (status, value) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      if (request.headers.authorization !== HEADER) return send(401, { _tag: 'UnauthorizedError' });
+      if (session === 'ses_gone') return send(404, { _tag: 'SessionNotFoundError' });
+      if (session === 'ses_echo') return send(500, { echo: request.headers.authorization });
+      const id = JSON.parse(body || '{}').id;
+      if (session === 'ses_odd') return send(200, { data: { id, sessionID: session, type: 'prompt' } });
+      const owner = session === 'ses_other' ? 'ses_someone' : session;
+      return send(200, { data: { id, sessionID: owner, time: { created: 1 }, type: 'compaction', payload: { auto: false },
+        delivery: 'queue', summary: 'what the service holds' } });
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const state = mkdtempSync(join(tmpdir(), 'aidrian-compact-state-'));
+  mkdirSync(join(state, 'opencode'));
+  writeFileSync(join(state, 'opencode', 'service.json'),
+    JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, password: PASSWORD }));
+  return { asked, env: { XDG_STATE_HOME: state } };
+};
+
+test('the compact write is one POST for the gate\'s session, delivered once the turn ends, keeping only its own fields', async t => {
+  const { asked, env } = await compactStub(t);
+  const answer = await serviceCall('compact', { session: 'ses_gate1', message: 'msg_aidrian0123' }, { env });
+  assert.deepEqual(answer, { ok: true, id: 'msg_aidrian0123', session: 'ses_gate1' });
+  assert.equal(asked.length, 1);
+  assert.deepEqual({ ...asked[0], body: JSON.parse(asked[0].body) }, { method: 'POST', url: '/api/session/ses_gate1/compact',
+    authorization: HEADER, type: 'application/json', body: { id: 'msg_aidrian0123', delivery: 'queue' } });
+  // An answer that is not this session's compaction is no compaction of it.
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_other', message: 'msg_a' }, { env }), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_odd', message: 'msg_a' }, { env }), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_gone', message: 'msg_a' }, { env }), { ok: false, reason: 'not-found', sent: true });
+});
+
+test('compact is the only write: every other call, and a request out of shape, is refused before the record is read', async () => {
+  const call = () => { throw new Error('nothing may be sent'); };
+  // No service record either: a refusal that read it would answer `absent`, so `invalid` says it was never read.
+  const env = { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-compact-none-')) };
+  const refused = { ok: false, reason: 'invalid', sent: false };
+  for (const op of ['create', 'prompt', 'interrupt', 'session', 'active', 'message', 'delete', 'toString', '__proto__', 'constructor', '']) {
+    assert.deepEqual(await serviceCall(op, { session: 'ses_gate1', message: 'msg_a', id: 'ses_new', directory: '/tmp', text: 'go' }, { env, call }), refused, op);
+  }
+  for (const request of [null, 'ses_gate1', [], {}, { session: 'ses_gate1' }, { message: 'msg_a' }, { session: 'gate1', message: 'msg_a' },
+    { session: 'ses_gate1', message: 'a' }, { session: 'ses_a/../b', message: 'msg_a' }, { session: ['ses_a'], message: 'msg_a' },
+    { session: 'ses_gate1', message: 'msg_a\n' }]) {
+    assert.deepEqual(await serviceCall('compact', request, { env, call }), refused, JSON.stringify(request));
+  }
+  // The control: a well-formed compact does read the record, and answers that it is not there.
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env, call }), { ok: false, reason: 'absent', sent: false });
+});
+
+test('no compact answer carries the credential, the service\'s own echo of it included, and nothing launches', async t => {
+  const { asked, env } = await compactStub(t);
+  resetLaunches();
+  const answers = [];
+  for (const session of ['ses_gate1', 'ses_other', 'ses_odd', 'ses_gone', 'ses_echo']) {
+    answers.push(await serviceCall('compact', { session, message: 'msg_a' }, { env }));
+  }
+  answers.push(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env: {}, home: '/nonexistent' }));
+  const output = JSON.stringify(answers) + inspect(answers, { depth: 6 });
+  for (const secret of [PASSWORD, BASE64, HEADER]) assert.ok(!output.includes(secret), 'an answer carried the credential');
+  // The service's own summary stays there too: only the named fields come back.
+  assert.ok(!output.includes('what the service holds'));
+  // The control: the header reached the service, and the echo case did send it back.
+  assert.ok(asked.length >= 5 && asked.every(call => call.authorization === HEADER));
+  assert.deepEqual(launches, []);
 });

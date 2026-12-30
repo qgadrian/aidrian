@@ -189,15 +189,18 @@ Two switches more hold it, both read as `github.autoMerge` reads its own, so nei
 Without either, a handoff on the background route goes on by the clear route on a host that has it, else `none`, and
 the gate's `fallback:` line says which switch is off and, for the machine's, the exact edit that turns it on.
 
-The schema takes `"compact"` too, but no host lists it yet: until its release it falls back to `"none"`, and the gate
-says so in its `fallback:` line. A route the host does not list falls back the same way. Which host does which route:
+`"compact"` compacts the session that hands off, in place: the gate asks the host to compact it once the turn ends,
+and the session goes on with a summary of its own conversation and the brief beside it. It starts no session and arms
+nothing ([The compact route](#the-compact-route)). A route the host does not list falls back to `"none"`, and the gate
+says so in its `fallback:` line. Which host does which route:
 
 | Route | Host |
 | --- | --- |
 | `clear` | Claude Code: verified on 2.1.325: [Handoff continuation](providers/claude-code.md#handoff-continuation) |
 | `background` | Claude Code: on 2.1.326, with `claude --bg`: [The background route](providers/claude-code.md#the-background-route) |
+| `compact` | OpenCode, over the running service: [Automatic continuation](providers/opencode.md#automatic-continuation) |
 | any | Codex: none, so every route falls back to `"none"` |
-| any | OpenCode: `"none"`; a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff), even with `mode: "auto"` |
+| `clear`, `background` | OpenCode: none, so either falls back to `"none"`, the default `mode: "auto"` derives included, and a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff) |
 
 ### The route the host runs
 
@@ -263,7 +266,9 @@ whatever the config says, and `background` only when the config says `"backgroun
 5. Otherwise it arms the continuation and prints `continue: <route>` and one `say:` line, the words the skill tells the
    Human: what the route takes from them, the brief's path, and how to resume by hand when no banner names the slug.
    On the background route it arms nothing: it starts the new session, as [The background route](#the-background-route)
-   says, and its `say:` line names that session and how to open it. A second run on the same bytes, in the same
+   says, and its `say:` line names that session and how to open it. On the compact route it arms nothing either: it
+   asks the host to compact this session, as [The compact route](#the-compact-route) says, and prints
+   `continue: compact` and its `say:` line only once the host took the compaction. A second run on the same bytes, in the same
    session, prints the same lines again and starts nothing, before any other check.
    One background start per session: while the gate's record of a session's last start lives, 24 hours, a run on any
    other bytes, an edit of the same brief or another brief, starts nothing until the host's own listing shows the
@@ -698,6 +703,30 @@ Limits:
     would move the store, the session the gate reads floors for, or the host command it runs.
   A store the hook cannot read finds no floor, and the session's call runs: only what the session can cause itself is
   closed.
+
+### The compact route
+
+`session.handoff.continue: "compact"`, or the skill's `--continue compact`, continues the work in the session that
+hands off. Once the brief passed every check of [the gate](#the-gate), the gate calls the host adapter's
+`handoffContinue.compact` with its own session id and the brief's sha256, and the host compacts that session in place
+once its turn ends. The session then goes on with a summary of its own conversation; the brief stays in the handoffs
+folder, and the `say:` line names it and the slug the `session-continue` skill resumes it by, for when the summary
+loses the thread.
+
+- **It acts in the gate and arms nothing.** Every reader of an armed marker is the clear route's, so the compact route
+  writes no marker, start record, or chain floor, and the store holds after it only what `aidrian handoff check` and
+  the gate's sweep left. `continue: compact` and its `say:` line print only once the host took the compaction; a host
+  that did not, or one that lists the route and declares no `compact` or no `steps.compact`, prints `continue: none`
+  and a `fallback:` line, and a person resumes the brief.
+- **It starts no session**, so nothing runs unattended: the session a person attends is the one that goes on.
+- **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
+  come back to this same session, and records what still runs under Still running.
+- **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's
+  `Open risks and questions` section is the protection, and the compaction checklist
+  (`lib/summary-context.mjs`) keeps each question still unanswered. No check reads the conversation for a question.
+
+OpenCode is the host that lists it; [Automatic continuation](providers/opencode.md#automatic-continuation) says how its
+compaction is asked for.
 
 ### A project run
 

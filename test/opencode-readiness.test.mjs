@@ -133,13 +133,15 @@ test('each unsupported capability is named from the declaration that makes it un
   // conditional claim: whether a conditional delivery is live is the install's own answer, and no environment this
   // script reads settles it, since this report is about the directory it was given and the environment is the shell's
   // (configured merge, docs/providers/opencode.md#the-merge-gates-host-row).
-  for (const line of ['capability transcripts', 'capability merge guard unless configured', 'capability handoff continuation',
+  for (const line of ['capability transcripts', 'capability merge guard unless configured',
     'capability background sessions', 'capability confined project start']) {
     assert.ok(live.includes(line), line);
   }
+  // The compact route is declared, so no continuation line; an adapter that lists no route again reports it.
+  assert.ok(!live.includes('capability handoff continuation'));
+  assert.ok(unsupportedCapabilities({ ...opencode.capabilities, handoffContinue: { routes: [] } }).includes('capability handoff continuation'));
   // Each line answers to one declaration and to no other: granting it drops that line and leaves the rest standing.
   const granted = [[{ transcripts: true }, 'capability transcripts'], [{ mergeGuard: true }, 'capability merge guard unless configured'],
-    [{ handoffContinue: { routes: ['fresh'] } }, 'capability handoff continuation'],
     [{ backgroundSessions: {} }, 'capability background sessions'],
     [{ projectStart: { confineProof: true } }, 'capability confined project start']];
   for (const [change, line] of granted) {

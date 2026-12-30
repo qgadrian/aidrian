@@ -8,8 +8,10 @@
 //   1  a refusal the session can fix, on stderr: no passing check of these bytes, a brief too old to arm, or a Chain
 //      below the floor this session was given when a continuation started it;
 //   0  `continue: <route>` and a `say:` line, once the marker is armed, or, on the background route, once the new
-//      session started and its chain floor is recorded. A background route that cannot run here, or a session that did
-//      not start, goes on by the clear route where the host has it, with a `fallback:` line before the `say:` line.
+//      session started and its chain floor is recorded, or, on the compact route, once the host took this session's
+//      compaction (compactInPlace), which arms nothing and starts nothing. A background route that cannot run here, or a
+//      session that did not start, goes on by the clear route where the host has it, with a `fallback:` line before the
+//      `say:` line.
 // The latest run decides: once the brief resolves and the session id is known, any marker the session armed before
 // goes, whatever the exit, so a clear never delivers an earlier brief. A disk that refuses the store's write exits 2.
 // The background route runs only when this machine's git-ignored local file turns it on and the base branch's config
@@ -332,7 +334,35 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
   sweep(store, now);
   const ready = { host, found, slug, chain, hash, store, session, now };
   if (route === 'background') return startInBackground({ ...ready, maxChain: limit, mode: routed.mode, models: routed.models, env, run, wait, cwd, home, root, mark });
+  if (route === 'compact') return compactInPlace({ ...ready, fallback, env, run });
   return armed({ ...ready, route, fallback });
+}
+
+// The compact route, once the brief passed every check: the host compacts this session, the one that ran the gate, in
+// place, through its adapter's `compact`, and the session goes on with a summary of its own conversation. Like the
+// background route it acts here and arms no marker, since every reader of an armed marker is the clear route's; unlike
+// it, it starts no session, so nothing runs unattended and nothing is recorded. The `say:` line reports the act the host
+// confirmed. A host that answers anything else compacted nothing, and a person resumes the brief.
+function compactInPlace({ host, found, slug, hash, session, fallback, env, run }) {
+  const handoff = host.capabilities.handoffContinue;
+  const how = handoff.steps?.compact;
+  if (typeof how !== 'string' || typeof handoff.compact !== 'function') {
+    return none('this host lists the compact route but declares no compaction, so nothing was compacted; a person resumes the brief');
+  }
+  const answer = safely(() => handoff.compact({ session, sha256: hash, env, run }));
+  if (answer?.ok !== true) {
+    const why = typeof answer?.reason === 'string' && PLAIN_NAME.test(answer.reason) ? ` (${answer.reason})` : '';
+    return none(`the host did not compact this session${why}; a person resumes the brief`);
+  }
+  return {
+    exitCode: 0,
+    out: [
+      'continue: compact',
+      ...(fallback ? [`fallback: ${fallback}`] : []),
+      `say: To continue from the brief ${slug}, ${how}; the host took the compaction. The brief stays at ${found.path}; if the summary loses the thread, resume with the session-continue skill and the slug ${slug}.`,
+    ],
+    err: [],
+  };
 }
 
 // Arms `route` for `session` and returns its lines: `continue: <route>`, the `fallback:` line when the handoff asked for

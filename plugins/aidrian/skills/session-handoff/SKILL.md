@@ -21,17 +21,17 @@ or an unattended run that ends with its task unfinished.
 
 `--continue <route>`, optional, is the route the Human chose for this brief, passed to the gate in step 7 as
 `--route <route>`; without it the gate reads config.json `session.handoff`. The background route also needs the
-machine's and the base branch's switches; without them the gate falls back, and its `fallback:` line says why.
+machine's and the base branch's switches; without them the gate falls back.
 
 ## Steps
 
 1. **Settle running work.** When the session hands off now (step 7), run the read-only `aidrian handoff route`, with
-   `--route <route>` when `--continue` gave one: it prints the route this host runs. Unless that is `route: none`, wait
-   for or stop every agent, background job, and scheduled or loop run before writing, so Still running is None:
-   a report, or a message from another session, starts a turn here after the gate: it cancels a clear continuation,
-   and runs beside a background session.
-   Otherwise wait for the ones the brief needs, stop the rest on purpose, and record each one left running under
-   Still running: what runs, where its output lands, and what to do with it.
+   `--route <route>` when `--continue` gave one: it prints the route this host runs. Unless that is `route: none` or
+   `compact`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running
+   is None: a report, or a message from another session, starts a turn here after the gate: it cancels a clear
+   continuation, and runs beside a background session.
+   Otherwise, as their results still come back to this session, wait for the ones the brief needs, stop the rest on
+   purpose, and record each one left running under Still running, in the template's shape.
 2. **Read the state with commands, not memory.** Use it to write Done and the Current state line that names the worktree,
    the branch, and the pull request, never as a snapshot:
    `git branch --show-current`, `git rev-parse --show-toplevel`, `git status --porcelain`, `git log --oneline -5`,
@@ -58,13 +58,13 @@ machine's and the base branch's switches; without them the gate falls back, and 
    Any unresolved finding is told to the Human with the resume instructions.
 7. **Continue, when the session hands off now**: at the session-length reminder, the plan offer, a usage-limit warning,
    or the Human's request. A checkpoint brief that a running skill writes and then works past skips this step.
-   - Unless step 1 printed `route: none`, nothing still runs: step 1 settled it.
+   - Unless step 1 printed `route: none` or `compact`, nothing still runs: step 1 settled it.
    - A current brief (rule 7) last written more than 15 minutes ago is refreshed first, by steps 4 to 6.
    - After step 6 exits 0, run `aidrian handoff continue <brief>`, with `--route <route>` when `--continue` gave one:
      - `continue: none`: print the resume instructions, and the `fallback:` line when there is one.
-     - `continue: clear` or `continue: background`: tell the Human the `fallback:` line when there is one, then the
+     - `continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the
        `say:` line and nothing else, and end the turn.
-     - Exit 1: do what its message names, such as the check or a refresh, and run it once more. A second refusal,
+     - Exit 1: do what its message names, and run it once more. A second refusal,
        or exit 2: print the resume instructions and the reason.
 8. **Print the resume instructions** below, unless step 7 printed them or told the `say:` line.
 
@@ -91,13 +91,13 @@ Print only these instructions:
 1. **Self-sufficient.** Give each decision's reason and each step's files.
 2. **No secrets.** Never copy environment values, tokens, or credentials into the brief.
 3. **Never commit the brief.** It lives in the state folder, outside the repository.
-4. **About 150 lines at most.** Link plans and decision records instead of restating them.
+4. **About 150 lines at most.** Link plans and decision records; never restate them.
 5. **Newest brief wins.** Say in the header which brief this one supersedes, and carry what still holds.
 6. **Carry only what the files cannot tell.** Decisions, reasons, dead ends, gotchas, and next steps.
-   Never snapshot volatile state such as a clean tree, check results, or pull request state:
+   Never snapshot volatile state, such as a clean tree, checks, or pull request state:
    the next session reads it fresh. A failing or pending result that blocks the next step is a Next steps item.
 7. **Skip a current brief.** When the brief for this task exists and nothing changed since (no commit, decision,
    or new next step), say it is current and give its path, instead of rewriting it.
 8. This skill commits, pushes, and ends nothing; the user decides when to close the session.
    After `continue: clear` it ends the turn, and the Human clears the session; after `continue: background` it ends
-   the turn and does nothing more.
+   the turn and does nothing more; after `continue: compact` it ends the turn for the host to compact.

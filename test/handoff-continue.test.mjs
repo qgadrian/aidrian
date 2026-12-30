@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { hostname, tmpdir } from 'node:os';
@@ -30,6 +30,7 @@ import {
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { HOSTS, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { runCommand } from '../plugins/aidrian/lib/hosts/process.mjs';
 import { continuation, planApprovedContext, sessionUsage, stopReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
@@ -653,4 +654,144 @@ test('a store the disk will not write exits 2 with the error code, not a stack t
   }
   assert.equal(result.exitCode, 2);
   assert.deepEqual(result.err, [`could not arm the continuation of ${setting.file} (EACCES)`]);
+});
+
+// The compact route on OpenCode, the host that lists it: the gate runs in the attended session `ses_gate1`, and `run`
+// stands in for the service module's command line, answering as it would.
+const OPENCODE_GATE = { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_gate1' };
+const compactRun = (answer) => {
+  const calls = [];
+  const run = (command, args, options) => {
+    calls.push({ command, args, options });
+    const asked = JSON.parse(args.at(-1));
+    const reply = typeof answer === 'function' ? answer(asked) : answer;
+    return { status: 0, stdout: reply === undefined ? '' : `${JSON.stringify(reply)}\n`, stderr: '' };
+  };
+  return { calls, run };
+};
+const compacted = (asked) => ({ ok: true, id: asked.message, session: asked.session });
+
+test('the compact route compacts the gate\'s own session in the gate, prints continue: compact, and arms nothing', (t) => {
+  const setting = setup(t, { continue: 'compact' });
+  passCheck(setting);
+  const before = readdirSync(setting.store.dir).sort();
+  const { calls, run } = compactRun(compacted);
+  const env = { ...process.env, ...OPENCODE_GATE };
+  const result = gate(setting, { env, run });
+  assert.equal(result.exitCode, 0, result.err.join('\n'));
+  assert.deepEqual(result.err, []);
+  assert.equal(result.out.length, 2);
+  assert.equal(result.out[0], 'continue: compact');
+  const { steps } = HOSTS.find(host => host.id === 'opencode').capabilities.handoffContinue;
+  // The line reports what the host took, names the session going on in place, and never a new session's resume.
+  assert.ok(result.out[1].startsWith(`say: To continue from the brief widget, ${steps.compact}; the host took the compaction.`), result.out[1]);
+  assert.ok(result.out[1].includes(setting.file) && result.out[1].includes('session-continue skill and the slug widget'));
+  assert.doesNotMatch(result.out[1], /new session/u);
+  // One call, the compact one, for this session alone: nothing is created, prompted, or started.
+  assert.equal(calls.length, 1);
+  const [service, op, request] = calls[0].args;
+  assert.ok(service.endsWith(path.join('lib', 'hosts', 'opencode-service.mjs')), service);
+  assert.equal(op, 'compact');
+  assert.equal(calls[0].args.length, 3);
+  const asked = JSON.parse(request);
+  assert.deepEqual(Object.keys(asked).sort(), ['message', 'session']);
+  assert.equal(asked.session, 'ses_gate1');
+  assert.match(asked.message, /^msg_aidrian[0-9a-f]{24}$/u);
+  // No marker, start record, or chain floor: the store holds what the check left, and nothing reads a compact marker.
+  assert.equal(readArmed(setting.store, 'ses_gate1'), null);
+  assert.equal(readFrom(setting.store, 'ses_gate1'), null);
+  assert.deepEqual(readdirSync(setting.store.dir).sort(), before);
+  // A second run on the same bytes asks for the same compaction, under the same message id.
+  gate(setting, { env, run });
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[1].args[2]).message, asked.message);
+});
+
+test('a compaction the host did not take is continue: none with the reason, and arms nothing either', (t) => {
+  const setting = setup(t, { continue: 'compact' });
+  passCheck(setting);
+  const env = { ...process.env, ...OPENCODE_GATE };
+  const cases = [
+    [{ ok: false, reason: 'unreachable', sent: true }, 'the host did not compact this session (unreachable); a person resumes the brief'],
+    [{ ok: false, reason: 'not-found', sent: true }, 'the host did not compact this session (not-found); a person resumes the brief'],
+    [undefined, 'the host did not compact this session (no-answer); a person resumes the brief'],
+    // An answer out of shape is no compaction, and a reason that is not a plain word is not printed.
+    [{ ok: 'yes' }, 'the host did not compact this session (no-answer); a person resumes the brief'],
+    [{ ok: false, reason: 'line\nbreak' }, 'the host did not compact this session; a person resumes the brief'],
+  ];
+  for (const [answer, why] of cases) {
+    const result = gate(setting, { env, run: compactRun(answer).run });
+    assert.deepEqual(result.out, ['continue: none', `fallback: ${why}`], JSON.stringify(answer));
+    assert.equal(readArmed(setting.store, 'ses_gate1'), null);
+  }
+  // A run that throws compacts nothing too.
+  const thrown = gate(setting, { env, run: () => { throw new Error('spawn failed'); } });
+  assert.deepEqual(thrown.out, ['continue: none', 'fallback: the host did not compact this session; a person resumes the brief']);
+});
+
+test('a host that lists compact with no compaction or no step compacts nothing, and the gate does not throw', (t) => {
+  const setting = setup(t, { continue: 'compact' });
+  passCheck(setting);
+  const opencode = HOSTS.find(host => host.id === 'opencode');
+  const real = opencode.capabilities.handoffContinue;
+  t.after(() => { opencode.capabilities.handoffContinue = real; });
+  const env = { ...process.env, ...OPENCODE_GATE };
+  for (const declared of [{ routes: ['compact'] }, { routes: ['compact'], steps: {}, compact: real.compact },
+    { routes: ['compact'], steps: real.steps }]) {
+    opencode.capabilities.handoffContinue = declared;
+    const { calls, run } = compactRun(compacted);
+    assert.deepEqual(gate(setting, { env, run }).out, ['continue: none',
+      'fallback: this host lists the compact route but declares no compaction, so nothing was compacted; a person resumes the brief']);
+    assert.equal(calls.length, 0);
+  }
+});
+
+test('the compact route\'s credential reaches no argument, output or error: the gate through the real command line', { timeout: 30000 }, async (t) => {
+  const setting = setup(t, { continue: 'compact' });
+  passCheck(setting);
+  const password = 'compact-route-password-not-a-real-one';
+  const header = `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}`;
+  const log = path.join(setting.root, 'requests.jsonl');
+  // A service of its own process, since the gate's call is synchronous and would block a server in this one.
+  const program = `const http = require('node:http'); const fs = require('node:fs');
+const server = http.createServer((request, response) => { let body = ''; request.on('data', (c) => { body += c; });
+  request.on('end', () => { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ method: request.method, url: request.url,
+    authorization: request.headers.authorization, body }) + '\\n');
+    const id = JSON.parse(body || '{}').id; const session = request.url.split('/')[3];
+    const ok = request.headers.authorization === ${JSON.stringify(header)} && session === 'ses_gate1';
+    response.writeHead(ok ? 200 : 500, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(ok ? { data: { id, sessionID: session, time: { created: 1 }, type: 'compaction', payload: {}, delivery: 'queue' } }
+      : { echo: request.headers.authorization })); }); });
+server.listen(0, '127.0.0.1', () => process.stdout.write(server.address().port + '\\n'));`;
+  // process-proof: the service must answer while the gate's spawnSync blocks this process, so it runs in its own.
+  const service = spawn(process.execPath, ['-e', program], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => service.kill());
+  const port = await new Promise((resolve, reject) => {
+    service.stdout.once('data', (chunk) => resolve(Number(String(chunk).trim())));
+    service.once('exit', () => reject(new Error('the stub service exited')));
+  });
+  const state = path.join(setting.root, 'xdg');
+  mkdirSync(path.join(state, 'opencode'), { recursive: true });
+  writeFileSync(path.join(state, 'opencode', 'service.json'), JSON.stringify({ url: `http://127.0.0.1:${port}`, password }));
+  const seen = [];
+  const run = (command, args, options) => {
+    seen.push(JSON.stringify([command, ...args]), JSON.stringify(options.env ?? {}));
+    // process-proof: the service module's own command line is what keeps the credential out of the gate's process.
+    const result = runCommand(command, args, options);
+    seen.push(String(result.stdout), String(result.stderr));
+    return result;
+  };
+  const env = { ...process.env, ...OPENCODE_GATE, XDG_STATE_HOME: state };
+  const result = gate(setting, { env, run });
+  assert.equal(result.out[0], 'continue: compact', result.out.concat(result.err).join('\n'));
+  // A request the service refuses, whose body echoes the header back, is no output of the gate's either.
+  const refused = gate(setting, { env: { ...env, OPENCODE_SESSION_ID: 'ses_other' }, run });
+  assert.deepEqual(refused.out, ['continue: none', 'fallback: the host did not compact this session (refused); a person resumes the brief']);
+  const output = [...seen, ...result.out, ...result.err, ...refused.out, ...refused.err].join('\n');
+  for (const secret of [password, header, header.slice('Basic '.length)]) assert.ok(!output.includes(secret), 'the credential left the service process');
+  // The control: the credential did reach the service, in the header of the one compact request each run made.
+  const requests = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(requests.map(({ method, url, authorization }) => [method, url, authorization]),
+    [['POST', '/api/session/ses_gate1/compact', header], ['POST', '/api/session/ses_other/compact', header]]);
+  assert.equal(JSON.parse(requests[0].body).delivery, 'queue');
 });

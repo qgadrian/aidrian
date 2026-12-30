@@ -27,6 +27,7 @@ export function setupRows(registered, receipt) {
   return [{ step: 'receipt', status: receipt }, { step: 'setup', status: registered }];
 }
 
-// The same rows as the [step, script, status] tuples the probes compare. No row of a setup names a script.
+// The same rows as the [step, script, status] tuples the probes compare. Neither of these two rows carries a script,
+// though other rows a setup writes can.
 export const setupSteps = (registered, receipt) =>
   setupRows(registered, receipt).map(({ step, status }) => [step, undefined, status]);

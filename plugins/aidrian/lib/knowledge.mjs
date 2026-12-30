@@ -43,6 +43,12 @@ export function loadKnowledge(project) {
     // Each error of a local source starts with the source, as the local sources file lists it.
     const own = [];
     const ownWarnings = [];
+    // A local source's docs leave with its own folder in front, and its label goes in every line about it: judged here,
+    // before an index of it is read, so no line carries the raw name and a source with no index is judged as well.
+    if (source.local && (CONTROL.test(source.base) || CONTROL.test(source.label))) {
+      errors.push(`${quotedPath(source.label)}: the source folder, ${quotedPath(source.base)}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`);
+      continue;
+    }
     if (!source.local || localVersion(source, own)) {
       for (const name of indexFiles(source, own)) {
         const bucket = loadBucket(source, name, own, ownWarnings, config.knowledge.summaryChars);
@@ -156,12 +162,6 @@ function loadBucket(source, name, errors, warnings = [], summaryChars = DEFAULTS
   const shown = (rel) => (source.local ? path.join(root, rel) : rel);
   const label = source.local ? source.label : null;
   const out = docs.map((doc) => ({ ...doc, path: shown(doc.path), source: label }));
-  // A local source's docs leave with the source's own root in front, which the index of this bucket never sees: the
-  // whole path is what a command writes and a session opens, so the rule holds for it too.
-  if (source.local && (CONTROL.test(root) || CONTROL.test(source.label))) {
-    errors.push(`${quotedPath(root)}: the source folder has a control character in its name, which every command that lists docs would write into a line of its own: move it`);
-    return null;
-  }
   // The docs of each tag, in "docs" order.
   const tags = {};
   for (const doc of out) {
@@ -292,10 +292,22 @@ const DEFAULT_DOCS = {
   codeStyle: { tag: 'code_style', path: path.join(import.meta.dirname, '../skills/knowledge/references/code-style.md') },
 };
 
-// The absolute paths of the default docs `tags` route to, leaving out each one whose flag in `defaults` is false.
-export function defaultDocs(tags, defaults = DEFAULTS.knowledge.defaults) {
-  const routed = Object.entries(DEFAULT_DOCS).filter(([name, row]) => tags.includes(row.tag) && defaults[name] !== false);
-  return routed.map(([, row]) => row.path);
+// The absolute paths of the default docs `tags` route to, leaving out each one whose flag in `defaults` is false, and
+// each whose path holds a control character: that path comes from where this plugin is installed, and a route writes one
+// doc a line for a session to open, so such a path would be a row of its own. `defaultDocProblems` says which were left.
+export function defaultDocs(tags, defaults = DEFAULTS.knowledge.defaults, shipped = DEFAULT_DOCS) {
+  return routedDefaults(tags, defaults, shipped).filter((row) => !CONTROL.test(row.path)).map((row) => row.path);
+}
+
+// One line a default doc this install cannot route, for the command that routes them to print. `shipped` is the table
+// above; a caller gives another only to read this rule over a path this install does not have.
+export function defaultDocProblems(tags, defaults = DEFAULTS.knowledge.defaults, shipped = DEFAULT_DOCS) {
+  return routedDefaults(tags, defaults, shipped).filter((row) => CONTROL.test(row.path)).map((row) =>
+    `this plugin's own ${row.tag} doc is left out: it is installed at ${quotedPath(row.path)}, whose name has a control character, and a routed path is written one a line and opened as it is; install the plugin under a path without one`);
+}
+
+function routedDefaults(tags, defaults, shipped) {
+  return Object.entries(shipped).filter(([name, row]) => tags.includes(row.tag) && defaults[name] !== false).map(([, row]) => row);
 }
 
 // The docs to read for `tags`, in bucket order: each bucket's "always" docs, then its docs per tag; then the plugin's
@@ -497,8 +509,10 @@ function draftSummary(text, summaryChars) {
   return cutTo(oneLine([heading, sentence].filter(Boolean).join(': ')), summaryChars);
 }
 
-// `text` as one line: every run of whitespace, a tab or a line break included, becomes one space, and the ends are trimmed.
-const oneLine = (text) => text.replace(/\s+/gu, ' ').trim();
+// `text` as one field of one line: every run of whitespace, a tab or a line break included, becomes one space, every
+// other control character goes, and the ends are trimmed. A drafted summary is read from a doc, whose text may hold an
+// escape or a C1 control that no summary may have, and from a file name, which may hold the same.
+const oneLine = (text) => text.replace(/\s+/gu, ' ').replace(new RegExp(CONTROL.source, 'gu'), '').trim();
 
 // `text` within `summaryChars` characters, the last one an ellipsis where it was cut. The cut never splits a surrogate
 // pair: half a character counts against the limit like any other code unit, and search would show it as a replacement.

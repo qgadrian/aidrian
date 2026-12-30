@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { indexedAlways, indexedPaths, initBucket, listTags, loadKnowledge as loadKnowledgeOf, routeKnowledge, searchKnowledge, summaryRoom } from '../plugins/aidrian/lib/knowledge.mjs';
+import { defaultDocProblems, defaultDocs, indexedAlways, indexedPaths, initBucket, listTags, loadKnowledge as loadKnowledgeOf, routeKnowledge, searchKnowledge, summaryRoom } from '../plugins/aidrian/lib/knowledge.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -351,8 +351,13 @@ test('a local source whose folder name holds a control character adds no bucket:
   t.after(() => rmSync(moved, { recursive: true, force: true }));
   writeFileSync(path.join(project, '.aidrian.local.json'), JSON.stringify({ sources: [moved] }));
   const { buckets, errors } = loadKnowledge(project);
-  assert.deepEqual(errors, [`${moved}: ${JSON.stringify(moved)}: the source folder has a control character in its name, which every command that lists docs would write into a line of its own: move it`]);
+  const quoted = JSON.stringify(moved);
+  assert.deepEqual(errors, [`${quoted}: the source folder, ${quoted}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`]);
+  assert.equal(errors[0].includes('\t'), false, 'the line carries no control character of its own');
   assert.deepEqual(buckets.map((bucket) => bucket.id), ['kb'], 'and the project bucket still loads');
+  // The folder is judged before any index of it is read, so a source with no index at all is judged too.
+  rmSync(path.join(moved, 'knowledge'), { recursive: true, force: true });
+  assert.equal(loadKnowledge(project).errors.length, 1, 'a source with no index is judged as well');
   assert.equal(label.length > 0, true);
 });
 
@@ -471,6 +476,8 @@ test('initBucket drafts within the project\'s knowledge.summaryChars, the file n
   writeFileSync(path.join(dir, 'notes/ a  spaced  name .md'), '');
   writeFileSync(path.join(dir, 'notes/a\tb\nc.md'), '');
   writeFileSync(path.join(dir, 'notes/wide.md'), `# ${'w'.repeat(22)}\u{1f600} and more text to cut\n`);
+  // A doc's own text may hold an escape or a C1 control, which no summary may have and no run of whitespace covers.
+  writeFileSync(path.join(dir, 'notes/escaped.md'), '# Rules \u001b[2K\u0085done\n');
   rmSync(path.join(dir, '.aidrian/knowledge'), { recursive: true, force: true });
   writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, knowledge: { summaryChars: 24 } }));
   // No index may name that file, so an index written without it would stop every knowledge command until it is renamed,
@@ -485,6 +492,7 @@ test('initBucket drafts within the project\'s knowledge.summaryChars, the file n
   assert.equal(written[' a  spaced  name .md'].summary, 'a spaced name', 'a run of spaces in a file name becomes one, as in the drafted prose');
   assert.equal(written['wide.md'].summary, `${'w'.repeat(22)}…`, 'the cut leaves no half of a character before the ellipsis');
   assert.equal([...written['wide.md'].summary].length, 23, 'every code unit of it is a whole character');
+  assert.equal(written['escaped.md'].summary, 'Rules [2Kdone', 'a control character of the doc\'s own text is not drafted into a summary');
   assert.deepEqual(loadKnowledge(dir).errors, [], 'and the index it wrote passes the check that reads it');
   // A file renamed back, or written by hand, is named by the check with the one thing that can be done about it.
   renameSync(path.join(dir, 'notes/abc.md'), path.join(dir, 'notes/a\tb\nc.md'));
@@ -503,6 +511,20 @@ test('the check line names a doc path as the other commands do, so a file name c
   const buckets = [{ docs: [{ path: 'docs/a\nnote: forged\n.md', summary: 'x'.repeat(20), tags: [] }] }];
   assert.equal(summaryRoom(buckets, 160), 'longest 20 of 160 characters ("docs/a\\nnote: forged\\n.md", 140 characters left)');
   assert.equal(summaryRoom([{ docs: [{ path: 'docs/a\u2028b.md', summary: 'x', tags: [] }] }], 160).includes('\u2028'), false, 'a Unicode line separator JSON leaves raw is escaped too');
+});
+
+test('a default doc this install cannot write one a line is left out of a route, and said', () => {
+  const tags = ['code_style'];
+  assert.deepEqual(defaultDocs(tags).length, 1, 'this install routes its own code-style doc');
+  assert.deepEqual(defaultDocProblems(tags), [], 'and says nothing about it');
+  // The path comes from where the plugin is installed, which this run cannot change, so the rule is read over the table
+  // those paths come from: an install under such a folder routes the doc nowhere and says so.
+  const shipped = { codeStyle: { tag: 'code_style', path: '/opt/plug\tin/code-style.md' } };
+  assert.deepEqual(defaultDocs(tags, undefined, shipped), [], 'no path a route prints holds a control character');
+  assert.deepEqual(defaultDocProblems(tags, undefined, shipped), [
+    'this plugin\'s own code_style doc is left out: it is installed at "/opt/plug\\tin/code-style.md", whose name has a control character, and a routed path is written one a line and opened as it is; install the plugin under a path without one',
+  ]);
+  assert.deepEqual(defaultDocs(tags, { codeStyle: false }, shipped), [], 'and a default the project turned off is simply off');
 });
 
 test('indexedPaths gives each doc path once, in index order, when two buckets index one doc', () => {

@@ -83,6 +83,8 @@ export const SCHEMA = {
     titleIssuePrefix: 'boolean',
     markReady: 'readyMode',
     reviewLoop: 'readyMode',
+    // The existing on/off type, so the config gains no third vocabulary for a key with two states.
+    judgeBrief: 'onOff',
     pullRequest: {
       title: 'patternOrNull',
       issueKey: 'patternOrNull',

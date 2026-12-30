@@ -577,6 +577,236 @@ test('record keeps every unanswered item and never lowers a kind', (t) => {
   assert.equal(readFileSync(r.file, 'utf8'), '{ broken');
 });
 
+// The read a branch overtook: the docs did not settle three choices, the branch wrote the rules into the docs, and a
+// fresh read finds them settled and one new choice in their place. Without `--supersede` that second `record` adds its
+// items beside the first read's, which leaves more owed than before, so re-reading makes the gate worse. With it, the
+// fresh read replaces the earlier product-manager read: each item it did not find again is marked with this read and
+// owed nothing, and the record keeps every one of them.
+const SUPERSEDE = ['--supersede', '--read-head', HEAD, '--read-base', 'main'];
+
+test('record --supersede marks the product-manager items a fresh read did not find again, and the record keeps them', (t) => {
+  // process-proof: the owed count across three reads is what status reads from the one record on disk, which record wrote itself.
+  const r = repo(t);
+  const choice = (title) => ({ source: 'product-manager', title, kind: 'choice' });
+  const first = [choice('Who may cancel a booking'), choice('What a cancelled table shows'), choice('When a refund is owed')];
+  assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, first)]).code, 0);
+  assert.equal(status(t, r).json.owed.length, 3, 'the docs settle none of the three');
+
+  // The branch wrote those rules into the docs. The fresh read finds one new choice, and none of the three.
+  const fresh = itemsFile(r, [choice('Which refund reaches a split bill')], 'fresh.json');
+  const added = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE]);
+  assert.equal(added.code, 0, added.err.join('\n'));
+  assert.match(added.out.join('\n'), /recorded 4 items for #7 at .*, superseding 3 the earlier read found/u);
+  const owed = status(t, r).json.owed;
+  assert.deepEqual(owed.map(({ id, title }) => [id, title]), [['PF4', 'Which refund reaches a split bill']], 'the fresh read is what is owed, and nothing beside it');
+  const after = recordOf(r);
+  assert.equal(after.items.length, 4, 'every item of the earlier read is kept: the record is the audit trail of both');
+  assert.deepEqual(after.items.map(({ superseded }) => superseded?.head ?? null), [HEAD, HEAD, HEAD, null]);
+  assert.equal(after.items[0].superseded.at, after.recorded_at, 'the mark names the read that replaced it');
+  assert.ok(!('superseded' in after.items[3]), 'an item this read found carries no mark at all');
+  const listed = run(t, r, ['items', '7', '--json']);
+  const read = JSON.parse(listed.out.join('\n')).items;
+  assert.deepEqual(read.map(({ state }) => state), ['superseded', 'superseded', 'superseded', 'unanswered']);
+  assert.deepEqual(read[0].superseded, after.items[0].superseded, 'a reader tells a superseded read from the live one');
+  assert.deepEqual([read[0].command, read[0].ask], [null, null], 'nothing to ask about a superseded item');
+
+  // A third read that does not find them either leaves the mark of the read that first retired each one.
+  const third = run(t, r, ['record', '7', '--items', itemsFile(r, [choice('Which refund reaches a split bill')], 'third.json'), ...SUPERSEDE], {}, { now: () => new Date('2027-01-02T10:00:00.000Z') });
+  assert.equal(third.code, 0, third.err.join('\n'));
+  assert.equal(recordOf(r).items[0].superseded.at, after.recorded_at, 'the mark still names the read that retired it');
+  assert.doesNotMatch(third.out.join('\n'), /superseding/u, 'and this read superseded none of its own');
+
+  // A read that finds the gap again takes the mark off: this read did find it.
+  const again = itemsFile(r, [choice('Who may cancel a booking')], 'again.json');
+  assert.equal(run(t, r, ['record', '7', '--items', again]).code, 0);
+  assert.ok(!('superseded' in recordOf(r).items[0]), 'the mark goes off the item this read found again');
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1', 'PF4']);
+});
+
+test('--supersede never marks an item that holds a decision, and needs this run\'s own product-manager read', (t) => {
+  // process-proof: the answer a supersede must leave alone is the one answer --by human wrote into that record, beside a committed config.
+  const r = repo(t);
+  const choice = (title) => ({ source: 'product-manager', title, kind: 'choice' });
+  const items = [choice('Who may cancel a booking'), choice('What a cancelled table shows')];
+  assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, items)]).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Cancelling']).code, 0);
+
+  // A read that found nothing supersedes the rest, and leaves the Human's answer exactly as it stands.
+  const none = run(t, r, [...NONE_FOUND, ...SUPERSEDE]);
+  assert.equal(none.code, 0, none.err.join('\n'));
+  const after = recordOf(r);
+  assert.ok(!('superseded' in after.items[0]), 'an answered item is never marked');
+  assert.equal(after.items[0].answer.decision, 'documented', 'and keeps the answer the Human gave');
+  assert.equal(after.items[1].superseded.head, HEAD);
+  assert.equal(status(t, r).json.state, 'clear');
+
+  // A session's own decision is no answer on a choice, and is left alone too: a supersede writes none and removes none.
+  rewrite(r, (value) => { delete value.items[1].superseded; value.items[1].answer = { decision: 'drop', reason: 'gone', date: today() }; });
+  assert.equal(run(t, r, [...NONE_FOUND, ...SUPERSEDE]).code, 0);
+  assert.ok(!('superseded' in recordOf(r).items[1]), 'a session\'s own decision is left alone too');
+  assert.equal(recordOf(r).items[1].answer.decision, 'drop');
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF2'], 'it stays owed, as the table reads it');
+
+  // The flag says a product-manager read replaced the earlier one, so it needs that read.
+  const bare = run(t, r, ['record', '7', '--items', itemsFile(r, items), ...SUPERSEDE]);
+  assert.equal(bare.code, 0, 'items of its own are that read');
+  sidecar(r, REPORT, [finding('F1', 'The save button hides')]);
+  const walk = itemsFile(r, [{ audit_key: key(REPORT, 'F1') }], 'walk.json');
+  const persona = run(t, r, ['record', '7', '--report', REPORT, '--items', walk, ...SUPERSEDE]);
+  assert.equal(persona.code, 3);
+  assert.match(persona.err.join('\n'), /--supersede says this run's product-manager read replaces the earlier one/u);
+  assert.equal(recordOf(r).items.length, 2, 'and nothing was recorded');
+
+  // A run whose product read found nothing says so beside its report, and supersedes what the earlier read found.
+  rewrite(r, (value) => { value.items[1].answer = null; });
+  const named = run(t, r, ['record', '7', '--report', REPORT, '--items', walk, ...SUPERSEDE, '--read-by', 'product-manager']);
+  assert.equal(named.code, 0, named.err.join('\n'));
+  const beside = recordOf(r);
+  assert.equal(beside.read_by, 'product-manager', 'the record keeps the read that named itself');
+  assert.deepEqual(beside.items.map(({ source, superseded }) => [source, Boolean(superseded)]), [['product-manager', false], ['product-manager', true], ['persona', false]]);
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF3'], 'the persona finding is owed, and the overtaken choice is not');
+  const wrong = run(t, r, ['record', '7', '--items', itemsFile(r, items), ...SUPERSEDE, '--read-by', 'human']);
+  assert.equal(wrong.code, 3);
+  assert.match(wrong.err.join('\n'), /--read-by names the read that found nothing/u);
+  const alone = run(t, r, ['record', '7', '--items', itemsFile(r, items), '--read-by', 'product-manager']);
+  assert.equal(alone.code, 3);
+  assert.match(alone.err.join('\n'), /--read-by goes with --none-found, or with --supersede/u);
+});
+
+// A supersede retires items, so the read it stands for is held to what gh reports now: a read taken before a push, or
+// before a retarget, would otherwise retire what a read of the diff that push or retarget made had found. A read is of
+// a diff, and a diff is a base against a head, so a retarget that leaves the head alone moves the read all the same:
+// this is handedStands' rule, which counts a handed read only of that head against that base branch.
+test('--supersede names the head and the base its read was of, and is refused when either moved under it', (t) => {
+  // process-proof: a refusal that recorded nothing is read back off the record file, which only a real record call leaves there.
+  const r = repo(t);
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
+  const fresh = itemsFile(r, [{ source: 'product-manager', title: 'Which refund reaches a split bill', kind: 'choice' }], 'fresh.json');
+
+  const pairing = /--supersede retires the items of the read it replaces, so it names what that read was of/u;
+  for (const flags of [['--supersede'], ['--supersede', '--read-head', HEAD], ['--supersede', '--read-base', 'main'], ['--read-head', HEAD], ['--read-base', 'main'], ['--read-head', HEAD, '--read-base', 'main']]) {
+    const refused = run(t, r, ['record', '7', '--items', fresh, ...flags]);
+    assert.equal(refused.code, 3, flags.join(' '));
+    assert.match(refused.err.join('\n'), pairing, flags.join(' '));
+  }
+
+  // The read was of the head before the push, and gh reports the new one: nothing is recorded, and nothing retired.
+  const moved = run(t, r, ['record', '7', '--items', fresh, '--supersede', '--read-head', LATER, '--read-base', 'main']);
+  assert.equal(moved.code, 3);
+  assert.match(moved.err.join('\n'), /the product-manager read is of bbbbbbb against main, and #7 is at aaaaaaa against main now/u);
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'the record is untouched');
+  assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1']);
+
+  // A retarget leaves the head exactly where it was, so the head alone would pass for a read of a comparison that is
+  // gone. The read was of main, and gh reports release: the diff it was of no longer exists, and nothing is retired.
+  const retargeted = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], ON_RELEASE);
+  assert.equal(retargeted.code, 3);
+  assert.match(retargeted.err.join('\n'), /the product-manager read is of aaaaaaa against main, and #7 is at aaaaaaa against release now/u);
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'the record is untouched');
+
+  // The head is read once more right before the lock, after the read of who opened the pull request and the sidecar:
+  // a push in that window would otherwise let this older read retire the items of a read of the head it made.
+  let views = 0;
+  const pushes = (args) => {
+    if (args[0] === 'pr' && args[1] === 'view') views += 1;
+    return fakeGh({ view: views > 1 ? { headRefOid: LATER } : {} }).gh(args);
+  };
+  const raced = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], {}, { gh: pushes });
+  assert.equal(raced.code, 3);
+  assert.match(raced.err.join('\n'), /the product-manager read is of aaaaaaa against main, and #7 is at bbbbbbb against main now/u);
+  assert.ok(views > 1, 'the head was read again, after the first check passed');
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1'], 'and nothing was written');
+
+  // That read must still hold at the write, whatever the head says: another session writing the record in the window
+  // is the write this read knows nothing about, so the second view stages one, and the lock finds the record changed.
+  // The forge read stays outside the lock, so gh never holds the record past the wait another writer gives it.
+  // The write is staged from the forge read because that is the only seam in the window: between the read returning
+  // and the lock there is no call of this command's own, and a write during the lock's own wait takes a second process
+  // contending it, which is the residual docs/config.md states and which jsonl.mjs holds.
+  // The lock the command takes, as it stands on disk: an unreleased generation of the record's own lock.
+  const folder = path.dirname(r.file);
+  const locked = () => readdirSync(folder).filter((name) => /^record\.json\.lock\.\d+$/u.test(name)).some((name) => !existsSync(path.join(folder, `${name}.released`)));
+  let reads = 0;
+  let lockedDuringRead = null;
+  const meanwhile = (args) => {
+    if (args[0] === 'pr' && args[1] === 'view' && (reads += 1) === 2) {
+      lockedDuringRead = locked();
+      const record = recordOf(r);
+      writeFileSync(r.file, JSON.stringify({ ...record, items: [...record.items, { ...record.items[0], id: 'PF9', title: 'A gap another session recorded' }] }));
+    }
+    return fakeGh().gh(args);
+  };
+  const overtaken = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE], {}, { gh: meanwhile });
+  assert.equal(overtaken.code, 3);
+  assert.match(overtaken.err.join('\n'), /the record of #7 was written while this run read the head, so nothing was recorded/u);
+  // The way out it names is the whole point of the refusal: a session told to record the same read again would
+  // supersede the item that other session added, which this read never saw. So the instruction is asserted, not only
+  // the refusal, and reverting it to "record the read again" fails here.
+  assert.match(overtaken.err.join('\n'), /run items to read what it holds now, and take the product-manager read again over those items before superseding any of them/u);
+  assert.doesNotMatch(overtaken.err.join('\n'), /record the read again/u);
+  assert.deepEqual(recordOf(r).items.map(({ id }) => id), ['PF1', 'PF9'], 'the other session\'s record stands, with nothing of this run in it');
+  assert.ok(recordOf(r).items.every(({ superseded }) => superseded === undefined), 'and nothing of it was retired');
+  assert.equal(lockedDuringRead, false, 'the forge read is taken without the record\'s lock, so gh never holds it');
+
+  // A run that names the base it really read records as any other does, so the check holds no honest read back.
+  const onRelease = run(t, r, ['record', '7', '--items', fresh, '--supersede', '--read-head', HEAD, '--read-base', 'release'], { ...ON_RELEASE, files: { [BASE_FILE]: configText() } });
+  assert.equal(onRelease.code, 0, onRelease.err.join('\n'));
+  assert.equal(recordOf(r).items[0].superseded.head, HEAD, 'the item the fresh read did not find is marked');
+});
+
+// Neither flag of a supersede is ignored by the hand-over: a run that gave one would otherwise read the gate's receipt
+// as having retired what it named, and the hand-over carries no supersede at all.
+test('every flag of a supersede is refused in a project run\'s issue session, which hands the read over', (t) => {
+  // process-proof: the refusal must come from the command reading this checkout's own items file and committed config.
+  const r = repo(t);
+  const issue = { env: { [ATTEMPT_ENV]: 'launch/ENG-1.1/0123456789abcdef' } };
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
+  for (const flag of [['--supersede'], ['--read-head', HEAD], ['--read-base', 'main'], ['--supersede', '--read-head', HEAD, '--read-base', 'main']]) {
+    const refused = run(t, r, ['record', '7', '--items', items, ...flag], {}, issue);
+    assert.equal(refused.code, 3, flag.join(' '));
+    assert.match(refused.err.join('\n'), /goes with a record a session writes itself: an issue session hands the read over/u);
+    assert.deepEqual(refused.calls, [], `${flag.join(' ')}: it stops before the forge`);
+  }
+});
+
+test('a superseded mark is read strictly, so no mark nobody wrote clears a gate', (t) => {
+  // process-proof: the mark under test is edited into the record file itself, and every reader under test exits from that file.
+  const r = repo(t);
+  const items = itemsFile(r, [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'choice' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
+  const mark = (value) => { rewrite(r, (record) => { record.items[0].superseded = value; }); };
+  const WHEN = '2026-12-30T00:00:00.000Z';
+  const broken = [
+    [{}, 'no read at all'],
+    [{ at: WHEN }, 'no head'],
+    [{ head: HEAD }, 'no time'],
+    [true, 'not an object'],
+    [{ at: '', head: '' }, 'two empty strings'],
+    [{ at: WHEN, head: 'HEAD' }, 'a head that is no commit id'],
+    [{ at: WHEN, head: HEAD.slice(0, 7) }, 'a head shortened to its prefix'],
+    [{ at: 'yesterday', head: HEAD }, 'a time that cannot be read'],
+    [{ at: '0', head: HEAD }, 'a time a bare parse would take as the year 2000'],
+    [{ at: '2026-02-30T00:00:00.000Z', head: HEAD }, 'a day February does not have, which a parse rolls into March'],
+    [{ at: WHEN.replace('.000Z', 'Z'), head: HEAD }, 'a time written in another of the forms a parse takes'],
+  ];
+  for (const [value, why] of broken) {
+    mark(value);
+    const refused = status(t, r);
+    assert.equal(refused.code, 3, why);
+    assert.match(refused.err.join('\n'), /the superseded mark of item PF1 names no read/u, why);
+  }
+  mark({ at: WHEN, head: HEAD });
+  assert.equal(status(t, r).json.state, 'clear', 'the mark the write leaves is read');
+  // A persona item is one no supersede ever marks, so a mark on one is a record that cannot be read.
+  rewrite(r, (record) => { delete record.items[0].superseded; });
+  recorded(t, r, [finding('F1', 'The save button hides')], { report: NEXT });
+  rewrite(r, (record) => { record.items.at(-1).superseded = { at: record.recorded_at, head: HEAD }; });
+  const walked = status(t, r);
+  assert.equal(walked.code, 3);
+  assert.match(walked.err.join('\n'), /is marked superseded, which only a product-manager item is/u);
+});
+
 test('a second record from a superseding sidecar keeps the open item under the new key with its decision copied, and adds no duplicate', (t) => {
   const r = repo(t);
   recorded(t, r, [finding('F1', 'Hidden save button'), finding('F2', 'Slow bookings list'), finding('F3', 'Confusing words')]);
@@ -1893,6 +2123,169 @@ test('answer --by product-manager settles a choice only where the team lets the 
   assert.equal(recordOf(r).items[0].answer.by, 'product-manager');
   assert.deepEqual([status(t, r).json.reason, status(t, r, { files: DECIDING }).code], ['unanswered', 0]);
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'decided', '--by', 'product-manager', '--reason', 'Ship it']).code, 3, 'decided stays the Human\'s');
+});
+
+// review.productFeedback.decidedBy delegates who decides an item still open, never who may overwrite a decision already
+// made: both write paths read the Human's standing answer (humanAnswer) before they write, and only `--by human`
+// replaces it. Without the check, the late verdict took the Human's answer's place, under the same lock, on either path.
+test('a later verdict never replaces the answer the Human gave, on either write path, and the Human changes their own', (t) => {
+  // process-proof: the refusal must hold against the record `record` itself wrote, from git's own remotes and committed config.
+  const r = repo(t);
+  const title = 'Which time zone the export uses';
+  const items = itemsFile(r, [{ source: 'product-manager', title, kind: 'choice' }, { source: 'product-manager', title: 'The empty state could say more', kind: 'minor' }]);
+  assert.equal(run(t, r, ['record', '7', '--items', items]).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/product/export.md#Time zones']).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF2', 'drop', '--by', 'human', '--reason', 'it reads well enough']).code, 0);
+  const stood = recordOf(r).items.map(({ answer }) => [answer.decision, answer.by]);
+  for (const [argv, options] of [[['PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING }], [['PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], {}], [['PF2', 'defer', '--reason', 'next cycle'], { files: DECIDING }]]) {
+    const refused = run(t, r, ['answer', '7', ...argv], options);
+    assert.equal(refused.code, 3, argv.join(' '));
+    assert.match(refused.err.join('\n'), /the Human answered .* already, with (?:documented|drop): only the Human changes that answer, with --by human/u);
+    assert.deepEqual(recordOf(r).items.map(({ answer }) => [answer.decision, answer.by]), stood, 'the answer that stands is untouched');
+  }
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'nothing_open', 'the refusal holds nothing back: the Human answered it');
+  // The Human changes their own answer, on the same item, whoever else the team lets decide.
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'human'], { files: DECIDING }).code, 0);
+  assert.deepEqual(recordOf(r).items[0].answer.decision, 'issue');
+  // The run's gate's path reads the same answer: a hand-over's verdict on it is left out, and the record keeps the Human's.
+  handed(r, { items: [{ source: 'product-manager', title, kind: 'choice', verdict: { decision: 'drop', reason: 'not ours' } }] }, { decidedBy: 'product-manager' });
+  assert.deepEqual(recordOf(r).items[0].answer, { decision: 'issue', issue: 'ENG-9', url: null, reason: null, doc: null, by: 'human', date: today(), at: recordOf(r).items[0].answer.at });
+});
+
+// The persona path writes to triage.json, which the Audit inbox shares, so it takes the same refusal.
+test('a verdict never replaces the Human\'s answer on a persona item either, and records nothing in triage.json', (t) => {
+  // process-proof: the entry under guard is the one recordDecision wrote in triage.json beside a real record.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'documented', '--by', 'human', '--doc', 'docs/rules.md#Known gaps']).code, 0);
+  const stood = readTriage(r.audits).reports[REPORT].F1;
+  const refused = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING });
+  assert.equal(refused.code, 3);
+  assert.match(refused.err.join('\n'), /the Human answered "A rule to decide" already, with documented: only the Human changes that answer, with --by human/u);
+  assert.deepEqual(readTriage(r.audits).reports[REPORT].F1, stood, 'triage.json is untouched');
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'drop', '--by', 'human', '--reason', 'the doc is wrong'], { files: DECIDING }).code, 0, 'the Human changes their own');
+});
+
+// A verdict given after the Human's own fix-now holds nothing back: `itemState` counts that decision whatever a verdict
+// says, so `status` prints the re-check command, and `recheck` has to take the same view of one item as `status` does.
+test('a verdict given after the Human\'s own fix-now leaves its re-check, which status and recheck read the same way', (t) => {
+  // process-proof: status prints the command here, and recheck answers it, so both must run against one record of a checkout.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'Something is broken')]);
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now', '--by', 'human']).code, 0);
+  decide(r, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const later = { view: { headRefOid: LATER } };
+  const owed = status(t, r, later);
+  assert.deepEqual([owed.json.reason, owed.json.owed[0].command], ['not_rechecked', 'aidrian pr product-feedback recheck 7 PF1 <outcome>']);
+  const rechecked = run(t, r, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(rechecked.code, 0, rechecked.err.join('\n'));
+  assert.equal(status(t, r, later).json.reason, 'nothing_open');
+  // A session's fix-now on a held item still has nothing to re-check: the Human decides that one first.
+  // process-proof: the refusal is of the record a run of `record` wrote, with the verdict in the triage beside it.
+  const held = repo(t);
+  recorded(t, held, [finding('F1', 'Something else is broken')]);
+  assert.equal(run(t, held, ['answer', '7', 'PF1', 'fix-now']).code, 0);
+  decide(held, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const refused = run(t, held, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(refused.code, 3);
+  assert.match(refused.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+  // Nor does a fix-now the record only found under the key when it adopted it, which answers the item for nobody
+  // (itemState): a re-check of it would outlive the hold into the decision the Human has yet to give.
+  // process-proof: only a real record run adopts the key with the Human's earlier word still under it.
+  const adopted = repo(t);
+  decide(adopted, REPORT, 'F1', { decision: 'fix-now', by: 'human' });
+  recorded(t, adopted, [finding('F1', 'Something older is broken')]);
+  decide(adopted, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const unasked = run(t, adopted, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(unasked.code, 3, unasked.out.join('\n'));
+  assert.match(unasked.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+  assert.equal(recordOf(adopted).items[0].rechecked, null, 'a refused re-check records nothing');
+});
+
+// The merge reads the decisions outside the triage lock, so under it that read must still hold, whole: a decision
+// recorded in between would be left under a key the record no longer points at, replaced by the copy of an older one, or
+// adopted as the item's own answer though nothing copied it there. The `now` seam runs between the read and the lock.
+test('record writes nothing when a decision reaches the audits between the read its merge takes and the write', (t) => {
+  // process-proof: the record under test is the one a real run would write, from the sidecar and the triage beside it.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'The older words')]);
+  sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+  const before = recordOf(r);
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      decide(r, NEXT, 'F1', { decision: 'drop', by: 'human', reason: 'the newer words read well enough' });
+    }
+    return new Date();
+  };
+  const carried = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], { view: { headRefOid: LATER } }, { now });
+  assert.ok(meanwhile, 'the decision landed between the read and the write');
+  assert.equal(carried.code, 3);
+  assert.match(carried.err.join('\n'), /a decision was recorded in the audits while this run read them, so nothing was recorded: run record again/u);
+  assert.deepEqual(recordOf(r), before, 'the record is untouched');
+  assert.equal(readTriage(r.audits).reports[NEXT].F1.decision, 'drop', 'and so is the decision that landed');
+  // Run again, on the audits as they stand now: the carry takes the item onto that key and keeps the decision it found
+  // there as the word nobody asked for, so the item is owed, as any key the record adopts with a decision under it is.
+  const again = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], { view: { headRefOid: LATER } });
+  assert.equal(again.code, 0, again.err.join('\n'));
+  const item = recordOf(r).items[0];
+  assert.deepEqual([item.audit_key, item.unasked_decision.decision, item.unasked_decision.by], [key(NEXT, 'F1'), 'drop', 'human']);
+  assert.equal(status(t, r, { view: { headRefOid: LATER } }).json.reason, 'unanswered');
+});
+
+// A carry gives the item a new key between the read and the write. The decision has to land under the key the record
+// holds then, the one `status` reads, and not under the key the item left, where nothing would ever look again. The
+// `now` seam runs between the two, so it stands in for the other invocation, as the decided case above does.
+test('answer records a persona decision under the key the record holds when it writes, not the one a carry left', (t) => {
+  // process-proof: the carry has to be a run of `record` against the same record this answer writes, from one checkout.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'The older words')]);
+  const later = { view: { headRefOid: LATER } };
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+      const carried = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], later);
+      assert.equal(carried.code, 0, carried.err.join('\n'));
+      assert.equal(recordOf(r).items[0].audit_key, key(NEXT, 'F1'), 'the carry re-keyed the item');
+    }
+    return new Date();
+  };
+  const answered = run(t, r, ['answer', '7', 'PF1', 'fix-now'], later, { now });
+  assert.ok(meanwhile, 'the carry ran between the read and the write');
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(readTriage(r.audits).reports[NEXT]?.F1?.decision, 'fix-now', 'the decision is under the key the record holds');
+  assert.equal(status(t, r, later).json.reason, 'not_rechecked', 'so status reads the fix-now, and owes only its re-check');
+});
+
+// An item the Human's own entry leaves owed is still open: the protected answer is the one the item counts, by the table
+// of itemState, so a `defer` the Human gave a minor item with no reason never locks the command `status` prints.
+test('an entry of the Human\'s that answers nothing leaves the item open to whoever the team lets decide', (t) => {
+  // process-proof: the command under test is the one status itself prints for that item, not one this test spells.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A tiny polish item', { severity: 'polish' })]);
+  decide(r, REPORT, 'F1', { decision: 'defer', by: 'human' });
+  const owed = status(t, r);
+  assert.deepEqual([owed.json.reason, owed.json.owed[0].command], ['unanswered', "aidrian pr product-feedback answer 7 PF1 defer --reason '<why>'"]);
+  const answered = run(t, r, ['answer', '7', 'PF1', 'defer', '--reason', 'next cycle']);
+  assert.equal(answered.code, 0, answered.err.join('\n'));
+  assert.equal(status(t, r).json.reason, 'nothing_open');
+});
+
+// A decision the record found under a persona item's key, and did not copy there, answers nothing (itemState), so it
+// stands in nobody's way: the product manager settles such an item where the team lets it decide.
+test('a decision the record only adopted is no answer the Human gave, so a verdict still settles that item', (t) => {
+  // process-proof: only a real record run adopts a key that already holds a decision, which is the case under test.
+  const r = repo(t);
+  decide(r, REPORT, 'F1', { decision: 'documented', by: 'human', doc: 'docs/rules.md#Known gaps' });
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
+  assert.ok(recordOf(r).items[0].unasked_decision, 'the record adopted the key with a decision under it');
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'unanswered');
+  const verdict = run(t, r, ['answer', '7', 'PF1', 'issue', '--issue', 'ENG-9', '--by', 'product-manager'], { files: DECIDING });
+  assert.equal(verdict.code, 0, verdict.err.join('\n'));
+  assert.equal(status(t, r, { files: DECIDING }).json.reason, 'nothing_open');
 });
 
 test('status gives a choice the product manager\'s command where the team lets the product manager decide, and the Human\'s elsewhere', (t) => {

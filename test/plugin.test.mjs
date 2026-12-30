@@ -11,14 +11,15 @@ import { parse } from 'yaml';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { decisionClasses, VOCAB_PATH } from '../plugins/aidrian/lib/decisions.mjs';
 import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/handoff-continue.mjs';
-import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
+import { checkBudgets, pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
 import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { announceReason } from '../plugins/aidrian/lib/stop-announce.mjs';
-import { MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
+import { INFERENCES, MAX_QUOTE } from '../plugins/aidrian/lib/quorum/plan-schema.mjs';
 import { CLAUDE_AGENTS, GROUPS, readAgents } from '../scripts/build.mjs';
+import { anchorSection } from './doc-sections.mjs';
 import { skillTexts } from './quorum-fixture.mjs';
 import { DELIVERS, SESSION } from './merge-trust-fixture.mjs';
 
@@ -1028,6 +1029,36 @@ test('quorum restarts the debate for an open ledger or a failed check at the cur
   assert.match(ledger, /- An `open` ledger at this hash, or a `complete` one whose check exits 1, is discarded, and the run starts over\./u);
 });
 
+// A judge writes `inferences[].citations` from its brief alone, and `checkDecideEvidence` holds those citations to the
+// same form as every other, in all three modes. A brief that names only "citations" invites a bare ref, which carries no
+// quote, is dropped, and leaves a ruling that holds an inference invalid after it is written. The fields come from
+// INFERENCES, the schema the check holds the answer to, so a field added or renamed there fails this with the briefs.
+test('every judge brief spells an inference citation as the same object the schema requires', () => {
+  const entry = INFERENCES.items;
+  const citation = entry.properties.citations.items;
+  const count = { 1: 'one', 2: 'two', 3: 'three', 4: 'four' }[citation.required.length];
+  for (const [mode, from, to] of [
+    ['decide', '- `inferences`: one entry per `inference:` line', 'Moderation:'],
+    ['plan', '- `inferences`: one entry per `inference:` line', 'Moderation governs'],
+    ['product', '`inferences`, one entry per `inference:` line', 'On a rule, also return'],
+  ]) {
+    const text = quorumTexts[`modes/${mode}.md`].replace(/\s+/gu, ' ');
+    const at = text.indexOf(from);
+    assert.notEqual(at, -1, `${mode}: the ruling brief names inferences`);
+    const bullet = text.slice(at, text.indexOf(to, at));
+    for (const field of entry.required) assert.ok(bullet.includes(`"${field}"`), `${mode}: the brief names "${field}"`);
+    // A comma-separated list of quoted names, so a value in the example, as the "ref" of {"kind": "ref"}, is no field.
+    // As a set: the order the brief shows the fields in is the author's, and reordering the schema breaks no judge.
+    const shown = bullet.match(/"citations": \[\{\s*("[^"]+"(?:,\s*"[^"]+")*)\s*\}\]/u);
+    assert.ok(shown, `${mode}: the brief spells an inference's citations as an object of its own field names`);
+    const fields = [...shown[1].matchAll(/"([^"]+)"/gu)].map(([, field]) => field);
+    assert.deepEqual(fields.toSorted(), [...citation.required].toSorted(), `${mode}: the brief shows the schema's required fields`);
+    assert.ok(bullet.includes(`same objects as every other citation, all ${count} fields required`), mode);
+    assert.match(bullet, /a bare ref carries no quote and is dropped/u, mode);
+    assert.match(bullet, /"holds": true needs one citation that passes/u, mode);
+  }
+});
+
 test('quorum reports participation independently of validation and sanitizes every diagnostic path', () => {
   const texts = quorumTexts;
   const core = texts['SKILL.md'].replace(/\s+/gu, ' ');
@@ -1122,6 +1153,53 @@ const AUTO_CASES = ['off', 'small-clear', 'hard-first', 'hard-review-later', 'ha
 const flat = (rel) => readFileSync(path.join(ROOT, rel), 'utf8').replace(/\s+/g, ' ');
 const AIDRIAN = path.join(PLUGIN, 'bin/aidrian');
 const RULE_FILE = `plugins/aidrian/skills/${DECISION_RULE}`;
+
+// A knowledge budget pin is stated in three places: `checkBudgets` in plugins/aidrian/lib/knowledge.mjs enforces it,
+// docs/config.md owns the rule, and docs/knowledge.md is where `aidrian-knowledge search budget pin` sends a session
+// that asks. Both budget sections of the guide once said a pinned doc "still at or under its pin" stays a warning and
+// the check passes, which is the opposite of what the other two say and of what the check does: a pin states its doc's
+// size now, so a doc under its pin is an error naming the pin to lower. A session routed to the guide alone kept a pin
+// the check was about to refuse. test/check.test.mjs holds the behaviour itself; this holds the pages to it.
+test('every page that states the budget pin gives the exact pin the check enforces, in both budget sections', (t) => {
+  const guide = readFileSync(path.join(ROOT, 'docs/knowledge.md'), 'utf8');
+  // Each section's own verdict, not only its explanation: a guide that called either direction off a pin a warning
+  // would read as one more wording of the same rule, which is how the drift this case exists for passed review.
+  for (const [anchor, exception, verdict] of [
+    [
+      'shaping-buckets',
+      /is an error unless it is pinned in `knowledge\.budgets\.baseline` at exactly the size it has now/,
+      /a doc past its pin and a doc under its pin are both errors/,
+    ],
+    [
+      'checks',
+      /is an error, unless it is pinned in `knowledge\.budgets\.baseline` at exactly the size it has now, where it stays a warning and the check passes/,
+      /both directions off it are errors: a doc past its pin, .*, and a doc under its pin/,
+    ],
+  ]) {
+    const section = anchorSection(guide, anchor);
+    assert.ok(section !== null, `docs/knowledge.md answers for #${anchor}`);
+    const text = section.join(' ').replace(/\s+/g, ' ');
+    assert.match(text, exception, `#${anchor} lets a doc at exactly its pin pass`);
+    assert.match(text, verdict, `#${anchor} calls both directions off a pin errors`);
+    assert.match(text, /a pinned doc may only shrink/, anchor);
+    assert.match(text, /the bytes below a pin are room to grow back/, `#${anchor} says why a doc under its pin is one`);
+    assert.doesNotMatch(text, /at or under its pin/, `#${anchor} no longer lets a doc under its pin pass`);
+  }
+  const config = flat('docs/config.md');
+  assert.match(config, /A pinned doc stays a warning while it is at its pin, and fails once it grows past it/);
+  assert.match(config, /a pin above its doc's size, or on a doc within budget or no longer indexed, is an error naming the pin to lower or drop/);
+  // And the check itself, which the two pages answer to: under "fail" only a doc at its pin stays a warning, and a
+  // reworded message cannot turn either direction into one. test/check.test.mjs runs the same rule through the CLI.
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-budget-pin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'card.md'), 'x'.repeat(100));
+  const buckets = [{ id: 'kb', always: [], docs: [{ path: 'card.md', summary: 'A rule card.', tags: ['docs'] }] }];
+  const verdict = (pin) => checkBudgets(dir, buckets, { alwaysBytes: 1024, taggedDocBytes: 50, enforce: 'fail', baseline: { 'card.md': pin } });
+  assert.deepEqual(verdict(100).problems, [], 'a doc at exactly its pin is no error');
+  assert.match(verdict(100).warnings.join(' '), /card\.md: 100 bytes, over knowledge\.budgets\.taggedDocBytes \(50\), pinned in knowledge\.budgets\.baseline/);
+  assert.match(verdict(90).problems.join(' '), /past its pin in knowledge\.budgets\.baseline \(90\); a pinned doc may only shrink/, 'a doc past its pin is an error');
+  assert.match(verdict(120).problems.join(' '), /pinned at 120 in knowledge\.budgets\.baseline: lower the pin to 100/, 'a doc under its pin is an error too');
+});
 
 test('no_written_answer applies only with open options, so a call with one viable option stays small', () => {
   assert.match(flat(RULE_FILE), /`no_written_answer`: with `open_options` `yes`, .*With `open_options` `no`, answer `no`/);

@@ -56,6 +56,7 @@ import { fileURLToPath } from 'node:url';
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
+import { readServiceUsage } from '../lib/hosts/opencode-service.mjs';
 import { configExperimental } from '../lib/hosts/opencode-setup.mjs';
 import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
@@ -128,7 +129,8 @@ async function registerAll(context, seams) {
   const startEnv = withoutGuardSetup(env);
   addBin({ env: startEnv }, bin);
   const runner = {
-    // Only the embedded entry supplies message.list.
+    // The embedded entry's own message.list, which reads in process. Every other entry reads the running service
+    // (usageOf), because the server plugin context has no message list.
     historyClient: typeof seams?.client?.message?.list === 'function' ? seams.client : null,
     // `env` is the guards' own environment, and it starts without an inherited identifier or claim for the same reason:
     // a guard that ran under a setup which published nothing must write no record, and `noteGuardFiring` writes none
@@ -425,6 +427,48 @@ function toolSteps(runner, hook, given) {
   };
 }
 
+// The root session's usage as the JSON Lines the Stop hook's spend engine reads, or null when the read answered nothing.
+// A supplied client reads in process (readClientUsage). Without one, the running service's message route is read
+// (opencode-service.mjs readServiceUsage), with that route's ten-second deadline rather than the in-process one second,
+// and its record is found from the service's own environment alone: one with neither a state folder nor a home names
+// no record, so it reads none rather than the account's. Every failed read is null, never zero usage, and its reason
+// goes no further: the caller sends the context sample instead, and a payload carries no word of the service's.
+// Either source is read only for the idle's own reply (idleReply), and its lines count only when their final projected
+// row (the reader omits user messages and pending replies) is that reply: a history that ends on anything else, an
+// earlier reply, a newer one, or a compaction boundary that landed while the pages were read, would hand Stop a call
+// or a boundary this idle did not see, so it is null as a failed read is, and the caller sends the idle's sample.
+// Accepted residual: this read runs on every such root idle, before Stop's own earlier exits, bounded by the route's
+// ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled handoff check.
+async function usageOf(runner, sessionID, replyID) {
+  const lines = runner.historyClient ? await readClientUsage(runner.historyClient, sessionID) : await serviceLines(runner, sessionID);
+  return lines && finalCallOf(lines) === replyID ? lines : null;
+}
+
+async function serviceLines(runner, sessionID) {
+  const { env } = runner;
+  const named = (value) => typeof value === 'string' && value !== '';
+  if (!named(env.XDG_STATE_HOME) && !named(env.HOME)) return null;
+  const read = await readServiceUsage(sessionID, { env, ...(named(env.HOME) ? { home: env.HOME } : {}) });
+  return read.status === 'read' ? read.lines : null;
+}
+
+// The message id of the reader's own final JSON Lines row when that row is a call, else null.
+function finalCallOf(lines) {
+  const row = JSON.parse(lines.trimEnd().split('\n').at(-1));
+  return row.type === 'assistant' ? row.message.id : null;
+}
+
+// The idle's own measured reply, `{ id, sample }`, or null when the idle ends on no reply whose usage belongs to it:
+// a compaction alone, a reply cut off before it reported usage, or an errored reply, any of which would hand Stop an
+// earlier idle's call or one the provider document sends nothing for, so no history is read and Stop gets neither.
+// contextSample is the one gate, unchanged: a reply that reached its output limit (`length`) is terminal and reports
+// its tokens as a `stop` reply does, so it is measured as one, and its sample is the same input and cache total.
+function idleReply(messages) {
+  const last = messages?.at(-1);
+  const sample = contextSample(last?.finish === 'length' ? [...messages.slice(0, -1), { ...last, finish: 'stop' }] : messages);
+  return sample && { id: last.id, sample };
+}
+
 // Share one ancestry walk with startup. Only a completed walk selects a stop event;
 // correction state and assistant text belong to the session that went idle.
 function idleSteps(runner, hook) {
@@ -452,15 +496,17 @@ function idleSteps(runner, hook) {
       const active = previous !== undefined && (!turn || previous === true || previous === turn);
       if (!active && previous !== undefined && runner.stops.get(sessionID) === previous) runner.stops.delete(sessionID);
       const measure = who.agent === null && !active;
-      const usage = measure && runner.historyClient && await readClientUsage(runner.historyClient, sessionID);
+      const reply = measure ? idleReply(messages) : null;
+      const usage = reply && await usageOf(runner, sessionID, reply.id);
       const message = lastAssistantText(messages);
-      // The ceiling, never silence, when a declared client answers nothing: readClientUsage returns null rather than a
-      // partial past visitMessages' byte budget or its deadline, and a stopped service, a refused credential and a
-      // session with no service file read the same way. hook-stop.mjs returns when it has neither the lines nor a
-      // sample, so keying the sample to the client alone would cost the longest sessions the only trigger they have
-      // today. The sample carries session.handoff.maxTokens alone: the cost ratio, the break-even estimate and the
+      // The ceiling, never silence, when the usage read answers nothing: the reader returns null rather than a
+      // partial past visitMessages' byte budget or its deadline, and a stopped service, a refused credential, a
+      // session with no service file, a history holding an errored reply with no tokens, and a history whose final
+      // projected row (the reader omits user messages and pending replies) is not this idle's reply read the same way.
+      // hook-stop.mjs returns when it has neither the lines nor a sample, so keying the sample to the read's source
+      // would cost the longest sessions the only trigger they have today. The sample carries session.handoff.maxTokens alone: the cost ratio, the break-even estimate and the
       // spend figure are unreachable without the lines.
-      const sample = measure && !usage && contextSample(messages);
+      const sample = usage ? null : reply?.sample;
       // A background task of this root's own is no reason to withhold the step: the idle where several task results land
       // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
       // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.

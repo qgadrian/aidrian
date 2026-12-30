@@ -17,7 +17,7 @@ Each host runs a different part of this, and only ever for the main session; a s
 | Host | Stop reminder | Plan offer |
 | --- | --- | --- |
 | Claude Code | Reads the transcript: the cost ratio and the `maxTokens` ceiling | Yes, at `ExitPlanMode` |
-| OpenCode | At root idle, from a [context sample](providers/opencode.md#hooks) of the last completed response, so only `maxTokens` applies; a bridge given a history reader gets the cost ratio too | No: no plan-approval event |
+| OpenCode | At a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the [running service's history](providers/opencode.md#the-usage-read-over-the-service), or an embedded host's own reader, when that history's final projected row (the reader omits user messages and pending replies) is that reply: the cost ratio and the `maxTokens` ceiling. When that read answers nothing, or a compaction boundary or another call follows that reply, from a [context sample](providers/opencode.md#hooks) of that reply, so only `maxTokens` applies. An idle ending any other way, such as on a compaction or an errored reply, gets neither | No: no plan-approval event |
 | Codex | Nothing: its rollout is not read and it supplies no context sample | No |
 
 Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,
@@ -31,8 +31,8 @@ On a stop where the [announce check](hooks.md#announced-work) sends the agent ba
 
 When the main session ends a turn on a host that supplies its usage history, as Claude Code's transcript does, the
 Stop hook reads that history and computes the cost ratio `r`: how many times more each call costs here than it would
-in a fresh session. On a host that supplies only a context sample, as OpenCode's default bridge does, there is no `r`,
-and only the token ceiling below can fire.
+in a fresh session. On a host that supplies only a context sample, as OpenCode does when its usage read answers
+nothing, there is no `r`, and only the token ceiling below can fire.
 Once `r` reaches `costRatio`, and again each time it doubles since the last firing in `ask` mode, or climbs a step
 of `max(costRatio − 1, 1)` in `auto`, the hook sends the agent back for one more turn, with `r` and an estimate of `N`,
 the calls the work left must take before a handoff pays back, such as:
@@ -1012,7 +1012,8 @@ It runs only where every switch of the background route is on, and `session.hand
    follows the new session, for 12 hours, and starts a detached helper. The helper waits 2 seconds, so the host runs its other Stop
    hooks and shows the last message. It checks the process is still the host's program that shell started, and sends
    the host's signal; on Claude Code, SIGTERM ([provider page](providers/claude-code.md#replacing-the-terminal)).
-   A stop the announce, review-loop, merge hand-back, or hand-back check sends back ends nothing yet; the next stop does. A stop that ends the session
+   A stop the announce, review-loop, judge-brief, merge hand-back, or hand-back check sends back ends nothing yet;
+    the next stop does. A stop that ends the session
    skips the session-length reminder.
 3. The host's program exits, and the shell function opens the new session in the same terminal.
 

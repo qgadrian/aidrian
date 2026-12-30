@@ -44,6 +44,7 @@ In a group such as `github`, set only the keys you change; the others keep their
     "titleIssuePrefix": false,
     "markReady": "auto",
     "reviewLoop": "auto",
+    "judgeBrief": "on",
     "pullRequest": {
       "title": null,
       "issueKey": null,
@@ -157,7 +158,8 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `github.ignoreCancelledChecks` | Check names whose `CANCELLED` result is routine and not a failure, named as `requiredChecks` names them. |
 | `github.conditionalChecks` | Check names whose `SKIPPED` or `NEUTRAL` result is routine, such as a job a path filter turns off, named as `requiredChecks` names them. A value here is the name of a skip the project accepts; the key names no value for "no check may skip", and that position follows instead from how matching works: a non-empty list no check name contains leaves every skip unexpected, so it fails. The recipes that merge with nobody watching ship such an entry, in angle brackets, which no check name carries ([Config recipes](config-recipes.md)). |
 | `github.markReady` | Who marks a draft pull request ready. `"auto"`, the default: the `pr-review-loop` skill, or `autopilot` and the `orchestrator` when they run it, mark it ready once a review of the current head signs off with no blocked row and `aidrian pr checks` exits 0, or 4 on a draft whose proving checks a workflow holds back ([An unproven draft](#an-unproven-draft)), and after a 4 they judge the checks again on the pull request that is no longer a draft. A row this key sends to wait for a verdict that can never come is the parked draft the draft rules exist to remove. The `pr-merge-when-green` skill reads this key too, on a predicate of its own: in the Human's run its step 0 marks a signed-off draft ready before it waits for any verdict, since some checks start only then. On OpenCode these two, `autopilot` and `pr-merge-when-green`, run replaced bodies that stop at the draft and leave marking it ready to the Human ([Attended skills](providers/opencode.md#attended-skills)), so there a draft is marked ready by a `pr-review-loop` run of its own or by the `orchestrator`'s own ready step, whose shared steps this host replaces nothing of. `"ask"`: its author, or the review loop when the Human asks in the session. Either way, nothing is pushed after it is marked ready. Marking it ready merges nothing: only the Human's request or [auto-merge](#auto-merge) does. The default was `"ask"` before; [Changed defaults](#changed-defaults) has the opt-out. |
-| `github.reviewLoop` | What a draft pull request owes, however it was opened. `"auto"`, the default: once the draft exists and the skill that opened it, `pr-write` or any skill that ran it, such as a top-level `issue-implement` or `plan-implement`, has ended, the session starts the `pr-review-loop` skill on it right away, without asking. A draft opened with a bare `gh pr create --draft`, which ends no skill, owes the loop from the moment it exists, so a green draft nobody reviewed is a draft the session has not finished. `aidrian pr checks` says so where the session reads it: on a draft whose verdict is `ready` or `unproven` under `"auto"`, which is a draft with nothing left to wait for, its line ends with that sentence and its `--json` carries it as `review_loop_owed`, with the exit unchanged. It names the loop before the ready step, since `markReady` `"auto"` marks a draft ready only once a review signed off. `"ask"`: the session offers the loop and runs it when the Human asks. Run inside a skill or agent that runs its own review loop, such as `autopilot` or the `orchestrator`, `pr-write` leaves the loop to it. |
+| `github.reviewLoop` | What a draft pull request owes, however it was opened. `"auto"`, the default: once the draft exists and the skill that opened it, `pr-write` or any skill that ran it, such as a top-level `issue-implement` or `plan-implement`, has ended, the session starts the `pr-review-loop` skill on it right away, without asking. A draft opened with a bare `gh pr create --draft`, which ends no skill, owes the loop from the moment it exists, so a green draft nobody reviewed is a draft the session has not finished. `aidrian pr checks` says so where the session reads it: on a draft whose verdict is `ready` or `unproven` under `"auto"`, which is a draft with nothing left to wait for, its line ends with that sentence and its `--json` carries it as `review_loop_owed`, with the exit unchanged. It names the loop before the ready step, since `markReady` `"auto"` marks a draft ready only once a review signed off. `"ask"`: the session offers the loop and runs it when the Human asks. Run inside a skill or agent that runs its own review loop, such as `autopilot` or the `orchestrator`, `pr-write` leaves the loop to it. This key takes `"ask"` or `"auto"` and no `"off"`; its Stop-check neighbour `judgeBrief` takes `"on"` or `"off"` and no `"ask"`. An invalid value falls back to the default, so a value from the wrong row leaves the key at `"auto"`. |
+| `github.judgeBrief` | Whether a settled stop is sent back for a judge brief this session reserved and never dispatched: the [judge-brief check](hooks.md#judge-brief-check) reads an open [`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row of the stopping session and asks it to recheck the review record and dispatch that judge with the printed brief's own prompt, or to end the turn again. `"on"`, the default, or `"off"`, which costs this check no read at all: the switch is consulted before the log is read, the continuation store is opened or git is called. It does not make the stop read-free — the [review-loop check](hooks.md#review-loop-check) reads the same bounded window and opens the same store for its own row while `reviewLoop` is `"auto"`, and the two share one read a stop — so what `"off"` removes is this check's own reads. The dual opt-out is this key `"off"` with `reviewLoop` `"ask"`, that key's own off state, since `reviewLoop` takes `"ask"` or `"auto"` and no `"off"`; it bounds the two obligation reads and not the stop, which still loads this configuration, may read the transcript, and can open the same continuation store for the [terminal hand-over](handoff.md#replacing-the-terminal). This key takes `"on"` or `"off"` and no `"ask"` or `"auto"`; its Stop-check neighbours `markReady` and `reviewLoop` take `"ask"` or `"auto"` and no `"off"`. An invalid value falls back to the default, so a value from the wrong row leaves the check on. It is read by that check alone, and never as a review-loop switch. |
 | `github.titleIssuePrefix` | `true` writes pull request titles as `[<issue key>] type(scope): subject`, or `[NOISSUE] type: subject`; `false`, the default, writes a plain Conventional Commits title. |
 | `github.pullRequest` | The project's [pull request contract](#pull-request-contract), beyond the required sections; off by default but for `sharedTempBodyFile`. |
 | `github.publicText.patterns` | The case-insensitive regular expressions no issue, pull request, or comment text may match ([Public text](#public-text)); `[]`, the default, adds none. |
@@ -189,7 +191,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `review.productFeedback.allWidths` | `null`, the default, or `{ "files": [...] }`: when a pull request changes a listed file, the persona walk does each in-scope browser task once per width of `review.visual.viewports`. Read from the working copy, as `maxPersonas` is. It multiplies the walks by the widths: [Walking every width](#walking-every-width). |
 | `review.productFeedback.auto` | `true` makes a pull request that changes a user-facing file owe [product feedback](#product-feedback). `false`, the default. Read from the default branch and the base, never the working copy: it is on when either says true. With neither list below, it is an error here, and `status` reads it as clear. |
 | `review.productFeedback.files` | The globs, or `re:` patterns, of the user-facing files. `null`, the default, uses `review.visual.targets[].files`. Read from the default branch and the base, as their union. |
-| `review.productFeedback.decidedBy` | Who settles a product feedback item only the Human settles otherwise: `"human"`, the default, or `"product-manager"`, a `product-manager` agent's verdict. Read from the default branch and the base: it is `"product-manager"` only when both say so. Any other value is a config error: [Who decides](#who-decides). |
+| `review.productFeedback.decidedBy` | Who settles a product feedback item only the Human settles otherwise: `"human"`, the default, or `"product-manager"`, a `product-manager` agent's verdict. Read from the default branch and the base: it is `"product-manager"` only when both say so, so the branch that sets it still reads `"human"`. It never replaces an answer the Human gave, and it settles more than the choices. Any other value is a config error: [Who decides](#who-decides). |
 | `review.productFeedback` in `.aidrian.local.json` | This machine's choice: `{ "auto": true }` or `{ "auto": false }`, and no other key. Read only from the main checkout's file. It wins over the branches both ways: [Product feedback](#product-feedback). |
 | `terms.file` | The [terms file](#terms) of banned terms and their replacements, relative to the project root; `null` turns the rule off. |
 | `docs.wrapLimit` | The longest line, in characters, allowed in a Markdown file an agent writes; `0` turns the check off. |
@@ -396,6 +398,8 @@ A changed default raises no `aidrian check` line: a project that never set the k
 
 - `github.markReady` became `"auto"`, from `"ask"`. To keep the author marking drafts ready, set `"github": { "markReady": "ask" }`.
 - `github.reviewLoop` is new, `"auto"`. To have the review loop offered instead of started, set `"github": { "reviewLoop": "ask" }`.
+- `github.judgeBrief` is new, `"on"`. To stop sending a settled stop back for a judge brief the session reserved and never
+  dispatched, set `"github": { "judgeBrief": "off" }`. It takes `"on"` or `"off"`, not the `"ask"` of the keys above it.
 - `decisions.unattended.safeDefaults` is new, `"outside-escalated"`. An unattended `autopilot` run now parks a floor class,
   where it used to take a safe default that could be undone, and a base commit with no config it can read parks every decision.
   To park only what the project listed, set `"decisions": { "unattended": { "safeDefaults": "all" } }`.
@@ -1491,9 +1495,11 @@ call or a CLI, has no width and is walked once. `aidrian pr resolve` decides it 
 
 ### Who decides
 
-`decidedBy` says who settles what only the Human settles otherwise: a product choice, and any decision on a minor item or
-a defect other than `defer` or `fix-now`. `"human"`, the default, keeps them the Human's. `"product-manager"` lets the run
-settle them with no person, from a `product-manager` agent's verdict judged against the project's definition docs:
+`decidedBy` says who settles what only the Human settles otherwise. `"human"`, the default, keeps every one of those the
+Human's. `"product-manager"` lets the run settle these with no person, from a `product-manager` agent's verdict judged
+against the project's definition docs: a product choice, whatever it decides; any decision on a minor item; and `defer`
+with a reason on a defect. On a defect it adds nothing else: `fix-now` is a session's to give with it on or off, and
+every other decision there stays the Human's, either way.
 
 ```json
 "review": { "productFeedback": { "auto": true, "files": ["src/**"], "decidedBy": "product-manager" } }
@@ -1501,6 +1507,17 @@ settle them with no person, from a `product-manager` agent's verdict judged agai
 
 - `status` reads it from GitHub, at the default branch and at the base, as it reads `auto`: it is on only when both
   say `"product-manager"`, so a branch can never turn it on. A working copy's value, and `.aidrian.local.json`, count for nothing.
+  The branch that sets it therefore reads `decided_by` `"human"` in `status --json` itself, until it is merged and the
+  base has it too. That is the read working, not a key misspelled: the spelling of a key a project file gets wrong is a
+  config error, which `aidrian check` names.
+- **The Human's answer stands.** The key delegates who decides an item still open, never who may overwrite a decision
+  already made. Once the Human answered an item, every write path refuses another answerer on it: `answer` refuses a
+  `--by product-manager` verdict and a session's decision alike, `aidrian audits record` refuses the same over the
+  Human's decision on a persona finding, which is the same entry, and the run's gate keeps no hand-over verdict over
+  it either. Only `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal takes
+  nothing away: the decision the Human made stands, and whatever it still owes stays owed, as a `fix-now` owes its
+  re-check. An item the Human's own entry leaves owed, such as a `defer` on a minor item with no reason, is still open,
+  and whoever the team lets decide may answer it.
 - A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
   which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
   The verdicts: a `defect` takes `fix-now`, then its re-check, or `defer` with a reason; a `minor` item takes `defer` with
@@ -1514,13 +1531,25 @@ settle them with no person, from a `product-manager` agent's verdict judged agai
 - `record`, carrying a persona item onto a new report, reads it from GitHub too, when the item's decision is a
   `--by product-manager` one: such an item is open for the carry only where `status` would owe it.
 - `--by human` stays the Human's own word, held by the answer rule; nothing the product manager or a session writes is one.
+- **What it costs, beyond the choices.** A `defer` with a reason on a defect counts as answered, so a pull request whose
+  only open item is an observed blocker or friction the product manager deferred reaches the ready mark and the merge
+  with that defect unfixed and no person in it. The reason is in the record and in the feedback comment, and nothing
+  else tracks it: a team that wants a deferred defect filed answers `issue` instead, which stays the Human's. Weigh this
+  before setting the key; `"human"` leaves every defect but a `fix-now` to a person.
+- **What it does not weigh.** A verdict is judged against the project's definition docs, by kind and by who gave it, and
+  by nothing else: the item carries no decision class and no `reversible` answers, so the gate never routes a hard or
+  hard-to-undo product call through [`aidrian decisions resolve` or `aidrian quorum route`](../plugins/aidrian/skills/knowledge/references/decisions.md)
+  the way a decision an agent returns is routed. A choice that is hard to undo clears as an ordinary one. Where that
+  matters, keep `"human"` for now, or add the item to the project's own decision ledger.
 - A project run's issue session settles through the run's gate ([In an issue session](#in-an-issue-session)).
 
 ### The commands
 
 ```sh
 aidrian pr product-feedback status <PR> [--json]
-aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager] [--diff <file>]
+aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager]
+                                        [--supersede --read-head <sha> --read-base <branch> [--read-by product-manager]]
+                                        [--diff <file>]
 aidrian pr product-feedback answer <PR> <item> <decision> [--by <who>] [--reason <text>] [--issue <key>] [--url <url>] [--doc <path#section>]
 aidrian pr product-feedback recheck <PR> <item> confirmed|reopened [--note <text>]
 aidrian pr product-feedback post <PR> --body-file <file>
@@ -1546,7 +1575,8 @@ differ. Review the updated file and run the reported `post` command in an indepe
 An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `stale_read`,
 whether `status` owes the read again, as its `stale_read` row says; `limited`; `human_answer`, as above; and each
-item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, and the command that answers it.
+item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, the read that `superseded` it
+or null, and the command that answers it. A `superseded` item takes no command and no `ask`: a fresh read stands for it.
 No command joins the values it takes with `|`, which a shell runs as a pipeline.
 A choice's command holds the placeholder `<decision>`, and its `decisions` lists the final decisions it takes, each with the value it
 `needs`, such as `--doc '<path#section>'` for `documented`, or null.
@@ -1769,12 +1799,14 @@ from `gh pr view`, never from an argument, and holds `version`, `pr`, `repo`, `h
 `null`, `read_by`, `comment_id`, `recorded_at`, and `items`. The answer rule reads `recorded_at`, which only `record` writes.
 `limited` is whether the pull request comes from outside the team, by the reads and the rule of `aidrian pr resolve`; `record`
 exits 3 and writes nothing when gh does not say. The [product feedback post rule](hooks.md#bash-rules) reads it.
-A persona item also keeps `adopted_at`, when `record` adopted its key.
+A persona item also keeps `adopted_at`, when `record` adopted its key, and a `product-manager` item a later read superseded keeps
+`superseded`, that read's `at` and `head`.
 
 `--report` names the run's report in the audits folder, and `--items` a JSON list. A persona item is `{ "audit_key": "<report>#<id>" }`,
 as `aidrian audits pending --json` prints it; a product-manager item is `{ "source": "product-manager", "title": "...", "kind": "..." }`.
 A run names itself: with no report and no items, `record` refuses, and names the read to run, unless the run says so with
-`--none-found --read-by product-manager`, which the record keeps as `read_by`. A report with no findings counts as a run.
+`--none-found --read-by product-manager`, which the record keeps as `read_by`, as `--read-by product-manager` beside a
+`--supersede` does. A report with no findings counts as a run.
 A title is kept on one line, with no control or format character, at most 200 characters, and `record` refuses one under 8,
 which a question to the Human could not name apart from its other words.
 An item is sorted into a kind, taking the first that fits:
@@ -1787,6 +1819,68 @@ An item is sorted into a kind, taking the first that fits:
 an `audit_key` the sidecar lacks, a sidecar finding left out, a sidecar of another pull request, and a sidecar whose `head` is
 not the head gh reports now. It keeps every earlier item, and never lowers a kind. Each item keeps the `head` it was found at,
 which a re-check's head must differ from. `Not reached` lines and doc gaps are no items, and never hold.
+
+A second `record` adds to the items of the earlier one: it is no correction of that read, and without `--supersede` a fresh read
+of a pull request whose branch has meanwhile settled what the first read raised leaves more owed than before, not less.
+`--supersede` is how a run says its product-manager read replaces the earlier one. Each `product-manager` item the earlier read
+found, this run did not find again, and nobody has decided is marked with this read, as `superseded`, `{ at, head }`, and `status`
+owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, so the record still reads as the audit trail of
+every read, and `items` gives its `state` as `superseded` with the mark beside it, so a reader tells a superseded read from the live one.
+An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a supersede writes
+no decision and removes none, so it is no way around the refusal `aidrian audits record` makes over the Human's own answer.
+A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
+the read that first retired the item, and a later read that does not find it either leaves it as it is, so the record says which
+read replaced the one that found the item.
+It is read strictly: a record whose item carries a `superseded` whose `at` does not come back from a date unchanged, as
+`toISOString` writes it, or whose `head` is no commit id, or that carries one on a persona item, throws as any other item it
+cannot read does.
+So no mark nobody wrote, `{}` and two empty strings alike, clears a gate.
+
+`--supersede` needs this run's own product-manager read, since that is what it says replaced the earlier one, and is refused
+without one: items with `source` `product-manager`, or `--read-by product-manager` where that read found nothing, which goes
+beside a `--report` too, and which `--none-found` gives for a run that found nothing at all. A run that walked personas and took
+no product read may not give it. It marks no persona item either: a persona read is one walk's personas, and an item another walk
+never reached is no evidence about it, so a later report accounts for an earlier finding through its sidecar's `carried_forward`.
+Since a supersede retires items, it also names what its read was of, `--read-head <sha>` and `--read-base <branch>`, both held
+to what gh reports now: a read taken before a push, or before a retarget, would otherwise retire the items of a read of the diff
+that push or retarget made, and the record's lock orders the writes but can tell nothing about the input.
+Both, because a read is of a diff and a diff is a base against a head: a retarget leaves the head alone, so the head by itself
+passes for a read of a comparison that is gone. It is [`handedStands`](#in-an-issue-session)' rule, which counts a handed read
+only while it is of that head against that base branch, applied to a read the session took itself.
+All three go together, and neither flag is taken without `--supersede`. The refusal names both readings, as the handed read's
+`stale_read` does, and the read of the new diff is the way on.
+That head is read from the forge once more right before the record's lock, and refused there by the same line: between the first
+read of it and the lock come the read of who opened the pull request, the sidecar, and the wait for the lock itself, and a session
+that recorded a read of a newer head in that window would have its items retired by this older read.
+Under the lock, the record must still be byte for byte the file that read saw, whatever the head says, since a write that
+changed it in that window is one this read knows nothing about; otherwise nothing is recorded, and the line says to read what
+the record holds now with `items` and to take the product-manager read again over those items before superseding any of them.
+It never says to record the same read again: that read never saw what the other write added, so re-sending it would supersede
+an item it was never of, which is the same defect one step along. Changed bytes are what the refusal needs, not a write: a
+write that left the file as it was passes, which the residual below names. The forge read stays outside the lock on purpose: one inside it would
+hold the record for as long as gh takes, past the wait another writer gives the same lock.
+In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
+and the run's gate merges it ([In an issue session](#in-an-issue-session)).
+
+**Residuals, stated rather than fixed.** The two flags bind the read to a base and a head, and to nothing else, so what stays
+open is the patch itself: the diff `diff` writes beside the record, `diff.patch`, is one file a later `diff` call replaces, so a
+read may be of a patch another call has since overwritten, and `record` cannot tell. That is a property of what `diff` writes,
+which these flags do not change. Closing it takes the artifact an issue session already gets,
+`product-feedback-<head>-<hash>.patch`, whose name is the hash of its own bytes and whose first line says what it is of, read
+back at record time as [`diffRead`](#in-an-issue-session) reads it. Until the standalone `diff` writes one too, a supersede
+trusts the session's word that its read is of the patch it names, and the skill says to read the one this run took.
+
+The second is the window the two checks leave between them: a push that lands while the run waits for the record's lock. The
+wait is what opens that window, and any refusing command opens one: `updateRecord` throws under the lock before it writes,
+`answer` refuses there over the Human's own answer, and two concurrent supersedes make it themselves, since the byte
+comparison throws under the lock too. So these are not two rare events that must coincide; the holder makes the window, the
+longer it holds the likelier a push lands inside it, and the five seconds a waiter gives the lock is the bound. What the lock
+compares is bytes and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same
+bytes back, and reads as no write at all. A head read inside the lock closes this and holds the record for as long as gh takes,
+past that five seconds, which is the trade this pair of checks is the settled side of.
+Closing it belongs with the artifact above, so a read carries which patch it was of and no write-time race decides anything.
+The mark already carries `{ at, head }`, so a reader could hold it to the head it names with no new data; that is deliberately
+not taken, because it would retire nothing past the next push and so ask for a fresh product read after every one.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps
@@ -1819,6 +1913,9 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 | `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed | `fix-now` counts only once re-checked as confirmed at a different head |
 | `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
 
+An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this
+table would say: that read replaced the one that found it. A decision outranks the mark on every path, so a supersede hides no
+answer and keeps none from being written; an item answered after it was marked counts by the table above, as any other does.
 A decision with no `by` is the session's. `answer` checks this table and refuses what would not count; a held item takes the
 Human's `decided` first, and `status` names that command for it. `answer` takes `decided` only there, to release the hold:
 on any other item, a `product-manager` item included, it is refused, and the Human's decision is recorded as a final one,

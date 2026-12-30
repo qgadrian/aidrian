@@ -95,7 +95,11 @@ export PATH="${aidrian_dir}bin:$PATH"
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
   the [review-loop check](../hooks.md#review-loop-check) and the [merge hand-back check](../hooks.md#merge-hand-back-check)
   read Claude Code transcripts only and stay quiet, and the session-length reminder stays quiet too: Codex supplies
-  neither a usage history nor a context sample.
+  neither a usage history nor a context sample. The
+  [judge-brief check](../hooks.md#judge-brief-check) stays quiet here for a reason of its own, not for want of a
+  transcript, which it never reads: it runs only where the adapter declares `judgeDispatch`, which this one does not,
+  and on this host `aidrian pr file-residuals --brief` refuses outright, so there is no brief to be reminded of
+  ([below](#no-dispatch-rows-so-no-owed-review-reminder)).
 - Whether Codex saves long tool output in a file, or gives a session a scratch folder, is unknown: no live check looked, and
   the adapter names neither, so it declares no [`sessionScratch`](adding-a-host.md#the-adapters-fields). The [slice reads](../hooks.md#agent-gates) an interpreter may make hold for any path. Its own dot
   folder, `~/.codex`, is refused to an unattended session's writes as a dot entry of the home folder.
@@ -134,6 +138,18 @@ Codex. A payload carrying that field is handled here — `test/continuation.test
 leaves a reviewer undispatched is therefore reminded by this check at no stop at all, and what stands in for it is the
 [announce check](../hooks.md#announced-work), which reads the turn's last message and whose phrase list is closed. That
 is the limit to lift first if Codex gains a transcript reader or a bridge of its own.
+
+**No judge's brief is issued here at all, so there is nothing for its reminder to read.**
+`aidrian pr file-residuals <PR> --brief` refuses on this host before it reserves anything and before it writes a
+[`judge_brief`](../dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row: the command asks whether
+the host confirms a judge's dispatch in the dispatch log, which is the adapter's `judgeDispatch`, and this adapter
+declares none (`lib/review/waiver-stand.mjs` `judgeHostProblem`, reached from `lib/review/residual-filed.mjs`
+`standProblem` before either write). So on Codex no judge's verdict can stand at all — the proof is not merely
+unreminded, it is unavailable, and a stand-in judge is a route this host does not have. The
+[judge-brief check](../hooks.md#judge-brief-check) is gated on that same capability and is therefore not due here
+either, which costs this host nothing: there is no row of its own to read. The heading above still says
+"owed-review reminder" because other pages link to it by that anchor, and the owed read it describes keeps its own
+`dispatchRows` gate.
 
 The same holds for any host that dispatches agents without recording the row: the gate is the declared capability, never
 the host's name, so a host that gains the row declares it and is reminded with no change to shared code.

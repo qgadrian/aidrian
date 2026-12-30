@@ -81,9 +81,16 @@ export function verifyStale({ outcome, approved, moved, record }) {
 
 // `roles` are the agents the disposable config registers; the first one's system prompt comes back, by which a
 // probe tells that agent's own requests from its dispatcher's. Another probe of the same host passes its own roles.
-export function install({ dir, file, run }, roles = [agent]) {
+// The release the run is about to take its reading on, read from the binary. A probe's own result line names this and
+// never a version written into it: a line that names a release it did not read is a reading nobody took, and it reads
+// the same on the host three releases later (docs/providers/opencode.md#live-probe-readings).
+export function hostRelease(run) {
   const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
-  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
+  return cliVersion(run(binary, '--version').trim());
+}
+
+export function install({ dir, file, run }, roles = [agent]) {
+  console.log(`OpenCode ${hostRelease(run)}`);
   const source = path.join(path.dirname(dir), 'source');
   mkdirSync(source);
   const archive = path.join(source, 'plugin.tar');

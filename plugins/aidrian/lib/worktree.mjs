@@ -1,6 +1,7 @@
 // `aidrian worktree new|cleanup`: the task worktree lifecycle, for the worktree-new and worktree-cleanup skills.
-// `new` creates a worktree for a branch in the project's worktrees folder and runs config.json `git.worktrees.bootstrap`
-// there. `cleanup` sorts the other worktrees into auto (a merged pull request's exact head, clean with no ignored files
+// `new` creates a worktree for a branch in the project's worktrees folder, runs config.json `git.worktrees.bootstrap`
+// there, and refuses to call a worktree created while its `core.hooksPath` names nothing, where git starts no hook and
+// says nothing about it (hooks-path.mjs). `cleanup` sorts the other worktrees into auto (a merged pull request's exact head, clean with no ignored files
 // outside the `git.worktrees.disposable` folders, old enough), confirm (everything else, with the reasons), and skip, and
 // removes auto rows plus the ones a person confirmed. `--only PATH` sorts that one worktree and no other, as a merge
 // step that removes its own pull request's worktree needs. Its plan only reads: it writes nothing to the repository.
@@ -15,8 +16,10 @@ import { parseArgs } from 'node:util';
 
 import { CONFIG_ERROR, commandConfig, loadConfig } from './config.mjs';
 import { forgeFor } from './forges/index.mjs';
+import { isWithin } from './fs.mjs';
 import { checkoutRoots, cloneGitProblem, hardenedArgs, isIgnored } from './git.mjs';
 import { noteWorktree, openStore } from './handoff-markers.mjs';
+import { hooksPathProblem } from './hooks-path.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
 import { findProject, projectAt, projectCheckouts, stateDir, worktreesDir } from './project.mjs';
@@ -248,7 +251,9 @@ export function createWorktree({ branch, slug, base, fetch = false, plan = false
 
   const folder = worktreesDir(ctx.project, { config: ctx.config });
   const rel = path.relative(ctx.main, folder);
-  if (!rel.startsWith('..') && !path.isAbsolute(rel) && isIgnored(ctx.main, `${folder}/`) === false) {
+  // isWithin, not a `..` prefix: a folder of the repository named `..trees` would otherwise read as one outside it,
+  // and skip the git-ignore this check requires of every worktrees folder the repository holds.
+  if (isWithin(ctx.main, folder) && isIgnored(ctx.main, `${folder}/`) === false) {
     throw blocked('preconditions', `${folder} is inside the repository but not git-ignored`, `Add "${rel.split(path.sep).join('/')}/" to .gitignore (aidrian init does), or set git.worktrees.dir.`);
   }
   const dir = path.join(folder, name);
@@ -286,13 +291,55 @@ export function createWorktree({ branch, slug, base, fetch = false, plan = false
   const added = git(ctx.main, addArgs, { repositoryHooks: true });
   if (added.status !== 0) throw blocked('create', failure(added), 'Fix the git error and run again; nothing was removed.');
   recordWorktree(ctx, dir, env);
-  if (ctx.config.git.worktrees.bootstrap) {
-    const setup = run('sh', ['-c', ctx.config.git.worktrees.bootstrap], { cwd: dir });
+  const bootstrap = ctx.config.git.worktrees.bootstrap;
+  if (bootstrap) {
+    const setup = run('sh', ['-c', bootstrap], { cwd: dir });
     if (setup.status !== 0) {
-      throw blocked('bootstrap', `the worktree ${dir} was created, but its bootstrap failed:\n${tail(`${setup.stdout}${setup.stderr}`)}`, `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${ctx.config.git.worktrees.bootstrap}`)}`);
+      throw blocked('bootstrap', `the worktree ${dir} was created, but its bootstrap failed:\n${tail(`${setup.stdout}${setup.stderr}`)}`, rerun(dir, bootstrap));
     }
   }
+  const hooks = hooksPathProblem(dir);
+  if (hooks) throw blocked('hooks', `the worktree ${dir} was created, but no git hook can run in it: ${hooks}`, hooksNextStep(ctx, dir, bootstrap));
   return { status: 'created', ...report };
+}
+
+// The one shell line that runs `bootstrap` again inside `dir`, for a session to rerun after it fixed what failed.
+function rerun(dir, bootstrap) {
+  return `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${bootstrap}`)}`;
+}
+
+// This project's own folder inside the new checkout `dir`: the place it holds in the checkout the command was called
+// from, carried over, since both checkouts hold the same tree. The checkout's top when the project is at the top, and
+// when the project folder lies outside that checkout, which no relative place describes. isWithin asks that question,
+// since a folder of the checkout named `..app` is a project of it, and a `..` prefix would read it as one outside.
+function projectIn(ctx, dir) {
+  if (!isWithin(ctx.current, ctx.project.root)) return dir;
+  return path.join(dir, path.relative(ctx.current, ctx.project.root));
+}
+
+// What to do about a new worktree whose `core.hooksPath` names nothing (hooks-path.mjs). The hooks folder a project
+// installs, such as husky's `.husky/_`, is git-ignored and built by that install, so it is in the main checkout and
+// not in a worktree that never ran it: the bootstrap is where a project puts that install, and a project that
+// configured no bootstrap at all is told which key holds it, by the file's own path, since a relative one names a
+// different file read from another folder or another project of the same repository. Both fixes run inside the worktree
+// this run made and left, since removing it would leave its branch behind and send the next run to `confirm-reuse`, and
+// both end at the command that judges the repair, because a bootstrap can exit 0 and still leave the folder missing.
+// A rerun line is offered only for the value configured now, which is not the one a fix to that value would run.
+// Every command the message offers stands alone on its own line, and every path in one is quoted, as the rerun line
+// quotes its own: the worktrees folder sits under a repository whose path a person chose, so a space in it would
+// arrive as two arguments, and prose around a command joins its last argument, where a sentence's own period would
+// name a folder that is not there and send the judging check up to the main checkout's project, which passes.
+// The check is given this project's own place in the new checkout, not the checkout's top: `aidrian check` searches
+// upward, so a repository whose project folder sits under a subdirectory would be judged by its root project, or by
+// none, while the worktree it was asked about still has no hooks.
+function hooksNextStep(ctx, dir, bootstrap) {
+  const key = `git.worktrees.bootstrap in ${path.resolve(ctx.project.root, ctx.project.paths.config)}`;
+  const run = bootstrap
+    ? `Make ${key} install this checkout's git hooks, then run its new value inside ${dir}; the value configured now is the first line below.`
+    : `Set ${key} to the command that installs this project's packages and its git hooks, then run it inside ${dir}.`;
+  const commands = bootstrap ? [rerun(dir, bootstrap)] : [];
+  commands.push(`aidrian check --project ${shellQuote(projectIn(ctx, dir))}`);
+  return [`${run} Then confirm the hooks with the last line below, since a bootstrap can exit 0 and leave the folder missing.`, ...commands].join('\n');
 }
 
 // Records the worktree `dir` that createWorktree made for the session its host names in `env` (hosts/index.mjs

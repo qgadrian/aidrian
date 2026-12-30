@@ -4,15 +4,31 @@ import test from 'node:test';
 import { runCompaction, verify } from '../scripts/opencode-brief-compaction-proof.mjs';
 import { runAssignments } from '../scripts/opencode-assignment-proof.mjs';
 import { cliVersion } from '../scripts/opencode-proof-version.mjs';
+import { compareVersions, readings } from '../scripts/opencode-proof-readings.mjs';
+
+// The releases this file hands the substituted runner. Nothing starts here: no host, no provider, no probe. The case
+// holds `runBriefPair`'s comparison of the two trials' releases and says nothing about either probe, which is why it
+// is the one suite reference to both runners and neither is covered by it. What those probes answered, and on which
+// host, is recorded in docs/providers/opencode.md § Live probe readings.
+//
+// They are derived from that table rather than written here, two minors past the newest reading in it, so no reading
+// can ever be a release this file invented and no run on a real release collides with one. A pair written in by hand
+// would either have to be refused as a reading, which turns two real releases away from the table for good, or stand
+// beside it unrelated, which is how a stub's pass comes to read as a probe's.
+const RECORDED = readings();
+const newest = RECORDED.map(({ version }) => version).sort(compareVersions).at(-1);
+const FABRICATED = [1, 2].map(ahead => `${newest.split('.')[0]}.${Number(newest.split('.')[1]) + ahead}.0`);
 
 for (const pair of [runCompaction, runAssignments]) {
   test(`${pair.name} compares the validated CLI releases from both trials`, async () => {
+    assert.ok(RECORDED.every(({ version }) => compareVersions(FABRICATED[0], version) > 0),
+      'this stub feeds a release a reading could be taken on');
     const trial = second => {
-      const versions = ['2.10.0', second];
+      const versions = [FABRICATED[0], second];
       return pair(async () => cliVersion(`opencode v${versions.shift()}`));
     };
-    await assert.rejects(trial('2.10.1'), /OpenCode release changed/u);
-    assert.equal(await trial('2.10.0'), '2.10.0');
+    await assert.rejects(trial(FABRICATED[1]), /OpenCode release changed/u);
+    assert.equal(await trial(FABRICATED[0]), FABRICATED[0]);
   });
 }
 

@@ -47,7 +47,7 @@ the tracker write guard, the question names check, and the resume-cost rule also
 | Before compaction | A checklist of what the summary must keep | Claude Code; OpenCode (native summary context); not Codex, which [discards the hook's plain stdout](providers/codex.md#the-compaction-checklist-does-not-reach-codex) | no |
 | The Human approves a plan | The [plan handoff offer](#session-length), when the main session's cost has a payback estimate and a ratio of at least `1 + (costRatio − 1) / 2` (1.5 by default) or, with `maxTokens` set (its default of 0 turns this off), its context reaches half of it | Claude Code | no |
 | After an Agent tool call | A `dispatch` row in the [dispatch log](dispatch-log.md) | Claude Code; OpenCode ([provider page](providers/opencode.md#limits)) | no |
-| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`), or at the next doubling of `maxTokens` the context has not yet reached |
+| The main session ends a turn | The [result hold](config.md#project-run) of a project run's issue session that has not handed its result over, first, then the [announce check](#announced-work), the [review-loop check](#review-loop-check), whose review step comes from the turn, the payload, or an open [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row of the session, the [judge-brief check](#judge-brief-check), the [merge hand-back check](#merge-hand-back-check), the [hand-back check](#hand-back-check), the [terminal hand-over](handoff.md#replacing-the-terminal) of a session whose background handoff asked to end itself, which skips the reminder, then the [session-length reminder](#session-length) | Claude Code; the result hold, announce, and hand-back checks also Codex ([not live](providers/codex.md#hooks)); [OpenCode](providers/opencode.md#hooks) verified the announcement, review dispatch and token reminder at root idle, and the cost-ratio reminder from the [running service's history](providers/opencode.md#the-usage-read-over-the-service) by fixture only. Draft detection and merge hand-back require a Claude Code transcript. The hand-over is not verified live ([provider page](providers/claude-code.md#replacing-the-terminal)) | once per stop, and each check once per turn ([send-backs](#send-backs-per-turn)); the reminder once, then at each doubling of the cost ratio (`ask`) or each step of it (`auto`), or at the next doubling of `maxTokens` the context has not yet reached |
 | A subagent stops | A `stop` row, then the [delivery check](#delivery-check) with its marker check, the [background check](#background-check), and the [evidence check](#check-runs), for the five [send-back causes](#send-back-causes) | Claude Code; OpenCode, which [vouches for an idle](providers/opencode.md#hooks) rather than keeping a transcript | once |
 | A session ends | The main session's recorded issue reads for a [project run](config.md#project-run) removed. When the clear command ends a main session, its armed [handoff continuation](handoff.md#the-clear-route) made ready for the session the clear starts, bound to the host process; then a `session` row with its tokens, estimated cost, skills, draft pull requests, and review runs | Claude Code; OpenCode for a root session's deletion alone, with no `session` row ([provider page](providers/opencode.md#session-end)); the continuation Claude Code (verified on 2.1.325, [provider page](providers/claude-code.md#handoff-continuation)) | no |
 
@@ -226,6 +226,7 @@ A session that reaches a known server the key leaves out hears it at the start.
 | Terms rule | Off unless config.json sets `"terms": { "file": "…" }` |
 | [Tracker write guard](config.md#tracker) | Off unless config.json sets `"tracker": { "enabled": true }`, with the keys that key needs |
 | [Review-loop check](#review-loop-check) | `"github": { "reviewLoop": "ask" }` |
+| [Judge-brief check](#judge-brief-check) | `"github": { "judgeBrief": "off" }`; the switch is read before the log, the store and git, so off costs this check no read; a stop still reads them for work another check owes, such as the review-loop check's own row under `reviewLoop` `"auto"` |
 | Session-length reminder and plan handoff offer | `"session": { "handoff": { "mode": "off" } }` |
 | [Handoff continuation](handoff.md#continue), and its session start, new turn, and session end steps | No config turns the steps off: on a host with a route they run, and act only on a continuation the gate armed. The gate arms one only for `session.handoff.continue`, such as `"session": { "handoff": { "continue": "clear" } }`, or the `session-handoff` skill's `--continue`; with `"none"`, the default, and no `--continue`, nothing is armed |
 | Dispatch log rows | `"telemetry": { "enabled": false }`, in config.json or `.aidrian.local.json`; the delivery and background checks still run |
@@ -3137,6 +3138,95 @@ of completion: that needs the child's result, which it never sees. The [announce
 left of the case from the same message: a progress-only reply that announces no work ends the turn, and one that
 announces the next step and stops is sent back to do it.
 
+## Judge-brief check
+
+When the main session ends a settled turn and the dispatch log holds an open
+[`judge_brief`](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued) row of that session, and config.json
+[`github.judgeBrief`](config.md#keys) is `"on"`, the default, the Stop hook sends it back once
+(`lib/stop-judge-brief.mjs`). `aidrian pr file-residuals <PR> --brief` reserves the one judge of a pull request head and
+writes that row before it prints the brief — outside a confined issue session, which writes none until the dispatch, as
+the last point below states — so a session that reserved the judge and never dispatched it stalls with its
+own record on disk and nothing reading it, and [the residual floor](config.md#the-residual-floor) makes the stall
+irreversible: the head's one judge is spent the moment the mark is taken, even on a failed append.
+
+The reason names the pull request and the head read out of the row's `brief_mark`, and asks the session to recheck that
+head in the machine's own review record first. Where the reservation is printed, it asks for one fresh judge dispatched
+from the session's main thread, in the foreground, with that brief's own prompt exactly as the command printed it —
+never re-rendered, re-run or reconstructed, since a prompt whose sha256 differs by one byte proves no judge for that
+head and the command prints that brief no second time — and never a second judge. Where the reservation is unprinted, it
+names running `aidrian pr file-residuals <PR> --brief --head <the reserved head>` again from the same session, with
+`--security` where the reservation is the security judge's. The head is bound in that command because `--brief`
+without it takes the head the forge gives for the pull request, so a push since the reservation would move the retry
+onto the new head and spend that head's own one judge. Where the command refuses the head as no commit SHA, the
+repository hashes its commits with sha256, which `aidrian pr file-residuals` cannot read at all — it refuses such a
+head passed to it, and refuses the pull request's own head when it reads it (`review/state.mjs` `SHA_REF`, applied in
+`review/delegation.mjs` `readCurrent`) — so no retry reaches that reservation, dropping `--head` recovers nothing, and
+the reminder ends the turn there instead. Where the printed brief is no longer at hand in the session, where the judge
+already ran, where the record holds its verdict, or where the Human took the pull request from here, the exit it names
+is ending the turn again and leaving it to the Human. It never asks for the `pr-review-loop` skill, which it names only
+to rule out, and it asserts neither that a brief was printed nor that a judge is owed a dispatch: the row is appended
+before the command saves the reservation as `printed`, and that save can refuse, so the row proves a reservation and
+nothing more. What the reader cannot tell apart, and why it reads no review record to tell them, is on
+[the row's own page](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued), with the bounded read and the
+fail-open list.
+
+- **Its switch is asked before any read.** `judgeBriefDue` is `github.judgeBrief` `"on"` together with the host
+  adapter's [`judgeDispatch`](providers/adding-a-host.md#the-adapters-fields), and the hook asks it before it reads the log's window, opens the
+  [continuation store](handoff.md#continue) or makes any git call, so with `"off"` this check reads nothing: no log
+  read, no store open and no git call of its own. It does not make the stop read-free, and no pair of switches does.
+  The [review-loop check](#review-loop-check) reads the same bounded window for its own
+  [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row under
+  [`github.reviewLoop`](config.md#keys) `"auto"`, the default, and opens the same store, and the two share one window
+  read a stop, so turning this switch off removes this check's read and never that one. The dual opt-out is this
+  switch `"off"` with `github.reviewLoop` `"ask"` — that key's own off state, since it takes `"ask"` or `"auto"` and no
+  `"off"` at all — and what it bounds is the two obligation reads: such a stop still loads the configuration, may read
+  the transcript, and can open this same [continuation store](handoff.md#continue) for the
+  [terminal hand-over](handoff.md#replacing-the-terminal). The
+  capability half is the one `aidrian pr file-residuals --brief` is itself gated on: that command refuses before it
+  reserves anything or writes a row unless the host declares `judgeDispatch`, so a host without it can hold no
+  `judge_brief` row of its own session and a check due there would read the log for a reminder that can never fire.
+  It also carries the owed read's closure reason, since `judgeDispatch` is the hook writing a `dispatch` row with the
+  host's own agent id and so implies `dispatchRows`: narrowing the gate to it loses no coverage and leaves the check
+  due only where a brief can exist. So it reaches **Claude Code alone**, the one adapter that declares it — on
+  [OpenCode](providers/opencode.md#hooks), which declares `dispatchRows` and not this, and on
+  [Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder), which declares neither, the check is not
+  due and the brief cannot be issued in the first place. The key takes `"on"` or `"off"` and
+  no `"ask"`, where its neighbours `markReady` and `reviewLoop` take `"ask"` or `"auto"` and no `"off"`; an invalid
+  value falls back to the default, so a value from the wrong row leaves the check on.
+- **Its source.** An open row of the stopping session, read by `judgeBriefObligation` (`lib/dispatch-owed.mjs`) beside
+  the reader of [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) and by the same
+  rules, from one bounded window of the log's tail that the two readers share, so adding this check adds no second read
+  to a stop and no read at all to a stop where neither is due. It answers the three fields the continuation store
+  validates, `kind`, `pr` and `head`, with no repository name, no mark and no text, so nothing a row carries reaches the
+  model as words. It reads the review record, the forge and the transcript not at all.
+- **Its own note.** The obligation is recorded in `judge-<session>.json`, beside the review and dispatch notes of the
+  same [continuation store](#the-continuation-object), at most eight for a day, and each note's cap is counted on its
+  own: a session full of judge obligations still hears the review-loop check's reminder, and a session full of review
+  obligations still hears this one. A shared note would let either obligation starve the other, since the hook stops
+  each read at its own note's cap.
+- **One send-back an obligation.** The record, not the log, bounds it: a second settled stop on an unchanged log is
+  silent, and a changed head or another pull request is its own obligation. A note the hook cannot read, a refused store
+  and a write the disk refuses each leave the obligation owed rather than costing the turn its send-back.
+- **Its place in the order.** After the [review-loop check](#review-loop-check) and before the
+  [merge hand-back check](#merge-hand-back-check): both are work the run still owes, and where both are owed the earlier
+  workflow step is named first, with this reminder following at the next settled stop — settled, because the stop a
+  send-back causes is hook-caused and this check never fires on one. A check before it ends the turn and
+  leaves the obligation owed, exactly as the [continuation object](#the-continuation-object) describes for the review
+  obligation. It never fires on a stop a hook caused, and its send-back is no review step, so a host that keeps a
+  once-a-turn review map does not commit that map on it (`lib/stop-review-loop.mjs` `reviewStepTold`).
+- **It fails open.** Whatever the read cannot stand behind yields no obligation and the stop goes on: a hook never
+  breaks a session, so a missed reminder is the direction every failed read takes.
+- **A confined issue session reaches it only once that session attempts the dispatch.** The reminder rests on a row
+  existing, and in a [project run](config.md#project-run)'s confined issue session the sandbox never lets the command
+  write the dispatch log: there `--brief` reserves the judge and prints the brief with no row at all, and the row is
+  written instead by the hook before the Agent call, when the session dispatches the judge
+  (`lib/review/judge-row.mjs`, [the row's page](dispatch-log.md#judge_brief-when-a-residual-judges-brief-is-issued),
+  [the writer path](config.md#the-residual-floor)). So in that one mode the case this check exists for — a brief
+  printed and the judge never dispatched — leaves nothing to read, and the check is silent. What still holds there is
+  the floor itself: a log with no row for that head proves no judge, so the verdict cannot be passed off as recorded
+  and the Human decides. Everywhere else the command writes the row when it reserves, before it prints, and the check
+  covers exactly that stall.
+
 ## Merge hand-back check
 
 When the main session ends a turn in which [`aidrian pr auto-merge`](config.md#auto-merge) refused a pull request because
@@ -3242,12 +3332,12 @@ all rated, which passes elsewhere, is sent back once for that alone, as this che
 merge hand-back check sends each refusal back once, even when the report already hands it over.
 A project run's issue session is left out: its result reaches the run's driver, which reports it.
 
-The announce, review-loop, and merge hand-back checks run first; a stop any of them sends back is checked here at the
+The announce, review-loop, judge-brief, and merge hand-back checks run first; a stop any of them sends back is checked here at the
 stop that ends its continuation, unless this check sent the turn back already.
 
 ## Send-backs per turn
 
-The announce, review-loop, and hand-back checks each send a turn back at most once, and the merge hand-back check once a refusal.
+The announce, review-loop, judge-brief, and hand-back checks each send a turn back at most once, and the merge hand-back check once a refusal.
 Claude Code marks every stop after a turn's first send-back with `stop_hook_active: true`, and writes each send-back's
 reason into the transcript as a `user` entry marked `isMeta` whose text starts `Stop hook feedback:`
 (`lib/transcript-actions.mjs` `turnActions`). On such a stop the hook runs the checks that have not sent the turn back yet,
@@ -3263,7 +3353,7 @@ the Human; after the announce check, a draft the continuation opens with no revi
 A stop whose last send-back is another hook's, the session-length reminder's, or the [result hold](config.md#project-run)'s,
 which runs only on a stop no hook sent back, a transcript that shows none, a payload
 without `stop_hook_active`, and Codex, whose rollout is not read, run none. Each send-back is in the transcript by the
-next stop, so a chain of stops gets at most three from the other checks, and one from the merge hand-back check per refusal a new gate run printed.
+next stop, so a chain of stops gets at most four from the other checks, and one from the merge hand-back check per refusal a new gate run printed.
 Nothing can loop.
 
 ## Session length
@@ -3302,8 +3392,12 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   transcript only ([Resume tokens](handoff.md#resume-tokens)).
 
 Which host runs which is [handoff.md's table](handoff.md): Claude Code runs both from its transcript; OpenCode runs the
-reminder at root idle from a context sample, so only `maxTokens` applies there unless the bridge is given a history
-reader, and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
+reminder at a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the
+running service's history when its final projected row (the reader omits user messages and pending replies) is
+that reply, which gives it the cost ratio too, and from a context sample of that reply, where only `maxTokens` applies,
+whenever that read answers nothing or a compaction boundary or another call follows that reply; an idle that ends any
+other way gets neither ([provider page](providers/opencode.md#the-usage-read-over-the-service)),
+and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
 mid-turn and reaches idle below `maxTokens` is not reminded by the token trigger. The cost ratio and the resume pricing
 need a complete usage history, and recording a resume sample needs a Claude Code transcript; with OpenCode's usage
 history, Stop prices a resume at a set `resumeTokens` without reading the samples; otherwise at the median of the

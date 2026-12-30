@@ -3288,14 +3288,21 @@ The callback runs at Stop, not during setup. Pass a function, not a host or opti
 It receives only the root `sessionID`, page `limit`, ascending `order` or next `cursor`, and an abort signal.
 This does not launch a host, enable transcript trust, or change guards, routes or skills. The OpenCode 2.6.6
 server probe found no `message.list`, `client.message.list` or `session.message.list` on the
-server plugin context. With a supplied client, on a root idle with no send-back active, the bridge
-reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). Only request ids, model names, token counts and
-compaction boundaries reach the shared reminder as `usage_lines`. An incomplete read supplies no usage lines. No history is saved or
-passed to conversation checks. A failed, refused or timed-out read falls back to the context sample described below, so
+server plugin context. With a supplied client, on a root idle with no send-back active that ends on the session's own
+terminal reply, one finished with `stop` or at its output limit with `length` that reports its tokens, the bridge
+reads up to 20 pages of 100 messages (8 MiB of decoded pages, one second total). An idle that ends any other way, on a
+compaction alone, a reply cut off before its usage, or an errored reply, reads no history and sends Stop nothing.
+Only request ids, model names, token counts and compaction boundaries reach the shared reminder as `usage_lines`.
+An incomplete read supplies no usage lines, and neither does a history whose final projected row (the reader omits
+user messages and pending replies) is not the idle's reply, such as an earlier or a newer reply, or a compaction boundary that landed during the read. No history is saved or passed to conversation checks.
+A failed, refused or timed-out read, or that mismatched history, falls back to the context sample described below, so
 `maxTokens` can still fire; the cost ratio cannot.
 
-The default server entry has no reader and checks `maxTokens` from the last completed assistant response at
-root idle. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
+The default server entry has no client of its own, so at the same root idles it reads the session's history from the
+running service instead ([The usage read over the service](#the-usage-read-over-the-service)), with that route's
+ten-second deadline, under the same reply and final-row conditions. When that read answers nothing, or a compaction
+boundary or another call follows the idle's reply, it checks `maxTokens` from the idle's own reply, finished with
+`stop` or `length`. It counts input, cache reads and cache writes. A changed completed compaction ID resets the
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
 observation establishes a baseline. A compaction during that transition can go undetected.
@@ -4346,7 +4353,7 @@ supplied.
 `node scripts/opencode-service-route-proof.mjs <sessionID>` reads the tail of a live session from any process of the
 account that runs OpenCode. It reaches the **background service**, which is where a default install keeps its sessions:
 the service records itself as `{ id, version, url, pid, password }` in `service.json` under the state folder, owner-read
-only, so the only thing the reader needs from its environment is a home folder. The request is a plain `fetch` of
+only, so the only thing the reader needs from its environment is a home folder. The request is one plain GET of
 `GET /api/session/{sessionID}/message?limit=3&order=desc`, authorized as HTTP Basic with the user name `opencode` and
 that password, and it takes neither a cursor nor a size from its caller. **It never pages, because the route refuses
 the paged form of this request:** a cursor beside an order answers `400 InvalidCursorError: Cursor cannot be combined
@@ -4468,18 +4475,6 @@ before any of them is declared over this route:
 - **Which session id a reader would pass.** A hook payload carries the root as `session_id` and the subagent as
   `agent_id`, and the route answers for whichever id it is given. A reader that passed the wrong one would read the
   parent's history inside a subagent's Stop check and report it as that subagent's, with no error anywhere.
-- Whether a whole history can be paged, and at what cost. One hop is read: on 2.7.0 `limit=3&cursor=<next>` answered
-  200 with three rows — but only with the order dropped, since the route refuses a cursor beside one, so a reader that
-  wants every entry pages unordered after its first read. No run has followed a cursor across a session too long for
-  one page, live or in tests: the `limit=200` follows above ended on sessions one page held whole, and the three-row
-  hop just named went one page into a session it did not. One read is not the history either — `limit` caps at 200,
-  with `limit=201` answering `400 InvalidRequestError: Expected a value less than or equal to 200` — and a page is
-  expensive. Five full pages measured on 2.7.0 came to 394 KB, 445 KB, 649 KB, 1.1 MB and 2.4 MB, about 4 to 24 KB a
-  row against the tail's own 5 to 20 KB, beside a second reading of three full pages at 353 KB, 535 KB and 629 KB,
-  which overlaps that spread and reaches a little below it. By arithmetic on the largest, one page alone is roughly
-  30 per cent of the whole 8 MiB a projection may spend, against the 20 pages and 8 MiB this route's own reader in
-  the bridge allows one (`lib/hosts/opencode-transcript.mjs`, which is what `readClientUsage` pages through, and is
-  not the attendance reader named below).
 - Whether the Human's prompt text may be read at all. `humanPrompt` and `entryTime` read a typed prompt and its time;
   the projection above keeps neither text nor any part, and widening it is a privacy surface. The `type=user` filter
   narrows the question to the prompts alone, which is the smallest form it can take; it does not answer it.
@@ -4500,6 +4495,118 @@ plugin's state folder is not one of those. **One residual, named rather than clo
 the telemetry worker on `transcript_path` and the project's telemetry switch alone, so a derived record carrying usage
 is the one consumer this leaves unserved, and no session row is written here for a deleted session.
 
+### The usage read over the service
+
+`lib/hosts/opencode-service.mjs` is the one module that reads the running service: the record lookup, the header,
+one bounded request, and a message client in the shape `readClientUsage` calls, `message.list(query, { signal })`. The
+proof above and the standalone history reader (`lib/hosts/opencode-history.mjs`) are its callers, and it starts no
+process: `test/opencode-service-client.test.mjs` holds that with the same launch spy, beside its own field-set case and
+a case that no usage result, thrown error or diagnostic output carries the password or the header, and one that Node's
+own debug output (`NODE_DEBUG=http,https,net,tls`) carries neither, for this module's reads and the proof's alike.
+Node prints a request's options there, even on a refused connection, so the header is set on the request after it is
+built and never passed in them. Which namespace printed the header, read with the old options: `http` on Node 22.18.0
+and 24.3.0, and `net`, with `http` alone printing none of it, on 24.21.0 and 26.13.0. A search of older logs for a
+leaked header covers both `http` and `net`. `readService` and
+`serviceRoute` do return the header, by design, for the caller to hold and hand back to the request; the route's own
+`toJSON` and inspector, both non-enumerable, show its origin alone, so a JSON dump or a logged route leaves the header
+out. The client passes the shared reader's query through verbatim, so the requests are `limit=100&order=asc` and then `limit=100&cursor=<next>`, and a cursor
+never travels beside an order. `readServiceUsage` runs that reader with the route's ten-second deadline, where
+`readClientUsage` keeps `visitMessages`' one-second default, and with its budget unchanged: 20 pages and 8 MiB.
+
+The request is `node:http`'s, `node:https`'s for an https origin, on an agent of its own (`agent: false`), and never
+`fetch` or the global agent. With `NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, Node 24 and 26 send both of those through
+`HTTP_PROXY` and `HTTPS_PROXY` and exempt no loopback address: 26.13 sent the proxy a plain GET carrying the header, and
+24.21 tunnelled through it with CONNECT. A service-wide credential has no business at a proxy, so this request never
+reads the environment's proxy settings, and it follows no redirect, which comes with the same choice. A body is read
+only while it fits in what is left of the 8 MiB budget: past it, the response is closed unread and the read fails as
+`too-large`, never a part of a page. The module mirrors the budget as `MAX_BYTES`, because `opencode-transcript.mjs`
+keeps its own private, and measures each page by its bytes as they came rather than by serialising it again.
+
+It answers `read` with the JSON Lines, empty for a history with no usage, or `failed` with the read that failed, never
+zero usage: `absent` or `unreadable` for the service record, `unauthorized` for a 401, `not-found` for a 404,
+`refused` for any other status, `unreachable` for no usable answer, `too-large` for a body past what is left of the
+byte budget or for pages past it as the reader measures them, `deadline` and `aborted` for time, `malformed` for a page
+without a `data` array or with more than 100 entries, a decoded `null`, `false`, `0` or `""` among them, `rejected` for
+a row the reader refuses on any page, with history left or not, `cursor-missing` for a page with neither a next cursor
+nor `null` for the end, `cursor-repeated` for a cursor an earlier page named, and `incomplete` only for the 20-page
+bound reached with a cursor left. That cursor names a page that could not be checked, not proof that history remains:
+the route answers a cursor on a final page too, whose follow can be an empty page. `error` is the reader's own name,
+passed on unchanged, for a throw inside its pass that none of the others names. The reason is the one
+`visitMessages` reports from its own pass, through its optional `onStop` listener, so nothing replays or re-measures a
+page; the client keeps only its counts and first failure, never a page, and `pages` and `bytes` say how far it got.
+One request is never the history: `limit` caps at 200, and `limit=201` answers `400 InvalidRequestError: Expected a
+value less than or equal to 200`.
+
+**Measured on OpenCode 2.7.0, on 2026-12-30, through that module, before it had the streaming byte limit.** One first-page request,
+`limit=3&order=asc`, answered 200 with the session's oldest entries first, so the route accepts the ascending order
+the reader asks for and `first` is the session's oldest request. Four root sessions of this machine, by cumulative
+tokens on the session record, each read in under half a second:
+
+| Cumulative tokens | Pages | Bytes | Time | Outcome |
+| --- | --- | --- | --- | --- |
+| 23.9 M | 20 | 8,513,675 | 423 ms | `incomplete` then: past the 8 MiB budget at the twentieth page, a stop that showed nothing about whether history was left. Taken before the streaming byte limit, and not taken again: that limit closes the twentieth page unread, so the read now fails as `too-large` with 19 pages counted |
+| 9.6 M | 8 | 3,595,881 | 302 ms | `incomplete` then: refused an errored reply on page 8, which this module now names `rejected` |
+| 2.5 M | 9 | 6,602,055 | 350 ms | `read`: complete, 547 lines, the last page empty at 50 bytes |
+| 0.8 M | 9 | 4,807,241 | 384 ms | `incomplete` then: refused an errored reply on page 9, which this module now names `rejected` |
+
+Pages held 100 entries at 219 KB to 1.4 MB each. **The deadline is not what stops a long read on this machine; the
+budget is**, at about 2,000 entries, and before it, a row the reader refuses. In two of the four sessions an
+assistant entry with `finish: "error"` and no `tokens` ended the read, because the shared projection accepts a reply
+without usage only while it is pending. So one errored reply anywhere in a history makes this read answer nothing for
+that session, at any length.
+
+**What a read that answers nothing leaves unreachable: the cost ratio, the break-even estimate and the spend figure.**
+They need the whole history, and the reader returns nothing rather than a part of one. The token ceiling,
+`session.handoff.maxTokens`, still fires from the context sample, which needs no history, because the bridge sends the
+sample whenever the usage read produced no lines. A project that needs the cost ratio on a very long session does not
+get it from this route.
+
+**The bridge reads it at every measured root idle that ends on the idle's own terminal reply.** With no client of its
+own, which is every entry but the [embedded one](#hooks), the bridge calls `readServiceUsage` for the root session at
+the idle where it would otherwise take only a context sample: a root's idle with no send-back of the bridge's own
+active, whose last message is a reply finished with `stop`, or at its output limit with `length`, that reports its
+tokens. One gate decides it, `contextSample`, unchanged, with a `length` reply measured as a `stop` one, so its sample
+is the same input and cache total. The embedded entry reads its supplied client with `readClientUsage` at the same
+idles and no others. On either entry, an idle that ends any other way, on a compaction alone, a reply cut off before
+it reported usage, or an errored reply, reads no history: the history's final projected row would be an earlier
+idle's call, which Stop would measure again at a new compaction boundary. A history that is read counts only when its
+final projected row (the reader omits user messages and pending replies) is the idle's reply: one that ends on
+anything else, an earlier reply, a newer one, or a compaction boundary that landed while its pages were read, is treated as a read that answered nothing. The bridge finds the record from the service process's own environment, `XDG_STATE_HOME`
+or else `HOME`, and reads none when that environment names neither. Which trigger reaches the session then turns on
+what the read answers:
+
+| The read | What the Stop hook gets | What can fire |
+| --- | --- | --- |
+| `read`, with lines whose final projected row is the idle's reply | `usage_lines` | The cost ratio with its break-even estimate, and `maxTokens`, as on Claude Code |
+| `read`, empty, with lines that end on any other row, or any `failed` reason: no record, a stopped service, a 401, a 404, another status, the deadline, the budget, a refused row | `context_sample` of the idle's own reply | `maxTokens` alone |
+| No read: the idle ends on no terminal reply with its tokens, such as a compaction alone, a cut-off reply, or an errored one | Nothing | Nothing, until a later reply finishes |
+
+The reason a read failed goes no further than the bridge: no payload, trace line or notice carries it.
+`test/opencode-bridge.test.mjs` drives each row through the idle call and the real Stop hook over a fixture service,
+shows that an idle ending on no terminal reply reads nothing and fires nothing, that a history ending on an earlier
+or a newer reply, or on a compaction after the idle's reply, gives way to the idle's sample, and that an
+output-limited reply is read and fires, from the service or a supplied client,
+and shows a page sent after 1.5 seconds still read, which the reader's one-second default would have dropped.
+On OpenCode 2.7.0, on 2026-12-30, the same call from a plain process against the running service answered `read`
+for a live root session in 22 ms: 2 pages, 371,165 bytes, 38 calls. That a bridge the service loaded delivers the resulting
+cost-ratio reminder to a live session is not verified.
+
+**Accepted residual: an errored reply with no tokens.** The shared reader keeps refusing a finished assistant reply
+with no tokens (finish `"error"`), as a decide quorum ruled, its losing side conceding (ledger
+`<state>/quorum/before-the-opencode-bridge-wiring-relies-on-the-shared-trans-e42b479-e42b47933ce21a52c277e5a3f21a50e3f6ca2651.json`).
+Two consequences follow, and both are accepted:
+
+1. One such reply anywhere in a history makes the usage read answer nothing, so the cost ratio, the break-even estimate
+   and the spend figure are unreachable for that session, while the ceiling still fires from the context sample. The
+   measurement above found it in 2 of 4 long sessions.
+2. When the session's **latest** reply errored, the ceiling is lost as well: the bridge's gate, its `idleReply` wrapper in
+   `opencode/bridge.mjs` around `contextSample`, needs a last reply finished with `stop` or `length`, and the bridge then reads no history, so
+   that session gets no session-length reminder until a later reply finishes.
+
+No evidence shows that such a reply bills nothing and leaves the first and last context unchanged, and the
+[cost model](../handoff.md#the-reminder) reads both from those calls. **Reversal trigger:** measured evidence that a
+tokenless errored reply bills nothing and leaves the first and last context unchanged.
+
 ## Historical price estimates
 
 The history reader counts reasoning once as output for every provider, as OpenCode 2.6.6 does in `calculateCost2`.
@@ -4518,6 +4625,32 @@ Cache hits count toward the threshold. The rate applies to the whole request. No
 these prices. Neither row prices writes: GPT-5.5 lists no rate and Astra's 30-minute and 12-hour rates cannot be
 mapped to the recorded counts. [Dispatch estimates](../dispatch-log.md#model-prices) omit that model's usage in
 the affected row, not its priced siblings. This does not change costs reported directly by OpenCode.
+
+## Live probe readings
+
+Each row is one probe's last live run: the host it ran on and what it answered. A probe here starts a real OpenCode,
+so no job in this repository runs one — `npm run check` passes whatever state they are in, and a reading taken on an
+older release says nothing about the host installed today.
+
+| Probe | Host version | Verdict |
+| --- | --- | --- |
+| `scripts/opencode-assignment-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
+
+`node scripts/opencode-proof-readings.mjs` compares every row with the host on this machine, so an agent about to quote
+one of these probes learns first whether anyone has run it here. It exits non-zero for a row taken on another release
+and for a row taken here that failed, and says which, because the answers differ: the first asks for a run, the second
+says this host has already answered and the claim does not hold on it. It starts nothing itself: run the probe named,
+then move its row. The embedded-SDK probes have no row, because the
+version they read is a pinned dependency their own run asserts, not the host of the day.
+
+`scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
+OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with
+`a background task was still listed at the idle the route read`, the root's own `background` holding the completed
+`aidrian-architect` subagent where 2.6.7 left it empty. What the rest of its criterion does on this host is therefore
+unread, and the send-back claims below it stand on the 2.6.7 run alone until someone settles that listing.
 
 ## Limits
 
@@ -5666,8 +5799,9 @@ On OpenCode 2.6.7 the skill description run printed
 - Child Stop requires session guards. Its evidence check reads foreground test records for the matching
   child and turn. Background notifications provide no test records, and a missing user message
   after compaction can leave a claim unsupported.
-- Default server Stop checks `maxTokens` against the last completed input including cache reads
-  and writes. It has no history client for cost reminders or transcript-based cost rows.
+- Default server Stop reads the root's history from the running service for the cost reminder
+  ([The usage read over the service](#the-usage-read-over-the-service)), and checks `maxTokens` against the idle's own
+  reply's input, including cache reads and writes, when that read answers nothing. It writes no transcript-based cost rows.
   In the [SDK experiment](#private-history-proof), the application owns the 2.6.6 host and
   supplies usage at idle. The offline reader runs after shutdown. Neither supplies the default bridge.
 - The [installed reminder probe](#hooks) reached `session-handoff` in `auto` mode.

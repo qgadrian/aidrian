@@ -116,6 +116,22 @@ test('a brief that could never be filed is not issued, and the head keeps its on
   assert.equal((await fileResiduals(t, project, ['--brief'], { trail })).out.status, 'brief');
 });
 
+// judgeEvidence joins the row by `event`, `brief_mark` and `prompt_sha256` and counts no keys, so the field the writers
+// now stamp is additive for the floor: it proves the same judge over a row that carries it and over one that does not.
+test('the command stamps main_thread on the brief`s row, and the residual floor reads it not at all', async (t) => {
+  for (const [name, strip] of [['as the command wrote it', false], ['with no such field, as a row of an older plugin has none', true]]) {
+    const { project, issue, state } = await judgedOnce(t);
+    const log = logPath(project);
+    const lines = readFileSync(log, 'utf8').split('\n').filter(Boolean);
+    const at = lines.findIndex((line) => line.includes('"judge_brief"'));
+    const { main_thread: stamped, ...rest } = JSON.parse(lines[at]);
+    assert.equal(stamped, true, `${name}: the command stamped the field`);
+    if (strip) writeFileSync(log, `${lines.with(at, JSON.stringify(rest)).join('\n')}\n`);
+    assert.equal((await issue()).code, 0, name);
+    assert.deepEqual(state().substitutes.map((each) => each.head), [HEAD], name);
+  }
+});
+
 test('an answer that is not the judge`s is recorded as its attempt, so no other judge`s report may follow, and the judge`s own still may', async (t) => {
   const { project, brief, write, issue, state } = await judgedOnce(t, { given: () => '{"mine":true}' });
   await assert.rejects(issue(), /the verdict given is not the final report the judge returned/u);

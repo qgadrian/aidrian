@@ -59,7 +59,8 @@
     "unattended-made-worktrees.test.mjs": 400,
     "unattended-write-allowlist.test.mjs": 2450,
     "version.test.mjs": 400,
-    "worktree-cleanup.test.mjs": 2250
+    "worktree-cleanup.test.mjs": 2250,
+    "worktree-new.test.mjs": 500
   },
   "other": {
     "default": 100,

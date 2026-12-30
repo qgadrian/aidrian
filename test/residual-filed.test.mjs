@@ -7,10 +7,16 @@ import test from 'node:test';
 // follow-up issue and a fresh product-manager judge, proven from the dispatch log, accepted it.
 // residual-filed-merge.test.mjs reads it at merge.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { logPath, readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { owedRow } from '../plugins/aidrian/lib/dispatch-owed.mjs';
 import { briefMark, dispatchRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { sessionIdentity } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { isJudged, JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
+import { judgeMark } from '../plugins/aidrian/lib/review/judge-mark.mjs';
 import { stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { briefFor, judgeEvidence, residualFor, residualHash, residualsAt, RESIDUAL_FILED, verdictOf } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { SUBSTITUTE_LABEL, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
@@ -18,7 +24,7 @@ import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.
 import { check as findingsFiled, RESIDUAL_REASON } from '../plugins/aidrian/lib/rules/findings-filed.mjs';
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
-import { acceptAll, BASE_OID, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
+import { acceptAll, BASE_OID, ENV, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 
 const stateOf = (edit) => {
@@ -151,6 +157,80 @@ test('aidrian pr file-residuals prints the brief, records it, then records the s
   assert.equal(briefFor(state, HEAD).base, BASE_OID);
   // A second brief for the head is refused: a head takes one judge only.
   await assert.rejects(fileResiduals(t, project, ['--brief'], { trail }), /the judge's brief of head abcdef1 was issued already/u);
+});
+
+// The two refusals the judge-brief reminder's sha256 wording rests on (lib/stop-judge-brief.mjs, which tells a session
+// meeting them that no retry reaches the reservation and to end the turn). Neither touches a repository's hash: both
+// are string checks on a head against SHA_REF, 7 to 40 hex (lib/review/state.mjs), so no sha256 repository is needed
+// to drive either. A change that let the command take such a head would leave that wording telling a session to stop
+// for a reason no longer true, which is what these two hold.
+test('a 64-hex head is refused as an argument and as the head the forge gives, before the mark is taken', async (t) => {
+  // A stubbed state would show nothing about what these refusals did not spend, which the last two assertions read.
+  // process-proof: the refusals must leave a real review record and a real dispatch log untouched.
+  const r = repo(t, team());
+  const project = optIn(r, true);
+  const trail = passedTrail(r);
+  r.record(received());
+  const long = 'a'.repeat(64);
+  // The argument check is the first statement of runFileResiduals, so this throws before the forge, the record or the
+  // mark: nothing of the run below is reached, and no judge is spent.
+  await assert.rejects(fileResiduals(t, project, ['--brief', '--head', long], { trail }),
+    /--head must be a commit SHA/u);
+  // The same rule applied to the head the forge answers with, through the fixture's own `change` stub: readCurrent
+  // refuses it, so a repository whose heads are sha256 reaches no reservation even with no --head given at all.
+  await assert.rejects(fileResiduals(t, project, ['--brief'],
+    { trail, over: { change: () => ({ number: 7, headRefOid: long, baseRefName: 'main', url: 'https://github.com/acme/notes/pull/7' }) } }),
+    /cannot read the pull request's head: the answer binds to one head/u);
+  // Both refused before anything was spent, in all three of the stores a run of this command writes: the review
+  // record `briefFor` reads, the dispatch log, and the one-time mark, which is a file of its own under `judged/` in
+  // the state folder (review/judged-store.mjs judgedFile) and is the thing that refuses a second brief for a head —
+  // so the first two say nothing about it, and a refusal that took the mark would spend the head with no reservation
+  // to show for it.
+  assert.equal(briefFor(readLocalState(r.project, 7), long), null);
+  assert.equal(readLog(project, loadConfig(project).config).rows.some((row) => row?.event === 'judge_brief'), false);
+  // Both marks a run of either call could have taken. `runFileResiduals` keys the mark to `current`, the head the
+  // forge answers with, and never to `--head`: so the second call's mark is `long`, which its stub answers, and the
+  // first call's is the fixture's own HEAD, which the default stub answers — naming only the first would leave the
+  // argument-refusal path unwatched.
+  for (const head of [long, HEAD]) {
+    assert.equal(isJudged(project, loadConfig(project).config, judgeMark(RESIDUALS, 'acme/notes', 7, head)), false, head);
+  }
+});
+
+// The command's own guarantee that its main thread ran it is lib/rules/findings-filed.mjs, a blocking Bash deny that a
+// host on its default nonblocking route never runs, so the row carries the answer instead, as the owed row does.
+test('the judge brief`s row carries main_thread as the owed row stamps it: the main thread`s true, a subagent`s false', async (t) => {
+  // A real checkout with real remotes and a real review record is what reaches the append the field is stamped in, and
+  // both runs below share this one repository.
+  // process-proof: the row the command really wrote carries the field its own host answer produced.
+  const r = repo(t, team());
+  const project = optIn(r, true);
+  const trail = passedTrail(r);
+  // Each run is a head no one reserved or judged yet: a fresh record, no log, and no one-time mark of the run before it.
+  const brief = async (env) => {
+    r.record(received());
+    rmSync(logPath(project), { force: true });
+    rmSync(path.join(path.dirname(logPath(project)), JUDGED_FOLDER), { recursive: true, force: true });
+    await fileResiduals(t, project, ['--brief'], { trail, env });
+    return readLog(project, loadConfig(project).config).rows.find((row) => row.event === 'judge_brief');
+  };
+  // The expectation comes from the shipped owed writer over the same host environment, never from a second copy of the
+  // rule written here: the two writers stamp one field and a later one spelled as, say, a truthiness test would answer
+  // differently on a host that names an agent `''` or `0` while a case keyed to a literal true and false still passed.
+  const owedSays = (env) => {
+    const { session, agent } = sessionIdentity(env);
+    return owedRow({ session, mainThread: agent === null || agent === undefined, repo: 'acme/notes', pr: 7, head: HEAD }).main_thread;
+  };
+  const agreed = async (env, expected, name) => {
+    const row = await brief(env);
+    assert.equal(row.main_thread, expected, name);
+    assert.equal(row.main_thread, owedSays(env), `${name}: the brief's row and the owed row answer the same for this host`);
+    return row;
+  };
+  await agreed(ENV, true, 'the session\'s main thread ran it');
+  const nested = await agreed({ ...ENV, CLAUDE_CODE_AGENT: 'aidrian:orchestrator' }, false, 'a subagent of the same session ran it, and its shell shares the session id');
+  assert.equal(nested.session_id, SESSION, 'which is why the field, not the id, tells them apart');
+  assert.doesNotMatch(JSON.stringify(nested), /orchestrator/u, 'whether the host answered an agent name, never the name');
 });
 
 test('aidrian pr file-residuals refuses, and records nothing, wherever the Human still decides', async (t) => {

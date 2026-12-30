@@ -203,8 +203,10 @@ What it turns on:
   tablet, and a desktop width only when the review runs a visual reviewer and the capture can reach the app; the
   recipe adds no flow that requires one, so add the review doc's flow to put one in the plan
   ([Screens checked on every device](#screens-checked-on-every-device)).
-- `decidedBy: "product-manager"` lets a `product-manager` agent's recorded verdict settle the feedback's product choices
-  ([Who decides](config.md#who-decides)). Without it, a draft with one open choice waits for the Human.
+- `decidedBy: "product-manager"` lets a `product-manager` agent's recorded verdict settle the feedback's product choices,
+  any decision on a minor item, and a `defer` with a reason on a defect, so a pull request can reach the ready mark and
+  the merge with a deferred defect and no person in it ([Who decides](config.md#who-decides)). Without it, a draft with
+  one open choice waits for the Human. An answer the Human already gave it never replaces, with it on or off.
 - **On OpenCode** almost none of this reaches the host's own checks: the recipe leaves the default install, which
   registers no tool route, so `merge-review`, `ready-hold`, `ready-checks` and `public-text` hold nothing there, and no
   agent gate or config guard runs either. The child-Stop checks of a subagent's report do run, there as anywhere. `aidrian pr auto-merge` refuses such an install at

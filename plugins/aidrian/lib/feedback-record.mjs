@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { allowedDecisions, FINAL, held } from './audits.mjs';
+import { allowedDecisions, FINAL, held, humanDecision } from './audits.mjs';
 import { isObject, isWithin } from './fs.mjs';
 
 export const RECORD_VERSION = 1;
@@ -83,11 +83,19 @@ export function openDecisions(item, entry) {
   return allowedDecisions({ decision: verdict ? { ...entry, verdict: { value: verdict } } : entry });
 }
 
+// The answer the Human gave on this item, which only the Human replaces, or null: the Human's own decision
+// (humanDecision) where it answers this item, by the table of itemState. So it is never one the item does not count,
+// such as a decision the record found under the item's key and did not copy there (`unasked_decision`), or a `defer`
+// on a minor item with no reason: an item still owed is still open for whoever the team lets decide it.
+// Both write paths read it before they write: `answer` refuses any other answerer over it (replacedProblem), and a
+// hand-over's verdicts leave it alone (applyVerdicts). Delegating who decides an open item never delegates the Human's.
+export const humanAnswer = (item, entry) => (humanDecision(entry) && itemState(item, entry) !== 'unanswered' ? entry : null);
+
 // A re-check confirmed at another head than the one the item was found at. It reads no ancestry.
 const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confirmed' && typeof rechecked.head === 'string' && rechecked.head !== head;
 
-// Where an item stands, from its kind and its decision: `answered`, `unanswered`, or `not_rechecked`, a fix-now that
-// otherwise counts and has no confirmed re-check. A decision with no `by` is the session's. A decision the record found
+// Where an item stands, from its kind and its decision: `answered`, `unanswered`, `superseded`, or `not_rechecked`, a
+// fix-now that otherwise counts and has no confirmed re-check. A decision with no `by` is the session's. A decision the record found
 // under the item's key when it adopted it, and did not copy there itself, is no answer until another replaces it, and a
 // verdict it settled still holds (heldFor): a session's decision a held item cannot take, such as fix-now, does not count.
 // `decidedBy` is the team's review.productFeedback.decidedBy, as `status` reads it from GitHub: with `product-manager`,
@@ -95,9 +103,13 @@ const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confi
 // with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
 // defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
 // (HANDED) counts only with `product-manager`, so the opt-in off lets no session data answer, and with `handed` (handedStands).
+// `superseded` is a product-manager item a later read of the same pull request did not find again, which `record
+// --supersede` marked with that read (`superseded`, { at, head }): the fresh read stands for it, so it is owed no answer.
+// A decision outranks the mark, on every path: the mark is read only where there is no final decision, so it hides no
+// answer, keeps none from being written, and changes what humanAnswer reads for no item, which needs one to get this far.
 export function itemState(item, entry, { decidedBy = 'human', handed = false } = {}) {
   const decision = entry?.decision;
-  if (!FINAL.includes(decision)) return 'unanswered';
+  if (!FINAL.includes(decision)) return isObject(item.superseded) ? 'superseded' : 'unanswered';
   if (isObject(item.unasked_decision) && sameDecision(entry, item.unasked_decision)) return 'unanswered';
   const manager = decidedBy === PRODUCT_MANAGER;
   const counts = ({ via }) => via !== HANDED || (manager && handed);
@@ -173,12 +185,37 @@ export function heldFolders(root) {
 // An item's id as `record` gives it. It goes into commands a person pastes, so a file changed by hand gives no other text.
 const ITEM_ID = /^PF[1-9]\d*$/u;
 
+// A commit id as the record keeps one, which is how every head in it is written.
+const COMMIT = /^[0-9a-f]{40}$/u;
+
+// The mark a supersede leaves, read strictly, since it is what keeps an item off `status`: the two fields the write
+// sets, in the forms the write sets them, on a product-manager item alone, which is the only source a supersede ever
+// marks. A record holding any other shape throws, as one whose items cannot be read does: a `superseded: {}`, or one
+// whose fields are empty strings, would otherwise retire an item, a persona item included, and read as a gate cleared
+// by a run that never happened. `at` must come back from a date unchanged, as the write's `toISOString` left it, and
+// `head` must be a commit id, so neither passes as a read nothing took: parsing the time alone takes `"0"`, and rolls
+// a thirtieth of February into March rather than refusing it.
+const sameTime = (value) => {
+  if (typeof value !== 'string') return false;
+  const read = new Date(value);
+  return !Number.isNaN(read.getTime()) && read.toISOString() === value;
+};
+
+const supersededProblem = (item) => {
+  if (item.superseded === undefined) return null;
+  if (item.source !== PRODUCT_MANAGER) return `item ${item.id} is marked superseded, which only a product-manager item is`;
+  const mark = item.superseded;
+  const named = isObject(mark) && sameTime(mark.at) && COMMIT.test(typeof mark.head === 'string' ? mark.head : '');
+  return named ? null : `the superseded mark of item ${item.id} names no read, which is an at as toISOString writes one and a head that reads as a commit`;
+};
+
 const itemProblem = (item) => {
   if (!isObject(item) || typeof item.id !== 'string' || typeof item.title !== 'string' || !KINDS.includes(item.kind)) return 'an item has no id, title, or kind';
   if (!ITEM_ID.test(item.id)) return 'an item has an id that is not PF and a number';
   if (HIDDEN.test(item.title)) return `the title of item ${item.id} holds a control or format character`;
-  if (item.source === PERSONA) return AUDIT_KEY.test(item.audit_key ?? '') ? null : `item ${item.id} has no audit key`;
-  return item.source === PRODUCT_MANAGER ? null : `item ${item.id} has no known source`;
+  if (item.source === PERSONA && !AUDIT_KEY.test(item.audit_key ?? '')) return `item ${item.id} has no audit key`;
+  if (![PERSONA, PRODUCT_MANAGER].includes(item.source)) return `item ${item.id} has no known source`;
+  return supersededProblem(item);
 };
 
 // The record at `file` for this pull request, or null when there is none or its repo, pr, or version does not match,

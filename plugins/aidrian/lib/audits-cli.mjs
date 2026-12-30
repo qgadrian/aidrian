@@ -385,7 +385,15 @@ function write(dir, name, keys, entry, said) {
     });
     return fail([`Nothing was recorded. ${capital(entry.decision)} is not open for:`, ...lines].join('\n'));
   }
-  recordDecision(dir, targets, entry);
+  // recordDecision refuses a write over an answer the Human gave (humanDecision), read under its own lock, and names
+  // the target it refused. This says it in the item's own words, as every line a person reads here does.
+  try {
+    recordDecision(dir, targets, entry);
+  } catch (error) {
+    const refusedAt = targets.find(({ report, id }) => report === error.target?.report && id === error.target?.id);
+    if (!refusedAt) throw error;
+    return fail(`Nothing was recorded. ${itemWords(refusedAt.item)}: ${error.message}`);
+  }
   const after = listAudits(dir);
   for (const { item } of targets) console.log(`recorded ${itemWords(item)}: ${said(item)}`);
   for (const holder of [...new Set(targets.map((target) => target.holder.report))]) {

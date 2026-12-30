@@ -1228,6 +1228,25 @@ and `aidrian check` requires git to ignore the folder while it is inside the rep
 - A new branch starts at `origin/<default branch>`, or at the local default branch when there is no `origin`; `--base` picks another.
   So `.aidrian/` must be on that branch first: committed, and pushed when there is an `origin`.
   A worktree made earlier has no project folder ([Location](#location)); push, then create a new worktree.
+- A worktree whose `core.hooksPath` names a folder that is not there is refused, in the `hooks` phase, after the
+  bootstrap has run: git starts no hook from such a checkout and says nothing about it, so every commit and push there
+  would succeed with no hook of the project's own run ([Setting up and checking](#setting-up-and-checking) states the
+  condition, which `aidrian check` refuses by the same path). The worktree is kept, as a failed bootstrap keeps it, and
+  `next_step` names `git.worktrees.bootstrap`, by its config file's own path, the folder to run it in, and the
+  `aidrian check --project '<this project in the worktree>'` that judges the repair, since a bootstrap can exit 0 and
+  leave the folder missing. That argument is this project's own place carried into the new checkout, not the checkout's
+  top: `aidrian check` searches upward, so a project folder under a subdirectory would be judged by the repository's
+  root project, or by none, while the worktree it was asked about still has no hooks.
+  Every command it offers stands alone on its own line, after the prose, and carries its path quoted, as the
+  rerun line of a failed bootstrap carries its own: a space in the repository's path would otherwise arrive as two
+  arguments, and prose around a command joins its last argument, where the sentence's own period would name a folder
+  that is not there and send the judging check up to the main checkout's project, which passes.
+  It never names a removal: removing the worktree would leave its branch behind, and
+  the next create would stop at `confirm-reuse`. The hooks folder a project installs, such as
+  husky's `.husky/_`, is built by that install and git-ignored, so it is in the main checkout and in no worktree that
+  never ran one, and copying it by hand resolves the path while leaving every command in it unresolved.
+  A project that sets no hooks path at all, or whose hooks path is a folder that is there, such as an absolute one in
+  the main checkout, sees nothing of this.
 - The command prints its result as one line of JSON, with `status` and `worktree_path`, for the skills that run it.
 
 To keep agents from editing the main checkout at all, turn on the main-checkout guard: [hooks.md](hooks.md#main-checkout).

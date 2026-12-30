@@ -121,10 +121,11 @@ reading the facts before deciding, marked `SHORTCUT:` comments, and docs that st
 
 `aidrian-knowledge route code_style` lists it last, by its absolute path in the installed plugin, after every project doc
 tagged `code_style`. That path has to be one a session can read off a route and open, so where the plugin is installed
-under a folder whose name holds a control character, `route` refuses the tag instead of printing a route without the doc,
-and `coverage` answers `error` rather than calling a session covered for a doc it could not name; `route` prints which
-doc and why. The project's docs win where the two conflict, so a project layers its own rules over the defaults,
-such as other size guidelines, without repeating the rest. A project with no `code_style` docs routes to the default alone.
+under a folder whose name holds a control character, U+2028 and U+2029 among them, `route` refuses the tag instead of
+printing a route without the doc, and `coverage` answers `error` rather than calling a session covered for a doc it
+could not name; `route` prints which doc and why. The project's docs win where the two conflict, so a project layers its own rules over the defaults,
+such as other size guidelines, without repeating the rest. A project with no `code_style` docs routes to its `always`
+docs and the default.
 
 To turn it off, set [`knowledge.defaults.codeStyle`](config.md#keys) to `false` in `config.json`.
 That flag is the way to opt out: an `always` doc that says to ignore the defaults still leaves them in the route.
@@ -160,7 +161,7 @@ aidrian-knowledge init docs            # draft .aidrian/knowledge/docs.json for 
 
 `route` fails on a tag that neither the plugin's agents nor the project's buckets use, so a typo never loads only the `always` docs,
 and on a tag whose shipped default doc this install cannot name, with nothing on stdout either way.
-A plugin tag the project does not define is fine: it loads nothing beyond the `always` docs.
+A plugin tag the project does not define is fine: it loads nothing beyond the `always` docs and any shipped default of that tag.
 Then `route`, like `tags` with no tag in use, says so on stderr and still exits 0.
 
 `search` ranks first the docs that match the most distinct words, wherever each one matches.

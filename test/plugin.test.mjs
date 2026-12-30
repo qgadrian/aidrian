@@ -11,7 +11,7 @@ import { parse } from 'yaml';
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { decisionClasses, VOCAB_PATH } from '../plugins/aidrian/lib/decisions.mjs';
 import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/handoff-continue.mjs';
-import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
+import { checkBudgets, pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
 import { choiceDecisions } from '../plugins/aidrian/lib/pr-product-feedback.mjs';
 import { runAutoMerge } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { EXIT_BY_VERDICT } from '../plugins/aidrian/lib/pr-checks.mjs';
@@ -1130,19 +1130,35 @@ const RULE_FILE = `plugins/aidrian/skills/${DECISION_RULE}`;
 // the check passes, which is the opposite of what the other two say and of what the check does: a pin states its doc's
 // size now, so a doc under its pin is an error naming the pin to lower. A session routed to the guide alone kept a pin
 // the check was about to refuse. test/check.test.mjs holds the behaviour itself; this holds the pages to it.
-test('every page that states the budget pin gives the exact pin the check enforces, in both budget sections', () => {
+test('every page that states the budget pin gives the exact pin the check enforces, in both budget sections', (t) => {
   const guide = readFileSync(path.join(ROOT, 'docs/knowledge.md'), 'utf8');
-  for (const anchor of ['shaping-buckets', 'checks']) {
+  // Each section's own verdict, not only its explanation: a guide that called either direction off a pin a warning
+  // would read as one more wording of the same rule, which is how the drift this case exists for passed review.
+  for (const [anchor, verdict] of [
+    ['shaping-buckets', /a doc past its pin and a doc under its pin are both errors/],
+    ['checks', /both directions off it are errors: a doc past its pin, .*, and a doc under its pin/],
+  ]) {
     const section = anchorSection(guide, anchor);
     assert.ok(section !== null, `docs/knowledge.md answers for #${anchor}`);
     const text = section.join(' ').replace(/\s+/g, ' ');
     assert.match(text, /pinned in `knowledge\.budgets\.baseline` at exactly the size it has now/, anchor);
+    assert.match(text, verdict, `#${anchor} calls both directions off a pin errors`);
     assert.match(text, /a pinned doc may only shrink/, anchor);
-    assert.match(text, /the bytes below a pin are room to grow back/, `#${anchor} says a doc under its pin is an error too`);
+    assert.match(text, /the bytes below a pin are room to grow back/, `#${anchor} says why a doc under its pin is one`);
     assert.doesNotMatch(text, /at or under its pin/, `#${anchor} no longer lets a doc under its pin pass`);
   }
   assert.match(flat('docs/config.md'), /a pin above its doc's size, or on a doc within budget or no longer indexed, is an error naming the pin to lower or drop/);
-  assert.match(flat('plugins/aidrian/lib/knowledge.mjs'), /lower the pin to \$\{bytes\}, since the bytes below a pin are room to grow back/);
+  // And the check itself, which the two pages answer to: under "fail" only a doc at its pin stays a warning, and a
+  // reworded message cannot turn either direction into one. test/check.test.mjs runs the same rule through the CLI.
+  const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-budget-pin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'card.md'), 'x'.repeat(100));
+  const buckets = [{ id: 'kb', always: [], docs: [{ path: 'card.md', summary: 'A rule card.', tags: ['docs'] }] }];
+  const verdict = (pin) => checkBudgets(dir, buckets, { alwaysBytes: 1024, taggedDocBytes: 50, enforce: 'fail', baseline: { 'card.md': pin } });
+  assert.deepEqual(verdict(100).problems, [], 'a doc at exactly its pin is no error');
+  assert.match(verdict(100).warnings.join(' '), /card\.md: 100 bytes, over knowledge\.budgets\.taggedDocBytes \(50\), pinned in knowledge\.budgets\.baseline/);
+  assert.match(verdict(90).problems.join(' '), /past its pin in knowledge\.budgets\.baseline \(90\); a pinned doc may only shrink/, 'a doc past its pin is an error');
+  assert.match(verdict(120).problems.join(' '), /pinned at 120 in knowledge\.budgets\.baseline: lower the pin to 100/, 'a doc under its pin is an error too');
 });
 
 test('no_written_answer applies only with open options, so a call with one viable option stays small', () => {

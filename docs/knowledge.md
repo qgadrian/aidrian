@@ -234,7 +234,10 @@ Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warn
   so both directions off it are errors: a doc past its pin, since a pinned doc may only shrink, and a doc under its pin,
   since the bytes below a pin are room to grow back into, which is why the shrink and the lower pin land in one change.
   A pin on a doc that came within budget, or that the index no longer names, is an error for the same reason.
-  `aidrian lint budget --pin` writes those lower pins and drops those stale ones, and never adds or raises a pin.
+  `aidrian lint budget --pin` writes those lower pins and drops those stale ones, and never adds or raises a pin. It
+  changes nothing while a knowledge index has an error, a bucket it could not read being one whose pins it would lose,
+  so a stale pin beside a broken index waits for the index; and it pins the team's buckets alone, never a local
+  source's.
   `docs/contributing.md` is such a doc here: over budget, pinned at its size, and passing.
 - The `always` total above `alwaysBytes` is an error with no exception. A pin reaches the pinned doc's own budget only,
   so a pinned `always` doc still counts in full toward that total, and the check fails on it even at its pin.

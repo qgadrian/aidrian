@@ -167,6 +167,36 @@ export function setUp({ env = process.env, root } = {}) {
   }
 }
 
+// The `experimental` object of each config document OpenCode reads for the project at `root`: each config file
+// `configFiles` walks, and the document OPENCODE_CONFIG_CONTENT holds inline. { experimental, unread }, where
+// `experimental` lists each document's object and `unread` names each document that exists and could not be read,
+// which the bridge reads as every Code Mode flag on (opencode/bridge.mjs codeModeRefusal, through configCodeModeFlags
+// in opencode-names.mjs). A managed config and an integration document are no file this reads; the registry's tool
+// list and OPENCODE_FLAGS are the bridge's other sources. It imports nothing but built-ins, so the bridge may load it
+// in OpenCode's Bun. Never throws.
+export function configExperimental({ env = process.env, root } = {}) {
+  const experimental = [];
+  const unread = [];
+  const take = (config) => { if (typeof config.experimental === 'object' && config.experimental !== null) experimental.push(config.experimental); };
+  try {
+    const content = (env ?? {}).OPENCODE_CONFIG_CONTENT;
+    if (typeof content === 'string' && content.trim() !== '') {
+      const config = jsoncValue(content);
+      if (typeof config !== 'object' || config === null || Array.isArray(config)) unread.push({ file: 'OPENCODE_CONFIG_CONTENT', why: 'it is no JSONC document' });
+      else take(config);
+    }
+    for (const file of configFiles(env ?? {}, root)) {
+      const read = configOf(file);
+      if (read === null) continue;
+      if (read.why) unread.push({ file, why: read.why });
+      else take(read.config);
+    }
+  } catch {
+    unread.push({ file: null, why: 'this reader failed' });
+  }
+  return { experimental, unread };
+}
+
 // The most servers read, the longest name read, and the most unread files reported: a config past either cap is no
 // config a person wrote, and a folder a walk cannot enter would otherwise report every name it tried.
 const SERVERS_MAX = 64;

@@ -49,3 +49,15 @@ test('the flagged runs: the wrapper refused for the flag, nothing inside it run,
     assert.throws(() => verifyFlagged({ ...run(), results: flagged(flag).results }, flag), 'the wrapper skipped');
   }
 });
+
+// The flagged runs as OpenCode 2.7.0 recorded them (node scripts/opencode-codemode-proof.mjs --record): with each flag
+// on through OPENCODE_FLAGS the bridge refused the wrapper itself, and the run of one flag is no run of the other.
+const flaggedRecord = JSON.parse(readFileSync(new URL('./fixtures/opencode-codemode-flagged.json', import.meta.url), 'utf8'));
+
+test('the recorded flagged runs: the wrapper refused for each flag, nothing inside it run', () => {
+  assert.deepEqual(Object.keys(flaggedRecord.runs).sort(), ['codemode_agents', 'full_codemode']);
+  for (const [flag, evidence] of Object.entries(flaggedRecord.runs)) {
+    assert.equal(verifyFlagged(structuredClone(evidence), flag), '2.7.0', flag);
+    assert.throws(() => verifyFlagged(structuredClone(evidence), flag === 'full_codemode' ? 'codemode_agents' : 'full_codemode'), flag);
+  }
+});

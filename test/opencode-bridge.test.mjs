@@ -39,7 +39,7 @@ import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDis
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
 import { nodeOf } from '../plugins/aidrian/opencode/environment.mjs';
 import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_FLAG_REFUSAL, CODEMODE_UNREAD_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
+import { CANCELLED_QUESTION, CAPTURE_BYTES, capture, CODEMODE_CONFIG_REFUSAL, CODEMODE_FLAG_REFUSAL, CODEMODE_UNREAD_REFUSAL, settle as resolving, SPAWN_REFUSAL, transform, UNANSWERED_QUESTION } from '../plugins/aidrian/opencode/output.mjs';
 import { selectRoutes } from '../plugins/aidrian/opencode/route-select.mjs';
 import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HOOKS } from '../plugins/aidrian/opencode/routes.mjs';
 import server from '../plugins/aidrian/opencode/server.mjs';
@@ -280,9 +280,6 @@ test('before execution an unidentified tool is refused even without a matching r
   assert.equal(calls.length, 0);
 });
 
-// Code Mode's `execute` does no job of its own: each tool its program calls reaches execute.before itself, in code mode,
-// and is judged there (scripts/opencode-codemode-proof.mjs). So the wrapper runs no route, a `*` one included, and is
-// refused nothing, while anything that only spells its name stays an unidentified tool.
 // What OpenCode 2.7.0 hands execute.before for Code Mode's own `execute` (scripts/opencode-codemode-proof.mjs).
 const WRAPPER_INFO = Object.freeze({ name: 'execute', description: 'Run JavaScript', options: {} });
 const wrapperEvent = (fields = {}) => beforeEvent({ tool: 'execute', codemode: false, info: WRAPPER_INFO, input: { code: 'return "x"' }, ...fields });
@@ -290,7 +287,7 @@ const wrapperEvent = (fields = {}) => beforeEvent({ tool: 'execute', codemode: f
 // Code Mode's `execute` does no job of its own: each tool its program calls reaches execute.before itself, in code mode,
 // and is judged there (scripts/opencode-codemode-proof.mjs). So the wrapper runs no route, a `*` one included, while
 // anything that only spells its name stays an unidentified tool: no info, another tool's, a namespace, or code mode.
-test('before execution the Code Mode wrapper runs no route and is refused nothing, and a call that only spells its name is refused', async () => {
+test('before execution, with no Code Mode flag on, the wrapper runs no route, and a call that only spells its name is refused', async () => {
   const trace = path.join(ROOT, 'trace-wrapper-before.jsonl');
   const { context, calls } = await bridge({ events: BLOCKING, env: { ...ENV, AIDRIAN_OPENCODE_TRACE: trace },
     routes: routesFile('wrapper-before.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]) });
@@ -343,6 +340,48 @@ test('the Code Mode wrapper is refused while the registry shows codemode_agents 
   const waiting = assert.rejects(hung.context.hooks['execute.before'](wrapperEvent()), { message: CODEMODE_UNREAD_REFUSAL });
   for (let tick = 0; tick < 20; tick += 1) { await settle(); t.mock.timers.tick(500); }
   await waiting;
+});
+
+// Another plugin's tool transform can take a flag's tool out of the registry's list while the flag stays on, so the list
+// is one source of three: OPENCODE_FLAGS in the service's environment and the config documents read at setup count too.
+test('the Code Mode wrapper is refused when the list lacks the flag`s tool but the environment or a config turns the flag on', async () => {
+  const route = () => routesFile('wrapper-sources.json', [preRoute({ matcher: '*', script: 'hook-agent-gates.mjs' })]);
+  const fireWith = async (env, toolList) => {
+    const { context, calls } = await bridge({ context: fakeContext(toolList ? { toolList } : {}), events: BLOCKING, env, routes: route() });
+    const result = context.hooks['execute.before'](wrapperEvent());
+    return { result, calls };
+  };
+  for (const [flags, expected] of [['codemode_agents', ['codemode_agents']], ['full_codemode', ['full_codemode']],
+    [' all ', ['codemode_agents', 'full_codemode']], ['all,-full_codemode', ['codemode_agents']], ['todo,codemode_agents,-codemode_agents,full_codemode', ['full_codemode']]]) {
+    const { result, calls } = await fireWith({ ...ENV, OPENCODE_FLAGS: flags });
+    await assert.rejects(result, { message: CODEMODE_FLAG_REFUSAL(expected) }, flags);
+    assert.equal(calls.length, 0);
+  }
+  // The list and the environment together: each names one flag, and the refusal names both.
+  const both = await fireWith({ ...ENV, OPENCODE_FLAGS: 'full_codemode' }, async () => [{ name: 'execute' }, { name: 'structured_output' }]);
+  await assert.rejects(both.result, { message: CODEMODE_FLAG_REFUSAL(['codemode_agents', 'full_codemode']) });
+  // A flag turned off in the environment, or another flag only, leaves the wrapper running.
+  for (const flags of ['', '-codemode_agents,-full_codemode', 'all,-codemode_agents,-full_codemode', 'todo,model_speeds']) {
+    await (await fireWith({ ...ENV, OPENCODE_FLAGS: flags })).result;
+  }
+  // A config document's experimental flags, read at setup from the global config.
+  const home = realpathSync(mkdtempSync(path.join(ROOT, 'flag-home-')));
+  const write = (experimental) => {
+    mkdirSync(path.join(home, '.config/opencode'), { recursive: true });
+    writeFileSync(path.join(home, '.config/opencode/opencode.json'), typeof experimental === 'string' ? experimental : JSON.stringify({ experimental }));
+  };
+  const homeEnv = { ...ENV, HOME: home };
+  for (const [experimental, expected] of [[{ codemode_agents: true }, ['codemode_agents']], [{ all_flags: true }, ['codemode_agents', 'full_codemode']],
+    [{ all_flags: true, codemode_agents: false }, ['full_codemode']]]) {
+    write(experimental);
+    await assert.rejects((await fireWith(homeEnv)).result, { message: CODEMODE_FLAG_REFUSAL(expected) }, JSON.stringify(experimental));
+  }
+  await assert.rejects((await fireWith({ ...ENV, OPENCODE_CONFIG_CONTENT: '{"experimental":{"full_codemode":true}}' })).result,
+    { message: CODEMODE_FLAG_REFUSAL(['full_codemode']) }, 'the inline config document');
+  write('{ "experimental": ');
+  await assert.rejects((await fireWith(homeEnv)).result, { message: CODEMODE_CONFIG_REFUSAL }, 'a config document it cannot read');
+  write({ codemode_agents: false, video_generate: true });
+  await (await fireWith(homeEnv)).result;
 });
 
 test('after a call the Code Mode wrapper is skipped without a read of the registry', async () => {
@@ -1368,7 +1407,10 @@ const LIB_LEAVES = ['lib/merge-narrowings.mjs', 'lib/linked-checkout.mjs', 'lib/
   'lib/hosts/opencode-dispatch.mjs', 'lib/brief-markers.mjs', 'lib/review-dispatch.mjs',
   // The bridge reads `reviewStepTold` from the review-loop check itself, so one module owns the leads a send-back is
   // known by. It qualifies because the check is pure and imports nothing; the next test holds it to that.
-  'lib/stop-review-loop.mjs'];
+  'lib/stop-review-loop.mjs',
+  // The bridge reads the config documents' `experimental` for the Code Mode flags through the setup reader, which reads
+  // OpenCode's config files with built-ins alone.
+  'lib/hosts/opencode-setup.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -1398,7 +1440,7 @@ test('the bridge imports only built-ins, local files, the move translator and th
     assert.doesNotMatch(text, /\brequire\(/u, name);
   }
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'bridge.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')),
-    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
+    ['../lib/deadline.mjs', '../lib/hosts/opencode-move.mjs', '../lib/hosts/opencode-names.mjs', '../lib/hosts/opencode-setup.mjs', '../lib/hosts/opencode-transcript.mjs', '../lib/stop-review-loop.mjs', './call.mjs', './environment.mjs', './briefs.mjs', './output.mjs', './route-select.mjs', './routes.mjs', './session-hooks.mjs']);
   const translator = readFileSync(path.join(dir, '../lib/hosts/opencode-move.mjs'), 'utf8');
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);

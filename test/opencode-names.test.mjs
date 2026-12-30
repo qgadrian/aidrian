@@ -4,13 +4,14 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { CODEMODE_FLAG_TOOLS, codeModeFlags, codeModeWrapper, mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
+import { CODEMODE_FLAG_TOOLS, codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, mcpToolName, NATIVE_NAMES, RAW_NAMES, STANDARD_NAMES, infoRead, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { configExperimental } from '../plugins/aidrian/lib/hosts/opencode-setup.mjs';
 import { SKIP_REQUIRES, SKIP_UNAVAILABLE } from '../scripts/run-failures.mjs';
 
 const MCP = 'linear_save_issue';
@@ -428,4 +429,32 @@ test('the Code Mode facts change when the host registers a second execute, stops
     'structured_output registered whatever the flag');
   assert.deepEqual(facts(bundle.with(3, bundle[3].replace('if(!l.current().full_codemode.enabled)return;', ''))).flagTools,
     { structured_output: 'codemode_agents' }, 'cancel registered whatever the flag');
+});
+
+// OPENCODE_FLAGS and a config's `experimental` as OpenCode 2.7.0's flag resolver reads them (`OQ` in the bundle): the
+// bridge's two sources beside the registry's list, which another plugin's transform can change.
+test('the Code Mode flags OPENCODE_FLAGS and a config document turn on, read as OpenCode reads them', (t) => {
+  for (const [value, expected] of [[undefined, []], ['', []], [7, []], ['codemode_agents', ['codemode_agents']], [' full_codemode ,', ['full_codemode']],
+    ['all', ['codemode_agents', 'full_codemode']], ['all,-codemode_agents', ['full_codemode']], ['-codemode_agents,all', ['full_codemode']],
+    ['codemode_agents,-codemode_agents', []], ['-codemode_agents,codemode_agents', ['codemode_agents']], ['todo,model_speeds,repl', []],
+    ['all,-all', []], ['codemode_agents,-all', ['codemode_agents']]]) {
+    assert.deepEqual(envCodeModeFlags(value), expected, JSON.stringify(value));
+  }
+  for (const [experimental, expected] of [[undefined, []], [null, []], ['x', []], [{}, []], [{ codemode_agents: true }, ['codemode_agents']],
+    [{ codemode_agents: 'yes' }, []], [{ all_flags: true }, ['codemode_agents', 'full_codemode']], [{ all_flags: true, full_codemode: false }, ['codemode_agents']],
+    [{ all_flags: false, full_codemode: true }, ['full_codemode']]]) {
+    assert.deepEqual(configCodeModeFlags(experimental), expected, JSON.stringify(experimental));
+  }
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-codemode-config-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, 'project');
+  for (const folder of [path.join(dir, 'home/.config/opencode'), path.join(project, '.opencode')]) mkdirSync(folder, { recursive: true });
+  writeFileSync(path.join(dir, 'home/.config/opencode/opencode.json'), JSON.stringify({ experimental: { codemode_agents: true } }));
+  writeFileSync(path.join(project, '.opencode/opencode.jsonc'), '// a comment\n{ "experimental": { "all_flags": true, }, }');
+  const env = { HOME: path.join(dir, 'home'), OPENCODE_CONFIG_CONTENT: '{"experimental":{"full_codemode":false}}' };
+  assert.deepEqual(configExperimental({ env, root: project }),
+    { experimental: [{ full_codemode: false }, { codemode_agents: true }, { all_flags: true }], unread: [] });
+  writeFileSync(path.join(project, 'opencode.json'), '{ broken');
+  assert.deepEqual(configExperimental({ env: { ...env, OPENCODE_CONFIG_CONTENT: '[1]' }, root: project }).unread.map(({ why }) => why),
+    ['it is no JSONC document', 'it is no JSONC document']);
 });

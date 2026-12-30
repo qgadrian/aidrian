@@ -1,0 +1,93 @@
+{
+  "source": "OpenCode 2.7.0, node scripts/opencode-codemode-proof.mjs, sessionGuards true, OPENCODE_FLAGS set per run, inert local stdio server",
+  "runs": {
+    "codemode_agents": {
+      "events": [
+        {
+          "version": "2.7.0",
+          "tool": "execute",
+          "codemode": false,
+          "name": "execute",
+          "namespace": null,
+          "title": null
+        }
+      ],
+      "results": [
+        {
+          "role": "tool",
+          "tool_call_id": "call_root_0",
+          "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"Blocked: OpenCode's codemode_agents flag is on, so a Code Mode program can start subagents and make model calls (agent(), agent.start(), llm()) that no aidrian hook sees, and with session guards on a Code Mode program does not run. Turn the flag off, or call the tool directly.\"},\"content\":[]}"
+        }
+      ],
+      "received": [],
+      "trace": [
+        {
+          "step": "receipt",
+          "status": "registered"
+        },
+        {
+          "step": "setup",
+          "status": 6
+        },
+        {
+          "step": "run",
+          "script": "hook-session-start.mjs",
+          "status": 0
+        },
+        {
+          "step": "refuse",
+          "status": "codemode"
+        },
+        {
+          "step": "run",
+          "script": "hook-stop.mjs",
+          "status": 0
+        }
+      ]
+    },
+    "full_codemode": {
+      "events": [
+        {
+          "version": "2.7.0",
+          "tool": "execute",
+          "codemode": false,
+          "name": "execute",
+          "namespace": null,
+          "title": null
+        }
+      ],
+      "results": [
+        {
+          "role": "tool",
+          "tool_call_id": "call_root_0",
+          "content": "{\"error\":{\"type\":\"unknown\",\"message\":\"Blocked: OpenCode's full_codemode flag is on, so a Code Mode program can start subagents and make model calls (agent(), agent.start(), llm()) that no aidrian hook sees, and with session guards on a Code Mode program does not run. Turn the flag off, or call the tool directly.\"},\"content\":[]}"
+        }
+      ],
+      "received": [],
+      "trace": [
+        {
+          "step": "receipt",
+          "status": "registered"
+        },
+        {
+          "step": "setup",
+          "status": 6
+        },
+        {
+          "step": "run",
+          "script": "hook-session-start.mjs",
+          "status": 0
+        },
+        {
+          "step": "refuse",
+          "status": "codemode"
+        },
+        {
+          "step": "run",
+          "script": "hook-stop.mjs",
+          "status": 0
+        }
+      ]
+    }
+  }
+}

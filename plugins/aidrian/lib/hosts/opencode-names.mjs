@@ -77,6 +77,26 @@ export function codeModeWrapper(tool, info, codemode) {
 // to its flag in the host's bundle.
 export const CODEMODE_FLAG_TOOLS = Object.freeze({ structured_output: 'codemode_agents', cancel: 'full_codemode' });
 
+// The Code Mode flags OPENCODE_FLAGS turns on, read as OpenCode 2.7.0 reads it (its flag resolver, `OQ` in the bundle):
+// a comma list where `-<flag>` turns a flag off, `<flag>` on, and `all` every flag but the opt-in-only ones, which
+// neither Code Mode flag is; a flag's own entry wins over `all`, the last entry of a name wins. The registry's list can
+// lose a flag's tool to another plugin's transform while the flag stays on, so this is a second source, never the only one.
+export function envCodeModeFlags(value) {
+  if (typeof value !== 'string') return [];
+  const entries = new Map(value.split(',').map((entry) => entry.trim()).filter(Boolean)
+    .map((entry) => (entry.startsWith('-') ? [entry.slice(1), false] : [entry, true])));
+  return [...new Set(Object.values(CODEMODE_FLAG_TOOLS))].filter((flag) => entries.get(flag) ?? entries.get('all') === true).sort();
+}
+
+// The Code Mode flags one config document's `experimental` turns on, read as OpenCode 2.7.0 reads it: `<flag>: true`,
+// or `all_flags: true` where the document sets no `<flag>` of its own. Whether a later document turns one off again is
+// not read: a flag any document turns on counts, which can only refuse more.
+export function configCodeModeFlags(experimental) {
+  if (typeof experimental !== 'object' || experimental === null) return [];
+  return [...new Set(Object.values(CODEMODE_FLAG_TOOLS))]
+    .filter((flag) => experimental[flag] === true || (experimental[flag] === undefined && experimental.all_flags === true)).sort();
+}
+
 // The Code Mode flags the registry's tool list `tools` (the plugin context's `tool.list()`) shows on, in a list, empty
 // when none is, or null when the list, or an entry of it, cannot be read, which a caller reads as on.
 export function codeModeFlags(tools) {

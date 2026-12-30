@@ -4548,11 +4548,19 @@ What a program does without a tool call reaches no hook, and no guard of this pl
   meets no `Agent` launch check, no launch record and no brief, and a model call no check at all. The rest of Code
   Mode's unfinished runtime is behind `full_codemode`. While either flag is on the bridge refuses the outer `execute`
   itself, with status `codemode`, until a probe shows such a child carries its parent and meets the subagent gates.
-  A plugin reads neither flag directly, so the bridge reads the tool each one registers, `structured_output` and
-  `cancel` (`CODEMODE_FLAG_TOOLS` in `lib/hosts/opencode-names.mjs`), in the registry's `tool.list()` on every
-  `execute` call, whatever set the flag: `OPENCODE_FLAGS`, a config's `experimental`, `all_flags`, or a local or dev
-  build. A list it cannot read in five seconds, or an entry of it with no name, refuses the wrapper too.
-  `test/opencode-names.test.mjs` holds each registration to its flag in the installed bundle.
+  A plugin reads neither flag directly, so the bridge counts a flag on when any of three sources shows it:
+  - the tool each one registers, `structured_output` and `cancel` (`CODEMODE_FLAG_TOOLS` in
+    `lib/hosts/opencode-names.mjs`), in the registry's `tool.list()`, read on every `execute` call. This catches the
+    flag whatever set it, a local or dev build included, but another plugin's tool transform can take the tool out
+    while the flag stays on;
+  - `OPENCODE_FLAGS` in the service's environment, read on every call as 2.7.0 reads it (`all`, `<flag>`,
+    `-<flag>`; `envCodeModeFlags`);
+  - each config document's `experimental`, `<flag>: true` or `all_flags: true`, read once at setup for the plugin's
+    Location: the files OpenCode reads, and `OPENCODE_CONFIG_CONTENT` (`configExperimental` in
+    `lib/hosts/opencode-setup.mjs`). A managed config and an integration document are no file it reads.
+
+  A list it cannot read in five seconds, an entry of it with no name, or a config document it cannot read refuses
+  the wrapper too. `test/opencode-names.test.mjs` holds each registration to its flag in the installed bundle.
 
 **Worktree removal shares file-edit permission.** OpenCode 2.6.6 [filters tools](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/tool.ts#L637)
 by permission action. Both [file edits](https://github.com/anomalyco/opencode/blob/v2.6.6/packages/core/src/tool/plugin/edit.ts#L290-L297)

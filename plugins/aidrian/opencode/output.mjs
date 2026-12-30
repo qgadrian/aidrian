@@ -42,10 +42,14 @@ export const SPAWN_REFUSAL = 'aidrian could not start a hook that guards this ca
 
 // The refusals of Code Mode's outer `execute` on a blocking route (bridge.mjs codeModeRefusal). The wrapper runs only
 // while the registry shows neither Code Mode flag that gives a program calls no hook sees: CODEMODE_FLAG_REFUSAL names
-// the flags it shows on, and CODEMODE_UNREAD_REFUSAL stands in when the registry's tool list cannot be read.
+// the flags any source shows on, CODEMODE_UNREAD_REFUSAL stands in when the registry's tool list cannot be read, and
+// CODEMODE_CONFIG_REFUSAL when a config document that may set a flag cannot be.
 export const CODEMODE_FLAG_REFUSAL = (flags) => `Blocked: OpenCode's ${flags.join(' and ')} ${flags.length === 1 ? 'flag is' : 'flags are'} on, `
   + 'so a Code Mode program can start subagents and make model calls (agent(), agent.start(), llm()) that no aidrian hook sees, '
   + 'and with session guards on a Code Mode program does not run. Turn the flag off, or call the tool directly.';
+export const CODEMODE_CONFIG_REFUSAL = 'Blocked: aidrian cannot read one of the OpenCode config documents that may turn on a Code Mode flag, '
+  + 'so it cannot tell whether a Code Mode program could start subagents no aidrian hook sees, and with session guards on a Code Mode program does not run. '
+  + 'Fix that config file and restart OpenCode.';
 export const CODEMODE_UNREAD_REFUSAL = 'Blocked: aidrian cannot read the tools OpenCode registered, so it cannot tell whether a Code Mode '
   + 'program could start subagents no aidrian hook sees, and with session guards on a Code Mode program does not run.';
 

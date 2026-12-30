@@ -8,7 +8,8 @@
 // it, the read and the retry allowed, the worktree list refused as an unidentified tool, and that the program read each
 // refusal as a thrown error. Two more runs turn on `codemode_agents`, then `full_codemode`, and hold that the bridge
 // refused the wrapper itself. `node scripts/opencode-codemode-proof.mjs --record` also writes the run to
-// test/fixtures/opencode-codemode-proof.json, which the test holds the verifier to.
+// test/fixtures/opencode-codemode-proof.json and the flagged runs to test/fixtures/opencode-codemode-flagged.json,
+// which the test holds the verifiers to.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -143,6 +144,9 @@ export function verifyFlagged({ events, received, trace, results }, flag) {
   return version;
 }
 
+// The flagged runs' evidence by flag, kept for --record.
+const flaggedRuns = {};
+
 export function codemodeProbe(flag) {
   let results;
   return {
@@ -155,7 +159,11 @@ export function codemodeProbe(flag) {
       const lines = name => read(name).trim().split('\n').filter(Boolean).map(JSON.parse);
       const trace = lines('trace').map(({ at, ...row }) => row);
       const evidence = { events, results, received: lines('received'), trace };
-      if (flag) return verifyFlagged(evidence, flag);
+      if (flag) {
+        const version = verifyFlagged(evidence, flag);
+        flaggedRuns[flag] = evidence;
+        return version;
+      }
       const version = verify(evidence);
       if (process.argv.includes('--record')) {
         const source = `OpenCode ${version}, node scripts/opencode-codemode-proof.mjs, sessionGuards true, inert local stdio server`;
@@ -176,6 +184,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for (const flag of ['codemode_agents', 'full_codemode']) {
       await run(codemodeProbe(flag), { launch: flagged(flag) });
       console.log(`OpenCode ${version} with OPENCODE_FLAGS=${flag}: the bridge refused the wrapper, no inner call ran, and the server saw nothing.`);
+    }
+    if (process.argv.includes('--record')) {
+      const source = `OpenCode ${version}, node scripts/opencode-codemode-proof.mjs, sessionGuards true, OPENCODE_FLAGS set per run, inert local stdio server`;
+      writeFileSync(new URL('../test/fixtures/opencode-codemode-flagged.json', import.meta.url), `${JSON.stringify({ source, runs: flaggedRuns }, null, 2)}\n`);
     }
   } catch (error) {
     console.error(`Code Mode proof failed at ${failedStage(error) ?? 'an unnamed stage'}. ${error.message}`);

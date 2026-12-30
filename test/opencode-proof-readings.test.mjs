@@ -19,7 +19,9 @@
 //     read from the thing it names. Only `OpenCode <version>`, the host of the day, is refused below.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
@@ -111,6 +113,17 @@ test('no edit short of deleting a row hides it from the reader', () => {
     /holds 2 reading rows and 1 (?:is|are) in its table/u);
   // A line that names a probe inside a sentence is prose, not a row moved out: it reads as no reading either way.
   assert.equal(readReadings(`${head}\n${table}\nAnd ${failing}\n`).length, 2);
+  // A row stripped of its other cells, and one stripped of every pipe, are rows the table is missing, not prose: both
+  // used to end the table and leave the reader reporting the passing row above.
+  for (const stripped of ['| `scripts/opencode-brief-retirement-proof.mjs` |', '`scripts/opencode-brief-retirement-proof.mjs`']) {
+    assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n${stripped}\n`), Error, stripped);
+    assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n\n${stripped}\n`),
+      /holds 2 reading rows and 1 (?:is|are) in its table/u, stripped);
+  }
+  // A separator narrower than the header makes the table invalid to GitHub too, and a table with no row at all
+  // compares nothing: neither reads as "every reading is current".
+  assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- |\n${kept}\n${failing}\n`), /separator of 3 cells/u);
+  assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n\nRun the probe named.\n`), /holds no reading/u);
 });
 
 test('the summary tells a failed run from a reading taken on another release, and exits 1 for both', () => {
@@ -166,6 +179,42 @@ test('an absent host is no reading and no pass', () => {
   // as "no opencode on PATH".
   assert.throws(() => installedVersion((command) => (command === '/usr/bin/which' ? '/bin/opencode\n' : 'v2.7.0\n')),
     assert.AssertionError);
+});
+
+// The command itself, with a stub answering for `opencode`: the formatter's answer above says nothing about which
+// stream each line reaches or whether the status is set at all, and a diagnostic on stdout reads as a pass to a caller
+// that only checks the status.
+test('the command puts its verdict on stderr and its status on the process', (t) => {
+  const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'readings-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const command = (bin) => spawnSync(process.execPath, ['scripts/opencode-proof-readings.mjs'],
+    { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } });
+  const stub = (version) => {
+    writeFileSync(path.join(dir, 'opencode'), `#!/bin/sh\necho "opencode v${version}"\n`, { mode: 0o700 });
+    return command(dir);
+  };
+  // Each run is compared with what `summarise` answers for the same release: this case is about which stream each line
+  // reaches and whether the status is set, not about the words, which the case above holds.
+  const newest = rows.map(({ version }) => version).sort(compareVersions).at(-1);
+  for (const version of ['2.6.0', newest]) {
+    const { status, stdout, stderr } = stub(version);
+    const answer = summarise(version, rows);
+    assert.equal(status, answer.exit, version);
+    assert.ok(answer.err.length > 0, `${version} is expected to owe an answer`);
+    for (const line of answer.err) {
+      assert.ok(stderr.includes(line), `stderr is missing: ${line}`);
+      assert.ok(!stdout.includes(line), `stdout carries a diagnostic: ${line}`);
+    }
+    for (const line of answer.out) assert.ok(stdout.includes(line), `stdout is missing: ${line}`);
+  }
+  // An older release owes the one answer, the newest the other: without both, one line could carry the pair.
+  assert.match(stub('2.6.0').stderr, /taken on another release/u);
+  assert.doesNotMatch(stub(newest).stderr, /taken on another release/u);
+  // No opencode at all: no verdict rather than a pass, and no row called current.
+  const absent = command(path.join(dir, 'empty'));
+  assert.equal(absent.status, 2);
+  assert.match(absent.stderr, /No opencode on PATH: \d+ readings compared with nothing\.$/mu);
+  assert.doesNotMatch(absent.stdout, /current/u);
 });
 
 test('a probe names the release it read, never one written into it', () => {

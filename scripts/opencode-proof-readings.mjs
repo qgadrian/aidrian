@@ -53,14 +53,20 @@ export const VERDICTS = ['passed', 'failed'];
 const HEADER = ['Probe', 'Host version', 'Verdict'];
 const PROBE = /^scripts\/opencode-[a-z0-9-]+\.mjs$/u;
 const cellsOf = (line) => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((cell) => cell.trim());
-const rowShaped = (line) => { const cells = cellsOf(line); return cells.length === 3 && PROBE.test(cells[0].replaceAll('`', '')); };
+// A line is a reading row by its first cell naming a probe, whatever else it has: a row that lost its other cells, or
+// all of its pipes, is a row the table is missing and not prose. A sentence that opens with a probe's name is not one,
+// its first cell being the whole sentence.
+const rowShaped = (line) => PROBE.test(cellsOf(line)[0].replaceAll('`', ''));
 
 export function readReadings(page) {
   const lines = sectionLines(page, SECTION);
   if (!lines || lines.length === 0) throw new Error(`${PAGE} has no § ${SECTION}`);
   const at = lines.findIndex((line) => line.includes('|') && cellsOf(line).join('|') === HEADER.join('|'));
   if (at === -1) throw new Error(`§ ${SECTION} holds no table headed ${HEADER.join(' | ')}`);
-  if (!cellsOf(lines[at + 1] ?? '').every((cell) => /^:?-{3,}:?$/u.test(cell))) throw new Error(`§ ${SECTION}'s table has no separator`);
+  const separator = cellsOf(lines[at + 1] ?? '');
+  if (separator.length !== HEADER.length || !separator.every((cell) => /^:?-{3,}:?$/u.test(cell))) {
+    throw new Error(`§ ${SECTION}'s table has no separator of ${HEADER.length} cells`);
+  }
   // The rows are the unbroken run under the separator: a blank line or a line with no `|` ends the table, and a line
   // inside it that is no reading throws rather than being read past.
   const end = lines.findIndex((line, index) => index > at + 1 && (line.trim() === '' || !line.includes('|')));
@@ -75,6 +81,7 @@ export function readReadings(page) {
   });
   const shaped = lines.filter(rowShaped).length;
   if (shaped !== rows.length) throw new Error(`§ ${SECTION} holds ${shaped} reading rows and ${rows.length} are in its table`);
+  if (rows.length === 0) throw new Error(`§ ${SECTION}'s table holds no reading`);
   return rows;
 }
 

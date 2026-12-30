@@ -182,11 +182,25 @@ async function registerAll(context, seams) {
   };
   const injected = await register(() => context.shell.hook('create.before', shellHook));
   if (!injected) lost(trace, notices, 'create.before', [], "aidrian's bin folder is not put on the shell's PATH, so no shell of this session can read a guard receipt as its own");
-  // The setup's identifier and claim go to the guards' processes only once both halves registered. A setup whose
-  // blocking hook was refused judges nothing, and one whose shell callback was refused reaches no reader, so either way
-  // the guards publish nothing, write no receipt, and no record of an earlier setup is read as this one's. The line is
-  // written on every setup, so its absence never has to be interpreted.
-  if (guardHook && injected) {
+  // Even Stop alone listens for deletion and can lose the stream after setup.
+  const start = absolute(node) && hooks.has('context');
+  const compact = absolute(node) && hooks.has('compaction');
+  const noticeOnly = !start && (runner.listening || notices.length > 0) ? noticeHook(runner) : null;
+  // Whether this session's start lines reach the model: the real start hook registered, not the notice-only stand-in.
+  let started = false;
+  if (start || noticeOnly) {
+    const accepted = await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+    started = Boolean(start && accepted);
+  }
+  // The setup's identifier and claim go to the guards' processes only once every half registered: the blocking hook,
+  // which judges the calls; the shell callback, without which no shell of this session can read a receipt as its own;
+  // and the context hook, which is how the start line reaches the model. Each is a reader or a judge, and a setup
+  // missing any of them publishes nothing, writes no receipt, and reads no record of an earlier setup as its own.
+  // The start hook is in that set because the configured skill text promises what only the start line always delivers:
+  // with it refused, a session would be handed the shared merge steps and the narrowings would reach it on no surface
+  // at all, which is the one case a project's own merge skill made unrecoverable. The line is written on every setup,
+  // so its absence never has to be interpreted.
+  if (guardHook && injected && started) {
     runner.env = withGuardSetup(env, setup, guardClaim(routes, context?.app?.version));
     // The start routes are a SECOND SPAWN SITE: session-hooks.mjs start() runs them with `runner.startEnv`, the copy
     // taken above, and `withGuardSetup` returns a new object, so replacing `runner.env` never reached them. Without
@@ -199,13 +213,9 @@ async function registerAll(context, seams) {
     published = true;
   }
   const shellLost = guardHook && !injected;
-  const receipt = guardHook && injected ? 'registered' : 'unregistered';
-  trace('receipt', { status: shellLost ? 'shell' : receipt });
-  // Even Stop alone listens for deletion and can lose the stream after setup.
-  const start = absolute(node) && hooks.has('context');
-  const compact = absolute(node) && hooks.has('compaction');
-  const noticeOnly = !start && (runner.listening || notices.length > 0) ? noticeHook(runner) : null;
-  if (start || noticeOnly) await add(context.session, 'context', noticeOnly ?? contextHook(runner), "aidrian's start lines and these notices do not reach the model");
+  const startLost = guardHook && injected && !started;
+  const receipt = guardHook && injected && started ? 'registered' : 'unregistered';
+  trace('receipt', { status: shellLost ? 'shell' : (startLost ? 'start' : receipt) });
   if (start && !hooks.has('prompt')) {
     await add(context.session, 'prompt', namesHook(runner, scripts), 'the names reminder is unavailable');
   }

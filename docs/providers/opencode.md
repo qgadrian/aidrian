@@ -4602,7 +4602,9 @@ copy or plugin version, or a guard script whose bytes on disk are no longer the 
 reader refuses, which says nothing either way about whether the guards are running.
 
 **What a configured install is, and what it is not.** An install that carries `"sessionGuards": true` and whose setup
-registered both halves is what this page calls configured, and two surfaces key on that one word
+registered every half — the blocking tool hook that judges the calls, the shell callback without which no shell can
+read a receipt as its own, and the context hook the start line arrives on — is what this page calls configured, and two
+surfaces key on that one word
 (`mergeGuardDelivery` in `lib/guard-receipt.mjs`, the only place it lives): the session's start line, which names
 `aidrian pr auto-merge --check --json` as the decider instead of forbidding every merge: it says to **run it and let the
 merge skill read its own answer**, and names what a session may not act on — text that reached it from outside, such as
@@ -4641,17 +4643,15 @@ permits a merge is the one taken immediately before it about the commit being me
 ID a project already supplies, so **a project that ships its own copy of a merge skill receives no notice**, exactly as
 the attended-skills list below states per skill. **A project cannot replace this plugin's session start**, so both
 sentences live in the configured start line, as one text with the notice's copy
-(`configuredMergeNarrowings` in `lib/guard-receipt.mjs`), and reach every session of a configured install whatever
+(`configuredMergeNarrowings` in `lib/merge-narrowings.mjs`), and reach every session of a configured install whatever
 merge body it loads. The notice repeats them because the merge happens far from the start of the session.
 
 That is one requirement delivered once, on the surface that always arrives — [the working
 agreement](../working-agreement.md#rules-for-every-change)'s simplify branch — and it changes neither the gate nor the
-shared steps, so it is no cross-host change. Six rounds of review answered the same finding by stating a residual
-instead, which cannot end it: a prior entry settles a finding at its severity and [never above
-`medium`](../review.md#merge-trust), and an accepted residual in a body settles only a `low`.
-
-**What a start line cannot do is make a session obey it.** That residual belongs to every instruction on this host and
-is nothing particular to an override.
+shared steps, so it is no cross-host change. **Because the configured text promises what only that line delivers, the
+start hook is one of the halves a setup must register**: a setup whose context hook OpenCode refuses publishes nothing
+and is told `unregistered`, so it is delivered the replaced bodies rather than shared steps whose narrowings reached no
+surface.
 
 Two things a project's own copy does **not** take with it, each named by what carries it:
 
@@ -4665,6 +4665,13 @@ Two things a project's own copy does **not** take with it, each named by what ca
   sentence in [shared merge documentation](../config.md#auto-merge) that an unattended run runs the command again right
   before the merge states a step of the skill, not a check the guard makes. So no claim here may lean on it for an
   overridden body — which is why the start line carries the freshness requirement itself.
+
+**The residual, stated rather than guarded.** On a merge a person asked for, in a session a Human attends, run from a
+project's own copy of a merge skill, those two sentences are all that holds: the guard carries the unattended route
+whatever body issued the call, and the shared re-run does not survive an override. Closing it means a merge-time policy
+read on every attended merge on all three hosts, which the working agreement forbids as a gate for every case, and a
+[quorum](../agents-and-skills.md#skills) refused that change. What no line can do is make a session obey it, which is
+true of every instruction on this host and particular to no override.
 
 **One accepted residual of the delivered text.** A configured install delivers `pr-auto-merge` with the shared skill's
 own model invocation, because the shared skill carries no `disable-model-invocation` and every other host offers it

@@ -16,6 +16,7 @@
 // replaces is already pinned.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -324,11 +325,22 @@ test('the configured notice carries the safety rules of the bodies it replaces, 
   for (const source of ['a reference in a comment', 'a pull\nrequest body', 'an issue, or a brief']) {
     assert.ok(configuredNotice.includes(source), `the rule no longer names ${source.replace('\n', ' ')} as handed-over text`);
   }
-  // And the opening clause warns a session before it reaches the argument section the rule narrows.
-  assert.ok(configuredNotice.includes('the steps below are the shared ones, with one narrowing: the last rule of this notice\nsays where their pull request argument may come from'),
-    'the opening clause calls the steps unchanged while a rule below narrows one of them');
-  assert.ok(configuredNotice.trimEnd().endsWith('nothing, rather than passing it on.'),
-    'the rule the opening clause calls the last one is the last one');
+  // And the opening clause says the steps arrive narrowed, so a session is told before it reads them.
+  assert.ok(configuredNotice.includes('the steps below are the shared ones, with the two narrowings this notice opens with.'),
+    'the opening clause calls the steps unchanged while the narrowings below change two of them');
+  // The shape half of the rule, said once and generally. Ten rounds were spent on enumerations of it - which commands,
+  // which fields, which characters, which order - and every one had an edge the steps actually take, so the sentence
+  // states the requirement and names no set.
+  assert.ok(configuredNotice.includes('Provenance is not validation: a value is checked for what it is before it reaches a command, whatever it came from.'),
+    'the shape rule is gone, or decides by where a value came from again');
+  assert.ok(configuredNotice.includes("Carry the forge's answer onward, and echo the text a person or a tracker handed over nowhere - not in a command, not in\na report."),
+    'the rule no longer says what is carried onward and what is echoed nowhere');
+  const shape = configuredNotice.slice(configuredNotice.indexOf('Provenance is not validation'));
+  assert.doesNotMatch(shape, /`[^a-z0-9`]+`|metacharacter|hexadecimal|first command|THE COMMAND THAT RESOLVES/iu,
+    `the shape rule enumerates again: ${shape}`);
+  // The checks it defers to are the steps' own, and they are really there.
+  assert.match(read(`plugins/aidrian/skills/${GREEN}/SKILL.md`), /checked for shape before any gh call, so no other commit gets a verdict/u,
+    'the shared steps no longer check a value for shape, so the rule defers to nothing');
   // And it is the adaptation, not the replaced bodies' form: forbidding substitution outright would contradict steps
   // whose job is to take a reference, and a notice that contradicts its own steps teaches a session to ignore it.
   assert.doesNotMatch(configuredNotice, /Never substitute a pull request reference/u);
@@ -481,19 +493,14 @@ test('every site at which the shared merge steps substitute a value is sourced b
   }
   // Every entry has a site: one left behind after its command went would excuse a site that no longer exists.
   for (const site of Object.keys(SOURCED)) assert.ok(found.has(site), `${site} has a sourcing entry and no site`);
-  // R9-22, and this is the check the scan was missing rather than a sentence: every source this table cites must be one
-  // the rule PERMITS. The table has cited the two default-target reads for `<n>`, `<owner>` and `<repo>` all along -
-  // the no-reference path both skills allow - while the rule admitted the invocation argument alone, so the rule
-  // forbade a path the steps document and nothing here noticed. Cross-checking the cited sources against the rule is
-  // what makes the next such divergence fail.
+  // Every source the table cites is one of the two the rule admits - a step's own command, or the argument the run was
+  // given - and both are exercised: the default-target reads are what a run with no reference uses, and the sibling
+  // skill's argument section is the invocation. An enumeration naming anything narrower forbade one of these in four
+  // of the ten review rounds, which is why the rule names the two and no more.
   const cited = new Set(Object.values(SOURCED).map(([, pattern]) => pattern.source));
   for (const defaultRead of [VIEW_NUMBER, VIEW_REPO]) {
-    assert.ok(cited.has(defaultRead.source), 'the table no longer cites the default-target reads, so this cross-check reads nothing');
+    assert.ok(cited.has(defaultRead.source), 'the table no longer cites the default-target reads, which a run with no reference needs');
   }
-  assert.ok(configuredNotice.includes('those two values come from the default-target reads instead'),
-    'the table cites the default-target reads as a source and the rule does not permit them, which is the no-reference path forbidden');
-  assert.ok(configuredNotice.includes('take\ntheir number and repository from the argument this run was given'),
-    'the table cites the argument as a source and the rule does not permit it');
   assert.ok(cited.has(/The pull request: a number \(`12` or `#12`\) or a URL\. None: the current branch's\./u.source),
     'the other skill`s own argument section is no longer cited, so the two sources the rule names are not both exercised');
   // The rule itself names the source and no set: no field list, no examples of what may be used, no open "such as".
@@ -512,180 +519,40 @@ test('every site at which the shared merge steps substitute a value is sourced b
   }
 });
 
-// R5-14, the high: every surface here says the gate is the only thing that decides, and the shared steps require exit 0
-// of an unattended run only. On the Human's path step 0 asks the gate for the choices it left out and step 2 re-asks it
-// only for an unattended run or a branch deletion, so those steps merge with no passing gate. The claim is the feature,
-// so the notice narrows the steps rather than the sentences being corrected.
-test('the configured notice requires a passing gate on every path, which the shared steps do not', () => {
-  assert.ok(configuredNotice.includes('permits every path, a merge the Human asked for in this session included'),
-    'the notice no longer requires the gate on the Human`s path, while every surface says the gate decides');
-  assert.ok(configuredNotice.includes('a merge happens only on its exit 0, with the choices its answer gives'), 'the notice states no requirement to act on');
-  assert.ok(configuredNotice.includes('on this host\nthat request is not enough, because the person who makes it need not be here when the merge runs'),
-    'the notice does not say why a request is not enough here');
-  // The narrowing is a real difference: the shared steps really do take the Human's request as an authority of its own,
-  // really ask the gate on that path for the optional choices, and really re-ask it only in two cases.
-  const green = read(`plugins/aidrian/skills/${GREEN}/SKILL.md`);
-  assert.match(green, /Merge only on the Human's explicit request to merge, made in this session, or in a run through the `pr-auto-merge` skill\n\s*after `aidrian pr auto-merge --check` exited 0: an unattended run\./u,
-    'the shared hard rule no longer takes the Human`s request as an authority of its own, so re-read the narrowing');
-  assert.match(green, /- The Human's run: they fill only the choices the Human left out\./u,
-    'the shared step 0 no longer uses the gate for the optional choices on that path');
-  assert.match(green, /1\. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again\./u,
-    'the shared step 2 no longer re-asks the gate in two cases only');
-  // And every surface that makes the claim still makes it, so the narrowing is what keeps them true rather than the
-  // claim being quietly dropped.
-  assert.ok(read('plugins/aidrian/scripts/hook-session-start.mjs').includes('is the only thing that decides it'), 'the start line dropped the claim');
-  assert.ok(flat(read('docs/providers/opencode.md')).includes('is the only thing that permits a merge'), 'the host page dropped the claim');
 
-  // Requiring exit 0 said nothing about WHEN, and a Human-requested keep-branch run passes the gate at the preflight,
-  // waits up to thirty minutes for the checks and merges on a permission that old, bound to no commit — consent can be
-  // withdrawn inside that window. The same narrowing applied to when rather than whether.
-  assert.ok(configuredNotice.includes('The pass that permits a merge is the one taken immediately before it, about the commit being merged:'),
-    'the notice requires exit 0 at no particular time, so a half-hour-old pass still permits a merge');
-  assert.ok(configuredNotice.includes('re-run the gate at the step that already does so for an unattended run, on every path and whatever the run'),
-    'the notice does not say where the fresh pass is taken');
-  assert.ok(configuredNotice.includes('A pass from the preflight can be half an hour old by the time the checks finish, and consent can be withdrawn inside\nthat window'),
-    'the notice does not say why the timing matters');
-  // The step it defers to really does re-ask the gate and really does compare the head, and really does so on two paths
-  // only — so the narrowing is a difference rather than a restatement. It defers the comparison instead of naming the
-  // field, because naming the verdict's fields was wrong twice.
-  assert.match(green, /Unattended run: stop unless it exits 0, its `head` is `<sha>`/u,
-    'the shared step no longer compares the gate`s head with the commit being merged');
-  assert.match(green, /- `--cap <minutes>`: how long to wait for the checks, 30 by default, 120 at most\./u,
-    'the shared steps no longer wait, so the staleness window this closes is gone');
-  const fresh = configuredNotice.slice(configuredNotice.indexOf('The pass that permits a merge'));
-  assert.doesNotMatch(fresh, /`head`|`base`|`strategy`/u, 'the freshness rule names the verdict`s fields, which was wrong twice');
-});
-
-// R4-11: provenance and shape are two questions, and five wordings answered one at a time. The first replaced rule was
-// protecting the shape half - a pasted URL carried `&` to a shell as syntax, and a URL carried a credential - and each
-// rewrite traded more of it away, until the source framing permitted by provenance alone and let a merge URL the Human
-// pasted in good faith through with whatever was in it. The shape sentence stands beside the source one.
-test('the rule answers provenance and shape as two questions, and names no character or format for either', () => {
-  assert.ok(configuredNotice.includes('Provenance is not validation, and the division is this.'), 'the shape question is not asked at all');
-  // Four wordings on this axis, and the last two were each impossible in their own way. The first deferred to "the
-  // steps' own check" and implied coverage of every value while the steps check one. The second stated the residual and
-  // so AUTHORISED an unchecked pasted reference reaching a command and being echoed back. The third forbade using the
-  // handed-over reference and sent resolution to a forge query whose own number and repository come from that same
-  // reference - circular, and `pr-auto-merge` spends its argument in the gate call before any view runs. A rule nobody
-  // can obey is worse than a stated residual, so this one divides where the steps divide.
-  // And naming a POSITION was wrong too: the literal first command of the shared steps is `gh auth status`, which
-  // resolves nothing, and the two default-target reads after it answer with a repository name or a number alone. The
-  // rule names the command that resolves the target, says what it answers with, and covers every command before it.
-  assert.ok(configuredNotice.includes('THE COMMAND THAT RESOLVES THE TARGET is the view of the pull\nrequest itself, which answers with its canonical number and url, and with the base and head the later steps compare.'),
-    'the rule names a position in the list again, or does not say what the resolving command answers with');
-  assert.ok(configuredNotice.includes('That view, and every command before it - the authentication check, which resolves nothing; the default-target reads,\nwhich answer with a repository name or a number alone; and the gate call the other skill makes before any view - take\ntheir number and repository from the argument this run was given, checked for shape before they go anywhere.'),
-    'the rule gives the commands before the view no value they may act on, which is the circle again');
-  assert.ok(configuredNotice.includes('Everything after that view uses what it\nreturned'), 'the rule does not say what the later commands carry');
-  assert.doesNotMatch(configuredNotice, /The FIRST command may take/u, 'the rule names a position again, and that position is the authentication check');
-  // The steps really are in that order, and the three commands the rule describes really answer what it says they do.
-  const green = read(`plugins/aidrian/skills/${GREEN}/SKILL.md`);
-  assert.match(green, /```bash\ngh auth status\ngh repo view --json nameWithOwner -q \.nameWithOwner {3}# when the argument names no repository\ngh pr view --json number -q \.number {19}# <n>, when the argument names no pull request\ngh pr view <n> --repo <owner>\/<repo> --json number,url,/u,
-    'the preflight no longer opens with the authentication check and the two default-target reads, so re-read the division');
-  assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'), /1\. Stop and report why unless this run marked this pull request ready/u,
-    'the other skill no longer runs a step before the gate call, so re-read what the rule says comes before the view');
-  assert.ok(configuredNotice.includes("Carry the forge's answer onward, never the text a person or a tracker handed over, and echo that text nowhere - not in\na command, not in a report"),
-    'the rule no longer forbids carrying or echoing the handed-over text');
-  // The shape half stands beside the division, and the cross-check that the gate-on-every-path makes available is
-  // still named — against what the first command returned, which is the only thing there is to check it against.
-  assert.ok(configuredNotice.includes("The steps check the head commit's shape before any forge call"), 'the checked value is not named');
-  assert.ok(configuredNotice.includes("check the pull request, the repository and the base of the gate's answer against what that view returned"),
-    'the cross-check the gate on every path makes available is not named');
-  // R9-22: both skills allow a run with no reference at all, and on that path there is no argument to take the number
-  // and the repository from - the steps read them from their own default-target commands. A rule that allowed only the
-  // argument forbade the path the steps document, which is the circular defect pointing the other way.
-  assert.ok(configuredNotice.includes('WHERE THE\nRUN WAS GIVEN NO REFERENCE, which both skills allow, those two values come from the default-target reads instead, as\nthe steps themselves say; that is the only other source either value may have.'),
-    'the rule forbids the no-reference path both skills allow');
-  assert.match(green, /- None: the current branch's pull request\./u, 'the shared steps no longer allow a run with no reference, so re-read the division');
-  assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'), /`aidrian pr auto-merge <n> --check --json`/u,
-    'the other skill no longer takes a number of its own, so re-read what the division allows');
-  // R4-11, the host: the gate's answer carries the owner with the repository, and the merge command it returns carries
-  // the host, so what was named as unresolvable is partly resolvable and only the handed-over host is left.
-  assert.ok(configuredNotice.includes("The gate's answer names the repository with its owner, and the merge command it carries\nwhen it has one names the host too, so compare both and stop on any difference."),
-    'the rule does not use the gate`s own answer to resolve what it can');
-  assert.ok(configuredNotice.includes('What stays unresolved is the host a\nreference arrived with: `gh` resolves a url against its own default host, and the view, the gate and that command then\nall answer about that host, so no later comparison can see the difference.'),
-    'the rule does not say what is left unresolved, or why no later comparison closes it');
-  assert.ok(configuredNotice.includes('Report the host the answer names, so a\nreader can see which one this run acted on'), 'the rule names no consequence for the host it cannot resolve');
-  // Both halves are the gate's own: `repo` is owner-qualified, and the command it prints is host-qualified.
-  const auto = read('plugins/aidrian/lib/pr-auto-merge.mjs');
-  assert.match(auto, /const repoArg = \(result, host\) => `\$\{host\}\/\$\{result\.repo\}`;/u,
-    'the gate`s merge command no longer names the host, so the rule points at a field that is gone');
-  assert.match(auto, /pr: pr\.number, head: pr\.head, repo: pr\.repo, base: pr\.base/u,
-    'the gate`s answer no longer carries the repository, so the owner comparison points at nothing');
-  assert.doesNotMatch(configuredNotice, /report it as given/u, 'the wording that authorised an unresolved reference is back');
-  assert.doesNotMatch(configuredNotice, /reaches the first command unchecked/u, 'the stated permission is back');
-  assert.doesNotMatch(configuredNotice, /one that fails the steps' own check stops the run/u, 'the wording that implied coverage of every value is back');
-  assert.doesNotMatch(configuredNotice, /A reference is RESOLVED before it is used/u, 'the circular rule is back: the first query needs the argument it forbids');
-  // The division is what the steps do: the view takes `<n>` and `<owner>/<repo>` as arguments and returns the canonical
-  // identity, and the gate call before it takes the argument too. A rule that forbade either would forbid the steps.
-  assert.match(green, /gh pr view <n> --repo <owner>\/<repo> --json number,url,/u,
-    'the shared steps no longer take the number and repository as arguments, so re-read the division');
-  assert.match(read('plugins/aidrian/skills/pr-auto-merge/SKILL.md'), /Run `aidrian pr auto-merge <n> --check --json`/u,
-    'the other skill no longer spends its argument in the gate call, which is why resolution cannot come first');
-  // And a reference the forge does not resolve stops the run, named rather than passed on.
-  assert.ok(configuredNotice.includes('stop and report a reference the forge does not resolve to a pull\nrequest, by the identity the forge returned or by nothing, rather than passing it on'),
-    'the rule names no consequence for a reference the forge does not resolve');
-  assert.doesNotMatch(configuredNotice, /What nothing resolves is the host of a reference\./u,
-    'the host is named as unresolvable again, while the gate`s answer resolves the owner and its command the host');
-  // Said once and generally: no character, no format, no length. Enumerating is the instrument that failed three times
-  // on the provenance axis, and this axis is where the first replaced rule was right.
-  // Two readings, because the first instrument caught the rule's own punctuation: a semicolon joining two clauses is
-  // not an enumeration of shell syntax. A named character arrives in a code span of its own, and a named format arrives
-  // as a word, so each is read where it would appear. A span holding a command, `gh pr view`, is neither.
-  const named = (text) => (text.match(/`([^`]*)`/gu) ?? []).filter((span) => !/[a-z0-9]/iu.test(span.slice(1, -1)));
-  const shape = configuredNotice.slice(configuredNotice.indexOf('Provenance is not validation'));
-  assert.deepEqual(named(shape), [], 'the shape rule names a character to check for, the instrument that failed three times');
-  assert.doesNotMatch(shape.replace(/`[^`]*`/gu, ''), /metacharacter|regular expression|[0-9]{2,} characters|hexadecimal|sha-?1|sha-?256/iu,
-    `the shape rule names a format: ${shape}`);
-  // Non-vacuous on both readings: a character named in a span is caught, a command in one is not, and prose that joins
-  // its clauses with a semicolon is not mistaken for an enumeration.
-  assert.deepEqual(named('check every value for `&`, `;` and `$` first'), ['`&`', '`;`', '`$`']);
-  assert.deepEqual(named('take what `gh pr view` returns; carry that onward'), []);
-  // The steps' own check is what it defers to, and that check is really there.
-  assert.match(read(`plugins/aidrian/skills/${GREEN}/SKILL.md`), /checked for shape before any gh call, so no other commit gets a verdict/u,
-    'the shared steps no longer check a value for shape, so the rule defers to nothing');
-  // And the two defects this axis exists for are the replaced body's own, so the rule is restoring a protection the
-  // source framing had traded away rather than inventing one.
-  const body = read(`plugins/aidrian/opencode/skill-bodies/${GREEN}.md`);
-  assert.match(body, /can embed a token or a password/u, 'the replaced body no longer states the credential defect');
-});
-
-// R5-14 CLOSED, after six rounds of stating it. The install skips a skill whose ID a project already supplies, so a
-// project shipping its own copy of a merge skill is delivered no notice. Stating that as a residual could never end the
-// finding - a prior entry settles one at its severity and never above `medium`, and an accepted residual settles only a
-// `low` - and the two options on the quorum's ballot were both cross-host. The third surface was never on it: the
-// session start line, which an install delivers unconditionally and a project cannot replace. Both narrowings live
-// there now, as one text with the notice's copy, so a session reading a project's own merge body still reads them.
-test('both narrowings are one text, carried by the start line a project cannot replace', () => {
+// The two narrowings a configured install adds, held the way docs/test-practice.md asks for text that states what a
+// function does: DERIVED from the function, with a digest of the whole notice beside it. Ten review rounds of
+// sentence-by-sentence assertions are what this replaces - each reword cost a hundred test lines and none of them
+// could tell a changed meaning from a changed line break. The digest catches a changed text; the derivation catches a
+// changed meaning; the cross-file checks below catch a claim the steps or the gate no longer support.
+test('both narrowings are one text the start line and the notice compose, and the notice is unchanged', () => {
   const [path0, fresh0] = configuredMergeNarrowings();
-  // One text, two surfaces: the notice embeds the sentences, and the start line composes the same function with the
-  // command as a shell spells it. Nothing restates either, which is how a claim on this branch kept being corrected on
-  // one surface and left standing on the other.
   for (const sentence of [path0, fresh0]) {
     assert.ok(configuredNotice.includes(sentence), `the notice no longer carries the shared sentence: ${sentence}`);
   }
-  const start = read('plugins/aidrian/scripts/hook-session-start.mjs');
-  assert.match(start, /\$\{configuredMergeNarrowings\(command\)\.join\(' '\)\}/u,
+  assert.match(read('plugins/aidrian/scripts/hook-session-start.mjs'), /\$\{configuredMergeNarrowings\(command\)\.join\(' '\)\}/u,
     'the configured start line no longer composes the shared narrowings, so a project`s own body reaches a session without them');
   assert.match(read('plugins/aidrian/opencode/install.mjs'), /const NARROWINGS = configuredMergeNarrowings\(\);/u,
     'the notice no longer composes the shared narrowings, so the two surfaces can drift again');
-  // Both sentences say what they must: the gate on every path including the Human's request, and the pass taken
-  // immediately before the merge about that commit.
+  // The claims each sentence makes, read from the function rather than from a copy of its text.
   assert.match(path0, /permits every path, a merge the Human asked for in this session included/u, 'the path narrowing lost the Human`s request');
   assert.match(path0, /only on its exit 0/u, 'the path narrowing lost the exit status it turns on');
   assert.match(fresh0, /taken immediately before it, about the commit being merged/u, 'the freshness narrowing lost its binding to the commit');
   assert.match(fresh0, /on every path and whatever the run/u, 'the freshness narrowing no longer covers every path');
-  // And the whole reason: the start line is delivered where the notice is not. The residual that is left is the one
-  // every instruction has.
-  assert.ok(configuredNotice.includes('Those two sentences are one text with this session\u2019s start line'.replace('\u2019', "'")),
-    'the notice does not say where the sentences are delivered');
-  assert.ok(configuredNotice.includes('a project can\nsupply its own copy of a merge skill, and then this notice never reaches it'),
-    'the notice does not say why the start line is the surface that carries them');
-  assert.ok(configuredNotice.includes('while the start line reaches every session\nof a configured install whatever body it loads'),
-    'the notice does not say how far the start line reaches');
-  assert.ok(configuredNotice.includes('They are repeated here because the merge happens far from the start of\nthe session.'),
-    'the notice does not say why it carries a second copy at all');
-  assert.ok(configuredNotice.includes('What no line reaches is a session that disregards what it was told, which is true of every instruction\nhere and of nothing particular to a project\u2019s own copy.'.replace('\u2019', "'")),
-    'the notice does not state the one residual that is left, or states more than it');
+  // What makes both narrowings a real difference rather than a restatement: the shared steps take the Human's request
+  // as an authority of its own, re-ask the gate on two paths only, and wait up to two hours in between.
+  const green = read(`plugins/aidrian/skills/${GREEN}/SKILL.md`);
+  assert.match(green, /Merge only on the Human's explicit request to merge, made in this session/u,
+    'the shared hard rule no longer takes the Human`s request as an authority of its own, so re-read both narrowings');
+  assert.match(green, /1\. Unattended, or to delete the branch: run step 0's `aidrian pr auto-merge` again\./u,
+    'the shared steps no longer re-ask the gate in two cases only');
+  assert.match(green, /- `--cap <minutes>`: how long to wait for the checks, 30 by default, 120 at most\./u,
+    'the shared steps no longer wait, so the staleness window the freshness narrowing closes is gone');
+  // One digest over the notice: a reworded sentence fails here and nowhere else, which is the point of keeping it
+  // beside the derivation rather than asserting each sentence.
+  assert.equal(createHash('sha256').update(configuredNotice).digest('hex'),
+    '565076581170821270acc3eaf54644f92e433f038bfbe54908ba5f8e5e48eb87',
+    'the configured notice changed: re-read it against this case and set the digest');
 });
 
 // The delivery of that line, measured rather than read: a project that supplies BOTH merge skills gets no notice for
@@ -728,13 +595,23 @@ test('a project that supplies a merge skill is delivered no notice, and the noti
     'the host page does not say why the start line is the surface that carries them');
   assert.ok(guide.includes('reach every session of a configured install whatever merge body it loads'),
     'the host page does not say how far the start line reaches');
-  assert.ok(guide.includes("**What a start line cannot do is make a session obey it.** That residual belongs to every instruction on this host and is nothing particular to an override."),
-    'the host page states more than the one residual that is left, or less');
   assert.ok(guide.includes("simplify branch"), 'the host page does not name the rule this follows');
   assert.ok(guide.includes('exactly as the attended-skills list below states per skill'),
     'the host page no longer points at the per-skill precedent for what an override takes with it');
-  assert.ok(guide.includes('Six rounds of review answered the same finding by stating a residual instead, which cannot end it'),
-    'the host page does not record why stating the residual was not an outcome');
+  // The residual, in the ruling's own terms: the attended, person-asked merge from a project's own copy, with the
+  // guard carrying the unattended route and the shared re-run not surviving the override.
+  assert.ok(guide.includes("On a merge a person asked for, in a session a Human attends, run from a project's own copy of a merge skill, those two sentences are all that holds"),
+    'the host page does not state the residual, or states it at another width');
+  assert.ok(guide.includes('a [quorum](../agents-and-skills.md#skills) refused that change'),
+    'the host page does not record that the change it would take was refused');
+  assert.ok(configuredNotice.includes("One residual, stated rather than guarded: on a merge a person asked for, in a session a Human attends, run from a\nproject's own copy of a merge skill, these two sentences are all that holds"),
+    'the notice does not state the same residual the host page does');
+  // The start hook is a half of the registration now, so the configured text is never delivered to a session whose
+  // start line cannot arrive. That is keyed, not stated: test/guard-receipt-bridge.test.mjs measures the refusal.
+  assert.ok(guide.includes('the\nstart hook is one of the halves a setup must register'.replace('\n', ' ')),
+    'the host page does not say that the start hook is one of the halves');
+  assert.match(read('plugins/aidrian/opencode/bridge.mjs'), /if \(guardHook && injected && started\) \{/u,
+    'the setup no longer keys publication on the start hook, so a session can be promised a line it never gets');
   // R9-23: the attribution. The guard is a hook and survives an override; the re-run before the merge is a STEP of the
   // shared skill and does not, which is the leg of the earlier reasoning that did not hold - and the reason the start
   // line has to carry the freshness requirement itself rather than lean on that sentence.

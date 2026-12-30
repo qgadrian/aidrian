@@ -38,7 +38,12 @@ const digestOf = (name) => createHash('sha256').update(readFileSync(path.join(PL
 const DIGESTS = Object.fromEntries(MERGE_GUARD_SCRIPTS.map((name) => [name, digestOf(name)]));
 // The bridge routes the blocking hook only for a guard it admits, and the default guard list admits no tool guard at
 // all, so these cases set it up with the optional session guards.
-const BLOCKING = Object.freeze({ PreToolUse: 'execute.before' });
+// Publication takes three halves, so the event map every publishing case uses routes all three: the blocking hook that
+// judges the calls, the shell callback (registered unconditionally, not routed here), and the context hook the start
+// line arrives on. The real route table maps SessionStart to `context` on every install, so a map without it is a host
+// that refused the start, which the last case asks about.
+const BLOCKING = Object.freeze({ PreToolUse: 'execute.before', SessionStart: 'context' });
+const NO_START = Object.freeze({ PreToolUse: 'execute.before' });
 
 // A fake OpenCode context recording each registration: `refuse` names the hooks whose registration rejects, and a null
 // `app` is a context that exposes no version of the host, as one of an older plugin interface would.
@@ -110,8 +115,11 @@ function shellEnv(context, env = { PATH: '/usr/local/bin:/usr/bin' }) {
 // The environment a guard's process was spawned with, from a Bash call the blocking hook judged.
 async function guardEnv({ context, calls }) {
   await context.hooks['execute.before']({ tool: 'shell', sessionID: 'ses_main', id: 'call_b', input: { command: 'gh pr merge 7 --squash' } });
-  assert.ok(calls.length > 0, 'the blocking hook ran a guard');
-  return calls[0].options.env;
+  // The guard's own spawn, by name rather than by position: a tool call runs the session's start first where the start
+  // route is registered, so the first call is the start script, which gets the identifier and no claim.
+  const guard = calls.find((call) => MERGE_GUARD_SCRIPTS.some((script) => call.args[0].endsWith(script)));
+  assert.ok(guard, `the blocking hook ran a guard; spawned instead: ${JSON.stringify(calls.map((call) => path.basename(call.args[0])))}`);
+  return guard.options.env;
 }
 
 // The environment the SESSION START script was spawned with. It is a spawn site of its own: session-hooks.mjs runs the
@@ -136,7 +144,7 @@ test('the two sides name the same variables and the same merge-guard scripts', (
   assert.equal(INSTALL_BASE, PLUGIN, 'the store records the installed copy it runs from');
 });
 
-test('a setup that registered both the blocking hook and the shell callback publishes its identifier and its claim', async () => {
+test('a setup that registered every half - the blocking hook, the shell callback and the start - publishes its identifier and its claim', async () => {
   const run = await bridge('published');
   assert.deepEqual(run.receipt(), ['registered']);
   const shell = shellEnv(run.context);
@@ -262,6 +270,36 @@ test('a setup whose shell callback was refused publishes nothing, so no receipt 
   const env = { ...guard, XDG_STATE_HOME: path.join(ROOT, 'no-shell-state') };
   assert.equal(noteGuardFiring('ses_main', { env }), null);
   assert.equal(existsSync(receiptFolder(env)), false);
+});
+
+// The third half, and the gap that made it one. `published` and the receipt were settled before the context hook was
+// added, and that hook's refusal only logs — so an install whose start hook OpenCode refused was told `registered`,
+// delivered the shared merge steps with the configured notice, and its sessions got no start line. For a project
+// supplying its own merge skill that left the two narrowings on no surface at all. The answer is one more half of the
+// same condition, not a third delivery surface: every half is a judge or a reader, and the start line is the reader
+// the configured text promises.
+test('a setup whose start hook was refused publishes nothing, so no session is promised a line it never gets', async () => {
+  const run = await bridge('no-start', { context: fakeContext({ refuse: ['context'] }) });
+  assert.deepEqual(run.receipt(), ['start'], 'the trace says which half was missing');
+  assert.equal(run.registration, 'unregistered', 'the installer is told the setup published nothing');
+  assert.equal(shellEnv(run.context)[GUARD_SETUP_VAR], undefined, 'no shell carries an identifier whose line never arrived');
+  const guard = await guardEnv(run);
+  assert.equal(guard[GUARD_SETUP_VAR], undefined, 'the guards get none either');
+  assert.equal(guard[GUARD_CLAIM_VAR], undefined);
+  // A host that routes no start at all is the same answer by the same condition, reached from the route table rather
+  // than from a refusal.
+  const unrouted = await bridge('no-start-route', { events: NO_START });
+  assert.deepEqual(unrouted.receipt(), ['start']);
+  assert.equal(unrouted.registration, 'unregistered');
+  // And the notice-only stand-in is not a start: with something to say, the bridge registers the same `context` hook to
+  // carry its notices, and that hook delivers no start line, so it publishes nothing either.
+  const seeded = ['a notice from an earlier step of this setup'];
+  const noticed = await bridge('notice-only-start', { events: NO_START, notices: seeded });
+  assert.deepEqual(noticed.receipt(), ['start'], 'the notice-only context hook counted as the start line');
+  assert.equal(noticed.registration, 'unregistered');
+  assert.ok(noticed.context.hooks.context, 'the notice-only stand-in really did register the same hook, so this is not vacuous');
+  // And the start's own refusal is still only a notice, as every other optional hook's is: nothing throws here.
+  assert.match(run.notices.join('\n'), /start lines/u, 'the session is told its start lines do not reach the model');
 });
 
 test('a default install registers no tool guard, so it publishes no identifier at all', async () => {

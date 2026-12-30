@@ -23,7 +23,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
-import { PAGE, SECTION, VERDICTS, compareVersions, installedVersion, readReadings, readingStates, stateOf }
+import { PAGE, SECTION, VERDICTS, compareVersions, installedVersion, readReadings, readingStates, stateOf, summarise }
   from '../scripts/opencode-proof-readings.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
@@ -90,6 +90,55 @@ test('a row read loosely is refused rather than read past', () => {
   assert.throws(() => readReadings(`## ${SECTION}\n\nThe table went missing.\n`), /holds no table/u);
 });
 
+// Every way a round of review found to hide the failing row from this reader. Each leaves a section that still holds
+// the reading and a page a person still reads as a table; none may leave the reader answering about the rest of it.
+test('no edit short of deleting a row hides it from the reader', () => {
+  const kept = '| `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |';
+  const failing = '| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |';
+  const head = `## ${SECTION}\n\nA reading of \`passed | failed\`, taken on a release.\n`;
+  const table = `| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n${failing}\n`;
+  // The sentence above the table holds a pipe, and the table is still found by its own header.
+  assert.equal(readReadings(`${head}\n${table}`).length, 2);
+  // A separator deleted, a header reworded, and a blank line pushed in front of the failing row: each throws, where
+  // each used to leave the reader reporting the row above it and nothing about this one.
+  assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n${kept}\n${failing}\n`), /no separator/u);
+  assert.throws(() => readReadings(`${head}\n| Probe | Release | Verdict |\n| --- | --- | --- |\n${kept}\n${failing}\n`), /holds no table headed/u);
+  assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\n\n${failing}\n`),
+    /holds 2 reading rows and 1 (?:is|are) in its table/u);
+  // A line with no pipe ends the table, as a paragraph under it does, and a row below that line is still counted.
+  assert.equal(readReadings(`${head}\n${table}Run the probe named, then move its row.\n`).length, 2);
+  assert.throws(() => readReadings(`${head}\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${kept}\nRun the probe named.\n${failing}\n`),
+    /holds 2 reading rows and 1 (?:is|are) in its table/u);
+  // A line that names a probe inside a sentence is prose, not a row moved out: it reads as no reading either way.
+  assert.equal(readReadings(`${head}\n${table}\nAnd ${failing}\n`).length, 2);
+});
+
+test('the summary tells a failed run from a reading taken on another release, and exits 1 for both', () => {
+  const rows = [
+    { probe: 'scripts/opencode-brief-compaction-proof.mjs', version: '2.7.0', verdict: 'passed' },
+    { probe: 'scripts/opencode-assignment-proof.mjs', version: '2.6.7', verdict: 'passed' },
+    { probe: 'scripts/opencode-brief-retirement-proof.mjs', version: '2.7.0', verdict: 'failed' },
+  ];
+  const both = summarise('2.7.0', rows);
+  assert.equal(both.exit, 1);
+  assert.deepEqual(both.err, [
+    '1 of 3 readings were taken on another release: re-run each before trusting it.',
+    '1 of 3 readings were taken here and failed: that claim does not hold on this host.',
+  ]);
+  assert.match(both.out[0], /^OpenCode 2\.7\.0 installed\.$/u);
+  assert.deepEqual(both.out.slice(1).map((line) => line.split(/\s+/u)[0]), ['current', 'stale', 'failing']);
+  // One answer at a time, and none when every row is this host's: the status never comes from the count of rows.
+  assert.deepEqual(summarise('2.7.0', rows.slice(0, 2)).err, [both.err[0].replace('1 of 3', '1 of 2')]);
+  assert.deepEqual(summarise('2.7.0', [rows[0], rows[2]]).err, [both.err[1].replace('1 of 3', '1 of 2')]);
+  assert.deepEqual(summarise('2.7.0', [rows[0]]), { out: ['OpenCode 2.7.0 installed.',
+    'current     2.7.0  passed  scripts/opencode-brief-compaction-proof.mjs'], err: [], exit: 0 });
+  // No host is no verdict: every row reads `unknown`, the status is its own, and no row is called current.
+  const none = summarise(null, rows);
+  assert.equal(none.exit, 2);
+  assert.deepEqual(none.err, ['No opencode on PATH: 3 readings compared with nothing.']);
+  assert.ok(none.out.every((line) => line.startsWith('unknown')));
+});
+
 test('a row without its outer pipes is read, and a line of the table that is no row is refused', () => {
   const row = ['`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0', 'passed'];
   const failing = ['`scripts/opencode-brief-retirement-proof.mjs`', '2.7.0', 'failed'];
@@ -99,10 +148,11 @@ test('a row without its outer pipes is read, and a line of the table that is no 
   for (const bare of [failing.join(' | '), `| ${failing.join(' | ')}`, `${failing.join(' | ')} |`]) {
     assert.deepEqual(readReadings(page(`| ${row.join(' | ')} |`, bare)).map(({ verdict }) => verdict), ['passed', 'failed']);
   }
-  // A line of the table's own block that parses as no row stops the read rather than being skipped past.
-  assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, 'and the retirement probe fails')), /needs three cells/u);
+  // A line inside the table that parses as no row stops the read rather than being skipped past. A line with no pipe
+  // at all ends the table instead, which § no edit short of deleting a row holds along with what follows it.
   assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, '| one | two |')), /needs three cells/u);
   assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, '| a probe | 2.7.0 | passed |')), /Not a probe path/u);
+  assert.equal(readReadings(page(`| ${row.join(' | ')} |`, 'and the retirement probe fails')).length, 1);
   // Prose after the table is outside the block the rows come from, so it is read as no row at all.
   assert.equal(readReadings(`${page(`| ${row.join(' | ')} |`)}\nRun the probe named, then move its row.\n`).length, 1);
 });

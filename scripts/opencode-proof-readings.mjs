@@ -43,26 +43,39 @@ export const VERDICTS = ['passed', 'failed'];
 // the host version its last run was taken on, and what that run answered. A cell that is not one of those three things
 // throws, because a row read loosely is a reading nobody took.
 //
-// The table is the run of lines from the first one holding a `|` to the next blank line, and every line of that run is
-// a row. Both outer pipes are optional, as they are to GitHub, and a line of the run that is no row throws: a reader
-// that skipped what it could not parse would answer "three readings, all current" about a table whose failing row it
-// dropped, which is the silence this whole file exists to end.
+// The table is found by its own header and separator, never by the first line that happens to hold a `|`, and both
+// outer pipes are optional, as they are to GitHub. Three rounds of review found three ways to hide a row from a reader
+// bounded by the shape of the text around it — a sentence with a pipe in it, a separator deleted, a blank line pushed
+// in front of the failing row — and each time the gate answered "three readings, all current" about a table that still
+// held a failed one. So the last rule here is not a fourth guess at what the prose may not look like: every line of the
+// section that parses as a reading row must be inside the table, whatever is around it. A row is then hidden only by
+// deleting it, which is a visible edit, and nothing in this file claims to catch that.
+const HEADER = ['Probe', 'Host version', 'Verdict'];
+const PROBE = /^scripts\/opencode-[a-z0-9-]+\.mjs$/u;
+const cellsOf = (line) => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((cell) => cell.trim());
+const rowShaped = (line) => { const cells = cellsOf(line); return cells.length === 3 && PROBE.test(cells[0].replaceAll('`', '')); };
+
 export function readReadings(page) {
   const lines = sectionLines(page, SECTION);
   if (!lines || lines.length === 0) throw new Error(`${PAGE} has no § ${SECTION}`);
-  const start = lines.findIndex((line) => line.includes('|'));
-  const after = lines.findIndex((line, at) => at > start && line.trim() === '');
-  const block = start === -1 ? [] : lines.slice(start, after === -1 ? undefined : after);
-  if (block.length < 3) throw new Error(`§ ${SECTION} holds no table`);
-  const rows = block.map((line) => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((cell) => cell.trim()));
-  return rows.slice(2).map((cells) => {
-    const [probe, version, verdict] = cells;
+  const at = lines.findIndex((line) => line.includes('|') && cellsOf(line).join('|') === HEADER.join('|'));
+  if (at === -1) throw new Error(`§ ${SECTION} holds no table headed ${HEADER.join(' | ')}`);
+  if (!cellsOf(lines[at + 1] ?? '').every((cell) => /^:?-{3,}:?$/u.test(cell))) throw new Error(`§ ${SECTION}'s table has no separator`);
+  // The rows are the unbroken run under the separator: a blank line or a line with no `|` ends the table, and a line
+  // inside it that is no reading throws rather than being read past.
+  const end = lines.findIndex((line, index) => index > at + 1 && (line.trim() === '' || !line.includes('|')));
+  const rows = lines.slice(at + 2, end === -1 ? undefined : end).map((line) => {
+    const cells = cellsOf(line);
     if (cells.length !== 3) throw new Error(`A reading row needs three cells, got ${cells.length}: ${cells.join(' | ')}`);
+    const [probe, version, verdict] = cells;
     const script = probe.replaceAll('`', '');
-    if (!/^scripts\/opencode-[a-z0-9-]+\.mjs$/u.test(script)) throw new Error(`Not a probe path: ${probe}`);
+    if (!PROBE.test(script)) throw new Error(`Not a probe path: ${probe}`);
     if (!VERDICTS.includes(verdict)) throw new Error(`Not a verdict: ${verdict} (${script})`);
     return { probe: script, version: proofVersion(version.replaceAll('`', '')), verdict };
   });
+  const shaped = lines.filter(rowShaped).length;
+  if (shaped !== rows.length) throw new Error(`§ ${SECTION} holds ${shaped} reading rows and ${rows.length} are in its table`);
+  return rows;
 }
 
 export const readings = () => readReadings(readFileSync(path.join(ROOT, PAGE), 'utf8'));
@@ -99,22 +112,28 @@ export function installedVersion(run = execFileSync) {
   return cliVersion(run(binary, ['--version'], { encoding: 'utf8' }).trim());
 }
 
-if (process.argv[1] === import.meta.filename) {
-  const rows = readings();
-  const installed = installedVersion();
+// What the command prints and exits with, as { out, err, exit }, so the two answers and the status are held by a case
+// rather than by the block that prints them. Two answers, because what to do about each differs: a reading taken on
+// another release asks for a run, and one taken here that failed says this host has already answered.
+export function summarise(installed, rows) {
+  const row = ({ probe, version, verdict }, state) => `${state.padEnd(11)} ${version}  ${verdict.padEnd(6)}  ${probe}`;
   if (installed === null) {
-    for (const { probe, version, verdict } of rows) console.log(`unknown     ${version}  ${verdict.padEnd(6)}  ${probe}`);
-    console.error(`No opencode on PATH: ${rows.length} readings compared with nothing.`);
-    process.exitCode = 2;
-  } else {
-    const states = readingStates(installed, rows);
-    console.log(`OpenCode ${installed} installed.`);
-    for (const { probe, version, verdict, state } of states) console.log(`${state.padEnd(11)} ${version}  ${verdict.padEnd(6)}  ${probe}`);
-    const unread = states.filter(({ state }) => state === 'stale' || state === 'ahead');
-    const failing = states.filter(({ state }) => state === 'failing');
-    // Two answers, because the thing to do differs: one asks for a run, the other says this host already answered.
-    if (unread.length > 0) console.error(`${unread.length} of ${states.length} readings were taken on another release: re-run each before trusting it.`);
-    if (failing.length > 0) console.error(`${failing.length} of ${states.length} readings were taken here and failed: that claim does not hold on this host.`);
-    if (unread.length + failing.length > 0) process.exitCode = 1;
+    return { out: rows.map((reading) => row(reading, 'unknown')), exit: 2,
+      err: [`No opencode on PATH: ${rows.length} readings compared with nothing.`] };
   }
+  const states = readingStates(installed, rows);
+  const count = (...wanted) => states.filter(({ state }) => wanted.includes(state)).length;
+  const [unread, failing] = [count('stale', 'ahead'), count('failing')];
+  const err = [];
+  if (unread > 0) err.push(`${unread} of ${states.length} readings were taken on another release: re-run each before trusting it.`);
+  if (failing > 0) err.push(`${failing} of ${states.length} readings were taken here and failed: that claim does not hold on this host.`);
+  return { out: [`OpenCode ${installed} installed.`, ...states.map((reading) => row(reading, reading.state))],
+    err, exit: err.length > 0 ? 1 : 0 };
+}
+
+if (process.argv[1] === import.meta.filename) {
+  const { out, err, exit } = summarise(installedVersion(), readings());
+  for (const line of out) console.log(line);
+  for (const line of err) console.error(line);
+  process.exitCode = exit;
 }

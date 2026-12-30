@@ -25,6 +25,9 @@ aidrian pr product-feedback record '<pr>' --items <items file> --supersede --rea
   A write that left the record as it was, such as a comment edit, passes: the refusal needs changed contents.
   `--supersede` and `--read-head` go together; neither is taken alone. Take the head once, before step 1, and give that
   same value here: a head read again after the walk would say nothing about what the product manager read.
+  What it binds is the commit id, and not which diff the read was of: a retarget to another base keeps the head, and
+  `diff.patch` is one file a later `diff` call replaces. So take the diff in step 2 of this run and read that one, and
+  do not reuse a patch from an earlier run (docs/config.md § Product feedback states this residual).
 - `--report <report file>` goes with it as on a first run, and `--items` lists the persona findings as well.
 - `--read-by product-manager` says this run's product read found nothing, which a run carrying a persona report gives
   beside its `--report`. Without a report and with nothing found at all, the run is

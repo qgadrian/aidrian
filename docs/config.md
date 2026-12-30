@@ -1824,9 +1824,11 @@ A second `record` adds to the items of the earlier one: it is no correction of t
 of a pull request whose branch has meanwhile settled what the first read raised leaves more owed than before, not less.
 `--supersede` is how a run says its product-manager read replaces the earlier one. Each `product-manager` item the earlier read
 found, this run did not find again, and nobody has decided is marked with this read, as `superseded`, `{ at, head }`, and `status`
-owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, so the record still reads as the audit trail of
-every read, and `items` gives its `state` as `superseded`, with `items --json` giving the mark itself beside it, so a reader tells
-a superseded read from the live one.
+owes it nothing ([Answers](#answers)). The item is marked and kept, never dropped, and `items` gives its `state` as `superseded`,
+with `items --json` giving the mark itself beside it, so a reader tells a superseded read from the live one. The record keeps the
+mark that stands, not a history: a later read that finds the item again deletes it (`delete kept.superseded`), so once that item
+is retired a second time only the new mark is there, and the read that retired it the first time is no longer recoverable from
+the record.
 An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a supersede writes
 no decision and removes none, so it is no way around the refusal `aidrian audits record` makes over the Human's own answer.
 A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
@@ -1898,8 +1900,11 @@ asking a fresh product read after every one.
   waiter gives the lock bounds that part of it alone, never the steps after the lock is taken. What the lock compares is bytes
   and not whether anything wrote: a `post` that edits its own comment and is given the same id writes the same bytes back, and
   reads as no write at all.
-  A head read inside the lock closes the push half and holds the record for as long as gh takes, past that five seconds, which is
-  the trade this pair of checks is the settled side of. The **retarget** half of this window is not mitigated at all, and differs
+  A head read inside the lock would take the wait for that lock out of the window and nothing else: a push landing after it, while
+  the merge runs, while `teamDecider` calls the forge, while the triage lock is waited for, or while the record is written, is
+  still unseen. So it shortens this window rather than closing it, and it holds the record for as long as gh takes, past that
+  five seconds, which is the trade this pair of checks is the settled side of.
+  The **retarget** half of this window is not mitigated at all, and differs
   from the interval [auto-merge accepts](#when-it-is-on) for exactly one reason: there the merge names the head the gate judged,
   so a push in the seconds after the check cannot land, and `--match-head-commit` is that binding. A retarget has no equivalent
   binding on any route, and this interval runs on through the merge and, for a persona record, the nested triage lock.

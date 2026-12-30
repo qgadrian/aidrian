@@ -53,8 +53,9 @@ needs no change to the run. Only the quoting changes; the value given is always 
 - Each product-manager item the earlier read found, this run did not find again, and nobody has decided is marked with
   this read and owed nothing. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
   read under `superseded`, so the comment and the reply can tell a superseded read from the live one.
-- Nothing is dropped. Every item stays in the record, which is the audit trail of every read, and the mark names the
-  read that first retired the item; a later read that does not find it either leaves that mark as it is.
+- Nothing is dropped. Every item stays in the record, and the mark names the read that first retired the item; a later
+  read that does not find it either leaves that mark as it is. The record keeps the mark that stands, not a history of
+  every read: a read that finds the item again takes the mark off, so a retirement after that names only its own read.
 - No decision is touched. An item holding any final decision, the Human's or a verdict, is left exactly as it stands
   and is never marked, so a supersede writes no answer and removes none.
 - A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was.

@@ -594,14 +594,18 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
   }
   // `--supersede`: this run's product-manager read replaces the earlier one, so each product-manager item the earlier
   // read found, this one did not find again, and nobody has decided is marked with this read (`superseded`, { at,
-  // head }), and `status` owes it no answer (itemState). It is marked and kept, never dropped, so the record still
-  // reads as the audit trail of every read; `items --json` gives the mark beside the item's `superseded` state.
+  // head }), and `status` owes it no answer (itemState). It is marked and kept, never dropped, and `items --json`
+  // gives the mark beside the item's `superseded` state. What the record keeps is the mark that stands and not a
+  // history: a read that finds the item again deletes it (`delete kept.superseded` above), so a second retirement
+  // leaves only its own mark and the first one is gone from the record.
   // An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a
   // supersede writes no decision and removes none, so it is no way around the refusal recordDecision makes over the
   // Human's answer. A persona item is never marked: its read is one walk's personas, and an item another walk never
   // reached is no evidence; the sidecar's `carried_forward` is where a persona run accounts for an earlier finding.
   // The mark names the read that first retired the item, and a later read that does not find it either leaves it as it
   // is: the record says which read replaced the one that found the item, which a mark overwritten every run would not.
+  // Only while the item stays retired, though: a read that finds it again deletes the mark, so a later retirement
+  // starts a new one and the earlier read is not kept beside it.
   if (supersede) {
     for (const item of items) {
       if (item.source !== PRODUCT_MANAGER || foundAgain.has(item) || FINAL.includes(item.answer?.decision) || isObject(item.superseded)) continue;

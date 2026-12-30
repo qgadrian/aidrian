@@ -27,8 +27,15 @@ export const JUDGE_BRIEF_LEAD = 'This session reserved the one judge of a pull r
 
 // Whether this stop may read an open `judge_brief` row at all: config.json `github.judgeBrief` is "on", the default,
 // and the host's adapter declares it records the `dispatch` row that closes such a row. The Stop hook asks this
-// **before** it reads the log, opens the continuation store or makes any git call, so "off" costs a stop nothing at all
-// (scripts/hook-stop.mjs). The `dispatchRows` half is there for the same reason the owed read has it: a `dispatch` row
+// **before** it reads the log, opens the continuation store or makes any git call, so with "off" this check reads
+// nothing: no log read, no store open and no git call of its own (scripts/hook-stop.mjs).
+//
+// What "off" does not promise is a stop that reads nothing. The review-loop check reads the same bounded window for its
+// own `dispatch_owed` row under `github.reviewLoop` "auto", the default, and opens the same store, so a settled stop
+// with this switch off still pays for whatever another check owes; the two share one window read a stop, so turning
+// this one off removes its own read and never that one. Only with both off does a settled stop read nothing at all.
+//
+// The `dispatchRows` half is there for the same reason the owed read has it: a `dispatch` row
 // carrying the brief's mark is the only thing that closes the obligation, so on a host that writes none every row would
 // stay open and a session that did dispatch its judge would be reminded anyway. The capability is the adapter's own,
 // never the host's name, so no shared code branches on a host (test/host-coupling.test.mjs).

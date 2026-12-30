@@ -226,7 +226,7 @@ A session that reaches a known server the key leaves out hears it at the start.
 | Terms rule | Off unless config.json sets `"terms": { "file": "…" }` |
 | [Tracker write guard](config.md#tracker) | Off unless config.json sets `"tracker": { "enabled": true }`, with the keys that key needs |
 | [Review-loop check](#review-loop-check) | `"github": { "reviewLoop": "ask" }` |
-| [Judge-brief check](#judge-brief-check) | `"github": { "judgeBrief": "off" }`; the switch is read before the log, the store and git, so off costs a stop no read |
+| [Judge-brief check](#judge-brief-check) | `"github": { "judgeBrief": "off" }`; the switch is read before the log, the store and git, so off costs this check no read; a stop still reads them for work another check owes, such as the review-loop check's own row under `reviewLoop` `"auto"` |
 | Session-length reminder and plan handoff offer | `"session": { "handoff": { "mode": "off" } }` |
 | [Handoff continuation](handoff.md#continue), and its session start, new turn, and session end steps | No config turns the steps off: on a host with a route they run, and act only on a continuation the gate armed. The gate arms one only for `session.handoff.continue`, such as `"session": { "handoff": { "continue": "clear" } }`, or the `session-handoff` skill's `--continue`; with `"none"`, the default, and no `--continue`, nothing is armed |
 | Dispatch log rows | `"telemetry": { "enabled": false }`, in config.json or `.aidrian.local.json`; the delivery and background checks still run |
@@ -3166,7 +3166,13 @@ fail-open list.
 
 - **Its switch is asked before any read.** `judgeBriefDue` is `github.judgeBrief` `"on"` together with the host
   adapter's `dispatchRows`, and the hook asks it before it reads the log's window, opens the
-  [continuation store](handoff.md#continue) or makes any git call, so `"off"` costs a stop nothing at all. The
+  [continuation store](handoff.md#continue) or makes any git call, so with `"off"` this check reads nothing: no log
+  read, no store open and no git call of its own. It does not make the stop read-free. The
+  [review-loop check](#review-loop-check) reads the same bounded window for its own
+  [`dispatch_owed`](dispatch-log.md#dispatch_owed-when-a-reviews-dispatch-step-is-printed) row under
+  [`github.reviewLoop`](config.md#keys) `"auto"`, the default, and opens the same store, and the two share one window
+  read a stop, so turning this switch off removes this check's read and never that one. Only with both off does a
+  settled stop read nothing at all. The
   capability half is the owed read's own reason: a `dispatch` row carrying the brief's mark is the only thing that
   closes the obligation, so on a host that writes none, as
   [Codex](providers/codex.md#no-dispatch-rows-so-no-owed-review-reminder) writes none, every row would stay open and a

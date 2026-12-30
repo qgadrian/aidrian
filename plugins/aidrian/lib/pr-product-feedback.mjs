@@ -593,7 +593,7 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
     } else added.push({ id: null, source: PRODUCT_MANAGER, title, kind, owner: PRODUCT_MANAGER, head: pr.head, rechecked: null, answer: null });
   }
   // `--supersede`: this run's product-manager read replaces the earlier one, so a product-manager item is marked with
-  // this read (`superseded`, { at, head }) when the earlier read found it, no input title equalled it, and nobody has
+  // this read (`superseded`, { at, head }) when the earlier read found it, no input matched that item, and nobody has
   // decided it, and `status` then owes it no answer (itemState). It is marked and kept, never dropped, and `items --json`
   // gives the mark beside the item's `superseded` state: that an item was retired, and under which head the run
   // recorded it, the value given as `--read-head`, held to the head the forge reports, which readStands checks twice
@@ -610,14 +610,19 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
   // is: the record says which read replaced the one that found the item, which a mark overwritten every run would not.
   // Only while the item stays retired, though: a read that finds it again deletes the mark, so a later retirement
   // starts a new one and the earlier read is not kept beside it.
+  // The items this run marks are collected here, where they are marked. Reading them back by their mark's time would
+  // name an earlier read's item whenever the two share a millisecond, since `at` is a wall clock and nothing else in
+  // the mark says which run wrote it.
+  const superseded = [];
   if (supersede) {
     for (const item of items) {
       if (item.source !== PRODUCT_MANAGER || foundAgain.has(item) || FINAL.includes(item.answer?.decision) || isObject(item.superseded)) continue;
       item.superseded = { at, head: pr.head };
+      superseded.push(item);
     }
   }
   for (const item of added) item.id = nextId();
-  return { items: [...items, ...added], copies };
+  return { items: [...items, ...added], copies, superseded: superseded.map((item) => item.id) };
 }
 
 const once = (read) => {
@@ -703,6 +708,8 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     const again = pullRequest(value, { forge, remotes });
     if (!readStands(again)) throw readMoved(again);
   }
+  // The ids mergeItems marked, taken from the merge rather than read back off the record.
+  let marked = [];
   const written = withLocks([file], () => {
     if (supersede && recordText(file) !== stale) {
       // Never "record the read again": that read never saw whatever the other write added, so re-sending it would
@@ -713,7 +720,8 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     const needsTriage = sidecar || earlier?.items.some((item) => item.source === PERSONA);
     const triage = needsTriage ? readTriage(audits) : null;
     const at = now().toISOString();
-    const { items, copies } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at, { decider: once(() => teamDecider(forge, pr, ownFolder(project))), supersede });
+    const { items, copies, superseded } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at, { decider: once(() => teamDecider(forge, pr, ownFolder(project))), supersede });
+    marked = superseded;
     const next = {
       version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: emptyRead ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, handed: earlier?.handed ?? [],
     };
@@ -738,11 +746,10 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
       return write();
     });
   });
-  // An item this run marked carries this run's time, so the line says what the supersede did without the merge
-  // reporting it past the two locks above. It names those items, not a count of them: `items` lists every item that
-  // stands marked, earlier reads' included, and carries no `recorded_at` to tell them apart, so the ids here are the
-  // only place a reader learns which marks are this run's.
-  const marked = written.items.filter((item) => item.superseded?.at === written.recorded_at).map((item) => item.id);
+  // The line names the items this run marked, not a count of them: `items` lists every item that stands marked,
+  // earlier reads' included, and carries no field saying which run wrote a mark, so these ids are the only place a
+  // reader learns that. They come from the merge, which knows them, and not from the record's times: a mark an earlier
+  // read wrote in the same millisecond would otherwise be named as this run's.
   const replaced = marked.length ? `, superseding ${marked.length} the earlier read found (${marked.join(' ')})` : '';
   console.log(`recorded ${written.items.length} item${written.items.length === 1 ? '' : 's'} for #${pr.number} at ${pr.head.slice(0, 7)}${replaced}: ${file}`);
   return 0;

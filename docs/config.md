@@ -1876,8 +1876,9 @@ which a re-check's head must differ from. `Not reached` lines and doc gaps are n
 A second `record` adds to the items of the earlier one: it is no correction of that read, and without `--supersede` a fresh read
 of a pull request whose branch has meanwhile settled what the first read raised leaves more owed than before, not less.
 `--supersede` is how a run says its product-manager read replaces the earlier one. A `product-manager` item is marked with this
-read, as `superseded`, `{ at, head }`, when the earlier read found it, this run recorded no item of that title, and nobody has
-decided it.
+read, as `superseded`, `{ at, head }`, when the earlier read found it, no input of this run matched that item, and nobody has
+decided it. It is the item that is matched, not the title: where two items carry one title the match takes the first, so a read
+returning that title can leave the first and mark the second.
 `status` then owes it nothing ([Answers](#answers)).
 The line `record` prints names the items it marked, by id, and they are exactly that run's marks; `items` lists every item that
 stands marked, earlier reads' included, and carries no field tying a mark to the run that made it, so that line is where a
@@ -1979,13 +1980,13 @@ to the head it names with no new data, and that retires nothing past the next pu
 
 The base branch's *commit* is not compared, which is no new hole: the handed read's own rule accepts the same case, in the same
 words, where a base that takes in commits the head has too moves the merge base forward, as when a pull request this one is
-stacked on lands with a merge commit ([In an issue session](#in-an-issue-session)). That acceptance is unconditional for the
-merge-base-forward case; only its rewritten-base half asks for `projectRun.forgeProtectionAccepted` or a base that is not the
-default branch, which an attended `record` does not inherit. An attended `--supersede` is wider than either, and not by those
-keys: it compares the head's commit and the base branch's *name*, so a base rewritten under it, by a force push to that branch,
-changes the comparison while both values stay as they were, and the run can retire findings of the comparison that is gone.
-It reads the same as the merge-base-forward case from here, whatever a forge rule holds, since no reading it takes would tell
-the two apart.
+stacked on lands with a merge commit ([In an issue session](#in-an-issue-session)).
+A rewritten base is the same gap and no key closes it. `handedStands` compares the head's commit and the base branch's *name*,
+and so does `--supersede`, so a base rewritten under either, by a force push to that branch, changes the comparison while both
+values stay as they were, and the run can retire findings of the comparison that is gone.
+[`projectRun.forgeProtectionAccepted`](#keys) does not bear on it: that key says whether a run may start with no forge rule
+holding the signed-in user off the default branch, and adds no staleness check anywhere. Whoever may rewrite that branch can,
+and a handed read goes on counting whether the key is set or not.
 
 A later run matches a new finding to an open item through its sidecar's `carried_forward`: by `carried_from`, the earlier
 key, on the persona item, or else by the same title. A carried key no finding takes is refused, never a duplicate. The item keeps

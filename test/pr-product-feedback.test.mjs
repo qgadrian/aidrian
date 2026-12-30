@@ -612,11 +612,15 @@ test('record --supersede marks the product-manager items a fresh read did not fi
   assert.deepEqual(read[0].superseded, after.items[0].superseded, 'a reader tells a superseded read from the live one');
   assert.deepEqual([read[0].command, read[0].ask], [null, null], 'nothing to ask about a superseded item');
 
-  // A third read that does not find them either leaves the mark of the read that first retired each one.
-  const third = run(t, r, ['record', '7', '--items', itemsFile(r, [choice('Which refund reaches a split bill')], 'third.json'), ...SUPERSEDE], {}, { now: () => new Date('2027-01-02T10:00:00.000Z') });
+  // A third read that does not find them either leaves the mark of the read that first retired each one. Its clock is
+  // fixed to the second read's own time, so a line built from the marks' times would name those three again: the ids
+  // come from the merge, which marked none here, and the clause is absent.
+  const atSecond = () => new Date(after.recorded_at);
+  const third = run(t, r, ['record', '7', '--items', itemsFile(r, [choice('Which refund reaches a split bill')], 'third.json'), ...SUPERSEDE], {}, { now: atSecond });
   assert.equal(third.code, 0, third.err.join('\n'));
   assert.equal(recordOf(r).items[0].superseded.at, after.recorded_at, 'the mark still names the read that retired it');
-  assert.doesNotMatch(third.out.join('\n'), /superseding/u, 'and this read superseded none of its own');
+  assert.doesNotMatch(third.out.join('\n'), /superseding/u, 'and this read superseded none of its own, at the same millisecond');
+  assert.doesNotMatch(third.out.join('\n'), /PF1|PF2|PF3/u, 'and names no earlier read\'s item');
 
   // A read that finds the gap again takes the mark off: this read did find it.
   const again = itemsFile(r, [choice('Who may cancel a booking')], 'again.json');

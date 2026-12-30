@@ -50,8 +50,10 @@ needs no change to the run. Only the quoting changes; the value given is always 
 
 ## What it does, and does not do
 
-- A product-manager item is marked with this read, and owed nothing, when the earlier read found it, this run recorded
-  no item of that title, and nobody has decided it. `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
+- A product-manager item is marked with this read, and owed nothing, when the earlier read found it, no input of this
+  read matched **that item**, and nobody has decided it. The match is on the item, not the title: where two items carry
+  one title it takes the first, so a read returning that title can leave the first and mark the second.
+  `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
   read under `superseded`, so the comment and the reply can tell a superseded read from the live one. The `head` there
   is the one given as `--read-head`, which the record ties to no patch, and the mark carries no base either, so it says
   neither which comparison was reviewed nor that retiring the item was right. Report such an item as one **this read
@@ -75,8 +77,8 @@ even that, since where two product-manager items carry one title the match takes
 returned that title and marked the other item.
 
 Which of them this run marked, take from the `record` line: it names them by id, and they are exactly this run's marks.
+Where it prints no superseding clause at all, this run marked none — earlier marks it left standing are not in the
+clause, and a run that marks one new item prints that one while leaving the rest as they were.
 `items --json` lists every item that stands marked, earlier reads' included, since a mark a later read does not clear
-stays — a read that finds none of them again leaves their marks and prints no superseding clause — and it carries no
-field tying a mark to the run that made it. So report the ids that line names as this run's, and any other marked item
-as one that stands marked from an earlier read. Report the titles, say which run's line you are quoting, and
-leave the rest to the record.
+stays, and it carries no field tying a mark to the run that made it. So report the ids that line names as this run's,
+and any other marked item as one that stands marked from an earlier read.

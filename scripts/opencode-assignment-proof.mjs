@@ -67,16 +67,17 @@ const REQUIRED = ['conversation-checkpoint', 'summary', 'recent-context'];
 // Read the checkpoint by those blocks rather than by a description of the host's text. OpenCode puts
 // prose of its own between the opening tag and the summary ("The following is a summary and serialized
 // record of earlier conversation.") and adds blocks of its own after the recent context: 2.6.7 had
-// neither, 2.7.0 names `<subagents>` in that prose and closes with a `<subagents>` list. Three
-// successive patterns tried to say what such text may look like and each was defeated by a shape the
-// next release or the next case had. So nothing here describes prose: the blocks must be present once
-// each and in order, the summary must hold no tag of its own, and nothing but whitespace may stand
-// between it and the recent context, which is where a summary wrapped in another element is refused.
-// Everything else inside the checkpoint is prose whatever it names, and no name anywhere gives another
-// one a place. Two shapes are prose by that reading and were refused by the patterns: an element
-// opening in the prose and closing past the recent context, which no preamble that admits arbitrary
-// prose can tell from prose, and loose text where a trailing block would sit. The marker still comes
-// from the one summary of the one checkpoint in either, which is all this read claims.
+// neither, 2.7.0 names `<subagents>` in that prose and closes with a `<subagents>` list.
+//
+// What this claims is narrow and true: given a checkpoint this host produced, it finds the one summary
+// and the one recent context. It is not a validator. Its input is a trusted host's own output, never
+// untrusted input, and nothing in the probe depends on turning a contrived shape away. A checkpoint
+// nested in another element, one enclosed in a comment, and anything else contrived are **not refused**,
+// and that is the residual, not an oversight. Four successive readings each tried to say what such text
+// may not look like, and each was defeated by a shape the next release or the next case had, which is
+// how the reading written for 2.6.7 went stale to begin with. So no reading here describes what the
+// host may not send, and the clause this parser serves is held by the two live runs of this probe
+// against the installed host, recorded in docs/providers/opencode.md, and not by a rejection claim.
 function checkpointSummary(content) {
   const bounds = [];
   for (const name of REQUIRED) {

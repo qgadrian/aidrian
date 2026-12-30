@@ -3161,17 +3161,20 @@ direct subagent sessions", and a `<subagents>` block listing each child and its 
 `</recent-context>` inside the closing tag. `test/fixtures/opencode-checkpoint-subagent-list.txt` holds
 one such delivery verbatim.
 
-The parser no longer describes that text at all. Three successive patterns tried to say what the host's
-prose may look like, and each was defeated by a shape the next release or the next case had, which is
-the same way the 2.6.7 parser went stale. So the checkpoint is read by the blocks it must have: a
-checkpoint, a summary and a recent context, once each and in that order, the summary holding no tag of
-its own and nothing but whitespace standing between it and the recent context. Everything else inside
-the checkpoint is prose whatever it names, and no name anywhere gives another one a place, so prose, a
-block or a tag name that a release adds on either side is read as it stands and nothing is claimed for
-any particular version. Two shapes are prose by that reading where a pattern refused them: an element
-opening in the prose and closing past the recent context, which no preamble admitting arbitrary prose
-can tell from prose, and loose text where a trailing block would sit. An element wrapping the summary
-alone is still refused, at the whitespace rule, because its closing tag falls between the two blocks.
+The parser reads the checkpoint by the blocks it must have: a checkpoint, a summary and a recent
+context, once each and in that order. Everything else inside is prose whatever it names, so prose, a
+block or a tag name that a release adds on either side is read as it stands, and nothing is claimed for
+any particular version.
+
+**What that parser claims, and what it does not.** Its input is a trusted host's own output, never
+untrusted input, and it is not a validator. What it claims is narrow and true: given a checkpoint this
+host produced, it finds the one summary and the one recent context. A checkpoint nested in another
+element, one enclosed in a comment, and anything else contrived are **not refused**, and nothing in the
+probe depends on refusing them. That is the residual, stated rather than closed: four successive
+readings each tried to say what the host may not send, and each was defeated by a shape the next
+release or the next case had — which is how the reading written for 2.6.7 went stale to begin with, and
+why the fifth reading was not written. The clause this parser serves is held by the probe's two live
+runs against the installed host, recorded above, and not by any claim to turn a contrived payload away.
 
 A result inside the recent context counts as a delivery only on the request that carries that
 checkpoint, and `delivery` decides that by the receipt being the request's last message, since the

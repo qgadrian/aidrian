@@ -1,3 +1,10 @@
+// checks-removed: the matrix's claims to refuse contrived checkpoint shapes, and the two cases that
+// isolated the summary's no-tag and adjacency rules, per the round-three ruling on #1421. The parser
+// reads a trusted host's own output, not untrusted input; a nested or comment-enclosed checkpoint is
+// not refused and nothing depends on refusing it. What the read does on real payloads stays here, and
+// the clause is held by the probe's two live runs. The loss guard does not ask for this note — the
+// cases that replaced those claims leave the count flat — so it records what went and why, and waives
+// nothing: removing it changes no verdict.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -75,9 +82,13 @@ test('only the direct checkpoint summary in the delivering user message supplies
   // Before any summary is delivered, the same placement is replayed history, not a fresh receipt.
   assert.throws(() => delivery([user(quoted)], second), assert.AssertionError);
   assert.equal(check(delivered, { role: 'tool', content: 'read output' }), undefined);
-  for (const invalid of [summary, wrap(summary), wrap(recent + summary), wrap(`<other>${summary}</other>${recent}`),
+  // A bare summary, a missing recent context, the two blocks out of order, a marker in the recent
+  // context instead of the summary, a doubled block and a doubled checkpoint: each says what the read
+  // does with a payload the host does not send. A shape contrived to nest or hide the blocks is not
+  // here and is not refused, per the file's opening note.
+  for (const invalid of [summary, wrap(summary), wrap(recent + summary),
     wrap(`<recent-context>${summary}</recent-context>`), wrap(`<summary></summary><recent-context>${tag}</recent-context>`),
-    wrap(`<summary><summary>${tag}</summary></summary>${recent}`), wrap(`${summary}<summary></summary>${recent}`),
+    wrap(`${summary}<summary></summary>${recent}`),
     checkpoint + checkpoint, checkpoint.replace('ses_b', 'ses_other'), checkpoint.replace('BLUE42', 'RED81'),
     checkpoint.replace(tag, `not-${tag}`), checkpoint.replace(tag, `${tag}-other`),
     checkpoint.replace(tag, ''), checkpoint.replace(tag, `${tag}\n${tag}`)]) {
@@ -252,40 +263,27 @@ ${second[1]}
   assert.deepEqual(delivery([user(content), user(envelope)], second, first, true), second);
 });
 
-test('the checkpoint is read by its required blocks, once each and in order, and not by its prose', () => {
-  const tag = 'assignment-result:ses_b:BLUE42';
-  const reviewer = ['ses_b', 'BLUE42'];
-  const summary = `<summary>${tag}</summary>`;
-  const recent = '<recent-context>Earlier messages</recent-context>';
-  const wrap = body => `<conversation-checkpoint>${body}</conversation-checkpoint>`;
-  // Prose of any length on either side, a single newline and none included, and a tag named in it: each
-  // is host text a release may add or omit, and none of it is described.
-  for (const body of [`${summary}\n${recent}`, `\n${summary}\n${recent}`, ` ${summary} ${recent} `,
-    `\nThe following is a summary. <subagents> lists them.\n\n${summary}\n${recent}\n<subagents>\n- one\n</subagents>\n`,
-    `\n${summary}\n${recent}\nloose text where a block would sit\n`,
-    // An element opening in the prose and closing past the recent context: prose by this reading, and
-    // the residual no preamble that admits arbitrary prose can tell apart. The marker is still the one
-    // summary's of the one checkpoint, which is all the read claims.
-    `<extra>${summary}\n${recent}</extra>`,
-    // The round-two case: a name repeated later gives the earlier one no place, because no name has one.
-    `<extra>${summary}\n${recent}\n<extra>rows</extra>`]) {
-    assert.equal(summaryMarker(wrap(body), reviewer), 'BLUE42', `Expected prose: ${JSON.stringify(body)}`);
-  }
-  // Once each, in order, no tag inside the summary, and nothing but whitespace before the recent
-  // context, which is where an element wrapping the summary alone closes.
-  for (const body of [`<other>${summary}</other>${recent}`, `${summary}<other>text</other>${recent}`,
-    recent + summary, `<recent-context>${summary}</recent-context>`,
-    `${summary}<summary></summary>${recent}`, `<summary><summary>${tag}</summary></summary>${recent}`,
-    // A tag inside the summary itself. The two that crowd the marker are refused by its own boundary
-    // too; the third leaves the marker cleanly delimited, so only the summary's no-tag rule turns it
-    // away, which is what makes that rule a check here rather than a sentence.
-    `<summary>${tag}<other>x</other></summary>\n${recent}`, `<summary>${tag}<br></summary>\n${recent}`,
-    `<summary>${tag}\n<other>x</other></summary>\n${recent}`,
-    summary, recent]) {
-    assert.throws(() => summaryMarker(wrap(body), reviewer), /Missing first receipt/u, `Expected refusal: ${body}`);
-  }
-  for (const content of [summary, summary + recent, wrap(`${summary}\n${recent}`) + wrap(`${summary}\n${recent}`)]) {
-    assert.throws(() => summaryMarker(content, reviewer), /Missing first receipt/u);
+test('every delivery this host has produced parses, and the marker comes from its summary', () => {
+  // The three payloads OpenCode actually sent, captured verbatim from live runs of this probe: the
+  // 2.6.7 delivery, the 2.7.0 delivery with its prose naming `<subagents>` and its `<subagents>` list,
+  // and the 2.7.0 summary-carrying request of the compaction-before-either-result timing.
+  const payload = name => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8');
+  const delivered = [
+    [payload('opencode-checkpoint-delivery.txt'), ['ses_d5ffa99e9ffdGsL285M9yRkeTe', 'BLUE42']],
+    [payload('opencode-checkpoint-subagent-list.txt'), ['ses_d3a0eec7fffeDrqjKOLnh1hD2B', 'BLUE42']],
+  ];
+  for (const [content, tagged] of delivered) assert.equal(summaryMarker(content, tagged), 'BLUE42');
+  summaryWithoutReceipt(payload('opencode-checkpoint-before-results.txt'));
+  // The marker is the summary's, so one moved out of the summary into the prose is not read.
+  const [host, tagged] = delivered[1];
+  const tag = `assignment-result:${tagged.join(':')}`;
+  assert.throws(() => summaryMarker(host.replace(tag, 'Loopback probe marker').replace('<summary>', `${tag}\n<summary>`),
+    tagged), /Missing first receipt/u);
+  // Once each and in order, over that same payload: a host delivery always has one checkpoint, one
+  // summary and one recent context, in that order. Nothing here says what a contrived payload does.
+  for (const lost of [host.replace(/<recent-context>[^]*<\/recent-context>/u, ''),
+    host.replace('<summary>', '<recent-context>x</recent-context><summary>'), host + host]) {
+    assert.throws(() => summaryMarker(lost, tagged), /Missing first receipt/u);
   }
 });
 

@@ -410,12 +410,52 @@ test('a repository that declares it runs no check on the forge reads apart from 
   assert.match(errors.at(-1), /^error: the pull request conflicts with main, so GitHub starts no pull_request workflow/u);
   // A mergeability GitHub has not computed says nothing either way, and the conflict it has not computed yet is the one
   // this verdict would be given over, so it waits for the answer rather than reading its absence as a pass.
-  for (const mergeable of ['UNKNOWN', undefined]) {
-    // A state that has not settled, not a read with no answer: the `pending` verdict, which a caller with `--wait`
-    // polls out and one without retries, where an error would have ended both.
-    assert.equal(await runChecks(['7'], config, forge([], none, false, { mergeable }), () => [], agrees), 2, String(mergeable));
-    assert.match(lines.at(-1), /^pending: GitHub has not said whether this pull request can merge, and a conflict it has not computed yet is the one this verdict would be given over/u);
+  // `UNKNOWN` is a state that has not settled, not a read with no answer: the `pending` verdict, which a caller with
+  // `--wait` polls out and one without retries, where an error would have ended both. It carries this read's draft
+  // state as the verdict it is waiting for does.
+  assert.equal(await runChecks(['7', '--json'], config, forge([], none, true, { mergeable: 'UNKNOWN', isDraft: false }), () => [], agrees), 2);
+  const pendingNow = JSON.parse(lines.at(-1));
+  assert.match(pendingNow.reason, /^GitHub has not said whether this pull request can merge, and a conflict it has not computed yet is the one this verdict would be given over/u);
+  assert.deepEqual([pendingNow.verdict, pendingNow.draft, pendingNow.review_loop_owed], ['pending', false, undefined],
+    'the draft state of the read that answered, not the head read`s');
+  // Any other value is a field the read did not give, or one this plugin does not know: a read with no answer, which
+  // says which field it was rather than consuming a caller's whole wait budget on a poll that cannot settle.
+  for (const [mergeable, said] of [[undefined, 'no mergeable field'], ['WHATEVER', 'mergeable WHATEVER']]) {
+    assert.equal(await runChecks(['7'], config, forge([], none, false, { mergeable }), () => [], agrees), 3, String(mergeable));
+    assert.equal(errors.at(-1), `error: gh returned no checks for this pull request (the read answered ${said}, `
+      + 'which says nothing about whether this pull request can merge)');
   }
+  // And the wait does poll that pending out: one poll, one policy read, and the verdict once GitHub has computed it.
+  let polls = 0;
+  let policyReads = 0;
+  let settled = false;
+  const computing = {
+    checks: () => [],
+    change: (ref, fields) => {
+      if (fields.includes('number')) return { number: 7, headRefOid: head, isDraft: false };
+      if (fields.startsWith('baseRefName')) {
+        const answer = { baseRefName: 'main', baseRefOid: commit, headRefOid: head, isDraft: false, statusCheckRollup: [], mergeable: settled ? 'MERGEABLE' : 'UNKNOWN', mergeStateStatus: 'CLEAN' };
+        settled = true;
+        return answer;
+      }
+      return none;
+    },
+  };
+  const waited = await runChecks(['7', '--wait', '--timeout-sec', '70'], config, computing, () => [], {
+    baseDeclines: () => { policyReads += 1; return { declined: null, at: commit }; },
+    sleep: async () => { polls += 1; },
+    now: () => polls * 30_000,
+  });
+  assert.deepEqual([waited, polls, policyReads], [0, 1, 1], 'one poll, one policy read, and the verdict once GitHub answered');
+  assert.match(lines.at(-1), /^unchecked: no check on the forge/u);
+  // A retarget between polls reads as what it is: the pull request merges into another branch than the one its policy
+  // was read on, which the within-call comparison cannot see, and which the branch's own commit would otherwise read as
+  // a move of a branch that never moved. The run's wrapper names the branch it asked about, so this is read where the
+  // cached answer is the caller's: a poll whose pull request has been retargeted since the first one.
+  assert.deepEqual(verdictNow(forge([], { ...none, baseRefName: 'release/9' }), 7, null, declared,
+    { ...counted, confirm: () => ({ declined: null, at: commit, branch: 'main' }) }),
+  { error: 'gh returned no checks for this pull request (the pull request now merges into release/9, and its '
+      + 'declaration was read on main: run the command again)' });
   // A rollup that read never gave is no empty rollup: it is a read that said nothing, worded apart from the check that
   // really did arrive.
   assert.equal(await runChecks(['7'], config, forge([], none, false, { statusCheckRollup: null }), () => [], agrees), 3);
@@ -428,8 +468,9 @@ test('a repository that declares it runs no check on the forge reads apart from 
   assert.equal(errors.at(-1), `error: gh returned no checks for this pull request (main moved to ${since.slice(0, 7)} while this `
     + 'pull request was read, so the declaration came from a commit it no longer merges into: run the command again)');
   assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefOid: null }), () => [], agrees), 3);
-  assert.match(errors.at(-1), /main moved to a commit this read did not give while this pull request was read/u,
-    'a base commit this read did not give is no confirmation either');
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (the read gave no commit for main, so '
+    + 'nothing says the declaration still comes from the commit it merges into)',
+  'a base commit this read did not give establishes nothing, and is not a move it established');
   // The draft state of the freshest read that gave one: a state read once is never dropped for a later read's silence,
   // so a pull request marked ready at the rollup read stays ready when the last read says nothing of it.
   assert.equal(await runChecks(['7', '--json'], config, forge([], { ...none, isDraft: false }, true, { isDraft: null }), () => [], agrees), 0);

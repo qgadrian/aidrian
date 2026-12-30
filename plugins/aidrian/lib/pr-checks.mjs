@@ -415,7 +415,7 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   const conflict = conflictsWithBase(view);
   if (conflict !== null) return { error: failedRead === null ? conflict : `${conflict} (the checks read failed too: ${failedRead})` };
   if (!declared || !Array.isArray(view?.statusCheckRollup) || view.statusCheckRollup.length !== 0) return { error: fallback };
-  const { declined, at } = confirm({ url: view.url, baseRefName: view.baseRefName });
+  const { declined, at, branch } = confirm({ url: view.url, baseRefName: view.baseRefName });
   if (declined !== null) return { error: `${fallback} (config.json github.checks is "none" here, and ${declined})` };
   // The branch policy was read over the network, and the pull request can be retargeted or pushed while it is: a
   // retarget keeps this head, so nothing above would see it, and the verdict would rest on the former base's
@@ -449,21 +449,37 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // push to that branch while the policy was read would leave this verdict resting on a policy it no longer has, and a
   // read of its own for that would reopen the very window this read closes - a check posted while that read ran would
   // go unseen again.
-  if (String(again.baseRefOid ?? '').toLowerCase() !== String(at ?? '').toLowerCase()) {
-    return { error: `${fallback} (${again.baseRefName} moved to ${SHA.test(String(again.baseRefOid ?? '')) ? String(again.baseRefOid).slice(0, 7) : 'a commit this read did not give'} `
+  // Three states that read alike and are not: a pull request now merging into another branch than the one its policy
+  // was read on, which a `--wait` poll can see where the within-call comparison above cannot; a read that gave no base
+  // commit, which establishes nothing; and that branch having moved since.
+  if (branch !== undefined && branch !== again.baseRefName) {
+    return { error: `${fallback} (the pull request now merges into ${String(again.baseRefName ?? 'another base')}, and its declaration was read on ${branch}: run the command again)` };
+  }
+  if (!SHA.test(String(again.baseRefOid ?? ''))) {
+    return { error: `${fallback} (the read gave no commit for ${String(again.baseRefName ?? 'the base')}, so nothing says the declaration still comes from the commit it merges into)` };
+  }
+  if (String(again.baseRefOid).toLowerCase() !== String(at ?? '').toLowerCase()) {
+    return { error: `${fallback} (${again.baseRefName} moved to ${String(again.baseRefOid).slice(0, 7)} `
       + 'while this pull request was read, so the declaration came from a commit it no longer merges into: run the command again)' };
   }
+  const mergeableNow = String(again.mergeable ?? '').toUpperCase();
   // A mergeability GitHub is still computing says nothing either way, and a conflict it has not computed yet is the one
-  // this verdict would be given over. That is a state that has not settled, not a read with no answer, so it is the
-  // `pending` verdict: a caller with `--wait` polls it out, and one without retries the call, where an error would have
-  // ended both.
-  if (String(again.mergeable ?? '').toUpperCase() !== 'MERGEABLE') {
-    return { result: { ...UNCHECKED, verdict: 'pending', pending: ['the mergeability GitHub has not computed'], reason: 'GitHub has not said whether this pull request can merge, and a conflict it has not computed yet is the one this verdict would be given over' } };
+  // this verdict would be given over. That is a state that has not settled, not a read with no answer, so `UNKNOWN` is
+  // the `pending` verdict: a caller with `--wait` polls it out, and one without retries the call, where an error would
+  // have ended both. It carries the draft state of this read as `unchecked` does, since it is the same verdict waiting.
+  const draftNow = [again.isDraft, view.isDraft].find((each) => typeof each === 'boolean');
+  const waiting = (reason) => ({ result: { ...UNCHECKED, verdict: 'pending', pending: ['the mergeability GitHub has not computed'], reason }, draft: typeof draftNow === 'boolean' ? draftNow : null });
+  if (mergeableNow === 'UNKNOWN') {
+    return waiting('GitHub has not said whether this pull request can merge, and a conflict it has not computed yet is the one this verdict would be given over');
+  }
+  // Any other value is a field this read did not give, or one this plugin does not know: a read with no answer, which
+  // says which field it was rather than consuming a caller's whole wait budget on a poll that cannot settle.
+  if (mergeableNow !== 'MERGEABLE') {
+    return { error: `${fallback} (the read answered ${mergeableNow === '' ? 'no mergeable field' : `mergeable ${mergeableNow}`}, which says nothing about whether this pull request can merge)` };
   }
   // The draft state of the freshest read that gave one: this last read, then the view that found no check, then the
   // head read's, which the caller falls back to. A state read once is never dropped for a later read's silence.
-  const freshest = [again.isDraft, view.isDraft].find((each) => typeof each === 'boolean');
-  return { result: UNCHECKED, draft: typeof freshest === 'boolean' ? freshest : null };
+  return { result: UNCHECKED, draft: typeof draftNow === 'boolean' ? draftNow : null };
 };
 
 // The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,
@@ -598,7 +614,9 @@ export async function runChecks(
   let asked = false;
   let policy = null;
   const confirm = declared ? (pull) => {
-    if (!asked) [policy, asked] = [confirmer(pull), true];
+    // The branch the policy was read on rides with it: a poll after a retarget reads the pull request's new base, and
+    // the commit comparison below would then report that branch as moved, though it never moved at all.
+    if (!asked) [policy, asked] = [{ ...confirmer(pull), branch: pull.baseRefName }, true];
     return policy;
   } : null;
   const none = { declared, ...(confirm ? { confirm } : {}) };

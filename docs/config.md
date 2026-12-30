@@ -335,8 +335,10 @@ repository waiting to be configured.
   at, no check arrived for the head, and a mergeability that says it can merge. A retarget, a posted check and a push to
   the base each keep the head unchanged, so nothing else would see them, and a read of its own for any of them would
   reopen the window this one closes. A read that gave no checks field at all is a read with no answer rather than an
-  empty one, and a mergeability GitHub has not computed is `pending`, which a `--wait` polls out, rather than an error
-  that ends the call. The draft state reported is that of the freshest read that gave one.
+  empty one, and an explicit `UNKNOWN` mergeability is `pending`, which a `--wait` polls out, where a field that read
+  did not give at all, or a value this plugin does not know, is the read with no answer it is and says which. A pull
+  request retargeted since its policy was read says that too, rather than reading as a branch that moved. The draft
+  state reported, on that `pending` as on the verdict, is that of the freshest read that gave one.
   A base branch that has not taken the key yet behaves as before, so the pull request that adds it is judged by the old
   rule rather than refusing every call: the empty read is then exit 3 again, with
   `(config.json github.checks is "none" here, and <why>)`, where `<why>` is that branch not declaring it, the read that

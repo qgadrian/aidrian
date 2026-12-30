@@ -187,10 +187,13 @@ test('an absent host is no reading and no pass', () => {
 test('the command puts its verdict on stderr and its status on the process', (t) => {
   const dir = mkdtempSync(path.join(realpathSync(tmpdir()), 'readings-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // process-proof: which stream a line reaches and what status the process exits with are observable only from
+  // outside the process. In process, `summarise`'s return value is all there is, and it is what the case above reads.
   const command = (bin) => spawnSync(process.execPath, ['scripts/opencode-proof-readings.mjs'],
     { cwd: ROOT, encoding: 'utf8', env: { ...process.env, PATH: `${bin}:/usr/bin:/bin` } });
   const stub = (version) => {
     writeFileSync(path.join(dir, 'opencode'), `#!/bin/sh\necho "opencode v${version}"\n`, { mode: 0o700 });
+    // process-proof: the release comes from a stub on PATH, which only a child of this test can be given.
     return command(dir);
   };
   // Each run is compared with what `summarise` answers for the same release: this case is about which stream each line
@@ -211,6 +214,7 @@ test('the command puts its verdict on stderr and its status on the process', (t)
   assert.match(stub('2.6.0').stderr, /taken on another release/u);
   assert.doesNotMatch(stub(newest).stderr, /taken on another release/u);
   // No opencode at all: no verdict rather than a pass, and no row called current.
+  // process-proof: an empty PATH is the absent host, and this process has `opencode` on its own.
   const absent = command(path.join(dir, 'empty'));
   assert.equal(absent.status, 2);
   assert.match(absent.stderr, /No opencode on PATH: \d+ readings compared with nothing\.$/mu);

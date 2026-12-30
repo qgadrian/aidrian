@@ -202,14 +202,16 @@ Which host does which route:
 | `background` | Claude Code: on 2.1.326, with `claude --bg`: [The background route](providers/claude-code.md#the-background-route) |
 | `compact` | OpenCode, over the running service: [Automatic continuation](providers/opencode.md#automatic-continuation) |
 | any | Codex: none, so every route falls back to `"none"` |
-| `clear`, `background` | OpenCode: none, so either falls back to `"none"`, the default `mode: "auto"` derives included, and a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff) |
+| `background` | OpenCode: over the running service's session routes, by `node --test` on a stub service and one live start on 2.7.0: [The background route](providers/opencode.md#the-background-route) |
+| `clear` | OpenCode: none, so it falls back to `"none"`, and a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff) |
 
 ### The route the host runs
 
 `aidrian handoff route [--route <route>]` prints `route: <route>`, the route a handoff would go on by here, as the gate
 decides it from `--route` or `session.handoff.continue` and the host's routes. A route the host does not run prints
 `route: none` and the `fallback:` line, as with `"compact"` on Claude Code or `"clear"` on Codex or OpenCode.
-A background route either switch keeps off prints `route: clear` and the `fallback:` line that names the switch.
+A background route either switch keeps off prints `route: clear` and the `fallback:` line that names the switch, or
+`route: none` with that line on a host with no clear route, as on OpenCode.
 A session whose unattended mark names a run or an issue of a [project run](config.md#project-run) prints `route: none`
 on every route, whatever `--route` or the config says, with the `fallback:` line `a confined issue session starts no
 continuation; push the work and hand the result over`: every host starts such a session confined, in a clone under its
@@ -615,6 +617,10 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    the clear route; when the stop fails too, the gate prints `continue: none` and a `fallback:` line that names the
    running session and the host's command to stop it, arms no clear beside it, and leaves the pending mark to lapse. The gate never reports a background session it cannot hold to the
    count as the continuation.
+   Each such `fallback:` line, and every one that names a session this one started, which owns the work, ends with
+   `OWNED_ELSEWHERE` (`lib/handoff-markers.mjs`), "Another session may own this work, so this session does not go on
+   with it." The `session-handoff` skill ends the turn on it, at an automatic reminder too, where it keeps working
+   after any other `continue: none`, so a session never works on beside the one that may own its work.
 6. It records the start for this session, which stops the session from starting another until the host lists the
    started one as ended, and prints `continue: background` and a `say:` line that names the new
    session by its id, and by its name when that is plain text no other listed session has, where it started, and the
@@ -667,8 +673,10 @@ Limits:
   start as any failed start does, with no second try, so an uncertain one holds the chain until settled. Only the
   background route does this: a [project run](#a-project-run)'s start asks for no model, since its caps count starts and
   hours, and it passes on the driver's effort as before.
-- Which host passes what: Claude Code passes both. Codex and OpenCode list no route, so they pass nothing, and nothing
-  reads their `session.handoff.models` yet. Checked on fixtures with `node --test`; no live start has run with a model.
+- Which host passes what: Claude Code passes both. Codex lists no route, so it passes nothing. OpenCode's start takes
+  the agent and model the service records for the handing-off session and declares no `startChoice`, so nothing reads
+  `session.handoff.models` for either host yet. Checked on fixtures with `node --test`; on OpenCode one live start ran,
+under the agent and model the service gave the session ([the record](providers/opencode.md#the-background-route)).
 - No Human attends the new session, so the [agent gates](hooks.md#agent-gates) hook refuses it the machine's switches
   in `.aidrian.local.json`, as it refuses a subagent: `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`,
   `unattendedSignoff`, `handoff.background`, `autonomy.full`, and `review.productFeedback`. The hook knows such a session by its
@@ -1259,8 +1267,9 @@ It prints `end: once this turn ends (<token>)` and a `say:` line, exit 0. It not
 a `reason:` line, exit 0, for a session that:
 
 - has no session id the host tells the command;
-- runs on a host that cannot end a session from inside it, as Codex and OpenCode, where a background session exits
-  once its turn ends or none is started ([Idle sessions](#idle-sessions));
+- runs on a host that cannot end a session from inside it: Codex, where a background session exits once its turn ends,
+  and OpenCode, where a session the background route started stays open after its work
+  ([Idle sessions](#idle-sessions));
 - a Human attends, as the host tells it;
 - has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
   Code under a `CLAUDE_CONFIG_DIR` of its own or a `HOME` that is not the account's, so the stop could never confirm
@@ -1324,7 +1333,7 @@ with its usage for any other argument.
 | --- | --- |
 | Claude Code | The background rows of `claude agents --json` with `status` `idle` and `state` `done` or `blocked` ([provider page](providers/claude-code.md#background-sessions)) |
 | Codex | None, by design: a `codex exec` session exits once its turn ends ([provider page](providers/codex.md#background-sessions)) |
-| OpenCode | None, by design: the harness starts no background session there |
+| OpenCode | None, by design: the adapter lists no session, so a continuation the background route started stays open after its work, unlisted; `opencode --session <id>` opens it ([provider page](providers/opencode.md#the-background-route)) |
 
 ### Pruning finished sessions
 
@@ -1359,7 +1368,7 @@ printed; the person who runs the stop line sees the session first with `claude a
 | --- | --- |
 | Claude Code | `claude stop <short id>` ([provider page](providers/claude-code.md#background-sessions)) |
 | Codex | None, by design: a `codex exec` session exits once its turn ends |
-| OpenCode | None, by design: the harness starts no background session there |
+| OpenCode | None, by design: the adapter lists no session, so none is pruned |
 
 ## The snapshot
 

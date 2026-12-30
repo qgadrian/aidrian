@@ -1905,7 +1905,7 @@ test('every host and the unknown host answer backgroundList with rows or a one-l
 test('Codex and OpenCode say by design that they hold no idle background session, apart from a failure', () => {
   // Each declares its reason and nothing else, so neither wrapper asks it anything or starts a process.
   const run = () => { throw new Error('no process may start'); };
-  for (const [id, reason] of [['codex', /codex exec/u], ['opencode', /starts no background session/u]]) {
+  for (const [id, reason] of [['codex', /codex exec/u], ['opencode', /background route starts sessions here that the harness cannot list.*`opencode --session <id>` opens it/u]]) {
     const host = hostOf(id);
     assert.deepEqual(Object.keys(host.capabilities.backgroundSessions), ['unsupported'], `${id} declares its reason and nothing else`);
     for (const read of [backgroundList(host, { env: {}, run }), backgroundHeld(host, { sessions: [{ id: 'x' }], env: {}, run })]) {

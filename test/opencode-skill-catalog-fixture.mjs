@@ -58,8 +58,9 @@ export function checkNotice(id, notice) {
       // Medium 1: the report's own rule, stated in the notice as well, since the notice is read first.
       'The report never recommends a merge, or names one as the next step',
       // Medium 2: the accepted launch this host cannot perform, named with what decides it.
-      'The shared `--continue` launch does not run here', 'no transcript, no continuation route',
-      'No brief written here resumes by itself, so the report carries what a resume needs',
+      'The shared `--continue` launch does not run here', 'no transcript of the work under way',
+      // The handoff's background and compact routes carry a brief on here, so the notice says by what, never that none does.
+      'A brief written here goes on by itself only by the handoff\'s own route, so the report carries what a resume needs',
       // The exception that once sat here reached two prohibitions at once, so it read as an exception to *handing* a
       // command over as well as to running one. Handing one over is the construct behind this slice's worst findings,
       // so it is now prohibited without qualification, in its own clause, and nothing is excepted from it.

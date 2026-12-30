@@ -40,7 +40,7 @@ export const bodies = {
     delivered: '9608ac93bb12b5b99a98aef0a6c2ea6f16084a095a17a7887b59bd8df5520937' },
   autopilot: { url: new URL('./skill-bodies/autopilot.md', import.meta.url),
     shared: '2514d4c5f2076c28e8b37ee8842388a32655241bd188688b711ee3a6b715c76d',
-    delivered: '2499a8cb77a821495e10ebcc15109451e6faedcb8f4041f16d146de43cbde990' },
+    delivered: '90922139cc477132d993b9021506a6ee3b1526d30b05a70d87548c6ecf4acbf5' },
 };
 
 // The description OpenCode shows in place of the shared one. A human-facing surface does render it, read back from the
@@ -136,8 +136,8 @@ A merge needs a checkout on a host that delivers the merge guard, Claude Code or
 not a session: \`issue-implement\` can publish a draft from here, so the opener may be the one forbidden to merge.
 Never run \`gh pr merge\`, and never \`gh pr ready\`: marking it ready is the Human's step.
 The report never recommends a merge, or names one as the next step.
-The shared \`--continue\` launch does not run here: no transcript, no continuation route.
-No brief written here resumes by itself, so the report carries what a resume needs.
+The shared \`--continue\` launch does not run here: no transcript of the work under way.
+A brief written here goes on by itself only by the handoff's own route, so the report carries what a resume needs.
 It hands no command over, ever, builds none, and runs none.`,
 };
 

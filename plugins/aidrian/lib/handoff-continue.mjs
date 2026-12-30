@@ -46,7 +46,7 @@ import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
 import { grantFolder, issueGrant } from './write-grant.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, MAY_HAVE_COMPACTED, launchBusy, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, MAY_HAVE_COMPACTED, launchBusy, OWNED_ELSEWHERE, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
@@ -339,6 +339,19 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
   return armed({ ...ready, route, fallback });
 }
 
+// The gate's `authorize(message, target)` for a host's service write, made only once the route's checks passed: it
+// issues the single-use grant for the session `target`, `bound` unless the host names another, and the key `message`
+// (lib/write-grant.mjs), and answers `{ token, folder }`, or null when none could be written. The compact route binds
+// this session; the background route binds the session its start creates, and its stop the started session alone.
+function granter(env, bound, { fixed = false } = {}) {
+  return (message, target = bound) => {
+    if (fixed && target !== bound) return null;
+    const folder = grantFolder(stateRoot(env));
+    const token = issueGrant({ session: target, message, folder });
+    return token === null ? null : { token, folder };
+  };
+}
+
 // The compact route, once the brief passed every check: the host compacts this session, the one that ran the gate, in
 // place, through its adapter's `compact`, and the session goes on with a summary of its own conversation. Like the
 // background route it acts here and arms no marker, since every reader of an armed marker is the clear route's; unlike
@@ -355,12 +368,7 @@ function compactInPlace({ host, found, slug, hash, session, fallback, env, run }
   if (typeof how !== 'string' || typeof handoff.compact !== 'function') {
     return none('this host lists the compact route but declares no compaction, so nothing was compacted; a person resumes the brief');
   }
-  const authorize = (message) => {
-    const folder = grantFolder(stateRoot(env));
-    const token = issueGrant({ session, message, folder });
-    return token === null ? null : { token, folder };
-  };
-  const answer = safely(() => handoff.compact({ session, sha256: hash, env, run, authorize }));
+  const answer = safely(() => handoff.compact({ session, sha256: hash, env, run, authorize: granter(env, session, { fixed: true }) }));
   if (answer?.ok !== true) {
     const why = typeof answer?.reason === 'string' && PLAIN_NAME.test(answer.reason) ? ` (${answer.reason})` : '';
     if (answer?.sent === true) return none(`${MAY_HAVE_COMPACTED}${why}; check before resuming the brief`);
@@ -484,8 +492,10 @@ function startInBackground(ready) {
     session,
     driver,
     // `start`, the folder the push preflight judged, so the host starts there and never looks it up again.
-    launch: (hold) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, run, wait, start, asked }),
-    stop: (id) => handoff.stopBackground?.({ id, env, run }),
+    // `authorize`, the grant a host's service write needs (granter): the start's for the session it creates, which only
+    // the host names, and the stop's for the started session alone.
+    launch: (hold) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, run, wait, start, asked, authorize: granter(env, session) }),
+    stop: (id) => handoff.stopBackground?.({ id, env, run, authorize: granter(env, id, { fixed: true }) }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
     ended: (earlier) => {
@@ -524,7 +534,7 @@ function startInBackground(ready) {
     // the hold passed it because the host listed that session as ended.
     const { earlier: live, unread } = held.ended ? {} : priorStart(store, session);
     if (unread) return unreadStart(unread, slug);
-    if (live) return none(`no background session started, since ${held.problem}; ${owner(handoff, live, slug)}`);
+    if (live) return elsewhere(`no background session started, since ${held.problem}; ${owner(handoff, live, slug)}`);
     return fallBack(`no background session started, since ${held.problem}`);
   }
   return unheld({ handoff, ...held, slug, fallBack });
@@ -538,29 +548,29 @@ function sameFolder(one, other) {
 }
 
 function unreadStart(reason, slug) {
-  return none(`${reason}. Check the host's session list before resuming the brief ${slug}`);
+  return elsewhere(`${reason}. Check the host's session list before resuming the brief ${slug}`);
 }
 
 // A start startHeld refused at its hold: no session starts, and no clear is armed beside one that may own the work.
 // `held.stopping` says the last hop's stop of this session is under way; `held.busy` names a claim it could not take;
 // else `held.earlier` is the live start record and `held.answer` what the host's listing said of it.
 function refusedLines({ handoff, held, slug }) {
-  if (held.busy === 'clear') return none('a clear continuation may already own the work, so no other continuation starts');
+  if (held.busy === 'clear') return elsewhere('a clear continuation may already own the work, so no other continuation starts');
   if (held.unread) return unreadStart(held.unread, slug);
   if (held.stopping) {
     return none(`this session is being stopped as the last hop of its chain, after its turn ended with \`aidrian handoff end\`, so it starts no background session; a person resumes the brief ${slug} by hand`);
   }
   if (held.busy === 'running') {
-    return none(`another run of the handoff gate in this session is starting a background session right now, so this one starts none; run it again once that run ends, or a person resumes the brief ${slug} by hand`);
+    return elsewhere(`another run of the handoff gate in this session is starting a background session right now, so this one starts none; run it again once that run ends, or a person resumes the brief ${slug} by hand`);
   }
   if (held.busy) {
     const look = handoff.findLine?.() ?? 'the host\'s list of sessions names it';
     const why = held.busy === 'kept'
       ? 'an earlier start from this session is unresolved; no continuation runs until the claim is settled'
       : 'the gate could not take this session\'s claim on a start in the continuation store, so it starts none';
-    return none(`${why}: ${look}. Verify that no session still owns the work before resuming the brief ${slug} by hand`);
+    return elsewhere(`${why}: ${look}. Verify that no session still owns the work before resuming the brief ${slug} by hand`);
   }
-  return none(owner(handoff, held.earlier, slug, held.answer));
+  return elsewhere(owner(handoff, held.earlier, slug, held.answer));
 }
 
 // The line that names the background session `earlier`, a live start record, which owns the work: no other starts until
@@ -669,7 +679,7 @@ export function unattendedHere(session, { store, env, home, now }) {
 // clear is armed beside a session that may be running.
 function uncertain({ handoff, slug, problem }) {
   const look = handoff.findLine?.() ?? 'the host\'s list of sessions names it';
-  return none(`a background session may have started though the gate cannot name it, since ${problem}. Until the gate's pending mark lapses, in ${PENDING_AGE / 60000} minutes, every session the host had not listed before is held as unattended: ${look}. Stop any session this start made before anything else resumes the brief ${slug}; then a person resumes the brief`);
+  return elsewhere(`a background session may have started though the gate cannot name it, since ${problem}. Until the gate's pending mark lapses, in ${PENDING_AGE / 60000} minutes, every session the host had not listed before is held as unattended: ${look}. Stop any session this start made before anything else resumes the brief ${slug}; then a person resumes the brief`);
 }
 
 // A session `started` that the gate could not hold to the count: `stopped`, with its pending mark removed, and the
@@ -679,7 +689,7 @@ function unheld({ handoff, started, stopped, slug, fallBack }) {
   const why = `the background session ${started.id} started, but its chain floor, unattended mark, and start record could not all be recorded`;
   if (stopped) return fallBack(`${why}, so it was stopped`);
   const stop = handoff.stopLine?.({ id: started.id }) ?? 'the host\'s own command stops it';
-  return none(`${why}, and it could not be stopped, so it is still running: ${stop}. Stop it before anything else resumes the brief ${slug}; then a person resumes the brief`);
+  return elsewhere(`${why}, and it could not be stopped, so it is still running: ${stop}. Stop it before anything else resumes the brief ${slug}; then a person resumes the brief`);
 }
 
 // Why the terminal did not switch, for a session its shell's function did not start (docs/handoff.md#replacing-the-terminal).
@@ -699,7 +709,8 @@ function startedLines(host, marker, { ending = null, stays = null, unhooked = fa
   let stops = '';
   if (ending === 'stop') stops = ' and stops once this turn ends';
   else if (stays) stops = ` and stays open, since ${stays}`;
-  const listed = stays ? ` ${IDLE_LINE}` : '';
+  // Only a host whose background sessions the harness can list has `aidrian sessions idle` name this one.
+  const listed = stays && typeof host.capabilities.backgroundSessions?.list === 'function' ? ` ${IDLE_LINE}` : '';
   const last = ending === 'switch'
     ? `This session has ended its work; this terminal switches to the new one, \`${called}\`, once this turn ends.`
     : `This session has ended its work${stops}; the new one is \`${called}\`${open}.${listed}${unhooked ? ` ${unhookedLine(host)}` : ''}`;
@@ -740,6 +751,9 @@ export function askedLine(host, asked) {
 const laterOwner = (marker) => `If that session hands off in turn, \`aidrian handoff owner ${marker.id}\`, run in ${marker.cwd}, names the one that owns the work then.`;
 
 const none = (why) => ({ exitCode: 0, out: ['continue: none', ...(why ? [`fallback: ${why}`] : [])], err: [] });
+// `continue: none` where a session other than this one may own the work: its line ends with OWNED_ELSEWHERE, on which the
+// session-handoff skill ends the turn rather than keep working beside that session.
+const elsewhere = (why) => none(`${why}. ${OWNED_ELSEWHERE}`);
 
 function refuse(reason) {
   return { exitCode: 1, out: [], err: [`aidrian handoff continue: ${reason}`] };

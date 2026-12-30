@@ -35,7 +35,7 @@ run through skills the catalog already offers — so the body keeps them, stops 
 Human attending every phase and answering what the shared steps would have settled for themselves. Its report
 never recommends a merge or names one as the next step, since the stop establishes nothing about the checks, the
 rounds or the findings it has just listed. The shared `--continue` launch, which takes over work under way, does
-not run there at all: that host keeps no transcript of the work under way and no continuation route, so the body
+not run there at all: that host keeps no transcript of the work under way, so the body
 says so and stops rather than improvising a takeover. It runs no command at all, not even the shared skill's
 `aidrian push-preflight`: that host answers `unknown` for push permission whatever it is asked, so the first push,
 inside phase 1, is where a refusal surfaces. A merge then

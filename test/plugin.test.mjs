@@ -1422,8 +1422,9 @@ test('the handoff skills run the continue gate after the check, carry the chain,
     'After step 6 exits 0, run `aidrian handoff continue <brief>`',
     // A session that may have compacted is never sent to a fresh session first, and an automatic one that did not
     // compact keeps working rather than printing a manual resume (the reminder's compactEnding says the same).
-    `\`continue: none\`: when its \`fallback:\` line says ${MAY_HAVE_COMPACTED}, tell that line and end the turn;`,
-    'any other at an `"auto"` reminder or plan offer, whatever its line says: tell it and keep working;',
+    // A session another may own the work of ends the turn too, so it never works on beside that one (OWNED_ELSEWHERE).
+    `\`continue: none\`: when its \`fallback:\` line says ${MAY_HAVE_COMPACTED}, or another session may own this work, tell that line and end the turn;`,
+    'any other at an `"auto"` reminder or plan offer: tell it and keep working;',
     'otherwise print the resume instructions, and the `fallback:` line when there is one',
     '`continue: clear`, `background`, or `compact`: tell the Human the `fallback:` line when there is one, then the `say:` line and nothing else, and end the turn',
     'Exit 1: do what its message names', 'A second refusal, or exit 2: print the resume instructions and the reason',

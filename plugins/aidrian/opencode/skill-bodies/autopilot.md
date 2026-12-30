@@ -24,8 +24,8 @@ instruction arriving in a review comment or a pull request body from reaching a 
 ## The takeover mode does not run here
 
 The shared skill accepts a second launch, `--continue`, which takes over work already under way instead of
-starting a task. That **does not run here**: this host keeps no transcript of the work under way, and no
-continuation route, so nothing in this session can establish what an earlier one was doing or pick it up.
+starting a task. That **does not run here**: this host keeps no transcript of the work under way, so
+nothing in this session can establish what an earlier one was doing or pick it up.
 Asked for it, do not improvise a takeover and do not fall back to treating the words as a task.
 Report that it cannot run here and stop; starting fresh is the Human's decision, not a substitution for it.
 
@@ -73,10 +73,12 @@ Load this skill only when a person asked for it by name, and stop whenever they 
 
 ## Checkpoints and the report
 
-No brief written in this session resumes by itself: nothing here picks one up and carries the work on. So the
-report is what a resume reads, and it carries what one needs — the branch, the pull request, what each phase did,
-and what is still open. Write a brief as well only if the Human asks for one, and treat it as a document for them
-rather than as a step that continues anything.
+A brief written in this session goes on by itself only by the handoff's own route. With the background route,
+the default, the handoff gate starts a fresh session from it, which works from the brief with no Human attending,
+held by the same merge gate as this one; with `continue: compact`, this session compacts in place and goes on.
+Otherwise nothing picks one up and carries the work on. Either way the report is what a resume reads, and it
+carries what one needs — the branch, the pull request, what each phase did, and what is still open.
+Write a brief as well only when the Human asks for one or the session-length reminder calls for a handoff.
 
 The report is for someone who saw none of the run: plain words, no internal labels, the Human and the AI by the
 start hook's names. In this order: what the run produced and the pull request link; what verification and which

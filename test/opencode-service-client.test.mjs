@@ -12,8 +12,8 @@ import { inspect, promisify } from 'node:util';
 // Above the module on purpose: a sibling that launches for its effects does so while the module is imported, before
 // any test body runs. `atImport` is what that import started, and must be nothing.
 import { launches, resetLaunches } from './launch-spy.mjs';
-import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceCall, serviceClient,
-  serviceFile, serviceRoute }
+import { MAX_BYTES, messagePath, READ_MS, READS, readService, readServiceUsage, requestPage, serviceCall, serviceClient,
+  serviceFile, serviceRoute, WRITES }
   from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
 import { GRANT_ENV, GRANT_FOLDER_ENV, GRANT_MS, grantFolder, issueGrant, takeGrant } from '../plugins/aidrian/lib/write-grant.mjs';
@@ -488,14 +488,24 @@ test('a compact the service refuses for its credential is a definite no-compacti
   assert.deepEqual(await granted({ session: 'ses_gate1', message: 'msg_a' }), { ok: false, reason: 'unauthorized', sent: false });
 });
 
-test('compact is the only write: every other call, and a request out of shape, is refused before the record is read', async () => {
+test('the writes are exactly compact, create, prompt and interrupt, each behind a grant; every other call, and a request out of shape, is refused before the record is read', async () => {
   const call = () => { throw new Error('nothing may be sent'); };
   // No service record either: a refusal that read it would answer `absent`, so `invalid` says it was never read.
   const env = { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-compact-none-')) };
   const refused = { ok: false, reason: 'invalid', sent: false };
-  for (const op of ['create', 'prompt', 'interrupt', 'session', 'active', 'message', 'delete', 'toString', '__proto__', 'constructor', '']) {
+  assert.deepEqual([...WRITES].sort(), ['compact', 'create', 'interrupt', 'prompt']);
+  assert.deepEqual([...READS].sort(), ['active', 'session']);
+  for (const op of ['message', 'delete', 'fork', 'share', 'abort', 'toString', '__proto__', 'constructor', '']) {
     assert.deepEqual(await serviceCall(op, { session: 'ses_gate1', message: 'msg_a', id: 'ses_new', directory: '/tmp', text: 'go' }, { env, call }), refused, op);
   }
+  // Each write, well formed but with no grant, is refused before the record is read.
+  const ungranted = { ok: false, reason: 'ungranted', sent: false };
+  for (const [op, request] of [['compact', { session: 'ses_gate1', message: 'msg_a' }], ['create', { id: 'ses_new1', directory: '/tmp', title: 'widget · 1' }],
+    ['prompt', { session: 'ses_new1', message: 'msg_a', text: 'go' }], ['interrupt', { session: 'ses_new1' }]]) {
+    assert.deepEqual(await serviceCall(op, request, { env, call }), ungranted, op);
+  }
+  // A read needs none, and so reads the record, which is not there.
+  assert.deepEqual(await serviceCall('active', {}, { env, call }), { ok: false, reason: 'absent', sent: false });
   for (const request of [null, 'ses_gate1', [], {}, { session: 'ses_gate1' }, { message: 'msg_a' }, { session: 'gate1', message: 'msg_a' },
     { session: 'ses_gate1', message: 'a' }, { session: 'ses_a/../b', message: 'msg_a' }, { session: ['ses_a'], message: 'msg_a' },
     { session: 'ses_gate1', message: 'msg_a\n' }]) {

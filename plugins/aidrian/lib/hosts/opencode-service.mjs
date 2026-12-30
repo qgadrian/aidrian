@@ -1,9 +1,11 @@
 // The running OpenCode service, reached the way a plain process of the same account can: its record in `service.json`,
 // one HTTP Basic header, and one request. This is the one copy of that transport. The service-route proof
 // (scripts/opencode-service-route-proof.mjs) and the standalone history reader (opencode-history.mjs) read the message
-// route through it, and the handoff gate's compact route makes its one write through serviceCall, run as this file's
-// command line in a process of its own (opencode.mjs compactSession), so the credential stays in that process. The
-// write shares this file with the read because they are one trust boundary: every use of the service-wide header is here.
+// route through it. The handoff gate's two continue routes make their writes through serviceCall, run as this file's
+// command line in a process of its own, so the credential stays in that process: the compact route its one compaction
+// (opencode.mjs compactSession), and the background route its session calls (opencode-background.mjs). The calls and
+// their checks share this file with the read because they are one trust boundary: every use of the service-wide header
+// is here.
 //
 // It starts no process. Reaching a service that is already running is a file read and a request, and never
 // `opencode api`, whose bare form starts a background service when none records itself.
@@ -29,6 +31,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { GRANT_ENV, GRANT_FOLDER_ENV, takeGrant } from '../write-grant.mjs';
+import { grantKey, WRITES } from './opencode-grants.mjs';
 import { readTranscript } from './opencode-transcript.mjs';
 
 // One read's bound, and the whole usage read's deadline. The deadline is raised from visitMessages' 1-second
@@ -134,12 +137,12 @@ async function bounded(body, limit) {
 // `json`, an object sent as the JSON body, make it a write; a read sends neither.
 export async function requestPage(route, pathAndQuery, { ms = READ_MS, signal, limit = MAX_BYTES, method, json } = {}, call = send) {
   const bound = AbortSignal.timeout(ms);
-  const write = json === undefined ? {} : { method, payload: JSON.stringify(json) };
+  const write = json === undefined ? {} : { payload: JSON.stringify(json) };
   const type = json === undefined ? {} : { 'content-type': 'application/json' };
   let response;
   try {
     response = await call(`${route.origin}${pathAndQuery}`,
-      { ...write, headers: { authorization: route.authorization, ...type }, signal: signal ? AbortSignal.any([signal, bound]) : bound });
+      { ...(method ? { method } : {}), ...write, headers: { authorization: route.authorization, ...type }, signal: signal ? AbortSignal.any([signal, bound]) : bound });
   } catch {
     return { status: 'unreachable', page: null };
   }
@@ -235,60 +238,134 @@ export async function readServiceUsage(sessionID, { env = process.env, home = ho
   return { status: 'failed', reason, pages, bytes };
 }
 
-// The one write: the compaction of the session that runs the handoff gate, read from the service's own /openapi.json on
-// OpenCode 2.7.0 (docs/providers/opencode.md, § Automatic continuation). It starts no session and sends no message:
-// `delivery: "queue"` has the service compact once the session's agent finishes its current work, so the turn that ran
-// the gate ends first. The message id names the compaction, so a retry of the same request names the same one. A
-// session id starts with `ses` and a message id with `msg_`, as that schema says. Each shape is checked on a string
-// alone: RegExp's test turns any other value into text first, so `undefined` would pass as "undefined".
+// The session calls of the handoff gate's two continue routes, by name, each checked before anything is sent. Their
+// routes and bodies were read from the service's own /openapi.json on OpenCode 2.7.0 (docs/providers/opencode.md,
+// § Automatic continuation and § The background route). A session id starts with `ses` and a message id with `msg_`, as
+// that schema says, and both stay within the id shape every host's ids keep (fs.mjs SESSION_ID), so the gate's store can
+// file them. Each shape is checked on a string alone: RegExp's test turns any other value into text first, so
+// `undefined` would pass as "undefined" and a one-element array as its element.
 const SESSION = /^ses[\w-]{1,125}$/u;
 const MESSAGE = /^msg_[\w-]{1,124}$/u;
-const is = (shape, value) => typeof value === 'string' && shape.test(value);
-// The most of an answer read: the answer is one queued item.
-const ANSWER_CAP = 64 * 1024;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+const TITLE = /^[\w .@:\u00b7-]{1,100}$/u;
+const AGENT = /^[A-Za-z0-9][\w.:-]{0,127}$/u;
+const WORD = /^[\w.:/@-]{1,128}$/u;
+// The most a prompt may hold: the gate's first message is a few lines, so this bounds a request, not the brief.
+const TEXT_CAP = 64 * 1024;
+// The most of an answer read: every answer these calls read is one session, one message or one queued item.
+const ANSWER_CAP = 1024 * 1024;
 // The answers that say the service took no write: it refused the caller (401) or holds no such session (404).
 const REFUSED = new Set(['unauthorized', 'not-found']);
+const is = (shape, value) => typeof value === 'string' && shape.test(value);
+const isFolder = (value) => typeof value === 'string' && value.length <= 4096 && path.isAbsolute(value) && !CONTROL.test(value);
+const isModel = (value) => value !== null && typeof value === 'object' && is(WORD, value.id) && is(WORD, value.providerID)
+  && (value.variant === undefined || is(WORD, value.variant));
+// A model reference with its three fields alone, or undefined for one out of shape.
+function modelOf(value) {
+  if (!isModel(value)) return undefined;
+  const variant = value.variant === undefined ? {} : { variant: value.variant };
+  return { id: value.id, providerID: value.providerID, ...variant };
+}
+const timeOf = (value) => (Number.isFinite(value) ? value : null);
+
+// What the `session` call keeps of a session: its id and folder, its agent and model when they have the shape the
+// create takes, and the times its agent last started and stopped, or null.
+function sessionOf(data) {
+  if (!isFolder(data?.location?.directory) || !is(SESSION, data?.id)) return null;
+  const model = modelOf(data.model);
+  const agent = is(AGENT, data.agent) ? { agent: data.agent } : {};
+  const named = model ? { model } : {};
+  return { id: data.id, directory: data.location.directory, ...agent, ...named, busy: timeOf(data.time?.busy), idle: timeOf(data.time?.idle) };
+}
+
+// Each call: its check of the request, the request it makes, and what of the answer it keeps (`keep(data, request,
+// page)`). Nothing else of an answer leaves this file, so a session's prompt, title or tool output never reaches the
+// caller. A write, one opencode-grants.mjs names, runs only with the gate's grant for the session and key it names
+// there (lib/write-grant.mjs); the two reads, `session` and `active`, need none.
 const CALLS = {
+  // The session as the service records it: its folder, its agent and model, and when its agent last ran and stopped.
+  session: {
+    valid: ({ session }) => is(SESSION, session),
+    request: ({ session }) => ({ path: `/api/session/${session}` }),
+    keep: sessionOf,
+  },
+  // The sessions whose agent runs now: every other is idle.
+  active: {
+    valid: () => true,
+    request: () => ({ path: '/api/session/active' }),
+    keep: (data) => (data !== null && typeof data === 'object' && !Array.isArray(data) ? { ids: Object.keys(data).filter((id) => is(SESSION, id)) } : null),
+  },
+  // The compaction of the session that runs the handoff gate. It starts no session and sends no message: `delivery:
+  // "queue"` has the service compact once the session's agent finishes its current work, so the turn that ran the gate
+  // ends first. The message id names the compaction, so a retry of the same request names the same one.
   compact: {
     valid: ({ session, message }) => is(SESSION, session) && is(MESSAGE, message),
-    request: ({ session, message }) => ({ path: `/api/session/${session}/compact`, json: { id: message, delivery: 'queue' } }),
+    request: ({ session, message }) => ({ method: 'POST', path: `/api/session/${session}/compact`, json: { id: message, delivery: 'queue' } }),
     // The queued compaction is this session's: anything else of the answer stays here.
     keep: (data, { session }) => (is(MESSAGE, data?.id) && data.sessionID === session && data.type === 'compaction'
       ? { id: data.id, session } : null),
   },
+  // A root session in `directory` under the id `id`. The service returns a session that already has that id unchanged,
+  // so a retry makes no second one; the caller compares the folder it answers with the one it asked for.
+  create: {
+    valid: ({ id, directory, title, agent, model }) => is(SESSION, id) && isFolder(directory) && is(TITLE, title)
+      && (agent === undefined || is(AGENT, agent)) && (model === undefined || isModel(model)),
+    request: ({ id, directory, title, agent, model }) => ({ method: 'POST', path: '/api/session',
+      json: { id, title, location: { directory }, ...(agent ? { agent } : {}), ...(model ? { model: modelOf(model) } : {}) } }),
+    keep: (data) => (is(SESSION, data?.id) && isFolder(data?.location?.directory) ? { id: data.id, directory: data.location.directory } : null),
+  },
+  // The first message of `session`, under the message id `message`, which starts its agent. Sending the same id again
+  // returns the first message and adds none.
+  prompt: {
+    valid: ({ session, message, text }) => is(SESSION, session) && is(MESSAGE, message) && typeof text === 'string'
+      && text.length > 0 && text.length <= TEXT_CAP,
+    request: ({ session, message, text }) => ({ method: 'POST', path: `/api/session/${session}/prompt`, json: { id: message, text } }),
+    keep: (data) => (is(MESSAGE, data?.id) && is(SESSION, data?.sessionID) ? { id: data.id, session: data.sessionID } : null),
+  },
+  // Stops the agent of `session` if it runs: `interrupted` is false when nothing ran.
+  interrupt: {
+    valid: ({ session }) => is(SESSION, session),
+    request: ({ session }) => ({ method: 'POST', path: `/api/session/${session}/interrupt` }),
+    keep: (data, request, page) => (typeof page?.interrupted === 'boolean' ? { interrupted: page.interrupted } : null),
+  },
 };
 
-// The one write, `op` with `request`: `{ ok: true, ...kept }`, or `{ ok: false, reason, sent }` with the reason as
+// The writes serviceCall makes, each only with a grant, and the reads, which need none.
+export { WRITES };
+export const READS = Object.freeze(Object.keys(CALLS).filter((op) => !WRITES.includes(op)));
+
+// One call, `op` with `request`: `{ ok: true, ...kept }`, or `{ ok: false, reason, sent }` with the reason as
 // readServiceUsage names a failed read (`absent`, `unreadable`, `unauthorized`, `not-found`, `refused`, `unreachable`,
-// `too-large`), `invalid` for a call or request this file does not make, `ungranted` for one no grant allows, and
-// `malformed` for an answer out of shape. `sent` is false only when the service cannot have queued the compaction:
+// `too-large`), `invalid` for a call or request this file does not make, `ungranted` for a write no grant allows, and
+// `malformed` for an answer out of shape. `sent` is false only when the service cannot have acted on the request:
 // nothing reached it, or it answered 401 or 404 (REFUSED), refusing the caller or the session before it acts. Any other
-// failed answer, a 500 or a timeout among them, may follow a queued one, so it stays `sent: true`. `compact` is the only
-// op: every other name, a create or a prompt among them, is `invalid` before the service record is read. The write needs
-// `grant`, `{ token, folder }` of the single-use grant the handoff gate issued for this session and message id once its
-// checks passed (lib/write-grant.mjs), and takes it before it reads the record: with none, or one used, expired or issued for
-// another session or message, nothing is read or sent. It never throws, and nothing it returns holds the header, any part
-// of the service record, or the token.
+// failed answer, a 500 or a timeout among them, may follow a write the service took, so it stays `sent: true`. Every op
+// but the six in CALLS is `invalid` before the service record is read. A write needs `grant`, `{ token, folder }` of the
+// single-use grant the handoff gate issued, once its checks passed, for the session and key that write names
+// (lib/write-grant.mjs), and takes it before it reads the record: with none, or one used, expired or issued for another
+// session, key or write, nothing is read or sent. It never throws, and nothing it returns holds the header, any part of
+// the service record, or the token.
 export async function serviceCall(op, request = {}, { env = process.env, home = homedir(), ms = READ_MS, call = send, grant } = {}) {
   const spec = Object.hasOwn(CALLS, op) ? CALLS[op] : null;
   if (!spec || request === null || typeof request !== 'object' || !spec.valid(request)) return { ok: false, reason: 'invalid', sent: false };
-  if (!takeGrant(grant?.token, { session: request.session, message: request.message, folder: grant?.folder })) return { ok: false, reason: 'ungranted', sent: false };
+  const key = grantKey(op, request);
+  if (key && !takeGrant(grant?.token, { ...key, folder: grant?.folder })) return { ok: false, reason: 'ungranted', sent: false };
   const service = readService(serviceFile(env, home));
   if (!service.route) return { ok: false, reason: service.failure, sent: false };
-  const { path: route, json } = spec.request(request);
-  const { status, page } = await requestPage(service.route, route, { ms, limit: ANSWER_CAP, method: 'POST', json }, call);
+  const { path: route, method, json } = spec.request(request);
+  const { status, page } = await requestPage(service.route, route, { ms, limit: ANSWER_CAP, method, json }, call);
   if (page === null) {
     const reason = failureOf(status);
     return { ok: false, reason, sent: !REFUSED.has(reason) };
   }
-  const kept = spec.keep(page?.data, request);
+  const kept = spec.keep(page?.data, request, page);
   return kept ? { ok: true, ...kept } : { ok: false, reason: 'malformed', sent: true };
 }
 
-// The command line the compact route runs this file as: `node opencode-service.mjs <op> <request JSON>`, which prints
+// The command line both routes run this file as: `node opencode-service.mjs <op> <request JSON>`, which prints
 // serviceCall's answer as one line of JSON and exits 0, whatever the answer. Only the call's name and its checked
-// request travel as arguments; the grant's token and folder come in the environment (GRANT_ENV, GRANT_FOLDER_ENV), which
-// this process drops before the call, and the credential is read here, from the record, and never leaves this process.
+// request travel as arguments; a write's grant token and folder come in the environment (GRANT_ENV, GRANT_FOLDER_ENV),
+// which this process drops before the call, and the credential is read here, from the record, and never leaves this process.
 async function main([op, given]) {
   const grant = { token: process.env[GRANT_ENV], folder: process.env[GRANT_FOLDER_ENV] };
   delete process.env[GRANT_ENV];

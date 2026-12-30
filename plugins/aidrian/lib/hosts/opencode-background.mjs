@@ -1,0 +1,149 @@
+// OpenCode's background handoff route (docs/handoff.md#the-background-route): the start, stop and listing calls the
+// gate's `capabilities.handoffContinue` makes, over the running service's session routes. The gate (lib/handoff-continue.mjs)
+// and its held start (lib/session-start-gate.mjs) are synchronous, as Claude Code's `claude --bg` is, so each service
+// call runs as opencode-service.mjs's command line through `run`, spawnSync's shape, and its answer is the one line of
+// JSON that prints. The credential is read in that process from the service's record and never comes back: what
+// travels here is the call's name, its checked request and the fields serviceCall keeps of the answer.
+//
+// The new session's id and its first message's id are derived from the handing-off session and the first message the
+// gate wrote, which holds the brief's sha256, so a retry of either call names the same ones, and the service, which
+// returns an existing session or message unchanged, makes no second session and sends no second message. A session the
+// service already holds under that id in another folder is refused, never used.
+
+import { createHash } from 'node:crypto';
+import { statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { GRANT_ENV, GRANT_FOLDER_ENV } from '../write-grant.mjs';
+import { grantKey } from './opencode-grants.mjs';
+import { runCommand } from './process.mjs';
+
+const SERVICE = fileURLToPath(new URL('./opencode-service.mjs', import.meta.url));
+// One call's bound: the service call's own 10 seconds, and the start of a node process.
+const CALL_TIMEOUT = 20_000;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+const SESSION = /^ses[\w-]{1,125}$/u;
+const TITLE = /^[\w .@:\u00b7-]{1,100}$/u;
+// A session id of the service's shape, checked on a string alone, since RegExp's test turns any other value into text.
+const isSession = (value) => typeof value === 'string' && SESSION.test(value);
+const isFolder = (folder) => {
+  try {
+    return typeof folder === 'string' && path.isAbsolute(folder) && !CONTROL.test(folder) && statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
+};
+// The answers that say nothing reached the service, or that it refused the request: a write that ended so surely did
+// not happen. Any other failure, a timeout, a lost connection or an answer out of shape, may have happened.
+const REFUSALS = new Set(['unauthorized', 'not-found', 'refused', 'too-large']);
+
+// One service call, `op` with `request`, in a process of its own: serviceCall's answer, or `{ ok: false, reason:
+// 'no-answer', sent: true }` when the process gave none, since it may have sent the request before it ended. A write
+// (opencode-grants.mjs) first asks the gate's `authorize(message, session)` for a single-use grant under the key that
+// write names, and runs nothing without one: `{ ok: false, reason: 'ungranted', sent: false }`. The grant's token and
+// folder go to that process in its environment alone (lib/write-grant.mjs), and each try of a write asks for its own.
+export function serviceCallSync(op, request, { env, run = runCommand, authorize }) {
+  const key = grantKey(op, request);
+  let granted = {};
+  if (key) {
+    const grant = typeof authorize === 'function' ? authorize(key.message, key.session) : null;
+    if (typeof grant?.token !== 'string' || typeof grant.folder !== 'string') return { ok: false, reason: 'ungranted', sent: false };
+    granted = { [GRANT_ENV]: grant.token, [GRANT_FOLDER_ENV]: grant.folder };
+  }
+  const result = run(process.execPath, [SERVICE, op, JSON.stringify(request)], { timeout: CALL_TIMEOUT, env: { ...(env ?? process.env), ...granted } });
+  const line = String(result?.stdout ?? '').trim().split('\n').at(-1) ?? '';
+  try {
+    const answer = JSON.parse(line);
+    if (answer !== null && typeof answer === 'object' && typeof answer.ok === 'boolean') return answer;
+  } catch {
+    // No answer it can read: the process may have sent the request before it ended.
+  }
+  return { ok: false, reason: 'no-answer', sent: true };
+}
+
+// Whether a failed write surely did not happen: nothing was sent, or the service refused it.
+const surelyNot = (answer) => answer.sent === false || REFUSALS.has(answer.reason);
+
+// The ids the start uses for the new session and its first message, from the handing-off session and the first message.
+function startIds(session, prompt) {
+  const digest = createHash('sha256').update(`aidrian background start\u0000${session}\u0000${prompt}`).digest('hex');
+  return { id: `ses_aidrian${digest.slice(0, 24)}`, message: `msg_aidrian${digest.slice(24, 48)}` };
+}
+
+// The folder the service records the session `session` in, where the new session starts, and the agent and model it
+// runs, which the new one starts under: { cwd, own: { agent, model } }, or null when the service does not answer or
+// names no absolute folder. The gate's push preflight judges that folder and hands this answer back as `start`.
+export function startFolder({ session, env, run = runCommand }) {
+  if (!isSession(session)) return null;
+  const read = serviceCallSync('session', { session }, { env, run });
+  if (!read.ok || typeof read.directory !== 'string' || !path.isAbsolute(read.directory) || CONTROL.test(read.directory)) return null;
+  return { cwd: read.directory, own: { ...(read.agent ? { agent: read.agent } : {}), ...(read.model ? { model: read.model } : {}) } };
+}
+
+// Starts the session that resumes a brief, through the service: { id, session, name, cwd }, or { problem, uncertain }.
+// `start` is startFolder's answer, which the gate judged; without it the folder is read here. `hold({ cwd, known })`,
+// the gate's, files the pending mark that holds every session the service did not list as running, `known`, until the
+// new session's own mark is written: the session is created only after it, and created idle, so nothing runs before
+// its first message. Then the first message, `prompt`, starts its agent. A create that failed starts nothing, as no
+// message reached the session; a message that failed in a way that may still have reached it is sent once more under
+// the same id, and when that too gives no clear answer the start is uncertain. The session is named `<slug> · <chain>`.
+export function startBackground({ session, slug, chain, env, prompt, hold, start, run = runCommand, authorize }) {
+  if (!isSession(session)) return { problem: 'this session\'s id is not one the service names a session by' };
+  const place = start ?? startFolder({ session, env, run });
+  if (!place) return { problem: 'the service did not name the folder of this session, so no folder is known to start the new one in' };
+  // The service creates a session in a folder that is not there, so the start checks it first.
+  if (!isFolder(place.cwd)) return { problem: `the folder ${JSON.stringify(place.cwd)} is not a folder on this machine, so no session was started in it` };
+  // The gate's slug and chain always fit the title's shape; a caller that passes others starts nothing.
+  const name = `${slug} · ${chain}`;
+  if (!TITLE.test(name)) return { problem: `the session name ${JSON.stringify(name)} is not one the service is given` };
+  const { id, message } = startIds(session, prompt);
+  const active = serviceCallSync('active', {}, { env, run });
+  const known = active.ok ? active.ids : undefined;
+  if (typeof hold !== 'function' || !hold({ cwd: place.cwd, known })) {
+    return { problem: 'the gate could not record the pending mark that holds the new session as unattended until its own mark is written' };
+  }
+  const ask = { id, directory: place.cwd, title: name, ...(place.own ?? {}) };
+  const created = retried(() => serviceCallSync('create', ask, { env, run, authorize }));
+  if (!created.ok) return { problem: `the service did not create the new session (${created.reason})`, uncertain: false };
+  if (created.id !== id || created.directory !== place.cwd) {
+    return { problem: `the service already holds a session under the id ${id} in another folder, so none was started`, uncertain: false };
+  }
+  const sent = retried(() => serviceCallSync('prompt', { session: id, message, text: prompt }, { env, run, authorize }));
+  if (!sent.ok) return { problem: `the service did not take the new session's first message (${sent.reason})`, uncertain: !surelyNot(sent) };
+  return { id, session: id, name, cwd: place.cwd };
+}
+
+// A write, and the same write once more when its answer leaves open whether it happened: both name the same ids.
+function retried(write) {
+  const first = write();
+  return first.ok || surelyNot(first) ? first : write();
+}
+
+// Stops the agent of the started session `id`: whether the service answered, whether or not anything ran.
+export function stopBackground({ id, env, run = runCommand, authorize }) {
+  return isSession(id) && serviceCallSync('interrupt', { session: id }, { env, run, authorize }).ok;
+}
+
+// Whether the session a start record names runs no more: true when the service no longer holds it, or holds it idle
+// after its agent ran, its last stop after its last start; false while it runs or before its agent first ran; null
+// when the service gives no answer. Only true lets the gate start another session for the same handing-off session.
+export function sessionEnded({ id, session, env, run = runCommand }) {
+  const own = isSession(session) ? session : id;
+  if (!isSession(own)) return null;
+  const read = serviceCallSync('session', { session: own }, { env, run });
+  if (!read.ok) return read.reason === 'not-found' ? true : null;
+  const active = serviceCallSync('active', {}, { env, run });
+  if (!active.ok) return null;
+  if (active.ids.includes(own)) return false;
+  return Number.isFinite(read.busy) && Number.isFinite(read.idle) && read.idle >= read.busy;
+}
+
+// How the Human opens the session `id`: OpenCode's `--session` flag continues a session by its id (read from
+// `opencode --help` on 2.7.0).
+export const attachCommand = ({ id }) => `opencode --session ${id}`;
+export const attachLine = ({ id }) => `\`${attachCommand({ id })}\` opens it`;
+// How the Human stops a session the gate could not stop: this host has no command that stops one.
+export const stopLine = ({ id }) => `\`${attachCommand({ id })}\` opens it, where its work can be stopped`;
+// How the Human finds a session a start may have made, when the gate cannot name it.
+export const findLine = () => '`opencode session list` lists the sessions of this project, newest first, and `opencode --session <id>` opens one';

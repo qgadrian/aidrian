@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { defaultDocs, indexRows, initBucket, listTags, loadKnowledge, pluginTags, routeKnowledge, searchKnowledge } from './knowledge.mjs';
+import { defaultDocProblems, defaultDocs, indexRows, initBucket, listTags, loadKnowledge, pluginTags, routeKnowledge, searchKnowledge } from './knowledge.mjs';
 import { findProject, noProjectMessage } from './project.mjs';
 
 const USAGE = `usage: aidrian-knowledge <command> [--project DIR] [args]
@@ -81,6 +81,10 @@ function routed(buckets, config) {
   const known = [...new Set([...pluginTags(), ...listTags(buckets).map(([tag]) => tag)])].sort();
   const unknown = rest.filter((tag) => !known.includes(tag));
   if (unknown.length) fail(`unknown tag: ${unknown.join(', ')}\nknown tags: ${known.join(', ')}`);
+  // A default doc this install cannot write one a line is a route this command cannot give: it refuses, rather than
+  // printing the rest, since `coverage` would then call a session covered that never read the doc.
+  const problems = defaultDocProblems(rest, config.knowledge.defaults);
+  if (problems.length) fail(problems.join('\n'));
   return routeKnowledge(buckets, rest, config.knowledge.defaults);
 }
 
@@ -104,6 +108,8 @@ function coverageError() {
 function run() {
   const { buckets, config, project } = knowledge();
   const sourceOf = new Map(indexRows(buckets).map((doc) => [doc.path, doc.source]));
+  // One row a doc, in tab-separated fields, with every path as it is on disk, which a session opens and `coverage`
+  // compares: a path that would split the row into lines is refused by the index instead (docPath in knowledge.mjs).
   const line = (doc, ...columns) => [doc, ...columns, ...(sourceOf.get(doc) ? [sourceOf.get(doc)] : [])].join('\t');
 
   if (command === 'route') {

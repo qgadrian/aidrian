@@ -60,7 +60,8 @@ Use one bucket per owner, so each team edits its own folder and its own index.
 - `always`: docs every agent reads, for every task. Keep this list short; each doc costs context on every run.
   Every `always` doc also needs its entry in `docs`.
 - `docs`: one entry per doc in the bucket.
-  - `summary`: one line, at most 160 characters, saying what the doc covers. Search matches it, so name the topics.
+  - `summary`: one line saying what the doc covers, at most [`knowledge.summaryChars`](config.md#keys) characters, 160 by
+    default, and no control characters. Search matches it, so name the topics.
   - `tags`: the tags whose agents should read this doc. Optional; a doc with no tags is found by search.
 
 Doc paths are relative to `dir` and must stay inside it.
@@ -119,8 +120,12 @@ before writing, one concern per file and function, flat control flow, interfaces
 reading the facts before deciding, marked `SHORTCUT:` comments, and docs that state the contract.
 
 `aidrian-knowledge route code_style` lists it last, by its absolute path in the installed plugin, after every project doc
-tagged `code_style`. The project's docs win where the two conflict, so a project layers its own rules over the defaults,
-such as other size guidelines, without repeating the rest. A project with no `code_style` docs routes to the default alone.
+tagged `code_style`. That path has to be one a session can read off a route and open, so where the plugin is installed
+under a folder whose name holds a control character, U+2028 and U+2029 among them, `route` refuses the tag instead of
+printing a route without the doc, and `coverage` answers `error` rather than calling a session covered for a doc it
+could not name; `route` prints which doc and why. The project's docs win where the two conflict, so a project layers its own rules over the defaults,
+such as other size guidelines, without repeating the rest. A project with no `code_style` docs routes to its `always`
+docs and the default.
 
 To turn it off, set [`knowledge.defaults.codeStyle`](config.md#keys) to `false` in `config.json`.
 That flag is the way to opt out: an `always` doc that says to ignore the defaults still leaves them in the route.
@@ -154,8 +159,9 @@ aidrian-knowledge index --json         # {"root":"…","docs":["…"]} for a rea
 aidrian-knowledge init docs            # draft .aidrian/knowledge/docs.json for the docs folder
 ```
 
-`route` fails on a tag that neither the plugin's agents nor the project's buckets use, so a typo never loads only the `always` docs.
-A plugin tag the project does not define is fine: it loads nothing beyond the `always` docs.
+`route` fails on a tag that neither the plugin's agents nor the project's buckets use, so a typo never loads only the `always` docs,
+and on a tag whose shipped default doc this install cannot name, with nothing on stdout either way.
+A plugin tag the project does not define is fine: it loads nothing beyond the `always` docs and any shipped default of that tag.
 Then `route`, like `tags` with no tag in use, says so on stderr and still exits 0.
 
 `search` ranks first the docs that match the most distinct words, wherever each one matches.
@@ -206,11 +212,15 @@ from the declaration and writes no record. Coverage does not prove that anyone r
 For each index it fails when the file is malformed, its name is not a valid id, `dir` does not exist or is not a folder inside the project,
 a path leaves its bucket, or a key is unknown.
 A symlink fails too when it leads an index or a bucket outside the project, or a doc outside its bucket.
+A control character in a doc's file name, in a local source's folder name, or in a summary, such as a tab, a line break
+or a terminal escape, fails as well, and `init` writes no index while a folder holds such a name, so the same command
+works once the file is renamed: `route`, `search` and `index` write one doc a line, in tab-separated fields, and a
+session opens the path it reads there, so a field that would be a row of its own is refused where the index names it.
 It warns, and still passes, on a tag outside the [tags](../plugins/aidrian/skills/knowledge/SKILL.md#tags) the plugin's agents ask for,
 with the closest one when the tag looks like a typo, and on a `description` still `Docs in <dir>.` from `init`.
 A note counts the docs with no tags that are not `always`: no agent routes to them.
 It also fails when a `.md` file in a bucket has no entry in `docs`, because no agent would ever find it,
-when a summary is empty, longer than 160 characters, or more than one line, and when an `always` doc has no entry in `docs`.
+when a summary is empty, longer than `knowledge.summaryChars`, or more than one line, and when an `always` doc has no entry in `docs`.
 It warns when the `always` docs together, a tagged doc, or an untagged doc where `untaggedDocBytes` is set, pass the
 [knowledge budgets](config.md#knowledge-budgets), and fails when the `always` docs pass twice theirs.
 Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warnings is an error instead
@@ -221,8 +231,16 @@ Where `knowledge.budgets.enforce` is `"fail"`, as it is here, each of those warn
   so a pinned doc may only shrink. `docs/contributing.md` is such a doc here: over budget, pinned, and passing.
 - The `always` total above `alwaysBytes` is an error with no exception. A pin reaches the pinned doc's own budget only,
   so a pinned `always` doc still counts in full toward that total, and the check fails on it even at its pin.
-The 160-character summary limit is no budget and `enforce` does not reach it: it is an index error either way, so
-`aidrian check` fails on a 161-character summary even with no `knowledge` block at all.
+The summary limit, [`knowledge.summaryChars`](config.md#keys), is no budget and `enforce` does not reach it: it is an
+index error either way, so `aidrian check` fails on a summary one character past it even with no `knowledge` block at all.
+Because it has no warn mode and nothing pinned, the check reports the room left under it on a `summaries:` line of its
+own, with the longest summary of every bucket, the limit, and the characters left: a summary is reworded whenever its
+doc gains a topic, often in a change that has nothing to do with the index, and that line is what tells such a change
+the limit is one word away.
+A summary at the limit has two ways on: a word already in the doc's path or in one of its tags still matches without it,
+because search reads all three, though the doc then scores a point lower and `search` gives the best eight by default, so
+it can drop out of a crowded search's results, where `search --all` still lists it; or the project raises
+`knowledge.summaryChars`, which the error names.
 
 ## Indexing a repository that has docs but no buckets
 
@@ -237,7 +255,7 @@ wrote .aidrian/knowledge/docs.json: 3 docs in docs, each with a drafted summary 
 next: correct the summaries, add tags and "always" docs, then run aidrian check
 ```
 
-The bucket id is the folder's name. Each drafted summary is the doc's first heading and first sentence, cut to 160 characters:
+The bucket id is the folder's name. Each drafted summary is the doc's first heading and first sentence, cut to `knowledge.summaryChars`:
 
 ```json
 {

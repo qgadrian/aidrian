@@ -62,7 +62,7 @@ In a group such as `github`, set only the keys you change; the others keep their
   "docs": { "wrapLimit": 155 },
   "testing": { "fullSuite": ["npm test", "npm run test"], "changedCommand": null, "changedAlso": [], "pushFirstMinutes": 0 },
   "terms": { "file": null },
-  "knowledge": { "budgets": { "alwaysBytes": 16384, "taggedDocBytes": 24576, "untaggedDocBytes": null, "enforce": "warn", "baseline": {} }, "defaults": { "codeStyle": true } },
+  "knowledge": { "budgets": { "alwaysBytes": 16384, "taggedDocBytes": 24576, "untaggedDocBytes": null, "enforce": "warn", "baseline": {} }, "summaryChars": 160, "defaults": { "codeStyle": true } },
   "skills": { "descriptionChars": 160, "listingBytes": 9216 },
   "session": { "handoff": { "mode": "ask", "costRatio": 2, "maxTokens": 0, "continue": "none", "maxChain": 3, "resumeTokens": null, "models": {} } },
   "lessons": { "auto": true, "maxOpen": 20, "maxAgeDays": 14 },
@@ -203,6 +203,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `knowledge.budgets.untaggedDocBytes` | The bytes one untagged knowledge doc may have; `null`, the default, sets no cap: [Knowledge budgets](#knowledge-budgets). |
 | `knowledge.budgets.enforce` | What a doc over budget does: `"warn"`, the default, prints a warning; `"fail"` fails `aidrian check` and `aidrian lint budget`: [Enforcing the budgets](#enforcing-the-budgets). |
 | `knowledge.budgets.baseline` | The docs over budget when `"fail"` came on, each pinned at the size it has now and may not pass, as `{ "<doc path>": <bytes> }`: [Enforcing the budgets](#enforcing-the-budgets). |
+| `knowledge.summaryChars` | The longest `summary` an index entry may have, 160 by default; past it `aidrian check` fails: [Knowledge budgets](#knowledge-budgets). |
 | `knowledge.defaults.codeStyle` | `false` takes the plugin's [default code-style doc](knowledge.md#default-code-style) out of every `code_style` route. `true`, the default, lists it after the project's own `code_style` docs, which win where they conflict. |
 | `skills.descriptionChars` | The longest skill or agent description, in characters (`aidrian lint skills` and `agents`). |
 | `skills.listingBytes` | The most bytes all skill names and descriptions may add up to (`aidrian lint skills`). |
@@ -2253,8 +2254,18 @@ Every session and subagent reads the `always` docs, and `aidrian-knowledge route
 - Each doc with no tag: a warning above `untaggedDocBytes`, when it is set. An agent reads such a doc whole once search
   finds it, so a project whose references grow can cap them too. It is `null` by default, with no cap.
 
-Under the default `"enforce": "warn"`, the warnings print on stderr, and the check still passes. `aidrian check` prints the `always` total on its last line;
-the warning below is one line, wrapped here:
+One limit beside them is not a budget at all: `summaryChars`, the characters one index `summary` may have, 160 by
+default. A summary past it is an index validity error, like a summary on two lines, so `"enforce"` does not reach it and
+nothing is pinned: `aidrian check` fails at one character over, in whatever change reworded the summary. Two things keep
+that from being a cliff. The check prints a `summaries:` line of its own, with the longest summary of every bucket, the
+limit, and the characters left under it, so a session sees the room before it spends it. And a project whose summaries need more room
+raises the key, in one line a reviewer sees, instead of cutting words that `aidrian-knowledge search` matches — though a
+word already in the doc's path or in one of its tags still matches without it, since search reads all three.
+Taking it out costs the point the summary match adds, and `search` gives the best eight by default, so the doc can drop
+out of a crowded search's results, where `search --all` still lists it: a word that only the summary carries stays.
+
+Under the default `"enforce": "warn"`, the warnings print on stderr, and the check still passes.
+`aidrian check` prints the `always` total and, on the line after it, the summary room; the warning below is one line, wrapped here:
 
 ```console
 $ aidrian check
@@ -2263,6 +2274,7 @@ warning: docs/knowledge/engineering/sync-protocol.md: 41230 bytes, over knowledg
 ok: .aidrian (2 buckets, 8 docs)
 state: /home/you/.local/state/aidrian/projects/notes-1a2b3c4d
 budget: 2479 of 16384 always-doc bytes (engineering 2479, product 0)
+summaries: longest 148 of 160 characters ("docs/knowledge/engineering/sync-protocol.md", 12 characters left)
 ```
 
 ### Enforcing the budgets

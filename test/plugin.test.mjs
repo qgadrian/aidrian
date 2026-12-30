@@ -8,6 +8,7 @@ import test from 'node:test';
 
 import { parse } from 'yaml';
 
+import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { decisionClasses, VOCAB_PATH } from '../plugins/aidrian/lib/decisions.mjs';
 import { backgroundPrompt, continuationContext } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { pluginTags } from '../plugins/aidrian/lib/knowledge.mjs';
@@ -28,6 +29,8 @@ const json = (rel) => JSON.parse(readFileSync(path.join(ROOT, rel), 'utf8'));
 const VOCABULARY = pluginTags();
 // Both hosts list every agent and skill description in every session, used or not. Say when to use it, nothing more.
 const MAX_DESCRIPTION = 160;
+// This repository's own index summary limit, so the cases below follow knowledge.summaryChars, not a restated number.
+const SUMMARY_CHARS = json('.aidrian/config.json').knowledge?.summaryChars ?? DEFAULTS.knowledge.summaryChars;
 
 test('both marketplaces publish the same plugin, and both plugin manifests agree', () => {
   const claudeMarket = json('.claude-plugin/marketplace.json');
@@ -1329,17 +1332,17 @@ test('a reused ledger reaches what a settled marker means, the handoff carries t
   assert.match(flat('docs/dispatch-log.md'), row);
   assert.match(readFileSync(path.join(PLUGIN, 'lib/decisions-cli.mjs'), 'utf8'), /`quorum route` and `quorum provisional` add `resolve`'s/);
   const { docs } = JSON.parse(readFileSync(path.join(ROOT, '.aidrian/knowledge/10-harness.json'), 'utf8'));
-  // Each summary keeps the words a search for its surface uses, within the 160 characters an index summary holds.
+  // Each summary keeps the words a search for its surface uses, within the characters knowledge.summaryChars allows.
   for (const words of ['config.json', 'autoStart', 'projectRun', 'next', 'maxPersonas', 'allWidths', 'items', 'diff', 'result', 'report', 'released', 'preflight']) assert.ok(docs['config.md'].summary.includes(words), `config.md summary: ${words}`);
   for (const words of ['check, lint', 'quorum route', 'quorum provisional', 'decision markers', 'decisions list/set', 'local sources', 'migrating']) assert.ok(docs['project-folder.md'].summary.includes(words), `project-folder.md summary: ${words}`);
   for (const words of ['ingest', 'quiet', '--accept', 'lateRoundFrom', 'merge trust']) assert.ok(docs['review.md'].summary.includes(words), `review.md summary: ${words}`);
   // Worktrees are searched through the working agreement's summary, which every session reads anyway.
   assert.ok(docs['working-agreement.md'].summary.includes('worktrees'), 'working-agreement.md summary: worktrees');
-  for (const file of ['config.md', 'project-folder.md', 'review.md']) assert.ok(docs[file].summary.length <= 160, `${file} summary: ${docs[file].summary.length} characters`);
+  for (const file of ['config.md', 'project-folder.md', 'review.md']) assert.ok(docs[file].summary.length <= SUMMARY_CHARS, `${file} summary: ${docs[file].summary.length} of ${SUMMARY_CHARS} characters`);
   // The shell-init command of Replacing the terminal is found through the handoff doc's summary, and the state folder's
   // write rule through the project folder doc, whose Local state links it, since the hooks doc's summary is full.
   for (const words of ['shell-init', '--wrap', 'terminal']) assert.ok(docs['handoff.md'].summary.includes(words), `handoff.md summary: ${words}`);
-  assert.ok(docs['handoff.md'].summary.length <= 160, `handoff.md summary: ${docs['handoff.md'].summary.length} characters`);
+  assert.ok(docs['handoff.md'].summary.length <= SUMMARY_CHARS, `handoff.md summary: ${docs['handoff.md'].summary.length} of ${SUMMARY_CHARS} characters`);
   assert.match(flat('docs/project-folder.md'), /\(hooks\.md#the-state-folder\)/u);
 });
 

@@ -14,7 +14,7 @@ import { isDirectory, isWithin, linksOutside, readJson } from './fs.mjs';
 import { checkoutRoots, isIgnored, runGit } from './git.mjs';
 import { hooksPathProblem } from './hooks-path.mjs';
 import { HOSTS } from './hosts/index.mjs';
-import { checkBudgets, indexRows, loadKnowledge, tagWarnings } from './knowledge.mjs';
+import { checkBudgets, indexRows, loadKnowledge, summaryRoom, tagWarnings } from './knowledge.mjs';
 import { findProject, noProjectMessage, projectAt, projectId, stateDir, worktreesDir } from './project.mjs';
 import { readiness, readinessLine, readinessProblems } from './readiness.mjs';
 import { ROUTED_DOMAINS } from './quorum.mjs';
@@ -187,7 +187,10 @@ export const commands = {
         const docs = indexRows(own).length;
         return `${source.label} (${own.length} bucket${own.length === 1 ? '' : 's'}, ${docs} doc${docs === 1 ? '' : 's'})`;
       });
-      console.log(`ok: ${counts.join(', ')}\nstate: ${stateDir(project, { config })}\nbudget: ${budgets.summary}\n${readinessLine(ready)}`);
+      // The summary limit is no budget: `knowledge.budgets.enforce` does not reach it and nothing about it is pinned, so
+      // the room left under it is its own line rather than more of the `budget:` one, which is bytes and pins alone.
+      const room = summaryRoom(buckets, config.knowledge.summaryChars);
+      console.log(`ok: ${counts.join(', ')}\nstate: ${stateDir(project, { config })}\nbudget: ${budgets.summary}\nsummaries: ${room}\n${readinessLine(ready)}`);
       return 0;
     },
   },

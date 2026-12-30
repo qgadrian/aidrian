@@ -1,7 +1,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -279,6 +279,62 @@ test('a doc from a local source prints its absolute path and, last, its source; 
   assert.equal(clash.status, 1);
   assert.match(clash.stderr, new RegExp(`\n${source}/knowledge/docs\\.json: bucket "docs" is already defined by \\.aidrian/knowledge/docs\\.json\n$`));
   assert.equal(run(['route', 'testing'], project).status, 1);
+});
+
+test('no index names a doc whose file name holds a tab or a line break, so every row of route, search and index is one line', (t) => {
+  const project = tempProject(t);
+  // Such a name is what would split one doc's row into fields and rows a reader cannot tell from real ones, and a
+  // session opens the path it reads there, so the index refuses the name rather than the output disguising it.
+  const index = path.join(project, '.aidrian/knowledge/docs.json');
+  const entry = (summary) => ({ summary, tags: ['testing'] });
+  const raw = { dir: 'docs', description: 'The docs.', always: [], docs: { 'guides/deploys.md': entry('Deploys.'), 'guides/long.md': entry('Long.'), 'guides/untitled.md': entry('Untitled.') } };
+  writeFileSync(index, JSON.stringify(raw));
+  // process-proof: the rows a session reads are this command's own stdout, one line a doc.
+  const rows = (args) => run(args, project).stdout.trim().split('\n').filter(Boolean);
+  const before = { route: rows(['route', 'testing']), index: rows(['index']) };
+  assert.equal(before.route.length, 3, 'the project starts with three docs no name can split');
+  writeFileSync(path.join(project, 'docs/guides/a\tb\nc.md'), '# Habits\n');
+  raw.docs['guides/a\tb\nc.md'] = { summary: 'Habits.', tags: ['testing'] };
+  writeFileSync(index, JSON.stringify(raw));
+  // process-proof: the refusal a session meets is this command's own exit code and stderr.
+  const refused = run(['route', 'testing'], project);
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /docs\.json: "docs": "docs\/guides\/a\\tb\\nc\.md" has a control character in its name, which every command that lists docs would write into a line of its own: rename the file/u);
+  assert.equal(refused.stdout, '', 'and it prints no row at all');
+  // Renaming the file is the way on, and every row is then one line again, as it was.
+  renameSync(path.join(project, 'docs/guides/a\tb\nc.md'), path.join(project, 'docs/guides/abc.md'));
+  raw.docs['guides/abc.md'] = raw.docs['guides/a\tb\nc.md'];
+  delete raw.docs['guides/a\tb\nc.md'];
+  writeFileSync(index, JSON.stringify(raw));
+  assert.deepEqual(rows(['route', 'testing']), [...before.route, 'docs/guides/abc.md'], 'one line a doc');
+  assert.deepEqual(rows(['index']).length, before.index.length + 1);
+  assert.equal(readFileSync(path.join(project, rows(['route', 'testing']).at(-1)), 'utf8'), '# Habits\n', 'and the routed path opens the file');
+});
+
+test('a copy of this plugin under a folder whose name holds a tab routes no default doc: route and coverage both refuse', (t) => {
+  const project = tempProject(t);
+  const entry = (summary, tags = []) => ({ summary, tags });
+  const docs = { 'guides/deploys.md': entry('Deploys.', ['code_style']), 'guides/long.md': entry('Long.'), 'guides/untitled.md': entry('Untitled.'), 'README.md': entry('Start.') };
+  writeFileSync(path.join(project, '.aidrian/knowledge/docs.json'), JSON.stringify({ dir: 'docs', description: 'The docs.', always: [], docs }));
+  // The path of the plugin's own code-style doc comes from where the plugin is installed, which a run cannot change, so
+  // the case installs a copy of what the commands read under such a folder: only that folder differs from this one.
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-install-')));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const installed = path.join(home, 'plug\tin');
+  for (const rel of ['bin', 'lib', 'skills/knowledge']) {
+    mkdirSync(path.join(installed, path.dirname(rel)), { recursive: true });
+    cpSync(path.join(ROOT, 'plugins/aidrian', rel), path.join(installed, rel), { recursive: true });
+  }
+  // process-proof: the install the commands read is resolved from the binary's own folder, so only this copy's binary has it.
+  const copied = (args) => spawnSync(path.join(installed, 'bin/aidrian-knowledge'), args, { cwd: project, encoding: 'utf8', input: '{"loaded_docs":[]}' });
+  // process-proof: route's own exit code, and that its path stream stays empty, are read from the copy under that folder.
+  const routed = copied(['route', 'code_style']);
+  assert.equal(routed.status, 1, routed.stdout);
+  assert.match(routed.stderr, /this plugin's own code_style doc is left out: it is installed at "[^"]*plug\\tin[^"]*code-style\.md", whose name has a control character/u);
+  assert.equal(routed.stdout, '', 'and it prints no part of the route');
+  // process-proof: the JSON a session's reader parses is what the same copy writes on stdout for coverage.
+  const covered = copied(['coverage', 'code_style']);
+  assert.deepEqual([covered.status, JSON.parse(covered.stdout)], [2, { status: 'error', reason: 'invalid input or unresolved project' }], 'coverage says error, never covered');
 });
 
 // A project with a docs folder, an empty project folder, and the .gitignore lines `aidrian init` writes.

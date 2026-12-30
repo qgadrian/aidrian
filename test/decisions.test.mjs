@@ -12,6 +12,8 @@ import { findWrapViolations } from '../plugins/aidrian/lib/markdown-wrap.mjs';
 import { check as prBodyDeny } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+// This repository's own summary limit, so the case follows knowledge.summaryChars rather than restating a number.
+const SUMMARY_CHARS = JSON.parse(readFileSync(path.join(ROOT, '.aidrian/config.json'), 'utf8')).knowledge?.summaryChars ?? DEFAULTS.knowledge.summaryChars;
 const FLOOR = ['security', 'critical-flow', 'money', 'data-loss', 'unknown'];
 const ORDINARY = ['copy', 'layout', 'ordering', 'default-value', 'naming', 'module-boundary', 'backlog-rank', 'product-behaviour'];
 const NO = { storedData: false, external: false, pricingOrContract: false, reachesUsersUnreviewed: false };
@@ -604,7 +606,7 @@ test('the docs name both team keys, the changed default, each decision row, and 
 test('the knowledge index finds docs/config.md by the words a search for its decisions uses', () => {
   const { docs } = JSON.parse(readFileSync(path.join(ROOT, '.aidrian/knowledge/10-harness.json'), 'utf8'));
   const { summary } = docs['config.md'];
-  assert.ok(summary.length <= 160, `${summary.length} characters`);
+  assert.ok(summary.length <= SUMMARY_CHARS, `${summary.length} of ${SUMMARY_CHARS} characters`);
   for (const word of ['decisions', 'decision', 'authority', 'roles', 'auto-merge']) assert.ok(summary.includes(word), word);
 });
 

@@ -9,8 +9,15 @@ import { fileBytes, insidePath, isDirectory, isFile, isObject, joinedInside, lin
 
 const BUCKET_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TAG = /^[a-z][a-z0-9_]*$/;
-// Every summary is read in search results and in the index, so it stays one short line.
-const SUMMARY_MAX = 160;
+// What to do instead of cutting a word out of a summary, since search reads the path and the tags as well (searchKnowledge).
+// It still matches without the word in the summary, a point lower: `search` gives the best eight by default, so a doc
+// that matched on its summary as well can drop out of that list once the word comes out, which this says rather than
+// promising the word costs nothing. `search --all` lists every match either way.
+const ROOM = 'search matches a word of the path and of a tag as it matches one of the summary, so a word already in either still matches without it, a point lower, which can drop it from the eight hits search gives by default, though search --all still lists it';
+// The characters no doc path may hold: they would split one path a line into lines, or drive a terminal.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
+// A path as a diagnostic names it, quoted as JSON and with the characters JSON leaves raw escaped (screen-check.mjs).
+const quotedPath = (file) => JSON.stringify(file).replace(/[\u007f-\u009f\u2028\u2029]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 
 // Returns { config, buckets, errors, indexErrors, indexed, warnings } for a project from lib/project.mjs, reading every
 // knowledge source in order. `errors` also holds the problems of the root files and of config.json, so one call checks
@@ -36,9 +43,15 @@ export function loadKnowledge(project) {
     // Each error of a local source starts with the source, as the local sources file lists it.
     const own = [];
     const ownWarnings = [];
+    // A local source's docs leave with its own folder in front, and its label goes in every line about it: judged here,
+    // before an index of it is read, so no line carries the raw name and a source with no index is judged as well.
+    if (source.local && (CONTROL.test(source.base) || CONTROL.test(source.label))) {
+      errors.push(`${quotedPath(source.label)}: the source folder, ${quotedPath(source.base)}, has a control character in its name, which every command that lists docs would write into a line of its own: move it, and name the new folder where this source is listed`);
+      continue;
+    }
     if (!source.local || localVersion(source, own)) {
       for (const name of indexFiles(source, own)) {
-        const bucket = loadBucket(source, name, own, ownWarnings);
+        const bucket = loadBucket(source, name, own, ownWarnings, config.knowledge.summaryChars);
         if (!bucket) continue;
         const shown = source.local ? `${source.label}/${source.index}/${name}` : `${source.index}/${name}`;
         if (owners.has(bucket.id)) {
@@ -85,7 +98,9 @@ function indexFiles(source, errors) {
 }
 
 // Paths in errors are relative to the source; a local source's docs leave with absolute paths.
-function loadBucket(source, name, errors, warnings = []) {
+// `summaryChars` is the project's `knowledge.summaryChars`, which holds for a local source's docs as well: one session
+// reads both in one search result.
+function loadBucket(source, name, errors, warnings = [], summaryChars = DEFAULTS.knowledge.summaryChars) {
   const root = source.base;
   const scope = source.local ? 'its source' : 'the project';
   const file = `${source.index}/${name}`;
@@ -119,7 +134,7 @@ function loadBucket(source, name, errors, warnings = []) {
   } else {
     for (const [doc, entry] of Object.entries(raw.docs)) {
       const rel = docPath(root, dir, doc, `${file}: "docs"`, docs.map((known) => known.path), errors);
-      if (rel) docs.push({ path: rel, ...docEntry(entry, `${file}: "docs": ${rel}`, errors) });
+      if (rel) docs.push({ path: rel, ...docEntry(entry, `${file}: "docs": ${rel}`, errors, summaryChars) });
     }
     if (Object.keys(raw.docs).length === 0) errors.push(`${file}: "docs" lists no docs`);
   }
@@ -138,7 +153,9 @@ function loadBucket(source, name, errors, warnings = []) {
 
   for (const doc of markdownFiles(root, dir)) {
     if (doc !== `${dir}/README.md` && !docs.some((known) => known.path === doc)) {
-      errors.push(`${doc}: has no entry in ${file}; add it to "docs" with a summary, or delete it`);
+      // A name no index may hold has no entry it could be given: the way on is the name, not the index.
+      if (CONTROL.test(doc)) errors.push(`${quotedPath(doc)}: has a control character in its name, which no entry in ${file} may name: rename the file, or delete it`);
+      else errors.push(`${doc}: has no entry in ${file}; add it to "docs" with a summary, or delete it`);
     }
   }
 
@@ -214,6 +231,8 @@ export function indexedAlways(text, file) {
   return (raw.always ?? []).map((doc) => {
     const rel = bucketDoc(joinedInside(dir, doc));
     if (!rel) throw new Error(notInBucket(`${file}: "always"`, doc));
+    // The same name docPath refuses, so this reader and the check agree on which docs a session is held to.
+    if (CONTROL.test(rel)) throw new Error(`${file}: "always": ${quotedPath(rel)} has a control character in its name: rename the file`);
     return rel;
   });
 }
@@ -223,6 +242,10 @@ function docPath(root, dir, doc, where, seen, errors) {
   const rel = bucketDoc(insidePath(root, dir, doc));
   if (!rel) {
     errors.push(notInBucket(where, doc));
+  } else if (CONTROL.test(rel)) {
+    // Every command that lists docs writes one path a line, in tab-separated fields, and a session opens what it reads
+    // there: a name holding a tab or a line break would be a row of its own, so no index may name one.
+    errors.push(`${where}: ${quotedPath(rel)} has a control character in its name, which every command that lists docs would write into a line of its own: rename the file`);
   } else if (!isFile(path.join(root, rel))) {
     errors.push(`${where}: ${rel} does not exist`);
   } else if (seen.includes(rel)) {
@@ -234,18 +257,19 @@ function docPath(root, dir, doc, where, seen, errors) {
 }
 
 // Returns { summary, tags }, with only the valid parts, after adding any problem to `errors`.
-function docEntry(entry, where, errors) {
+// `summaryChars` is config.json `knowledge.summaryChars`, the longest summary this project allows.
+function docEntry(entry, where, errors, summaryChars) {
   if (!isObject(entry)) {
     errors.push(`${where} must be an object with "summary" and "tags"`);
     return { summary: '', tags: [] };
   }
   checkKeys(entry, ['summary', 'tags'], where, errors);
   let summary = entry.summary;
-  if (typeof summary !== 'string' || summary.trim() === '' || /[\t\n\r]/.test(summary)) {
+  if (typeof summary !== 'string' || summary.trim() === '' || CONTROL.test(summary)) {
     errors.push(`${where} needs a one-line "summary" of what the doc covers`);
     summary = '';
-  } else if (summary.length > SUMMARY_MAX) {
-    errors.push(`${where}: "summary" is ${summary.length} characters; keep it to ${SUMMARY_MAX}`);
+  } else if (summary.length > summaryChars) {
+    errors.push(`${where}: "summary" is ${summary.length} characters, over knowledge.summaryChars (${summaryChars}): ${ROOM}`);
   }
   if (!Array.isArray(entry.tags ?? [])) {
     errors.push(`${where}: "tags" must be a list of tags`);
@@ -268,10 +292,22 @@ const DEFAULT_DOCS = {
   codeStyle: { tag: 'code_style', path: path.join(import.meta.dirname, '../skills/knowledge/references/code-style.md') },
 };
 
-// The absolute paths of the default docs `tags` route to, leaving out each one whose flag in `defaults` is false.
-export function defaultDocs(tags, defaults = DEFAULTS.knowledge.defaults) {
-  const routed = Object.entries(DEFAULT_DOCS).filter(([name, row]) => tags.includes(row.tag) && defaults[name] !== false);
-  return routed.map(([, row]) => row.path);
+// The absolute paths of the default docs `tags` route to, leaving out each one whose flag in `defaults` is false, and
+// each whose path holds a control character: that path comes from where this plugin is installed, and a route writes one
+// doc a line for a session to open, so such a path would be a row of its own. `defaultDocProblems` says which were left.
+export function defaultDocs(tags, defaults = DEFAULTS.knowledge.defaults, shipped = DEFAULT_DOCS) {
+  return routedDefaults(tags, defaults, shipped).filter((row) => !CONTROL.test(row.path)).map((row) => row.path);
+}
+
+// One line a default doc this install cannot route, for the command that routes them to print. `shipped` is the table
+// above; a caller gives another only to read this rule over a path this install does not have.
+export function defaultDocProblems(tags, defaults = DEFAULTS.knowledge.defaults, shipped = DEFAULT_DOCS) {
+  return routedDefaults(tags, defaults, shipped).filter((row) => CONTROL.test(row.path)).map((row) =>
+    `this plugin's own ${row.tag} doc is left out: it is installed at ${quotedPath(row.path)}, whose name has a control character, and a routed path is written one a line and opened as it is; install the plugin under a path without one`);
+}
+
+function routedDefaults(tags, defaults, shipped) {
+  return Object.entries(shipped).filter(([name, row]) => tags.includes(row.tag) && defaults[name] !== false).map(([, row]) => row);
 }
 
 // The docs to read for `tags`, in bucket order: each bucket's "always" docs, then its docs per tag; then the plugin's
@@ -370,6 +406,20 @@ export function checkBudgets(root, buckets, { alwaysBytes, taggedDocBytes, untag
   return { problems, warnings, summary, always: { bytes: total, budget: alwaysBytes, buckets: Object.fromEntries(perBucket) }, pins };
 }
 
+// The line `aidrian check` prints for config.json `knowledge.summaryChars`: the longest summary of every bucket, the
+// limit, and the characters left. A summary is an index validity error once it passes the limit, with no warn mode and
+// nothing pinned, so the room left is reported on every run: a summary is reworded whenever its doc gains a topic, often
+// in a change that has nothing to do with the index, and this line is what tells that change the cliff is one word away.
+export function summaryRoom(buckets, summaryChars) {
+  const docs = indexRows(buckets);
+  const longest = docs.reduce((most, doc) => (doc.summary.length > most.summary.length ? doc : most), { path: null, summary: '' });
+  const left = summaryChars - longest.summary.length;
+  // This line is printed on success, so the path is quoted as JSON, as the other commands name a path (screen-check.mjs):
+  // a line break or an ESC in a doc's name cannot start a line of its own in the output of a check that passed.
+  const where = longest.path === null ? 'no doc indexed' : `${quotedPath(longest.path)}, ${left} character${left === 1 ? '' : 's'} left`;
+  return `longest ${longest.summary.length} of ${summaryChars} characters (${where})`;
+}
+
 // The docs that match `words`, best first. A doc that matches more of the distinct words ranks first, wherever each one
 // matches, so a doc whose summary names every word beats one that names a single word in both path and summary. Among
 // docs that match as many words, each word scores 2 when it is part of a tag, 1 when it is part of the path, and 1 when
@@ -398,6 +448,11 @@ export function searchKnowledge(buckets, words, limit = 8) {
 // would land in a committed index; it is left out, with a warning.
 export function initBucket(project, folder) {
   const { root } = project;
+  // The limit the drafts are cut to is the project's, so a config this call cannot read whole stops it: drafting against
+  // the default would write summaries the project's own limit then rejects, or cut text the project had room for.
+  const { config, errors } = loadConfig(project);
+  if (errors.length) throw new Error([...errors, 'nothing was written: run aidrian check'].join('\n'));
+  const { summaryChars } = config.knowledge;
   const rel = insidePath(root, '', folder);
   if (rel && !existsSync(path.join(root, rel))) {
     throw new Error(`${folder}: no such folder in the project; create it and add your docs (mkdir ${rel}), or pass the folder that holds them`);
@@ -409,13 +464,23 @@ export function initBucket(project, folder) {
   if (existsSync(path.join(root, file))) throw new Error(`${file} already exists; edit it instead`);
   const docs = {};
   const warnings = [];
+  // Nothing is written while a file name holds a control character: no index may name it, so an index written without it
+  // would stop every knowledge command until the file is renamed, and this command could not be run again.
+  const unnameable = markdownFiles(root, rel).filter((doc) => CONTROL.test(doc));
+  if (unnameable.length) {
+    throw new Error([...unnameable.map((doc) => `${quotedPath(doc)}: has a control character in its name, which no index may name: rename it`), 'nothing was written: rename those files and run this again'].join('\n'));
+  }
   for (const doc of markdownFiles(root, rel)) {
     if (linksOutside(root, doc, rel)) {
       warnings.push(`${doc}: links outside ${rel}; left out`);
       continue;
     }
-    const summary = draftSummary(readFileSync(path.join(root, doc), 'utf8')) || path.basename(doc, '.md');
-    docs[doc.slice(rel.length + 1)] = { summary, tags: [] };
+    // The limit and the one line hold for the file name a doc with no heading and no sentence falls back to, as they do
+    // for a draft read from the doc: either way the index this writes must pass the check that reads it, and a file name
+    // may be spaces alone. The name with its suffix is left then, which is never empty.
+    const name = doc.slice(rel.length + 1);
+    const drafted = draftSummary(readFileSync(path.join(root, doc), 'utf8'), summaryChars) || path.basename(doc, '.md');
+    docs[name] = { summary: cutTo(oneLine(drafted) || oneLine(name), summaryChars), tags: [] };
   }
   if (Object.keys(docs).length === 0) throw new Error([...warnings, `${rel}: has no .md files`].join('\n'));
 
@@ -424,8 +489,8 @@ export function initBucket(project, folder) {
   return { file, dir: rel, docs: Object.keys(docs).length, warnings };
 }
 
-// "Heading: first sentence.", one line, cut to SUMMARY_MAX. A draft for a person to correct.
-function draftSummary(text) {
+// "Heading: first sentence.", one line, cut to `summaryChars`. A draft for a person to correct.
+function draftSummary(text, summaryChars) {
   let heading = '';
   let sentence = '';
   let fenced = false;
@@ -441,8 +506,20 @@ function draftSummary(text) {
     sentence = /^.*?[.!?](?=\s|$)/.exec(prose)?.[0] ?? prose;
     break;
   }
-  const summary = [heading, sentence].filter(Boolean).join(': ').replace(/\s+/g, ' ');
-  return summary.length > SUMMARY_MAX ? `${summary.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : summary;
+  return cutTo(oneLine([heading, sentence].filter(Boolean).join(': ')), summaryChars);
+}
+
+// `text` as one field of one line: every run of whitespace, a tab or a line break included, becomes one space, every
+// other control character goes, and the ends are trimmed. A drafted summary is read from a doc, whose text may hold an
+// escape or a C1 control that no summary may have, and from a file name, which may hold the same.
+const oneLine = (text) => text.replace(/\s+/gu, ' ').replace(new RegExp(CONTROL.source, 'gu'), '').trim();
+
+// `text` within `summaryChars` characters, the last one an ellipsis where it was cut. The cut never splits a surrogate
+// pair: half a character counts against the limit like any other code unit, and search would show it as a replacement.
+function cutTo(text, summaryChars) {
+  if (text.length <= summaryChars) return text;
+  const end = /[\ud800-\udbff]$/u.test(text.slice(0, summaryChars - 1)) ? summaryChars - 2 : summaryChars - 1;
+  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 function writeJson(file, value) {

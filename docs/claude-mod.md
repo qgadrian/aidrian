@@ -27,7 +27,9 @@ gives the snapshot's line without it.
   three keys and `+N` for the rest, `ABC-12, ABC-15, #42, +2`.
   Two rows below them are `aidrian session snapshot` ([The snapshot](handoff.md#the-snapshot)): first the handoff verdict the Stop hook would give
   and the harness signals to act on, P1 lessons, provisional decisions, merged worktrees to clean, and untriaged
-  persona findings, then, last on that row, the progress of the local plan of this checkout,
+  persona findings, then, last on that row, the progress of the local plan of this checkout, or of the plan the session
+  marked where no checkout names one ([Plan progress](handoff.md#plan-progress)); two live plans it marked show no
+  plan, and put `progress` in the unavailable part below,
   `📋 implementing · 2/4 complete`: its phase word, then the measure that phase calls for
   ([What the row shows behind the phase word](handoff.md#the-plan-row)). It draws after the signals, so the
   ordering above it is untouched. Where the phase forces the fraction the measure is something else:

@@ -107,7 +107,8 @@ export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 102
 // it are never pulled. Within a group the rules are the shipped ones: a plan matches a checkout by path with its
 // `branch_name` as a refusal alone (namesCheckout), the `complete` plans are dropped where two or more match, two still
 // live refuse, and one plan matched through two candidates of one group is one plan, since the scan holds each entry of
-// `plans/` once.
+// `plans/` once. A marked group, `{ marked, listed }` (lib/session-plan-marks.mjs markedGroups), matches a plan by its
+// file name instead (markedIndex), with the same rules inside it; its record is read only once the scan holds a plan.
 // Null when no plan resolves: `plans/` is absent or empty, no plan's `workspace_decision` names a candidate, or no
 // group holds a candidate at all. That is unsupported, not failed, so nothing is named in `errors`: most sessions
 // have no plan, a readable plan that names another checkout has answered the question, a plan written in the
@@ -118,7 +119,7 @@ export const PLANS_SCAN = Object.freeze({ head: 4 * 1024, entries: 512, cap: 102
 // the `complete` ones are dropped, a selected plan whose own whole text no longer names the group that matched it or
 // whose own `complete` crossed between the two reads where that status selected it — both the file replaced between
 // those reads — a `plans/` that cannot be listed or that holds more entries than one scan reads, a `links.jsonl` the
-// groups could not be built from (planCheckouts), and a state folder inside a checkout or not the user's own (ownState
+// groups could not be built from (planCheckouts), a `plans.jsonl` of the session's own that cannot be read, and a state folder inside a checkout or not the user's own (ownState
 // and ownPath, which throw).
 // It starts no process: every candidate comes from the worktree list the worktrees section already read, the folder git
 // named for this one when the project was opened, and the rows the `links` section reads through the same reader.
@@ -128,11 +129,20 @@ export function progressSection(ctx, groups, errors) {
   // group, every plan of the scan, and the whole-text recheck of the one that matched (lib/fs.mjs placeIndex).
   const places = placeIndex();
   for (const group of groups) {
-    if (group.length === 0) continue;
+    const marked = Array.isArray(group) ? null : group;
+    if (marked === null && group.length === 0) continue;
     scan ??= planScan(ownPath(ctx, path.join(ownState(ctx), 'plans')));
     if (scan.unread) errors.add('progress');
-    const named = checkoutIndex(group, places);
-    const matched = scan.heads.filter(({ head }) => named(head) !== null);
+    // No plan in `plans/` can be named by a mark, so the record is not read: nothing it holds could change the answer.
+    if (marked !== null && scan.heads.length === 0) return null;
+    const names = marked?.marked() ?? null;
+    if (marked !== null && names === null) {
+      errors.add('progress');
+      return null;
+    }
+    if (names?.size === 0) continue;
+    const named = marked === null ? checkoutIndex(group, places) : markedIndex(names, marked.listed(), places);
+    const matched = scan.heads.filter(({ name, head }) => named(head, name) !== null);
     // Of two or more matching plans the `complete` ones are finished, so a live plan of the same candidates is the
     // session's. Two still left is the reader not knowing which plan is in force, which it says rather than counting the
     // wrong one's slices; never a tie-break by modification time, which records when any session last marked a slice,
@@ -160,7 +170,7 @@ function countedPlan(dir, { name, head }, selected, named, errors) {
   const read = readOwnFile(path.join(dir, name), { cap: PLANS_SCAN.cap });
   const facts = read === null ? null : factsOf(read.text);
   const reselected = selected && facts !== null && (facts.status === 'complete') !== (head.status === 'complete');
-  const checkout = facts === null ? null : named(facts);
+  const checkout = facts === null ? null : named(facts, name);
   if (facts === null || reselected || checkout === null) {
     errors.add('progress');
     return { plan: name, phase: null, slices: null, branch: null, checkout: null };
@@ -270,6 +280,18 @@ function checkoutIndex(group, places) {
     return real === null ? null : byFolder().get(real)?.find(allowed) ?? null;
   };
 }
+
+// Which checkout a plan of a marked group ties to, as `(plan, name) => checkout | null`: null when the plan's file name
+// `name` is not among `names`, the group's marks; else the checkout of `listed`, the worktree list's, that the plan's
+// own `worktree_path` spells, found as checkoutIndex finds one with the plan's `branch_name` refusing nothing, or
+// UNTIED where none does. A mark names the plan itself, not a folder whose ownership can lapse, so neither the path nor
+// the branch decides the match; the checkout serves the `review` section's tie alone, and an untied plan keeps its
+// fraction.
+function markedIndex(names, listed, places) {
+  const tie = checkoutIndex(listed, places);
+  return (plan, name) => (names.has(name) ? tie({ ...plan, branchName: null }) ?? UNTIED : null);
+}
+const UNTIED = Object.freeze({ path: null, branch: null });
 
 // Whether the plan and the checkout name different branches, each of them naming one.
 const otherBranch = (named, branch) => typeof named === 'string' && typeof branch === 'string' && named !== branch;

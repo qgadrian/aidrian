@@ -25,6 +25,7 @@ import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
 import { cachedValue } from './session-cached-value.mjs';
 import { LINKS, LINKS_MAX_BYTES, linksOf, sessionLinks, ticketsOf } from './session-links.mjs';
 import { planCheckouts } from './session-plan-checkouts.mjs';
+import { isPlanRow, PLANS, PLANS_MAX_BYTES } from './session-plan-marks.mjs';
 import { changesSummary, headBranchOf, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
@@ -40,7 +41,10 @@ export const FORGE_BUDGET_MS = 4000;
 export const MERGED_HEADS = Object.freeze({ name: 'merged-heads-cache.json', windowMs: 60_000, cap: 1024 * 1024 });
 export const PRS_CACHE = Object.freeze({ name: 'prs-cache.json', windowMs: 60_000, cap: 1024 * 1024 });
 // The session files the row reader reads, each with the most of the session's own it reads (lib/session-links.mjs).
-const ROW_FILES = Object.freeze({ [LEDGER]: LEDGER_MAX_BYTES, [LINKS]: LINKS_MAX_BYTES });
+const ROW_FILES = Object.freeze({ [LEDGER]: LEDGER_MAX_BYTES, [LINKS]: LINKS_MAX_BYTES, [PLANS]: PLANS_MAX_BYTES });
+// The row checks the snapshot adds to the reader's own, and the files whose rows name no repository, which an ancestor
+// hands down without the remotes read (lib/session-plan-marks.mjs).
+const ROW_CHECKS = Object.freeze({ [PLANS]: isPlanRow });
 
 // The longest text displayText keeps, in code points: a title, a name (a branch, an owner, a repository, a check, a
 // slug, or a ticket key), and a path or URL.
@@ -153,7 +157,7 @@ function snapshotOf({ cwd, session = null, transcript = null, ticketPrefixes = '
   const { project, state, checkouts, folder } = ctx;
   // What the handoff, prs, and tickets sections share: one store listing, one read of each session file and of the
   // remotes, and one of the change requests, for the prs section before the worktrees section spends the budget.
-  const links = validId ? sessionLinks({ state, checkouts, maxChain: ctx.config.session.handoff.maxChain, folder, session, cwd, files: ROW_FILES, forge: forgeFor(cwd), git: KILL, io }) : null;
+  const links = validId ? sessionLinks({ state, checkouts, maxChain: ctx.config.session.handoff.maxChain, folder, session, cwd, files: ROW_FILES, checks: ROW_CHECKS, unscoped: [PLANS], forge: forgeFor(cwd), git: KILL, io }) : null;
   if (validId && transcript !== null) section('handoff', () => handoffSection(ctx, links, session, transcript));
   const forge = forgeBudget(budgetMs);
   const changes = validId ? once(() => sessionChanges(ctx, links, cwd, forge, io)) : null;

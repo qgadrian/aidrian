@@ -1180,7 +1180,11 @@ A decision that changes what any slice must do is content, so it never goes in a
   [Claude mod's band](claude-mod.md#what-it-shows) show for the plan whose own `workspace_decision` names this checkout
   ([Plan progress](handoff.md#plan-progress)). Since the command checks nothing about who runs it, the count is of the
   slices a caller **declared** complete, which is how every surface words it; nothing there checks a slice's own marker,
-  and nothing in the snapshot writes one. The session record below names who ran a mark, and nothing reads it yet.
+  and nothing in the snapshot writes one.
+- A mark also makes the plan this session's for that section. The session record below names who ran it, and where no
+  checkout or created worktree resolves a plan, the plans the session marked resolve, then the plans of the sessions it
+  was handed off from ([A marked group matches by file name](handoff.md#marked-plans)). A marked plan stays this
+  session's until it is `complete`, so a session that marks a second live plan shows neither.
 - Exit 0 also appends `{ at, kind: "plan", plan }`, `plan` the plan's file name, to `plans.jsonl` in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),

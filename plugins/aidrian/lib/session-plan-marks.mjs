@@ -1,8 +1,9 @@
 // The plans a session marked: `plans.jsonl` in its session folder (lib/session-folder.mjs APPENDED_FILES), one row
 // `{ at, kind: "plan", plan }` for each `aidrian plan set` or `aidrian plan record` that exited 0 (lib/plan-cli.mjs),
-// `plan` the plan's file name in the state folder's `plans/`. Display data only: nothing reads it yet, and no hook,
-// gate, skill, or agent decides anything from it. docs/project-folder.md#marking-a-plan. This file names no host: the
-// caller gives the session its host named.
+// `plan` the plan's file name in the state folder's `plans/`. Display data only: the `progress` section of
+// `aidrian session snapshot` reads it, through markedGroups, and no hook, gate, skill, or agent decides anything from it.
+// docs/project-folder.md#marking-a-plan, docs/handoff.md#plan-progress. This file names no host: the caller gives the
+// session its host named.
 
 import { hasHidden } from './hidden-text.mjs';
 import { sessionFolder } from './session-folder.mjs';
@@ -36,3 +37,20 @@ export function recordPlanMark({ state, checkouts, session, plan, now = new Date
     return false;
   }
 }
+
+// The marked candidate groups the `progress` section tries after the checkout and link groups (lib/session-plan-checkouts.mjs
+// planCheckouts): the plans the session's own record names, then each handoff ancestor's handed-down rows, nearest
+// first, as `rows`, the snapshot's rowReader, gives them, each read only as its group is pulled. A group is
+// `{ marked, listed }`: `marked()` is the Set of plan file names its rows hold, one entry a name, null where the
+// session's own file cannot be read, and `listed()` the checkouts `{ path, branch }` git lists, which a marked plan's
+// review tie is taken from. No time orders the names: a row's `at` only cuts an ancestor's rows at its hop.
+export function* markedGroups(rows, listed) {
+  yield { marked: () => planNames(rows.own(PLANS)), listed };
+  for (let index = 0; ; index += 1) {
+    const group = rows.ancestor(index, PLANS);
+    if (group === null) return;
+    yield { marked: () => planNames(group), listed };
+  }
+}
+
+const planNames = (group) => (group === null ? null : new Set(group.map((row) => row.plan)));

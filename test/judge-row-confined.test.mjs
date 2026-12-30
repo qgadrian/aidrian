@@ -16,7 +16,10 @@ import { logPath, readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { projectAt, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { JUDGED_FOLDER, judgedFile } from '../plugins/aidrian/lib/review/judged-store.mjs';
+import * as judgeMarkLeaf from '../plugins/aidrian/lib/review/judge-mark.mjs';
+import * as judgeRowModule from '../plugins/aidrian/lib/review/judge-row.mjs';
 import { FORGE_DEADLINE_MS, readJudgeMark, writeJudgeRow } from '../plugins/aidrian/lib/review/judge-row.mjs';
+import * as standInModule from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { validateSnapshot } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markUnattended } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { WORK_FOLDERS } from '../plugins/aidrian/lib/unattended-write.mjs';
@@ -36,6 +39,36 @@ const ON = () => ({ on: true, why: 'the test turns it on' });
 const RESIDUAL = { flags: [], agent: 'aidrian:product-manager', judge: JUDGE, accept: acceptAll };
 const SECURE = { flags: ['--security'], agent: 'aidrian:security-engineer', judge: SECURITY_JUDGE, accept: acceptable, issue: SECURITY_ISSUE };
 const skipAsRoot = (t) => process.getuid?.() === 0 && (t.skip(`${SKIP_REQUIRES}a non-root user, since root reads and writes a file whatever its mode`), true);
+
+// Every relative specifier `file` names, in each of the four shapes one is written in: `import ... from`, `export ... from`,
+// a bare side-effect `import '...'`, and a dynamic `import('...')`. The first two match across lines, since a long member
+// list is wrapped. A specifier that is no relative path is another package's and reaches nothing of this plugin.
+function directImports(file) {
+  const source = readFileSync(file, 'utf8');
+  const specs = [
+    ...source.matchAll(/(?:^|\n)\s*import\s[\s\S]*?from\s*'([^']+)'/gu),
+    ...source.matchAll(/(?:^|\n)\s*export\s[\s\S]*?from\s*'([^']+)'/gu),
+    ...source.matchAll(/(?:^|\n)\s*import\s*'([^']+)'/gu),
+    ...source.matchAll(/import\(\s*'([^']+)'\s*\)/gu),
+  ].map(([, spec]) => spec);
+  return new Set(specs.filter((spec) => spec.startsWith('.')));
+}
+
+// Every module reachable from `entry`, by those same four shapes, the entry itself left out. A file it cannot read is
+// skipped rather than failing the walk: what the cases below assert is which modules are in the set, never its exact size.
+function reaches(entry) {
+  const seen = new Set();
+  const stack = [path.resolve(entry)];
+  while (stack.length) {
+    const file = stack.pop();
+    if (seen.has(file)) continue;
+    seen.add(file);
+    if (!existsSync(file)) continue;
+    for (const spec of directImports(file)) stack.push(path.resolve(path.dirname(file), spec));
+  }
+  seen.delete(path.resolve(entry));
+  return seen;
+}
 
 // Before each git call in an attempt's clone, the plugin reads the clone's own config with git (attempt-clone.mjs
 // cloneConfigProblem). No test here changes one, so git answers each such read once, within the file's child-process budget.
@@ -159,7 +192,8 @@ for (const [name, as, findings] of [['residual', RESIDUAL, [tableAccepted('R2-1'
     await s.judge(out.brief, as);
     assert.deepEqual(s.events(), ['stop', 'judge_brief', 'stop', 'dispatch']);
     const row = readLog(s.main, loadConfig(s.main).config).rows[1];
-    assert.deepEqual([row.session_id, row.prompt_sha256, row.brief_mark], [SESSION, createHash('sha256').update(out.brief).digest('hex'), `${name}-judge acme/notes#7 ${HEAD}`]);
+    assert.deepEqual([row.session_id, row.main_thread, row.prompt_sha256, row.brief_mark], [SESSION, true, createHash('sha256').update(out.brief).digest('hex'), `${name}-judge acme/notes#7 ${HEAD}`],
+      'the hook\'s row is the main thread\'s: it refused every call that named an agent id');
     const filed = await s.file(as.accept(out.brief), as);
     assert.deepEqual([filed.code, filed.out.status, filed.out.substitute.kind], [0, 'recorded', `${name}-filed`]);
     if (as !== RESIDUAL) return;
@@ -363,6 +397,41 @@ test('outside the sandbox the command writes the row itself, a failed append sti
   replayed(s, { session: SESSION });
   assert.equal(s.wrote(out.brief), false);
   assert.deepEqual(s.events(), ['rotate']);
+});
+
+// A second definition of any of these would pass a parser-only check and still change which agent the merge gate takes as
+// a judge: the gate reads a kind by object identity and by its stored `type` pattern (residual-filed.mjs judgeEvidence).
+test('one parser of the mark and one kind table: judge-mark.mjs holds them, and every other module reaches those same objects', () => {
+  for (const name of ['readJudgeMark', 'judgeMark', 'STAND_INS', 'RESIDUALS', 'SECURITY', 'RESIDUAL_FILED']) {
+    assert.equal(standInModule[name], judgeMarkLeaf[name], `${name} through the stand-in is the leaf's own object, not a copy`);
+  }
+  assert.equal(judgeRowModule.readJudgeMark, judgeMarkLeaf.readJudgeMark, 'the hook\'s module defines no second parser');
+  assert.equal(standInModule.STAND_INS.length, 2, 'the kind table is still the two kinds');
+  for (const kind of judgeMarkLeaf.STAND_INS) assert.equal(standInModule.STAND_INS.includes(kind), true, kind.kind);
+  // RESIDUAL_FILED is a string, so this is value equality and no more: a second module spelling the same literal would
+  // pass it. What a copy of it could not do is make a kind, which the identity of RESIDUALS and SECURITY above covers.
+  assert.equal(standInModule.RESIDUAL_FILED, judgeMarkLeaf.RESIDUAL_FILED, 'RESIDUAL_FILED through the stand-in is the leaf\'s own value');
+});
+
+// The point of the leaf, as its own header claims it: a hook parses a mark without the stand-in's graph. Asserted over
+// the whole reachable set, not over the leaf's own import lines, because a regex over those lines sees nothing of
+// `export ... from`, of a bare `import './heavy.mjs';`, or of an import wrapped across lines, which is how a long member
+// list is written — and any of the three would pull the graph back in while a line check still passed.
+test('judge-mark.mjs reaches none of the stand-in`s heavy graph, whatever shape an import there is written in', () => {
+  const lib = path.join(import.meta.dirname, '../plugins/aidrian/lib');
+  const leaf = reaches(path.join(lib, 'review/judge-mark.mjs'));
+  const standIn = reaches(path.join(lib, 'review/residual-filed.mjs'));
+  const named = (each) => path.join(lib, each);
+  // Each of these is reachable from the stand-in and from none of them does a hook learn what a mark names, so each is
+  // asserted on both sides: a case that only says "unreachable" would pass if the stand-in stopped reaching it too.
+  for (const heavy of ['forges/index.mjs', 'pr-auto-merge.mjs', 'review/state.mjs', 'project-run-guard.mjs']) {
+    assert.equal(standIn.has(named(heavy)), true, `${heavy} is reachable from the stand-in, so leaving it out is worth something`);
+    assert.equal(leaf.has(named(heavy)), false, `${heavy} must stay unreachable from the mark's own module`);
+  }
+  assert.equal(leaf.has(named('review/residual-filed.mjs')), false, 'above all, the stand-in itself');
+  assert.ok(leaf.size < standIn.size / 2, `the leaf reaches ${leaf.size} modules, the stand-in ${standIn.size}`);
+  // And the leaf's own direct imports are the one the header names, so the set above is not held by luck.
+  assert.deepEqual([...directImports(path.join(lib, 'review/judge-mark.mjs'))], ['../remotes.mjs']);
 });
 
 test('readJudgeMark: only a mark the command writes, spelled exactly so', () => {

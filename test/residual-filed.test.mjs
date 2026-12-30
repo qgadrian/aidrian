@@ -7,10 +7,15 @@ import test from 'node:test';
 // follow-up issue and a fresh product-manager judge, proven from the dispatch log, accepted it.
 // residual-filed-merge.test.mjs reads it at merge.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { logPath, readLog } from '../plugins/aidrian/lib/dispatch-log.mjs';
+import { owedRow } from '../plugins/aidrian/lib/dispatch-owed.mjs';
 import { briefMark, dispatchRow } from '../plugins/aidrian/lib/dispatch-rows.mjs';
+import { sessionIdentity } from '../plugins/aidrian/lib/hosts/index.mjs';
+import { JUDGED_FOLDER } from '../plugins/aidrian/lib/review/judged-store.mjs';
 import { stepAcceptedHeld } from '../plugins/aidrian/lib/review/findings.mjs';
 import { briefFor, judgeEvidence, residualFor, residualHash, residualsAt, RESIDUAL_FILED, verdictOf } from '../plugins/aidrian/lib/review/residual-filed.mjs';
 import { SUBSTITUTE_LABEL, substitutedRow } from '../plugins/aidrian/lib/review/round-cap-filed.mjs';
@@ -18,7 +23,7 @@ import { emptyState, readLocalState } from '../plugins/aidrian/lib/review/state.
 import { check as findingsFiled, RESIDUAL_REASON } from '../plugins/aidrian/lib/rules/findings-filed.mjs';
 import { CHECKS, HEAD, repo, TEAM, trailOf } from './merge-trust-fixture.mjs';
 import { runFixture } from './project-start-fixture.mjs';
-import { acceptAll, BASE_OID, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
+import { acceptAll, BASE_OID, ENV, fileResiduals, IDS, ISSUE, judged, JUDGE, received, RESIDUALS, SESSION, sha256, standIn, T0, tableAccepted } from './residual-filed-fixture.mjs';
 import { optIn, passedTrail, team } from './round-cap-filed-fixture.mjs';
 
 const stateOf = (edit) => {
@@ -151,6 +156,42 @@ test('aidrian pr file-residuals prints the brief, records it, then records the s
   assert.equal(briefFor(state, HEAD).base, BASE_OID);
   // A second brief for the head is refused: a head takes one judge only.
   await assert.rejects(fileResiduals(t, project, ['--brief'], { trail }), /the judge's brief of head abcdef1 was issued already/u);
+});
+
+// The command's own guarantee that its main thread ran it is lib/rules/findings-filed.mjs, a blocking Bash deny that a
+// host on its default nonblocking route never runs, so the row carries the answer instead, as the owed row does.
+test('the judge brief`s row carries main_thread as the owed row stamps it: the main thread`s true, a subagent`s false', async (t) => {
+  // A real checkout with real remotes and a real review record is what reaches the append the field is stamped in, and
+  // both runs below share this one repository.
+  // process-proof: the row the command really wrote carries the field its own host answer produced.
+  const r = repo(t, team());
+  const project = optIn(r, true);
+  const trail = passedTrail(r);
+  // Each run is a head no one reserved or judged yet: a fresh record, no log, and no one-time mark of the run before it.
+  const brief = async (env) => {
+    r.record(received());
+    rmSync(logPath(project), { force: true });
+    rmSync(path.join(path.dirname(logPath(project)), JUDGED_FOLDER), { recursive: true, force: true });
+    await fileResiduals(t, project, ['--brief'], { trail, env });
+    return readLog(project, loadConfig(project).config).rows.find((row) => row.event === 'judge_brief');
+  };
+  // The expectation comes from the shipped owed writer over the same host environment, never from a second copy of the
+  // rule written here: the two writers stamp one field and a later one spelled as, say, a truthiness test would answer
+  // differently on a host that names an agent `''` or `0` while a case keyed to a literal true and false still passed.
+  const owedSays = (env) => {
+    const { session, agent } = sessionIdentity(env);
+    return owedRow({ session, mainThread: agent === null || agent === undefined, repo: 'acme/notes', pr: 7, head: HEAD }).main_thread;
+  };
+  const agreed = async (env, expected, name) => {
+    const row = await brief(env);
+    assert.equal(row.main_thread, expected, name);
+    assert.equal(row.main_thread, owedSays(env), `${name}: the brief's row and the owed row answer the same for this host`);
+    return row;
+  };
+  await agreed(ENV, true, 'the session\'s main thread ran it');
+  const nested = await agreed({ ...ENV, CLAUDE_CODE_AGENT: 'aidrian:orchestrator' }, false, 'a subagent of the same session ran it, and its shell shares the session id');
+  assert.equal(nested.session_id, SESSION, 'which is why the field, not the id, tells them apart');
+  assert.doesNotMatch(JSON.stringify(nested), /orchestrator/u, 'whether the host answered an agent name, never the name');
 });
 
 test('aidrian pr file-residuals refuses, and records nothing, wherever the Human still decides', async (t) => {

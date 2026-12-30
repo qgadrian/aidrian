@@ -214,8 +214,16 @@ on fixtures, not in a live run.
 | Field | Meaning |
 | --- | --- |
 | `ts`, `session_id` | When the row was written, and the session that issued the brief, which must also dispatch the judge and record its verdict. |
+| `main_thread` | `true` when the session's main thread issued the brief, `false` inside a subagent: whether the host answered an agent name, never the name itself, exactly as [`dispatch_owed`](#dispatch_owed-when-a-reviews-dispatch-step-is-printed) stamps it. The hook's row is always `true`, since the hook refuses every call that names an agent id. A row written before the field has none. |
 | `brief_mark` | The brief's mark, as on the judge's `dispatch` row: `residual-judge` or, for [the security floor](config.md#the-security-floor), `security-judge`, then the repository, the pull request, and the head. |
 | `prompt_sha256` | The sha256 of the brief, never the brief. |
+
+**What `main_thread` cannot prove.** On a host whose adapter answers no agent name at all, as Codex's does, every row is
+minted `main_thread: true`, and what then keeps a subagent's row from the root session is that the subagent's shell
+carries a session id of its own. A host whose subagent shells inherit the root's session id and answer no agent name
+needs its adapter to answer one, not a weaker filter in whatever reads the row. [The residual
+floor](config.md#the-residual-floor) reads this field not at all: it proves the judge from `brief_mark` and
+`prompt_sha256`, and from the `main_thread` of the `dispatch` row that follows.
 
 ### `dispatch_owed`: when a review's dispatch step is printed
 

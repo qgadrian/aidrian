@@ -92,6 +92,7 @@ import { readUnattendedMark } from '../unattended-mark.mjs';
 import { cappedOn, followUp, issueRef, readCurrent } from './delegation.mjs';
 import { bodyAccepted, flagged, heldForHuman, isFindingId, LATE_ACCEPTED, noHigher, securedKey, severityOf, stepAcceptedHeld } from './findings.mjs';
 import { boundedReads } from './in-force.mjs';
+import { judgeMark, readJudgeMark, RESIDUAL_FILED, RESIDUALS, SECURITY, STAND_INS } from './judge-mark.mjs';
 import { isJudged, takeJudged } from './judged-store.mjs';
 import { baseMovedProblem } from './merge-trust.mjs';
 import { BOT_WAIT, boundedSolo, ceilingProblem, commentProblem, copiesOf, fileableAtCap, isSecurityFinding, readMerge, standInProblem, SUBSTITUTE_LABEL, substitutedRow, trailAccepts } from './round-cap-filed.mjs';
@@ -101,18 +102,15 @@ import { owed, publishState, sameCommit, SHA_REF, stateFromComment, summaryComme
 import { WAIVER_DEADLINE_MS } from './waiver.mjs';
 import { judgeHostProblem } from './waiver-stand.mjs';
 
-export const RESIDUAL_FILED = 'residual-filed';
+// The mark's grammar and the kind table live in a leaf of this module (judge-mark.mjs), so a hook reads a mark without
+// this graph, and are re-exported here so every importer keeps its path and every name stays one object.
+export { judgeMark, readJudgeMark, RESIDUAL_FILED, RESIDUALS, SECURITY, STAND_INS };
+
 // The highest peak severity of a residual the stand-in files and merges past.
 const RESIDUAL_CEILING = 'medium';
 // The most pull requests one project run merges on a stand-in of one kind, a sibling of waiver.mjs WAIVED_MERGES, counted
 // under the ledger's lock: past it, the issue is parked for the Human.
 export const STAND_IN_MERGES = 3;
-// The two kinds of stand-in. `judge` is the judge's agent, the plugin's or a project's, whose name a host gives in the
-// dispatch log as `type`; `accepts` the word of an acceptance; `label` a label of the issue beside SUBSTITUTE_LABEL.
-export const RESIDUALS = Object.freeze({ kind: RESIDUAL_FILED, name: 'residual', noun: 'residuals', flag: '', judge: 'product-manager', type: /^(?:aidrian[:-])?product-manager$/u, accepts: 'accept', label: null });
-export const SECURITY = Object.freeze({ kind: 'security-filed', name: 'security', noun: 'security findings', flag: ' --security', judge: 'security-engineer', type: /^(?:aidrian[:-])?security-engineer$/u, accepts: 'acceptable', label: 'security' });
-// The security kind first: the gate names one route at a time, and a refusal there leaves no other judge to spend.
-export const STAND_INS = Object.freeze([SECURITY, RESIDUALS]);
 const labelsOf = (kind) => [SUBSTITUTE_LABEL, ...(kind.label ? [kind.label] : [])];
 const SHA256 = /^[0-9a-f]{64}$/u;
 const FULL_SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/iu;
@@ -277,8 +275,6 @@ function decisionsFor({ reads, forge, trail, repo, host, pr, entries, commit, he
   return changed.length ? { problem: `the pull request changes ${changed.slice(0, 3).map((each) => JSON.stringify(each)).join(', ')}, a decision record or ADR, while it holds a finding a stand-in is asked for, which only the Human lets merge` } : base;
 }
 
-// The brief's first line: the dispatch log keeps it as the row's `brief_mark` (dispatch-rows.mjs briefMark).
-export const judgeMark = (kind, repo, pr, head) => `${kind.name}-judge ${String(repo).toLowerCase()}#${pr} ${String(head).toLowerCase()}`;
 // The folder the base branch's decision records are copied to for the judge, in the state folder's `tmp/`.
 const baseFolder = (kind, state, pr, head) => path.join(state, 'tmp', `${kind.name}-${pr}-${short(head).toLowerCase()}-base`);
 
@@ -763,7 +759,8 @@ export async function runFileResiduals(args, project, config, deps = {}) {
   const host = typeof view.url === 'string' ? hostOf(view.url) : null;
   const prefix = deps.prefix ?? knownPrefix(project.root);
   if (!host || prefix === null) throw new Error('cannot read the pull request\'s host, or the project\'s folder in the repository');
-  const session = sessionIdentity(env).session ?? null;
+  const { session: own, agent } = sessionIdentity(env);
+  const session = own ?? null;
   if (session === null) throw refuse('the host gives no session id, so the judge\'s dispatch cannot be confirmed');
   const trail = forge.reviewTrail(repo, pr, { host, paths: trailPaths(prefix) });
   const base = view.baseRefName;
@@ -823,9 +820,12 @@ export async function runFileResiduals(args, project, config, deps = {}) {
     // A confined issue session leaves the row to the hook (judge-row.mjs). Anywhere else the command takes the judge's
     // one-time mark, so no session of a run has the head judged again, then appends, and a failure of either throws. A
     // mark taken already refuses nothing here: this session may be running its own unprinted brief again (briefTaken).
+    // `main_thread` as owedRow stamps it (dispatch-owed.mjs): whether this host answered an agent name at all, never the
+    // name itself, so a subagent that reaches this command writes a row no session's Stop check reads as its own. A host
+    // that answers none mints every row main-thread, and only the subagent's own session id keeps it apart there.
     if (!confined) {
       takeJudged(project, config, mark);
-      appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, brief_mark: mark, prompt_sha256: hash });
+      appendEvent(project, config, { event: 'judge_brief', ts: at(), session_id: session, main_thread: agent === null || agent === undefined, brief_mark: mark, prompt_sha256: hash });
     }
     save(() => {
       briefFor(state, current, kind).printed = at();

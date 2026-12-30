@@ -73,11 +73,20 @@ function turnsOf(rows) {
   const turns = new Map();
   for (const row of rows) {
     if (row.event !== 'dispatch' || typeof row.agent_id !== 'string') continue;
-    const at = Date.parse(row.ts);
-    if (Number.isFinite(at)) turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), at - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0)]);
+    const start = turnStart(row);
+    if (start !== null) turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), start]);
   }
   for (const [key, starts] of turns) turns.set(key, starts.sort((a, b) => a - b));
   return turns;
+}
+
+// When a dispatch row's own turn began, or null when its time does not parse: its time less the wall time the host
+// reported for the call. Every reader of a turn, the stops and the ledger rows alike, keys it by this one number, so
+// the side that stores a stop and the side that looks one up never read the same turn differently.
+function turnStart(row) {
+  const at = Date.parse(row.ts);
+  if (!Number.isFinite(at)) return null;
+  return at - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0);
 }
 
 // The turn of `key` that a thing at `at` belongs to, or null: the newest turn of that agent at or before it, and the
@@ -105,14 +114,14 @@ function endTimes(rows, turns) {
     const key = `${agentKey(row)}\n${turn}`;
     ends.set(key, Math.min(ends.get(key) ?? Infinity, at));
   }
-  return (row) => ends.get(`${agentKey(row)}\n${Date.parse(row.ts)}`) ?? null;
+  return (row) => ends.get(`${agentKey(row)}\n${turnStart(row)}`) ?? null;
 }
 
 // The span of one turn, `[from, to)`, among its agent's turn starts: an agent with one turn owns everything it ever
 // recorded, and with more, each turn runs from its own start to the next turn's.
 function turnWindow(row, starts) {
-  if (starts.length < 2) return [-Infinity, Infinity];
-  const from = Date.parse(row.ts) - (Number.isFinite(row.duration_ms) ? row.duration_ms : 0);
+  const from = turnStart(row);
+  if (starts.length < 2 || from === null) return [-Infinity, Infinity];
   return [from, starts.find((start) => start > from) ?? Infinity];
 }
 
@@ -253,7 +262,7 @@ function runOf(row, { ledger, ledgerUnread, stopped, window, now }) {
 // a ledger row's folder is where that push ran, which a worktree removed, moved or switched to another task no longer
 // is, and reading a status there would show another branch's work as this one's. A branch git lists no checkout for is
 // a branch nobody is working in, whose commits are still read from its refs.
-function branchFacts(runs, read, trees) {
+function branchFacts(runs, read, { trees, listed }) {
   const facts = new Map();
   for (const { branches } of runs) {
     for (const branch of branches) {
@@ -261,7 +270,10 @@ function branchFacts(runs, read, trees) {
       if (facts.has(key)) continue;
       const cwd = trees.get(branch.branch) ?? null;
       const answer = read.branch ? read.branch({ ...branch, cwd }) ?? { ...UNREAD_BRANCH, failed: true } : UNREAD_BRANCH;
-      facts.set(key, { branch: branch.branch, repo: branch.repo, cwd, ...answer });
+      // With no list to read, a `cwd` of null is not "no checkout": nothing says whether a checkout of this branch
+      // holds uncommitted work, so the facts are short a read rather than complete.
+      const unlisted = read.worktrees && !listed;
+      facts.set(key, { branch: branch.branch, repo: branch.repo, cwd, ...answer, failed: answer.failed || Boolean(unlisted) });
     }
   }
   return facts;
@@ -276,10 +288,11 @@ function checkoutsNow(read, unread) {
     unread.add('the worktree list');
     return { trees: new Map(), listed: false, detached: 0 };
   }
-  const named = found.filter((tree) => readableBranch(tree.branch));
   // A checkout on no branch holds commits under no name this view compares, so it is read nowhere; the report counts
-  // them rather than leaving the gap unsaid.
-  return { trees: new Map(named.map((tree) => [tree.branch, tree.cwd])), listed: true, detached: found.length - named.length };
+  // them rather than leaving the gap unsaid. It is git's own answer that counts, `branch: null`, never a name this
+  // view's own check left out, which is a checkout on a branch all the same.
+  const named = found.filter((tree) => readableBranch(tree.branch));
+  return { trees: new Map(named.map((tree) => [tree.branch, tree.cwd])), listed: true, detached: found.filter((tree) => tree.branch === null).length };
 }
 
 // Each dispatch of the window with what it left behind, worst first (STATES, then a dispatch no stop ended, then the
@@ -309,7 +322,7 @@ export function summarizeDispatches(rows, { sinceMs = 0, session = null, now = D
     });
   });
   const answers = changesOf(runs, read);
-  const facts = branchFacts(runs, read, trees);
+  const facts = branchFacts(runs, read, { trees, listed });
   const told = runs.map((run) => {
     const branches = run.branches.map((branch) => facts.get(`${branch.repo}\n${branch.branch}`));
     const changes = changesFor(run, answers);

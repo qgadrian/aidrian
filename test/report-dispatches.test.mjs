@@ -310,7 +310,7 @@ const gitReader = (answers) => {
     calls.push(args.join(' '));
     return answers(args.join(' ')) ?? { status: 128, stdout: '', stderr: 'no answer' };
   };
-  return { calls, read: branchReader({ root: '/repo' }, { git, base: 'ba5e', origin: { host: 'github.com', path: 'owner/name' } }) };
+  return { calls, read: branchReader({ root: '/repo' }, { git, base: 'ba5e' }) };
 };
 
 const says = (stdout) => ({ status: 0, stdout, stderr: '' });
@@ -348,13 +348,41 @@ test('the git reader refuses a branch name git would refuse, and asks git nothin
   assert.deepEqual(calls, []);
 });
 
-test('a branch of another repository keeps its local facts and asks origin nothing', () => {
-  const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
+// A branch whose push destination is `url`, answered as git answers for a branch configured to push there.
+const pushingTo = (url, remote = 'fork') => (line) => ({
+  'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+  'rev-parse --symbolic-full-name fix/one@{push}': says(`refs/remotes/${remote}/fix/one\n`),
+  [`remote get-url --push ${remote}`]: url === null ? { status: 2, stdout: '', stderr: 'no such remote' } : says(`${url}\n`),
+  [`rev-parse --verify --quiet refs/remotes/${remote}/fix/one^{commit}`]: says('c0ffee'),
+  [`rev-list --count refs/remotes/${remote}/fix/one..refs/heads/fix/one`]: says('1\n'),
+  'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+}[line] ?? null);
+
+test('a branch is read against the remote it pushes to when that is the artifact\'s own repository', () => {
+  const { read } = gitReader(pushingTo('https://github.com/someone/fork.git'));
   const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
-  // Origin holds no copy of that remote's branch, so the commits it has are unread; the local branch is read as ever.
+  // The ledger row recorded a push to that fork, and that is where the branch pushes: its commits are read there.
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, true, 1, false]);
+});
+
+test('a branch that pushes somewhere other than the artifact\'s repository has its commits unread', () => {
+  const { calls, read } = gitReader(pushingTo('https://github.com/someone/fork.git'));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  // The row names one repository and the branch pushes to another, so no ref here answers for what it pushed.
   assert.deepEqual([facts.foreign, facts.local, facts.pushed, facts.unpushed, facts.failed], [true, true, null, null, false]);
-  assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
-  assert.ok(calls.includes('rev-parse --verify --quiet refs/heads/fix/one^{commit}'), calls.join('; '));
+  assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
+});
+
+test('a push destination git could not name leaves the commits unread, never read against another remote', () => {
+  const { read } = gitReader(pushingTo(null));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed], [true, null, null]);
+});
+
+test('a branch from the worktree list carries no repository, so its own destination answers for it', () => {
+  const { read } = gitReader(pushingTo('https://github.com/someone/fork.git'));
+  const facts = read({ branch: 'fix/one', cwd: null });
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed], [false, true, 1]);
 });
 
 test('a branch no longer in this checkout is read as gone, with nothing asked of its remote', () => {
@@ -570,4 +598,29 @@ test('a branch git lists no checkout for has no status read anywhere', () => {
   });
   // The folder the row named now holds another branch, so nothing of this branch is read there.
   assert.deepEqual(asked.find(([branch]) => branch === 'fix/hooks-refusal'), ['fix/hooks-refusal', null]);
+});
+
+test('a foreground dispatch\'s own stop ends it, whatever wall time the host reported', () => {
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_fore', 'A foreground slice', '2026-12-30T12:30:00.000Z', { background: false, status: 'completed', duration_ms: 600_000 }),
+    stop('ses_fore', '2026-12-30T12:29:00.000Z'),
+  ];
+  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
+  // The host writes the row when the call ends and the stop before it: both are of the one turn.
+  assert.equal(find(summary, 'ses_fore').ended_at, '2026-12-30T12:29:00.000Z');
+});
+
+test('with no worktree list, no dispatch settles on a checkout nobody read', () => {
+  const ledger = [pushRow('ses_stranded', 'fix/hooks-refusal', '2026-12-30T09:38:00.000Z')];
+  const summary = summaryOf({ ledger: () => ledger, worktrees: () => null, branch: () => pushed(), changes: (refs) => refs.map(() => null) });
+  const stranded = find(summary, 'ses_stranded');
+  assert.equal(stranded.state, 'unknown', 'a pushed branch whose checkout nobody read is not settled');
+  assert.equal(settled({ ...stranded, ended: true }), false);
+  assert.match(textOf(summary), /Partial: .*the worktree list could not be read/u);
+});
+
+test('a branch this view would not pass to git is no detached checkout', () => {
+  const summary = summaryOf({ worktrees: () => [{ branch: 'fix/hidden\u200b', cwd: '/w/odd' }, { branch: null, cwd: '/w/detached' }] });
+  assert.equal(summary.detached, 1);
 });

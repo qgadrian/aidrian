@@ -584,13 +584,14 @@ line counts them all.
   `branch.<name>.pushRemote`, `remote.pushDefault`, and then the branch's upstream: in a triangular setup a branch
   fetches from one remote and pushes to another, and whether work left this machine is a question about where it goes.
   `origin/<branch>` stands in only where the branch names none, and a read git did not answer leaves the remote state
-  unread.
+  unread. Whether that destination's own repository, as `git remote get-url --push` gives it, is the one the ledger row
+  recorded the push to is what decides a foreign artifact: a branch that pushes elsewhere, or whose destination cannot
+  be named, has its commits unread rather than counted against a ref that answers for another repository. A branch from
+  the worktree list carries no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
-  repository the forge answered with, which for a fork's branch is the parent. A branch of a repository other than
-  origin's, and of any repository at all when origin itself cannot be named, keeps its local facts — the branch here,
-  and its checkout's own state — while this checkout's refs say nothing about what that remote holds, so its commits
-  are unread and such a dispatch is never settled.
+  repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —
+  the branch here, and its checkout's own state — and the view never settles such a dispatch.
 - A branch's line carries every fact the readers confirmed beside the reads that failed, so a checkout whose status
   came back dirty says so even where the commit counts did not answer, and `git did not answer for the rest` closes
   such a line.
@@ -614,10 +615,10 @@ newline. The ledger carries only what its own writer could record
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
 `unpushed` until it is cleaned up; its pull request line says `merged` beside it.
-One residual stays, a place where the view reads less than it says and no cheap read tells the difference: a forge
-answer that resolved some refs and left others out of its data, which the adapter gives as the same `null` a branch with
-no pull request gives, so such a branch's draft state reads as none rather than unread. Telling the two apart is the
-adapter's to do, in the call that keeps the partial answer.
+Two residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
+same `null` a branch with no pull request gives, so such a branch's draft state reads as none rather than unread;
+telling the two apart is the adapter's to do, in the call that keeps the partial answer. And a branch checked out in two
+places at once, which git takes only with a forced checkout, is read in one of them, so work in the other is not read.
 
 ### When the report is incomplete
 

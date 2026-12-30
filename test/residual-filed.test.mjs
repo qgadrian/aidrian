@@ -188,7 +188,13 @@ test('a 64-hex head is refused as an argument and as the head the forge gives, b
   // to show for it.
   assert.equal(briefFor(readLocalState(r.project, 7), long), null);
   assert.equal(readLog(project, loadConfig(project).config).rows.some((row) => row?.event === 'judge_brief'), false);
-  assert.equal(isJudged(project, loadConfig(project).config, judgeMark(RESIDUALS, 'acme/notes', 7, long)), false);
+  // Both marks a run of either call could have taken. `runFileResiduals` keys the mark to `current`, the head the
+  // forge answers with, and never to `--head`: so the second call's mark is `long`, which its stub answers, and the
+  // first call's is the fixture's own HEAD, which the default stub answers — naming only the first would leave the
+  // argument-refusal path unwatched.
+  for (const head of [long, HEAD]) {
+    assert.equal(isJudged(project, loadConfig(project).config, judgeMark(RESIDUALS, 'acme/notes', 7, head)), false, head);
+  }
 });
 
 // The command's own guarantee that its main thread ran it is lib/rules/findings-filed.mjs, a blocking Bash deny that a

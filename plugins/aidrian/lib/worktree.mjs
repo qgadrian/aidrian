@@ -305,6 +305,15 @@ function rerun(dir, bootstrap) {
   return `sh -c ${shellQuote(`command cd ${shellQuote(dir)} || exit 1; ${bootstrap}`)}`;
 }
 
+// This project's own folder inside the new checkout `dir`: the place it holds in the checkout the command was called
+// from, carried over, since both checkouts hold the same tree. The checkout's top when the project is at the top, and
+// when the project folder lies outside that checkout, which no relative place describes.
+function projectIn(ctx, dir) {
+  const rel = path.relative(ctx.current, ctx.project.root);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) return dir;
+  return path.join(dir, rel);
+}
+
 // What to do about a new worktree whose `core.hooksPath` names nothing (hooks-path.mjs). The hooks folder a project
 // installs, such as husky's `.husky/_`, is git-ignored and built by that install, so it is in the main checkout and
 // not in a worktree that never ran it: the bootstrap is where a project puts that install, and a project that
@@ -317,13 +326,16 @@ function rerun(dir, bootstrap) {
 // quotes its own: the worktrees folder sits under a repository whose path a person chose, so a space in it would
 // arrive as two arguments, and prose around a command joins its last argument, where a sentence's own period would
 // name a folder that is not there and send the judging check up to the main checkout's project, which passes.
+// The check is given this project's own place in the new checkout, not the checkout's top: `aidrian check` searches
+// upward, so a repository whose project folder sits under a subdirectory would be judged by its root project, or by
+// none, while the worktree it was asked about still has no hooks.
 function hooksNextStep(ctx, dir, bootstrap) {
   const key = `git.worktrees.bootstrap in ${path.resolve(ctx.project.root, ctx.project.paths.config)}`;
   const run = bootstrap
     ? `Make ${key} install this checkout's git hooks, then run its new value inside ${dir}; the value configured now is the first line below.`
     : `Set ${key} to the command that installs this project's packages and its git hooks, then run it inside ${dir}.`;
   const commands = bootstrap ? [rerun(dir, bootstrap)] : [];
-  commands.push(`aidrian check --project ${shellQuote(dir)}`);
+  commands.push(`aidrian check --project ${shellQuote(projectIn(ctx, dir))}`);
   return [`${run} Then confirm the hooks with the last line below, since a bootstrap can exit 0 and leave the folder missing.`, ...commands].join('\n');
 }
 

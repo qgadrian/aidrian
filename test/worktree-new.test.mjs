@@ -12,15 +12,17 @@ const CLI = path.resolve(import.meta.dirname, '../plugins/aidrian/bin/aidrian');
 const IDENTITY = ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false'];
 
 // A clone of a bare `origin` with one commit on main, a project folder, and .worktrees/ ignored.
-// `name` is the repository folder's own name, for a path a shell would split.
-function fixture(t, config = { version: 1 }, { origin = true, name = 'repo' } = {}) {
+// `name` is the repository folder's own name, for a path a shell would split. `at` is the project folder's place in
+// the repository, for one that does not sit at its top; `project` is that folder, which every call runs from.
+function fixture(t, config = { version: 1 }, { origin = true, name = 'repo', at = '' } = {}) {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-wt-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const repo = path.join(base, name);
   const git = (...args) => execFileSync('git', ['-C', repo, ...IDENTITY, ...args], { encoding: 'utf8', stdio: 'pipe' }).trim();
   execFileSync('git', ['init', '-q', '-b', 'main', repo]);
-  mkdirSync(path.join(repo, '.aidrian'));
-  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify(config));
+  const project = path.join(repo, at);
+  mkdirSync(path.join(project, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(project, '.aidrian/config.json'), JSON.stringify(config));
   writeFileSync(path.join(repo, '.gitignore'), '.worktrees/\n');
   git('add', '.');
   git('commit', '-q', '-m', 'init');
@@ -29,7 +31,7 @@ function fixture(t, config = { version: 1 }, { origin = true, name = 'repo' } = 
     git('remote', 'add', 'origin', path.join(base, 'origin.git'));
     git('push', '-q', '-u', 'origin', 'main');
   }
-  const create = (options) => createWorktree(options, { cwd: repo });
+  const create = (options) => createWorktree(options, { cwd: project });
   const blocked = (options) => {
     try {
       create(options);
@@ -47,7 +49,7 @@ function fixture(t, config = { version: 1 }, { origin = true, name = 'repo' } = 
     }
     return assert.fail('expected the call to be blocked');
   };
-  return { base, repo, git, create, blocked, fromBelow };
+  return { base, repo, project, git, create, blocked, fromBelow };
 }
 
 test('in a repository whose git folder is separate, a plan finds the base branch and the folder from the main checkout', (t) => {
@@ -223,6 +225,21 @@ test('the recovery command reaches its judge whole, from a repository path a she
   const run = spawnSync('sh', ['-c', line], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
   assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
   assert.deepEqual(run.stdout.split('\n').slice(0, -1), ['check', '--project', dir], 'the judge is given the whole path and nothing joined to it');
+});
+
+test('the judging check is given this project, not the top of a checkout that holds another', (t) => {
+  // A repository whose project folder sits under a subdirectory, and a root project `aidrian check` would find instead.
+  const { repo, project, git, blocked } = fixture(t, { version: 1 }, { at: 'packages/app' });
+  mkdirSync(path.join(repo, '.aidrian'));
+  writeFileSync(path.join(repo, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  mkdirSync(path.join(project, '.husky/_'), { recursive: true });
+  // process-proof: the worktree is judged where a commit in it would read its hooks path, which only git resolves.
+  git('config', 'core.hooksPath', 'packages/app/.husky/_');
+  const result = blocked({ branch: 'feat/x' });
+  assert.equal(result.phase, 'hooks', result.reason);
+  // The worktrees folder of a project below the top is the repository's own, so the new checkout holds both projects.
+  const dir = path.join(repo, '.worktrees/x');
+  assert.equal(result.next.split('\n').at(-1), `aidrian check --project '${path.join(dir, 'packages/app')}'`, 'this project in the new checkout, not its top');
 });
 
 test('the bootstrap rerun line runs nothing when its worktree is gone', (t) => {

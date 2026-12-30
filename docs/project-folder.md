@@ -1233,8 +1233,11 @@ and `aidrian check` requires git to ignore the folder while it is inside the rep
   would succeed with no hook of the project's own run ([Setting up and checking](#setting-up-and-checking) states the
   condition, which `aidrian check` refuses by the same path). The worktree is kept, as a failed bootstrap keeps it, and
   `next_step` names `git.worktrees.bootstrap`, by its config file's own path, the folder to run it in, and the
-  `aidrian check --project '<worktree>'` that judges the repair, since a bootstrap can exit 0 and leave the folder
-  missing. Every command it offers stands alone on its own line, after the prose, and carries its path quoted, as the
+  `aidrian check --project '<this project in the worktree>'` that judges the repair, since a bootstrap can exit 0 and
+  leave the folder missing. That argument is this project's own place carried into the new checkout, not the checkout's
+  top: `aidrian check` searches upward, so a project folder under a subdirectory would be judged by the repository's
+  root project, or by none, while the worktree it was asked about still has no hooks.
+  Every command it offers stands alone on its own line, after the prose, and carries its path quoted, as the
   rerun line of a failed bootstrap carries its own: a space in the repository's path would otherwise arrive as two
   arguments, and prose around a command joins its last argument, where the sentence's own period would name a folder
   that is not there and send the judging check up to the main checkout's project, which passes.

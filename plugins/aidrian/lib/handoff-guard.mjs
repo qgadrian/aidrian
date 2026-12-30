@@ -387,10 +387,7 @@ export function hostSessionStartDenial(input, { names: { human } }, { unattended
 // password, or one of its ports after a host, as `127.0.0.1:<port>` (hosts/index.mjs localServices): the hook's
 // `unattended()` reads the state folders, which runs git, so every other shell command runs none for this guard. Read as
 // text, so a command in any shell or interpreter counts; a path or port the command builds at run time does not (the
-// residuals in docs/hooks.md, Agent gates). It also refuses a subagent, as well as such a session, a command that runs
-// the service's gate-only call (`localService.write`, serviceWriteNamed) outside the handoff gate: the gate checks the
-// brief and runs only in the main session (handoffContinueDenial), and the call reads the service's address and
-// password itself, so no store or port shows in the command. The gate's own call is no tool call, so no guard sees it.
+// residuals in docs/hooks.md, Agent gates).
 export function hostServiceDenial(input, { names: { human } }, { unattended = () => false, env = process.env, home = env.HOME || homedir() } = {}) {
   const command = opaqueShellCommand(input) ?? (bashCall(input) ? input.tool_input?.command : null);
   if (typeof command !== 'string') return null;
@@ -403,14 +400,6 @@ export function hostServiceDenial(input, { names: { human } }, { unattended = ()
     .replace(/(?<![\w.~-])\/[^\s'"`;|&<>(){}]*/gu, (word) => path.normalize(word));
   const escape = (each) => each.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   for (const service of localServices({ env, home })) {
-    const write = serviceWriteNamed(text, service.write, escape);
-    if (write !== null) {
-      const subagent = isSubagent(input);
-      if (!subagent && !unattended()) return null;
-      const who = subagent ? 'only the main session runs that gate' : `that gate runs it, ${UNATTENDED}`;
-      const why = `it runs ${write}, ${service.name}'s service call that only \`aidrian handoff continue\` makes once a brief passed its checks, outside that gate, and ${who}`;
-      return { match: `runs the service call of ${service.name}`, reason: projectRuleReason(input, why, human, 'to make that service call') };
-    }
     const store = service.stores.find((each) => new RegExp(`(?<![\\w.-])${escape(each)}(?![\\w.-])`, 'iu').test(text));
     const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:${each}(?!\d)`, 'u').test(text));
     if (store === undefined && port === undefined) continue;
@@ -420,28 +409,6 @@ export function hostServiceDenial(input, { names: { human } }, { unattended = ()
     return { match: `reaches the local service of ${service.name}`, reason: projectRuleReason(input, why, human, 'to reach that service') };
   }
   return null;
-}
-
-// What of a service's gate-only call `write` (an adapter's `localService.write`) the text `text` runs, or null: its
-// module, by any path, as a JavaScript runtime's script argument with one of its call names as a word, as
-// `node .../<script> <call> '{...}'`, or as what a dynamic import, a static import's `from`, or a require call loads; or one
-// of the exports that reach it, in a text with such a load, as a `node -e` script that imports the host adapter and
-// calls `m.<export>`. The module or an export named anywhere else, as in a grep, a diff, or a commit, is not a run. A
-// name built at run time, or a copy of the module under another name made in an earlier call, is not read
-// (docs/hooks.md, Agent gates).
-const RUNTIME = String.raw`(?<![\w.-])(?:node|nodejs|bun|deno|tsx)(?:\s+run)?(?:[\s,]+-\S+)*[\s,]+`;
-const LOAD = String.raw`(?<![\w$.])(?:(?:import|require)\s*\(\s*|from\s+)`;
-const LOADS = /(?<![\w$.])(?:import|require)\s*\(|(?<![\w$.])import\b[^;]*?\sfrom\s/u;
-function serviceWriteNamed(text, write, escape) {
-  if (!write) return null;
-  const word = (name) => new RegExp(String.raw`(?<![\w$-])${escape(name)}(?![\w$-])`, 'u');
-  if (typeof write.script === 'string') {
-    const module = String.raw`(?:[^\s,()]*\/)?${escape(write.script)}(?![\w.-])`;
-    const runs = new RegExp(`${RUNTIME}${module}`, 'iu').test(text) && (write.calls ?? []).some((name) => word(name).test(text));
-    if (runs || new RegExp(`${LOAD}${module}`, 'iu').test(text)) return `its module ${write.script}`;
-  }
-  const named = LOADS.test(text) ? (write.exports ?? []).find((name) => word(name).test(text)) : undefined;
-  return named === undefined ? null : `an import of ${named}`;
 }
 
 // The `git remote` actions that point a remote at another repository, or move the ref of its default branch.

@@ -45,12 +45,13 @@ import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, load
 import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase, resolvedPath } from './fs.mjs';
 import { treeOf } from './git.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, launchBusy, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
+import { grantFolder, issueGrant } from './write-grant.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, MAY_HAVE_COMPACTED, launchBusy, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
 import { shellQuoted } from './project-decision.mjs';
-import { committedConfigFile, defaultStateDir, findProject, projectAt, projectCheckouts, stateDir } from './project.mjs';
+import { committedConfigFile, defaultStateDir, findProject, projectAt, projectCheckouts, stateDir, stateRoot } from './project.mjs';
 import { pushPreflight } from './push-preflight.mjs';
 import { priorStart, safely, startHeld } from './session-start-gate.mjs';
 import { drivenRunStart } from './run-driver.mjs';
@@ -345,16 +346,24 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
 // confirmed. A host that answers anything else took no compaction the gate can confirm: when its answer says the request
 // may have reached the service (`sent: true`), the session may still be compacted, so the line says to check first;
 // otherwise it compacted nothing. Either way a person resumes the brief.
+// The host's write needs a grant only this function issues, here, after every check passed: single-use, short-lived,
+// for this session and the message id the host names (lib/write-grant.mjs), so the host's helper refuses a write the
+// gate did not allow however it is run.
 function compactInPlace({ host, found, slug, hash, session, fallback, env, run }) {
   const handoff = host.capabilities.handoffContinue;
   const how = handoff.steps?.compact;
   if (typeof how !== 'string' || typeof handoff.compact !== 'function') {
     return none('this host lists the compact route but declares no compaction, so nothing was compacted; a person resumes the brief');
   }
-  const answer = safely(() => handoff.compact({ session, sha256: hash, env, run }));
+  const authorize = (message) => {
+    const folder = grantFolder(stateRoot(env));
+    const token = issueGrant({ session, message, folder });
+    return token === null ? null : { token, folder };
+  };
+  const answer = safely(() => handoff.compact({ session, sha256: hash, env, run, authorize }));
   if (answer?.ok !== true) {
     const why = typeof answer?.reason === 'string' && PLAIN_NAME.test(answer.reason) ? ` (${answer.reason})` : '';
-    if (answer?.sent === true) return none(`the host may have compacted this session${why}; check before resuming the brief`);
+    if (answer?.sent === true) return none(`${MAY_HAVE_COMPACTED}${why}; check before resuming the brief`);
     return none(`the host did not compact this session${why}; a person resumes the brief`);
   }
   return {

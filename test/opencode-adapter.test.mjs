@@ -179,14 +179,25 @@ test('compact says sent when the request may have reached the service, and takes
   const { compact } = opencode.capabilities.handoffContinue;
   const sha256 = 'a'.repeat(64);
   const asked = [];
-  const answering = (reply, extra = {}) => (command, args) => {
+  const grants = [];
+  const answering = (reply, extra = {}) => (command, args, options) => {
     asked.push(JSON.parse(args.at(-1)));
+    grants.push({ args, grant: options.env?.AIDRIAN_WRITE_GRANT });
     return { status: 0, stdout: reply === undefined ? '' : `${JSON.stringify(typeof reply === 'function' ? reply(asked.at(-1)) : reply)}\n`, stderr: '', ...extra };
   };
-  const call = (run) => compact({ session: 'ses_gate1', sha256, env: {}, run });
+  const authorized = [];
+  const authorize = (message) => {
+    authorized.push(message);
+    return { token: 'f'.repeat(64), folder: '/grants' };
+  };
+  const call = (run) => compact({ session: 'ses_gate1', sha256, env: {}, run, authorize });
   // The control: the compaction under the requested id, of this session, is taken.
   const taken = call(answering((request) => ({ ok: true, id: request.message, session: request.session })));
   assert.deepEqual(taken, { ok: true, id: asked.at(-1).message });
+  // The gate authorized that message id, and its token went to the child in the environment, never as an argument.
+  assert.deepEqual(authorized, [asked.at(-1).message]);
+  assert.equal(grants.at(-1).grant, 'f'.repeat(64));
+  assert.ok(!grants.at(-1).args.some((arg) => arg.includes('f'.repeat(64))));
   // A child the timeout killed printed nothing: it may have sent the request.
   const timedOut = { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
   assert.deepEqual(call(answering(undefined, timedOut)), { ok: false, reason: 'no-answer', sent: true });
@@ -201,7 +212,12 @@ test('compact says sent when the request may have reached the service, and takes
   assert.deepEqual(call(answering((request) => ({ ok: true, id: request.message, session: 'ses_other' }))), { ok: false, reason: 'malformed', sent: true });
   // A request this file refuses never left it.
   const before = asked.length;
-  assert.deepEqual(compact({ session: 'not-a-session', sha256, env: {}, run: answering(undefined) }), { ok: false, reason: 'invalid', sent: false });
+  assert.deepEqual(compact({ session: 'not-a-session', sha256, env: {}, run: answering(undefined), authorize }), { ok: false, reason: 'invalid', sent: false });
+  assert.equal(asked.length, before);
+  // A call no gate authorized runs nothing: with no authorize, or one that issued no grant.
+  for (const unauthorized of [() => 'f'.repeat(64), () => ({ token: 'f'.repeat(64) }), undefined, () => null]) {
+    assert.deepEqual(compact({ session: 'ses_gate1', sha256, env: {}, run: answering(undefined), authorize: unauthorized }), { ok: false, reason: 'ungranted', sent: false });
+  }
   assert.equal(asked.length, before);
 });
 

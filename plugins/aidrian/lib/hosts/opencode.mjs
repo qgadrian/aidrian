@@ -14,6 +14,7 @@ import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
 import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
 import { laterPlugins, mcpServers, sessionGuardsOption, setUp } from './opencode-setup.mjs';
+import { GRANT_ENV, GRANT_FOLDER_ENV } from '../write-grant.mjs';
 import { patchEdit } from './patch.mjs';
 import { runCommand } from './process.mjs';
 import { responseObjects } from './response.mjs';
@@ -33,16 +34,22 @@ const HASH = /^[0-9a-f]{64}$/u;
 // that process reads the service record itself, so the credential never crosses a process boundary, and the arguments
 // carry the call's name, the session id and the compaction's message id alone. The message id is derived from the
 // session and the brief's `sha256`, so a second run on the same bytes asks for the same compaction. It starts no session.
+// `authorize(message)` is the gate's: it issues the single-use grant for this session and that message id and answers
+// `{ token, folder }`, which go to the child in its environment alone (lib/write-grant.mjs); with no grant nothing runs,
+// and the service module refuses a call without one in any case.
 // `sent` is false only when the request cannot have reached the service: this file refused it, or the service module
 // answered `sent: false`. A child that timed out, printed nothing readable, or answered a compaction under another id
 // may have sent it, so the session may have been compacted: `sent: true`, never a success.
-export function compactSession({ session, sha256, env, run = runCommand }) {
+export function compactSession({ session, sha256, env, run = runCommand, authorize }) {
   if (typeof session !== 'string' || !SERVICE_SESSION.test(session) || typeof sha256 !== 'string' || !HASH.test(sha256)) {
     return { ok: false, reason: 'invalid', sent: false };
   }
   const digest = createHash('sha256').update(`aidrian compact\u0000${session}\u0000${sha256}`).digest('hex');
   const request = { session, message: `msg_aidrian${digest.slice(0, 24)}` };
-  const result = run(process.execPath, [SERVICE, 'compact', JSON.stringify(request)], { timeout: CALL_TIMEOUT, env });
+  const grant = typeof authorize === 'function' ? authorize(request.message) : null;
+  if (typeof grant?.token !== 'string' || typeof grant.folder !== 'string') return { ok: false, reason: 'ungranted', sent: false };
+  const result = run(process.execPath, [SERVICE, 'compact', JSON.stringify(request)],
+    { timeout: CALL_TIMEOUT, env: { ...(env ?? process.env), [GRANT_ENV]: grant.token, [GRANT_FOLDER_ENV]: grant.folder } });
   const line = String(result?.stdout ?? '').trim().split('\n').at(-1) ?? '';
   let answer = null;
   try {
@@ -323,14 +330,8 @@ export default {
   // in `service.json` of its state folder, one of credentialStores: the port 2.4.0's source gives it on the release
   // channel, on the loopback address. The agent gate hook refuses a session no Human attends a shell command that names
   // the port or a credential store, since root Stop checks cannot guard tool calls in a session the service starts
-  // (lib/handoff-guard.mjs hostServiceDenial). `write` is the compact route's one service call, which only the handoff
-  // gate makes, after its checks: the guard refuses a subagent and a session no Human attends a shell command that runs
-  // it outside the gate: the module run as a script with the call's name, or loaded, or an import of an export that
-  // reaches it, the gate's own continueBrief included.
-  localService: {
-    ports: [49374],
-    write: { script: 'opencode-service.mjs', calls: ['compact'], exports: ['serviceCall', 'compactSession', 'handoffContinue', 'continueBrief'] },
-  },
+  // (lib/handoff-guard.mjs hostServiceDenial).
+  localService: { ports: [49374] },
   projectFolders: { agents: PROJECT_AGENT_FOLDER },
   // The host files of a checkout a session no Human attends never writes, from its root: `.opencode/plugins/` loads code
   // into the next session there, either config file can name plugins, and 2.4.0 loads skills from the `skills` folder of
@@ -426,7 +427,7 @@ export default {
       steps: {
         compact: 'nothing to type, since a session the machine\'s managed OpenCode service serves, never one started with --standalone or --server, compacts in place once this turn ends and goes on with a summary of its own conversation',
       },
-      compact: ({ session, sha256, env, run }) => compactSession({ session, sha256, env, run }),
+      compact: ({ session, sha256, env, run, authorize }) => compactSession({ session, sha256, env, run, authorize }),
     },
     // The harness starts no session here: the compact route continues the same session, and there is no background
     // route and no project start. docs/providers/opencode.md#limits.

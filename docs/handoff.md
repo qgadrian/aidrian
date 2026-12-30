@@ -731,10 +731,24 @@ loses the thread.
 - **It needs the host's service to serve the session.** On OpenCode that is the machine's managed service, the one
   `service.json` records. A session started with `--standalone` or `--server <url>` is served elsewhere, so the call
   reaches no session of that id, the gate prints `continue: none`, and a person resumes the brief.
-- **The gate makes the call.** The host's call reads the service's address and password itself, so the agent gates
-  refuse a subagent, and a session no Human attends, a shell command that runs the host's helper as a script with the
-  call's name, or loads it or one of the exports that reach it ([Agent gates](hooks.md#agent-gates)). A copy of the
-  helper under another name, or a name built at run time, still reaches the call; that residual is accepted.
+- <a id="the-gate-makes-the-call"></a>**The gate makes the call, bounded at the write.** The host's call reads the
+  service's address and password itself, so the write refuses unless the gate allowed it. Once the brief passed every
+  check, in the main session the [agent gates](hooks.md#agent-gates) leave it to, the gate issues one single-use grant
+  (`lib/write-grant.mjs`): a random token whose file, owner-only under `<state root>/grants/`, is named by the token's
+  SHA-256 and holds the gate's session id, the write's message id and an expiry a minute out, never the token. The
+  token goes to the host's helper in its environment alone, never as an argument, and nothing prints it. The helper's
+  write (OpenCode's `serviceCall` compact) takes the grant before it reads the service record: with no token, or one
+  used, expired, not this account's alone, or issued for another session or message, it answers `ungranted` and reads
+  and sends nothing. Taking a grant uses it up, matching or not. So the helper and the adapter's `compact` write nothing
+  outside the gate, however a session runs them, and no shell text is read for this call: a grep, a log search or a
+  commit that names the helper runs. What remains, and is accepted: a process of the same account that reads the
+  helper's environment in its short window could use the token, and one that writes a grant file of its own, or calls
+  the grant module itself, can make the write, a deliberate step from a shell of the same account.
+- **The reminder ends the turn only when the session may compact.** In `auto` mode the reminder and the plan offer
+  end the turn on `continue: compact`, and on a `continue: none` whose `fallback:` line says the host may have
+  compacted this session, which the agent passes on word for word. Any other `continue: none` compacted nothing and
+  starts nothing, so the session keeps working, or builds, in the same turn instead of waiting for a person to resume
+  the brief ([Session length](hooks.md#session-length)).
 - **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
   come back to this same session, and records what still runs under Still running.
 - **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFile as execFileCallback } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as createRawServer } from 'node:net';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -15,6 +15,7 @@ import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, request
   serviceFile, serviceRoute }
   from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
+import { GRANT_ENV, GRANT_FOLDER_ENV, GRANT_MS, grantFolder, issueGrant } from '../plugins/aidrian/lib/write-grant.mjs';
 
 const atImport = launches.slice();
 const MODULE = new URL('../plugins/aidrian/lib/hosts/opencode-service.mjs', import.meta.url);
@@ -455,20 +456,25 @@ const compactStub = async (t) => {
   mkdirSync(join(state, 'opencode'));
   writeFileSync(join(state, 'opencode', 'service.json'),
     JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, password: PASSWORD }));
-  return { asked, env: { XDG_STATE_HOME: state } };
+  const env = { XDG_STATE_HOME: state };
+  const folder = grantFolder(join(state, 'aidrian'));
+  const issue = (request, now) => ({ token: issueGrant({ ...request, folder, now }), folder });
+  // The call as the gate makes it: with a fresh grant for this session and message.
+  const granted = (request, options = {}) => serviceCall('compact', request, { env, ...options, grant: issue(request) });
+  return { asked, env, folder, issue, granted };
 };
 
 test('the compact write is one POST for the gate\'s session, delivered once the turn ends, keeping only its own fields', async t => {
-  const { asked, env } = await compactStub(t);
-  const answer = await serviceCall('compact', { session: 'ses_gate1', message: 'msg_aidrian0123' }, { env });
+  const { asked, granted } = await compactStub(t);
+  const answer = await granted({ session: 'ses_gate1', message: 'msg_aidrian0123' });
   assert.deepEqual(answer, { ok: true, id: 'msg_aidrian0123', session: 'ses_gate1' });
   assert.equal(asked.length, 1);
   assert.deepEqual({ ...asked[0], body: JSON.parse(asked[0].body) }, { method: 'POST', url: '/api/session/ses_gate1/compact',
     authorization: HEADER, type: 'application/json', body: { id: 'msg_aidrian0123', delivery: 'queue' } });
   // An answer that is not this session's compaction is no compaction of it.
-  assert.deepEqual(await serviceCall('compact', { session: 'ses_other', message: 'msg_a' }, { env }), { ok: false, reason: 'malformed', sent: true });
-  assert.deepEqual(await serviceCall('compact', { session: 'ses_odd', message: 'msg_a' }, { env }), { ok: false, reason: 'malformed', sent: true });
-  assert.deepEqual(await serviceCall('compact', { session: 'ses_gone', message: 'msg_a' }, { env }), { ok: false, reason: 'not-found', sent: true });
+  assert.deepEqual(await granted({ session: 'ses_other', message: 'msg_a' }), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(await granted({ session: 'ses_odd', message: 'msg_a' }), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(await granted({ session: 'ses_gone', message: 'msg_a' }), { ok: false, reason: 'not-found', sent: true });
 });
 
 test('compact is the only write: every other call, and a request out of shape, is refused before the record is read', async () => {
@@ -484,16 +490,18 @@ test('compact is the only write: every other call, and a request out of shape, i
     { session: 'ses_gate1', message: 'msg_a\n' }]) {
     assert.deepEqual(await serviceCall('compact', request, { env, call }), refused, JSON.stringify(request));
   }
-  // The control: a well-formed compact does read the record, and answers that it is not there.
-  assert.deepEqual(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env, call }), { ok: false, reason: 'absent', sent: false });
+  // The control: a well-formed, granted compact does read the record, and answers that it is not there.
+  const folder = grantFolder(join(env.XDG_STATE_HOME, 'aidrian'));
+  const grant = { token: issueGrant({ session: 'ses_gate1', message: 'msg_a', folder }), folder };
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env, call, grant }), { ok: false, reason: 'absent', sent: false });
 });
 
 test('no compact answer carries the credential, the service\'s own echo of it included, and nothing launches', async t => {
-  const { asked, env } = await compactStub(t);
+  const { asked, env, granted } = await compactStub(t);
   resetLaunches();
   const answers = [];
   for (const session of ['ses_gate1', 'ses_other', 'ses_odd', 'ses_gone', 'ses_echo']) {
-    answers.push(await serviceCall('compact', { session, message: 'msg_a' }, { env }));
+    answers.push(await granted({ session, message: 'msg_a' }));
   }
   answers.push(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env: {}, home: '/nonexistent' }));
   const output = JSON.stringify(answers) + inspect(answers, { depth: 6 });
@@ -503,4 +511,47 @@ test('no compact answer carries the credential, the service\'s own echo of it in
   // The control: the header reached the service, and the echo case did send it back.
   assert.ok(asked.length >= 5 && asked.every(call => call.authorization === HEADER));
   assert.deepEqual(launches, []);
+});
+
+// The write boundary: only a grant the gate issued, unused, unexpired, and for this very session and message, lets the
+// compact call read the service record and send; anything else is refused before the record is read, and sends nothing.
+test('the compact write refuses a call with no grant, or a used, expired or mismatched one, before it reads the record', async t => {
+  const { asked, env, folder, issue } = await compactStub(t);
+  const request = { session: 'ses_gate1', message: 'msg_aidrian0123' };
+  const ungranted = { ok: false, reason: 'ungranted', sent: false };
+  const grant = (over = {}, now = Date.now()) => issue({ ...request, ...over }, now);
+  // A direct call, as a session's own script would make it, with no grant, one that is not a token, or no folder.
+  for (const given of [undefined, null, 'f'.repeat(64), { token: '' }, { token: 'x', folder }, { token: 'f'.repeat(64), folder }, { ...grant(), folder: undefined }]) {
+    assert.deepEqual(await serviceCall('compact', request, { env, grant: given }), ungranted, JSON.stringify(given));
+  }
+  // A grant for another session or another message, or one past its expiry.
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: grant({ session: 'ses_someone' }) }), ungranted, 'another session');
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: grant({ message: 'msg_other' }) }), ungranted, 'another message');
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: grant({}, Date.now() - GRANT_MS - 1) }), ungranted, 'expired');
+  // A grant used once, matching or not, is gone.
+  const mismatched = grant({ session: 'ses_someone' });
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_someone', message: 'msg_other' }, { env, grant: mismatched }), ungranted);
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_someone', message: request.message }, { env, grant: mismatched }), ungranted, 'used up by a mismatch');
+  // A grant file this account does not hold alone is none.
+  const loose = grant();
+  for (const name of readdirSync(folder)) chmodSync(join(folder, name), 0o644);
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: loose }), ungranted, 'a grant others may read');
+  assert.equal(asked.length, 0, 'nothing reached the service');
+  // The helper's own command line, run directly with no grant, sends nothing either.
+  // process-proof: the helper's main reads the grant from its own environment, so only its command line shows that path.
+  const direct = await execFile(process.execPath, [MODULE.pathname, 'compact', JSON.stringify(request)], { env: { ...process.env, ...env } });
+  assert.deepEqual(JSON.parse(direct.stdout), ungranted);
+  assert.equal(asked.length, 0, 'the direct command line reached the service');
+  // The control: the gate's own grant, once, makes the one call, and a second use of it is refused.
+  const good = grant();
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: good }), { ok: true, id: request.message, session: request.session });
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: good }), ungranted, 'reused');
+  assert.equal(asked.length, 1);
+  // And through the command line, with the token in its environment, which it prints nowhere.
+  const { token } = grant();
+  // process-proof: the token reaches the helper's command line by its environment, and its output must not show it.
+  const run = await execFile(process.execPath, [MODULE.pathname, 'compact', JSON.stringify(request)], { env: { ...process.env, ...env, [GRANT_ENV]: token, [GRANT_FOLDER_ENV]: folder } });
+  assert.deepEqual(JSON.parse(run.stdout), { ok: true, id: request.message, session: request.session });
+  assert.ok(!`${run.stdout}${run.stderr}`.includes(token));
+  assert.equal(asked.length, 2);
 });

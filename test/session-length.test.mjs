@@ -610,7 +610,7 @@ test('with the background route, nothing is typed: auto ends the turn for good, 
   assert.match(question, /or when the user already said to finish here or that they are not watching\.$/u, 'the plan question keeps not watching');
 });
 
-test('with the compact route, nothing is typed: auto ends the turn and this session goes on with its summary; ask still asks someone there', () => {
+test('with the compact route, nothing is typed: auto ends the turn only when the session may compact, and keeps working when nothing compacts; ask still asks someone there', () => {
   const cost = handoffCost(LONG_USAGE);
   const how = opencode.capabilities.handoffContinue.steps.compact;
   assert.match(how, /^nothing to type\b/u);
@@ -618,10 +618,14 @@ test('with the compact route, nothing is typed: auto ends the turn and this sess
   const watching = NOT_WORTH.replace(' or that they are not watching', '');
   const auto = handoffReason('auto', { cost, next: ['x'], ...compact });
   assert.ok(auto.startsWith(`${LONG}${watching}`), 'a compaction needs nobody to start anything, so nobody watching is no reason to stay');
-  // The route needs the machine's managed service: the reminder carries the host's step, which says so, and sends the
-  // agent to promise no compaction when the gate answers `continue: none` for a session that service does not serve.
-  const unserved = 'When that step prints `continue: none` instead, as for a session the service does not serve, nothing compacts this one: say what it prints, and promise no compaction.';
-  assert.ok(auto.endsWith(`its continue step prints what to tell the user. Say that in one line, then end this turn: ${how}. ${unserved}`), auto);
+  // The route needs the machine's managed service: the reminder carries the host's step, which says so. A `continue: none`
+  // whose fallback says the host may have compacted is passed on word for word, never as a promise of no compaction, and
+  // any other `continue: none` keeps the session working, since nobody resumes an ended turn.
+  const ending = (end, stay) => `When it prints \`continue: compact\`, ${end}: ${how}. ` +
+    'When it prints `continue: none` with a `fallback:` line that begins "the host may have compacted this session", say that line word for word and end this turn. ' +
+    `When it prints \`continue: none\` otherwise, nothing compacts this session and nobody resumes the brief: say so in one line, and ${stay}.`;
+  assert.ok(auto.endsWith(`its continue step prints what to tell the user. Say that in one line. ${ending('end this turn', 'keep working here, in this turn')}`), auto);
+  assert.doesNotMatch(auto, /promise no compaction/u);
   assert.match(how, /a session the machine's managed OpenCode service serves, never one started with --standalone or --server, compacts in place/u);
   assert.doesNotMatch(auto, /a new session|session-continue skill resumes it/u, 'the route is the session going on, not a fresh one');
   const ask = handoffReason('ask', { cost, next: ['x'], ...compact });
@@ -629,8 +633,9 @@ test('with the compact route, nothing is typed: auto ends the turn and this sess
   assert.ok(ask.startsWith(`${LONG}${NOT_WORTH}`), 'ask asks the Human, so a Human who is not watching is still a reason to stay');
 
   const offer = planApprovedContext({ mode: 'auto', costRatio: 2, maxTokens: 0 }, LONG_USAGE, compact);
-  assert.match(offer, /or when the user already said to finish here\. Otherwise, before the first build step, run the session-handoff skill to write the brief and set up the continuation: .* end this turn, and do not start the build here: /u);
-  assert.ok(offer.endsWith(`do not start the build here: ${how}. ${unserved}`), offer);
+  assert.match(offer, /or when the user already said to finish here\. Otherwise, before the first build step, run the session-handoff skill to write the brief and set up the continuation: /u);
+  assert.ok(offer.endsWith(`Say that in one line. ${ending('end this turn, and do not start the build here', 'start the build here, in this turn')}`), offer);
+  assert.doesNotMatch(offer, /promise no compaction/u);
   const question = planApprovedContext({ mode: 'ask', costRatio: 2, maxTokens: 0 }, LONG_USAGE, compact);
   assert.ok(question.includes(`Say in it what a handoff takes from them: ${how}. `));
   assert.match(question, /or when the user already said to finish here or that they are not watching\.$/u, 'the plan question keeps not watching');

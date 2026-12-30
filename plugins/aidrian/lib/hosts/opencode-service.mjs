@@ -28,6 +28,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
+import { GRANT_ENV, GRANT_FOLDER_ENV, takeGrant } from '../write-grant.mjs';
 import { readTranscript } from './opencode-transcript.mjs';
 
 // One read's bound, and the whole usage read's deadline. The deadline is raised from visitMessages' 1-second
@@ -257,13 +258,17 @@ const CALLS = {
 
 // The one write, `op` with `request`: `{ ok: true, ...kept }`, or `{ ok: false, reason, sent }` with the reason as
 // readServiceUsage names a failed read (`absent`, `unreadable`, `unauthorized`, `not-found`, `refused`, `unreachable`,
-// `too-large`), `invalid` for a call or request this file does not make, and `malformed` for an answer out of shape.
-// `sent` is false only when nothing reached the service. `compact` is the only op: every other name, a create or a
-// prompt among them, is `invalid` before the service record is read. It never throws, and nothing it returns holds the
-// header or any part of the service record.
-export async function serviceCall(op, request = {}, { env = process.env, home = homedir(), ms = READ_MS, call = send } = {}) {
+// `too-large`), `invalid` for a call or request this file does not make, `ungranted` for one no grant allows, and
+// `malformed` for an answer out of shape. `sent` is false only when nothing reached the service. `compact` is the only
+// op: every other name, a create or a prompt among them, is `invalid` before the service record is read. The write needs
+// `grant`, `{ token, folder }` of the single-use grant the handoff gate issued for this session and message id once its
+// checks passed (lib/write-grant.mjs), and takes it before it reads the record: with none, or one used, expired or issued for
+// another session or message, nothing is read or sent. It never throws, and nothing it returns holds the header, any part
+// of the service record, or the token.
+export async function serviceCall(op, request = {}, { env = process.env, home = homedir(), ms = READ_MS, call = send, grant } = {}) {
   const spec = Object.hasOwn(CALLS, op) ? CALLS[op] : null;
   if (!spec || request === null || typeof request !== 'object' || !spec.valid(request)) return { ok: false, reason: 'invalid', sent: false };
+  if (!takeGrant(grant?.token, { session: request.session, message: request.message, folder: grant?.folder })) return { ok: false, reason: 'ungranted', sent: false };
   const service = readService(serviceFile(env, home));
   if (!service.route) return { ok: false, reason: service.failure, sent: false };
   const { path: route, json } = spec.request(request);
@@ -275,8 +280,12 @@ export async function serviceCall(op, request = {}, { env = process.env, home = 
 
 // The command line the compact route runs this file as: `node opencode-service.mjs <op> <request JSON>`, which prints
 // serviceCall's answer as one line of JSON and exits 0, whatever the answer. Only the call's name and its checked
-// request travel as arguments; the credential is read here, from the record, and never leaves this process.
+// request travel as arguments; the grant's token and folder come in the environment (GRANT_ENV, GRANT_FOLDER_ENV), which
+// this process drops before the call, and the credential is read here, from the record, and never leaves this process.
 async function main([op, given]) {
+  const grant = { token: process.env[GRANT_ENV], folder: process.env[GRANT_FOLDER_ENV] };
+  delete process.env[GRANT_ENV];
+  delete process.env[GRANT_FOLDER_ENV];
   let request;
   try {
     request = JSON.parse(given ?? '');
@@ -285,7 +294,7 @@ async function main([op, given]) {
   }
   let answer;
   try {
-    answer = await serviceCall(op, request);
+    answer = await serviceCall(op, request, { grant });
   } catch {
     answer = { ok: false, reason: 'unreachable', sent: true };
   }

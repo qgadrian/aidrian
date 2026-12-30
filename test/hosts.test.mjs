@@ -452,9 +452,9 @@ test('OpenCode words the compact route from its own step, through continuation, 
   const routed = await continuation({ mode: 'auto', continue: 'compact' }, opencode, null, null, null);
   assert.deepEqual(routed, { route: 'compact', how: steps.compact, capped: false });
   const reason = handoffReason('auto', { tokens: 200_000, next: ['the context reaches 400k tokens'], ...routed });
-  // The host's own step, which names the managed service the route needs, and what to do when the gate finds none.
-  assert.ok(reason.includes(`then end this turn: ${steps.compact}. When that step prints \`continue: none\` instead, as for a session the service does not serve, nothing compacts this one: say what it prints, and promise no compaction.`), reason);
-  assert.ok(reason.endsWith('promise no compaction.'), reason);
+  // The host's own step, which names the managed service the route needs, and what to do when the gate compacts nothing.
+  assert.ok(reason.includes(`When it prints \`continue: compact\`, end this turn: ${steps.compact}. `), reason);
+  assert.ok(reason.endsWith('nothing compacts this session and nobody resumes the brief: say so in one line, and keep working here, in this turn.'), reason);
   // The default auto mode derives the background route, which this host does not list: it is worded as none.
   const fallback = await continuation({ mode: 'auto', continue: 'background' }, opencode, null, null, null);
   assert.deepEqual(fallback, { route: 'none', how: null, capped: false });

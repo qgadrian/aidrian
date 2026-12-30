@@ -31,7 +31,8 @@ import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { HOSTS, UNKNOWN_HOST } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { runCommand } from '../plugins/aidrian/lib/hosts/process.mjs';
-import { continuation, planApprovedContext, sessionUsage, stopReminder } from '../plugins/aidrian/lib/session-length.mjs';
+import { GRANT_ENV } from '../plugins/aidrian/lib/write-grant.mjs';
+import { continuation, handoffReason, planApprovedContext, sessionUsage, stopReminder } from '../plugins/aidrian/lib/session-length.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { TEST_HOME } from './fixtures/test-home.mjs';
 
@@ -734,6 +735,29 @@ test('a compaction the host did not take is continue: none with the reason, and 
   assert.deepEqual(thrown.out, ['continue: none', 'fallback: the host did not compact this session; a person resumes the brief']);
 });
 
+// What the auto reminder and the plan offer tell the agent to do with each `continue: none` the gate prints, derived
+// from the gate's own lines: a fallback that says the session may still compact is passed on word for word and the turn
+// ends, and any other leaves the session working, since nobody resumes an ended turn.
+test('the compact reminder passes on the gate\'s may-have-compacted line, and keeps working on any other continue: none', async (t) => {
+  const setting = setup(t, { continue: 'compact' });
+  passCheck(setting);
+  const env = { ...process.env, ...OPENCODE_GATE };
+  const fallbackOf = (answer) => gate(setting, { env, run: compactRun(answer).run }).out[1].slice('fallback: '.length);
+  const maybe = fallbackOf({ ok: false, reason: 'unreachable', sent: true });
+  const never = fallbackOf({ ok: false, reason: 'absent', sent: false });
+  const opencode = HOSTS.find(host => host.id === 'opencode');
+  const routed = await continuation({ mode: 'auto', continue: 'compact' }, opencode, null, null, null);
+  for (const text of [stopLike(routed), planApprovedContext({ mode: 'auto', costRatio: 2, maxTokens: 0 }, sessionUsage(LONG_TRANSCRIPT), routed)]) {
+    assert.ok(text, 'the reminder fired');
+    const quoted = /a `fallback:` line that begins "([^"]+)", say that line word for word and end this turn\./u.exec(text)?.[1];
+    assert.ok(quoted && maybe.startsWith(quoted), `the reminder names the gate's own line: ${maybe}`);
+    assert.ok(!never.startsWith(quoted), `a request that never left is not one that may have compacted: ${never}`);
+    assert.match(text, /When it prints `continue: none` otherwise, nothing compacts this session and nobody resumes the brief: say so in one line, and (keep working here|start the build here), in this turn\.$/u);
+    assert.doesNotMatch(text, /promise no compaction/u);
+  }
+});
+const stopLike = (routed) => handoffReason('auto', { tokens: 200_000, next: ['the context reaches 400k tokens'], ...routed });
+
 test('a host that lists compact with no compaction or no step compacts nothing, and the gate does not throw', (t) => {
   const setting = setup(t, { continue: 'compact' });
   passCheck(setting);
@@ -779,11 +803,16 @@ server.listen(0, '127.0.0.1', () => process.stdout.write(server.address().port +
   mkdirSync(path.join(state, 'opencode'), { recursive: true });
   writeFileSync(path.join(state, 'opencode', 'service.json'), JSON.stringify({ url: `http://127.0.0.1:${port}`, password }));
   const seen = [];
+  const shown = [];
+  const tokens = [];
   const run = (command, args, options) => {
+    tokens.push(options.env?.[GRANT_ENV]);
     seen.push(JSON.stringify([command, ...args]), JSON.stringify(options.env ?? {}));
+    shown.push(JSON.stringify([command, ...args]));
     // process-proof: the service module's own command line is what keeps the credential out of the gate's process.
     const result = runCommand(command, args, options);
     seen.push(String(result.stdout), String(result.stderr));
+    shown.push(String(result.stdout), String(result.stderr), String(result.error ?? ''));
     return result;
   };
   const env = { ...process.env, ...OPENCODE_GATE, XDG_STATE_HOME: state };
@@ -794,6 +823,15 @@ server.listen(0, '127.0.0.1', () => process.stdout.write(server.address().port +
   assert.deepEqual(refused.out, ['continue: none', 'fallback: the host may have compacted this session (refused); check before resuming the brief']);
   const output = [...seen, ...result.out, ...result.err, ...refused.out, ...refused.err].join('\n');
   for (const secret of [password, header, header.slice('Basic '.length)]) assert.ok(!output.includes(secret), 'the credential left the service process');
+  // The gate's grant token travels in the child's environment alone: no argument, output or error of the child or the
+  // gate shows it, and each was used up.
+  assert.equal(tokens.length, 2);
+  const printed = [...shown, ...result.out, ...result.err, ...refused.out, ...refused.err].join('\n');
+  for (const token of tokens) {
+    assert.match(token ?? '', /^[0-9a-f]{64}$/u, 'the gate issued a grant for the call');
+    assert.ok(!printed.includes(token), 'the grant token was shown');
+  }
+  assert.deepEqual(readdirSync(path.join(state, 'aidrian', 'grants')), [], 'every grant was taken');
   // The control: the credential did reach the service, in the header of the one compact request each run made.
   const requests = readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(requests.map(({ method, url, authorization }) => [method, url, authorization]),

@@ -60,7 +60,8 @@ claims about `aidrian pr checks`.
   back; runs the check again; and puts the file back by writing the very bytes it read. It holds the clean-tree rule
   above for you, and the file must be one tracked regular path that no second path shares and whose bytes on disk are
   the bytes HEAD holds, since a path git calls clean while it differs from HEAD carries uncommitted work that status
-  hid; it reads the target again after the check, because a check can move, share or replace it in between.
+  hid; it reads the target again after the check, because a check can move, share, replace it or change its mode in
+  between, and git reports no part of a mode but the execute bit.
   It exits 0 only when the file
   really changed **and** the check went from passing to failing; 1 when the check passed with the fix taken away, which
   is a case that pins nothing; 2 when nothing was mutated, including when the check did not pass beforehand, where a

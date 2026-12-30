@@ -323,6 +323,13 @@ const held = fstatSync(handle, { bigint: true });
 if (!held.isFile() || held.nlink > 1n || held.dev !== kind.dev || held.ino !== kind.ino) {
   refuse(`${file} is not the one regular file of its own this run read any more, which the check that just ran made it: ${held.isFile() && held.nlink === 1n ? 'another file stands at that name' : held.isFile() ? `it is one of ${held.nlink} names for these bytes` : 'it is no regular file'}`, { ran: true });
 }
+// The mode too, and before the write rather than only after it: the first check can change the target's permissions
+// without touching a byte, and git tracks none of that but the execute bit, so the tree stays clean. The second check
+// would then run on a file the first did not, and a verdict about two runs needs them to have had the same file. It
+// refuses here instead of restoring later, because the mode is the check's to explain, not this run's to put back.
+if (held.mode !== kind.mode) {
+  refuse(`${file} had its mode changed from ${bits(kind.mode)} to ${bits(held.mode)} while the check ran, which git does not report: the second check would run on a file the first did not, so what it says would not be about the mutation`, { ran: true });
+}
 // The target's own bytes last of all: a status read is no instant of its own, so an edit landing after git has looked
 // at this path and before it reports leaves the tree clean, and this read is the one that still sees it. It catches,
 // too, what status cannot see at all, as a path marked assume-unchanged holds.

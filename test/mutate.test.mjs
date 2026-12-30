@@ -60,6 +60,11 @@ function repo(t) {
   // A check that takes the target's write permission away between the write and the restore, so the file cannot be put
   // back: it passes first, like any check that has to, and fails once the mutation is in place.
   writeFileSync(path.join(dir, 'locks.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (!held) chmodSync('src/app.mjs', 0o400);", 'process.exit(held ? 0 : 1);', ''].join('\n'));
+  // A check that changes the target's mode while it is the run's first check, touching no byte: git reports nothing
+  // but the execute bit, so the tree stays clean and only the run's own read of the mode sees it.
+  // It stays readable and writable by its owner and executable by nobody, so the handle still opens and git still sees
+  // the mode it tracks; the case sets 0600 first, so the pair the run names is the same on every machine's umask.
+  writeFileSync(path.join(dir, 'remodes.mjs'), ["import { chmodSync, readFileSync } from 'node:fs';", `const held = readFileSync('src/app.mjs', 'utf8').includes(${JSON.stringify(NEEDLE)});`, "if (held) chmodSync('src/app.mjs', 0o640);", 'process.exit(0);', ''].join('\n'));
   // Checks that stand for a second agent writing in this worktree while the mutation run holds it. `edits.mjs` and
   // `writes.mjs` pass, as the run's first check has to, and write while they do: one into the target, one beside it.
   writeFileSync(path.join(dir, 'edits.mjs'), "import { appendFileSync } from 'node:fs';\nappendFileSync('src/app.mjs', 'export const live = 1;\\n');\nprocess.exit(0);\n");
@@ -319,6 +324,27 @@ test('a target the run cannot write to is refused before anything is mutated, an
   assert.match(ran.stderr, /^mutate: the check exited 1; the check passed before the mutation and failed with it in place, so it holds the behaviour the mutation took away$/mu);
   assert.equal(source(), SOURCE, 'the file is back, though the check took the write bit away while it ran');
   assert.equal(left, 0o400, 'the mode the check set is left as it is');
+});
+
+test('a mode the first check changed is refused before the write, because the second check would run on another file', (t) => {
+  // process-proof: a mode is the filesystem's own, and git reports no part of this one, so only a real run's own read
+  // of it sees the change at all.
+  const { dir, source } = repo(t);
+  let ran;
+  let left;
+  try {
+    // A known mode first, so the pair the refusal names does not depend on the machine's umask.
+    chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
+    ran = mutate(dir, ['--file', 'src/app.mjs', '--from', NEEDLE, '--', process.execPath, 'remodes.mjs']);
+    left = statSync(path.join(dir, 'src/app.mjs')).mode & 0o777;
+  } finally {
+    chmodSync(path.join(dir, 'src/app.mjs'), 0o600);
+  }
+  assert.equal(ran.status, 2, ran.stdout + ran.stderr);
+  assert.match(ran.stderr, /^mutate: src\/app\.mjs had its mode changed from 0600 to 0640 while the check ran, which git does not report: the second check would run on a file the first did not, so what it says would not be about the mutation\. Nothing was mutated$/mu);
+  assert.doesNotMatch(ran.stderr, /replaced \d+ occurrence/u, 'the file was never written to');
+  assert.equal(source(), SOURCE, 'the bytes are the ones the run found');
+  assert.equal(left, 0o640, 'the mode the check set is the check\'s to explain, not this run\'s to put back');
 });
 
 test('a write the check made while it ran stops the run before the mutation, and that write stays on disk', (t) => {

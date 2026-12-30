@@ -692,7 +692,9 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   }
   const written = withLocks([file], () => {
     if (supersede && recordText(file) !== stale) {
-      throw new Error(`the record of #${pr.number} was written while this run read the head, so nothing was recorded: run status to read what it holds now, and record the read again`);
+      // Never "record the read again": that read never saw whatever the other write added, so re-sending it would
+      // supersede an item it was never of. The way on is a read of the record as it stands now.
+      throw new Error(`the record of #${pr.number} was written while this run read the head, so nothing was recorded: run items to read what it holds now, and take the product-manager read again over those items before superseding any of them`);
     }
     const earlier = readRecord(file, pr);
     const needsTriage = sidecar || earlier?.items.some((item) => item.source === PERSONA);

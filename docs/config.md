@@ -1850,8 +1850,10 @@ read of it and the lock come the read of who opened the pull request, the sideca
 that recorded a read of a newer head in that window would have its items retired by this older read.
 Under the lock, the record must still be byte for byte the file that read saw, whatever the head says, since a write that
 changed it in that window is one this read knows nothing about; otherwise nothing is recorded, and the line says to read what
-the record holds now and record the read again. Changed bytes are what the refusal needs, not a write: a write that left the
-file as it was passes, which the residual below names. The forge read stays outside the lock on purpose: one inside it would
+the record holds now with `items` and to take the product-manager read again over those items before superseding any of them.
+It never says to record the same read again: that read never saw what the other write added, so re-sending it would supersede
+an item it was never of, which is the same defect one step along. Changed bytes are what the refusal needs, not a write: a
+write that left the file as it was passes, which the residual below names. The forge read stays outside the lock on purpose: one inside it would
 hold the record for as long as gh takes, past the wait another writer gives the same lock.
 In a project run's issue session both flags are refused: that session hands the read over, the hand-over carries no supersede,
 and the run's gate merges it ([In an issue session](#in-an-issue-session)).

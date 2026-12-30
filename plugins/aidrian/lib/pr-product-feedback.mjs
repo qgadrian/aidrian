@@ -62,7 +62,8 @@ const ITEM_ID = /^PF([1-9]\d*)$/u;
 const RECHECKS = ['confirmed', 'reopened'];
 const USAGE = [
   'usage: aidrian pr product-feedback status PR [--json]',
-  '       aidrian pr product-feedback record PR [--report FILE] [--items FILE] [--none-found --read-by product-manager] [--supersede] [--diff FILE]',
+  '       aidrian pr product-feedback record PR [--report FILE] [--items FILE] [--none-found --read-by product-manager]',
+  '              [--supersede --read-head SHA [--read-by product-manager]] [--diff FILE]',
   '              a second record adds to the items of the earlier one; --supersede says this run\'s product-manager read replaces it',
   '       aidrian pr product-feedback answer PR ITEM DECISION [--by WHO] [--reason T] [--issue K] [--url U] [--doc D]',
   '       aidrian pr product-feedback recheck PR ITEM confirmed|reopened [--note T]',
@@ -588,9 +589,11 @@ function mergeItems(earlier, inputs, sidecar, pr, triage, at, { decider = () => 
   // supersede writes no decision and removes none, so it is no way around the refusal recordDecision makes over the
   // Human's answer. A persona item is never marked: its read is one walk's personas, and an item another walk never
   // reached is no evidence; the sidecar's `carried_forward` is where a persona run accounts for an earlier finding.
+  // The mark names the read that first retired the item, and a later read that does not find it either leaves it as it
+  // is: the record says which read replaced the one that found the item, which a mark overwritten every run would not.
   if (supersede) {
     for (const item of items) {
-      if (item.source !== PRODUCT_MANAGER || foundAgain.has(item) || FINAL.includes(item.answer?.decision)) continue;
+      if (item.source !== PRODUCT_MANAGER || foundAgain.has(item) || FINAL.includes(item.answer?.decision) || isObject(item.superseded)) continue;
       item.superseded = { at, head: pr.head };
     }
   }
@@ -616,19 +619,33 @@ function ownFolder(project) {
 // `read_via` goes; `handed` stays, for a hand-over that comes again and the verdicts the last one gave.
 // `--supersede` needs this run's own product-manager read, since that is what it says replaced the earlier one: it marks
 // the product-manager items of the earlier read alone (mergeItems), and a persona run has the sidecar's `carried_forward`.
+// That read is named by items with that source, or by `--read-by product-manager` where it found nothing, which a run
+// carrying a persona report gives on its own and `--none-found` gives for a run that found nothing at all.
+// Since a supersede retires items, it also names the head its read was of, `--read-head`, held to the head gh reports
+// now exactly as a sidecar's `head` is (loadSidecar): a read taken before a push would otherwise retire the items of a
+// read of the head that push made, and the record's lock orders the writes but can tell nothing about the input.
 function record({ argv: [value], values, project, forge, remotes, now }) {
   if (values.diff !== undefined) throw new Error('--diff goes with a project run\'s issue session, whose read the run\'s gate records');
   const inputs = readInputs(values.items);
   const noneFound = values['none-found'] === true;
   const supersede = values.supersede === true;
+  const readBy = values['read-by'];
+  const emptyRead = readBy === PRODUCT_MANAGER;
   const ran = Boolean(values.report) || inputs.persona.length > 0 || inputs.manager.length > 0;
-  if (noneFound && values['read-by'] !== PRODUCT_MANAGER) throw new Error(`--none-found names the read: --read-by ${PRODUCT_MANAGER}`);
+  if (noneFound && !emptyRead) throw new Error(`--none-found names the read: --read-by ${PRODUCT_MANAGER}`);
   if (noneFound && ran) throw new Error('--none-found says a read found nothing, so it takes no --report and no items');
-  if (!noneFound && values['read-by'] !== undefined) throw new Error('--read-by goes with --none-found');
-  if (supersede && !noneFound && !inputs.manager.length) {
-    throw new Error(`--supersede says this run's product-manager read replaces the earlier one, so it needs that read: items with source ${PRODUCT_MANAGER}, or --none-found --read-by ${PRODUCT_MANAGER} where it found nothing. It marks no persona item: a later report carries an earlier finding forward through its sidecar`);
+  if (readBy !== undefined && !noneFound && !supersede) throw new Error(`--read-by goes with --none-found, or with --supersede, where it says this run's product-manager read found nothing beside the report it carries`);
+  if (readBy !== undefined && !emptyRead) throw new Error(`--read-by names the read that found nothing: --read-by ${PRODUCT_MANAGER}`);
+  if (supersede && !emptyRead && !inputs.manager.length) {
+    throw new Error(`--supersede says this run's product-manager read replaces the earlier one, so it needs that read: items with source ${PRODUCT_MANAGER}, or --read-by ${PRODUCT_MANAGER} where it found nothing, which goes beside a --report too. It marks no persona item: a later report carries an earlier finding forward through its sidecar`);
+  }
+  if (supersede === (values['read-head'] === undefined)) {
+    throw new Error('--supersede retires the items of the read it replaces, so it names the head that read was of, --read-head <sha>, and --read-head goes with it alone');
   }
   const pr = pullRequest(value, { forge, remotes }, `${VIEW_FIELDS},isCrossRepository`);
+  if (supersede && values['read-head'] !== pr.head) {
+    throw new Error(`the head moved: --read-head says the product-manager read was of ${String(values['read-head']).slice(0, 7)}, and gh reports ${pr.head.slice(0, 7)} now, so read the new head before superseding what the earlier read found`);
+  }
   if (!noneFound && !ran) throw new Error(notRun(pr.number));
   const limited = readLimited(forge, pr);
   const state = writingState(project);
@@ -643,7 +660,7 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
     const at = now().toISOString();
     const { items, copies } = mergeItems(earlier?.items ?? [], inputs, sidecar, pr, triage, at, { decider: once(() => teamDecider(forge, pr, ownFolder(project))), supersede });
     const next = {
-      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: noneFound ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, handed: earlier?.handed ?? [],
+      version: RECORD_VERSION, pr: pr.number, repo: pr.repo, head: pr.head, limited, report: sidecar?.report ?? earlier?.report ?? null, read_by: emptyRead ? PRODUCT_MANAGER : earlier?.read_by ?? null, comment_id: earlier?.comment_id ?? null, recorded_at: at, items, handed: earlier?.handed ?? [],
     };
     const write = () => {
       for (const { key, entry } of copies) {
@@ -1135,7 +1152,7 @@ const inIssueSession = (env) => typeof env?.[ATTEMPT_ENV] === 'string' && env[AT
 const TEXT = { type: 'string' };
 const ACTIONS = {
   status: { options: { json: { type: 'boolean' } }, operands: 1, run: status },
-  record: { options: { report: TEXT, items: TEXT, 'none-found': { type: 'boolean' }, 'read-by': TEXT, supersede: { type: 'boolean' }, diff: TEXT }, operands: 1, run: record },
+  record: { options: { report: TEXT, items: TEXT, 'none-found': { type: 'boolean' }, 'read-by': TEXT, supersede: { type: 'boolean' }, 'read-head': TEXT, diff: TEXT }, operands: 1, run: record },
   answer: { options: { by: TEXT, reason: TEXT, issue: TEXT, url: TEXT, doc: TEXT }, operands: 3, run: answer },
   recheck: { options: { note: TEXT }, operands: 3, run: recheck },
   post: { options: { 'body-file': TEXT }, operands: 1, run: post },

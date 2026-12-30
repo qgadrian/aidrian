@@ -185,12 +185,23 @@ export function heldFolders(root) {
 // An item's id as `record` gives it. It goes into commands a person pastes, so a file changed by hand gives no other text.
 const ITEM_ID = /^PF[1-9]\d*$/u;
 
+// The mark a supersede leaves, read strictly, since it is what keeps an item off `status`: the two fields the write
+// sets, both strings, on a product-manager item alone, which is the only source a supersede ever marks. A record
+// holding any other shape throws, as one whose items cannot be read does: a `superseded: {}` nobody wrote would
+// otherwise retire an item, a persona item included, and read as a gate cleared by a run that never happened.
+const supersededProblem = (item) => {
+  if (item.superseded === undefined) return null;
+  if (item.source !== PRODUCT_MANAGER) return `item ${item.id} is marked superseded, which only a product-manager item is`;
+  return isObject(item.superseded) && typeof item.superseded.at === 'string' && typeof item.superseded.head === 'string' ? null : `the superseded mark of item ${item.id} names no read, which is an at and a head`;
+};
+
 const itemProblem = (item) => {
   if (!isObject(item) || typeof item.id !== 'string' || typeof item.title !== 'string' || !KINDS.includes(item.kind)) return 'an item has no id, title, or kind';
   if (!ITEM_ID.test(item.id)) return 'an item has an id that is not PF and a number';
   if (HIDDEN.test(item.title)) return `the title of item ${item.id} holds a control or format character`;
-  if (item.source === PERSONA) return AUDIT_KEY.test(item.audit_key ?? '') ? null : `item ${item.id} has no audit key`;
-  return item.source === PRODUCT_MANAGER ? null : `item ${item.id} has no known source`;
+  if (item.source === PERSONA && !AUDIT_KEY.test(item.audit_key ?? '')) return `item ${item.id} has no audit key`;
+  if (![PERSONA, PRODUCT_MANAGER].includes(item.source)) return `item ${item.id} has no known source`;
+  return supersededProblem(item);
 };
 
 // The record at `file` for this pull request, or null when there is none or its repo, pr, or version does not match,

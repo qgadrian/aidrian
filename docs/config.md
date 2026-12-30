@@ -1543,7 +1543,8 @@ every other decision there stays the Human's, either way.
 
 ```sh
 aidrian pr product-feedback status <PR> [--json]
-aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager] [--supersede] [--diff <file>]
+aidrian pr product-feedback record <PR> [--report <file>] [--items <file>] [--none-found --read-by product-manager]
+                                        [--supersede --read-head <sha> [--read-by product-manager]] [--diff <file>]
 aidrian pr product-feedback answer <PR> <item> <decision> [--by <who>] [--reason <text>] [--issue <key>] [--url <url>] [--doc <path#section>]
 aidrian pr product-feedback recheck <PR> <item> confirmed|reopened [--note <text>]
 aidrian pr product-feedback post <PR> --body-file <file>
@@ -1799,7 +1800,8 @@ A persona item also keeps `adopted_at`, when `record` adopted its key, and a `pr
 `--report` names the run's report in the audits folder, and `--items` a JSON list. A persona item is `{ "audit_key": "<report>#<id>" }`,
 as `aidrian audits pending --json` prints it; a product-manager item is `{ "source": "product-manager", "title": "...", "kind": "..." }`.
 A run names itself: with no report and no items, `record` refuses, and names the read to run, unless the run says so with
-`--none-found --read-by product-manager`, which the record keeps as `read_by`. A report with no findings counts as a run.
+`--none-found --read-by product-manager`, which the record keeps as `read_by`, as `--read-by product-manager` beside a
+`--supersede` does. A report with no findings counts as a run.
 A title is kept on one line, with no control or format character, at most 200 characters, and `record` refuses one under 8,
 which a question to the Human could not name apart from its other words.
 An item is sorted into a kind, taking the first that fits:
@@ -1821,10 +1823,20 @@ owes it nothing ([Answers](#answers)). The item is marked and kept, never droppe
 every read, and `items` gives its `state` as `superseded` with the mark beside it, so a reader tells a superseded read from the live one.
 An item holding any final decision is left exactly as it stands, whoever gave it and whether or not it counts: a supersede writes
 no decision and removes none, so it is no way around the refusal `aidrian audits record` makes over the Human's own answer.
-A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was.
-`--supersede` needs this run's own product-manager read, items with `source` `product-manager` or `--none-found --read-by product-manager`,
-and is refused without one. It marks no persona item: a persona read is one walk's personas, and an item another walk never reached
-is no evidence about it, so a later report accounts for an earlier finding through its sidecar's `carried_forward` instead.
+A run that finds the gap again takes the mark off, since that read did find it, and the item is owed as it was. The mark names
+the read that first retired the item, and a later read that does not find it either leaves it as it is, so the record says which
+read replaced the one that found the item. It is read strictly: a record whose item carries a `superseded` that is not an `at` and
+a `head`, or that carries one on a persona item, throws as any other item it cannot read does, so no mark nobody wrote clears a gate.
+
+`--supersede` needs this run's own product-manager read, since that is what it says replaced the earlier one, and is refused
+without one: items with `source` `product-manager`, or `--read-by product-manager` where that read found nothing, which goes
+beside a `--report` too, and which `--none-found` gives for a run that found nothing at all. A run that walked personas and took
+no product read may not give it. It marks no persona item either: a persona read is one walk's personas, and an item another walk
+never reached is no evidence about it, so a later report accounts for an earlier finding through its sidecar's `carried_forward`.
+Since a supersede retires items, it also names the head its read was of, `--read-head <sha>`, held to the head gh reports now
+exactly as a sidecar's `head` is: a read taken before a push would otherwise retire the items of a read of the head that push
+made, and the record's lock orders the writes but can tell nothing about the input. The two go together, and neither is taken
+alone. The refusal names both heads, as the sidecar's does, and the read of the new head is the way on.
 In a project run's issue session `--supersede` is refused: that session hands the read over, and the run's gate merges it
 ([In an issue session](#in-an-issue-session)).
 

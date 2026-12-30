@@ -207,9 +207,12 @@ test('the command puts its verdict on stderr and its status on the process', (t)
   for (const version of ['2.6.0', newest]) {
     const { status, stdout, stderr } = stub(version);
     const answer = summarise(version, rows);
+    const written = (text) => text.split('\n').filter((line) => line.trim() !== '');
     assert.equal(status, answer.exit, version);
-    assert.deepEqual(stderr.split('\n').filter((line) => line.trim() !== ''), answer.err, version);
-    for (const line of answer.out) assert.ok(stdout.includes(line), `stdout is missing: ${line}`);
+    // Both streams whole, not only what each must hold: a command that printed its refusal to stdout as well would
+    // pass a check that asked stdout for the rows and nothing more, and the caller reading the rows would never see it.
+    assert.deepEqual(written(stderr), answer.err, version);
+    assert.deepEqual(written(stdout), answer.out, version);
   }
   // An older release than every row owes an answer whatever the verdicts are, so this case can never pass on silence.
   assert.ok(summarise('2.6.0', rows).err.length > 0, 'the page holds no reading older releases are measured against');

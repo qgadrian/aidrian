@@ -1951,14 +1951,57 @@ test('a verdict given after the Human\'s own fix-now leaves its re-check, which 
   assert.equal(rechecked.code, 0, rechecked.err.join('\n'));
   assert.equal(status(t, r, later).json.reason, 'nothing_open');
   // A session's fix-now on a held item still has nothing to re-check: the Human decides that one first.
-  const held = repo(t);
   // process-proof: the refusal is of the record a run of `record` wrote, with the verdict in the triage beside it.
+  const held = repo(t);
   recorded(t, held, [finding('F1', 'Something else is broken')]);
   assert.equal(run(t, held, ['answer', '7', 'PF1', 'fix-now']).code, 0);
   decide(held, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
   const refused = run(t, held, ['recheck', '7', 'PF1', 'confirmed'], later);
   assert.equal(refused.code, 3);
   assert.match(refused.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+  // Nor does a fix-now the record only found under the key when it adopted it, which answers the item for nobody
+  // (itemState): a re-check of it would outlive the hold into the decision the Human has yet to give.
+  // process-proof: only a real record run adopts the key with the Human's earlier word still under it.
+  const adopted = repo(t);
+  decide(adopted, REPORT, 'F1', { decision: 'fix-now', by: 'human' });
+  recorded(t, adopted, [finding('F1', 'Something older is broken')]);
+  decide(adopted, REPORT, 'F1', { verdict: { value: 'silent', by: 'product-manager', reason: 'searched' } });
+  const unasked = run(t, adopted, ['recheck', '7', 'PF1', 'confirmed'], later);
+  assert.equal(unasked.code, 3, unasked.out.join('\n'));
+  assert.match(unasked.err.join('\n'), /does not count yet: the Human decides first, with decided --by human/u);
+  assert.equal(recordOf(adopted).items[0].rechecked, null, 'a refused re-check records nothing');
+});
+
+// The merge reads the decisions outside the triage lock, so under it that read must still hold, whole: a decision
+// recorded in between would be left under a key the record no longer points at, replaced by the copy of an older one, or
+// adopted as the item's own answer though nothing copied it there. The `now` seam runs between the read and the lock.
+test('record writes nothing when a decision reaches the audits between the read its merge takes and the write', (t) => {
+  // process-proof: the record under test is the one a real run would write, from the sidecar and the triage beside it.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'The older words')]);
+  sidecar(r, NEXT, [finding('F1', 'The newer words')], { supersedes: REPORT, carried_forward: ['F1'], head: LATER });
+  const before = recordOf(r);
+  let meanwhile = false;
+  const now = () => {
+    if (!meanwhile) {
+      meanwhile = true;
+      decide(r, NEXT, 'F1', { decision: 'drop', by: 'human', reason: 'the newer words read well enough' });
+    }
+    return new Date();
+  };
+  const carried = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], { view: { headRefOid: LATER } }, { now });
+  assert.ok(meanwhile, 'the decision landed between the read and the write');
+  assert.equal(carried.code, 3);
+  assert.match(carried.err.join('\n'), /a decision was recorded in the audits while this run read them, so nothing was recorded: run record again/u);
+  assert.deepEqual(recordOf(r), before, 'the record is untouched');
+  assert.equal(readTriage(r.audits).reports[NEXT].F1.decision, 'drop', 'and so is the decision that landed');
+  // Run again, on the audits as they stand now: the carry takes the item onto that key and keeps the decision it found
+  // there as the word nobody asked for, so the item is owed, as any key the record adopts with a decision under it is.
+  const again = run(t, r, ['record', '7', '--report', NEXT, '--items', itemsFile(r, [{ audit_key: key(NEXT, 'F1'), carried_from: key(REPORT, 'F1') }], 'next.json')], { view: { headRefOid: LATER } });
+  assert.equal(again.code, 0, again.err.join('\n'));
+  const item = recordOf(r).items[0];
+  assert.deepEqual([item.audit_key, item.unasked_decision.decision, item.unasked_decision.by], [key(NEXT, 'F1'), 'drop', 'human']);
+  assert.equal(status(t, r, { view: { headRefOid: LATER } }).json.reason, 'unanswered');
 });
 
 // A carry gives the item a new key between the read and the write. The decision has to land under the key the record

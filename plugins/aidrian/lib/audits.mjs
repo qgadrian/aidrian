@@ -355,9 +355,6 @@ export function recordDecision(dir, targets, entry, { over = 'refuse' } = {}) {
       //   `judged`: the caller read the standing decision itself inside this same lock, as `aidrian pr product-feedback
       //     answer` does: whether a decision answers a product feedback item is that table's question, not this one's
       //     (feedback-record.mjs humanAnswer), since an entry this read calls the Human's can leave their item owed.
-      //   `keep`: write only where no decision stands at all, which is what a carry's copy of a decision onto an item's
-      //     new key means (pr-product-feedback.mjs mergeItems); a key that gained one meanwhile keeps it.
-      if (over === 'keep' && before.decision) continue;
       if (over === 'refuse' && entry.decision && entry.by !== 'human' && humanDecision(before)) {
         throw Object.assign(new Error(`the Human answered it already, with ${before.decision}; only the Human changes that answer, with --by human`), { target: { report, id } });
       }

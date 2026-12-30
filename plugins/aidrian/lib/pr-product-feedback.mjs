@@ -63,7 +63,7 @@ const RECHECKS = ['confirmed', 'reopened'];
 const USAGE = [
   'usage: aidrian pr product-feedback status PR [--json]',
   '       aidrian pr product-feedback record PR [--report FILE] [--items FILE] [--none-found --read-by product-manager]',
-  '              [--supersede --read-head SHA [--read-by product-manager]] [--diff FILE]',
+  '              [--supersede --read-head SHA --read-base BRANCH [--read-by product-manager]] [--diff FILE]',
   '              a second record adds to the items of the earlier one; --supersede says this run\'s product-manager read replaces it',
   '       aidrian pr product-feedback answer PR ITEM DECISION [--by WHO] [--reason T] [--issue K] [--url U] [--doc D]',
   '       aidrian pr product-feedback recheck PR ITEM confirmed|reopened [--note T]',
@@ -632,9 +632,12 @@ function ownFolder(project) {
 // the product-manager items of the earlier read alone (mergeItems), and a persona run has the sidecar's `carried_forward`.
 // That read is named by items with that source, or by `--read-by product-manager` where it found nothing, which a run
 // carrying a persona report gives on its own and `--none-found` gives for a run that found nothing at all.
-// Since a supersede retires items, it also names the head its read was of, `--read-head`, held to the head gh reports
-// now exactly as a sidecar's `head` is (loadSidecar): a read taken before a push would otherwise retire the items of a
-// read of the head that push made, and the record's lock orders the writes but can tell nothing about the input.
+// Since a supersede retires items, it also names what its read was of, `--read-head` and `--read-base`, both held to
+// what gh reports now: a read taken before a push, or before a retarget, would otherwise retire the items of a read of
+// the diff that push or retarget made, and the record's lock orders the writes but can tell nothing about the input.
+// Both together, because a read is of a diff and a diff is a base against a head: a retarget leaves the head alone, so
+// the head by itself passes for a read of a comparison that is gone. It is `handedStands`' rule, which counts a handed
+// read only while it is of that head against that base branch, applied to a read this session took itself.
 function record({ argv: [value], values, project, forge, remotes, now }) {
   if (values.diff !== undefined) throw new Error('--diff goes with a project run\'s issue session, whose read the run\'s gate records');
   const inputs = readInputs(values.items);
@@ -650,12 +653,15 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   if (supersede && !emptyRead && !inputs.manager.length) {
     throw new Error(`--supersede says this run's product-manager read replaces the earlier one, so it needs that read: items with source ${PRODUCT_MANAGER}, or --read-by ${PRODUCT_MANAGER} where it found nothing, which goes beside a --report too. It marks no persona item: a later report carries an earlier finding forward through its sidecar`);
   }
-  if (supersede === (values['read-head'] === undefined)) {
-    throw new Error('--supersede retires the items of the read it replaces, so it names the head that read was of, --read-head <sha>, and --read-head goes with it alone');
+  for (const flag of ['read-head', 'read-base']) {
+    if (supersede === (values[flag] === undefined)) {
+      throw new Error('--supersede retires the items of the read it replaces, so it names what that read was of, --read-head <sha> and --read-base <branch>, and each goes with it alone');
+    }
   }
   const pr = pullRequest(value, { forge, remotes }, `${VIEW_FIELDS},isCrossRepository`);
-  const headMoved = (head) => new Error(`the head moved: --read-head says the product-manager read was of ${String(values['read-head']).slice(0, 7)}, and gh reports ${head.slice(0, 7)} now, so read the new head before superseding what the earlier read found`);
-  if (supersede && values['read-head'] !== pr.head) throw headMoved(pr.head);
+  const readStands = ({ head, base }) => values['read-head'] === head && values['read-base'] === base;
+  const readMoved = ({ head, base }) => new Error(`the pull request moved: the product-manager read is of ${String(values['read-head']).slice(0, 7)} against ${values['read-base']}, and #${pr.number} is at ${head.slice(0, 7)} against ${base} now, so read the new diff before superseding what the earlier read found`);
+  if (supersede && !readStands(pr)) throw readMoved(pr);
   if (!noneFound && !ran) throw new Error(notRun(pr.number));
   const limited = readLimited(forge, pr);
   const state = writingState(project);
@@ -671,19 +677,24 @@ function record({ argv: [value], values, project, forge, remotes, now }) {
   // any one shape of write. It is taken outside the lock on purpose: a forge read inside it would hold the record for
   // as long as gh takes, past the wait another writer gives the same lock.
   // What it reads is the record's bytes, which is narrower than whether anything wrote: a `post` that edits its own
-  // comment and is given the same id writes the same bytes back, and reads here as no write at all. That is the
-  // accepted residual, with the push that lands after this read while the run waits for the lock, which such a holder
-  // then leaves unseen. Closing either belongs with an immutable diff artifact carrying its own base and head, and
-  // with a reader that holds a mark to the head it names, not with a third race at write time
-  // (docs/config.md#product-feedback).
+  // comment and is given the same id writes the same bytes back, and reads here as no write at all.
+  // The accepted residual is a push that lands while this run waits for the lock. The wait is what opens that window,
+  // and any refusing command opens one: `updateRecord` throws under the lock before it writes, `answer` refuses there
+  // over the Human's own answer, and on this path two concurrent supersedes produce it themselves, since the byte
+  // comparison below throws under the lock too. So the two are not independent rarities that must coincide — the
+  // holder makes the window, and the longer it holds the likelier the push lands inside it, bounded by the five
+  // seconds jsonl.mjs gives a waiter. Closing it belongs with the diff artifact (docs/config.md#product-feedback),
+  // not with a third race at write time.
   const stale = supersede ? recordText(file) : null;
   if (supersede) {
     const again = pullRequest(value, { forge, remotes });
-    if (values['read-head'] !== again.head) throw headMoved(again.head);
+    if (!readStands(again)) throw readMoved(again);
   }
   const written = withLocks([file], () => {
     if (supersede && recordText(file) !== stale) {
-      throw new Error(`the record of #${pr.number} was written while this run read the head, so nothing was recorded: run status to read what it holds now, and record the read again`);
+      // Never "record the read again": that read never saw whatever the other write added, so re-sending it would
+      // supersede an item it was never of. The way on is a read of the record as it stands now.
+      throw new Error(`the record of #${pr.number} was written while this run read the head, so nothing was recorded: run items to read what it holds now, and take the product-manager read again over those items before superseding any of them`);
     }
     const earlier = readRecord(file, pr);
     const needsTriage = sidecar || earlier?.items.some((item) => item.source === PERSONA);
@@ -835,7 +846,7 @@ function handOver({ argv: [value], values, project, now, pause, clock }) {
   if (values.report) throw new Error(WALK_IS_HUMAN);
   // Neither flag of a supersede is ignored here: the hand-over carries no supersede, so a run that gave one would
   // otherwise read its receipt as having retired what it named.
-  for (const flag of ['supersede', 'read-head']) {
+  for (const flag of ['supersede', 'read-head', 'read-base']) {
     if (values[flag] !== undefined) throw new Error(`--${flag} goes with a record a session writes itself: an issue session hands the read over, and the run's gate merges it into the record`);
   }
   const read = handedItems(values.items);
@@ -1187,7 +1198,7 @@ const inIssueSession = (env) => typeof env?.[ATTEMPT_ENV] === 'string' && env[AT
 const TEXT = { type: 'string' };
 const ACTIONS = {
   status: { options: { json: { type: 'boolean' } }, operands: 1, run: status },
-  record: { options: { report: TEXT, items: TEXT, 'none-found': { type: 'boolean' }, 'read-by': TEXT, supersede: { type: 'boolean' }, 'read-head': TEXT, diff: TEXT }, operands: 1, run: record },
+  record: { options: { report: TEXT, items: TEXT, 'none-found': { type: 'boolean' }, 'read-by': TEXT, supersede: { type: 'boolean' }, 'read-head': TEXT, 'read-base': TEXT, diff: TEXT }, operands: 1, run: record },
   answer: { options: { by: TEXT, reason: TEXT, issue: TEXT, url: TEXT, doc: TEXT }, operands: 3, run: answer },
   recheck: { options: { note: TEXT }, operands: 3, run: recheck },
   post: { options: { 'body-file': TEXT }, operands: 1, run: post },

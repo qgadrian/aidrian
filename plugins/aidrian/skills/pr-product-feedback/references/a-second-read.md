@@ -15,23 +15,36 @@ product-manager read replaced the earlier one.
 ## The command
 
 ```sh
-aidrian pr product-feedback record '<pr>' --items <items file> --supersede --read-head <head>
+aidrian pr product-feedback record '<pr>' --items <items file> --supersede --read-head <head> --read-base '<base>'
 ```
 
-- `--read-head <head>` is the `head` from `items --json`, the head step 2's read was of. `record` refuses when gh
-  reports another head, which means the pull request changed under the read: start again from step 1, as step 3 says.
-  It reads that head once more right before it writes, so the refusal can also come after the walk, and it refuses too
-  when another session changed the record in that window, saying to read what the record holds now and record again.
+A branch name may hold a space or a shell metacharacter, so `<base>` goes in single quotes in every command here, as
+`<pr>` does, and the whole value stays one argument. Git allows a `'` in a branch name too, such as `release/o'brien`:
+close the quote, escape that one character, and open it again, `'release/o'\''brien'`, which is still one argument and
+needs no change to the run. Only the quoting changes; the value given is always the base `pr resolve` reported.
+
+- `--read-head <head>` and `--read-base <base>` are what step 2's read was of: the `head` and `base` of one
+  `aidrian pr resolve '<pr>'`, taken together, before step 1. Give those same values here: a reading taken after the
+  walk would say nothing about what the product manager read. Both, because a read is of a diff and a diff is a base
+  against a head, so a retarget that leaves the head alone still moves the read.
+  `record` refuses when gh reports either differently, which means the pull request changed under the read. Then take
+  the pair again, from a new `aidrian pr resolve '<pr>'`, **and** read `aidrian pr product-feedback items '<pr>' --json`
+  again, **before** starting again from step 1, and walk the new comparison. Both, for two reasons: restarting with the
+  saved pair meets the same refusal however often it runs, since those values are what moved; and the record may have
+  gained items meanwhile, so a retry on the old `items --json` can read itself as a first run, record with no
+  `--supersede`, and append to a read it meant to replace, which is the trap this page exists for.
+  `--supersede`, `--read-head`, and `--read-base` go together; no flag is taken without `--supersede`.
+  `record` reads the pull request once more right before it writes, so the refusal can also come after the walk, and it
+  refuses too when another session changed the record in that window. Then read `items --json` again and take step 2's
+  product read again over the items it now lists, before superseding any of them: never re-send the read it refused,
+  which never saw whatever that other session added and would supersede an item it was never of.
   A write that left the record as it was, such as a comment edit, passes: the refusal needs changed contents.
-  `--supersede` and `--read-head` go together; neither is taken alone. Take the head once, before step 1, and give that
-  same value here: a head read again after the walk would say nothing about what the product manager read.
-  What it binds is the commit id, and not which diff the read was of: a retarget to another base keeps the head, and
-  `diff.patch` is one file a later `diff` call replaces. So take the diff in step 2 of this run and read that one, and
-  do not reuse a patch from an earlier run (docs/config.md § Product feedback states this residual).
+  What they do not bind is the patch: `diff.patch` is one file a later `diff` call replaces. So read the diff step 2 of
+  this run wrote, never one from an earlier run (docs/config.md § Product feedback states this residual).
 - `--report <report file>` goes with it as on a first run, and `--items` lists the persona findings as well.
 - `--read-by product-manager` says this run's product read found nothing, which a run carrying a persona report gives
   beside its `--report`. Without a report and with nothing found at all, the run is
-  `--none-found --read-by product-manager --supersede --read-head <head>`.
+  `--none-found --read-by product-manager --supersede --read-head <head> --read-base '<base>'`.
 - `--supersede` needs this run's own product read, named by its items or by `--read-by product-manager`: a run that
   walked personas and took no product read may not give it.
 

@@ -4523,9 +4523,11 @@ older release says nothing about the host installed today.
 | `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
 
-`node scripts/opencode-proof-readings.mjs` compares every row with the host on this machine and exits non-zero when a
-row is not that host's, so an agent about to quote one of these probes learns first whether anyone has run it here.
-It starts nothing itself: run the probe named, then move its row. The embedded-SDK probes have no row, because the
+`node scripts/opencode-proof-readings.mjs` compares every row with the host on this machine, so an agent about to quote
+one of these probes learns first whether anyone has run it here. It exits non-zero for a row taken on another release
+and for a row taken here that failed, and says which, because the answers differ: the first asks for a run, the second
+says this host has already answered and the claim does not hold on it. It starts nothing itself: run the probe named,
+then move its row. The embedded-SDK probes have no row, because the
 version they read is a pinned dependency their own run asserts, not the host of the day.
 
 `scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on

@@ -90,6 +90,23 @@ test('a row read loosely is refused rather than read past', () => {
   assert.throws(() => readReadings(`## ${SECTION}\n\nThe table went missing.\n`), /holds no table/u);
 });
 
+test('a row without its outer pipes is read, and a line of the table that is no row is refused', () => {
+  const row = ['`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0', 'passed'];
+  const failing = ['`scripts/opencode-brief-retirement-proof.mjs`', '2.7.0', 'failed'];
+  const page = (...lines) => `## ${SECTION}\n\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n${lines.join('\n')}\n`;
+  // GitHub renders all four spellings as the same table, so all four are the same reading. A reader that took only
+  // the first would answer "one reading, current" about a table whose failing row it dropped.
+  for (const bare of [failing.join(' | '), `| ${failing.join(' | ')}`, `${failing.join(' | ')} |`]) {
+    assert.deepEqual(readReadings(page(`| ${row.join(' | ')} |`, bare)).map(({ verdict }) => verdict), ['passed', 'failed']);
+  }
+  // A line of the table's own block that parses as no row stops the read rather than being skipped past.
+  assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, 'and the retirement probe fails')), /needs three cells/u);
+  assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, '| one | two |')), /needs three cells/u);
+  assert.throws(() => readReadings(page(`| ${row.join(' | ')} |`, '| a probe | 2.7.0 | passed |')), /Not a probe path/u);
+  // Prose after the table is outside the block the rows come from, so it is read as no row at all.
+  assert.equal(readReadings(`${page(`| ${row.join(' | ')} |`)}\nRun the probe named, then move its row.\n`).length, 1);
+});
+
 test('an absent host is no reading and no pass', () => {
   const which = (command) => { if (command === '/usr/bin/which') throw new Error('not found'); return ''; };
   assert.equal(installedVersion(which), null);

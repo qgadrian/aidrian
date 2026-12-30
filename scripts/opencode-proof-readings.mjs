@@ -4,8 +4,10 @@
 //
 //   node scripts/opencode-proof-readings.mjs    one line a row, then the verdict
 //
-// Exit status: 0 when every row was read on the installed host and passed there; 1 when a row was not, naming each;
-// 2 when no OpenCode is on PATH, which is no verdict at all rather than a pass. Nothing in `npm run check` runs this:
+// Exit status: 0 when every row was read on the installed host and passed there; 1 when a row was read on another
+// release, or was read here and failed, which the summary tells apart because the answers differ — one asks for a run,
+// the other says the claim does not hold here; 2 when no OpenCode is on PATH, which is no verdict at all rather than
+// a pass. Nothing in `npm run check` runs this:
 // a reading is taken by starting a host, and CI has none. It is the command an agent runs before quoting one of these
 // probes as evidence, and the command a pull request names when it refreshes a row.
 //
@@ -40,12 +42,19 @@ export const VERDICTS = ['passed', 'failed'];
 // The rows of § Live probe readings, as { probe, version, verdict }: the probe's path relative to the repository root,
 // the host version its last run was taken on, and what that run answered. A cell that is not one of those three things
 // throws, because a row read loosely is a reading nobody took.
+//
+// The table is the run of lines from the first one holding a `|` to the next blank line, and every line of that run is
+// a row. Both outer pipes are optional, as they are to GitHub, and a line of the run that is no row throws: a reader
+// that skipped what it could not parse would answer "three readings, all current" about a table whose failing row it
+// dropped, which is the silence this whole file exists to end.
 export function readReadings(page) {
   const lines = sectionLines(page, SECTION);
   if (!lines || lines.length === 0) throw new Error(`${PAGE} has no § ${SECTION}`);
-  const rows = lines.filter((line) => line.trimStart().startsWith('|'))
-    .map((line) => line.trim().slice(1, -1).split('|').map((cell) => cell.trim()));
-  if (rows.length < 3) throw new Error(`§ ${SECTION} holds no table`);
+  const start = lines.findIndex((line) => line.includes('|'));
+  const after = lines.findIndex((line, at) => at > start && line.trim() === '');
+  const block = start === -1 ? [] : lines.slice(start, after === -1 ? undefined : after);
+  if (block.length < 3) throw new Error(`§ ${SECTION} holds no table`);
+  const rows = block.map((line) => line.trim().replace(/^\|/u, '').replace(/\|$/u, '').split('|').map((cell) => cell.trim()));
   return rows.slice(2).map((cells) => {
     const [probe, version, verdict] = cells;
     if (cells.length !== 3) throw new Error(`A reading row needs three cells, got ${cells.length}: ${cells.join(' | ')}`);
@@ -101,10 +110,11 @@ if (process.argv[1] === import.meta.filename) {
     const states = readingStates(installed, rows);
     console.log(`OpenCode ${installed} installed.`);
     for (const { probe, version, verdict, state } of states) console.log(`${state.padEnd(11)} ${version}  ${verdict.padEnd(6)}  ${probe}`);
-    const owed = states.filter(({ state }) => state !== 'current');
-    if (owed.length > 0) {
-      console.error(`${owed.length} of ${states.length} readings are not this host's: re-run each before trusting it.`);
-      process.exitCode = 1;
-    }
+    const unread = states.filter(({ state }) => state === 'stale' || state === 'ahead');
+    const failing = states.filter(({ state }) => state === 'failing');
+    // Two answers, because the thing to do differs: one asks for a run, the other says this host already answered.
+    if (unread.length > 0) console.error(`${unread.length} of ${states.length} readings were taken on another release: re-run each before trusting it.`);
+    if (failing.length > 0) console.error(`${failing.length} of ${states.length} readings were taken here and failed: that claim does not hold on this host.`);
+    if (unread.length + failing.length > 0) process.exitCode = 1;
   }
 }

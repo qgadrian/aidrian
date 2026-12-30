@@ -299,11 +299,20 @@ test('a repository that declares it runs no check on the forge reads apart from 
     },
     change: (ref, fields) => {
       asked.push([ref, fields]);
-      // The head read, then the read with no rows, then the read that confirms the base and head have not moved: the
-      // rollup field marks the second, and `number` the first.
+      // The head read, then the read with no rows, then the read that this head, base, rollup and mergeability still
+      // hold: `number` marks the first and `baseRefName` at the front the last, so `last` overrides what that one says.
       if (fields.includes('number')) return { number: 7, headRefOid: head, isDraft: draft };
-      if (!fields.includes('statusCheckRollup')) {
-        return { baseRefName: (view instanceof Error ? null : view?.baseRefName) ?? 'main', headRefOid: head, isDraft: draft, ...last };
+      if (fields.startsWith('baseRefName')) {
+        // The last read: the base and head it still has, its draft state, and every state this verdict rests on.
+        return {
+          baseRefName: (view instanceof Error ? null : view?.baseRefName) ?? 'main',
+          headRefOid: head,
+          isDraft: draft,
+          statusCheckRollup: [],
+          mergeable: 'MERGEABLE',
+          mergeStateStatus: 'CLEAN',
+          ...last,
+        };
       }
       if (view instanceof Error) throw view;
       return view;
@@ -354,7 +363,8 @@ test('a repository that declares it runs no check on the forge reads apart from 
   asked.length = 0;
   assert.equal(verdictNow(forge([], none), 7, null, declared, counted).result.verdict, 'unchecked');
   assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid,statusCheckRollup,isDraft,url'],
-    [7, 'baseRefName,headRefOid,isDraft']], 'the rows, the view with no rows, and the read that the base and head have not moved');
+    [7, 'baseRefName,headRefOid,isDraft,statusCheckRollup,mergeable,mergeStateStatus']],
+  'the rows, the view with no rows, and the read that every state this verdict rests on still holds');
   asked.length = 0;
   assert.deepEqual(verdictNow(forge([], none), 7, null, DEFAULTS.github, plain), { error: 'gh returned no checks for this pull request' });
   assert.deepEqual(asked, [[7, 'checks'], [7, 'mergeable,mergeStateStatus,baseRefName,headRefOid']]);
@@ -379,8 +389,8 @@ test('a repository that declares it runs no check on the forge reads apart from 
   assert.equal(await runChecks(['7', '--json'], config, forge([], none, true, { isDraft: false }), () => [], agrees), 0);
   const fresher = JSON.parse(lines.at(-1));
   assert.deepEqual([fresher.draft, fresher.review_loop_owed], [false, undefined], 'the last read says it is no longer a draft');
-  assert.equal(await runChecks(['7', '--json'], config, forge([], none, true, { isDraft: null }), () => [], agrees), 0);
-  assert.equal(JSON.parse(lines.at(-1)).draft, true, 'and with no draft state in that read, the head read`s state stands');
+  assert.equal(await runChecks(['7', '--json'], config, forge([], { ...none, isDraft: null }, true, { isDraft: null }), () => [], agrees), 0);
+  assert.equal(JSON.parse(lines.at(-1)).draft, true, 'and with no draft state in either read, the head read`s state stands');
   // That read is also what keeps a retarget from resting on the former base's declaration: the head does not move when
   // a pull request is retargeted, so nothing else here would see it.
   assert.equal(await runChecks(['7'], config, forge([], none, false, { baseRefName: 'release/9' }), () => [], agrees), 3);
@@ -389,6 +399,17 @@ test('a repository that declares it runs no check on the forge reads apart from 
   const moved = 'f'.repeat(40);
   assert.equal(await runChecks(['7'], config, forge([], none, false, { headRefOid: moved }), () => [], agrees), 3);
   assert.equal(errors.at(-1), `error: the head moved while the checks were read (${head} → ${moved})`);
+  // And the states the verdict rests on are read again there too: a deploy app can post a check, and a push to the base
+  // can make the pull request unmergeable, each with this head and this base unchanged.
+  assert.equal(await runChecks(['7'], config, forge([], none, false, { statusCheckRollup: [{ name: 'Deploy' }] }), () => [], agrees), 3);
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (a check arrived for this head while '
+    + 'the branch policy was read: run the command again)');
+  assert.equal(await runChecks(['7'], config, forge([], none, false, { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }), () => [], agrees), 3);
+  assert.match(errors.at(-1), /^error: the pull request conflicts with main, so GitHub starts no pull_request workflow/u);
+  // The draft state of the freshest read that gave one: a state read once is never dropped for a later read's silence,
+  // so a pull request marked ready at the rollup read stays ready when the last read says nothing of it.
+  assert.equal(await runChecks(['7', '--json'], config, forge([], { ...none, isDraft: false }, true, { isDraft: null }), () => [], agrees), 0);
+  assert.deepEqual([JSON.parse(lines.at(-1)).draft, JSON.parse(lines.at(-1)).review_loop_owed], [false, undefined]);
   // A repository that expects checks still errors on the same read, and reads no branch at all for the key.
   let reads = 0;
   const counting = { baseDeclines: () => { reads += 1; return null; } };
@@ -423,16 +444,17 @@ test('the no-checks declaration counts only where the branch the pull request me
   // so no local ref, fetch state, or commit of the checkout's answers for it; here it is the seam, since a real read
   // takes a forge.
   const pull = { url: 'https://github.com/acme/notes/pull/7', baseRefName: 'release/8' };
-  const forge = { name: 'forge' };
+  const commit = 'a'.repeat(40);
+  const forge = { branchHead: () => commit };
   const asked = [];
-  const reader = (github) => (given, repo, branch, prefix) => {
-    asked.push([given, repo, branch, prefix]);
+  const reader = (github) => (given, repo, branch, prefix, ref) => {
+    asked.push([given, repo, branch, prefix, ref]);
     return { github: { checks: 'expected', requiredChecks: [], ...github } };
   };
   assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: 'app/', read: reader({ checks: 'none' }) }), null,
     'the branch it merges into declares it, so the declaration counts');
-  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.com' }, 'release/8', 'app/']],
-    'the repository, host and branch are the pull request`s own, and the project folder`s prefix rides with them');
+  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.com' }, 'release/8', 'app/', commit]],
+    'the repository, host and branch are the pull request`s own, the prefix rides with them, and every file is read at one commit');
   assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: reader({}) }),
     'release/8 does not declare github.checks "none", and a branch does not lift this gate by itself');
   // The production read is the strict one, which throws on any error of that branch's config, the contradicting pair
@@ -448,7 +470,13 @@ test('the no-checks declaration counts only where the branch the pull request me
   // A forge on another host keeps its host, so the read asks that forge and not github.com.
   asked.length = 0;
   baseDeclinesNoChecks(forge, { ...pull, url: 'https://github.acme.dev/acme/notes/pull/7' }, { prefix: '', read: reader({ checks: 'none' }) });
-  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.acme.dev' }, 'release/8', '']]);
+  assert.deepEqual(asked, [[forge, { repo: 'acme/notes', host: 'github.acme.dev' }, 'release/8', '', commit]]);
+  // Every policy file is read at one commit, resolved first: a push to the branch between the pointer read and the
+  // config it names would otherwise let one commit's pointer choose a file read from another.
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: reader({ checks: 'none' }), tip: () => null }),
+    'the release/8 branch of acme/notes names no commit to read its policy at');
+  assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: reader({ checks: 'none' }), tip: () => { throw new Error('gh: HTTP 403'); } }),
+    'the release/8 branch of acme/notes could not be read (gh: HTTP 403)');
   // A read that failed is never a branch that agrees, and says which read it was.
   assert.equal(baseDeclinesNoChecks(forge, pull, { prefix: '', read: () => { throw new Error('gh: HTTP 502\nmore'); } }),
     'the release/8 branch of acme/notes could not be read (gh: HTTP 502)');
@@ -457,6 +485,65 @@ test('the no-checks declaration counts only where the branch the pull request me
     assert.equal(baseDeclinesNoChecks(forge, given, { prefix: '', read: reader({ checks: 'none' }) }),
       'the pull request named no base branch and repository to read the declaration on', JSON.stringify(given));
   }
+});
+
+test('the default confirmer reads the branch policy strictly, through the reader and the forge the command really uses', async (t) => {
+  // Review round 7, R7-19: every case above replaces the confirmer or its reader, so each would pass with the strict
+  // options gone from `forgeConfirmer`. This one runs `aidrian pr checks` with its own confirmer, against a forge whose
+  // `contents` serves the branch's files, so what decides is the reader the command builds: a branch that declares the
+  // key is exit 0, and a branch whose config is one this plugin refuses - the contradicting pair, or a pointer that
+  // names no config - is exit 3, with the reason naming that read.
+  const head = 'c'.repeat(40);
+  const commit = 'b'.repeat(40);
+  const file = (text) => ({ type: 'file', encoding: 'base64', content: Buffer.from(text, 'utf8').toString('base64') });
+  const missing = () => { throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)' }); };
+  // The branch's files, by path from the top of the repository: no folder pointer, and the config the default folder
+  // holds. A path this map has not got is a 404, which the reader takes for no file.
+  const serving = (files) => ({
+    checks: () => [],
+    change: (ref, fields) => {
+      if (fields.includes('number')) return { number: 7, headRefOid: head, isDraft: false };
+      if (fields.startsWith('baseRefName')) {
+        return { baseRefName: 'main', headRefOid: head, isDraft: false, statusCheckRollup: [], mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' };
+      }
+      return {
+        mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', baseRefName: 'main', headRefOid: head,
+        statusCheckRollup: [], isDraft: false, url: 'https://github.com/acme/notes/pull/7',
+      };
+    },
+    branchHead: (repo, branch) => (repo === 'acme/notes' && branch === 'main' ? commit : null),
+    contents: (repo, path, ref) => {
+      assert.deepEqual([repo, ref], ['acme/notes', commit], 'every file is read from the one commit of that branch');
+      return files[path] ? file(files[path]) : missing();
+    },
+  });
+  const lines = [];
+  const errors = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  t.mock.method(console, 'error', (line) => errors.push(line));
+  const config = { ...DEFAULTS, github: { ...DEFAULTS.github, checks: 'none' } };
+  const text = (github) => JSON.stringify({ version: 1, github });
+  const at = '.aidrian/config.json';
+  // The branch declares it: the verdict stands.
+  assert.equal(await runChecks(['7'], config, serving({ [at]: text({ checks: 'none' }) }), () => []), 0);
+  assert.match(lines.at(-1), /^unchecked: no check on the forge/u);
+  // The branch's own config is one no reader of this plugin accepts: the pair it refuses, and a value that failed its
+  // check, which a permissive read would drop for the default and confirm the declaration with.
+  for (const github of [{ checks: 'none', requiredChecks: ['Tests'] }, { checks: 'none', requiredChecks: 'CI' }]) {
+    assert.equal(await runChecks(['7'], config, serving({ [at]: text(github) }), () => []), 3, JSON.stringify(github));
+    assert.match(errors.at(-1), /^error: gh returned no checks for this pull request \(config\.json github\.checks is "none" here, and the main branch of acme\/notes could not be read \(/u, errors.at(-1));
+  }
+  // A branch with no config at all declares nothing, and neither does one whose pointer names a folder with none.
+  assert.equal(await runChecks(['7'], config, serving({}), () => []), 3);
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (config.json github.checks is "none" here, '
+    + 'and main of acme/notes commits no config this plugin reads, so it declares nothing)');
+  assert.equal(await runChecks(['7'], config, serving({ '.aidrian.json': JSON.stringify({ dir: 'elsewhere' }), [at]: text({ checks: 'none' }) }), () => []), 3);
+  assert.match(errors.at(-1), /could not be read \(\.aidrian\.json: it names elsewhere, which holds no config\.json\)\)$/u,
+    'the pointer of that commit chooses the file, so the config beside it is not the policy, and the strict read says so');
+  // And a branch that does not declare the key declines by name.
+  assert.equal(await runChecks(['7'], config, serving({ [at]: text({ requiredChecks: ['Tests'] }) }), () => []), 3);
+  assert.equal(errors.at(-1), 'error: gh returned no checks for this pull request (config.json github.checks is "none" here, '
+    + 'and main does not declare github.checks "none", and a branch does not lift this gate by itself)');
 });
 
 test('an entry with a leading = names a whole check, so an aggregate gate binds neither its shards nor its report job', () => {

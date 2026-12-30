@@ -111,18 +111,24 @@ const OWES_REVIEW = new Set(['ready', 'unproven', 'unchecked']);
 // A read that failed says so and the declaration does not count: an unreadable base is never a base that agrees. A base
 // that has not taken the key yet behaves as it did before, so the pull request that adds the key is judged by the old
 // rule rather than every call of it refusing.
-export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix = null, read } = {}) {
+export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix = null, read, tip = (f, repo, branch, options) => f.branchHead(repo, branch, options) } = {}) {
   const base = typeof baseRefName === 'string' && baseRefName.trim() ? baseRefName.trim() : null;
   const pull = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+/iu.exec(String(url ?? ''));
   if (!base || !pull) return 'the pull request named no base branch and repository to read the declaration on';
   // The project's folder in the repository, which the reader joins to every path it asks for. A lookup that failed
   // answers null, and taking that for the root would read another project's policy, so it refuses instead.
   if (typeof prefix !== 'string') return 'the project\'s folder in this repository could not be read, so no branch policy is read';
+  // The pull request's own host, github.com included: dropping it lets the forge answer from whichever host the
+  // environment names, which in a checkout that uses both can be another repository of the same owner and name.
+  const at = { repo: pull[2], host: pull[1] };
   let committed;
   try {
-    // The pull request's own host, github.com included: dropping it lets the forge answer from whichever host the
-    // environment names, which in a checkout that uses both can be another repository of the same owner and name.
-    committed = read(forge, { repo: pull[2], host: pull[1] }, base, prefix);
+    // One commit for every file of that policy: the reader asks for the folder pointer and then the config.json it
+    // names, and a push to the branch between the two would let the pointer of one commit choose a file read from
+    // another. So the branch is resolved to its commit first, and both reads name that commit.
+    const commit = tip(forge, at.repo, base, { host: at.host });
+    if (!SHA.test(String(commit ?? ''))) return `the ${base} branch of ${pull[2]} names no commit to read its policy at`;
+    committed = read(forge, at, base, prefix, commit);
   } catch (error) {
     return `the ${base} branch of ${pull[2]} could not be read (${String(error?.message ?? error).split('\n')[0]})`;
   }
@@ -147,7 +153,10 @@ async function forgeConfirmer(forge, cwd = process.cwd()) {
     locate: strictConfigPathIn,
     parse: (text, file) => (text === null ? null : strictConfigFromText(text, file, () => true)),
   };
-  return (pull) => baseDeclinesNoChecks(forge, pull, { prefix: knownPrefix(root), read: (...args) => branchConfig(...args, strict) });
+  return (pull) => baseDeclinesNoChecks(forge, pull, {
+    prefix: knownPrefix(root),
+    read: (given, at, branch, prefix, ref) => branchConfig(given, at, branch, prefix, { ...strict, ref }),
+  });
 }
 
 // The verdict for a head the forge reports no check of in a repository whose config.json declares `github.checks`
@@ -405,7 +414,7 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // it is the freshest of the three.
   let again;
   try {
-    again = forge.change(prNumber, 'baseRefName,headRefOid,isDraft', { repo });
+    again = forge.change(prNumber, 'baseRefName,headRefOid,isDraft,statusCheckRollup,mergeable,mergeStateStatus', { repo });
   } catch {
     return { error: `${fallback} (the pull request could not be read again, so no verdict is given for this head)` };
   }
@@ -414,7 +423,17 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   if (again?.baseRefName !== view.baseRefName) {
     return { error: `${fallback} (the pull request moved to ${String(again?.baseRefName ?? 'another base')} while its policy was read: run the command again)` };
   }
-  return { result: UNCHECKED, draft: typeof again.isDraft === 'boolean' ? again.isDraft : null };
+  // Every state this verdict rests on, read again after the network read it waited on: a deploy app can post a check,
+  // and a push to the base can make the pull request unmergeable, each with this head and this base unchanged.
+  if (!Array.isArray(again?.statusCheckRollup) || again.statusCheckRollup.length !== 0) {
+    return { error: `${fallback} (a check arrived for this head while the branch policy was read: run the command again)` };
+  }
+  const conflictNow = conflictsWithBase(again);
+  if (conflictNow !== null) return { error: conflictNow };
+  // The draft state of the freshest read that gave one: this last read, then the view that found no check, then the
+  // head read's, which the caller falls back to. A state read once is never dropped for a later read's silence.
+  const freshest = [again.isDraft, view.isDraft].find((each) => typeof each === 'boolean');
+  return { result: UNCHECKED, draft: typeof freshest === 'boolean' ? freshest : null };
 };
 
 // The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,

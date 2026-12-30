@@ -323,14 +323,17 @@ repository waiting to be configured.
   Both halves are needed, so a checkout whose config predates or drops the key gets exit 3 even where the branch
   declares it, and the reverse likewise.
   That branch is read through the reader [auto-merge](#auto-merge) already uses for its own policy: the branch's folder
-  pointer and then its `config.json`, as the forge serves `refs/heads/<base>` now, at the host and repository the pull
-  request's own url names, and strictly — a pointer that names no config this plugin reads, a file that does not parse,
-  one of another version, and any value that failed its check, the contradicting pair below included, each decline
-  rather than fall back to a default that would confirm a policy that branch's own readers refuse. No local ref, fetch
-  state, or commit of the checkout's answers for it, and a project-folder lookup that failed declines rather than
-  reading the repository root's policy.
-  The pull request is then read once more, after that network read: a retarget keeps the same head, so the verdict is
-  given only for the same base and the same head, and that last read's draft state is the one reported.
+  pointer and then its `config.json`, at the host and repository the pull request's own url names, at the one commit
+  that branch points to now, so a push between the two reads cannot pair one commit's pointer with another's file. It is
+  read strictly — a pointer that names no config this plugin reads, a file that does not parse, one of another version,
+  and any value that failed its check, the contradicting pair below included, each decline rather than fall back to a
+  default that would confirm a policy that branch's own readers refuse. No local ref, fetch state, or commit of the
+  checkout's answers for it, and a project-folder lookup that failed declines rather than reading the repository root's
+  policy.
+  The pull request is then read once more, after that network read, and the verdict is given only while every state it
+  rests on still holds: the same head, the same base, no check arrived for the head, and no conflict. A retarget and a
+  check keep the head unchanged, so nothing else would see them. The draft state reported is that of the freshest read
+  that gave one.
   A base branch that has not taken the key yet behaves as before, so the pull request that adds it is judged by the old
   rule rather than refusing every call: the empty read is then exit 3 again, with
   `(config.json github.checks is "none" here, and <why>)`, where `<why>` is that branch not declaring it, the read that

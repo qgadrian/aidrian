@@ -4,15 +4,25 @@ import test from 'node:test';
 import { runCompaction, verify } from '../scripts/opencode-brief-compaction-proof.mjs';
 import { runAssignments } from '../scripts/opencode-assignment-proof.mjs';
 import { cliVersion } from '../scripts/opencode-proof-version.mjs';
+import { readings } from '../scripts/opencode-proof-readings.mjs';
+
+// The releases this file hands the substituted runner. Nothing starts here: no host, no provider, no probe. The case
+// holds `runBriefPair`'s comparison of the two trials' releases and says nothing about either probe, which is why it
+// is the one suite reference to both runners and neither is covered by it. What those probes answered, and on which
+// host, is recorded in docs/providers/opencode.md § Live probe readings; the last assertion keeps these releases out
+// of it, since a reading on a release only this file invents is a run nobody took.
+const FABRICATED = ['2.10.0', '2.10.1'];
 
 for (const pair of [runCompaction, runAssignments]) {
   test(`${pair.name} compares the validated CLI releases from both trials`, async () => {
     const trial = second => {
-      const versions = ['2.10.0', second];
+      const versions = [FABRICATED[0], second];
       return pair(async () => cliVersion(`opencode v${versions.shift()}`));
     };
-    await assert.rejects(trial('2.10.1'), /OpenCode release changed/u);
-    assert.equal(await trial('2.10.0'), '2.10.0');
+    await assert.rejects(trial(FABRICATED[1]), /OpenCode release changed/u);
+    assert.equal(await trial(FABRICATED[0]), FABRICATED[0]);
+    assert.deepEqual(readings().filter(row => FABRICATED.includes(row.version)), [],
+      'a recorded reading names a release only this stub invents');
   });
 }
 

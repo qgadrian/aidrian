@@ -1,0 +1,108 @@
+// The live OpenCode probes record what they answered and on which host, and nothing in this suite starts one: a probe
+// is opt-in, needs a real host, and the suite passes whatever state it is in. So what a check can see here is not
+// whether a probe passes — only a run tells that — but whether its reading still belongs to the host in front of the
+// reader, and whether the probe's own output names the release it read rather than one written into it.
+//
+// The reading that went stale unseen was scripts/opencode-assignment-proof.mjs: its parser was written for 2.6.7, the
+// page recorded that version, 2.7.0 changed the payload on both sides of what it bounded, and the only suite reference
+// to its runner substitutes the runner for a fabricated version string, so every job stayed green while the probe
+// failed outright on the installed host (#1421 repaired it, this holds the class).
+//
+// What these cases cannot see, each measured rather than reasoned:
+//   - whether any probe passes. No case here starts a host. The verdict column carries one run's answer and this holds
+//     its shape, never its truth.
+//   - a live probe with no row. The coverage case below asks for a row for every probe that takes the shared
+//     live-host runner, which is the family the stale one belongs to, and allows rows beyond it. A live probe outside
+//     that family — one on `runSkillProof`, say — is covered only once someone adds its row.
+//   - an `SDK <version>` literal. Those probes pin the SDK as a dependency and assert the pin in their own run
+//     (scripts/opencode-assignment-overlap-proof.mjs reads it out of @opencode/sdk's package.json), so the literal is
+//     read from the thing it names. Only `OpenCode <version>`, the host of the day, is refused below.
+import '../scripts/test-state.mjs';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+
+import { PAGE, SECTION, VERDICTS, compareVersions, installedVersion, readReadings, readingStates, stateOf }
+  from '../scripts/opencode-proof-readings.mjs';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const SCRIPTS = path.join(ROOT, 'scripts');
+const page = readFileSync(path.join(ROOT, PAGE), 'utf8');
+const rows = readReadings(page);
+const source = (name) => readFileSync(path.join(SCRIPTS, name), 'utf8');
+const probes = readdirSync(SCRIPTS).filter((name) => /^opencode-.*\.mjs$/u.test(name));
+
+// The probes that take the shared live-host runner, derived from their imports rather than listed here: the module
+// that defines `runBrief` and `runBriefPair`, and every script that imports it. A new sibling joins this family by
+// importing the runner, and fails the coverage case below until its reading is recorded.
+const RUNNER = 'opencode-brief-compaction-proof.mjs';
+const family = [RUNNER, ...probes.filter((name) => source(name).includes(`./${RUNNER}`))];
+
+test('every row names a probe that exists, on a release, with a verdict', () => {
+  assert.ok(rows.length > 0, `§ ${SECTION} records no reading`);
+  for (const { probe, version, verdict } of rows) {
+    assert.ok(probes.includes(path.basename(probe)), `${probe} is no probe in scripts/`);
+    assert.match(version, /^2\.\d+\.\d+$/u);
+    assert.ok(VERDICTS.includes(verdict));
+  }
+  assert.equal(new Set(rows.map((row) => row.probe)).size, rows.length, 'a probe is recorded twice');
+});
+
+test('every probe on the shared live-host runner records its reading', () => {
+  assert.ok(family.length > 1, 'the runner family was derived as the runner alone');
+  const recorded = new Set(rows.map((row) => path.basename(row.probe)));
+  for (const name of family) assert.ok(recorded.has(name), `scripts/${name} takes the live-host runner and records no reading in § ${SECTION}`);
+});
+
+test('a reading belongs to the host it was read on, and to no later one', () => {
+  const passed = { probe: 'scripts/opencode-assignment-proof.mjs', version: '2.6.7', verdict: 'passed' };
+  assert.equal(stateOf('2.6.7', passed), 'current');
+  assert.equal(stateOf('2.7.0', passed), 'stale');
+  assert.equal(stateOf('2.10.0', passed), 'stale');
+  assert.equal(stateOf('2.6.6', passed), 'ahead');
+  assert.equal(stateOf('2.6.7', { ...passed, verdict: 'failed' }), 'failing');
+  assert.equal(stateOf('2.7.0', { ...passed, verdict: 'failed' }), 'stale');
+  // A release is three numbers, not a string: 2.10.0 is newer than 2.6.7 and sorts before it as text.
+  assert.equal(compareVersions('2.10.0', '2.6.7'), 1);
+  assert.equal(compareVersions('2.6.7', '2.10.0'), -1);
+  assert.equal(compareVersions('2.7.0', '2.7.0'), 0);
+  const states = readingStates('2.7.0', rows).map(({ state }) => state);
+  assert.equal(states.length, rows.length);
+  assert.ok(states.every((state) => ['current', 'stale', 'ahead', 'failing'].includes(state)));
+});
+
+test('a row read loosely is refused rather than read past', () => {
+  const table = (...cells) => `## ${SECTION}\n\n| Probe | Host version | Verdict |\n| --- | --- | --- |\n| ${cells.join(' | ')} |\n`;
+  assert.deepEqual(readReadings(table('`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0', 'passed')),
+    [{ probe: 'scripts/opencode-brief-compaction-proof.mjs', version: '2.7.0', verdict: 'passed' }]);
+  for (const cells of [
+    ['`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0'],
+    ['`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0', 'passed', 'extra'],
+    ['`plugins/aidrian/lib/cli.mjs`', '2.7.0', 'passed'],
+    ['`scripts/opencode-brief-compaction-proof.mjs`', 'latest', 'passed'],
+    ['`scripts/opencode-brief-compaction-proof.mjs`', '1.14.0', 'passed'],
+    ['`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0', 'unknown'],
+    ['`scripts/opencode-brief-compaction-proof.mjs`', '2.7.0', ''],
+  ]) assert.throws(() => readReadings(table(...cells)), Error, cells.join(' | '));
+  // A page that lost the section, and one whose section lost its table, each throw rather than reporting no reading.
+  assert.throws(() => readReadings('## Limits\n\nNo readings here.\n'), /no § /u);
+  assert.throws(() => readReadings(`## ${SECTION}\n\nThe table went missing.\n`), /holds no table/u);
+});
+
+test('an absent host is no reading and no pass', () => {
+  const which = (command) => { if (command === '/usr/bin/which') throw new Error('not found'); return ''; };
+  assert.equal(installedVersion(which), null);
+  const run = (command) => (command === '/usr/bin/which' ? '/opt/homebrew/bin/opencode\n' : 'opencode v2.7.0\n');
+  assert.equal(installedVersion(run), '2.7.0');
+  // A version line it cannot read is not an absent host: it throws instead of answering null, which a caller reports
+  // as "no opencode on PATH".
+  assert.throws(() => installedVersion((command) => (command === '/usr/bin/which' ? '/bin/opencode\n' : 'v2.7.0\n')),
+    assert.AssertionError);
+});
+
+test('a probe names the release it read, never one written into it', () => {
+  const written = probes.flatMap((name) => [...source(name).matchAll(/['"`]OpenCode (\d+\.\d+\.\d+)/gu)]
+    .map((found) => `scripts/${name}: OpenCode ${found[1]}`));
+  assert.deepEqual(written, [], 'a probe prints a release it did not read, which reads the same three releases later');
+});

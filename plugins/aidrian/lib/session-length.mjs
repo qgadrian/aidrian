@@ -264,7 +264,7 @@ export function foldedReminder(fold, handoff, markerText, continuation = {}, rec
   };
   const cost = byCost ? { ratio, breakEven } : null;
   const tokens = byTokens ? usage.last : null;
-  return reminder(handoff, marker, tokens, cost, continuation);
+  return reminder(handoff, marker, tokens, cost, continuation, counts.lastRatio > 0 || counts.tokens > 0);
 }
 
 // An opaque boundary identifies the most recent completed compaction, never its ordinal.
@@ -320,7 +320,7 @@ export function sampleReminder(sample, handoff, markerText, continuation = {}) {
   if (!byCost && !byTokens) return boundary !== known ? { marker, reason: null } : null;
   if (byTokens) marker.tokens = tokensPassed(sample.tokens, handoff.maxTokens, fired);
   if (byCost) marker.lastRatio = cost.ratio;
-  return reminder(handoff, marker, byTokens ? sample.tokens : null, byCost ? cost : null, continuation);
+  return reminder(handoff, marker, byTokens ? sample.tokens : null, byCost ? cost : null, continuation, lastRatio > 0 || fired > 0);
 }
 
 // The usage a context sample is priced as: one call from the first call's context `first` to the sample's `tokens`, on
@@ -346,13 +346,15 @@ export function shownStatus(usage, handoff, markerText, at) {
   return { ratio: ratio === Infinity ? null : ratio, breakEven, level, nextRatio: next, context, ceiling, at };
 }
 
-function reminder(handoff, marker, tokens, cost, continuation) {
+// `again` says the marker this firing read already records a firing since the last compaction, a cost ratio or a ceiling
+// count: from that second firing on, the reminder drains running work instead of deferring to it (notWorthIt).
+function reminder(handoff, marker, tokens, cost, continuation, again) {
   if (continuation.capped === true) return { reason: null, marker };
   const next = [];
   if (tokens !== null) next.push(`the context reaches ${Math.round(tokenCeiling(handoff.maxTokens, marker.tokens) / 1000)}k tokens`);
   if (cost) next.push(`each call costs ${round(nextRatio(handoff.costRatio, marker.lastRatio, handoff.mode))} times what a fresh session's would`);
   return {
-    reason: handoffReason(handoff.mode, { cost, tokens, next, ...continuation }),
+    reason: handoffReason(handoff.mode, { cost, tokens, next, again, ...continuation }),
     marker,
   };
 }
@@ -365,12 +367,18 @@ const userSaid = (route, mode) => (mode === 'auto' && ['background', 'compact'].
   : 'the user already said to finish here or that they are not watching');
 
 // When a handoff costs more than it saves, and what the agent does then: nothing. The agent judges these; the hook cannot
-// see them.
-const notWorthIt = (cost, next, said) => 'Judge first whether a handoff is worth it. It is not when the task is done or nearly done, ' +
+// see them. A running job defers only the first firing: a session that always has one, such as an orchestrator, would
+// otherwise never hand off, so from the second (`again`) it drains instead, and hands off with nothing still running
+// (docs/handoff.md, The reminder).
+const notWorthIt = (cost, next, said, again) => 'Judge first whether a handoff is worth it. It is not when the task is done or nearly done, ' +
   (cost ? 'or the work left takes fewer model calls than the handoff needs to pay back, ' : '') +
-  'when a subagent or background job is still running and its result comes back to this session, ' +
+  (again ? '' : 'when a subagent or background job is still running and its result comes back to this session, ') +
   `or when ${said}: then end this turn without mentioning this reminder, ` +
-  `which comes back once ${next.join(' or ')}. `;
+  `which comes back once ${next.join(' or ')}. ` +
+  (again
+    ? 'A subagent or background job still running is no reason to wait any more: before the handoff, dispatch no new work, ' +
+      'wait for every running one to return, and stop any that never ends on its own, such as a watch or a dev server. '
+    : '');
 
 // The route the hooks word a handoff for, from config.json `session.handoff` and the session's host: { route, how },
 // where `how` is the host's phrase for what the route takes from the Human (its adapter's `steps[route]`). The gate's
@@ -420,11 +428,11 @@ const askHow = (how) => `Say in it what a handoff takes from them: ${how}. `;
 
 // The message that sends the agent back for one more turn, in `ask` or `auto` mode. Doing nothing is a valid answer.
 // `cost` is handoffCost's result when the cost trigger fired, `tokens` the context when the ceiling did, and `next`
-// says when each comes back. `route` and `how` are continuation's.
-export function handoffReason(mode, { cost = null, tokens = null, next, route = 'none', how = null }) {
+// says when each comes back. `route` and `how` are continuation's; `again` is reminder's.
+export function handoffReason(mode, { cost = null, tokens = null, next, route = 'none', how = null, again = false }) {
   const found = [tokens !== null && kTokens(tokens), cost && costLine(cost)].filter(Boolean).join(', and ');
   const why = cost ? '' : 'A fresh session started from a handoff brief works from a smaller context. ';
-  const head = `This session is long: ${found}. ${why}${notWorthIt(cost, next, userSaid(route, mode))}`;
+  const head = `This session is long: ${found}. ${why}${notWorthIt(cost, next, userSaid(route, mode), again)}`;
   const clear = continues({ route, how });
   if (mode === 'auto') {
     if (clear && route === 'compact') {

@@ -128,8 +128,10 @@ function cpuMs(body) {
 }
 
 function inTime(result, label) {
-  assert.equal(result.signal, null, `${label}: never ended, and was killed after ${Math.round(result.took)} ms`);
-  assert.ok(result.cpu !== null && result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
+  // A kill and a missing record are no measurement, so neither may read as a processor time, a zero included.
+  assert.equal(result.signal, null, `${label}: killed by the HANG_STOP kill after ${Math.round(result.took)} ms, so its processor time was never measured`);
+  assert.notEqual(result.cpu, null, `${label}: wrote no processor time, so the bound was not measured`);
+  assert.ok(result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
 }
 
 // The guards read a chain of 1900 links in each of 20 words whole, and the work costs them processor time they finish

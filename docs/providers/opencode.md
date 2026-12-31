@@ -4599,7 +4599,7 @@ same `handoffCost`, `B` and backoff as a complete read, so both give the same ra
   so a stalled source delays Stop by one deadline at most. It sends that `W` as the sample's `first`; the hook prefers
   the marker's. A first call measured at 0 is `W` = 0, on this path and the whole read's alike.
 - **Where it cannot.** A read that fails on its first page, or a first page holding a refused row, such as
-  a finished reply with no usage, such as an errored one (finish `"error"`) with no tokens, or no call, gives no `W`, and the next idle's read tries again. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
+  a finished reply with no usage, such as an errored one (finish `"error"`) with no tokens, or no call, gives no `W` of its own, and the next idle's read tries again; a `W` the bridge cached from an earlier read still goes, and the marker's still wins. With neither, only `maxTokens` applies, so with `maxTokens` 0 that session is never
   reminded. The latest context still comes only from a finished reply.
 
 **The reminder's estimate is not the cockpit's dollar figure.** The ratio and the break-even a reminder states are

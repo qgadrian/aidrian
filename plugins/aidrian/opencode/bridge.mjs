@@ -463,7 +463,8 @@ async function serviceLines(runner, sessionID, onFirst) {
 // (session-length.mjs sampleReminder); the bridge cannot read that marker, since it loads no module beyond the lib
 // leaves, so it keeps its own per root, dropped with the session. A read that failed on its first page, a refused row
 // on that page, such as a finished reply with no usage (an errored one with no tokens), or a page with no call adds no
-// `first`, and Stop then applies the token ceiling alone.
+// `first` of its own: a first this process cached from an earlier read still goes, and Stop applies the token ceiling
+// alone only when neither that nor the marker's saved first exists.
 function pricedSample(runner, sessionID, sample) {
   const first = runner.firsts.get(sessionID);
   return first === undefined ? sample : { ...sample, first };

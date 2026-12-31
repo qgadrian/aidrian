@@ -28,7 +28,7 @@ bridge sends with the sample: one it learned in its own process from that root's
 page of a read that failed on a later page, used for that stop and never saved. A first page holding a finished reply with no usage, such as an errored one (finish `"error"`) with no tokens, or
 no call, gives none, and no idle reads the history twice, so a stalled source delays Stop once at most. A first call
 measured at 0 is `W` = 0 on both paths; only a missing one is none. The bridge never reads the marker; the marker's `W`
-wins over the bridge's. Without `W` only `maxTokens` applies, so with `maxTokens` at its default of 0
+wins over the bridge's. Only without `W` from either, the marker's or the bridge's, does `maxTokens` alone apply, so with `maxTokens` at its default of 0
 such a session is never reminded. A sample records no resume sample and gives no spend figure.
 OpenCode samples only at root idle, never mid-turn: a turn whose tool calls cross the host's own compaction threshold
 can compact and reach idle below `maxTokens`, and then the token trigger does not fire.

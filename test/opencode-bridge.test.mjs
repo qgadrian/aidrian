@@ -3787,16 +3787,22 @@ test('with maxTokens 0, a first page holding an errored reply, no call, or no cu
   }
 });
 
-test('a first page the read then refuses for its deadline or a missing cursor publishes nothing, and a rejecting listener breaks nothing', async () => {
+test('a first page the read then refuses for its deadline or a missing cursor publishes nothing, and a rejecting listener breaks nothing', async (t) => {
   const reply = { id: 'msg_a', type: 'assistant', finish: 'stop', model: { providerID: 'local', id: 'probe' }, tokens: { input: 40000, output: 1, cache: { read: 0, write: 0 } } };
+  // A controlled clock (docs/test-processes.md, Load-independent deadlines): the reader's deadline is read from
+  // performance.now, which stands still unless a case advances it, and its race timer is a minute away, so only the
+  // expired-page case meets the deadline, however loaded the machine is.
+  let clock = 0;
+  t.mock.method(performance, 'now', () => clock);
+  const MS = 60_000;
   const read = (readPage, extra = {}) => {
     const heard = [];
     const reasons = [];
-    const result = readTranscript({ sessionID: 'ses_first', ms: 20, readPage, onStop: (reason) => reasons.push(reason), onFirst: (first) => heard.push(first), ...extra });
+    const result = readTranscript({ sessionID: 'ses_first', ms: MS, readPage, onStop: (reason) => reasons.push(reason), onFirst: (first) => heard.push(first), ...extra });
     return result.then((lines) => ({ lines, heard, reasons }));
   };
   // A page that answers in time for the race but past the deadline, measured after its rows.
-  const late = await read(() => { const until = performance.now() + 30; while (performance.now() < until); return { data: [reply], cursor: { next: 'more' } }; });
+  const late = await read(() => { clock += MS; return { data: [reply], cursor: { next: 'more' } }; });
   assert.deepEqual([late.lines, late.heard, late.reasons], [null, [], ['deadline']], 'expired deadline on the first page');
   const missing = await read(() => ({ data: [reply], cursor: {} }));
   assert.deepEqual([missing.lines, missing.heard, missing.reasons], [null, [], ['cursor-missing']], 'missing cursor field on the first page');

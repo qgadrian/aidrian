@@ -327,11 +327,34 @@ function settleCalls(entry, calls) {
 // counts. `draft` is a draft create that ended with no error, `opened` one whose output links a pull request, `pull`
 // that pull request, `looped` the pull requests its review commands reviewed, and `merged` those its merges merged.
 // `error` is whether the call ended in an error, as far as the host says: unknown reads as none.
+// A call holding more than one such command (a draft create, an edit, a review or a merge) is null too: its one output
+// cannot say which command did what, and a missed reminder costs less than a wrong one. `repo` is the repository the
+// one command names itself, by `--repo`/`-R` or a pull request URL, as written; null where it names none, and
+// undefined where the shell fills it in.
+const DRAFT_RELEVANT = (walked) => createsDraft(walked) || editsPr(walked) || runsReview(walked) || mergeTarget(walked) !== null;
 export function shellCall(command, output, { error = false } = {}) {
+  const relevant = matching(command, DRAFT_RELEVANT);
+  if (relevant.length > 1) return null;
   const calls = new Map();
   settleCalls({ message: { content: [{ type: 'tool_use', id: 'call', name: SHELL_TOOL, input: { command } }] } }, calls);
   const [call] = settleCalls({ message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: output, is_error: error }] } }, calls);
-  return call ? { draft: call.draft && call.ran, opened: call.opened, pull: call.pull, looped: call.looped, merged: call.merged } : null;
+  return call ? { draft: call.draft && call.ran, opened: call.opened, pull: call.pull, looped: call.looped, merged: call.merged,
+    repo: relevant.length ? namedRepo(relevant[0]) : null } : null;
+}
+
+// The repository a walked command names itself, as shellCall's `repo`: the last `--repo`, `-R` or `--repo=` value, else
+// a pull request URL among its words.
+function namedRepo({ invocation }) {
+  const gh = invocation.program === 'gh';
+  const words = gh ? invocation.args ?? [] : aidrianArgs(invocation) ?? [];
+  let repo = null;
+  for (let at = 0; at < words.length; at += 1) {
+    const { text, dynamic } = words[at];
+    const value = text === '--repo' || (gh && text === '-R') ? words[(at += 1)] : text.startsWith('--repo=') ? { text: text.slice(7), dynamic } : null;
+    if (value) repo = value;
+    else if (repo === null && /^https?:\/\/\S+\/pull\/\d+\/?$/u.test(text)) repo = { text, dynamic };
+  }
+  return repo === null ? null : repo.dynamic ? undefined : repo.text;
 }
 
 // The exits of a review that stopped on a question only the Human answers: human_required (9) and extension_ask (11)

@@ -113,8 +113,12 @@ async function recordDrafts(input, command, project) {
     return (url ? repoName(url) : null) ?? originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' });
   };
   if (call.draft) appendEvent(project, config, draftOpenedRow({ ...base, repo: linked(), pr: call.opened ? call.pull : null }));
-  for (const pr of settled.looped) appendEvent(project, config, draftSettledRow({ ...base, how: 'review', pr }));
-  for (const pr of settled.merged) appendEvent(project, config, draftSettledRow({ ...base, how: 'merge', pr }));
+  // A settle carries the repository its command names, else the checkout's origin, so a review or a merge of another
+  // repository's pull request of the same number settles no draft here. One the shell fills in settles nothing.
+  if (settled.repo === undefined) return;
+  const settles = () => (settled.repo ? repoName(settled.repo) : originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' }));
+  for (const pr of settled.looped) appendEvent(project, config, draftSettledRow({ ...base, how: 'review', repo: settles(), pr }));
+  for (const pr of settled.merged) appendEvent(project, config, draftSettledRow({ ...base, how: 'merge', repo: settles(), pr }));
 }
 
 // The check-run rows of a finished call, appended to the session's record: all of them in the project of the call's

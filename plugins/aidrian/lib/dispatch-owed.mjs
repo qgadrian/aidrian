@@ -265,11 +265,13 @@ export function judgeBriefObligation(project, config, session, { now = Date.now(
 // `main_thread` is whether the host named no agent for the call, as owedRow's is.
 export const draftOpenedRow = ({ ts, session, mainThread, repo, pr }) =>
   ({ event: 'draft_opened', ts, session_id: session, main_thread: mainThread, repo, pr });
-export const draftSettledRow = ({ ts, session, mainThread, how, pr }) =>
-  ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, how, pr });
+export const draftSettledRow = ({ ts, session, mainThread, how, repo, pr }) =>
+  ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, how, repo, pr });
 
 const mainRowOf = (row, event, session) => row?.event === event && row.session_id === session && row.main_thread === true;
-const settles = (row, session, pr) => mainRowOf(row, 'draft_settled', session) && (row.pr === null || row.pr === pr);
+// A settle of the draft's own repository, as `owner/name`, and of its pull request or of none named.
+const settles = (row, session, repo, pr) => mainRowOf(row, 'draft_settled', session)
+  && typeof row.repo === 'string' && repoName(row.repo) === repo && (row.pr === null || row.pr === pr);
 
 // The draft an open `draft_opened` row of `session` names, as `{ obligation, unread }`, by the rules owedObligation
 // answers by: the newest row still owed that the session has not been told of, as `{ kind: 'draft', pr, head: null }`;
@@ -288,23 +290,26 @@ export function draftObligation(project, config, session, { now = Date.now(), ta
     const here = () => (named === undefined ? (named = repoName(repo()) ?? null) : named);
     const superseded = new Set();
     let unnumbered = false;
+    // Every draft still open, newest first. `seen` is asked with this list too, so a caller can count only the drafts
+    // its note holds that are still open against its cap, and settled ones never use it up.
+    const open = [];
     for (let at = rows.length - 1; at >= 0; at -= 1) {
       const row = rows[at];
       if (!mainRowOf(row, 'draft_opened', session) || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) continue;
       if (typeof row.repo !== 'string' || here() === null || repoName(row.repo) !== here()) continue;
       const later = rows.slice(at + 1);
       if (row.pr === null) {
-        unnumbered ||= !later.some((each) => mainRowOf(each, 'draft_settled', session));
+        unnumbered ||= !later.some((each) => mainRowOf(each, 'draft_settled', session)
+          && typeof each.repo === 'string' && repoName(each.repo) === here());
         continue;
       }
       const obligation = obligationOf({ kind: 'draft', pr: row.pr, head: null });
       if (!obligation || superseded.has(obligation.pr)) continue;
       superseded.add(obligation.pr);
-      if (later.some((each) => settles(each, session, obligation.pr))) continue;
-      if (seen(obligation)) continue;
-      return { obligation, unread: null };
+      if (!later.some((each) => settles(each, session, here(), obligation.pr))) open.push(obligation);
     }
-    return { obligation: null, unread: unnumbered ? 'unnumbered' : null };
+    const obligation = open.find((each) => !seen(each, open)) ?? null;
+    return { obligation, unread: obligation === null && unnumbered ? 'unnumbered' : null };
   } catch (error) {
     return { obligation: null, unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
   }

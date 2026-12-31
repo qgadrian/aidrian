@@ -404,8 +404,9 @@ async function obligations(project, config, input, host, shared) {
   // recorded in the draft note only by a send-back that names it, so it is told once. A host that reads its transcript
   // folds the turn as before and reads no row.
   const draft = host.capabilities.transcripts === true ? null : await draftStep(project, config, input, shared);
-  const drafted = draft ? { draftActions: [{ kind: 'draft', pr: draft.pr }],
-    announcedDraft: () => shared.continuation.recordDraftObligation(store(), input.session_id, draft) } : {};
+  const drafted = draft ? { draftActions: [{ kind: 'draft', pr: draft.obligation.pr }],
+    announcedDraft: () => shared.continuation.recordDraftObligation(store(), input.session_id, draft.obligation,
+      { open: draft.open }) } : {};
   // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
   // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
   // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings
@@ -459,10 +460,16 @@ async function owedStep(project, config, input, told, shared) {
 async function draftStep(project, config, input, shared) {
   try {
     const { draftObligationsHeld, OBLIGATION_CAP, pendingDraftObligation } = shared.continuation;
-    const seen = (obligation) => draftObligationsHeld(shared.store(), input.session_id) >= OBLIGATION_CAP
-      || pendingDraftObligation(shared.store(), input.session_id, obligation) === null;
+    // Only the note's entries of drafts still open count against its cap, so settled drafts never use it up.
+    let owed = [];
+    const seen = (obligation, open) => {
+      owed = open;
+      return draftObligationsHeld(shared.store(), input.session_id, { open }) >= OBLIGATION_CAP
+        || pendingDraftObligation(shared.store(), input.session_id, obligation) === null;
+    };
     const { draftObligation } = await import('../lib/dispatch-owed.mjs');
-    return draftObligation(project, config, input.session_id, { seen, window: await shared.window() }).obligation;
+    const { obligation } = draftObligation(project, config, input.session_id, { seen, window: await shared.window() });
+    return obligation ? { obligation, open: owed } : null;
   } catch {
     return null;
   }

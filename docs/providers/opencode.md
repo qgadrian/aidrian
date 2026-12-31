@@ -6428,8 +6428,14 @@ On OpenCode 2.6.7 the skill description run printed
   final message, which the refusal names. That heredoc is the one exemption, under the conditions
   [Agent gates](../hooks.md#agent-gates) lists: one lexed segment, the literal `cat` or `tee`, quoted delimiters,
   bodies on standard input, and plain file targets outside `/dev` and `/proc`. A file written through the exemption,
-  or by a file tool, can be run by a later call; the text guard cannot see that. Only Claude Code's sandbox denies the
-  store read.
+  or by a file tool, can be run by a later call; the text guard cannot see that.
+  The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
+  through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing
+  one is code a later call runs, which the text guard already cannot see.
+  A process the session started in an earlier call that reads the target, a FIFO or a regular file it follows, or a
+  link the target resolves through, receives the body as written; the guard checks the spelling of the target, not
+  what reads it later.
+  Only Claude Code's sandbox denies the store read.
   What stays open: a path or port the command builds at run time or reads
   from a file, a relative path from a folder above the store, a glob, a host and port given to a program as separate
   values, as `nc localhost 49374` or a Python `('127.0.0.1', 49374)` tuple, a host or port `service set` moved, a read

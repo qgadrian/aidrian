@@ -1885,14 +1885,21 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   heredoc is cut out before the text is read, by the range the shared lexer measured in the raw command and before any
   unquoting, when the command is exactly one lexed segment, a newline after the terminator counting as a separator,
   with no command substitution anywhere; the program is the literal word `cat` or `tee`, with no assignment before it,
-  no wrapper, no path, and no option but tee's `-a` and `--`; every heredoc in it has a delimiter that is a plain name
-  wholly in single or double quotes or after a backslash, a terminator line, and standard input as its descriptor;
+  no wrapper, no path, and no option but tee's `-a` and `--`, and at least one file written; every heredoc in it has a
+  delimiter that is a plain name wholly in single or double quotes or after a backslash, a terminator line, and
+  standard input as its descriptor;
   and every redirect is `>` or `>>` to a static word, as is every tee file, none a variable, glob, leading `~` or `=`
   (which zsh expands to a command's path), or descriptor copy, and none under `/dev` or `/proc` once resolved, so
   `tee f > /dev/null` still refuses. Any heredoc that fails keeps every body read, an opaque shell command or one with
   unread text gets no exemption, and the delimiter line, the terminator, and the redirect targets are still read, so a
   store as a target refuses. What stays open there: a file written through the exemption, or by a file tool, can be
   run by a later call; the text guard cannot see that.
+  The exemption trusts that the literal cat or tee is the copy utility. A replacement the session installed earlier,
+  through a shell startup file, a function, an alias or an executable on PATH, receives the body unread; installing
+  one is code a later call runs, which the text guard already cannot see.
+  A process the session started in an earlier call that reads the target, a FIFO or a regular file it follows, or a
+  link the target resolves through, receives the body as written; the guard checks the spelling of the target, not
+  what reads it later.
   Only Claude Code's sandbox denies the store read. A store path holding a space,
   as under a home folder whose name has one, may not be normalized in full, since quoting is dropped before paths
   are split at spaces. A path or port built at run time,

@@ -1,13 +1,15 @@
 // The one shell lexer behind the Bash rules. It reads a command line the way bash splits it, without running anything:
 // quotes, escapes, comments, operators, redirections, heredocs, and command substitutions.
 //
-// A token is { text, dynamic, expands?, closes?, operator?, fd?, fdDup? }: `text` without its quotes; `dynamic` when it holds `$`, a
+// A token is { text, dynamic, expands?, closes?, operator?, fd?, fdDup?, spelled? }: `text` without its quotes; `dynamic` when it holds `$`, a
 // backtick, or a glob, so a rule never guesses at its value; `expands` when an unquoted `*`, `?`, `[`, or a brace list or
 // range (`{a,b}`, `{1..3}`) in it makes the shell turn it into other words, or several; `closes` when its last character is
 // an unquoted `)` outside any substitution, as a case arm's pattern ends (`*)`, `"$x")`), and a quoted `"$(which gh)"` never
 // does; `operator` for a redirection (`>`, `>>`, `<`); `fd` for the
 // descriptor a redirection names before it, as written (`2` of `2>`, `{x}` of `{x}<`), absent when it names none;
-// `fdDup` for the `&1` of `2>&1`. Everything a rule cannot read is meant to fail open: an unknown shape yields no match, never a deny.
+// `fdDup` for the `&1` of `2>&1`; `spelled` for a redirection written otherwise than its `text`, as `>|` or the `>&` of
+// `>&file`, which write as `>` does. Everything a rule cannot read is meant to fail open: an unknown shape yields no
+// match, never a deny.
 
 import { realpathSync } from 'node:fs';
 import path from 'node:path';
@@ -422,7 +424,8 @@ function lexSegments(command) {
       const named = fd === null ? {} : { fd };
       let operator = ch;
       // `>|` writes as `>` does, past noclobber.
-      if (ch === '>' && command[i + 1] === '|') i += 1;
+      const clobbers = ch === '>' && command[i + 1] === '|';
+      if (clobbers) i += 1;
       else if (command[i + 1] === ch) {
         operator += ch;
         i += 1;
@@ -440,7 +443,9 @@ function lexSegments(command) {
         i = descriptor.end - 1;
         continue;
       }
-      tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });
+      const redirect = { text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named };
+      if (clobbers) redirect.spelled = '>|';
+      tokens.push(redirect);
       if (command[i + 1] === '&') {
         // `2>&1` and `>&-` name a descriptor, never a path; `>&file` and `>& file` write the file, as `&>` does.
         let j = i + 2;
@@ -450,7 +455,10 @@ function lexSegments(command) {
         if (operator === '<' || /^(?:\d+-?|-)$/u.test(command.slice(j, end))) {
           tokens.push({ text: `&${command.slice(j, end)}`, dynamic: false, fdDup: true });
           i = end - 1;
-        } else i = j - 1;
+        } else {
+          redirect.spelled = `${operator}&`;
+          i = j - 1;
+        }
       }
       continue;
     }

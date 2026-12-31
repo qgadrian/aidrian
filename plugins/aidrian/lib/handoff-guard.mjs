@@ -442,32 +442,39 @@ function dataBodiesCut(command, cwd) {
     at = to;
   }
   const cut = kept + command.slice(at);
-  // `>|`, and `>&` before a word that names no descriptor, lex as `>`; only the text left tells them apart.
-  return />[|&]/u.test(cut) ? command : cut;
+  return cut;
 }
 
 // Whether a heredoc of `command` is data: its delimiter quoted whole, its body ended by a terminator line and fed to
-// standard input of the command's one segment.
+// standard input, with no descriptor or descriptor 0, of the command's one segment.
 const dataHeredoc = (command, { segment, expands, fd, range: [, bodyEnd], word: [start, end] }) => segment === 0 && !expands
-  && fd === undefined && bodyEnd < command.length && DATA_DELIMITER.test(command.slice(start, end));
+  && (fd === undefined || fd === '0') && bodyEnd < command.length && DATA_DELIMITER.test(command.slice(start, end));
 
 // Whether `segment` is the literal word `cat` or `tee`, with no assignment, wrapper or path before it, whose words are
-// only `--`, its own options before it, plain files for `tee`, and `>` or `>>` to plain files.
+// only `--`, its own options before it, plain files for `tee`, and `>` or `>>` to plain files, and which writes at least
+// one such file: a bare `cat <<'EOF'` prints its body back to the session, which no exemption is for.
 function dataSink(segment, cwd) {
   const invocation = readInvocation(segment);
   const options = DATA_SINKS.get(invocation.program);
   if (!options || invocation.dynamic || sourceOf(segment[0]) !== invocation.program) return false;
+  let files = 0;
   for (let i = 0; i < segment.length; i += 1) {
-    if (!segment[i].operator) continue;
-    if (!DATA_WRITES.has(segment[i].text) || segment[i].fd !== undefined || !plainFile(segment[i + 1], cwd)) return false;
+    const token = segment[i];
+    if (!token.operator) continue;
+    // `>|` and the `>&` of `>&file` lex as `>`; their own spelling tells them apart.
+    if (!DATA_WRITES.has(token.text) || token.spelled !== undefined || token.fd !== undefined || !plainFile(segment[i + 1], cwd)) return false;
+    files += 1;
     i += 1;
   }
   let ended = false;
-  return invocation.args.every((token) => {
+  const operands = invocation.args.every((token) => {
     if (!ended && token.text === '--') return (ended = true);
     if (!ended && options.has(token.text)) return true;
-    return invocation.program === 'tee' && token.text !== '-' && (ended || !token.text.startsWith('-')) && plainFile(token, cwd);
+    const file = invocation.program === 'tee' && token.text !== '-' && (ended || !token.text.startsWith('-')) && plainFile(token, cwd);
+    if (file) files += 1;
+    return file;
   });
+  return operands && files > 0;
 }
 
 // Whether `token` is a word that names one file as written: no variable, substitution, glob, leading tilde or `=`

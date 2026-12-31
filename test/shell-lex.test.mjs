@@ -735,6 +735,10 @@ test('>| writes the next word; >&word duplicates a descriptor only for digits or
   assert.deepEqual(targets('echo x >& out'), ['out']);
   assert.deepEqual(targets('echo x 2>&1 >&2 3>&- 4>&5-'), []);
   assert.deepEqual(argsOf('echo x >&out y'), ['x', 'y']);
+  // Each writes as `>` does, and keeps its own spelling; a plain `>`, a descriptor copy and quoted text keep none.
+  const spellings = (line) => lexCommand(line)[0].filter((token) => token.operator).map((token) => token.spelled);
+  assert.deepEqual(spellings('echo x >| a >&b >& c > d >> e 2>&1'), ['>|', '>&', '>&', undefined, undefined, undefined]);
+  assert.deepEqual(lexCommand("echo '>|' \">&x\" # >| y")[0].map((token) => token.text), ['echo', '>|', '>&x']);
 });
 
 test('readInvocation peels setsid, doas, flock, caffeinate, and coproc', () => {

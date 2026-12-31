@@ -317,6 +317,10 @@ test('a quoted heredoc to cat or tee writes data that names a credential store, 
   for (const command of [
     `cat > ${handoff} <<'EOF'\n${fx.data}EOF`, `tee ${handoff} <<'EOF'\n${fx.data}EOF\n`, `tee -a notes.json <<'EOF'\n${fx.data}EOF`,
     `cat >> notes.json <<"EOF"\n${fx.data}EOF`, `cat > notes.json <<-'EOF'\n\t${fx.data}\tEOF`, `tee -- notes.json <<\\EOF\n${fx.data}EOF`,
+    // Standard input named as descriptor 0 is standard input; a `>|` or `>&` inside a quoted name or a comment is no
+    // redirection, so it costs the write nothing.
+    `cat > notes.json 0<<'EOF'\n${fx.data}EOF`, `cat > 'a>|b.json' <<'EOF'\n${fx.data}EOF`, `tee "a>&b.json" <<'EOF'\n${fx.data}EOF`,
+    `cat > notes.json <<'EOF' # not >| nor >& f\n${fx.data}EOF`,
   ]) {
     assert.equal(fx.ask(command), null, command);
     const passed = await run(command);
@@ -354,7 +358,9 @@ test('an unquoted or partly quoted delimiter stays refused, and so does a qualif
   fx.refused(`cat > f <<'E'OF\n${fx.data}EOF`, 'a partly quoted delimiter');
   fx.refused(`cat > f <<"E"OF\n${fx.data}EOF`, 'a partly double-quoted delimiter');
   fx.refused(`cat > f <<'EOF'\n${fx.data}`, 'a heredoc with no terminator');
-  fx.refused(`cat <<'A' > f <<B\nnothing\nA\n${fx.data}B`, 'a qualifying heredoc beside an unquoted one');
+  // The store is in the quoted body, so only a cut of that body alone, which the unquoted one beside it forbids, lets
+  // the call through.
+  fx.refused(`cat <<'A' > f <<B\n${fx.data}A\nnothing\nB`, 'a qualifying heredoc beside an unquoted one');
 });
 
 test('only the literal cat or tee, with no prefix, wrapper, path or other option, writes data', (t) => {
@@ -362,12 +368,14 @@ test('only the literal cat or tee, with no prefix, wrapper, path or other option
   for (const program of ['env cat', 'command cat', '/bin/cat', 'FOO=1 cat', 'busybox cat', 'exec cat', 'sudo cat', '"cat"', 'c\\at']) {
     fx.refused(`${program} > f <<'EOF'\n${fx.data}EOF`, program);
   }
-  for (const words of ['tee -p f', 'tee -i f', 'tee --append f', 'tee - f', 'cat -u', 'cat f', 'cat -- f']) fx.refused(`${words} <<'EOF'\n${fx.data}EOF`, words);
+  for (const words of ['tee -p f', 'tee -i f', 'tee --append f', 'tee - f', 'cat -u > out', 'cat f > out', 'cat -- f > out']) fx.refused(`${words} <<'EOF'\n${fx.data}EOF`, words);
+  // A sink that writes no file prints the body back: no exemption is for that.
+  for (const words of ['cat', 'cat --', 'tee', 'tee -a', 'tee --']) fx.refused(`${words} <<'EOF'\n${fx.data}EOF`, `${words} writes no file`);
 });
 
 test('a heredoc on another descriptor than standard input stays refused', (t) => {
   const fx = serviceFixture(t);
-  for (const open of ["cat > f 3<<'EOF'", "cat <&3 3<<'EOF'", "cat > f 0<<'EOF'"]) fx.refused(`${open}\n${fx.data}EOF`, open);
+  for (const open of ["cat > f 3<<'EOF'", "cat <&3 3<<'EOF'", "cat > f 1<<'EOF'", "cat > f {fd}<<'EOF'"]) fx.refused(`${open}\n${fx.data}EOF`, open);
 });
 
 test('the body goes only to a plain file: a store, a variable, a descriptor, a device or any other operator stays refused', (t) => {

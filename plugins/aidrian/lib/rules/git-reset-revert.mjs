@@ -4,7 +4,7 @@
 // collapse a branch into one commit, and it is harmless only while the base has not moved: once `origin/main` gained
 // commits, `git reset --soft origin/main` stages a revert of all of them. A reset to an ancestor, a hard reset, a reset
 // of paths, and a reset a git command earlier on the same line may have moved HEAD for (a rebase, say) all run.
-// A soft or mixed reset after a fetch on the same line is refused, whatever runs between them: the fetch can move the
+// A soft or mixed reset after a fetch on the same line, a `git pull`'s included, is refused, whatever runs between them: the fetch can move the
 // commit it names after this rule read it, so the reset must run as its own call.
 // Its one process is `git merge-base --is-ancestor`, for a reset this rule matched; a commit git cannot read lets it run.
 
@@ -15,7 +15,9 @@ import { readGit, walkCommands } from '../shell-lex.mjs';
 export const OVERRIDE = 'AIDRIAN_ALLOW_RESET_REVERT';
 // The git commands that may move HEAD before a later reset on the same line runs, so HEAD now says nothing about it.
 // A reset or checkout of paths moves no HEAD (movesHead).
-const MOVES_HEAD = new Set(['rebase', 'merge', 'pull', 'reset', 'checkout', 'switch', 'cherry-pick', 'am', 'commit', 'revert']);
+const MOVES_HEAD = new Set(['rebase', 'merge', 'reset', 'checkout', 'switch', 'cherry-pick', 'am', 'commit', 'revert']);
+// The git commands that run a fetch: a pull fetches before it merges, and may fetch the reset's commit too.
+const FETCHES = new Set(['fetch', 'pull']);
 // The modes that leave the index or the working tree as HEAD had them.
 const KEEPS_FILES = new Set(['--soft', '--mixed']);
 const OTHER_MODES = new Set(['--hard', '--keep', '--merge']);
@@ -27,6 +29,7 @@ export function check(command, { cwd = process.cwd(), env = process.env, git = r
   // Whether a fetch ran earlier on the line, in any checkout, since worktrees share their refs; and the checkouts a git
   // command earlier on the line may have moved HEAD in. A move in another checkout, as `git -C <dir>` names one, says
   // nothing about this one's HEAD.
+  // The subcommand of the last fetch, `fetch` or `pull`, or false.
   let fetched = false;
   const moved = new Set();
   for (const { segment, invocation, folder } of walkCommands(command, cwd)) {
@@ -37,14 +40,14 @@ export function check(command, { cwd = process.cwd(), env = process.env, git = r
     if (parsed.subcommand === 'reset' && here) {
       const target = resetTarget(parsed);
       // Whatever ran after the fetch, the commit may have moved past HEAD after this rule read it.
-      if (target && fetched) return fetchReason(target);
+      if (target && fetched) return fetchReason(target, fetched);
       if (target && !moved.has(where)) {
         const answer = git(['merge-base', '--is-ancestor', target.commit, 'HEAD'], where, { timeout: GIT_MS, killSignal: 'SIGKILL' });
         // 0 is an ancestor, 1 is not; anything else is a commit or a repository git could not read.
         if (answer.status === 1) return reason(target);
       }
     }
-    if (parsed.subcommand === 'fetch') fetched = true;
+    if (FETCHES.has(parsed.subcommand)) fetched = parsed.subcommand;
     else if (here && movesHead(parsed)) moved.add(where);
   }
   return null;
@@ -93,9 +96,9 @@ function reason({ mode, commit }) {
     `or start a new branch from ${ref} and cherry-pick the branch's commits. ${OVERRIDE_LINE}`;
 }
 
-function fetchReason({ mode, commit }) {
+function fetchReason({ mode, commit }, by) {
   const ref = word(commit);
-  return `Blocked: \`git reset ${mode} ${ref}\` runs after a fetch on the same line, which can move ${ref} past HEAD ` +
+  return `Blocked: \`git reset ${mode} ${ref}\` runs after a \`git ${by}\` on the same line, whose fetch can move ${ref} past HEAD ` +
     'after this check read it, and the next commit would then revert every change the fetch brought. ' +
-    `Split the reset into its own call, after the fetch and anything else, so it is checked against the fetched ${ref}. ${OVERRIDE_LINE}`;
+    `Split the reset into its own call, after the ${by} and anything else, so it is checked against the fetched ${ref}. ${OVERRIDE_LINE}`;
 }

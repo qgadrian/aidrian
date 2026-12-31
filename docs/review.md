@@ -2720,8 +2720,7 @@ shows of the findings ([config](config.md#keys)):
   request. The skill's finding text stays in its manifest and its report in chat. It never asks the review bot: while
   the default branch's `github.reviewer` names one, its plan and each round's report, a reused one included, say in one
   line that the `pr-review-loop` skill with `--await-codex` owns the bot's pass, so a round of local agents never reads
-  as the whole review. That skill reads the checkout's config.json, so on a branch that changes `github.reviewer` the line
-  adds, in fixed words and never the branch's value, that `--await-codex` runs the branch's reviewer instead.
+  as the whole review.
 
 **How the posts look.** Every post shows a severity as one badge, an emoji and a priority from one table
 (`lib/review/findings.mjs` `severityBadge`): `🔴 P0` critical, `🟠 P1` high, `🟡 P2` medium, `🟢 P3` low, and `⚪`

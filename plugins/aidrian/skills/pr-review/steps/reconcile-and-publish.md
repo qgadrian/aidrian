@@ -78,7 +78,7 @@ Review bot: <login>, not in this round; the pr-review-loop skill with --await-co
 ```
 
 - The `Review bot:` line stands whenever SKILL.md step 4 names a bot, and only then: in every round's report, a round
-  SKILL.md step 2 reports or reuses for the same head included, with step 4's ending when the branch changes `github.reviewer`.
+  SKILL.md step 2 reports or reuses for the same head included.
 
 - The table lists `fix_now` findings whose status is `open` or `blocked`.
 - A low finding that cites a project rule is `fix_now`, in the table. Open `drop_unless_cited` and `acceptable_as_is`

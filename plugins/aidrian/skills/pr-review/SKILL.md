@@ -77,9 +77,7 @@ The review bot is outside this skill: it never asks it. When the default branch'
 `null` or `"none"`, unset meaning the default bot, the plan and every round's report, one step 2 reuses included,
 each name that bot in one line,
 `Review bot: <login>, not in this round; the pr-review-loop skill with --await-codex owns its pass`,
-so no round reads as the whole review while the bot has not passed the head. `--await-codex` reads the checkout's
-config.json: when the branch changes `github.reviewer`, the line ends with this fixed text, never the branch's value:
-`; this branch changes github.reviewer, so --await-codex runs the branch's reviewer, not this bot`.
+so no round reads as the whole review while the bot has not passed the head.
 
 ## 5. Gates
 

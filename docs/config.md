@@ -2046,8 +2046,8 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 
 | Kind | What counts | Extra rule |
 | --- | --- | --- |
-| `defect` | `fix-now` from anyone; any other final decision only with `by: human`; a `defer`, from whoever may decide it, only with a reason | `fix-now` counts only once re-checked as confirmed at a different head |
-| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed; a `defer`, from whoever may decide it, only with a reason | `fix-now` counts only once re-checked as confirmed at a different head |
+| `defect` | `fix-now` from anyone; any other final decision only with `by: human`; a `defer` only with a reason, from whoever may decide the item ([Who decides](#who-decides)) | `fix-now` counts only once re-checked as confirmed at a different head |
+| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed; a `defer` only with a reason, from whoever may decide the item ([Who decides](#who-decides)) | `fix-now` counts only once re-checked as confirmed at a different head |
 | `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
 
 An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this

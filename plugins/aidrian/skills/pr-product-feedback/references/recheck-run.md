@@ -3,11 +3,10 @@
 A run of `pr-product-feedback` on a pull request with a record, and no `--full`: it re-checks the fixes alone, and walks
 nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; step numbers below name the full run's.
 
-1. Take the items whose `state` is `not_rechecked`. None: when an item accepted unfixed (as
-   [comment-format.md](comment-format.md) words it) shows otherwise in the last posted body, go to step 5 for it alone;
-   else say so in one line, name `--full` for a new walk, and stop.
+1. Take the items whose `state` is `not_rechecked`. None: say so in one line, name `--full` for a new walk, and stop.
    An item whose `found_at` is the head now has no fix pushed yet: leave it, and say so, unless whoever decides it rules
-   it will not be fixed here: then it takes step 4's `accepted` answer, with no re-check.
+   it will not be fixed here: then it takes step 4's `accepted` answer with no re-check, and its line reads
+   "Deferred: <reason>", which claims no observation.
 2. A persona item: walk its finding's task as its persona, from the report's sidecar, by the `persona-audit` skill's
    `references/reaching-the-product.md`, its build, limits, and levels included. Find its finding by the item's
    `audit_key` in `items --json`, `<report file>#<finding id>`, never by its title nor the record's `report`: in
@@ -30,7 +29,7 @@ nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; s
 4. A finding recorded `reopened` is owed a re-check again, so re-checking it is the way on only while the fix is still
    coming. When the finding is real and the work is deliberately not being done in this pull request, after the
    `reopened` is recorded, whoever decides the item accepts it unfixed with the item's `accepted` command from
-   `items --json`, `answer '<pr>' <id> defer --by <human or product-manager> --reason '<why>'`, whose reason says why,
+   `items --json` as printed, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, whose reason says why,
    in the Human's own words or the ruling's. Never `confirmed`: the finding still shows, and `confirmed` would say a fix
    holds that nobody made. Where the acceptance is the Human's, ask them with the host's verified question tool (such as
    `AskUserQuestion`), under the skill's step 5 authority check, and follow

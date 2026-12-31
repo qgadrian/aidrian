@@ -40,8 +40,7 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 
 ## Before `gh pr ready`
 
-1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: go to step 5, after a re-check run (step 2) when an
-   item was accepted unfixed since the comment was last posted, so the comment says so.
+1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: go to step 5.
 2. Exit 2 with `reason` `not_rechecked`, so only fixes not re-checked are owed: run the `pr-product-feedback` skill on
    `<n>` with no `--full`. That is its re-check run: it walks only the fixed items and records each as confirmed or
    reopened. Then run `status` again, and go to step 5 only on exit 0.
@@ -51,7 +50,7 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
    A fix re-checked `reopened` is owed a re-check again, so another re-check is the way on only while the fix is still
    coming: a finding that is real and deliberately not being fixed in this pull request is accepted unfixed instead,
-   with the item's `accepted` command, `answer <n> <id> defer --by <human or product-manager> --reason '<why>'`.
+   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`.
    That reason is the record of it, and the comment prints it. Never `confirmed`, which would say a fix holds that
    nobody made. Where the acceptance is the Human's, report it as a decision for them, with that command, and leave
    the draft: no session records it for them.

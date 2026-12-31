@@ -1028,7 +1028,8 @@ A project adds its own in `review.reviewers`:
   them. A carried ruling holds only while no pass lists a finding of that title in that file, in any state: a listed one
   governs instead, at its own severity when it is accepted. A ruling on a residual that names no raised finding is not carried,
   nor is one that holds the merge on a finding the table accepted above `low`, which is weighed again on each later head
-  ([The reviewer's axes](#the-reviewers-axes)).
+  by a pass whose files include the finding's ([The reviewer's axes](#the-reviewers-axes)).
+  A pass over other files only, such as a delta that merged the base branch, carries it as before.
   On the `--findings-file` path a repeat whose own disposition is `fix_now`, or any other that cannot be accepted, keeps
   no `already_ruled` and stays open; `aidrian pr attest` passes no settled list yet, so there every `already_ruled` is
   left out and the finding read as it stands.
@@ -1041,6 +1042,7 @@ A project adds its own in `review.reviewers`:
   waits for the Human on any waiver above `low` it gives. A finding the finding index holds, by its title and file, as
   accepted by the table above `low` and not marked security anchors nothing either: the line the session writes for it
   only describes the residual, and the finding is weighed again on each later head ([The reviewer's axes](#the-reviewers-axes)).
+  The pass input leaves such a line out of `acceptedResiduals` too, so it is no bare residual that settles a `low` repeat.
   A pull request from outside (another repository's branch, a base that is a fork, an author
   with no standing here, or an answer that cannot be read) passes no `acceptedResiduals`, so its body's lines waive nothing
   and anchor nothing. While any pass record holds such a waiver above `low`, as `ruled` or `carried`, on any head,
@@ -1463,8 +1465,8 @@ in any round, with `cost` `bounded` when it is left out:
 - `accepted_residual`: the finding is recorded `accepted`, with that disposition and `accepted_by: "table"`. It blocks
   nothing, and `residuals` lists it as it lists a late-round one, so the session writes it into the body's Accepted
   residuals. A repeat on a later head settles against it as a prior finding does ([Reviewers](#reviewers)), but only
-  on the repeat's own rating: below. Above `low`, that body line anchors no repeat, so it never turns the hold into a
-  waiver of the residual.
+  on the repeat's own rating: below. Above `low`, that body line settles no repeat at any severity, so it never turns
+  the hold into a waiver of the residual.
 - `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
   gives it to no finding that carries both axes.
 - Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
@@ -1497,11 +1499,13 @@ record holds a finding above `low` the table accepted, as its listing or as a re
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
 A review step that runs the pass again and returns nothing of it ends the hold of a listing. A ruling on it is weighed
-again on each later head rather than carried: the pass input gives it among `priorFindings` as a context copy with
-nothing that settles, as it gives an ended waiver, so a review that no longer reports it ends the hold, and a report of
-it is a new finding the table rules on afresh, which holds again when the table accepts it above `low`. This holds
-whether or not the body lists the residual: its line anchors no repeat of the finding ([Reviewers](#reviewers)), so no
-waiver above `low` takes the hold's place. A ruling marked security is carried as before, so only a security pass's
+again on each later head by a pass whose files include the finding's, or that has no file list, rather than carried:
+the pass input gives it among `priorFindings` as a context copy with nothing that settles, as it gives an ended waiver,
+so a review that no longer reports it ends the hold, and a report of it is a new finding the table rules on afresh,
+which holds again when the table accepts it above `low`. A pass over other files only, such as a delta that merged the
+base branch, cannot weigh it, so it carries the ruling as before and its silence ends nothing. This holds whether or not
+the body lists the residual: its line settles no repeat of the finding at any severity ([Reviewers](#reviewers)), so no
+waiver takes the hold's place. A ruling marked security is carried as before, so only a security pass's
 release ends its hold.
 
 `aidrian pr attest` never ends a hold by leaving the finding out: this one, that of a late low marked security

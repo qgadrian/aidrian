@@ -1041,6 +1041,28 @@ test('recordSettled offers a ruling the table accepted above low as context to w
   }
 });
 
+test('passInput weighs a table-accepted ruling again only on a pass that covers its file, and its body line waives no repeat at all (#836)', () => {
+  const ruling = { title: 'Same key twice', file: 'src/a.js', line: 3, severity: 'medium', already_ruled: TABLED.title, from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
+  const state = { ...emptyState(7, 'o/r'), index: { 'R1-1': { id: 'R1-1', title: TABLED.title, file: 'src/a.js', severity: 'medium', state: 'accepted', disposition: 'accepted_residual', accepted_by: 'table', pass: PASS } },
+    passes: { [PASS]: { head: 'h0', files: null, list: [], ruled: [ruling] } } };
+  const map = { 'codex-local': { kind: 'exec' } };
+  const inputOf = (files) => passInput(context({ state, map, info: { body: body([TABLED_LINE, 'The retry loop has no cap']) } }), { id: PASS, reviewer: 'codex-local', files }, { name: 'independent', passes: [] });
+  const settledTitles = (input) => settledEntries(input).map((each) => each.title);
+  // A pass over other files only, as a delta that merged the base branch can be: it cannot weigh the finding, so the
+  // ruling stays carried, and its silence ends nothing.
+  const elsewhere = inputOf(['src/b.js']);
+  assert.ok(settledTitles(elsewhere).includes(TABLED.title), 'over other files: still carried as settled');
+  assert.deepEqual(offeredCarried(elsewhere).map((each) => [each.already_ruled, each.accepted_by]), [[TABLED.title, 'table']], 'so the pass record keeps the hold');
+  const covering = inputOf(['src/a.js', 'src/b.js']);
+  assert.ok(!settledTitles(covering).includes(TABLED.title), 'over its file: weighed again');
+  assert.deepEqual(offeredCarried(covering), []);
+  for (const [label, input] of [['over other files', elsewhere], ['over its file', covering]]) {
+    assert.deepEqual(input.acceptedResiduals, ['The retry loop has no cap'], `${label}: the line that describes the residual is no accepted residual`);
+    const low = { title: 'Key collides', file: 'src/a.js', line: 2, severity: 'low', already_ruled: TABLED_LINE };
+    assert.deepEqual(splitRuled([low], settledEntries(input)).ruled, [], `${label}: a low repeat naming the line is not settled`);
+  }
+});
+
 // `heads` is what the passes answer on each head that raises the finding and repeats it. In the split review the cross
 // pass repeats what the slice raises on the same head.
 const RAISE = { ...TABLED, already_ruled: '' };

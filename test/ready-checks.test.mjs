@@ -168,7 +168,12 @@ test('the hold lets the command run when it cannot read the checks, with no draf
 
 // Lesson a6361b08: a lane marked a draft ready on green checks three commits past the head its review record covered.
 test('a draft whose review record covers another head is held, and one it covers, none_needed included, or with no record runs', (t) => {
-  const dir = repo(t);
+  // No git: the record is keyed by the repository the view's URL names, and the project is found by its config alone.
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-ready-checks-head-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'repo');
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: '../state' } }));
   const HEAD = 'a'.repeat(40);
   const OLD = 'b'.repeat(40);
   const record = (status, head) => {

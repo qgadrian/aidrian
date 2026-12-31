@@ -293,5 +293,18 @@ test('plan-implement`s re-entry and planning-agent`s revision step run the comma
     const sentence = new RegExp(`[^.]*\`aidrian plan ${action} <plan>\`[^.]*\\.`, 'u').exec(step)?.[0] ?? '';
     assert.match(sentence, /refuses nothing/u, name);
     assert.match(step.slice(step.indexOf(sentence)), /risks/u, name);
+    // The command takes a plan of the state folder's plans/ alone (below), so each step runs it only for such a plan.
+    assert.match(sentence, /`<state>\/plans\/`/u, `${name}: the step names only a plan the command takes`);
   }
+});
+
+// plan-implement also runs a design import's committed plan, which `aidrian plan marks` refuses as no local plan.
+test('aidrian plan marks refuses a plan outside the state folder`s plans/, such as a design import`s', async (t) => {
+  const fx = fixture(t);
+  const design = path.join(fx.dir, 'docs', 'design-imports', 'shop', 'plan.md');
+  mkdirSync(path.dirname(design), { recursive: true });
+  writeFileSync(design, PLAN_TEXT);
+  const { status, stderr } = await fx.as('ses_A', 'marks', design);
+  assert.equal(status, 2);
+  assert.match(stderr, /is not a plan directly in /u);
 });

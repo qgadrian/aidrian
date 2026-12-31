@@ -3,9 +3,9 @@
 // to `<commit>`, so the next commit reverts everything `<commit>` has that HEAD lacks. That is the idiomatic way to
 // collapse a branch into one commit, and it is harmless only while the base has not moved: once `origin/main` gained
 // commits, `git reset --soft origin/main` stages a revert of all of them. A reset to an ancestor, a hard reset, a reset
-// of paths, and a reset a git command earlier on the same line may have moved HEAD for (a rebase, say) all run.
-// A soft or mixed reset after a fetch on the same line, a `git pull`'s included, is refused, whatever runs between them: the fetch can move the
-// commit it names after this rule read it, so the reset must run as its own call.
+// of paths, and one git cannot read all run. A soft or mixed reset with any git command before it on the same line is
+// refused: a fetch, pull, remote update, commit, or rebase run first can move HEAD or the commit after this rule read
+// them, so the reset runs as its own call, checked against the refs as they are.
 // Its one process is `git merge-base --is-ancestor`, for a reset this rule matched; a commit git cannot read lets it run.
 
 import { runGit } from '../git.mjs';
@@ -13,11 +13,6 @@ import { changesGitTarget, plainGlobals } from '../git-push.mjs';
 import { readGit, walkCommands } from '../shell-lex.mjs';
 
 export const OVERRIDE = 'AIDRIAN_ALLOW_RESET_REVERT';
-// The git commands that may move HEAD before a later reset on the same line runs, so HEAD now says nothing about it.
-// A reset or checkout of paths moves no HEAD (movesHead).
-const MOVES_HEAD = new Set(['rebase', 'merge', 'reset', 'checkout', 'switch', 'cherry-pick', 'am', 'commit', 'revert']);
-// The git commands that run a fetch: a pull fetches before it merges, and may fetch the reset's commit too.
-const FETCHES = new Set(['fetch', 'pull']);
 // The modes that leave the index or the working tree as HEAD had them.
 const KEEPS_FILES = new Set(['--soft', '--mixed']);
 const OTHER_MODES = new Set(['--hard', '--keep', '--merge']);
@@ -26,44 +21,27 @@ const GIT_MS = 1000;
 // The deny reason for `command`, or null. `git` is runGit's seam.
 export function check(command, { cwd = process.cwd(), env = process.env, git = runGit } = {}) {
   if (env[OVERRIDE] === '1' || !/\breset\b/u.test(command)) return null;
-  // Whether a fetch ran earlier on the line, in any checkout, since worktrees share their refs; and the checkouts a git
-  // command earlier on the line may have moved HEAD in. A move in another checkout, as `git -C <dir>` names one, says
-  // nothing about this one's HEAD.
-  // The subcommand of the last fetch, `fetch` or `pull`, or false.
-  let fetched = false;
-  const moved = new Set();
+  // Whether a git command, in any checkout, ran earlier on the line: worktrees share their refs.
+  let chained = false;
   for (const { segment, invocation, folder } of walkCommands(command, cwd)) {
     const parsed = readGit(segment);
     if (!parsed) continue;
-    const where = folder ?? cwd;
-    const here = plainGlobals(parsed.globals) && !changesGitTarget(invocation);
-    if (parsed.subcommand === 'reset' && here) {
+    if (parsed.subcommand === 'reset' && plainGlobals(parsed.globals) && !changesGitTarget(invocation)) {
       const target = resetTarget(parsed);
-      // Whatever ran after the fetch, the commit may have moved past HEAD after this rule read it.
-      if (target && fetched) return fetchReason(target, fetched);
-      if (target && !moved.has(where)) {
-        const answer = git(['merge-base', '--is-ancestor', target.commit, 'HEAD'], where, { timeout: GIT_MS, killSignal: 'SIGKILL' });
+      if (target && chained) return chainedReason(target);
+      if (target) {
+        const answer = git(['merge-base', '--is-ancestor', target.commit, 'HEAD'], folder ?? cwd, { timeout: GIT_MS, killSignal: 'SIGKILL' });
         // 0 is an ancestor, 1 is not; anything else is a commit or a repository git could not read.
         if (answer.status === 1) return reason(target);
       }
     }
-    if (FETCHES.has(parsed.subcommand)) fetched = parsed.subcommand;
-    else if (here && movesHead(parsed)) moved.add(where);
+    chained = true;
   }
   return null;
 }
 
-// Options that make a reset or checkout one of paths, which moves no HEAD.
+// Options that make a reset one of paths, which keeps HEAD where it is.
 const PATH_FORMS = /^(?:-p|--patch|--pathspec-from-file(?:=.*)?)$/u;
-
-// Whether a git command may move HEAD. A reset or checkout of paths, and a bare reset, leave it where it is.
-function movesHead({ subcommand, rest }) {
-  if (!MOVES_HEAD.has(subcommand)) return false;
-  if (subcommand !== 'reset' && subcommand !== 'checkout') return true;
-  if (rest.some((token) => token.text === '--' || PATH_FORMS.test(token.text))) return false;
-  if (subcommand === 'checkout') return true;
-  return rest.filter((token) => !token.text.startsWith('-')).length === 1;
-}
 
 // `text` as one shell word, quoted unless it holds only characters no shell reads, so zsh's extended glob, which reads
 // `^` and `~`, gets it as written.
@@ -92,13 +70,13 @@ function reason({ mode, commit }) {
   const ref = word(commit);
   return `Blocked: \`git reset ${mode} ${ref}\` moves the branch to a commit that is not an ancestor of HEAD, ` +
     `so the next commit reverts every change ${ref} has that HEAD lacks. ` +
-    `To collapse a branch onto a base that moved, rebase onto it first (\`git rebase ${ref}\`), then reset to it; ` +
+    `To collapse a branch onto a base that moved, rebase onto it first (\`git rebase ${ref}\`), then run the reset to it as its own call; ` +
     `or start a new branch from ${ref} and cherry-pick the branch's commits. ${OVERRIDE_LINE}`;
 }
 
-function fetchReason({ mode, commit }, by) {
+function chainedReason({ mode, commit }) {
   const ref = word(commit);
-  return `Blocked: \`git reset ${mode} ${ref}\` runs after a \`git ${by}\` on the same line, whose fetch can move ${ref} past HEAD ` +
-    'after this check read it, and the next commit would then revert every change the fetch brought. ' +
-    `Split the reset into its own call, after the ${by} and anything else, so it is checked against the fetched ${ref}. ${OVERRIDE_LINE}`;
+  return `Blocked: \`git reset ${mode} ${ref}\` runs after another git command on the same line, which can move HEAD or ${ref} ` +
+    'after this check read them, and the next commit would then revert every change the reset leaves out. ' +
+    `Run the reset as its own call, after the rest, so it is checked against the refs as they are. ${OVERRIDE_LINE}`;
 }

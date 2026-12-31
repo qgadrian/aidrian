@@ -42,52 +42,28 @@ test('denies a soft or mixed reset to a base that moved past the branch, and all
   allow('git reset base -- a');
   allow('git reset -p base');
   allow('git reset --pathspec-from-file=paths.txt base');
-  // The sanctioned route: a rebase first, after which the base is an ancestor.
-  allow('git rebase base && git reset --soft base');
   allow('echo git reset --soft base');
   assert.equal(check('git reset --soft base', { cwd: REPO, env: { [OVERRIDE]: '1' }, git }), null);
-  assert.deepEqual(calls, [], 'a reset that keeps no files, names no commit, or follows a HEAD move reads no ancestry');
+  assert.deepEqual(calls, [], 'a reset that keeps no files or names no commit reads no ancestry');
 });
 
-test('a fetch earlier on the line refuses the reset, and a reset or checkout of paths does not stand for a HEAD move', () => {
+test('any git command earlier on the line refuses a soft or mixed reset, without reading ancestry', () => {
   const { calls, git } = movedBase();
   const run = (command) => check(command, { cwd: REPO, env: {}, git });
-  // Read before the fetch, `old` is an ancestor; the fetch can move it past HEAD before the reset runs.
-  assert.match(run('git fetch origin && git reset --soft old') ?? '', /^Blocked: `git reset --soft old` runs after a `git fetch` on the same line/u);
-  assert.match(run('git fetch && git reset base') ?? '', /Split the reset into its own call/u);
-  // Whatever runs between them: a commit after the fetch leaves the fetched tip outside HEAD's ancestry, and even a
-  // rebase is refused, since only the reset in its own call is checked against the fetched commit.
-  // A pull runs a fetch, so it refuses the reset as a fetch does, even when the reset names its own upstream.
-  for (const fetch of ['fetch', 'pull']) {
-    for (const between of ['git commit -m work', 'git checkout README.md', 'git rebase base']) {
-      assert.match(run(`git ${fetch} origin && ${between} && git reset --soft old`) ?? '', new RegExp(`^Blocked: \`git reset --soft old\` runs after a \`git ${fetch}\` on the same line`, 'u'), `${fetch} ${between}`);
-    }
-    assert.match(run(`git ${fetch} && git reset --soft old`) ?? '', new RegExp(`Split the reset into its own call, after the ${fetch}`, 'u'), fetch);
-  }
-  assert.equal(run('git fetch && git reset --hard base'), null);
+  const chained = /^Blocked: `git reset --(?:soft|mixed) old` runs after another git command on the same line/u;
+  // Alone, `old` is an ancestor and the reset runs; each command before it can move HEAD or `old` first. A commit with
+  // no fetch, and the rebase route, are refused too: the reset runs as its own call, checked against the refs as they are.
+  assert.equal(run('git reset --soft old'), null);
   calls.length = 0;
-  for (const before of ['git reset -- a', 'git reset base a', 'git reset', 'git checkout -- a']) {
-    assert.match(run(`${before} && git reset --soft base`) ?? '', /^Blocked: `git reset --soft base` moves the branch/u, before);
+  for (const before of ['git fetch origin', 'git pull', 'git remote update origin', 'git commit -m work',
+    'git rebase base', 'git fetch && git commit -m work', 'git -C /work/other fetch', 'git checkout -- a', 'git status']) {
+    assert.match(run(`${before} && git reset --soft old`) ?? '', chained, before);
+    assert.match(run(`${before}; git reset old`) ?? '', /Run the reset as its own call/u, before);
   }
-  assert.equal(calls.length, 4, 'each reset after a path form read its ancestry');
-  assert.equal(run('git checkout main && git reset --soft base'), null, 'a checkout of a branch moves HEAD');
-});
-
-test('a fetch after a HEAD move refuses the reset, and a move in another checkout or of paths moves none here', () => {
-  const { calls, git } = movedBase();
-  const run = (command) => check(command, { cwd: REPO, env: {}, git });
-  const fetchRefused = /^Blocked: `git reset --soft base` runs after a `git fetch` on the same line/u;
-  assert.match(run('git rebase base && git fetch origin && git reset --soft base') ?? '', fetchRefused);
-  // Worktrees share refs, so a fetch from another checkout moves this one's too.
-  assert.match(run('git -C /work/other fetch && git reset --soft base') ?? '', fetchRefused);
-  calls.length = 0;
-  const moved = /^Blocked: `git reset --soft base` moves the branch/u;
-  for (const before of ['git -C /work/other rebase base', 'git checkout -p', 'git checkout --patch main',
-    'git reset -p base', 'git reset --patch base', 'git reset --pathspec-from-file=paths.txt base',
-    'git reset --pathspec-from-file paths.txt']) {
-    assert.match(run(`${before} && git reset --soft base`) ?? '', moved, before);
-  }
-  assert.equal(calls.length, 7, 'each reset after a move elsewhere or of paths read its ancestry');
+  assert.deepEqual(calls, [], 'a chained reset is refused before any git runs');
+  // A reset that keeps no files, or names no commit, still runs after another git command.
+  for (const reset of ['git reset --hard base', 'git reset -- a', 'git reset']) assert.equal(run(`git fetch && ${reset}`), null, reset);
+  assert.equal(run('npm test && git reset --soft old'), null, 'a command that is not git chains nothing');
 });
 
 test('the refusal quotes a ref the shell would read, in every command it suggests', () => {

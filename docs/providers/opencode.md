@@ -1921,19 +1921,24 @@ The cockpit also moves its terminal to the session a
 ([Replacing the terminal](../handoff.md#replacing-the-terminal)). Once the root session this terminal shows goes idle,
 the cockpit asks the configured `binary` for that session's project state folder, `aidrian state --project <the
 session's folder>`, once per idle, so one global cockpit config follows every project. It then reads that session's
-start record, `started-<session>.json`, from the folder's continuation store, with the checks the manual handoff
-applies: both folders real, absolute and the user's own, and the store outside the checkout. The read is read-only.
-Without `binary`, a `manualHandoff` whose `directory` is the session's folder names the store instead. The gate writes that record in the Stop hook the idle runs, so it may
-land after the idle: the cockpit reads again every 2 seconds, for one minute at most. It switches only when the record
-was made no earlier than a minute before the idle, names the new session by a full `ses_` id other than the old one,
+start record, `started-<session>.json`, from the folder's continuation store. It opens the store as the handoff gate
+does, refused inside any checkout of the session's repository, its sibling worktrees included, and reads it only past
+the manual handoff's checks: the session's folder, the state folder, its `handoffs` folder and the continuation folder
+each real, absolute, and the user's alone, every folder above them included. The read is read-only.
+Without `binary`, a `manualHandoff` whose `directory` is the session's folder names the store instead. The gate writes
+that record during the turn, in its `aidrian handoff continue` call or the Stop hook the idle runs, so it may land after
+the idle: the cockpit reads again every 2 seconds, for one minute at most, and a read whose answer arrives after that
+minute follows nothing. A record counts when it was made during the turn that just ended, however long its last reply
+took: since the session's last ask in the terminal's cache, else since the host last said it was busy, else within a
+minute before the idle. It switches only when the record is that recent, names the new session by a full `ses_` id other than the old one,
 its folder is the session's own folder, and this terminal still shows the old session. Then it opens the new session,
 `router.navigate({ type: 'session', sessionID })`, and shows the toast `Handed off: now showing <name or id>.` The next
 hop follows the same way, since the terminal then shows the new session.
 
 A terminal showing another session never moves, and the cockpit never calls `tui.session.select`, which would move
-every terminal in the folder. A route that changes, a record from another folder or with a short id, a CLI that fails or prints no
-absolute folder, a store that cannot be read, or a minute without a record ends the wait with nothing moved; one record moves the terminal once, so
-returning to the old session stays there. Closing the cockpit ends every wait and timer. The store's modules load on
+every terminal in the folder. A route that changes, even away and back before the next read, a record from another folder or with a short id, a CLI that fails or prints no
+absolute folder, a store that cannot be read, or a minute without a record ends the wait with nothing moved; one record moves the terminal once,
+and a record from before the turn that just ended moves nothing, so returning to the old session stays there. Closing the cockpit ends every wait and timer. The store's modules load on
 the first idle, not when the terminal starts. A failure shows no toast and logs nothing. A terminal without the cockpit, or with
 neither `binary` nor a matching `manualHandoff`, does not follow. `test/opencode-cockpit.test.mjs` checks this against a fake of the v2.7.0 TUI context
 ([`context.ts`](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/plugin/src/tui/context.ts):

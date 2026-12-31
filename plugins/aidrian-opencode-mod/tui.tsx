@@ -461,6 +461,7 @@ export default Plugin.define({
     })
     // A background handoff of the session this terminal shows moves the terminal to the new session.
     const follow = handoffFollow(context)
+    createEffect(() => follow.routed(context.ui.router.current()))
     return () => {
       clearInterval(clock)
       follow()

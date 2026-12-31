@@ -19,11 +19,17 @@ export function requireTrustedFolder(path) {
       realpathSync(path) !== path || !stateHeld(path)) throw new Error();
 }
 
+// Throws unless the store opened and its three folders, the state folder, its handoffs and the continuation store,
+// pass requireTrustedFolder. The manual handoff and the cockpit's follow both read a store only past it.
+export function requireTrustedStore(store) {
+  if (store.refused) throw new Error();
+  for (const dir of [dirname(store.handoffs), store.handoffs, store.dir]) requireTrustedFolder(dir);
+}
+
 // Selection belongs to the caller. Never substitute a different brief for the one requested.
 export function checkedCandidate(store, select) {
-  if (store.refused) throw new Error();
+  requireTrustedStore(store);
   const state = dirname(store.handoffs);
-  for (const dir of [state, store.handoffs, store.dir]) requireTrustedFolder(dir);
   const file = select();
   if (!file || file.split('/').includes('..') || dirname(resolve(file)) !== store.handoffs) throw new Error();
   const sha = checkedSha(store, basename(file));

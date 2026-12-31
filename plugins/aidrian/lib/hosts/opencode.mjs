@@ -266,11 +266,13 @@ export default {
   // `metadata.mcpApp.structuredContent`. Without it, `output` is the text blocks joined by newlines: null when that
   // text is empty, and, when the tool declares no output schema and the text starts with `{` or `[`, parsed as JSON or
   // left as the string when that fails. So an object `output` alone does not show the server sent structuredContent.
-  // `content` is the blocks, whose text need not be JSON (test/fixtures/hosts/opencode/tracker-read-structured.json).
-  // The candidates run: the result, `output` when it is a non-array object, then the first text block that parses, as
-  // Codex's structuredContent does. Each caller picks among them its own way: the workspace reader takes the first
-  // with a usable value, so `output` wins only when it holds the field (opencode-adapter.test.mjs, the conflicting
-  // workspaces case), and the issue-text reader keeps the later of two equally complete reads.
+  // `content` is the blocks, whose text need not be JSON (test/fixtures/hosts/opencode/tracker-read-structured.json
+  // shows structured `output` beside plain text). The candidates run: the result, `output` when it is a non-array
+  // object, then the first text block that parses, only when that value is a non-array object, as Codex's
+  // structuredContent does. Each caller picks among them its own way: the workspace reader takes the first with a
+  // usable value, so `output` wins only when it holds the field (opencode-adapter.test.mjs, the conflicting workspaces
+  // case), and the issue-text reader keeps the later of two equally complete reads of one issue
+  // (project-issue-text.test.mjs, the later of equals).
   toolResponse(response) {
     const [direct, ...rest] = responseObjects(response);
     return [direct, ...(isObject(direct?.output) ? [direct.output] : []), ...rest].filter(Boolean);

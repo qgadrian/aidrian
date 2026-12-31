@@ -539,17 +539,25 @@ with no recorded number included, since the adapter resolves a branch to its pul
 Every ref of every dispatch goes in **one** forge call. No transcript is read, and nothing is written: the worktree's
 own status is read with `--no-optional-locks`, since the folder is another agent's live checkout.
 
-**What ends a dispatch.** A `stop` row of its agent that the hook did not [send it back](hooks.md#send-back-causes) at,
-or a call the host reported as finished, with a `completed` status or a wall time. **No time of a `dispatch` row is
-read as a turn's boundary**, not even a background launch's: the row is stamped when the hook after the call runs,
-which a fast child can finish before, so a filter on it could drop the very stop it was meant to tell apart.
+**What ends a dispatch.** A `stop` row of its own place among its agent's turns, which the hook did not
+[send it back](hooks.md#send-back-causes) at, or a call the host reported as finished, with a `completed` status or a
+wall time. The oldest dispatch of an agent takes its oldest such stop, the next the next, and a dispatch past the last
+stop has none: an agent with fewer stops than `dispatch` rows has exactly that many turns no stop ended, and they are
+its newest, which is the turn a dispatcher is waiting on. An agent resumed by a message writes a `stop` row and no
+`dispatch` row ([`resumed`](#dispatch-after-each-agent-tool-call)), so an agent can hold more stops than dispatches;
+each dispatch then has one of its own.
+
+**It is a count of rows, never a comparison of their times.** A host writes a foreground call's `dispatch` row once the
+call is over, after its agent's own pushes, and a background one's at its launch, which a fast child can finish before,
+so every reading built on those times is a guess — and how many rows the hooks wrote is a fact no lateness changes.
 
 **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
 ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
 agent's own pushes, and gives a wall time for some calls and none for others, so no boundary read from those times
 holds. Rather than guess one, this view reports each dispatch with everything its agent recorded and the stop its agent
-reached. What that costs: an agent dispatched more than once has its turns share both, so one turn's draft shows under
-another and an earlier turn's stop reads as the later turn's end. What it buys is that no turn's own work is left out,
+reached. What that costs: an agent dispatched more than once has its turns share their artifacts, so one turn's draft
+shows under another. Which turn *ended* is not shared: a stop belongs to the turn of its own place, so a resumed turn
+with no stop of its own is never counted as settled. What it buys is that no turn's own work is left out,
 which is the half that settles a dispatch — and the lines of such turns differ only in their task and their time, which
 a reader of a report about unlanded work loses nothing by seeing twice.
 
@@ -592,7 +600,8 @@ line counts them all.
   reported as another repository's; a setting git did not answer for is unread too, and no lower setting stands in for
   it. A remote that maps its branches to tracking refs by a refspec of its own, `remote.<name>.push`, has its ref left
   alone, since this view applies no refspec: its repository is read all the same, so such an artifact is still judged
-  foreign or not, and what the branch pushed stays unread. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+  foreign or not, and what the branch pushed stays unread. A refspec read that gave no answer is unread for that reason
+  too, which reaches a branch this checkout no longer holds as well, since such a branch never reaches the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —

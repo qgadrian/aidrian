@@ -64,29 +64,35 @@ function dispatchRows(rows, { sinceMs, session, mainOnly }) {
 // session never reaches a dispatch of another, however the hosts mint their ids.
 const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 
-// When each agent last stopped for good, by its key: the newest `stop` row the hook did not send it back at
-// ([`stop`](docs/dispatch-log.md): `sent_back` true, with its causes, ends nothing).
+// When each dispatch ended, or null when no stop of its agent was its own.
 //
-// **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or
-// the ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after
-// its agent's own pushes, and gives a wall time for some calls and none for others, so no boundary read from those
-// times holds. Rather than guess one, this view reports each dispatch with everything its agent recorded and the stop
-// its agent reached. What that costs is named in docs/dispatch-log.md: an agent dispatched more than once has its
-// turns share both, so one turn's draft shows under another, and a stop of an earlier turn reads as the later turn's
-// end. What it buys is that no turn's own work is ever left out, which is the half that settles a dispatch.
+// **A count of rows, never a comparison of their times.** A dispatch takes the stop of its own place among its agent's
+// dispatch rows: the oldest dispatch takes the oldest stop, the next the next, and a dispatch past the last stop has
+// none. So an agent with fewer stops the hook did not [send it back](docs/hooks.md#send-back-causes) at than dispatch
+// rows has exactly that many turns no stop ended, and they are its newest — which is the turn a dispatcher is waiting
+// on. Nothing here reads a row's time against another's: a host writes a foreground call's `dispatch` row once the
+// call is over and a background one's at its launch, so every reading built on those times was a guess, and how many
+// rows there are is a fact no lateness changes. An agent resumed by a message writes a `stop` row and no `dispatch`
+// row ([`resumed`](docs/dispatch-log.md)), so an agent can hold more stops than dispatches; each dispatch then has one
+// of its own, which is what those rows say.
+//
+// A row's place is its own, by identity among the rows this view was given, so two turns dispatched in the same
+// millisecond stay two turns.
 function endTimes(rows) {
-  const ends = new Map();
+  const stops = new Map();
+  const turns = new Map();
   for (const row of rows) {
-    if (row.event !== 'stop' || typeof row.agent_id !== 'string' || row.sent_back === true) continue;
     const at = Date.parse(row.ts);
-    if (Number.isFinite(at)) ends.set(agentKey(row), [...(ends.get(agentKey(row)) ?? []), at]);
+    if (typeof row.agent_id !== 'string' || !Number.isFinite(at)) continue;
+    if (row.event === 'stop' && row.sent_back !== true) stops.set(agentKey(row), [...(stops.get(agentKey(row)) ?? []), at]);
+    if (row.event === 'dispatch') turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), { at, row }]);
   }
-  // No time of a row is read as a turn's boundary, not even a background launch's: the `dispatch` row is stamped when
-  // the hook after the call runs, which a fast child can finish before, so a filter on it could drop the very stop it
-  // was meant to tell apart. The agent's last stop answers for each of its dispatches, as above.
+  for (const [key, times] of stops) stops.set(key, times.sort((a, b) => a - b));
+  for (const [key, placed] of turns) turns.set(key, placed.sort((a, b) => a.at - b.at));
   return (row) => {
-    const times = ends.get(agentKey(row)) ?? [];
-    return times.length ? Math.max(...times) : null;
+    const place = (turns.get(agentKey(row)) ?? []).findIndex((turn) => turn.row === row);
+    const ended = stops.get(agentKey(row)) ?? [];
+    return place >= 0 && place < ended.length ? ended[place] : null;
   };
 }
 

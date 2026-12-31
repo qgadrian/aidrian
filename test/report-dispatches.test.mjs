@@ -103,18 +103,29 @@ test('a stop the hook sent the agent back at ends nothing', () => {
   assert.equal(find(summary, 'ses_stranded').ended_at, null);
 });
 
-test('a dispatch ends when its agent reached a stop the hook did not send it back at', () => {
+test('a dispatch ends only from a stop of its own place among its agent\'s turns', () => {
   const { read } = incident();
   const endedBy = (...rows) => summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } })
     .dispatches.map((run) => [run.description, run.ended, run.ended_at]);
   const one = dispatch('ses_one', 'One turn', '2026-12-30T09:00:00.000Z');
   assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z')), [['One turn', true, '2026-12-30T09:30:00.000Z']]);
-  // An agent dispatched again keeps its id, and no row says which turn a stop ended: the agent's own last stop answers
-  // for each of its dispatches, which never leaves a turn's work out of the report (docs/dispatch-log.md).
+  // The hook sent it back, so that stop ended nothing and the turn is still the dispatcher's to wait on.
+  assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z', { sent_back: true, sent_back_for: ['background'] })), [['One turn', false, null]]);
+  // Two turns and one stop: the oldest turn took it, and the resumed turn has none of its own. This is a count of the
+  // rows the hooks wrote, so a host that writes a row late changes nothing about it.
   const again = dispatch('ses_one', 'Another turn', '2026-12-30T10:00:00.000Z', { resumed: true });
-  assert.deepEqual(endedBy(one, again, stop('ses_one', '2026-12-30T10:30:00.000Z')), [
+  assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z'), again), [
+    ['Another turn', false, null],
+    ['One turn', true, '2026-12-30T09:30:00.000Z'],
+  ]);
+  // A stop for each turn: each takes its own, in order.
+  assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z'), again, stop('ses_one', '2026-12-30T10:30:00.000Z')), [
+    ['One turn', true, '2026-12-30T09:30:00.000Z'],
     ['Another turn', true, '2026-12-30T10:30:00.000Z'],
-    ['One turn', true, '2026-12-30T10:30:00.000Z'],
+  ]);
+  // An agent resumed by a message writes a stop and no dispatch row, so stops can outnumber turns: each turn has one.
+  assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z'), stop('ses_one', '2026-12-30T09:45:00.000Z')), [
+    ['One turn', true, '2026-12-30T09:30:00.000Z'],
   ]);
 });
 
@@ -682,10 +693,9 @@ test('a branch two of an agent\'s rows asked the forge about keeps one line of g
   assert.equal(textOf(summary).split('\n').filter((line) => line.includes('fix/shared')).length, 1);
 });
 
-test('no time of a dispatch row is read as a turn boundary, not even a background launch\'s', () => {
-  // The `dispatch` row is stamped when the hook after the call runs, which a fast child can finish before, so a filter
-  // on it could drop the very stop it was meant to tell apart. Both turns read as ended by the agent's own last stop,
-  // which is the cost the doc states for reading an agent rather than a turn.
+test('a resumed dispatch with no stop of its own is never counted as settled', () => {
+  // Lesson 22439e08's own loop: a dispatcher resumes the quiet lane this report surfaced. Reading the agent's last
+  // stop as every turn's told it the opposite of the truth — that the lane it just resumed had ended with nothing left.
   const { read } = incident();
   const rows = [
     dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
@@ -693,10 +703,14 @@ test('no time of a dispatch row is read as a turn boundary, not even a backgroun
     dispatch('ses_again', 'Resumed in the background', '2026-12-30T10:00:00.000Z', { background: true, resumed: true }),
   ];
   const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
-  assert.deepEqual(summary.dispatches.map((run) => [run.ended, run.ended_at]), [
-    [true, '2026-12-30T09:30:00.000Z'],
-    [true, '2026-12-30T09:30:00.000Z'],
-  ]);
+  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
+  assert.deepEqual([turns['Resumed in the background'].ended, turns['Resumed in the background'].ended_at], [false, null]);
+  assert.equal(settled(turns['Resumed in the background']), false);
+  assert.deepEqual([turns['First turn'].ended, turns['First turn'].ended_at], [true, '2026-12-30T09:30:00.000Z']);
+  const text = textOf(summary);
+  assert.match(text, /Not settled, worst first: 1/u);
+  assert.match(text, /"Resumed in the background".*no stop row/u);
+  assert.doesNotMatch(text, /Every dispatch ended/u);
 });
 
 test('a remote with a refspec of its own still says which repository an artifact belongs to', () => {
@@ -710,4 +724,23 @@ test('a remote with a refspec of its own still says which repository an artifact
   // The repository was read, so the mismatch with the row's own is a fact; only the ref is missing.
   const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
   assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed], [true, null, null]);
+});
+
+test('a refspec read git did not answer leaves the branch unread, gone from this checkout too', () => {
+  const answers = (line) => ({
+    'config --get branch.fix/one.pushRemote': says('fork\n'),
+    // The refspec read gave no answer at all, so nothing says whether that remote's ref is this branch's.
+    'config --get remote.fork.push': { status: null, stdout: '', stderr: '' },
+    'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
+    'rev-parse --verify --quiet refs/remotes/fork/fix/one^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/fork/fix/one..refs/heads/fix/one': says('0\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null);
+  const here = gitReader((line) => (line.endsWith('refs/heads/fix/one^{commit}') ? says('c0ffee') : answers(line)));
+  assert.deepEqual([here.read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' }).failed, here.read({ branch: 'fix/one', cwd: null }).pushed], [true, null]);
+  // The branch is gone from this checkout, which never reaches the remote reads: only the destination's own failure
+  // carries the unread refspec there.
+  const gone = gitReader((line) => (line.endsWith('refs/heads/fix/one^{commit}') ? saysNone : answers(line)));
+  const facts = gone.read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
+  assert.deepEqual([facts.local, facts.failed, facts.foreign], [false, true, false]);
 });

@@ -176,7 +176,9 @@ function pushDestination(branch, root, git) {
   if (name === null) return { ref: null, repo: null, failed: true };
   const mapped = mapsItsOwnRefs(name, root, git);
   const { repo, failed } = remoteRepository(name, root, git);
-  return { ref: mapped === false ? `refs/remotes/${name}/${branch}` : null, repo, failed };
+  // A refspec read that gave no answer is a failed read of its own, and reaches `failed` rather than `ref` alone: a
+  // branch this checkout no longer holds never reaches the remote reads, so only `failed` carries it there.
+  return { ref: mapped === false ? `refs/remotes/${name}/${branch}` : null, repo, failed: failed || mapped === null };
 }
 
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.

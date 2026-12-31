@@ -2718,8 +2718,9 @@ shows of the findings ([config](config.md#keys)):
   there, `publicSecurity: "full"` included, is a config error, and the team's value stays.
 - The `pr-review` skill posts no comment of its own, so this summary comment is the one a reader looks at on the pull
   request. The skill's finding text stays in its manifest and its report in chat. It never asks the review bot: while
-  the default branch's `github.reviewer` names one, its plan and each round's report say in one line that the
-  `pr-review-loop` skill with `--await-codex` owns the bot's pass, so a round of local agents never reads as the whole review.
+  the default branch's `github.reviewer` names one, its plan and each round's report, a reused one included, say in one
+  line that the `pr-review-loop` skill with `--await-codex` owns the bot's pass, so a round of local agents never reads
+  as the whole review. That skill reads the checkout's config.json, so a branch that changes `github.reviewer` says so in the line.
 
 **How the posts look.** Every post shows a severity as one badge, an emoji and a priority from one table
 (`lib/review/findings.mjs` `severityBadge`): `🔴 P0` critical, `🟠 P1` high, `🟡 P2` medium, `🟢 P3` low, and `⚪`

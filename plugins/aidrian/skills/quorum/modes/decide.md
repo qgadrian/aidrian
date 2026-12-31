@@ -35,10 +35,14 @@ A quorum rules only among the options it is given. Before round 1, show the Huma
 
 1. **Surfaces**: every surface the requirement could be delivered on, such as a skill's steps, an agent, a hook, a
    gate, config, or the session-start line, and whether a project can replace each; a project's own copy of a skill
-   replaces its steps. A surface no option uses and the question does not rule out is a missing option.
+   replaces its steps. A surface no option uses and the question does not rule out is a missing option, unless it is
+   only another way to deliver a position already on the ballot: list it under that position.
+   A claim keeps its two positions, `true` and `false`.
 2. **Outcomes**: each option's end state, and the mechanism that records it. One that mechanism cannot record is no
-   option. For a review finding, run `aidrian pr disposition` on its axes: "state the residual and ship" is an outcome
-   only when it prints `accepted_residual` or `acceptable_as_is`.
+   option. For a review finding, run `aidrian pr disposition` on its axes, and with its source and review round for one
+   no person wrote: "state the residual and ship" is an outcome only when it prints `accepted_residual` or
+   `acceptable_as_is`, or `fix_now` for a medium or low finding an Accepted residuals line may name,
+   in the pull request body. A high, critical, or security finding never is.
 
 Ask the Human about each missing or unrecordable option, as the core's Asking the Human does; never change the ballot
 without an answer. A changed ballot is a new question file, with the answer word for word in `## Context`.

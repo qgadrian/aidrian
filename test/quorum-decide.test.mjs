@@ -1187,7 +1187,7 @@ test('decide mode checks the ballot before round 1: every surface, and a residua
   assert.ok(decideText.indexOf('## Ballot check') > decideText.indexOf('## Question file'), 'decide.md has a Ballot check after Question file');
   for (const sentence of [
     'Before round 1, show the Human two lists',
-    'A surface no option uses and the question does not rule out is a missing option.',
+    'A surface no option uses and the question does not rule out is a missing option,',
     'One that mechanism cannot record is no option.',
     'never change the ballot without an answer.',
   ]) assert.ok(ballot.includes(sentence), `Ballot check: ${sentence}`);
@@ -1203,4 +1203,20 @@ test('decide mode checks the ballot before round 1: every surface, and a residua
     }
   const named = [...ballot.matchAll(/it prints `([a-z_]+)` or `([a-z_]+)`/gu)].flatMap((m) => [m[1], m[2]]);
   assert.deepEqual(new Set(named), accepting);
+  // The table's word is not the engine's: a late low bot finding is a residual only read with its source and round, a
+  // high one the table accepts still blocks, and a medium or low fix_now is a residual once a body line names it.
+  for (const sentence of [
+    'and with its source and review round for one no person wrote',
+    'or `fix_now` for a medium or low finding an Accepted residuals line may name',
+    'A high, critical, or security finding never is.',
+    'unless it is only another way to deliver a position already on the ballot',
+    'A claim keeps its two positions, `true` and `false`.',
+  ]) assert.ok(ballot.includes(sentence), `Ballot check: ${sentence}`);
+  const { execReading, bodyAcceptable } = await import('../plugins/aidrian/lib/review/findings.mjs');
+  const high = { severity: 'high', likelihood: 'contrived', affects: 'internal', cost: 'bounded' };
+  assert.equal(decideDisposition(high, table).disposition, 'accepted_residual', 'the table accepts a high, contrived finding');
+  assert.notEqual(execReading(high, { round: 1, table }).state, 'accepted', 'the engine still holds it');
+  assert.ok(!bodyAcceptable({ ...high, state: 'accepted', disposition: 'fix_now' }), 'and no body line clears it');
+  for (const severity of ['medium', 'low'])
+    assert.ok(bodyAcceptable({ severity, state: 'accepted', disposition: 'fix_now' }), `a ${severity} fix_now finding is a residual on a body line`);
 });

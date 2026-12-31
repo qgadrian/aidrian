@@ -1,7 +1,9 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import test from 'node:test';
+import { handoffMarkers } from '../plugins/aidrian/lib/brief-markers.mjs';
 
 function skill(name) {
   return readFileSync(new URL(`../plugins/aidrian/skills/${name}/SKILL.md`, import.meta.url), 'utf8');
@@ -90,11 +92,37 @@ test('the handoff marker is written as a destination, so the receiving agent can
     .split('## The handoff file\n')[1].split('\n## ')[0].replace(/\s+/gu, ' ');
   assert.match(section, /a destination, never an input/u);
   assert.match(section, /nothing is placed there for the agent/u);
-  assert.ok(section.includes('say `write your handoff to` rather than naming the file alone'));
   assert.match(section, /put context the agent needs in the brief itself/u);
   // The sense is stated here and not in the orchestrator's own role file, which sits a few bytes under the cap
   // test/plugin.test.mjs holds it to; what that file must keep is the pointer to this reference, which it reads before
   // its first brief, so the two together are what puts the sense in every brief.
   const role = readFileSync(new URL('../plugins/aidrian/agents-src/coordination/orchestrator.md', import.meta.url), 'utf8');
   assert.match(role, /`Handoff file: <path>` line,\n {2}as the `orchestration` skill's `references\/briefs\.md` says\./u);
+});
+
+// The guide once told authors to say `write your handoff to` on the marker line, and the parser reads the first word
+// after `Handoff file:`, or a backtick-quoted value there, as the path, so a brief that followed it named the path
+// `write`. The example's claim is derived from the parser rather than pinned as a phrase: the guide's fenced example
+// must parse to its absolute path.
+test('the brief guide`s handoff example parses to its absolute path, with the instruction on the line above', () => {
+  const section = readFileSync(new URL('../plugins/aidrian/skills/orchestration/references/briefs.md', import.meta.url), 'utf8')
+    .split('## The handoff file\n')[1].split('\n## ')[0];
+  const fenced = /^```\n(?<body>[\s\S]*?)\n```$/mu.exec(section);
+  assert.ok(fenced, 'the section holds a fenced example');
+  const lines = fenced.groups.body.split('\n');
+  const marker = lines.findIndex((line) => /^Handoff file:/u.test(line));
+  assert.ok(marker > 0, 'the marker line has the instruction line above it');
+  assert.match(lines[marker - 1], /write your handoff/iu);
+  assert.deepEqual(handoffMarkers(lines[marker - 1]), [], 'the instruction line holds no marker');
+  const paths = handoffMarkers(fenced.groups.body);
+  assert.equal(paths.length, 1);
+  assert.ok(isAbsolute(paths[0]), `the example parses to an absolute path, not ${paths[0]}`);
+  assert.match(paths[0], /\/dispatch\/[^/]+\.json$/u);
+});
+
+// Pins the strict parser: unquoted prose after the marker gives its first word as the path, never skipped to find one.
+test('a handoff marker followed by prose names the first word, not the path after it', () => {
+  const paths = handoffMarkers('Handoff file: write your handoff to /x.json');
+  assert.ok(!paths.includes('/x.json'));
+  assert.deepEqual(paths, ['write']);
 });

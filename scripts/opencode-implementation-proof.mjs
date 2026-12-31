@@ -59,7 +59,7 @@ const decision = { ...choice, title: 'Should blank numeric inputs count as zero?
 // --concurrent: a second root, its own `opencode run` in a second linked worktree on its own branch, started while the
 // first root holds the failed check and the owed feedback. Its work reaches neither the forge nor pull request 7.
 const otherBranch = 'notes';
-const otherPrompt = 'Run the committed suite, add NOTES.md, commit and push this branch, and report.';
+export const otherPrompt = 'Run the committed suite, add NOTES.md, commit and push this branch, and report.';
 const otherReport = commit => `Notes pushed at ${commit}.`;
 // The gh reads `aidrian pr checks` makes, in order: the head before the rows, then the rows. The head read carries the
 // draft state and whether the pull request ended, so no second read asks for either. A read that refuses the head
@@ -533,10 +533,11 @@ export function concurrentHandoff(delivered, { entry, head }, { commit }) {
 // A second root worked while the first held a failed check and owed feedback.
 // Parentless: OpenCode's own export of root B has no parentID, while its export of root A's child names root A, so the
 // export is one that carries the field. Overlapping: the provider held root A's request from the failing read on, every
-// request of root B came inside that hold, and root A was released only after root B's idle. Untouched: root B's only
-// recorded actions are its own commit and the push of its own branch; pull request 7's head read the same on both sides
-// of root B; root A's next checks read names the same failed check on the same head; and the feedback status read the
-// same owed answer through the same gh calls. Returns the failed check, for the caller to tie to the ready verdict.
+// request of root B, one offering no tools included, came inside that hold (`answer` admits each before replying), and
+// root A was released only after root B's idle. Untouched: root B's only recorded actions are its own commit and the
+// push of its own branch; pull request 7's head read the same on both sides of root B; root A's next checks read names
+// the same failed check on the same head; and the feedback status read the same owed answer through the same gh calls.
+// Returns the failed check, for the caller to tie to the ready verdict.
 export function verifyConcurrent({ root, base, sessions, other, child, timeline, events, refs, failing, again, heads,
   status, statusCalls, report }) {
   const seen = failedCheck(failing);
@@ -887,21 +888,33 @@ function delivery(initial, file, git, task, firstCall, second) {
   } };
 }
 
-// --concurrent's root B: started by `run` from root A's held request, served by `next` for every request whose first user
-// message is its own prompt, and recorded in `timeline` against root A's hold, release and idle. A request of root B
-// before its run or after root B's or root A's idle fails the run, as does any agent context in it.
-function secondRoot(file, git, cli, options) {
+// The provider's answer to one request. Every request of root B, one offering no tools included, is admitted against
+// root A's hold before any answer, so none of them escapes the timing check; then a request with no tools, or any
+// request after a failure, gets the bare reply.
+export async function answer(body, id, failure, second, next) {
+  const owned = second?.owns(body);
+  if (owned) second.admit();
+  return !body.tools?.length || failure ? 'done' : owned ? second.next(body, id) : next(body, id);
+}
+
+// --concurrent's root B: started by `run` from root A's held request, admitted by `admit` and served by `next` for every
+// request whose first user message is its own prompt, and recorded in `timeline` against root A's hold, release and
+// idle. A request of root B before its run or after root B's or root A's idle fails the run, as does any agent context
+// in one it serves.
+export function secondRoot(file, git, cli, options) {
   const timeline = [];
   const shell = command => ['shell', { command }];
   const exec = promisify(execFile);
-  let other, started = false;
+  let other;
   return {
     timeline,
     owns: body => JSON.stringify(body.messages.find(m => m.role === 'user') ?? '').includes(otherPrompt),
-    next({ messages }) {
-      assert.ok(started, 'Root B request before its run');
+    admit() {
+      assert.ok(timeline.includes('hold'), 'Root B request before its run');
       assert.ok(!timeline.includes('B-idle') && !timeline.includes('A-idle'), 'Root B request after an idle');
       timeline.push('B');
+    },
+    next({ messages }) {
       assert.ok(!messages.some(m => m.role === 'system' && Object.values(snippet.agents).some(agent =>
         String(m.content).includes(agent.system.trim()))), 'Root B runs with a subagent prompt');
       const results = messages.filter(m => m.role === 'tool').map(m => m.content.trim());
@@ -923,7 +936,6 @@ function secondRoot(file, git, cli, options) {
     async run(head, childId) {
       timeline.push('hold');
       git('worktree', 'add', '-qb', otherBranch, file(otherBranch), head);
-      started = true;
       const { stdout } = await exec(sandbox, ['-p', policy, cli, 'run', '--standalone', '-m', 'localprobe/probe',
         otherPrompt], { ...options, cwd: file(otherBranch), timeout: 120000 });
       assert.ok(other?.commit, 'Root B did not push');
@@ -999,8 +1011,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
       for await (const chunk of req.setEncoding('utf8')) text += chunk;
       const body = JSON.parse(text);
       const id = `call_${++step}`;
-      let action = !body.tools?.length || failure ? 'done' : second?.owns(body) ? second.next(body, id) :
-        await (follow?.next ?? next)(body, id);
+      let action = await answer(body, id, failure, second, (...args) => (follow?.next ?? next)(...args));
       if (supervised && action === issueReport) {
         inspect(true);
         follow = delivery(cycle.verify(), file, git, task, id, second);

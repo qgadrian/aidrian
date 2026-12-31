@@ -6285,7 +6285,7 @@ On OpenCode 2.6.7 the skill description run printed
   body, including the observed OpenCode release and `localprobe/probe` in the final footer.
   Autonomous implementation, hosted publication and
   real tracker updates remain unverified.
-  `--delivery` continues from that same draft readback. The installed `aidrian pr review 7`
+  On OpenCode 2.7.0, `--delivery` continues from that same draft readback. The installed `aidrian pr review 7`
   returns `fix_required` after a fresh reviewer reports numeric strings concatenating.
   The original developer resumes, reproduces the failure with a regression test, fixes it,
   runs both tests and pushes once more to the file-only origin. A different reviewer reads
@@ -6312,13 +6312,13 @@ On OpenCode 2.6.7 the skill description run printed
   makes no forge call and no commit, so the head read before and after that work is the same commit the
   failing verdict named. The failure is still `failing: suite=FAILURE` on that head when the parent reads it
   again. That is one session continuing work the failure has no hold over, read from one process tree.
-  `--concurrent` runs the same sequence to that first failing read and replaces the sixth session with a
-  second root: a separate `opencode run` on the same home, in a second linked worktree on its own branch,
-  which runs the committed suite, commits one unrelated file and pushes only its own branch. The scripted
-  provider holds root A's next request from the failing read on, so root A still holds the failed check
-  and the owed feedback; every request of root B arrives inside that hold, and root A is released only
-  after root B idles. OpenCode's own session export, read during the hold, gives root B no `parentID` and
-  names root A as the parent of root A's child. Pull request 7's head reads the same on both sides of
+  On OpenCode 2.7.0, `--concurrent` runs the same sequence to that first failing read and replaces the
+  sixth session with a second root: a separate `opencode run` on the same home, in a second linked worktree
+  on its own branch, which runs the committed suite, commits one unrelated file and pushes only its own
+  branch. The scripted provider holds root A's next request from the failing read on, so root A still holds
+  the failed check and the owed feedback; every request of root B, one offering no tools included, arrives
+  inside that hold, and root A is released only after root B idles. OpenCode's own session export, read
+  during the hold, gives root B no `parentID` and names root A as the parent of root A's child. Pull request 7's head reads the same on both sides of
   root B, and root A then reads the same owed feedback through the same gh calls and the same failed
   check on the same head before the ready read and handoff below; its final report also names root B's
   commit. That shows two roots in their own processes overlapping, with the overlap enforced at the

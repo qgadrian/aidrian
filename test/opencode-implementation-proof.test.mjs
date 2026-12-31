@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { blockedHandoff, checkCalls, checkSequence, completed, concurrentHandoff, createDraftCommand, deliveredHandoff, failedBrief, headCall, plan, prepareChoice, recorder, verifyChecks, verifyConcurrent, verifyCycle, verifyDelivery, verifyFailedChecks, verifyPlan, verifyReviewDiff, verifyState }
+import { answer, blockedHandoff, checkCalls, checkSequence, completed, concurrentHandoff, createDraftCommand, deliveredHandoff, failedBrief, headCall, otherPrompt, plan, prepareChoice, recorder, secondRoot, verifyChecks, verifyConcurrent, verifyCycle, verifyDelivery, verifyFailedChecks, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
 
 const checked = (head, stale) => ({
@@ -141,6 +141,23 @@ test('a concurrent root B whose first request came after root A idled shows no o
     ['hold', 'B-idle', 'release', 'A-idle', 'B'], ['B', 'hold', 'B', 'B-idle', 'release', 'A-idle'],
     ['hold', 'B', 'release', 'B-idle', 'A-idle'], ['hold', 'B-idle', 'release', 'A-idle'],
   ]) rejects(() => ({ timeline }), reads);
+});
+
+// A request offering no tools, such as a title request, gets the bare reply, but only after root B's timing check: a
+// late one fails the run rather than escaping the hold the verifier relies on.
+test('a concurrent root B request offering no tools is held to root A turn', async () => {
+  const body = { messages: [{ role: 'user', content: otherPrompt }] };
+  const unused = () => assert.fail('root A served a root B request');
+  for (const after of ['B-idle', 'A-idle']) {
+    const second = secondRoot();
+    second.timeline.push('hold', 'B', after);
+    await assert.rejects(answer(body, 'call_1', undefined, second, unused), /Root B request after an idle/u);
+  }
+  await assert.rejects(answer(body, 'call_1', undefined, secondRoot(), unused), /Root B request before its run/u);
+  const second = secondRoot();
+  second.timeline.push('hold');
+  assert.equal(await answer(body, 'call_1', undefined, second, unused), 'done');
+  assert.deepEqual(second.timeline, ['hold', 'B']);
 });
 
 test('a concurrent root B that touched pull request 7 is not independent work', () => {

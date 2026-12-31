@@ -60,10 +60,13 @@ test('any git command earlier on the line refuses a soft or mixed reset, without
     assert.match(run(`${before} && git reset --soft old`) ?? '', chained, before);
     assert.match(run(`${before}; git reset old`) ?? '', /then the reset as its own call/u, before);
   }
-  // The advice keeps the chain's order: what came after the reset runs after it, never before.
-  const split = run('git rebase base && git reset --soft old && git commit -m squash') ?? '';
-  assert.match(split, /run the commands before the reset first, then the reset as its own call, .*then any commands after it, once the reset succeeded/u);
-  assert.doesNotMatch(split, /after the rest/u);
+  // The advice keeps the chain's order and its conditions: what came after the reset runs after it, and a failure branch
+  // such as `|| printf recovery` still runs only on failure.
+  for (const line of ['git rebase base && git reset --soft old && git commit -m squash', 'git fetch origin && git reset --soft old || printf recovery']) {
+    const split = run(line) ?? '';
+    assert.match(split, /keeping its order and its conditions: run what came before it, then the reset as its own call, .*then what came after it only as the line's own `&&`, `\|\|`, or `;` would have run it/u, line);
+    assert.doesNotMatch(split, /after the rest|once the reset succeeded/u, line);
+  }
   assert.deepEqual(calls, [], 'a chained reset is refused before any git runs');
   // A reset that keeps no files, or names no commit, still runs after another git command.
   for (const reset of ['git reset --hard base', 'git reset -- a', 'git reset']) assert.equal(run(`git fetch && ${reset}`), null, reset);

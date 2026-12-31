@@ -75,8 +75,8 @@ function project(t, config = GATED) {
 const subagent = (cwd, tool, command) => ({ tool_name: tool, tool_input: { command }, agent_type: 'aidrian:explorer', agent_id: 'a5f0c1', cwd });
 const main = ({ agent_id: _id, agent_type: _type, ...input }) => input;
 
-// One hook run: `took` its wall time, `cpu` the processor time its own process spent (test/fixtures/cpu-used.mjs), null
-// when it wrote none, as when a kill stopped it. The kill is HANG_STOP, which stops a hook that never ends and no case
+// One hook run: `took` its wall time, `cpuRecord` the processor time its own process spent (test/fixtures/cpu-used.mjs),
+// null when it wrote none, as when a kill stopped it; cpuOf reads it. The kill is HANG_STOP, which stops a hook that never ends and no case
 // here asserts; the wall time it allows races no deadline, and "in time" is the processor time (inTime).
 // A run on a frozen clock tests no deadline of the host, so it runs in this process (frozenRun); one on the real clock is a
 // process.
@@ -87,10 +87,8 @@ async function run(input, env = late(0)) {
   const started = performance.now();
   // process-proof: only its own process spends the processor time these cases bound, and only a real one is killed
   const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
-  // Accepted limit: a signal during the exit preload's write can leave a cut-off record, so this parse throws before
-  // ranToExit names the cause. The case still fails.
-  const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
-  return { ...result, took: performance.now() - started, cpu: cpu && (cpu.user + cpu.system) / 1000 };
+  // The record stays text until ranToExit has named any cause: a signal during the exit preload's write can cut it off.
+  return { ...result, took: performance.now() - started, cpuRecord: existsSync(cpuLog) ? readFileSync(cpuLog, 'utf8') : null };
 }
 
 // The hook called in this process, its call starting at 0 on a clock that then stands at FROZEN_PERFORMANCE_MS, as the
@@ -135,17 +133,31 @@ function cpuMs(body) {
 function ranToExit(result, label) {
   const took = `after ${Math.round(result.took)} ms`;
   if (result.error?.code === 'ETIMEDOUT') assert.fail(`${label}: killed by the HANG_STOP kill ${took}, so it was never measured`);
-  // Accepted limit: an I/O error that comes with a signal (ENOBUFS with SIGTERM) reads as the bare signal, and one with no
-  // signal (EPIPE) as a run that never started. Only the wording is off; the case still fails.
-  if (result.signal) assert.fail(`${label}: stopped by ${result.signal} ${took}, not by the HANG_STOP kill, so it was never measured`);
-  if (result.error) assert.fail(`${label}: never ran (${result.error.code ?? result.error.message}), so it was never measured`);
+  // An I/O error, such as ENOBUFS with SIGTERM or EPIPE after an exit, stays in the report beside the signal or status.
+  const io = result.error ? ` (${result.error.code ?? result.error.message})` : '';
+  if (result.signal) assert.fail(`${label}: stopped by ${result.signal}${io} ${took}, not by the HANG_STOP kill, so it was never measured`);
+  if (result.error && result.status === null) assert.fail(`${label}: never ran${io}, so it was never measured`);
+  if (result.error) assert.fail(`${label}: exited ${result.status} but its I/O failed${io}, so it was never measured`);
+}
+
+// The processor time of a run that reached its exit: a process's record parsed, or an in-process run's own figure.
+function cpuOf(result, label) {
+  if (result.cpuRecord === undefined) return result.cpu;
+  if (result.cpuRecord === null) return null;
+  try {
+    const { user, system } = JSON.parse(result.cpuRecord);
+    return (user + system) / 1000;
+  } catch (error) {
+    return assert.fail(`${label}: wrote a processor time record that does not parse (${error.message}), so the bound was not measured`);
+  }
 }
 
 function inTime(result, label) {
   // A kill and a missing record are no measurement, so neither may read as a processor time, a zero included.
   ranToExit(result, label);
-  assert.notEqual(result.cpu, null, `${label}: wrote no processor time, so the bound was not measured`);
-  assert.ok(result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
+  const cpu = cpuOf(result, label);
+  assert.notEqual(cpu, null, `${label}: wrote no processor time, so the bound was not measured`);
+  assert.ok(cpu < WELL_INSIDE, `${label}: took ${Math.round(cpu)} ms of processor time in ${Math.round(result.took)} ms`);
 }
 
 // Results shaped as spawnSync gives them, so each cause shows without a run that waits HANG_STOP for it.
@@ -157,6 +169,15 @@ test('inTime names a timeout, another signal and a spawn failure apart, each bef
   const failed = { ...unmeasured, signal: null, error: Object.assign(new Error('spawnSync node ENOENT'), { code: 'ENOENT' }) };
   assert.throws(() => inTime(failed, 'case'), { message: /^case: never ran \(ENOENT\)/u });
   assert.throws(() => inTime({ ...unmeasured, signal: null }, 'case'), { message: /^case: wrote no processor time/u });
+});
+
+test('inTime names a signal before it reads a cut-off processor time record, and keeps an I/O error in the report', () => {
+  const cut = { status: null, took: 5, cpuRecord: '{"user":12' };
+  assert.throws(() => inTime({ ...cut, signal: 'SIGTERM' }, 'case'), { message: /^case: stopped by SIGTERM after 5 ms/u });
+  assert.throws(() => inTime({ ...cut, status: 0, signal: null }, 'case'), { message: /^case: wrote a processor time record that does not parse/u });
+  const io = (code) => Object.assign(new Error(`spawnSync node ${code}`), { code });
+  assert.throws(() => inTime({ ...cut, signal: 'SIGTERM', error: io('ENOBUFS') }, 'case'), { message: /^case: stopped by SIGTERM \(ENOBUFS\) after 5 ms/u });
+  assert.throws(() => inTime({ ...cut, status: 0, signal: null, error: io('EPIPE') }, 'case'), { message: /^case: exited 0 but its I\/O failed \(EPIPE\)/u });
 });
 
 // The guards read a chain of 1900 links in each of 20 words whole, and the work costs them processor time they finish

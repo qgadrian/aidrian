@@ -47,7 +47,7 @@ import { admits, EVENTS, eventsFor, GUARDS, SESSION_GUARDS, HOOKS as OPENCODE_HO
 import server from '../plugins/aidrian/opencode/server.mjs';
 import { createEmbeddedPlugin } from '../plugins/aidrian/opencode/embedded.mjs';
 
-import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
+import { handoffCost, stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { readTranscript } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
 import { hookCall } from './hook-call.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
@@ -3784,6 +3784,49 @@ test('with maxTokens 0, a first page holding an errored reply, no call, or no cu
     assert.equal(requests.length, asked, `${name}: the read stops at a refused row or the missing cursor, else at the lost page, and is not repeated`);
     assert.deepEqual(sent(calls[0]).context_sample, { tokens: 200000, boundary: null, model: 'local/probe' }, `${name}: no first`);
     assert.deepEqual(context.synthetics, [], `${name}: only maxTokens applies, and it is off`);
+  }
+});
+
+// The figure each settled idle records for the cockpit (hook-stop.mjs recordShown), through the idle call and the real
+// Stop hook: the cost its decision priced, from the whole read and from the sample, and none where nothing is priceable.
+const shownOf = (session) => JSON.parse(readFileSync(stopMarkerPath(session, { env: HOOK_ENV }), 'utf8')).shown;
+
+test('a settled idle records the figure its decision priced, from the whole read and from the sample', { skip: WITHOUT_POSIX }, async () => {
+  const whole = await costFallback('shown-whole', () => ({ data: [serviceReply('msg_a', 40000), serviceReply('msg_b', 200000)], cursor: { next: null } }),
+    [costReply('msg_b', 200000)]);
+  await whole.idle();
+  assert.ok(sent(whole.calls[0]).usage_lines, 'a whole read');
+  assert.match(whole.context.synthetics[0]?.text ?? '', /each call costs 2\.4 times/u, 'which fires');
+  const cost = handoffCost({ calls: 2, first: 40000, last: 200000, model: 'local/probe', oneHourCache: false });
+  const shown = shownOf(whole.session);
+  assert.deepEqual([shown.ratio, shown.breakEven, shown.level, shown.context, shown.ceiling], [cost.ratio, cost.breakEven, 'reminded', 200000, null]);
+  assert.ok(Date.parse(shown.at) <= Date.now());
+  const sample = await costFallback('shown-sample', brokenAfterFirst([serviceReply('msg_a', 40000), serviceReply('msg_b', 100000)]), [costReply('msg_z', 200000)]);
+  await sample.idle();
+  assert.equal(sent(sample.calls[0]).context_sample.first, 40000, 'the sample path');
+  assert.match(sample.context.synthetics[0]?.text ?? '', /each call costs 2\.4 times/u);
+  const one = handoffCost({ calls: 1, first: 40000, last: 200000, model: 'local/probe', oneHourCache: false });
+  assert.deepEqual([shownOf(sample.session).ratio, shownOf(sample.session).breakEven], [one.ratio, one.breakEven]);
+  // A quiet idle records too, so the figure follows each idle and not only a firing.
+  const quiet = await costFallback('shown-quiet', () => ({ data: [serviceReply('msg_a', 40000)], cursor: { next: null } }), [costReply('msg_a', 40000)]);
+  await quiet.idle();
+  assert.deepEqual(quiet.context.synthetics, []);
+  assert.equal(shownOf(quiet.session).level, 'quiet');
+});
+
+test('a sample with no known first records no figure and removes an earlier one, keeping the decision`s keys', { skip: WITHOUT_POSIX }, async () => {
+  const errored = { id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } };
+  const stale = { ratio: 2.4, breakEven: 30, level: 'due', nextRatio: 2, context: 200000, ceiling: null, at: '2026-12-31T10:00:00.000Z' };
+  for (const [name, keys] of [['shown-gone', null], ['shown-kept-keys', { lastRatio: 0, tokens: 0, compactions: 0 }]]) {
+    const run = await costFallback(name, brokenAfterFirst([serviceReply('msg_a', 40000), errored]), [costReply('msg_z', 200000)]);
+    const file = stopMarkerPath(run.session, { env: HOOK_ENV });
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(file, `${JSON.stringify({ ...keys, shown: stale })}\n`, { mode: 0o600 });
+    await run.idle();
+    assert.deepEqual(sent(run.calls[0]).context_sample, { tokens: 200000, boundary: null, model: 'local/probe' }, `${name}: no first`);
+    assert.deepEqual(run.context.synthetics, [], `${name}: nothing fires`);
+    if (keys === null) assert.equal(existsSync(file), false, 'a marker that held only the figure is gone');
+    else assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), keys, 'the decision`s keys stay, without the figure');
   }
 });
 

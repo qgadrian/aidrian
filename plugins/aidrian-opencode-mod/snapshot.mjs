@@ -13,9 +13,9 @@ export function snapshotRefresh(publish, read = readSnapshot) {
   let key;
   let data;
   return (target, config) => {
-    const { ticketPrefixes, worktrees, tickets, prs, maximum, lessons, decisions, audits } = config;
+    const { ticketPrefixes, worktrees, tickets, prs, maximum, lessons, decisions, audits, handoff } = config;
     const next = target && JSON.stringify([target.binary, target.directory, target.session,
-      ticketPrefixes, worktrees, tickets, prs, maximum, lessons, decisions, audits]);
+      ticketPrefixes, worktrees, tickets, prs, maximum, lessons, decisions, audits, handoff]);
     if (key !== next) data = undefined;
     key = next;
     if (!target) {

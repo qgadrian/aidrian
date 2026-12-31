@@ -134,6 +134,8 @@ A marker older versions wrote reads as follows. A mode word or one count is one 
 at `costRatio`, at the session's current compactions. A marker from v0.28.0 to v0.47.0,
 `{"ratio": n, "tokens": n, "compactions": n}`, keeps its own `tokens` and `compactions`; a `ratio` above 0 is a cost
 firing at `costRatio`, and a `ratio` of 0 is none.
+On OpenCode the marker also holds `shown`, the figure the last settled idle priced, for the snapshot
+([The recorded figure](#the-recorded-figure)); the decisions read the marker without it.
 The `SessionEnd` hook deletes the marker; a new session starts fresh.
 
 **Compaction.** On Claude Code a compaction writes a `compact_boundary` entry into the same transcript, under the same
@@ -1442,7 +1444,7 @@ session passes none; the [OpenCode cockpit](providers/opencode.md#session-ids) p
 | Key | What it holds |
 | --- | --- |
 | `session` | `{ id, transcript, cwd }`: the id when it passes `SESSION_ID`, else null, and the two paths. |
-| `handoff` | `{ ratio, breakEven, level, nextRatio, context, ceiling, resume, chain, maxChain, continueArmed, lastBrief }`, below. |
+| `handoff` | `{ ratio, breakEven, level, nextRatio, context, ceiling, resume, chain, maxChain, continueArmed, lastBrief }`, below. Without `--transcript`, the figure the Stop hook recorded at the session's last settled idle on a host that sends context samples (OpenCode), with `recordedAt`, its ISO time, after `resume`: null, and not in `errors`, before the first such idle and on every other host ([The recorded figure](#the-recorded-figure)). |
 | `prs` | The pull requests the session's [ledger](hooks.md#session-ledger) names, then those of the sessions a handoff came from ([Across a handoff](#across-a-handoff)): the forge's entries, then the unsupported ones, each `{ forge, host, repo, number, title, url, isDraft, state, mergeable, reviewDecision, unresolvedThreads, checks, head, headBranch, inherited }`, below. `inherited` is a boolean: true for an entry of an earlier session. Null, and in `errors`, when the session has no folder, as for a state folder inside a checkout, or not the user's own. |
 | `lessons` | `{ open, byTier: { P1, P2, P3 } }`: the open [lessons](lessons.md) of the project's inbox; null, and in `errors`, when the state folder is inside a checkout, or is not the user's own. |
 | `worktrees` | `{ owned, mergedNotCleaned }`, and `stale: true` when the merged count is a cached value past its minute. |
@@ -1474,7 +1476,8 @@ section is what it is.
 A location change refreshes what the folder answers for, or shows it as unavailable; it never reports the layer below
 as the folder's own.
 Without `--session`, `handoff`, `prs`, `review`, `links`, and `worktrees.mergedNotCleaned` are null and `errors` does
-not name them, since what they read is kept per session; without `--transcript`, `handoff` is null the same way.
+not name them, since what they read is kept per session; without `--transcript`, `handoff` is the Stop hook's
+[recorded figure](#the-recorded-figure), or null the same way when none is recorded.
 `progress` reads its first candidate, the checkout the session runs in, without a session: a plan belongs to a checkout
 and its branch, not to whoever reads it, so a call without `--session` resolves exactly what the checkout resolves. Its
 other candidates are the worktrees a session's own ledger says it created and the plans the session, its `--member`
@@ -1501,7 +1504,8 @@ after a hash of the first and the last 64 KiB it folded before shows they are un
 place there, at the same length included, is folded again from the start ([Local state](project-folder.md#local-state)).
 A warm call reads those two windows, not every byte folded before, so it costs the same at any transcript size;
 a rewrite confined to the middle goes unseen, which display data allows, since a transcript is only appended to.
-The handoff section is verified on Claude Code transcripts only.
+The handoff section is verified on Claude Code transcripts only; the [recorded figure](#the-recorded-figure) is
+verified by test through the OpenCode bridge and the real Stop hook, not in a live session.
 It needs the session's folder in the state folder, so when the state folder is inside a checkout of
 the repository, the main checkout or any linked worktree, as with `state.dir` set to a folder in the repository, or a
 relative `state.dir` of a project below the repository root, which resolves against that root,
@@ -1530,6 +1534,21 @@ from config: it is the working copy's `session.handoff.maxChain`. A background s
 `continueArmed` stays false and its level stands; the prompt hook names the session that owns the work now.
 `lastBrief` is the slug of the newest brief in the handoffs folder, whichever session wrote it: a regular file this
 user owns, never a symlink or a folder. A store the gate refuses leaves `chain`, `continueArmed`, and `lastBrief` null; `maxChain` still shows.
+
+<a id="the-recorded-figure"></a>**The recorded figure.** A host that sends [context samples](#the-reminder), OpenCode today,
+has no transcript a status line could pass, so on that host the Stop hook records what its decision priced. After each
+settled idle that reaches the reminder, fired or not, it writes `{ ratio, breakEven, level, nextRatio, context, ceiling,
+at }` under the `shown` key of the marker it already keeps (`shownStatus` in `lib/session-length.mjs`, from the same
+`handoffStatus`): from the whole history read when that read succeeded, else from the one call the sample is priced as,
+with the same B, and with the level the marker it just wrote gives, so right after a firing it reads `reminded`. The
+decisions read the marker without that key (`withoutShown`), so a recorded figure changes no reminder. Claude Code and
+Codex record nothing and keep pricing from `--transcript`. A sample-priced session with no known first call's context
+records no figure, and removes one recorded before, so the snapshot shows none rather than a stale one; `mode: "off"`
+records nothing, and a figure left from before reads as `quiet`. Without `--transcript` the snapshot reads that record,
+each key checked, adds `resume` and the continuation keys as above and `recordedAt`, and shows the same line words the
+transcript's numbers would. It is the last idle's figure, not a live one: during a long turn it lags until the turn
+ends. No marker, no record, or a record that fails its checks gives `handoff: null` without naming it in `errors`; a
+marker that is no regular file this user owns names it, as with a transcript. The snapshot reads no history for it.
 
 **Worktrees.** `owned` counts the worktrees other than the main checkout. `mergedNotCleaned` counts those whose HEAD is
 the head commit of a merged pull request of their branch, before [worktree cleanup](project-folder.md#task-worktrees)'s own tree and age

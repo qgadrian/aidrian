@@ -1,7 +1,8 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -18,7 +19,7 @@ import {
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 
 import { hookCall } from './hook-call.mjs';
-import { foldUsage, foldedReminder, newUsageFold, savedFirst } from '../plugins/aidrian/lib/session-length.mjs';
+import { foldUsage, foldedReminder, newUsageFold, sampleUsage, savedFirst, shownStatus, withoutShown } from '../plugins/aidrian/lib/session-length.mjs';
 import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
 
 test('uncached complete-line reminder folds agree with full text including duplicate usage and compactions', t => {
@@ -216,7 +217,10 @@ function setup(t, session) {
   };
   // A temporary repository driven with `git -C`: no test sets GIT_DIR.
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { encoding: 'utf8' });
-  return { stop, plan, program, reach, temp, marker, markers, counts: () => JSON.parse(readFileSync(marker, 'utf8')), transcript, dir, git };
+  // `counts` is the whole marker; `decision` its keys without the display record an OpenCode stop adds, `shown`.
+  const whole = () => JSON.parse(readFileSync(marker, 'utf8'));
+  const decision = () => JSON.parse(withoutShown(readFileSync(marker, 'utf8')));
+  return { stop, plan, program, reach, temp, marker, markers, counts: whole, decision, shown: () => whole().shown, transcript, dir, git };
 }
 
 const QUIET = { status: 0, stderr: '' };
@@ -338,6 +342,82 @@ test('only a whole read saves the first call`s context, on a host that sends sam
   assert.equal(savedFirst('{"first":0}'), 0, 'a first call measured at 0 is saved as 0, not as none');
 });
 
+const SHOWN = Object.freeze({ ratio: 2.5, breakEven: 12, level: 'due', nextRatio: 2, context: 250_000, ceiling: null, at: '2026-12-31T10:00:00.000Z' });
+
+test('shownStatus is handoffStatus`s figure with its time, read against the marker, and none with no call or no first', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 100_000, resumeTokens: 30_000 };
+  const usage = usageOf({ first: 40_000, last: 150_000 });
+  const marker = JSON.stringify({ lastRatio: 2.5, tokens: 1, compactions: 0 });
+  const at = '2026-12-31T10:00:00.000Z';
+  const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, marker);
+  assert.deepEqual(shownStatus(usage, handoff, marker, at), { ratio, breakEven, level, nextRatio: next, context, ceiling, at });
+  assert.deepEqual([level, ceiling, next], ['reminded', 200_000, 5], 'the marker`s firings reach the level, the ceiling and the next ratio');
+  assert.equal(shownStatus(usage, handoff, null, at).level, 'ceiling', 'with no marker the same usage is at the ceiling');
+  for (const first of [undefined, null, -1, 1.5, '40000']) assert.equal(shownStatus({ ...usage, first }, handoff, marker, at), null, `first ${first}`);
+  assert.equal(shownStatus({ ...usage, calls: 0 }, handoff, marker, at), null, 'no call');
+  assert.equal(shownStatus({ ...usage, first: 0 }, handoff, marker, at).ratio, 150_000 / 30_000, 'a first measured at 0 is a value');
+  // A sample's one call prices as sampleReminder priced the firing it recorded.
+  const sample = { tokens: 210_000, boundary: null, model: OPENCODE_MODEL };
+  const fired = sampleReminder(sample, { ...handoff, maxTokens: 0 }, JSON.stringify({ first: 40_000 }));
+  assert.equal(shownStatus({ ...sampleUsage(sample, 40_000), compactions: 0, boundary: null }, handoff, null, at).ratio, fired.marker.lastRatio);
+});
+
+test('withoutShown gives the decisions the marker as it was before any figure was recorded', () => {
+  assert.equal(withoutShown(JSON.stringify({ shown: SHOWN })), null, 'a marker holding only the figure is no marker');
+  for (const text of [null, '', 'ask', '{', '[]', 'null', '{"tokens":1,"boundary":null}\n', '{"lastRatio":2.5}']) {
+    assert.equal(withoutShown(text), text, `${text}: the same bytes`);
+  }
+  assert.deepEqual(JSON.parse(withoutShown(JSON.stringify({ tokens: 1, first: 30_000, shown: SHOWN }))), { tokens: 1, first: 30_000 });
+});
+
+test('each decision decides the same for a marker with and without a recorded figure, once withoutShown read it', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 100_000 };
+  const bodies = [[projected('a', 40_000), projected('b', 60_000)], [projected('a', 40_000), projected('b', 250_000)]].map((lines) => lines.join('\n'));
+  const samples = [{ tokens: 250_000, boundary: null, model: OPENCODE_MODEL, first: 40_000 }, { tokens: 50_000, boundary: 'c', model: OPENCODE_MODEL }];
+  for (const marker of [null, '{"lastRatio":0,"tokens":0,"compactions":0,"first":40000}', '{"boundary":"b","tokens":1,"first":40000}']) {
+    const read = withoutShown(JSON.stringify({ ...JSON.parse(marker ?? '{}'), shown: SHOWN }));
+    for (const body of bodies) {
+      assert.deepEqual(stopReminder(body, handoff, read, {}, true), stopReminder(body, handoff, marker, {}, true), `${marker}: stopReminder`);
+      const fold = foldUsage(newUsageFold(), body);
+      assert.deepEqual(foldedReminder(fold, handoff, read, {}, true), foldedReminder(fold, handoff, marker, {}, true), `${marker}: foldedReminder`);
+    }
+    for (const sample of samples) assert.deepEqual(sampleReminder(sample, handoff, read), sampleReminder(sample, handoff, marker), `${marker}: sampleReminder`);
+  }
+});
+
+test('an OpenCode stop records the figure it priced, a Claude Code stop records none, and a failed record leaves the decision', async (t) => {
+  const fields = { opencode: {}, transcript_path: undefined };
+  const sample = { tokens: 200_000, boundary: null, model: OPENCODE_MODEL, first: 40_000 };
+  const run = setup(t, { handoff: { maxTokens: 0 } });
+  const due = await run.stop({ ...fields, context_sample: sample });
+  assert.equal(due.status, 2);
+  const cost = handoffCost(sampleUsage(sample, 40_000));
+  assert.deepEqual([run.shown().ratio, run.shown().breakEven, run.shown().level], [cost.ratio, cost.breakEven, 'reminded'],
+    'the decision`s cost, at the level the marker it just wrote gives');
+  assert.deepEqual(run.decision(), { boundary: null, tokens: 0, lastRatio: cost.ratio });
+  const claude = setup(t);
+  claude.reach(205_352);
+  assert.equal((await claude.stop()).status, 2);
+  assert.equal('shown' in claude.counts(), false, 'a Claude Code stop writes the decision`s keys alone');
+  // The record's own write fails; the decision's write before it does not.
+  const failing = setup(t, { handoff: { maxTokens: 0 } });
+  const real = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
+    if (String(data).includes('"shown"')) throw new Error('disk full');
+    return real(file, data, ...rest);
+  });
+  syncBuiltinESMExports();
+  let kept;
+  try {
+    kept = await failing.stop({ ...fields, context_sample: sample });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(kept, due, 'the same send-back');
+  assert.deepEqual(failing.counts(), run.decision(), 'and the same decision`s marker, with no figure');
+});
+
 test('with maxTokens 0 a failed history read still fires the cost trigger from the sample, with the project`s B', async (t) => {
   const fields = { opencode: {}, transcript_path: undefined };
   const sample = { tokens: 200_000, boundary: null, model: OPENCODE_MODEL };
@@ -440,10 +520,10 @@ test('only opted-in settled stops use samples, behind transcripts and complete u
   // A transcript and complete lines each win over the sample; their quiet read saves only the first call's context.
   const read = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
   assert.deepEqual(await read.stop({ ...fields, transcript_path: read.transcript }), QUIET);
-  assert.deepEqual(read.counts(), { lastRatio: 0, tokens: 0, compactions: 0, first: REVIEW_LOOP.first });
+  assert.deepEqual(read.decision(), { lastRatio: 0, tokens: 0, compactions: 0, first: REVIEW_LOOP.first });
   const lines = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
   assert.deepEqual(await lines.stop({ ...fields, usage_lines: call('small', 50_000) }), QUIET);
-  assert.deepEqual(lines.counts(), { lastRatio: 0, tokens: 0, compactions: 0, first: 50_000 });
+  assert.deepEqual(lines.decision(), { lastRatio: 0, tokens: 0, compactions: 0, first: 50_000 });
   const auto = await stop(fields);
   assert.equal(auto.status, 2);
   assert.match(auto.stderr, /run the session-handoff skill now/);

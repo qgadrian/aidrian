@@ -305,15 +305,46 @@ export function sampleReminder(sample, handoff, markerText, continuation = {}) {
   // A confirmed change invalidates both the old count and its cost backoff, never the first call's context.
   const marker = reset ? { boundary, tokens: fired, ...(saved === null ? {} : { first: saved }) } : { ...previous, boundary, tokens: fired };
   const lastRatio = !reset && Number.isFinite(previous?.lastRatio) && previous.lastRatio > 0 ? previous.lastRatio : 0;
-  const model = typeof sample.model === 'string' ? sample.model : null;
-  const cost = first === null ? null
-    : handoffCost({ calls: 1, first, last: sample.tokens, model, oneHourCache: false }, { resumeTokens: handoff.resumeTokens });
+  const cost = first === null ? null : handoffCost(sampleUsage(sample, first), { resumeTokens: handoff.resumeTokens });
   const byCost = cost !== null && cost.breakEven !== null && cost.ratio >= nextRatio(handoff.costRatio, lastRatio, handoff.mode);
   const byTokens = ceilingOn && sample.tokens >= tokenCeiling(handoff.maxTokens, fired);
   if (!byCost && !byTokens) return boundary !== known ? { marker, reason: null } : null;
   if (byTokens) marker.tokens = tokensPassed(sample.tokens, handoff.maxTokens, fired);
   if (byCost) marker.lastRatio = cost.ratio;
   return reminder(handoff, marker, byTokens ? sample.tokens : null, byCost ? cost : null, continuation);
+}
+
+// The usage a context sample is priced as: one call from the first call's context `first` to the sample's `tokens`, on
+// the reply's `model` and the 5-minute cache. sampleReminder prices the cost trigger from it, and the Stop hook the
+// figure it records (shownStatus), so both read one shape.
+export const sampleUsage = (sample, first) => ({
+  calls: 1, first, last: sample.tokens, model: typeof sample.model === 'string' ? sample.model : null, oneHourCache: false,
+});
+
+// The figure the Stop hook records for a display after a settled idle, from the usage its decision read, the handoff it
+// decided with, and the marker's text as this stop left it: handoffStatus's { ratio, breakEven, level, nextRatio,
+// context, ceiling }, and `at`, an ISO time. Null with no call or no first call's context, where no ratio is computable;
+// a first measured at 0 is a value, as savedFirst reads it. Display data only: no decision reads it (withoutShown).
+export function shownStatus(usage, handoff, markerText, at) {
+  if (!(usage?.calls > 0) || !Number.isSafeInteger(usage.first) || usage.first < 0) return null;
+  const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, markerText);
+  return { ratio, breakEven, level, nextRatio: next, context, ceiling, at };
+}
+
+// The marker's text `text` as the decisions read it, without the `shown` record: unchanged when it is no JSON object or
+// holds no `shown`, null when `shown` was its only key, else the object written again without it. A marker holding only
+// `shown` must read as no marker, since foldedReminder reconciles on a marker's mere presence.
+export function withoutShown(text) {
+  let marker;
+  try {
+    marker = JSON.parse(text);
+  } catch {
+    return text;
+  }
+  if (marker === null || typeof marker !== 'object' || Array.isArray(marker) || !Object.hasOwn(marker, 'shown')) return text;
+  const rest = { ...marker };
+  delete rest.shown;
+  return Object.keys(rest).length === 0 ? null : `${JSON.stringify(rest)}\n`;
 }
 
 function reminder(handoff, marker, tokens, cost, continuation) {

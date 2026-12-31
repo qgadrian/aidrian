@@ -9,6 +9,7 @@ import { MAX_MEMBERS } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { preferences, resolveProviderOptions } from '../plugins/aidrian-opencode-mod/settings.mjs';
 import { templates } from '../plugins/aidrian-opencode-mod/profiles.mjs';
 import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
+import { handoffSegment } from '../plugins/aidrian/lib/handoff-segment.mjs';
 import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -91,6 +92,24 @@ test('partial data and stale counts remain visible independently of handoff', ()
   // variation selector also measures two cells, but a terminal can draw it as one, so the width
   // cannot tell them apart and the prefix itself is what this holds.
   assert.deepEqual(plain(rows({ decisions: { provisional: 2 } })), ['📜 Provisional decisions: 2']);
+});
+
+test('the handoff row comes first after the errors row, in the status line`s words, warning only once a handoff is asked for', () => {
+  const others = { errors: ['prs'], tickets: [{ key: '#12' }] };
+  const handoff = { ratio: 2.34, breakEven: 37.5, level: 'due', nextRatio: 2, context: 200_000, ceiling: null, recordedAt: '2026-12-31T10:00:00.000Z',
+    chain: 1, maxChain: 3, continueArmed: true };
+  const drawn = rows({ ...others, handoff });
+  assert.deepEqual(plain(drawn), ['Unavailable or partial: prs', `⏳ ${handoffSegment(handoff)}`, 'Tickets: #12']);
+  assert.equal(plain(drawn)[1], '⏳ 2.3x · handoff worth it if 38+ calls left · armed 1/3', 'the segment snapshotLine shows');
+  const tone = (level) => rows({ handoff: { ...handoff, level } }).map(line => line.map(part => part.tone));
+  for (const level of ['due', 'ceiling', 'reminded']) assert.deepEqual(tone(level), [['warning']], level);
+  for (const level of ['offer', 'quiet']) assert.deepEqual(tone(level), [['muted']], level);
+  assert.deepEqual(plain(rows({ handoff: { ...handoff, level: 'quiet' } }, true)), ['⏳ 2.3x · armed 1/3'], 'the detail panel draws the same row');
+  for (const none of [null, undefined, { ...handoff, ratio: 0 }, { ...handoff, level: 'loud' }]) {
+    assert.deepEqual(plain(rows({ ...others, handoff: none })), ['Unavailable or partial: prs', 'Tickets: #12'], JSON.stringify(none));
+  }
+  assert.deepEqual(plain(rows({ ...others, handoff }, false, { handoff: false })), ['Unavailable or partial: prs', 'Tickets: #12'], 'the toggle hides it');
+  assert.equal(preferences({}).handoff, true, 'on unless turned off');
 });
 
 const counted = (total, complete, rest = {}) => ({ total, complete, inProgress: 0, blocked: 0, pending: total - complete, other: 0, ...rest });
@@ -335,7 +354,7 @@ test('a failed manual refresh mutes retained results until recovery in both view
 
 test('switches discard rows and cancel reads; re-entry starts without cached results', async t => {
   for (const args of [['ses_Other'], [session, `${process.cwd()}/.`], [session, '/elsewhere'],
-    [session, undefined, { prs: false }], [session, undefined, { ticketPrefixes: 'OPS' }]]) {
+    [session, undefined, { prs: false }], [session, undefined, { handoff: false }], [session, undefined, { ticketPrefixes: 'OPS' }]]) {
     const view = mountedSnapshot(t);
     const data = { summary: [], details: [] };
     view.refresh().resolve(data);

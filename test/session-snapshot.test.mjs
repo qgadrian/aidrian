@@ -402,6 +402,61 @@ test('under mode off the level is quiet and the numbers stay', (t) => {
   assert.ok(handoff.ratio >= 2 && handoff.breakEven > 0, 'at the threshold');
 });
 
+// The figure a Stop hook on a host that sends samples records in the marker (scripts/hook-stop.mjs recordShown).
+const recorded = (env, shown, rest = {}) => {
+  countsOf(env);
+  writeFileSync(stopMarkerPath(ID, { env: env.env }), `${JSON.stringify({ ...rest, shown })}\n`);
+};
+const RECORDED_AT = '2026-12-31T10:00:00.000Z';
+
+test('without --transcript the handoff is the Stop hook`s recorded figure, in the words the transcript`s numbers give', (t) => {
+  const env = setup(t);
+  const transcript = path.join(env.base, 'session.jsonl');
+  writeFileSync(transcript, turnsOf('handoff-cost')[4]);
+  const priced = env.run(['--session', ID, '--transcript', transcript]).json.handoff;
+  const { ratio, breakEven, level, nextRatio, context, ceiling } = priced;
+  assert.equal(level, 'due');
+  recorded(env, { ratio, breakEven, level, nextRatio, context, ceiling, at: RECORDED_AT }, { lastRatio: 0, tokens: 0 });
+  const { json } = env.run(['--session', ID]);
+  assert.deepEqual(json.handoff, { ...priced, recordedAt: RECORDED_AT }, 'the record`s numbers, the same resume and continuation keys, and its time');
+  assert.deepEqual(Object.keys(json.handoff), ['ratio', 'breakEven', 'level', 'nextRatio', 'context', 'ceiling', 'resume', 'recordedAt', 'chain', 'maxChain', 'continueArmed', 'lastBrief']);
+  assert.deepEqual(json.errors, []);
+  const line = env.run(['--session', ID, '--line']).stdout;
+  assert.equal(line, env.run(['--session', ID, '--transcript', transcript, '--line']).stdout, 'the status line`s own words');
+  assert.match(line, /^\d\.\dx · handoff worth it if \d+\+ calls left\n$/u);
+  // With a transcript the record is not read: the transcript prices the session.
+  recorded(env, { ratio: 9, breakEven: 1, level: 'ceiling', nextRatio: 2, context: 1, ceiling: null, at: RECORDED_AT });
+  assert.deepEqual(env.run(['--session', ID, '--transcript', transcript]).json.handoff, priced);
+});
+
+test('no marker, none recorded, or a record that fails its checks shows no handoff and is no error; mode off is quiet', (t) => {
+  const env = setup(t);
+  const read = () => env.run(['--session', ID]).json;
+  const none = (what) => {
+    const json = read();
+    assert.equal(json.handoff, null, what);
+    assert.equal(json.errors.includes('handoff'), false, `${what}: not a failed read`);
+  };
+  none('no marker');
+  countsOf(env);
+  writeFileSync(stopMarkerPath(ID, { env: env.env }), '{"lastRatio":0,"tokens":0}\n');
+  none('a marker with no record');
+  const good = { ratio: 2.3, breakEven: 37.5, level: 'due', nextRatio: 2, context: 200_000, ceiling: null, at: RECORDED_AT };
+  for (const bad of [[], 'x', null, { ...good, level: 'loud' }, { ...good, ratio: '2.3' }, { ...good, breakEven: 'x' }, { ...good, nextRatio: null },
+    { ...good, context: Infinity }, { ...good, ceiling: '1' }, { ...good, at: undefined }, { ...good, at: 'yesterday' }]) {
+    recorded(env, bad);
+    none(JSON.stringify(bad));
+  }
+  writeFileSync(stopMarkerPath(ID, { env: env.env }), '{');
+  none('a marker that is no JSON');
+  recorded(env, good);
+  assert.equal(read().handoff.level, 'due', 'the same marker with a good record shows it');
+  const off = setup(t, { config: { session: { handoff: { mode: 'off' } } } });
+  recorded(off, good);
+  const { handoff } = off.run(['--session', ID]).json;
+  assert.deepEqual([handoff.level, handoff.ratio, handoff.recordedAt], ['quiet', 2.3, RECORDED_AT], 'under mode off the level is quiet and the numbers stay');
+});
+
 test('a named pipe at the marker path or as the transcript leaves handoff null, in errors, without waiting', { skip: WITHOUT_POSIX }, (t) => {
   const env = setup(t);
   const transcript = path.join(env.base, 'session.jsonl');

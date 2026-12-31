@@ -13,7 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 const sections = {
   prs: 'Pull requests', tickets: 'Tickets', agents: 'Running agents', lessons: 'Lessons',
-  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', progress: 'Plan progress',
+  worktrees: 'Worktrees', decisions: 'Decisions', audits: 'Audit findings', progress: 'Plan progress', handoff: 'Handoff estimate',
   providers: 'Provider usage', profile: 'Session model profile',
   family: 'Include child usage', showEmpty: 'Show unused pinned providers',
   contextDetail: 'Detailed context breakdown', agentSpend: 'Agent spending',

@@ -1793,7 +1793,8 @@ loads the handoff commands' modules on first use. Restart the terminal after edi
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. A background child whose first reply is still outstanding has
 neither, so its row carries no model or effort line at all rather than a guess, as the concurrent
-trial below read. The sidebar needs no transcript or automatic handoff support.
+trial below read. The sidebar needs no transcript or automatic handoff support; only its handoff row, below, needs
+the bridge's Stop hook.
 
 On macOS with Python 3.11 or later and OpenCode 2.6.7, run
 `node scripts/opencode-coordinator-start-proof.mjs` directly from the harness checkout.
@@ -1833,6 +1834,17 @@ return from one redrawn as the few cells that changed. Each clause of the criter
 | Saving a default must not change the active session | This trial, in the last two of the six recordings. |
 | Explicit model overrides, unsupported variants, adaptive exclusions | `test/opencode-orchestration.test.mjs`, `test/opencode-model-profiles.test.mjs`, `test/opencode-adaptive-effort.test.mjs` and `test/opencode-adaptive-models.test.mjs`: a terminal override replaces the whole pair and reports itself as `terminal`, an effort no model offers refuses by name with the variants it does offer, and adaptive effort excludes pinned roles and models with fewer than two supported levels rather than inventing one. |
 | A fresh coordinator starts without submitting a prompt | This trial, which expects zero model requests through shutdown and empty histories in both roots, and `test/opencode-settings.test.mjs`, where every write and send the cockpit could reach a session with fails the start path by name. |
+
+**Handoff estimate** is the sidebar's first row after the unavailable one: `⏳` and the words Claude Code's status line
+shows, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, in the warning colour once a handoff is due, at the
+ceiling, or reminded, and muted below that. It is the figure the Stop hook [recorded](../handoff.md#the-recorded-figure)
+at the session's last settled idle, which the snapshot returns without a transcript, so it is the last idle's figure,
+not a live one: during a long turn it stands still until the turn ends, and the cockpit's next poll, every
+**Refresh seconds**, picks up the new one. Neither the cockpit nor the snapshot reads the history for it. It shows
+nothing before the first idle, for a sample-priced session whose first call's context is unknown, and with the
+**Handoff estimate** toggle off, which clears the row at once. **Estimate handoff cost**, below, stays for an on-demand
+look with the default assumptions. The row is checked through `rows()` by `test/opencode-cockpit.test.mjs`, not in a
+live terminal.
 
 On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.

@@ -16,6 +16,7 @@ import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, 
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { Worker } from 'node:worker_threads';
 
@@ -38,7 +39,7 @@ import { recheckHalt } from '../plugins/aidrian/lib/project-recheck.mjs';
 import { appendToRun, readRun, runsFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { markFolder, markPending, markUnattended, noteBeacon, PENDING_AGE, readBeacon, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
-import { DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
+import { beforeRemoval, DRIVER, keptFiles, runFixture } from './project-start-fixture.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-agent-gates.mjs');
 const HOOKS_JSON = path.resolve(import.meta.dirname, '../plugins/aidrian/hooks/hooks.json');
@@ -76,14 +77,20 @@ function codexConfig({ trusted = 'all', off = null, network = true, roots = null
 // milliseconds, its first tool call's event and, when `mode.hook`, runs the agent gate hook as Codex runs it for that
 // call. Then it runs each of `mode.hooks`, { script, input }, as Codex runs a hook in its folder, and records their exit
 // codes in `<bin>/hook-results.json`; then it runs until it is stopped, until `bin` is gone, or ten minutes at most.
+// With `mode.exitNote`, it writes there as it exits whether `bin` was still there. The fixture's cleanup stops every
+// fake the script started, and waits for each to end, before it removes the fixture's folder (beforeRemoval).
 function fakeCodex(t, bin, mode) {
   const record = path.join(bin, 'codex-call.json');
+  const pids = path.join(bin, 'codex-pids');
+  const stop = path.join(bin, 'codex-stop');
   rmSync(record, { force: true });
   writeFileSync(path.join(bin, 'codex-mode.json'), JSON.stringify({ tool: true, slow: 0, ...mode }));
   writeFileSync(path.join(bin, 'codex'), `#!${process.execPath}
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(pids)}, process.pid + '\\n');
 const mode = JSON.parse(fs.readFileSync(${JSON.stringify(path.join(bin, 'codex-mode.json'))}, 'utf8'));
+if (mode.exitNote) process.on('exit', () => fs.writeFileSync(mode.exitNote, String(fs.existsSync(${JSON.stringify(bin)}))));
 // Polling readers treat existence as readiness. Publish only complete JSON.
 function publish(file, value) {
   const pending = file + '.' + process.pid;
@@ -113,15 +120,33 @@ setTimeout(() => {
   // Only callers requesting extra hooks wait for this file before removing bin.
   if (results.length) publish(${JSON.stringify(path.join(bin, 'hook-results.json'))}, results);
 }, mode.slow);
-// The start runs it detached, so no test's cleanup reaches it by pid: it ends once the fixture's cleanup deletes \`bin\`,
-// and after ten minutes should a killed run leave the folder behind. Before this, every run left its fakes running.
+// The start runs it detached: it ends once the fixture's cleanup asks it to, between two of its own steps, so never in
+// the middle of a hook it runs; once \`bin\` is gone; and after ten minutes should a killed run leave the folder behind.
 setInterval(() => {
-  if (!fs.existsSync(${JSON.stringify(bin)})) process.exit(0);
+  if (!fs.existsSync(${JSON.stringify(bin)}) || fs.existsSync(${JSON.stringify(stop)})) process.exit(0);
 }, 200);
 setTimeout(() => process.exit(0), 600000);
 `, { mode: 0o755 });
+  // A fake still running when the test ends writes under the fixture's folder, as its hook does: the removal then meets
+  // ENOTEMPTY. Asked to end, it is awaited by pid, with the event loop free so this process reaps it.
+  beforeRemoval(t, async () => {
+    if (!existsSync(bin)) return;
+    writeFileSync(stop, '');
+    const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [];
+    for (const end = Date.now() + 10_000; started.some(runs) && Date.now() < end;) await delay(25);
+  });
   const call = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null);
   return { call };
+}
+
+// Whether the process `pid` still runs, or is a zombie this process has not reaped yet.
+function runs(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
 }
 
 // Whether the process `pid` runs no more: gone, or a zombie its parent has not reaped.
@@ -198,6 +223,32 @@ test('the fake codex ends once its fixture folder is gone, so a run leaves none 
   rmSync(bin, { recursive: true, force: true });
   for (let step = 0; step < 200 && !gone(pid); step += 1) pauseSync(25);
   assert.equal(gone(pid), true, 'the fake still runs after its folder was removed');
+});
+
+test('the fixture stops a fake codex still running as its test ends before it removes the folder the fake writes in', async (t) => {
+  // Outside the fixture's folder, so the fake's note outlives the removal.
+  const notes = mkdtempSync(path.join(tmpdir(), 'aidrian-fake-exit-'));
+  t.after(() => rmSync(notes, { recursive: true, force: true }));
+  const note = path.join(notes, 'exit');
+  let pid;
+  await t.test('a test that leaves its fake codex running', (inner) => {
+    const fx = runFixture(inner, { init: false });
+    const fake = fakeCodex(inner, fx.bin, { event: 'none', tool: false, exitNote: note });
+    const fd = openSync(path.join(fx.root, 'fake.log'), 'w');
+    ({ pid } = launchCommand(path.join(fx.bin, 'codex'), [], { cwd: fx.root, env: process.env, fd }));
+    closeSync(fd);
+    for (let step = 0; step < 200 && fake.call()?.pid !== pid; step += 1) pauseSync(25);
+    assert.equal(fake.call()?.pid, pid, 'the fake started');
+  });
+  t.after(() => {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Ended by the fixture's cleanup, as it should.
+    }
+  });
+  for (let step = 0; step < 200 && !existsSync(note); step += 1) pauseSync(25);
+  assert.equal(readFileSync(note, 'utf8'), 'true', 'the fake ended while its folder was still there');
 });
 
 test('a start lasts less than a pending mark holds, by 30 seconds at least', () => {

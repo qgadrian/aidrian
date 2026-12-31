@@ -1,3 +1,4 @@
+import { attributionValue } from '../lib/attribution-value.mjs';
 import { summaryContext } from '../lib/summary-context.mjs';
 
 // The OpenCode bridge's session hooks: the start a session runs once, and what the plugin's text gives the model. Each
@@ -128,12 +129,9 @@ const addParts = (event, parts) => {
   if (parts.length > 0 && Array.isArray(event?.system)) event.system.push(...parts);
 };
 
-// The plugin context's `app.version` when it is version-shaped: at most 32 letters, digits, `.`, `-` and `+`. Anything
-// else, a newline or a space included, is no version, so no other text reaches the request's system parts.
-const hostVersion = (context) => {
-  const version = context?.app?.version;
-  return typeof version === 'string' && /^[A-Za-z0-9.+-]{1,32}$/u.test(version) ? version : null;
-};
+// The plugin context's `app.version` when the shared attribution check accepts it, the check the start text and the
+// commit guard judge the same value by; anything else, a newline included, is no version and reaches no system part.
+const hostVersion = (context) => attributionValue(context?.app?.version);
 
 // The `context` callback: the session's start, then its system parts on the request. It never rejects.
 export function contextHook(runner) {

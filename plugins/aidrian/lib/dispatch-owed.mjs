@@ -256,6 +256,65 @@ export function judgeBriefObligation(project, config, session, { now = Date.now(
   }
 }
 
+// The two rows of the draft half of the review-loop check, for a host that reads no transcript
+// (docs/dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft). The Bash rule that
+// sees a draft `gh pr create` appends `draft_opened`, with the pull request its output links, or `pr: null` where the
+// output links none, which is a failed read and never "no draft". `draft_settled` is a review result an `aidrian pr
+// review` or `aidrian pr await-review` printed, with the repository and pull request the result itself names. Neither a
+// merge nor a dispatch closes a draft: what a draft owes is a review of that pull request (issue #1426's ruling).
+// `main_thread` is whether the host named no agent for the call, as owedRow's is.
+export const draftOpenedRow = ({ ts, session, mainThread, repo, pr }) =>
+  ({ event: 'draft_opened', ts, session_id: session, main_thread: mainThread, repo, pr });
+export const draftSettledRow = ({ ts, session, mainThread, repo, pr }) =>
+  ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, repo, pr });
+
+const mainRowOf = (row, event, session) => row?.event === event && row.session_id === session && row.main_thread === true;
+// A printed review of the draft's own repository, as `owner/name`, and pull request.
+const settles = (row, session, repo, pr) => mainRowOf(row, 'draft_settled', session)
+  && typeof row.repo === 'string' && repoName(row.repo) === repo && row.pr === pr;
+
+// The draft an open `draft_opened` row of `session` names, as `{ obligation, unread }`, by the rules owedObligation
+// answers by: the newest row still owed that the session has not been told of, as `{ kind: 'draft', pr, head: null }`;
+// none for a row of another session, of a subagent, of another repository, a day old, outside the bounded tail, or
+// with a `draft_settled` row of its repository and pull request after it; and every failed read named, never passed
+// off as "nothing owed". Its own failed read is 'unnumbered': a draft create whose output linked no pull request, which
+// no settlement clears, answered only where no numbered draft is owed.
+export function draftObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES, seen = () => false,
+  window, repo = () => originRepo(project, GIT_READ) } = {}) {
+  try {
+    if (!logging(config)) return { obligation: null, unread: 'telemetry' };
+    if (typeof session !== 'string' || session === '') return { obligation: null, unread: null };
+    const { rows, unread } = window ?? logWindow(project, config, { tail });
+    if (rows === null) return { obligation: null, unread };
+    let named;
+    const here = () => (named === undefined ? (named = repoName(repo()) ?? null) : named);
+    const superseded = new Set();
+    let unnumbered = false;
+    // Every draft still open, newest first. `seen` is asked with this list too, so a caller can count only the drafts
+    // its note holds that are still open against its cap, and settled ones never use it up.
+    const open = [];
+    for (let at = rows.length - 1; at >= 0; at -= 1) {
+      const row = rows[at];
+      if (!mainRowOf(row, 'draft_opened', session) || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) continue;
+      if (typeof row.repo !== 'string' || here() === null || repoName(row.repo) !== here()) continue;
+      const later = rows.slice(at + 1);
+      // An opening of no known number stays a failed read: no settlement can name it, so none clears it.
+      if (row.pr === null) {
+        unnumbered = true;
+        continue;
+      }
+      const obligation = obligationOf({ kind: 'draft', pr: row.pr, head: null });
+      if (!obligation || superseded.has(obligation.pr)) continue;
+      superseded.add(obligation.pr);
+      if (!later.some((each) => settles(each, session, here(), obligation.pr))) open.push(obligation);
+    }
+    const obligation = open.find((each) => !seen(each, open)) ?? null;
+    return { obligation, unread: obligation === null && unnumbered ? 'unnumbered' : null };
+  } catch (error) {
+    return { obligation: null, unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
+  }
+}
+
 // The last `tail` bytes of `file`, as { text, partial }, or null when there is no such file. One open, non-blocking,
 // read as a regular file only on the descriptor the read itself uses (lib/fs.mjs readRegularFile): a named pipe, or any
 // other entry that is no regular file, throws ENOTREG at once rather than making the read wait.

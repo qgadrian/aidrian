@@ -8,10 +8,12 @@
 // loses no ledger row. The check-run record (docs/hooks.md#check-runs): one row in `checks.jsonl` for each test run on the
 // call's top level that the call ran to its end, with its status and counts (lib/check-runs.mjs), read through the
 // adapter's `shellRun`, and from the tail of the file the host kept a long output in; a call stopped, or started in or moved to the background, records none. The hook writes nothing
-// outside the session folders and always exits 0. Incomplete configuration reads emit a bounded, content-free
+// outside the session folders but the draft rows below, and always exits 0. Incomplete configuration reads emit a bounded, content-free
 // additionalContext diagnostic; healthy check recording is silent. It
 // writes nothing for a call the host stopped, a session id that fails SESSION_ID, or a folder with no project; a test run is
 // filed in the project of the call's folder, and in that of the folder it runs in, after a `cd` or with `env -C`.
+// On a host whose transcript the Stop hook does not read, it also appends the dispatch log's `draft_opened` and
+// `draft_settled` rows (recordDrafts, docs/dispatch-log.md), the record the review-loop check's draft half reads there.
 
 import path from 'node:path';
 
@@ -65,6 +67,11 @@ async function body(input) {
     const rows = ledgerRows({ command, cwd: input.cwd, output: response.output, env: process.env, forge: forgeFor(input.cwd), readers, agentId: input.agent_id });
     const folder = rows.length ? folderOf(project) : null;
     if (folder) appendLedger(folder, rows);
+    try {
+      await recordDrafts(input, command, project);
+    } catch {
+      // A hook never breaks a session: a draft row that cannot be written is a missed reminder.
+    }
   }
   try {
     await recordWorktrees(command, input.cwd, response.output, { findProject, folderOf });
@@ -75,6 +82,38 @@ async function body(input) {
 
 export const handle = withAttemptWarning('PostToolUse', body);
 if (isMain(import.meta.url)) await runHook(handle);
+
+// The draft rows of the call, on a host whose transcript the Stop hook does not read, where they are the only record of
+// a draft a turn opened (lib/dispatch-owed.mjs draftObligation, docs/hooks.md#review-loop-check): a host that reads its
+// transcript folds the turn instead, and gets none. The call is read by lib/transcript-actions.mjs shellCall. An
+// opening's repository is the one its link names, else the project's origin; the Stop hook drops a row of any other.
+async function recordDrafts(input, command, project) {
+  const host = detectHost({ input });
+  if (host.capabilities?.transcripts === true) return;
+  const run = host.shellRun?.(input.tool_response);
+  const output = host.shellOutput?.(input.tool_response)?.output ?? '';
+  const { shellCall } = await import('../lib/transcript-actions.mjs');
+  const call = shellCall(command, output, { error: run?.exitNonzero === true });
+  if (!call) return;
+  const [{ loadConfig }, { appendEvent, stamp }, { draftOpenedRow, draftSettledRow }, { GIT_TIMEOUT_MS }, { originRepo, repoName }] = await Promise.all([
+    import('../lib/config.mjs'), import('../lib/dispatch-log.mjs'), import('../lib/dispatch-owed.mjs'),
+    import('../lib/git.mjs'), import('../lib/remotes.mjs'),
+  ]);
+  const { config } = loadConfig(project);
+  const base = { ts: stamp(Date.now()), session: input.session_id,
+    mainThread: !(typeof input.agent_id === 'string' && input.agent_id !== '') };
+  const linked = () => {
+    const url = output.split('\n').map((line) => line.trim()).find((line) => /^https:\/\/\S+\/pull\/\d+$/u.test(line));
+    return (url ? repoName(url) : null) ?? originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' });
+  };
+  if (call.draft) appendEvent(project, config, draftOpenedRow({ ...base, repo: linked(), pr: call.opened ? call.pull : null }));
+  // A settle is the repository and pull request a printed review result names itself, so nothing is inferred from the
+  // command's words, and a result that names neither settles nothing.
+  for (const { repo, pr } of call.reviewed) {
+    const name = repoName(repo);
+    if (name) appendEvent(project, config, draftSettledRow({ ...base, repo: name, pr }));
+  }
+}
 
 // The check-run rows of a finished call, appended to the session's record: all of them in the project of the call's
 // folder, one whose folder is unknown too, so a refusal can name it, though it supports no claim held to a tree; and

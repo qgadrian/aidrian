@@ -7,6 +7,7 @@
     "cli.test.mjs": 3600,
     "config-guard.test.mjs": 500,
     "config.test.mjs": 700,
+    "draft-owed.test.mjs": 600,
     "git-answers.test.mjs": 1350,
     "handoff-continue-background.test.mjs": 4100,
     "hook-bash-post.test.mjs": 650,

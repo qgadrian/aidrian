@@ -354,6 +354,40 @@ A failed read is reported where it happens and goes no further: the reader answe
 obligation, and the Stop hook ignores that reason knowingly, because the only channel a Stop hook has is the log the
 read could not read.
 
+### `draft_opened` and `draft_settled`: when a shell call opens or settles a draft
+
+The [PostToolUse hook for Bash](hooks.md#session-ledger) writes these two rows, only on a host whose adapter declares
+`transcripts: false`, today Codex and OpenCode. They are the draft half of the [review-loop check](hooks.md#review-loop-check)
+there, since no transcript can be folded for it. It reads each call with `lib/transcript-actions.mjs` `shellCall`.
+Like `dispatch_owed`, a row's one effect is one Stop send-back, and any session that can write the state folder can
+mint one. It gates, blocks and grants nothing.
+
+| Row | Fields | Written for |
+| --- | --- | --- |
+| `draft_opened` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | A `gh pr create --draft` call, never one with `--dry-run`, `--help` or `--web`, that ended with no error the host reports. `pr` is the pull request its output links, or `null` when the output links none or several. `repo` is the linked repository, or else the checkout's origin, as `owner/name`. |
+| `draft_settled` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | Each review result an `aidrian pr review` or `aidrian pr await-review` call printed, with the `repo` and `pr` that result names itself. A result that names no repository writes none. A merge, and a review whose output went to a file, write none. |
+
+A shell call that holds more than one draft create or printed review writes neither row, because its one output
+cannot say which command did what.
+
+`main_thread` is `false` when the host named an agent for the call. Such a row names nothing.
+
+**What closes it.** A `draft_settled` row of the same session's main thread, later in the log, of the same repository
+and pull request. Neither a merge nor a `dispatch` row closes it: a draft owes a review of that pull request, so a
+merged draft costs at most one extra reminder.
+
+**How the stop reads it.** `lib/dispatch-owed.mjs` `draftObligation` reads it over the same bounded window the
+`dispatch_owed` reader uses, by the same rules: the newest open row of the session not yet told, a day at most, of this
+checkout's repository. The stop hands it to the check as the turn's one draft. The send-back records it in the
+[continuation object](hooks.md#the-continuation-object)'s `draft-<session>.json`, so the check names it once.
+Only the note's entries of drafts still open count against its cap of eight, and an entry of a settled draft is dropped
+at the next write, so drafts already reviewed never hold back the reminder for a new one.
+A `draft_opened` row with no number makes the reader answer that its read failed (`unnumbered`) instead of reporting
+that no draft is owed, and no `draft_settled` row clears it, since none can name it. That answer comes only when the
+reader has no numbered draft to name: a numbered draft still owed in the same window is named instead, with no failed
+read. The read fails open in the
+same cases `dispatch_owed`'s does.
+
 ### `decision_made` and `decision_escalated`: when `resolve` answers
 
 `aidrian decisions resolve` writes one row for each answer: `decision_made` under `decide`, `decision_escalated` under `ask`.

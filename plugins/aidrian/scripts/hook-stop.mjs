@@ -10,7 +10,9 @@
 // - The review-loop check (lib/stop-review-loop.mjs): under config.json `github.reviewLoop` "auto", the turn opened or
 //   updated a draft pull request and ran no review after it, as lib/transcript-actions.mjs turnActions reads the turn since the
 //   Human's last prompt. The agent is sent back to run the `pr-review-loop` skill. It comes third: work the run still
-//   owes comes before the wording of its report. The draft half reads Claude Code transcripts only. The review step
+//   owes comes before the wording of its report. The draft half folds the transcript where the host has one, and on a
+//   host with none reads an open `draft_opened` row of this session that the Bash hook wrote and no `draft_settled` row
+//   closed (lib/dispatch-owed.mjs draftObligation), told once through the draft note. The review step
 //   reaches it as the payload's `review_evidence`, which a host with no transcript reader supplies from the turn's own
 //   step, or, where the payload carries none, from an open `dispatch_owed` row of this session (lib/dispatch-owed.mjs):
 //   the row `aidrian pr review` minted before it printed a dispatch step, which no later `dispatch` row of the
@@ -398,11 +400,19 @@ async function obligations(project, config, input, host, shared) {
   // through.
   const pendingPayload = input.review_evidence && !told(input.review_evidence) ? input.review_evidence : null;
   const supplied = pendingPayload ?? (owedRead ? await owedStep(project, config, input, owedTold, shared) : null);
+  // On a host whose transcript this hook does not read, the draft the turn's fold would give comes from an open
+  // `draft_opened` row of this session instead (draftStep), handed to the check as the one draft action of a turn, and
+  // recorded in the draft note only by a send-back that names it, so it is told once. A host that reads its transcript
+  // folds the turn as before and reads no row.
+  const draft = host.capabilities.transcripts === true ? null : await draftStep(project, config, input, shared);
+  const drafted = draft ? { draftActions: [{ kind: 'draft', pr: draft.obligation.pr }],
+    announcedDraft: () => shared.continuation.recordDraftObligation(store(), input.session_id, draft.obligation,
+      { open: draft.open }) } : {};
   // With nothing supplied and nothing owed, the record still governs a step the turn itself names: it is read through
   // `told` and written through `announced`, and handing over one without the other is what left a turn-named obligation
   // unrecorded and so repeatable. What rides a supplied step alone is the wording the record adds, the blocked siblings
   // and the issued briefs, which stay empty here.
-  if (!supplied) return { ...none, told, announced: (step) => recordObligation(store(), input.session_id, step) };
+  if (!supplied) return { ...none, ...drafted, told, announced: (step) => recordObligation(store(), input.session_id, step) };
   // The synthesized step passes the same pending read the payload's does, so a second stop on an unchanged log is
   // silent: the record, not the log, is what bounds the reminder to one.
   const review_evidence = pendingObligation(store(), input.session_id, supplied);
@@ -411,6 +421,7 @@ async function obligations(project, config, input, host, shared) {
   // records nothing.
   const dispatches = pendingDispatches(store(), input.session_id, input.dispatch_evidence);
   return {
+    ...drafted,
     input: review_evidence === input.review_evidence ? input : { ...input, review_evidence },
     // Called for the step the reason names, whichever source gave it: a step the turn itself named may be the very
     // obligation an open row holds, and a reminder that went out unrecorded would come back from that row at the next
@@ -438,6 +449,28 @@ async function owedStep(project, config, input, told, shared) {
     const { owedObligation } = await import('../lib/dispatch-owed.mjs');
     // The one window this stop reads, shared with the judge-brief read, so two due reads cost one read of the log.
     return owedObligation(project, config, input.session_id, { seen: told, window: await shared.window() }).obligation;
+  } catch {
+    return null;
+  }
+}
+
+// The draft an open `draft_opened` row of the stopping session names, or null (lib/dispatch-owed.mjs draftObligation):
+// the newest one the draft note does not hold, read as owing nothing more once that note is full, by the owed read's
+// own rule. `unread`, which says which read failed, is ignored knowingly, as the owed read's is: the only channel this
+// hook has is the log the read could not read.
+async function draftStep(project, config, input, shared) {
+  try {
+    const { draftObligationsHeld, OBLIGATION_CAP, pendingDraftObligation } = shared.continuation;
+    // Only the note's entries of drafts still open count against its cap, so settled drafts never use it up.
+    let owed = [];
+    const seen = (obligation, open) => {
+      owed = open;
+      return draftObligationsHeld(shared.store(), input.session_id, { open }) >= OBLIGATION_CAP
+        || pendingDraftObligation(shared.store(), input.session_id, obligation) === null;
+    };
+    const { draftObligation } = await import('../lib/dispatch-owed.mjs');
+    const { obligation } = draftObligation(project, config, input.session_id, { seen, window: await shared.window() });
+    return obligation ? { obligation, open: owed } : null;
   } catch {
     return null;
   }
@@ -472,9 +505,16 @@ function checkReason(input, transcript, config, host, review = { announced: null
   if (spent === null) return null;
   const checks = [
     [ANNOUNCE_LEAD, () => announcedWork(input, null, { ai: names.ai ?? host.ai, human: names.human, questionTool: host.nativeToolName(QUESTION_TOOL) })],
-    [REVIEW_LOOP_LEAD, () => reviewLoopOwed(input, turn(), { reviewLoop, human: names.human, announced: review.announced,
-      siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch,
-      told: review.told })],
+    [REVIEW_LOOP_LEAD, () => {
+      // A host with no transcript has no fold, so the draft its record holds stands in as the turn's one draft action.
+      const actions = turn() ?? review.draftActions ?? null;
+      const reason = reviewLoopOwed(input, actions, { reviewLoop, human: names.human, announced: review.announced,
+        siblings: review.siblings, dispatches: review.dispatches, earlier: review.earlier, announcedDispatch: review.announcedDispatch,
+        told: review.told });
+      // A reason that names a draft leads with REVIEW_LOOP_LEAD (stop-review-loop.mjs), so only that send-back records it.
+      if (reason?.startsWith(REVIEW_LOOP_LEAD) && actions === review.draftActions) review.announcedDraft?.();
+      return reason;
+    }],
     [JUDGE_BRIEF_LEAD, () => judgeBriefOwed(input, { obligation: judge.obligation, announced: judge.announced,
       told: judge.told, human: names.human })],
     [MERGE_HAND_BACK_LEAD, () => mergeHandBack(input, null, turn(), { human: names.human, unread })],

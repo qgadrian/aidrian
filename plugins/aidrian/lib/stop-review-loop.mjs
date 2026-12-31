@@ -6,6 +6,8 @@
 //
 // The turn is what lib/transcript-actions.mjs turnActions reads: since the Human's last prompt, so a draft opened before the
 // Human wrote, such as before a request to stop, never counts. Pure: the hook passes in the payload and the actions.
+// On a host with no transcript, the hook passes the one draft an open `draft_opened` row names as the actions instead
+// (scripts/hook-stop.mjs draftStep), so the draft reminder below is the same on every host.
 //
 // The review step it names comes from the turn when the turn ends on one, and from the payload otherwise, whether a
 // transcript was read or not: a settled turn normally ends on a reply, so the turn's last action is a step only where

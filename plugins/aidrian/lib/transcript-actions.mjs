@@ -424,6 +424,30 @@ function settleCalls(entry, calls) {
   return settled;
 }
 
+// What one shell call did, for a hook that sees the call and has no transcript to fold it from:
+// `{ draft, opened, pull, reviewed }`, or null for a call that does neither. `draft` is a draft `gh pr create` that is
+// no preview (`--dry-run`), no help and no browser handoff (`--web`), and ended with no error as far as the host says (unknown reads as none);
+// `opened` whether its output links a pull request, and `pull` that pull request. `reviewed` are the review results an
+// `aidrian pr review` or `aidrian pr await-review` printed, each `{ repo, pr }` as the result itself prints them: a
+// review whose output went elsewhere prints none and settles nothing, and no merge ever settles a draft.
+// A call holding a create beside a printed review, or more than one of either, is null: its one output cannot say which
+// command did what, and a missed reminder costs less than a wrong one.
+const PRINTED_REVIEW = /"status"\s*:\s*"([a-z_]+)"\s*,\s*"pr"\s*:\s*(\d+)\s*,\s*"repo"\s*:\s*"([^"\s]+)"/gu;
+const createsOpening = ({ segment }) => {
+  const call = readPrCall(segment);
+  return call?.subcommand === 'create' && call.draft && !call.dryRun && !call.help && !call.web;
+};
+export function shellCall(command, output, { error = false } = {}) {
+  const creates = matching(command, createsOpening).length;
+  const reviewing = matching(command, runsReview).length;
+  const reviewed = reviewing ? [...withoutCommand(output ?? '', command).matchAll(PRINTED_REVIEW)]
+    .filter((match) => REVIEW_STATUS_SET.has(match[1])).map((match) => ({ repo: match[3], pr: Number(match[2]) })) : [];
+  const relevant = creates + (reviewed.length ? reviewing : 0);
+  if (relevant !== 1) return null;
+  const opened = creates === 1 && !error && PR_URL.test(output ?? '');
+  return { draft: creates === 1 && !error, opened, pull: opened ? onePull(urlPulls(output)) : null, reviewed };
+}
+
 // The exits of a review that stopped on a question only the Human answers: human_required (9) and extension_ask (11)
 // in review/run.mjs EXIT, which test/transcript.test.mjs checks them against. exitOf reads the `Exit code <n>` line
 // Claude Code starts a failed Bash result with, or null.

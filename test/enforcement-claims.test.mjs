@@ -31,19 +31,25 @@ function pluginText() {
   return found;
 }
 
-test('the hosts the draft check is silent on are exactly the hosts that read no transcript', async () => {
+test('the hosts whose draft check reads its own record are exactly the hosts that read no transcript', async () => {
   // A session that read "the Stop hook sends it back once" and took it for every host stopped at six unreviewed drafts
-  // on one where the check reads nothing at all. The doc now names those hosts; this holds its list to the adapters.
+  // on one where the check read nothing at all. Those hosts now read a `draft_opened` row instead (issue #1426), and the
+  // doc names them and how the record differs from the fold; this holds its list to the adapters.
   const { HOSTS } = await import('../plugins/aidrian/lib/hosts/index.mjs');
-  const silent = HOSTS.filter((host) => !host.capabilities.transcripts).map((host) => host.name);
-  assert.ok(silent.length > 0, 'a host that reads no transcript is what the claim is about');
+  const recorded = HOSTS.filter((host) => !host.capabilities.transcripts).map((host) => host.name);
+  assert.ok(recorded.length > 0, 'a host that reads no transcript is what the claim is about');
   const hooks = flat('docs/hooks.md');
-  const claim = hooks.slice(hooks.indexOf('The draft check reads Claude Code transcripts only'));
+  const claim = hooks.slice(hooks.indexOf('On a host whose adapter declares `transcripts: false`'));
   const scope = claim.slice(0, claim.indexOf('It runs after the announce check'));
-  for (const name of silent) assert.match(scope, new RegExp(`[Oo]n ${name}`, 'u'), `${name} reads no transcript, so the check is silent there`);
-  assert.match(scope, /it is silent: nothing there derives a draft from the turn, so no send-back follows one\./u);
-  // And it says what carries the obligation where the hook cannot: the project's rule, and the one command every host runs.
-  assert.match(scope, /What obliges the session on those hosts is the project's own rule and the line \[`aidrian pr checks`\]/u);
+  const named = /declares `transcripts: false`, today ([^,]+), nothing folds a turn/u.exec(scope);
+  assert.ok(named, 'the doc names the hosts that read no transcript');
+  assert.deepEqual(named[1].split(/, | and /u).sort(), [...recorded].sort());
+  assert.match(scope, /appends a \[`draft_opened`\]/u);
+  // What the record does not cover, which a session on those hosts must not read as covered.
+  assert.match(scope, /A merge never closes it, nor does a review whose output went to a file, nor a dispatch/u);
+  assert.match(scope, /Only a `gh pr create --draft` is a draft, and never one with `--dry-run`, `--help` or `--web`\. A `gh pr edit` after a `pr-write` run is none here/u);
+  // And what carries the obligation beyond the record: the project's rule, and the one command every host runs.
+  assert.match(scope, /What obliges the session beyond that is the project's own rule and the line \[`aidrian pr checks`\]/u);
 });
 
 test('the verbs the announce check reads as one named action are the verbs docs/hooks.md lists', async () => {

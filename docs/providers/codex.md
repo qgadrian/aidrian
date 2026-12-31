@@ -95,8 +95,10 @@ export PATH="${aidrian_dir}bin:$PATH"
   continuation prompt: both come from the schema and messages the 0.167.0 binary embeds, and no live session has run them.
   So the [announce check](../hooks.md#announced-work) sends a Codex main session back once, naming `request_user_input`
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
-  the [review-loop check](../hooks.md#review-loop-check) and the [merge hand-back check](../hooks.md#merge-hand-back-check)
-  read Claude Code transcripts only and stay quiet, and the session-length reminder stays quiet too: Codex supplies
+  the [merge hand-back check](../hooks.md#merge-hand-back-check) reads Claude Code transcripts only and stays quiet,
+  while the [review-loop check](../hooks.md#review-loop-check)'s draft half reads the `draft_opened` row the Bash hook
+  writes for a draft create, by fixture only.
+  The session-length reminder stays quiet: Codex supplies
   neither a usage history nor a context sample. The
   [judge-brief check](../hooks.md#judge-brief-check) stays quiet here for a reason of its own, not for want of a
   transcript, which it never reads: it runs only where the adapter declares `judgeDispatch`, which this one does not,

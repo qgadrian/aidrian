@@ -46,8 +46,8 @@
 // session cannot dispatch an agent inside its own cycle on every host, so an obligation a session cannot discharge
 // itself still has to reach a coordinator by hand. docs/hooks.md#review-loop-check describes the check that reads it.
 
-import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteJudge, noteReview, OBLIGATION_CAP, OBLIGATION_KINDS,
-  readDispatchNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
+import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteDraft, noteJudge, noteReview, OBLIGATION_CAP,
+  OBLIGATION_KINDS, readDispatchNote, readDraftNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
 
 export { DISPATCH_CAP, OBLIGATION_CAP, OBLIGATION_KINDS };
 
@@ -75,6 +75,7 @@ const same = (a, b) => a.kind === b.kind && a.pr === b.pr && a.head === b.head;
 const NOTES = Object.freeze({
   review: { read: readReviewNote, write: noteReview },
   judge: { read: readJudgeNote, write: noteJudge },
+  draft: { read: readDraftNote, write: noteDraft },
 });
 
 // The obligations the note `note` holds for `session`.
@@ -88,13 +89,14 @@ const pendingIn = (note, store, session, evidence, now) => {
 };
 
 // Records the obligation `evidence` names in the note `note`, or null when it records nothing.
-const recordIn = (note, store, session, evidence, now) => {
+// `keep` says which earlier entries stay, so a note can drop the ones no longer owed before the cap evicts one that is.
+const recordIn = (note, store, session, evidence, now, keep = () => true) => {
   const obligation = obligationOf(evidence);
   if (!obligation) return null;
   const seen = seenIn(note, store, session, now);
   if (seen.some((each) => same(each, obligation))) return null;
   try {
-    return NOTES[note].write(store, session, [...seen, obligation], { now });
+    return NOTES[note].write(store, session, [...seen.filter(keep), obligation], { now });
   } catch {
     return null;
   }
@@ -164,6 +166,22 @@ export function recordJudgeObligation(store, session, evidence, { now = Date.now
 // back there.
 export const judgeObligationsHeld = (store, session, { now = Date.now() } = {}) =>
   seenIn('judge', store, session, now).length;
+
+// The same three over the draft note, for a draft a host with no transcript recorded and no review closed
+// (lib/dispatch-owed.mjs draftObligation), by the judge note's rules and in a note of its own for the judge note's reason.
+export function pendingDraftObligation(store, session, evidence, { now = Date.now() } = {}) {
+  return pendingIn('draft', store, session, evidence, now);
+}
+
+// `open`, the drafts still owed (lib/dispatch-owed.mjs draftObligation), makes both count and keep only the entries of
+// those drafts, so a settled draft never uses up the cap and a new draft after OBLIGATION_CAP settled ones is told.
+const stillOpen = (open) => (each) => !open || open.some((one) => one.pr === each.pr);
+export function recordDraftObligation(store, session, evidence, { now = Date.now(), open } = {}) {
+  return recordIn('draft', store, session, evidence, now, stillOpen(open));
+}
+
+export const draftObligationsHeld = (store, session, { now = Date.now(), open } = {}) =>
+  seenIn('draft', store, session, now).filter(stillOpen(open)).length;
 
 // The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. Its two fields are checked by the
 // store's own shape, so a dispatch this names is one the store can hold.

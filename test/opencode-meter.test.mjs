@@ -421,6 +421,8 @@ test('a view that moved shows the destination knowledge index only once its own 
   // The sidebar and the cockpit both draw what this reader shows: the Knowledge row or bucket from
   // the index, and the unread notice from its `unavailable`. The view hands the reader its signal's
   // setter as it is (pinned below), so `held` here is exactly what both views read.
+  // This drives knowledgeReader and pins the view's wiring by source, not the mounted ContextMeter:
+  // mounting it needs a Solid JSX build step and the OpenTUI renderer packages, which this repository does not carry.
   let held = { docs: [] };
   const owed = [];
   const reads = [];

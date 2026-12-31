@@ -871,10 +871,15 @@ test('a merged or closed pull request gets no verdict: its head is frozen, so th
     checks: () => { checksRead = true; return [row('E2E', 'SUCCESS')]; },
     change: () => ({ number: 7, headRefOid: 'b'.repeat(40), isDraft: false, state }),
   });
+  // A merged one's own commits reached the base; a closed one's did not, so its guidance carries them too.
+  const next = {
+    merged: 'carry commits made after it in a new pull request from the current base.',
+    closed: 'reopen it, or carry every commit of its branch the base lacks, its own included, in a new pull request from the current base.',
+  };
   for (const [state, word] of [['MERGED', 'merged'], ['CLOSED', 'closed']]) {
     assert.equal(await runChecks(['7'], config, forge(state)), 3, state);
     assert.equal(lines.at(-1), `error: pull request #7 is ${word}, and its head is frozen at bbbbbbbbb. `
-      + 'A push to its branch reaches neither it nor its base: carry commits made after it in a new pull request from the current base.');
+      + `A push to its branch reaches neither it nor its base: ${next[word]}`);
   }
   assert.equal(checksRead, false, 'no check row of the frozen head is read');
   assert.equal(await runChecks(['7'], config, forge('OPEN')), 0, 'an open one is judged as before');

@@ -13,6 +13,13 @@ export function endedProblem(view, { branchHead = null } = {}) {
   const number = Number.isInteger(view?.number) ? `#${view.number}` : 'the pull request';
   const branch = branchHead && !String(branchHead).startsWith(String(view?.headRefOid ?? '\0'))
     ? `; the branch is at ${String(branchHead).slice(0, 9)}, which it will never adopt` : '';
-  return `pull request ${number} is ${ended}, and its head is frozen at ${frozen}${branch}. ` +
-    'A push to its branch reaches neither it nor its base: carry commits made after it in a new pull request from the current base.';
+  return `pull request ${number} is ${ended}, and its head is frozen at ${frozen}${branch}. ${NEXT[ended]}`;
 }
+
+// What to do next. A merged pull request's own commits reached the base; a closed one's never did, so carrying only
+// the commits after its head would drop its whole change.
+const NEXT = {
+  merged: 'A push to its branch reaches neither it nor its base: carry commits made after it in a new pull request from the current base.',
+  closed: 'A push to its branch reaches neither it nor its base: reopen it, or carry every commit of its branch the base lacks, '
+    + 'its own included, in a new pull request from the current base.',
+};

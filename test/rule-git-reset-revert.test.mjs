@@ -1,57 +1,50 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 
 import { check, OVERRIDE } from '../plugins/aidrian/lib/rules/git-reset-revert.mjs';
 
-// A repository whose `base` branch gained a commit after `work` branched from it, as a moved origin/main does.
+// The rule's one git call, answered in process as a repository whose `base` gained a commit after the branch left it
+// would: `base` is not an ancestor of HEAD (1), `old` and `HEAD~1` are (0), and an unknown ref is unreadable (128).
+const REPO = '/work/repo';
+const ANSWERS = { base: 1, old: 0, 'HEAD~1': 0 };
 function movedBase() {
-  const dir = mkdtempSync(path.join(tmpdir(), 'reset-revert-'));
-  const git = (...args) => execFileSync('git', args, { cwd: dir, stdio: 'pipe', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: dir } });
-  git('init', '-q', '-b', 'base');
-  git('config', 'user.email', 't@example.com');
-  git('config', 'user.name', 't');
-  writeFileSync(path.join(dir, 'a'), '1');
-  git('add', 'a');
-  git('commit', '-q', '-m', 'root');
-  git('branch', 'old');
-  git('switch', '-q', '-c', 'work');
-  writeFileSync(path.join(dir, 'b'), '1');
-  git('add', 'b');
-  git('commit', '-q', '-m', 'work');
-  git('switch', '-q', 'base');
-  writeFileSync(path.join(dir, 'c'), '1');
-  git('add', 'c');
-  git('commit', '-q', '-m', 'base moved');
-  git('switch', '-q', 'work');
-  return dir;
+  const calls = [];
+  const git = (args, where, options) => {
+    calls.push({ args, where, options });
+    assert.deepEqual(args.slice(0, 2), ['merge-base', '--is-ancestor']);
+    assert.equal(args[3], 'HEAD');
+    return { status: ANSWERS[args[2]] ?? 128, stdout: '', stderr: '' };
+  };
+  return { calls, git };
 }
 
-test('denies a soft or mixed reset to a base that moved past the branch, and allows one to an ancestor', (t) => {
-  const dir = movedBase();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const deny = (command) => assert.match(check(command, { cwd: dir, env: {} }) ?? '', /^Blocked: `git reset --(?:soft|mixed) base`/u, command);
-  const allow = (command) => assert.equal(check(command, { cwd: dir, env: {} }), null, command);
+test('denies a soft or mixed reset to a base that moved past the branch, and allows one to an ancestor', () => {
+  const { calls, git } = movedBase();
+  const run = (command, cwd = REPO) => check(command, { cwd, env: {}, git });
+  const deny = (command, cwd) => assert.match(run(command, cwd) ?? '', /^Blocked: `git reset --(?:soft|mixed) base`/u, command);
+  const allow = (command) => assert.equal(run(command), null, command);
   deny('git reset --soft base');
   deny('git reset -q --soft base && git commit -m one');
   deny('git reset base');
-  deny(`cd ${dir} && git reset --soft base`);
-  deny(`git -C ${dir} reset --soft base`);
+  // The ancestry is read in the folder the reset runs in, not the session's.
+  calls.length = 0;
+  deny(`cd ${REPO} && git reset --soft base`, '/elsewhere');
+  deny(`git -C ${REPO} reset --soft base`, '/elsewhere');
+  assert.deepEqual(calls.map(({ where }) => where), [REPO, REPO]);
   allow('git reset --soft old');
   allow('git reset --soft HEAD~1');
+  allow('git reset --soft no-such-ref');
+  calls.length = 0;
   allow('git reset --hard base');
   allow('git reset');
   allow('git reset -- a');
   allow('git reset base -- a');
-  allow('git reset --soft no-such-ref');
   // The sanctioned route: a rebase first, after which the base is an ancestor.
   allow('git rebase base && git reset --soft base');
   allow('echo git reset --soft base');
-  assert.equal(check('git reset --soft base', { cwd: dir, env: { [OVERRIDE]: '1' } }), null);
+  assert.equal(check('git reset --soft base', { cwd: REPO, env: { [OVERRIDE]: '1' }, git }), null);
+  assert.deepEqual(calls, [], 'a reset that keeps no files, names no commit, or follows a HEAD move reads no ancestry');
 });
 
 test('runs no git for a command with no reset', () => {

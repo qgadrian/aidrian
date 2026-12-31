@@ -476,6 +476,25 @@ test('recordFindings: a ruling names the finding it repeats by id, never by taki
   }
 });
 
+test('recordFindings: a ruling on a finding the index holds takes no index entry of its own, so the index lists each finding once', () => {
+  const state = recordWith();
+  const read = execReading(exec({ title: 'Supersede retires late findings', likelihood: 'plausible', affects: 'internal', cost: 'structural' }), { round: 1 });
+  const raised = recordFindings(state, 'p', { head: 'h', list: [read], open: 0 }, { mint: true, paths: places() }).list[0];
+  assert.equal(state.index[raised.id].state, 'accepted');
+  // A later head of the same pass: the finding left the list as a residual the body names, and comes back as a carried
+  // ruling, as the step offers it, with a fresh finding beside it.
+  const residual = { title: raised.title, file: raised.file, line: raised.line, severity: 'medium', already_ruled: raised.title, from: 'residual', settled_severity: 'medium' };
+  const later = recordFindings(state, 'p', { head: 'h2', list: [exec({ title: 'Other', line: 9, severity: 'low', likelihood: 'plausible', affects: 'internal', cost: 'trivial' })], carried: [residual], ruled: [{ ...residual }] }, { mint: true, paths: places() });
+  recordFindings(state, null, null);
+  for (const ruling of [...later.carried, ...later.ruled]) assert.equal(ruling.ruled_id, raised.id);
+  const titles = Object.values(state.index).map((entry) => entry.title);
+  assert.deepEqual(titles.sort(), [raised.title, 'Other'].sort(), 'each finding once in the index, the ruling\'s copy none');
+  assert.deepEqual([state.index[raised.id].state, state.index[raised.id].cost, state.index[raised.id].accepted_by], ['accepted', 'structural', TABLE_ACCEPTED], 'the raised entry keeps its cost and its acceptance');
+  // A ruling that names no finding the index holds open or accepted still gets its entry.
+  const alone = recordFindings(state, 'q', { head: 'h2', list: [], ruled: [exec({ title: 'Never raised', already_ruled: 'Some residual text' })] }, { mint: true, paths: places() }).ruled[0];
+  assert.ok(state.index[alone.id], 'a ruling with no raised finding to name keeps its own entry');
+});
+
 test('recordFindings: the security mark by severity, by the reviewer`s flag (any value but false), and by the plan`s security pass', () => {
   const state = recordWith();
   const marks = (list, opts = {}) => recordFindings(state, `p${state.idCounter ?? 0}`, { head: 'h', list }, { mint: true, paths: places(), ...opts }).list.map((each) => each.security === true);

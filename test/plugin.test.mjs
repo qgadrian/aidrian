@@ -111,6 +111,7 @@ test('the brief rule says who writes the handoff of a role with no write tool, a
   assert.ok(clause, 'briefs.md: state what a role with no write tool and no shell does with its handoff');
   assert.match(clause[1], /returns its handoff as its\s+final message/, 'briefs.md: say the role returns its handoff as its final message');
   assert.match(clause[2], /the dispatcher writes the JSON object that message holds there/, 'briefs.md: say the dispatcher writes the inline return');
+  assert.match(clause[2], /holds there itself, without\s+its code fence/, 'briefs.md: say the dispatcher strips the code fence');
   assert.match(clause[2], /unless the file changed after this dispatch\s+began/, 'briefs.md: say a file the stop hook filled for this dispatch stands');
   assert.match(clause[2], /replacing any file an earlier dispatch/, 'briefs.md: say a file an earlier dispatch left is replaced');
   const named = [...clause[1].matchAll(/`([a-z-]+)`/g)].map(([, name]) => name);

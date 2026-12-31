@@ -26,7 +26,7 @@ import { writeJson } from '../plugins/aidrian/lib/confine-guard.mjs';
 import { machineSwitch } from '../plugins/aidrian/lib/config-local.mjs';
 import { approvalsSwitch, settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
 import { waiverGate } from '../plugins/aidrian/lib/review/waiver.mjs';
-import { pauseSync, resolvedPath } from '../plugins/aidrian/lib/fs.mjs';
+import { pauseSync, pidRuns, resolvedPath } from '../plugins/aidrian/lib/fs.mjs';
 import codex from '../plugins/aidrian/lib/hosts/codex.mjs';
 import { BEACON_GRACE, configFlags, FIRST_TOOL_WAIT, findProcesses, firstEvent, firstTool, launchCommand, processEnded, processState, PS_BUFFER, runCommand, SESSION_WAIT, START_CAP, startProject, stopProcess } from '../plugins/aidrian/lib/hosts/codex-exec.mjs';
 import { mayFollowTeamDefault, projectAt } from '../plugins/aidrian/lib/project.mjs';
@@ -133,20 +133,19 @@ setTimeout(() => process.exit(0), 600000);
     if (!existsSync(bin)) return;
     writeFileSync(stop, '');
     const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [];
-    for (const end = Date.now() + 10_000; started.some(runs) && Date.now() < end;) await delay(25);
+    // pidRuns counts a zombie this process has not reaped yet as running, so the wait also covers the reaping.
+    for (const end = Date.now() + 10_000; started.some(pidRuns) && Date.now() < end;) await delay(25);
+    // One still running, as when blocked in a slow hook, is the test's own fake: killed, it never races the removal.
+    for (const pid of started.filter(pidRuns)) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Ended since the check.
+      }
+    }
   });
   const call = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null);
   return { call };
-}
-
-// Whether the process `pid` still runs, or is a zombie this process has not reaped yet.
-function runs(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
-  }
 }
 
 // Whether the process `pid` runs no more: gone, or a zombie its parent has not reaped.

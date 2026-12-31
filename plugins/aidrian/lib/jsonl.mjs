@@ -5,7 +5,7 @@ import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync
 import { hostname } from 'node:os';
 import path from 'node:path';
 
-import { pauseSync, readRegularFile, resolvedPath } from './fs.mjs';
+import { pauseSync, pidRuns, readRegularFile, resolvedPath } from './fs.mjs';
 
 // Appends one row. A single write in append mode: rows from concurrent processes never interleave.
 // A write cut short leaves the file without its last newline; the next row then starts on a line of its own, so the
@@ -151,7 +151,7 @@ function holderOf(file, generation) {
     // Being written, or not a lock this code wrote: only its age can tell.
   }
   const pid = Number.isInteger(holder?.pid) && holder.pid > 0 ? holder.pid : null;
-  if (pid && holder.host === hostname()) return alive(pid) ? { pid, host: holder.host } : null;
+  if (pid && holder.host === hostname()) return pidRuns(pid) ? { pid, host: holder.host } : null;
   try {
     return Date.now() - statSync(name).mtimeMs > UNCHECKED_LOCK_MS ? null : { pid, host: typeof holder?.host === 'string' ? holder.host : null };
   } catch {
@@ -172,15 +172,6 @@ function create(name, text) {
   } catch (error) {
     if (error.code === 'EEXIST') return false;
     throw error;
-  }
-}
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === 'EPERM';
   }
 }
 

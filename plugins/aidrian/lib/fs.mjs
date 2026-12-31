@@ -344,6 +344,17 @@ export const pauseSync = (ms) => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, ms));
 };
 
+// Whether the process `pid` still runs, a zombie its parent has not reaped included. EPERM is a process of another user,
+// which runs too.
+export function pidRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
 // The last `bytes` of the regular file `file`, or its first with `head`, as { text, start }, `start` the byte it begins at,
 // read without following a link or waiting on a FIFO, or null when it cannot be read, or is not the file of user `uid`
 // where one is given.

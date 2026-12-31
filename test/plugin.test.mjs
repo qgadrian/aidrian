@@ -2859,7 +2859,7 @@ test('pr-review names the configured review bot and the skill that owns its pass
   assert.ok(loop.includes('With `--await-codex`, run `aidrian pr review <n> --with-bot`'), 'the owner the line names runs the bot');
 });
 
-test('issue-implement\'s In Progress step follows a refused write\'s named read once and never resends it unchanged', () => {
+test('issue-implement\'s In Progress step follows a refused write\'s named read once and resends the write only after that read', () => {
   const steps = flat('plugins/aidrian/skills/issue-implement/steps/phases-1-4-implement.md');
   const start = steps.indexOf('**Move the issue to In Progress**');
   const end = steps.indexOf('## Phase 2', start);

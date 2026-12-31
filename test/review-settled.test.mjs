@@ -991,6 +991,55 @@ test('a hold kept as a ruling on the finding outlives an attest of its title and
   assert.ok(!held().includes(id));
 });
 
+// The body line the session writes for the table's residual, as the body template gives it.
+const TABLED_LINE = `${TABLED.title}: contrived for users; marked in src/a.js`;
+for (const [label, line] of [['with no body line', null], ['with its line in the body\'s Accepted residuals', TABLED_LINE]]) {
+test(`a ruling on a finding the table accepted above low is weighed again on each later head: a review that no longer reports it ends the hold, one that still does keeps it, ${label} (#836)`, async (t) => {
+  const r = repo(t, body([]), { maxReviewRounds: 9 });
+  const { run, inputs } = scripted(t, r);
+  const { held, gate } = holder(r);
+  const repeat = { ...TABLED, title: 'Same key twice', already_ruled: TABLED.title };
+  const [{ id }] = (await run([{ ...TABLED, already_ruled: '' }], '1\n2\n3\n')).record.list;
+  if (line) r.setBody(body([line]));
+  const h2 = await run([repeat], '1\n2\n3\n4\n');
+  assert.deepEqual([h2.record.ruled.map((each) => each.ruled_id), held()], [[id], [id]], 'head 2: the engine repeats it, and the ruling holds');
+  // Head 3: the engine is given it to weigh again and still sees it.
+  const h3 = await run([repeat], '1\n2\n3\n4\n5\n');
+  const offered = inputs.at(-1);
+  assert.deepEqual([h3.result.status, held().length], ['received', 1], 'head 3: reported again, the hold stays');
+  // Head 4, the fix: the engine weighs it again and no longer reports it.
+  const h4 = await run([], '1\n2\n3\n4\n5\n6\n');
+  assert.deepEqual([h4.result.status, held(), gate()], ['received', [], null], 'head 4: the review of the fix ends the hold');
+  // How head 3 offered it: as context, with nothing that settles it, so a report of it is a new finding the table accepts.
+  assert.ok(!settledEntries(offered).some((each) => each.title === TABLED.title), 'head 3: it is no settled finding a repeat may name');
+  assert.ok(offered.priorFindings.some((each) => each.title === TABLED.title && each.file === TABLED.file && each.severity === 'medium' && !each.carried && !each.already_ruled), 'head 3: it is offered as context');
+  assert.deepEqual([h3.record.ruled, h3.record.list.map((each) => [each.title, each.accepted_by])], [undefined, [['Same key twice', 'table']]], 'head 3: the report is a new finding the table accepts');
+  if (!line) return;
+  // The line describes the residual and settles no repeat above low: no waiver takes the hold's place, while the body
+  // lists it or after it drops it.
+  assert.ok(!settledEntries(offered).some((each) => each.residual), 'head 3: the line anchors on no finding the table accepted');
+  const h5 = await run([], '1\n2\n3\n4\n5\n6\n7\n');
+  assert.deepEqual([h5.result.status, held(), gate()], ['received', [], null], 'head 5: nothing holds the merge');
+  r.setBody(body([]));
+  const h6 = await run([], '1\n2\n3\n4\n5\n6\n7\n8\n');
+  assert.deepEqual([h6.result.status, held(), gate()], ['received', [], null], 'head 6: the body dropped the line, and nothing holds the merge');
+});
+}
+
+test('recordSettled offers a ruling the table accepted above low as context to weigh again, and keeps every other ruling settled (#836)', () => {
+  const ruling = { title: 'Same key twice', file: 'src/a.js', line: 3, severity: 'medium', already_ruled: TABLED.title, from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
+  const offered = (each) => {
+    const settled = recordSettled({ passes: { [PASS]: { head: 'h2', list: [], ruled: [each] }, other: { head: 'h2', list: [], carried: [{ ...each, carried: true }] } } }, null, []);
+    return settled.filter((entry) => entry.title === TABLED.title).map(({ title, file, line, severity, carried, already_ruled: name }) => ({ title, file, line, severity, ...(carried ? { carried, already_ruled: name } : {}) }));
+  };
+  assert.deepEqual(offered(ruling), [{ title: TABLED.title, file: 'src/a.js', line: 3, severity: 'medium' }], 'above low: one context copy, at the severity it settled at, which settles nothing');
+  assert.deepEqual(offered({ ...ruling, severity: 'low' }), [{ title: TABLED.title, file: 'src/a.js', line: 3, severity: 'medium' }], 'a low repeat of a medium acceptance holds at its cap, so it is weighed again too');
+  const kept = (each) => [{ title: TABLED.title, file: 'src/a.js', line: 3, severity: each.settled_severity, carried: true, already_ruled: TABLED.title }];
+  for (const [label, each] of [['marked security', { ...ruling, security: true }], ['at low', { ...ruling, severity: 'low', settled_severity: 'low' }], ['the late-round rule\'s', { ...ruling, accepted_by: 'late-round' }], ['with no accepted_by', { ...ruling, accepted_by: undefined }]]) {
+    assert.deepEqual(offered(each), kept(each), `${label}: still carried as settled`);
+  }
+});
+
 // `heads` is what the passes answer on each head that raises the finding and repeats it. In the split review the cross
 // pass repeats what the slice raises on the same head.
 const RAISE = { ...TABLED, already_ruled: '' };
@@ -1018,9 +1067,13 @@ for (const [label, options, heads] of [
         assert.equal(result.status, 'received');
       }
     };
-    await review([...heads, []]);
+    await review(heads);
     const [first] = held();
-    const [pass] = Object.entries(readLocalState(r.project, 7).passes).find(([, each]) => each.carried?.some((hold) => hold.ruled_id === first));
+    const [pass] = Object.entries(readLocalState(r.project, 7).passes).find(([, each]) => [...(each.list ?? []), ...(each.ruled ?? [])].some((hold) => (hold.ruled_id ?? hold.id) === first));
+    // An attest that leaves it out keeps the hold through the silent head after, so only its release ends it.
+    attest([], { pass });
+    await review([[]]);
+    assert.deepEqual(held(), [first]);
     attest([{ ...TABLED, id: first, state: 'fixed' }], { pass });
     assert.deepEqual(held(), []);
     await review(heads);
@@ -1028,7 +1081,7 @@ for (const [label, options, heads] of [
     assert.equal(second.length, 1);
     assert.notEqual(second[0], first);
     await review([[], []]);
-    assert.deepEqual(held(), second, 'nobody released it');
+    assert.deepEqual(held(), [], 'the review of the fix weighed it again and no longer reports it (#836)');
   });
 }
 

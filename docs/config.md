@@ -895,6 +895,9 @@ follows the team's [`solo`](#solo):
 ```
 
 The team value is read from GitHub, never from the working copy, so a pull request cannot turn it on.
+A pointer file `.aidrian.json` on either branch that does not parse, holds a key other than `dir`, names no usable
+folder, or names one with no `config.json` keeps the waiver off, and the refusal names that branch: the waiver never
+falls back to the default folder's config, so a stale `allow` or `solo` there turns nothing on.
 The machine switch reads off when git tracks the local file or the file has any error, even with `enabled: true`,
 read from a task worktree too: there the main checkout's file gets every check, whatever the worktree's own copy holds.
 A project run's confined issue session, which its sandbox denies the main checkout, reads the switch its start row
@@ -1070,7 +1073,9 @@ changes a policy file, which [auto-merge](#auto-merge) never lets through by its
 [ceiling key](#ceiling-keys), so even under `includePolicyFiles` the Human merges it. With no pull request, as for the background
 route, GitHub is read at the repository the `origin` remote names, so a subagent and an unattended session may not
 change a remote or the local file ([agent gates](hooks.md#agent-gates)). Origin is read from the repository's own git
-config alone, and must name one URL. A read that fails turns nothing on.
+config alone, and must name one URL. A read that fails turns nothing on, and so does a pointer file `.aidrian.json` on
+either branch that does not parse, holds a key other than `dir`, names no usable folder, or names one with no
+`config.json`: `solo` never falls back to the default folder's config.
 A local `off`, or a local file that git tracks or that has an error, always wins.
 
 `solo` makes the default branch's content the switch: whoever can push to it turns the four switches on for every

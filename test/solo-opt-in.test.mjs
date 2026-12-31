@@ -17,8 +17,9 @@ import { logPath } from '../plugins/aidrian/lib/dispatch-log.mjs';
 import { backgroundGate, projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { noteFrom } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { detectHost } from '../plugins/aidrian/lib/hosts/index.mjs';
-import { pathsProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { branchPolicies, pathsProblem, soloOn, trailPolicies } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { runSettle } from '../plugins/aidrian/lib/review-gate.mjs';
+import { teamPolicy } from '../plugins/aidrian/lib/project-run-policy.mjs';
 import { POLICY_PATHS, projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { settleSwitch } from '../plugins/aidrian/lib/review/approvals.mjs';
 import { emptyState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -73,8 +74,8 @@ const notFound = () => {
 
 // The forge as GitHub answers for REPO alone: `branches` maps a branch to the config.json it commits, the default branch
 // is `main`, and the pull request is on `base`. `down` makes every call fail, as an unreachable forge does. Every call is
-// counted.
-function fakeForge(branches = { main: SOLO }, { base = 'main', down = false } = {}) {
+// counted. `pointers` maps a branch to the text of the `.aidrian.json` it commits, which no branch has by default.
+function fakeForge(branches = { main: SOLO }, { base = 'main', down = false, pointers = {} } = {}) {
   const calls = [];
   const fail = () => {
     throw Object.assign(new Error('gh: could not connect'), { stderr: 'error connecting to api.github.com' });
@@ -95,7 +96,7 @@ function fakeForge(branches = { main: SOLO }, { base = 'main', down = false } = 
       const text = (branch) => (Object.hasOwn(branches, branch) ? JSON.stringify(branches[branch]) : null);
       return {
         head: HEAD, base, mergeQueue: false, files: [{ path: 'src/app.js', changeType: 'MODIFIED' }], filesTotal: 1, filesComplete: true, reviews: [], reviewsComplete: true, comments: [BOT_PASS], commentsComplete: true,
-        branches: { default: { name: 'main', pointer: null, config: text('main'), knowledge: null }, base: { name: base, pointer: null, config: text(base) } },
+        branches: { default: { name: 'main', pointer: pointers.main ?? null, config: text('main'), knowledge: null }, base: { name: base, pointer: pointers[base] ?? null, config: text(base) } },
       };
     },
     contents: (name, file, ref) => {
@@ -104,6 +105,7 @@ function fakeForge(branches = { main: SOLO }, { base = 'main', down = false } = 
       if (name !== REPO) notFound();
       const branch = ref.replace(/^refs\/heads\//u, '');
       if (file === '.aidrian/config.json' && Object.hasOwn(branches, branch)) return encode(branches[branch]);
+      if (file === '.aidrian.json' && Object.hasOwn(pointers, branch)) return { type: 'file', encoding: 'base64', content: Buffer.from(pointers[branch]).toString('base64') };
       return notFound();
     },
   };
@@ -236,6 +238,56 @@ test('a local ref that says solo turns nothing on when the forge says no or cann
   const local = repo(t);
   execFileSync('git', ['-C', local.dir, 'remote', 'set-url', 'origin', '/srv/git/notes']);
   assert.equal(forgeSolo(local.project(), { forge: fakeForge() }), false);
+});
+
+test('a pointer file that does not read strictly, on the default branch or the base, keeps solo and the waiver off', (t) => {
+  // The default folder on every branch is stale and says solo and allows every switch: only the pointer can refuse.
+  const where = { repo: REPO, host: 'github.com' };
+  const unset = repo(t).project();
+  // The waiver's machine switch on, so the team's allow alone decides it.
+  const on = repo(t, { local: { github: { unattendedWaiver: { enabled: true } } } }).project();
+  assert.equal(on.localUnattendedWaiver, 'on');
+  const forgeOf = (branch, pointer) => (branch === 'main'
+    ? fakeForge({ main: SOLO }, pointer === null ? {} : { pointers: { main: pointer } })
+    : fakeForge({ main: SOLO, release: SOLO }, { base: 'release', ...(pointer === null ? {} : { pointers: { release: pointer } }) }));
+  const read = (branch, pointer) => {
+    const forge = forgeOf(branch, pointer);
+    const policies = branchPolicies(forge, { ...where, base: branch }, '');
+    const trail = trailPolicies(forge.reviewTrail(REPO, 5, {}), { repo: REPO, base: branch }, '');
+    assert.ok(trail, 'the trail stands in for the reads');
+    return {
+      solo: forgeSolo(unset, { forge, ...where, base: branch }),
+      soloOn: soloOn(policies, branch),
+      signoff: settleSwitch(BASE_REVIEW, unset, () => soloOf(unset, { forge, ...where, base: branch })).on,
+      waiverSolo: waiverGate({ project: unset, forge, ...where, base: branch, prefix: '' }).on,
+      waiver: waiverGate({ project: on, forge, ...where, base: branch, prefix: '' }),
+      guard: waiverGate({ project: on, forge, ...where, base: branch, prefix: '', policies: trail }),
+    };
+  };
+  for (const branch of ['main', 'release']) {
+    // With no pointer file the same stale folder is the project's, and turns each switch on.
+    const plain = read(branch, null);
+    assert.deepEqual([plain.solo, plain.soloOn, plain.signoff, plain.waiverSolo, plain.waiver.on, plain.guard.on], [true, true, true, true, true, true], `${branch}: no pointer`);
+    for (const [kind, pointer] of [['invalid JSON', '{ "dir": '], ['no folder', '{}'], ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' })], ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true })]]) {
+      const name = `${kind} on ${branch}`;
+      const got = read(branch, pointer);
+      assert.deepEqual([got.solo, got.soloOn, got.signoff, got.waiverSolo], [false, false, false, false], `${name}: solo and what it fills`);
+      for (const [reader, gate] of [['waiver', got.waiver], ['guard', got.guard]]) {
+        assert.equal(gate.on, false, `${name}: ${reader}`);
+        assert.equal(gate.reason, 'unread', `${name}: ${reader}`);
+        assert.match(gate.why, new RegExp(`^the team's github\\.unattendedWaiver could not be read \\(\\.aidrian\\.json: .*, on ${branch}\\)$`, 'u'), `${name}: ${reader}`);
+      }
+    }
+  }
+});
+
+test('a project run reads solo as off under a pointer file on the default branch that does not read strictly', (t) => {
+  // The base branch, locally and on the forge, allows project runs and says solo, from the stale default folder.
+  const RUN = { ...SOLO, projectRun: { allow: true } };
+  const project = repo(t, { committed: RUN }).project();
+  const repository = { host: 'github.com', owner: 'acme', name: 'notes' };
+  assert.equal(teamPolicy(project, repository, fakeForge({ main: RUN })).solo, true, 'no pointer: solo');
+  assert.equal(teamPolicy(project, repository, fakeForge({ main: RUN }, { pointers: { main: '{ "dir": ' } })).solo, false, 'invalid JSON');
 });
 
 test('the team\'s own key for each switch is still required: solo replaces only the machine\'s word', (t) => {

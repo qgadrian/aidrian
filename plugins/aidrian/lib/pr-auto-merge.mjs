@@ -470,9 +470,44 @@ export function unreviewedLists({ main, policy, basePolicy, policyErrors, baseEr
 export const refusingBranches = ({ main, policy, basePolicy }, base, key) =>
   [...new Set([[main, policy.github[key]], [base, basePolicy.github[key]]].filter(([, each]) => each?.allow !== true).map(([name]) => name))];
 
+// The pointer file's name at the top of the project (project.mjs names the project folder).
+const POINTER = trailPaths('').pointer;
+
+// Why the team's config on the default branch or on `base`, as branchPolicies read it into `policies`, may not be the one
+// the project names, or null. branchPolicies and trailPolicies locate config.json by configPathIn, which falls back to the
+// default folder when a branch's pointer file does not parse or names no usable folder, so a stale config there could
+// read as the team's. Each switch that config.json turns on for a session no Human attends, solo (soloOn), the unattended
+// waiver (review/waiver.mjs waiverGate), and full autonomy (full-autonomy.mjs), replays each branch's kept reads
+// (`policies.texts`) through strictConfigPathIn: such a pointer, or one that names a folder with no config.json, is a
+// problem, and so is a branch whose reads were not kept. It reads nothing from the forge, so a caller's reads serve it as
+// they are.
+export function pointerProblem({ main, texts }, base = main) {
+  if (!Array.isArray(texts)) return 'the reads of the team\'s config were not kept';
+  for (const branch of new Set([main, base])) {
+    const read = texts.filter((each) => each?.branch === branch);
+    // branchConfig reads the pointer file first.
+    const pointer = read[0]?.file;
+    if (typeof pointer !== 'string' || !pointer.endsWith(POINTER)) return `the reads of ${branch} were not kept`;
+    const prefix = pointer.slice(0, -POINTER.length);
+    try {
+      strictConfigPathIn((name) => {
+        const hit = read.find((each) => each.file === `${prefix}${name}`);
+        if (!hit) throw new Error(`${prefix}${name} was not read`);
+        return hit.text;
+      });
+    } catch (error) {
+      return `${String(error?.message ?? error).split('\n')[0]}, on ${branch}`;
+    }
+  }
+  return null;
+}
+
 // Whether the team runs the project solo (config.json `solo`): true only when the default branch and the base both commit
-// it true, read as `allow` is, never from the working copy. A value that fails its check reads as the default, false.
-export const soloOn = ({ policy, basePolicy }) => policy.solo === true && basePolicy.solo === true;
+// it true, read as `allow` is, never from the working copy. A value that fails its check reads as the default, false, and
+// so does a pointer file on either branch that does not read strictly (pointerProblem). `base` is the pull request's base,
+// or the default branch.
+export const soloOn = (policies, base = policies.main) =>
+  policies.policy.solo === true && policies.basePolicy.solo === true && pointerProblem(policies, base) === null;
 
 // Whether the team lets a guarded path through the paths gate: true only when the default branch and the base both
 // commit `github.autoMerge.includeGuardedPaths` true, read as `allow` is, never from the working copy.

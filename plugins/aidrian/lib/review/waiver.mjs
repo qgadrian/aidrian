@@ -48,7 +48,7 @@ import { knownPrefix } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle: pr-auto-merge.mjs imports merge-review.mjs, which imports this file. It is benign while each module uses the
 // other's exports only inside functions, never while it loads: keep it that way.
-import { branchPolicies, refusingBranches, soloOn, trailPaths, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
+import { branchPolicies, pointerProblem, refusingBranches, soloOn, trailPaths, trailPolicies, wholeTrail } from '../pr-auto-merge.mjs';
 import { isObject, SESSION_ID } from '../fs.mjs';
 import { stateFolders } from '../handoff-guard.mjs';
 import { appendToRun, readRun } from '../project-run.mjs';
@@ -446,10 +446,12 @@ export function budgetedForge(make, deadline, now = Date.now) {
 
 // Whether both switches let a verdict stand: { on, reason: null | 'local' | 'team' | 'unread', refusing, why }. The team
 // value is read at the default branch and at `base` on GitHub, through `forge`; `prefix` is the project's folder from the
-// top of the repository (null: unknown, so unread). Any failed read is `unread`, and keeps it off. A machine switch left
-// unset follows the team's `solo` from the same reads, once the default branch's local ref says so too and the local
-// file is no tracked one (config-local.mjs machineSwitch). `localSolo` is that local answer when the caller read it
-// already, inside its own deadline, as the merge guard does (readWaiver); null reads it here, for a command.
+// top of the repository (null: unknown, so unread). Any failed read is `unread`, and keeps it off, and so is a pointer
+// file on either branch that does not read strictly (pr-auto-merge.mjs pointerProblem), which `why` names with its
+// branch, however the default folder reads there. A machine switch left unset follows the team's `solo` from the same
+// reads, once the default branch's local ref says so too and the local file is no tracked one (config-local.mjs
+// machineSwitch). `localSolo` is that local answer when the caller read it already, inside its own deadline, as the
+// merge guard does (readWaiver); null reads it here, for a command.
 // `policies`, branchPolicies' answer the caller read already (from a review trail, or for auto-merge's own team check),
 // is taken as it is, and then nothing is read from the forge here.
 export function waiverGate({ project, forge, repo, host, base, prefix, localSolo = null, memo = null, policies = null }) {
@@ -466,9 +468,11 @@ export function waiverGate({ project, forge, repo, host, base, prefix, localSolo
   }
   // The merge guard's trust check for a session no Human attends reuses them (merge-review.mjs unattendedProblem).
   if (memo) memo.policies = { key: `${repo}|${base}|${prefix}`, value: policies };
+  const pointer = pointerProblem(policies, base);
+  if (pointer) return { on: false, reason: 'unread', refusing: [], why: `the team's github.unattendedWaiver could not be read (${pointer})` };
   const refusing = refusingBranches(policies, base, 'unattendedWaiver');
   const allow = refusing.length === 0;
-  const machine = allow ? machineSwitch(local, () => soloOn(policies) && (localSolo ?? localRefSolo(project)), project, localSolo ?? undefined) : local;
+  const machine = allow ? machineSwitch(local, () => soloOn(policies, base) && (localSolo ?? localRefSolo(project)), project, localSolo ?? undefined) : local;
   const { effective, reason } = resolveUnattendedWaiver({ unattendedWaiver: { allow } }, machine);
   const why = reason === 'team' ? `the team does not allow it (github.unattendedWaiver.allow on ${repo} ${refusing.join(' and ')})` : reason === 'local' ? notIn.why : null;
   return { on: effective, reason, refusing, why };

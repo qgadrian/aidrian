@@ -3318,7 +3318,8 @@ Only request ids, model names, token counts and compaction boundaries reach the 
 An incomplete read supplies no usage lines, and neither does a history whose final projected row (the reader omits
 user messages and pending replies) is not the idle's reply, such as an earlier or a newer reply, or a compaction boundary that landed during the read. No history is saved or passed to conversation checks.
 A failed, refused or timed-out read, or that mismatched history, falls back to the context sample described below, so
-`maxTokens` can still fire; the cost ratio cannot.
+`maxTokens` can still fire, and so can the cost ratio when the first call's context is known
+([The usage read over the service](#the-usage-read-over-the-service)).
 
 The default server entry has no client of its own, so at the same root idles it reads the session's history from the
 running service instead ([The usage read over the service](#the-usage-read-over-the-service)), with that route's
@@ -3328,8 +3329,8 @@ boundary or another call follows the idle's reply, it checks `maxTokens` from th
 reminder threshold. A missing ID preserves the previous one. When switching between samples and history,
 completed IDs identify the same compaction across sources. When old history lacks IDs, the first unmatched
 observation establishes a baseline. A compaction during that transition can go undetected.
-The sample supplies no cost ratio, session
-total or conversation history. The idle after a send-back supplies no sample.
+The sample `{ tokens, boundary, model, first }` supplies no session total or conversation history; `model` is the
+reply's `providerID/id`, and `first`, when present, the first call's context. The idle after a send-back supplies no sample.
 Nothing samples mid-turn: a turn whose tool calls cross the host's compaction threshold can compact
 and reach idle below `maxTokens`, and then the token trigger does not fire.
 
@@ -4580,11 +4581,24 @@ assistant entry with `finish: "error"` and no `tokens` ended the read, because t
 without usage only while it is pending. So one errored reply anywhere in a history makes this read answer nothing for
 that session, at any length.
 
-**What a read that answers nothing leaves unreachable: the cost ratio, the break-even estimate and the spend figure.**
-They need the whole history, and the reader returns nothing rather than a part of one. The token ceiling,
-`session.handoff.maxTokens`, still fires from the context sample, which needs no history, because the bridge sends the
-sample whenever the usage read produced no lines. A project that needs the cost ratio on a very long session does not
-get it from this route.
+**What a read that answers nothing leaves unreachable: the spend figure.** It needs the whole history, and the reader
+returns nothing rather than a part of one. The token ceiling, `session.handoff.maxTokens`, still fires from the context
+sample, which needs no history, because the bridge sends the sample whenever the usage read produced no lines. The cost
+ratio and its break-even estimate fire from the sample too, as a decide quorum ruled ("Price from the context sample",
+ledger `<state>/quorum/how-should-opencode-price-a-long-session-when-the-whole-histo-b30ad0e-b30ad0efd16fadf4b4a5e61334e5aa1d4b9bd0c0.json`),
+whenever the first call's context `W` is known: the Stop hook prices one call from `W` to the sample's tokens with the
+same `handoffCost`, `B` and backoff as a complete read, so both give the same ratio and break-even
+([the cost model](../handoff.md#the-reminder)).
+- **Where `W` comes from.** Every complete read on this host saves `W` as `first` in the session-length marker,
+  whether or not a trigger fires, and only when it changed; a sample never writes it, and a new compaction boundary
+  resets the marker's counts and backoff but keeps it. The bridge cannot read that marker, since it loads only the lib
+  leaves, so it keeps the `W` of each root it learned in its own process, from a complete read or else from one read of
+  the history's first page (`readFirstCall`, `readServiceFirst` on the service route), at most once per root per
+  process while it succeeds, with the same budget, deadline and row checks; a cursor left is no failure. It sends that
+  `W` as the sample's `first`; the hook prefers the marker's.
+- **Where it cannot.** A first page holding a refused row, an errored reply included, or no call, gives no `W`, and
+  that is retried at each such idle. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
+  reminded. The latest context still comes only from a finished reply.
 
 **The bridge reads it at every measured root idle that ends on the idle's own terminal reply.** With no client of its
 own, which is every entry but the [embedded one](#hooks), the bridge calls `readServiceUsage` for the root session at
@@ -4603,7 +4617,7 @@ what the read answers:
 | The read | What the Stop hook gets | What can fire |
 | --- | --- | --- |
 | `read`, with lines whose final projected row is the idle's reply | `usage_lines` | The cost ratio with its break-even estimate, and `maxTokens`, as on Claude Code |
-| `read`, empty, with lines that end on any other row, or any `failed` reason: no record, a stopped service, a 401, a 404, another status, the deadline, the budget, a refused row | `context_sample` of the idle's own reply | `maxTokens` alone |
+| `read`, empty, with lines that end on any other row, or any `failed` reason: no record, a stopped service, a 401, a 404, another status, the deadline, the budget, a refused row | `context_sample` of the idle's own reply, with `first` when known | `maxTokens`, and the cost ratio with its break-even estimate when `W` is known |
 | No read: the idle ends on no terminal reply with its tokens, such as a compaction alone, a cut-off reply, or an errored one | Nothing | Nothing, until a later reply finishes |
 
 The reason a read failed goes no further than the bridge: no payload, trace line or notice carries it.
@@ -4621,9 +4635,10 @@ with no tokens (finish `"error"`), as a decide quorum ruled, its losing side con
 `<state>/quorum/before-the-opencode-bridge-wiring-relies-on-the-shared-trans-e42b479-e42b47933ce21a52c277e5a3f21a50e3f6ca2651.json`).
 Two consequences follow, and both are accepted:
 
-1. One such reply anywhere in a history makes the usage read answer nothing, so the cost ratio, the break-even estimate
-   and the spend figure are unreachable for that session, while the ceiling still fires from the context sample. The
-   measurement above found it in 2 of 4 long sessions.
+1. One such reply anywhere in a history makes the usage read answer nothing, so the spend figure is unreachable for
+   that session, while the ceiling still fires from the context sample, and the cost ratio does when `W` is known:
+   saved by an earlier complete read, or from a first page without such a reply. The measurement above found it in
+   2 of 4 long sessions.
 2. When the session's **latest** reply errored, the ceiling is lost as well: the bridge's gate, its `idleReply` wrapper in
    `opencode/bridge.mjs` around `contextSample`, needs a last reply finished with `stop` or `length`, and the bridge then reads no history, so
    that session gets no session-length reminder until a later reply finishes.
@@ -5970,7 +5985,8 @@ On OpenCode 2.6.7 the skill description run printed
   after compaction can leave a claim unsupported.
 - Default server Stop reads the root's history from the running service for the cost reminder
   ([The usage read over the service](#the-usage-read-over-the-service)), and checks `maxTokens` against the idle's own
-  reply's input, including cache reads and writes, when that read answers nothing. It writes no transcript-based cost rows.
+  reply's input, including cache reads and writes, when that read answers nothing, and the cost ratio from that sample
+  when the first call's context is known. It writes no transcript-based cost rows.
   In the [SDK experiment](#private-history-proof), the application owns the 2.6.6 host and
   supplies usage at idle. The offline reader runs after shutdown. Neither supplies the default bridge.
 - The [installed reminder probe](#hooks) reached `session-handoff` in `auto` mode, before this host listed a route.

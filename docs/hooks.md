@@ -3403,7 +3403,8 @@ Two hooks weigh what continuing the main session costs against a fresh session s
 Which host runs which is [handoff.md's table](handoff.md): Claude Code runs both from its transcript; OpenCode runs the
 reminder at a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the
 running service's history when its final projected row (the reader omits user messages and pending replies) is
-that reply, which gives it the cost ratio too, and from a context sample of that reply, where only `maxTokens` applies,
+that reply, which gives it the cost ratio too, and from a context sample of that reply, where `maxTokens` applies and
+the cost ratio too once the first call's context is known ([handoff.md](handoff.md)),
 whenever that read answers nothing or a compaction boundary or another call follows that reply; an idle that ends any
 other way gets neither ([provider page](providers/opencode.md#the-usage-read-over-the-service)),
 and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
@@ -3411,8 +3412,8 @@ mid-turn and reaches idle below `maxTokens` is not reminded by the token trigger
 need a complete usage history, and recording a resume sample needs a Claude Code transcript; with OpenCode's usage
 history, Stop prices a resume at a set `resumeTokens` without reading the samples; otherwise at the median of the
 eligible samples Claude Code saved for the project, once there are 5 or more; otherwise at 44,000
-([Resume tokens](handoff.md#resume-tokens)). A context sample gives only the
-ceiling, so at the default `maxTokens` of 0 it never reminds.
+([Resume tokens](handoff.md#resume-tokens)); a context sample is priced at the same value. A context sample with no
+first call's context gives only the ceiling, so at the default `maxTokens` of 0 it never reminds.
 A subagent, a payload with neither a usage history nor a context sample, or one without `stop_hook_active`
 does nothing.
 

@@ -6,7 +6,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
+import { DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
+import { RESUME_FILE } from '../plugins/aidrian/lib/resume-tokens.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import {
@@ -15,7 +17,7 @@ import {
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 
 import { hookCall } from './hook-call.mjs';
-import { foldUsage, foldedReminder, newUsageFold } from '../plugins/aidrian/lib/session-length.mjs';
+import { foldUsage, foldedReminder, newUsageFold, savedFirst } from '../plugins/aidrian/lib/session-length.mjs';
 import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
 
 test('uncached complete-line reminder folds agree with full text including duplicate usage and compactions', t => {
@@ -234,6 +236,111 @@ test('current context samples require a positive safe count and a bounded opaque
   assert.match(sampleReminder(sample, { ...handoff, mode: 'auto' }, null, route).reason, /goes on with the work in the background/);
 });
 
+// One call as the OpenCode reader projects it (opencode-transcript.mjs append): no 1-hour cache split, a provider-named model.
+const OPENCODE_MODEL = 'anthropic/claude-opus-5-5';
+const projected = (id, context) => JSON.stringify({ type: 'assistant', message: { id, model: OPENCODE_MODEL,
+  usage: { input_tokens: 1_000, output_tokens: 50, cache_read_input_tokens: context - 1_500, cache_creation_input_tokens: 500 } } });
+
+test('a sample priced from the first call gives the ratio and break-even a complete read of the same session gives', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 0, resumeTokens: 30_000 };
+  const text = [projected('a', 40_000), projected('b', 120_000), projected('c', 210_000)].join('\n');
+  const usage = sessionUsage(text);
+  const whole = handoffStatus(usage, handoff, null);
+  assert.equal(whole.level, 'due');
+  const sample = { tokens: 210_000, boundary: null, model: OPENCODE_MODEL };
+  const marker = JSON.stringify({ lastRatio: 0, tokens: 0, compactions: 0, first: 40_000 });
+  const fallback = sampleReminder(sample, handoff, marker);
+  assert.equal(fallback.marker.lastRatio, whole.ratio, 'the same ratio');
+  assert.deepEqual(handoffCost({ calls: 1, first: 40_000, last: 210_000, model: OPENCODE_MODEL, oneHourCache: false }, { resumeTokens: 30_000 }),
+    { ratio: whole.ratio, breakEven: whole.breakEven }, 'one call from the first to the last is the whole read`s cost');
+  assert.equal(fallback.reason, stopReminder(text, handoff, null, {}, true).reason, 'and the same reminder, break-even included');
+  assert.match(fallback.reason, /pays back after about \d+ more model calls/);
+  // At the break-even's edge the two agree too: B a little under C − W fires, at or over it nothing does.
+  for (const resumeTokens of [169_999, 170_000]) {
+    const edge = { ...handoff, costRatio: 1, resumeTokens };
+    assert.equal(Boolean(sampleReminder(sample, edge, marker)), Boolean(stopReminder(text, edge, null, {}, true)?.reason), `B ${resumeTokens}`);
+  }
+  assert.ok(sampleReminder(sample, { ...handoff, costRatio: 1, resumeTokens: 169_999 }, marker).reason);
+});
+
+test('a sample prices the cost trigger from the saved first, else its own, and with neither only the ceiling applies', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 0 };
+  const sample = { tokens: 300_000, boundary: null, model: OPENCODE_MODEL };
+  const saved = JSON.stringify({ lastRatio: 0, tokens: 0, compactions: 0, first: 30_000 });
+  const fired = sampleReminder(sample, handoff, saved);
+  assert.match(fired.reason, /each call costs .* pays back/);
+  assert.doesNotMatch(fired.reason, /tokens of context/, 'the ceiling is off');
+  assert.equal(fired.marker.first, 30_000);
+  // The marker's first wins over the sample's: a far larger first would keep the ratio under costRatio.
+  assert.equal(sampleReminder({ ...sample, first: 290_000 }, handoff, saved).marker.lastRatio, fired.marker.lastRatio);
+  // A first-page read's first is used for this stop and never saved.
+  const own = sampleReminder({ ...sample, first: 30_000 }, handoff, null);
+  assert.equal(own.marker.lastRatio, fired.marker.lastRatio);
+  assert.equal('first' in own.marker, false, 'a sample never writes first');
+  // No first, or one that is no positive whole number: with the ceiling off, nothing fires and nothing is written.
+  for (const first of [undefined, 0, -1, 1.5, '30000', null]) {
+    assert.equal(sampleReminder({ ...sample, first }, handoff, null), null, `first ${first}`);
+    assert.equal(sampleReminder({ ...sample, first }, handoff, '{"tokens":0}'), null, `first ${first} beside a marker with none`);
+  }
+  assert.equal(sampleReminder({ ...sample, first: 30_000 }, { ...handoff, mode: 'off' }, null), null);
+  // The cost trigger backs off as a complete read's does: twice its last firing in ask mode.
+  assert.equal(sampleReminder(sample, handoff, JSON.stringify({ ...JSON.parse(saved), lastRatio: fired.marker.lastRatio })), null);
+  assert.ok(sampleReminder({ ...sample, tokens: 600_000 }, handoff, JSON.stringify({ ...JSON.parse(saved), lastRatio: fired.marker.lastRatio })).reason);
+  // With the ceiling on, a sample with no first still reminds by the ceiling alone.
+  assert.doesNotMatch(sampleReminder(sample, { ...handoff, maxTokens: 100_000 }, null).reason, /each call costs/);
+});
+
+test('a new boundary resets a sample`s ceiling count and cost backoff, never the saved first', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 0 };
+  const marker = JSON.stringify({ boundary: 'old', tokens: 2, lastRatio: 9, first: 30_000 });
+  assert.deepEqual(sampleReminder({ tokens: 40_000, boundary: 'new', model: OPENCODE_MODEL }, handoff, marker),
+    { marker: { boundary: 'new', tokens: 0, first: 30_000 }, reason: null });
+  // The reset backoff lets the cost trigger fire again at costRatio after the compaction.
+  assert.ok(sampleReminder({ tokens: 300_000, boundary: 'new', model: OPENCODE_MODEL }, handoff, marker).reason);
+  assert.equal(sampleReminder({ tokens: 300_000, boundary: 'old', model: OPENCODE_MODEL }, handoff, marker), null, 'the same boundary keeps the backoff');
+  // A whole read across a compaction resets its counts and keeps the saved first.
+  const text = [projected('a', 30_000), COMPACTION, projected('b', 40_000)].join('\n');
+  assert.deepEqual(stopReminder(text, handoff, JSON.stringify({ tokens: 1, compactions: 0, lastRatio: 9, first: 30_000 }), {}, true),
+    { marker: { lastRatio: 0, tokens: 0, compactions: 1, first: 30_000 }, reason: null });
+});
+
+test('only a whole read saves the first call`s context, on a host that sends samples, and only when it changed', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 0 };
+  const text = [projected('a', 30_000), projected('b', 40_000)].join('\n');
+  assert.deepEqual(stopReminder(text, handoff, null, {}, true), { marker: { lastRatio: 0, tokens: 0, compactions: 0, first: 30_000 }, reason: null });
+  assert.equal(stopReminder(text, handoff, JSON.stringify({ lastRatio: 0, tokens: 0, compactions: 0, first: 30_000 }), {}, true), null, 'unchanged, no write');
+  assert.equal(stopReminder(text, handoff, JSON.stringify({ lastRatio: 0, tokens: 0, compactions: 0, first: 29_000 }), {}, true).marker.first, 30_000);
+  assert.equal(stopReminder(text, handoff, null), null, 'a host without samples writes nothing');
+  const due = stopReminder([projected('a', 30_000), projected('b', 300_000)].join('\n'), handoff, null, {}, true);
+  assert.equal(due.marker.first, 30_000, 'a firing whole read saves it too');
+  assert.equal('first' in stopReminder([projected('a', 30_000), projected('b', 300_000)].join('\n'), handoff, null).marker, false);
+  assert.equal(savedFirst(JSON.stringify(due.marker)), 30_000);
+  for (const text of [null, '', '{', '[]', '{"first":0}', '{"first":"1"}', '{"first":1.5}']) assert.equal(savedFirst(text), null, String(text));
+});
+
+test('with maxTokens 0 a failed history read still fires the cost trigger from the sample, with the project`s B', async (t) => {
+  const fields = { opencode: {}, transcript_path: undefined };
+  const sample = { tokens: 200_000, boundary: null, model: OPENCODE_MODEL };
+  const run = setup(t, { handoff: { maxTokens: 0 } });
+  assert.deepEqual(await run.stop({ ...fields, context_sample: sample }), QUIET, 'no first yet: nothing fires');
+  assert.deepEqual(run.markers(), []);
+  assert.deepEqual(await run.stop({ ...fields, usage_lines: projected('w', 40_000) }), QUIET, 'a whole read saves the first');
+  const due = await run.stop({ ...fields, context_sample: sample });
+  assert.equal(due.status, 2, 'W 40,000 and C 200,000: r 2.38 with the default B');
+  assert.match(due.stderr, /each call costs 2\.4 times .* pays back after about \d+ more model calls/);
+  assert.equal(run.counts().first, 40_000, 'the firing keeps the saved first');
+  assert.ok(run.counts().lastRatio > 2);
+  // A measured B of 70,000 puts r at 1.82: the sample is priced with the same B a whole read is.
+  const measured = setup(t, { handoff: { maxTokens: 0 } });
+  const project = findProject(measured.dir);
+  const state = stateDir(project, { config: loadConfig(project).config, env: { ...process.env, XDG_STATE_HOME: path.join(measured.temp, '..', 'state') } });
+  mkdirSync(state, { recursive: true });
+  writeFileSync(path.join(state, RESUME_FILE), JSON.stringify({ samples: [0, 1, 2, 3, 4].map((n) => ({ session: `p-${n}`, tokens: 70_000, at: Date.now() - 1000 })) }));
+  assert.deepEqual(await measured.stop({ ...fields, usage_lines: projected('w', 40_000) }), QUIET);
+  assert.deepEqual(await measured.stop({ ...fields, context_sample: sample }), QUIET);
+  assert.equal((await measured.stop({ ...fields, context_sample: { ...sample, tokens: 230_000 } })).status, 2, 'r 2.09 with that B');
+});
+
 test('sample ceilings skip reached doublings and reset only on a new known boundary', async (t) => {
   const { stop, counts } = setup(t, { handoff: { maxTokens: 100_000 } });
   const sample = (tokens, boundary) => stop({ opencode: {}, transcript_path: undefined, context_sample: { tokens, boundary } });
@@ -299,15 +406,20 @@ test('completed IDs distinguish genuine compactions across source changes and qu
 
 test('only opted-in settled stops use samples, behind transcripts and complete usage lines', async (t) => {
   const fields = { opencode: {}, transcript_path: undefined, context_sample: { tokens: 300_000, boundary: 'opaque' } };
-  const { stop, markers, transcript, counts } = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
+  const { stop, markers, counts } = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
   assert.deepEqual(await stop({ ...fields, opencode: undefined }, { CLAUDECODE: '1' }), QUIET);
   assert.deepEqual(await stop({ ...fields, opencode: undefined, turn_id: 'codex' }), QUIET);
   assert.deepEqual(await stop({ ...fields, stop_hook_active: true }), QUIET);
   assert.deepEqual(await stop({ ...fields, stop_hook_active: undefined }), QUIET);
-  assert.deepEqual(await stop({ ...fields, transcript_path: transcript }), QUIET);
-  assert.deepEqual(await stop({ ...fields, usage_lines: call('small', 50_000) }), QUIET);
   assert.deepEqual(await stop({ ...fields, context_sample: { tokens: 300_000 } }), QUIET);
   assert.deepEqual(markers(), []);
+  // A transcript and complete lines each win over the sample; their quiet read saves only the first call's context.
+  const read = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
+  assert.deepEqual(await read.stop({ ...fields, transcript_path: read.transcript }), QUIET);
+  assert.deepEqual(read.counts(), { lastRatio: 0, tokens: 0, compactions: 0, first: REVIEW_LOOP.first });
+  const lines = setup(t, { handoff: { mode: 'auto', maxTokens: 100_000 } });
+  assert.deepEqual(await lines.stop({ ...fields, usage_lines: call('small', 50_000) }), QUIET);
+  assert.deepEqual(lines.counts(), { lastRatio: 0, tokens: 0, compactions: 0, first: 50_000 });
   const auto = await stop(fields);
   assert.equal(auto.status, 2);
   assert.match(auto.stderr, /run the session-handoff skill now/);

@@ -233,9 +233,17 @@ export function foldedReminder(fold, handoff, markerText, continuation = {}, rec
   const usage = { ...foldedUsage(fold), boundary: fold.boundary };
   if (!usage.calls) return null;
   const previous = readMarker(markerText, usage.compactions, handoff.costRatio);
-  const { ratio, breakEven, byCost, byTokens, counts } = statusFromCounts(usage, handoff, previous);
+  const status = statusFromCounts(usage, handoff, previous);
+  const { ratio, breakEven, byCost, byTokens } = status;
+  let { counts } = status;
+  // On a host that also sends samples, a whole read is the one source of the first call's context a sample is priced by
+  // (sampleReminder), so it is saved whenever the saved one differs, firing or not. A sample never writes it.
+  const saved = reconcileSamples ? savedFirst(markerText) : null;
+  const first = reconcileSamples && usage.first > 0 && usage.first !== saved ? usage.first : null;
+  const reconciled = reconcileSamples && markerText && previous !== counts;
+  if (reconcileSamples && (first ?? saved) !== null) counts = { ...counts, first: first ?? saved };
   if (!byCost && !byTokens) {
-    if (reconcileSamples && markerText && previous !== counts) return { marker: counts, reason: null };
+    if (reconciled || first !== null) return { marker: counts, reason: null };
     return null;
   }
   const marker = {
@@ -253,8 +261,26 @@ export function foldedReminder(fold, handoff, markerText, continuation = {}, rec
 // Retain the last known ID across missing observations, including a firing with no ID.
 const boundaryID = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\s\p{Cc}]/u.test(value);
 
+// The first call's context a whole history read saved in the marker's text, or null when none is saved or the text is no
+// marker: a positive safe integer only. The bridge reads it to decide whether a sample needs a first-page read.
+export function savedFirst(markerText) {
+  let marker;
+  try {
+    marker = JSON.parse(markerText);
+  } catch {
+    return null;
+  }
+  const first = marker?.first;
+  return Number.isSafeInteger(first) && first > 0 ? first : null;
+}
+
+// What the Stop hook does with a context sample, `{ tokens, boundary, model, first }`, when the whole history read
+// answered nothing, or null. The token ceiling reads `tokens` alone. The cost trigger reads the same handoffCost as a
+// whole read, as one call from the first call's context to `tokens`, on the reply's `model` and 5-minute cache, with
+// `handoff.resumeTokens` as B: `first` is the marker's, saved by an earlier whole read, else the sample's own from a
+// first-page read, which is used for this stop and never saved. With neither, only the ceiling applies.
 export function sampleReminder(sample, handoff, markerText, continuation = {}) {
-  if (handoff.mode === 'off' || !(handoff.maxTokens > 0)) return null;
+  if (handoff.mode === 'off') return null;
   if (!Number.isSafeInteger(sample?.tokens) || sample.tokens <= 0 ||
       (sample.boundary !== null && !boundaryID(sample.boundary))) return null;
   let previous;
@@ -263,16 +289,27 @@ export function sampleReminder(sample, handoff, markerText, continuation = {}) {
   } catch {
     return null;
   }
+  const saved = savedFirst(markerText);
+  const first = saved ?? (Number.isSafeInteger(sample.first) && sample.first > 0 ? sample.first : null);
+  const ceilingOn = handoff.maxTokens > 0;
+  if (!ceilingOn && first === null) return null;
   const known = boundaryID(previous?.boundary) ? previous.boundary : null;
   const boundary = sample.boundary ?? known;
   // A positive history count already includes a compaction whose ID may be new to us.
   const reset = boundary !== known && (known !== null || !(previous?.compactions > 0));
   const fired = !reset && Number.isSafeInteger(previous?.tokens) && previous.tokens > 0 ? previous.tokens : 0;
-  // A confirmed change invalidates both the old count and its cost backoff.
-  const marker = reset ? { boundary, tokens: fired } : { ...previous, boundary, tokens: fired };
-  if (sample.tokens < tokenCeiling(handoff.maxTokens, fired)) return boundary !== known ? { marker, reason: null } : null;
-  marker.tokens = tokensPassed(sample.tokens, handoff.maxTokens, fired);
-  return reminder(handoff, marker, sample.tokens, null, continuation);
+  // A confirmed change invalidates both the old count and its cost backoff, never the first call's context.
+  const marker = reset ? { boundary, tokens: fired, ...(saved === null ? {} : { first: saved }) } : { ...previous, boundary, tokens: fired };
+  const lastRatio = !reset && Number.isFinite(previous?.lastRatio) && previous.lastRatio > 0 ? previous.lastRatio : 0;
+  const model = typeof sample.model === 'string' ? sample.model : null;
+  const cost = first === null ? null
+    : handoffCost({ calls: 1, first, last: sample.tokens, model, oneHourCache: false }, { resumeTokens: handoff.resumeTokens });
+  const byCost = cost !== null && cost.breakEven !== null && cost.ratio >= nextRatio(handoff.costRatio, lastRatio, handoff.mode);
+  const byTokens = ceilingOn && sample.tokens >= tokenCeiling(handoff.maxTokens, fired);
+  if (!byCost && !byTokens) return boundary !== known ? { marker, reason: null } : null;
+  if (byTokens) marker.tokens = tokensPassed(sample.tokens, handoff.maxTokens, fired);
+  if (byCost) marker.lastRatio = cost.ratio;
+  return reminder(handoff, marker, byTokens ? sample.tokens : null, byCost ? cost : null, continuation);
 }
 
 function reminder(handoff, marker, tokens, cost, continuation) {

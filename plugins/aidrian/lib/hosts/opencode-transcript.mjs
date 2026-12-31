@@ -22,6 +22,7 @@ export function readClientUsage(client, sessionID) {
 }
 
 // Context can start at the last compaction. Only its completed tail measures current input size.
+// `model` is the reply's `providerID/id`, by append's checks, or null, which the cost model prices at its default.
 export function contextSample(messages) {
   const last = messages?.at(-1);
   if (last?.type !== 'assistant' || last.finish !== 'stop' || !name(last.id)) return null;
@@ -31,7 +32,8 @@ export function contextSample(messages) {
   const tokens = parts.reduce((sum, n) => sum + n, 0);
   const mark = messages.findLast(m => m?.type === 'compaction' && m.status === 'completed');
   if (!count(tokens) || !tokens || (mark && !name(mark.id))) return null;
-  return { tokens, boundary: mark?.id ?? null };
+  const model = name(last.model?.providerID) && name(last.model.id) ? `${last.model.providerID}/${last.model.id}` : null;
+  return { tokens, boundary: mark?.id ?? null, model };
 }
 
 function append(lines, message) {
@@ -66,6 +68,29 @@ export async function readTranscript(options) {
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
+// The context of the session's first call, from the first page alone, or null: the first projected call's input and
+// cache total. Every row of that page must pass the whole read's checks, an errored reply included; a cursor left is no
+// failure. A page with no call, or a first call measuring 0, is null too, never a guess. `options` are readTranscript's.
+export async function readFirstCall(options) {
+  const lines = [];
+  if (!await visitMessages({ ...options, firstPage: true }, message => append(lines, message))) return null;
+  return firstCallOf(lines.length ? `${lines.join('\n')}\n` : '');
+}
+
+// The context of the first call in readTranscript's lines, the input and cache total session-length.mjs reads as a
+// whole read's `first`, or null when they hold no call or it measures 0.
+export function firstCallOf(text) {
+  const row = text.split('\n').filter(Boolean).map(line => JSON.parse(line)).find(each => each.type === 'assistant');
+  const usage = row?.message.usage;
+  const first = usage ? usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens : 0;
+  return Number.isSafeInteger(first) && first > 0 ? first : null;
+}
+
+// readFirstCall through a supplied V2 message client, as readClientUsage reads.
+export function readClientFirst(client, sessionID) {
+  return readFirstCall({ sessionID, readPage: (query, signal) => client.message.list(query, { signal }) });
+}
+
 // Only a true result permits using the projection. Discard partial observations on failure.
 // A paginated projection may request one fresh visitor under the original limits.
 // `onStop(reason)`, when given, hears why a read that returns null stopped, once, from this pass itself:
@@ -75,7 +100,8 @@ export async function readTranscript(options) {
 // (MAX_PAGES read with a cursor left, whose page was never checked, or a recheck requested on the last page, which
 // no budget is left to start), and `error` for any other throw inside the read.
 // It changes no outcome: a throw or a rejected promise from it is ignored, and the read never waits for it.
-export async function visitMessages({ sessionID, readPage, ms = 1000, onStop }, visit, recheck) {
+// `firstPage` ends a read that passed its first page's checks there, with or without a cursor left.
+export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, firstPage = false }, visit, recheck) {
   const stop = (reason) => {
     try {
       // A listener's failure is not the read's: a returned promise is neither awaited nor left to reject unhandled.
@@ -117,6 +143,7 @@ export async function visitMessages({ sessionID, readPage, ms = 1000, onStop }, 
         if (!visit(message)) return stop('rejected');
       }
       if (performance.now() >= deadline) return stop('deadline');
+      if (firstPage) return true;
       const cursor = response.cursor?.next;
       if (cursor === null) {
         if (!recheck || !cursors.size) return true;

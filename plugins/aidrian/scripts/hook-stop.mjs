@@ -164,7 +164,8 @@ async function stopWithTranscript(input, project, config, host, reader) {
   const usage = input.usage_lines;
   let history = reader ? reader.size > 0 : typeof usage === 'string' && usage.length > 0;
   if (!history && (host.capabilities.contextSample !== true || !input.context_sample)) return;
-  const state = history ? resumeState(project, config) : null;
+  // The sample is priced with the same B as a whole read (sampleReminder), so both resolve it from the same state.
+  const state = resumeState(project, config);
   const workTools = host.capabilities.transcripts === false ? null : host.capabilities.workTools;
   let fold = reader && history && session.handoff.mode !== 'off' ? newUsageFold() : null;
   let resume = reader && history && state && workTools?.length ? newResumeFold(workTools) : null;
@@ -186,14 +187,15 @@ async function stopWithTranscript(input, project, config, host, reader) {
   }
   if (resume) recordResumeSample(state, input.session_id, resume.result);
   if (session.handoff.mode === 'off') return;
-  const handoff = history ? resolvedHandoff(session.handoff, state) : session.handoff;
+  const handoff = resolvedHandoff(session.handoff, state);
   const earlier = readOwnText(marker, MARKER_CAP);
   const decide = fold ? foldedReminder : history ? stopReminder : sampleReminder;
   const source = fold ?? (history ? usage : input.context_sample);
   // The route is read only on a stop that fires: on the background route it asks git for the base branch's config.
-  let reminder = decide(source, handoff, earlier, {}, host.capabilities.contextSample === true);
+  const samples = host.capabilities.contextSample === true;
+  let reminder = decide(source, handoff, earlier, {}, samples);
   if (!reminder) return;
-  if (reminder.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id));
+  if (reminder.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id), samples);
   writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
   if (reminder.reason) deny(reminder.reason);

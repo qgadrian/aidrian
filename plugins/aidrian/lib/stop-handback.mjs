@@ -223,7 +223,8 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
     const replies = later.filter((action) => action.kind === 'reply');
     return ![finalItems, ...replies.map((action) => itemsOf(action.text))].some((items) => items.some((item) => handsOver(item, pr, file)));
   });
-  if (!missing.length) return null;
+  // A path refusal still to hand over goes first; with none left, a route still to run is asked for.
+  if (!missing.length) return routed.length ? routeReason(routed[0], human) : null;
   return missing.length === 1 ? oneRefusal(missing[0], human) : severalRefusals(missing, human);
 }
 

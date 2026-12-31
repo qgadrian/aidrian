@@ -410,6 +410,14 @@ test('mergeHandBack sends back a held residual whose filing route the turn neith
   assert.equal(merge('Done.', [{ kind: 'gate', pr: 1450, path: null }]), null, 'a refusal with no route is not this branch');
 });
 
+test('mergeHandBack asks for a path refusal first, then for a route still to run once that refusal is handed over or sent back', () => {
+  assert.match(merge('Done.', [refused(), routed()]), /^This turn's `aidrian pr auto-merge` run refused #401 at its path check/u, 'the path refusal goes first');
+  assert.match(merge(ITEM, [refused(), routed()]) ?? '', /^This turn's `aidrian pr auto-merge` run refused #1450 for findings it holds/u, 'handed over, the route follows');
+  const pathBack = { kind: 'sent-back', text: `Stop hook feedback:\n[node hook-stop.mjs]: ${merge('Done.')}` };
+  assert.match(merge('Done.', [refused(), routed(), pathBack]) ?? '', /run refused #1450 for findings it holds/u, 'sent back, the route follows');
+  assert.equal(merge(ITEM, [refused(), routed(), { kind: 'push' }]), null, 'neither stands');
+});
+
 test('the Stop hook reads the filing route from the gate`s --json line in a Claude Code transcript', async (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stop-route-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));
@@ -443,6 +451,10 @@ test('the Stop hook reads the filing route from the gate`s --json line in a Clau
   assert.match(held.stderr, /run refused #1450 for findings it holds/u);
   assert.equal((await stop([...head, ...bash('f1', 'aidrian pr file-residuals 1450 --security --brief', '{"status":"brief"}', false)])).status, 0, 'the route ran');
   assert.equal((await stop([...head, ...bash('p1', 'git push origin HEAD', 'ok', false)])).status, 0, 'a fix was pushed');
+  assert.equal((await stop([...head, ...bash('p2', 'git -C . push origin HEAD', 'ok', false)])).status, 0, 'a push past a global option');
+  for (const [id, command] of [['l1', 'git log -1 -- push'], ['l2', 'git checkout push'], ['l3', 'echo git push']]) {
+    assert.equal((await stop([...head, ...bash(id, command, 'ok', false)])).status, 2, `${command} pushes nothing`);
+  }
 });
 
 test('the Stop hook asks for a refusal a continuation gets after the merge hand-back send-back, and not again for the first', async (t) => {

@@ -6,7 +6,7 @@ import { gateVerdicts } from './pr-auto-merge-verdicts.mjs';
 import { reviewEvidence, reviewPreflight } from './review-dispatch.mjs';
 import { readBodyCall, readPrCall } from './rules/github/pr-body.mjs';
 import { readWords, switchValue } from './rules/github/review-request.mjs';
-import { aidrianArgs, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, readGit, walkCommands } from './shell-lex.mjs';
 import { openTranscript, textLines } from './transcript-lines.mjs';
 import { promptEntry as humanPrompt } from './transcript-prompts.mjs';
 
@@ -58,8 +58,8 @@ function filingKind({ invocation }) {
   const words = aidrianArgs(invocation);
   return words?.[0]?.text === 'pr' && ['file-residuals', 'file-findings'].includes(words[1]?.text) ? words[1].text : null;
 }
-// Whether a walked command is a `git push`.
-const pushes = ({ invocation }) => invocation?.program === 'git' && invocation.args?.some((token) => token.text === 'push');
+// Whether a walked command is a `git push`: its subcommand, past git's global options, so `git log -- push` is none.
+const pushes = ({ segment }) => readGit(segment)?.subcommand === 'push';
 
 // The pull request number a word names, as `12`, `#12`, or a pull request URL; null for any other word.
 const PR_ARGUMENT = /^(?:#?(\d+)|https?:\/\/\S+\/pull\/(\d+)\/?)$/u;

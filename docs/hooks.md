@@ -3293,11 +3293,13 @@ earlier in the turn, is read there as well.
 <a id="merge-hand-back-route"></a>**A filing route not taken.** The same check sends back, once a pull request, a turn
 whose gate refused under `--json` with a `route` of kind `file-residuals` or `file-findings`, which files what holds the
 merge, when the turn after that refusal neither ran that filing (`aidrian pr file-residuals` or `aidrian pr
-file-findings`, of that kind and pull request, with no error) nor ran a `git push`. Such a session handed the Human a
+file-findings`, of that kind and pull request, with no error) nor ran a `git push`, read as git's subcommand past its
+global options, so `git log -- push` is none. Such a session handed the Human a
 merge it could still clear. The reason names the route's command, quoted as data, and the rule it keeps:
 the `orchestration` skill's `references/review-rules.md` § Disposition actions, where fixing and another round, or the
 filing route, come first and the hand-over last. A later gate of that pull request with no route, a merge of it, and its
-own send-back naming it end it. A path refusal of the turn is asked for first.
+own send-back naming it end it. A path refusal of the turn is asked for first; once each is handed over or sent back,
+a route still not taken is asked for.
 
 It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
 On Codex and OpenCode, where no transcript is read, the filing route has only the rule text behind it.

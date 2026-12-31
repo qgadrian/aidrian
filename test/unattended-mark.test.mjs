@@ -354,7 +354,7 @@ test('a subagent and a marked session may not erase the machine\'s local file by
     assert.equal((await run(session, `cat ${local}`, options)).status, 0, `${who}: a read`);
     for (const command of [`cp ${local} ${dir}/copy.json`, 'git clean -fd', 'git stash', 'F=notes.txt; rm "$F"']) assert.equal((await run(session, command, options)).status, 0, `${who}: ${command}`);
     // A copy that names a switch: a word after `--`, and an option's value, are no link flags.
-    for (const command of ['cp -- .aidrian.local.json -autoMergeSettings', 'cp -b -S -local .aidrian.local.json autoMerge.json']) {
+    for (const command of ['cp -- .aidrian.local.json -autoMergeSettings', 'cp -b -S -local .aidrian.local.json autoMerge.json', 'cp -- .aidrian.local.json -l']) {
       assert.equal((await run(session, command, options)).status, 0, `${who}: ${command}`);
     }
     assert.equal((await run(session, 'rm -f notes.txt', options)).status, 0, `${who}: another file`);

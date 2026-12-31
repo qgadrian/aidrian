@@ -1778,10 +1778,9 @@ test('a store in another checkout of the session`s repository is refused, as the
     layout: base => {
       const main = join(base, 'repo');
       mkdirSync(main, { mode: 0o700 });
-      const git = (...args) => execFileSync('git', args, { cwd: main, env: { ...process.env, AIDRIAN_TEST_GIT: 'real' }, stdio: 'ignore' });
-      git('init', '-q');
-      git('-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'init');
-      git('worktree', 'add', '-q', join(base, 'repo-wt'));
+      // process-proof: the gate's checkout list is git's own worktree listing, so the sibling must be a real linked worktree.
+      execFileSync('/bin/sh', ['-c', 'git init -q && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init && git worktree add -q "$1"', 'sh', join(base, 'repo-wt')],
+        { cwd: main, stdio: 'ignore' });
       return { directory: join(base, 'repo-wt'), state: join(main, 'state') };
     },
   });

@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { check, REASON, SHELL_NAMES } from '../plugins/aidrian/lib/rules/shell-init-install.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, pythonBrief, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-bash.mjs');
 const deny = (command) => assert.equal(check(command), REASON, `expected deny: ${command}`);
@@ -58,6 +59,30 @@ test('each shell of the shared list runs the command in its -c string, and a she
 test('each of the fifteen shells, as a literal list, runs the command in its -c string and is denied', () => {
   const shells = ['sh', 'bash', 'zsh', 'dash', 'ksh', 'mksh', 'fish', 'csh', 'tcsh', 'yash', 'nu', 'elvish', 'xonsh', 'pwsh', 'powershell'];
   for (const shell of shells) deny(`${shell} -c 'aidrian shell-init zsh --install'`);
+});
+
+test('denies an install or uninstall that an inline node or bun script runs through the CLI', () => {
+  // The interpreter's own text opens the refusal with the file-tool route; a script piped in from echo is the echo's.
+  const refused = (command) => {
+    const denied = check(command);
+    if (command.startsWith('echo ')) return assert.equal(denied, REASON, command);
+    assert.ok(denied?.startsWith('Blocked: this call names `aidrian shell-init --install` or `--uninstall` only in text'), command);
+    assert.ok(denied.endsWith(REASON.replace(/^Blocked: /u, '')), command);
+  };
+  for (const flag of ['--install', '--uninstall']) {
+    for (const command of inlineForms(cliScript(['shell-init', 'zsh', flag]))) refused(command);
+    for (const command of inlineForms(tableScript('shell-init.mjs', "commands['shell-init']", ['zsh', flag]))) refused(command);
+    // A script may list its words before its import.
+    for (const command of inlineForms(cliScriptWordsFirst(['shell-init', 'zsh', flag]))) refused(command);
+    for (const command of inlineForms(tableScriptWordsFirst('shell-init.mjs', "commands['shell-init']", ['zsh', flag]))) refused(command);
+  }
+  for (const command of [...inlineForms(cliScript(['shell-init', 'zsh'])), 'node -e "console.log(1)"']) allow(command);
+});
+
+test('a brief that quotes the install is told to use the file tool, and plain text carriers run', () => {
+  const quoted = 'Run aidrian shell-init zsh --install yourself';
+  assert.match(check(pythonBrief(quoted)) ?? '', /^Blocked: this call names .*write the file with the file tool instead/u);
+  for (const command of textOnly(quoted)) allow(command);
 });
 
 test('allows printing the function, other aidrian commands, and text that only names the command', () => {

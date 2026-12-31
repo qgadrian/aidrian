@@ -25,12 +25,12 @@
 // The repository is approvalTarget's: `--repo <owner>/<name>` when the command names one of this checkout's remotes, else
 // the one repository the checkout's remotes name. A checkout whose remotes name several needs the `--repo`.
 
-import { aidrianArgs, interpreterOf, walkCommands } from '../shell-lex.mjs';
+import { aidrianArgs, shellPlain, walkCommands } from '../shell-lex.mjs';
 import { findProject } from '../project.mjs';
 import { givenRepo, namesChange, originRepo, remoteRepos, repoName } from '../remotes.mjs';
 import { droveRun } from '../run-driver.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
-import { textDenial, unreadable } from './product-feedback-answer.mjs';
+import { namesCall, scriptNames, textDenial, textReason as sharedTextReason, textRoute, unreadable } from './product-feedback-answer.mjs';
 import { readTranscript, transcriptAnswers } from './review-extend.mjs';
 
 // What every in-session ask route says, as a clause and as a sentence: a Human away from the session, such as on a
@@ -221,7 +221,8 @@ export function check(command, { cwd = process.cwd(), input = {}, unattendedMark
   const judged = new Set();
   for (const entry of entries) {
     const { invocation, unread } = entry;
-    if (unread !== undefined && /\bpr\s+signoff\b/u.test(unread)) {
+    // Whole words, as namesSignoff reads them, so a pipe that names `pr signoff-status`, which only reads, still runs.
+    if (unread !== undefined && pipedSignoff(unread)) {
       const denied = refuse();
       if (denied) return denied;
       continue;
@@ -255,30 +256,24 @@ export function check(command, { cwd = process.cwd(), input = {}, unattendedMark
   // The shapes the word pass cannot read but the text names: xargs, parallel, npx, an interpreter, a variable or an
   // alias whose words hold the call (product-feedback-answer.mjs textDenial). No `--check` there is a dry run: only a
   // sign-off the word pass read can be one. Who may never sign off is refused wherever the command runs (refuse).
-  if (!textDenial(entries, judged, true, namesSignoff)) return null;
-  return scriptNames(entries, judged) ? textReason(refuse()) : refuse();
+  if (!textDenial(entries, judged, true, namesSignoff, { api: true })) return null;
+  return scriptNames(entries, judged, namesSignoff) ? textReason(refuse()) : refuse();
 }
 
-// Whether an interpreter's code or input, among the entries the word pass did not read, names a sign-off: text a script
-// may run or only quote, as xargs or npx, which run their words, never do.
-const scriptNames = (entries, judged) => entries.some((entry) => !judged.has(entry) && interpreterOf(entry.invocation.program)
-  && namesSignoff([...entry.segment.map((token) => token.text), ...entry.inputs].join(' ')));
+// The file-tool route a sign-off named only in an interpreter's text opens with (product-feedback-answer.mjs textRoute),
+// and the refusal `denied` behind it, for text meant to record one. Text piped into a shell keeps `denied` alone.
+export const TEXT_ROUTE = textRoute('`aidrian pr signoff`', 'it records no sign-off');
+export const textReason = (denied) => sharedTextReason(denied, TEXT_ROUTE, 'record a sign-off');
 
-// How a refusal opens when the rule found the sign-off only in text it cannot read as commands: a background session
-// that rewrote its handoff brief with a Python heredoc, whose text quoted the command for the Human, was told only to
-// stop and report, retried, and then split the words to get past the rule. Its first instruction is the one for text
-// that only quotes the command, which goes in a file the file tool writes, as this rule does not read it; the
-// sign-off's own refusal follows, for text meant to record one.
-export const TEXT_ROUTE =
-  'Blocked: this call names `aidrian pr signoff` only in text this rule cannot read as commands, an interpreter\'s code or input, such as a script in a heredoc, which may run it. ' +
-  'When that text only quotes the command, as a brief or a body for the Human does, it records no sign-off: write the file with the file tool instead, which this rule does not read, and go on; never split or respell the command to get past this rule.';
-
-// The refusal `denied` for a sign-off named only in such text: TEXT_ROUTE, then `denied` for text meant to record one.
-// Text piped into a shell is a command the shell runs, and keeps the sign-off's refusal alone.
-export const textReason = (denied) => (denied ? `${TEXT_ROUTE} When the text is meant to record a sign-off, it is refused: ${denied.replace(/^Blocked: /u, '')}` : denied);
-
-// Whether one command's words name a sign-off call: aidrian, then `pr signoff`.
-const namesSignoff = (text) => /\baidrian\b[\s\S]*\bpr\s+signoff\b/u.test(text);
+// Whether one command's words name a sign-off call: aidrian, then `pr signoff`, as words or a script's list of them,
+// or `signoff` after the plugin's pr.mjs, whose command table holds it.
+const namesSignoff = (text) => namesCall(text, ['pr', 'signoff'], 'pr.mjs');
+// Shell words split on whitespace alone: the shared matcher's commas and quotes read a script's word list, and in a
+// shell they are data, as in `jq -n '["pr", "signoff"]'`. The text is read as the shell reads its words first
+// (shell-lex shellPlain): a line continuation goes, backslash and newline both, then quote and backslash characters,
+// so `"pr" "signoff"`, `p'r' sign''off`, and `sign\<newline>off` are the same call.
+const PIPED_SIGNOFF = /(?<![\w-])pr\s+signoff(?![\w-])/u;
+const pipedSignoff = (text) => PIPED_SIGNOFF.test(shellPlain(text));
 
 // Whether a walked command's program is a word the shell builds at run time.
 const dynamicProgram = ({ program, args }) => /[$`]/u.test(program) || (program === '' && args.length > 0);

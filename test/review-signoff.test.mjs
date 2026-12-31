@@ -9,6 +9,7 @@ import test from 'node:test';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
 import { transcriptAnswers } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { check, REASON, signoffMiss, SUBAGENT_REASON, TEXT_ROUTE, textReason, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 // A deny of the sign-off: REASON, and after it the miss, when the session holds answers to go by.
 const denies = (got, why = '') => assert.ok(typeof got === 'string' && got.startsWith(REASON), `${why}: ${got}`);
@@ -362,6 +363,42 @@ test('a deny after the Human answered names the nearest miss', (t) => {
   assert.match(miss(accept, [{ 'o/r#9 at abc1234: ui/fit?': 'Not yet' }]), /the Human picked "Not yet"/u);
   execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/up/r.git'], { cwd });
   assert.match(miss(accept, good), /remotes name more than one repository: end the command with `--repo <owner>\/<name>`/u);
+});
+
+// A script that imports the CLI writes the words as a list, quoted and apart by commas, not by spaces alone.
+test('a sign-off an inline node or bun script runs through the CLI is refused, and one that signs nothing runs', (t) => {
+  const cwd = project(t);
+  // A script piped in from echo is the echo's text, which no interpreter's own words hold, so it keeps the plain refusal.
+  for (const command of [...inlineForms(cliScript(['pr', 'signoff', '9', '--last'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['signoff', '9', '--last'])),
+    // A script may list its words before its import.
+    ...inlineForms(cliScriptWordsFirst(['pr', 'signoff', '9', '--last'])), ...inlineForms(tableScriptWordsFirst('pr.mjs', 'commands.pr', ['signoff', '9', '--last']))]) {
+    assert.equal(check(command, { cwd }), command.startsWith('echo ') ? REASON : textReason(REASON), command);
+  }
+  for (const command of [...inlineForms(cliScript(['pr', 'review', '9'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['review', '9'])),
+    // `signoff-status` only reads the sign-offs: the hyphen goes on past `signoff`.
+    ...inlineForms(cliScript(['pr', 'signoff-status', '9'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['signoff-status', '9'])), 'node -e "console.log(1)"']) {
+    assert.equal(check(command, { cwd }), null, command);
+  }
+  for (const command of textOnly('Run aidrian pr signoff 9 --last yourself')) assert.equal(check(command, { cwd }), null, command);
+});
+
+// The check of text piped into a shell matched `signoff` before the hyphen, so `signoff-status`, which only reads, was refused.
+test('a shell fed text refuses a sign-off and runs `signoff-status`, whose hyphen goes on past `signoff`', (t) => {
+  const cwd = project(t);
+  assert.equal(check('echo "aidrian pr signoff 9 --last" | bash', { cwd }), REASON);
+  assert.equal(check('echo "aidrian pr signoff-status 9" | bash', { cwd }), null);
+  // Commas and quotes between the words are a script's data in a shell, not a command, so JSON that lists them runs.
+  assert.equal(check(`cat <<'EOF' | bash\njq -n '["pr", "signoff"]'\nEOF`, { cwd }), null);
+  // The shell drops quotes and backslashes from a word, so quoted or split words still name the call, for a subagent too.
+  for (const command of [`echo '"$AIDRIAN" "pr" "signoff" 9' | bash`, `echo '$AIDRIAN "pr" signoff 9' | bash`, `echo "\\$AIDRIAN p'r' sign''off 9" | bash`]) {
+    assert.equal(check(command, { cwd }), REASON, command);
+    assert.equal(check(command, { cwd, input: { agent_id: 'a1' } }), SUBAGENT_REASON, command);
+  }
+  // The shell drops a line continuation, backslash and newline both, before it splits words.
+  for (const command of [`cat <<'EOF' | bash\n$AIDRIAN pr \\\nsignoff 9\nEOF`, `cat <<'EOF' | bash\n$AIDRIAN pr sign\\\noff 9\nEOF`]) {
+    assert.equal(check(command, { cwd }), REASON, command);
+  }
+  assert.equal(check(`cat <<'EOF' | bash\n$AIDRIAN pr \\\nsignoff-status 9\nEOF`, { cwd }), null);
 });
 
 // A subagent has no answer route: it is told to hand the question to its dispatcher, rather than retry.

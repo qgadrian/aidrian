@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { check, REASON } from '../plugins/aidrian/lib/rules/decisions-set.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, pythonBrief, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-bash.mjs');
 const SUBAGENT = { agent_id: 'agent-1' };
@@ -46,6 +47,34 @@ test('a subagent cannot settle or undo a decision, however it runs aidrian', (t)
   for (const command of ['aidrian decisions list', 'aidrian decisions resolve --vocab', 'echo "aidrian decisions set a confirmed"', 'echo "aidrian decisions undo a"', 'grep "decisions set" docs/hooks.md', 'node other.mjs decisions set a confirmed']) {
     assert.equal(check(command, { cwd, input: SUBAGENT }), null, command);
   }
+});
+
+test('a subagent cannot settle or undo a decision through an inline node or bun script that runs the CLI', (t) => {
+  const cwd = project(t);
+  // The interpreter's own text opens the refusal with the file-tool route; a script piped in from echo is the echo's.
+  const refused = (command) => {
+    const denied = check(command, { cwd, input: SUBAGENT });
+    if (command.startsWith('echo ')) return assert.equal(denied, REASON, command);
+    assert.ok(denied?.startsWith('Blocked: this call names `aidrian decisions set` or `undo` only in text'), command);
+    assert.ok(denied.endsWith(REASON.replace(/^Blocked: /u, '')), command);
+  };
+  for (const words of [['decisions', 'set', 'refund-copy', 'confirmed'], ['decisions', 'undo', 'refund-copy']]) {
+    for (const command of inlineForms(cliScript(words))) refused(command);
+    for (const command of inlineForms(tableScript('decisions-cli.mjs', 'commands.decisions', words.slice(1)))) refused(command);
+    // A script may list its words before its import.
+    for (const command of inlineForms(cliScriptWordsFirst(words))) refused(command);
+    for (const command of inlineForms(tableScriptWordsFirst('decisions-cli.mjs', 'commands.decisions', words.slice(1)))) refused(command);
+  }
+  for (const command of [...inlineForms(cliScript(['decisions', 'list'])), ...inlineForms(tableScript('decisions-cli.mjs', 'commands.decisions', ['list'])), 'node -e "console.log(1)"']) {
+    assert.equal(check(command, { cwd, input: SUBAGENT }), null, command);
+  }
+});
+
+test('a subagent writing a brief that quotes the decision command is told to use the file tool, and plain text carriers run', (t) => {
+  const cwd = project(t);
+  const quoted = 'Run aidrian decisions set refund-copy confirmed';
+  assert.match(check(pythonBrief(quoted), { cwd, input: SUBAGENT }) ?? '', /^Blocked: this call names .*write the file with the file tool instead/u);
+  for (const command of textOnly(quoted)) assert.equal(check(command, { cwd, input: SUBAGENT }), null, command);
 });
 
 test('the main session, with no agent_id, runs it, and outside a project the rule is off', (t) => {

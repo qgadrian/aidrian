@@ -74,7 +74,10 @@ Write the round's report for chat:
 **Resolved since the last round:** <ids>.
 
 Reviewed by <agents>. Regression check clean on <n> files. Not reviewed: <each left-out file and why>.
+Review bot: <login>, not in this round; the pr-review-loop skill with --await-codex owns its pass.
 ```
+
+- The `Review bot:` line stands whenever SKILL.md step 4 printed it in the plan, and only then.
 
 - The table lists `fix_now` findings whose status is `open` or `blocked`.
 - A low finding that cites a project rule is `fix_now`, in the table. Open `drop_unless_cited` and `acceptable_as_is`

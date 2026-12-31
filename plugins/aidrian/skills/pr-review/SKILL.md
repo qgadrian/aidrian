@@ -73,6 +73,10 @@ Count the files and the changed lines that remain:
 - One owner per area. At most four agents review at the same time.
 
 Print the plan with the reason for each agent before the first dispatch.
+The review bot is outside this skill: it never asks it. When the default branch's config.json `github.reviewer` is not
+`null` or `"none"`, unset meaning the default bot, the plan and the round's report each name that bot in one line,
+`Review bot: <login>, not in this round; the pr-review-loop skill with --await-codex owns its pass`,
+so no round reads as the whole review while the bot has not passed the head.
 
 ## 5. Gates
 

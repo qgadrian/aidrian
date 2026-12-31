@@ -1177,3 +1177,30 @@ test('product ledger: a malformed citation beside a passing one does not void a 
   const dead = await d.check(productLedger({ cross: [{ ...cross[0], citations: [bad] }], ruling: decision({ tested: [...tested({ A: 1, B: 1 }, ['B']), { of: 'U1', citation: 0, supports: false, reason: 'r' }] }) }));
   assert.equal(dead.status, 1, 'a point left with no passing citation still goes stale');
 });
+
+// A sound ruling on an incomplete ballot answers the wrong question: before round 1 the coordinator lists every delivery
+// surface and checks each option's outcome against what the review engine can record (lesson fb87e639). The residual
+// outcome is named by the dispositions the table accepts, so a table change that adds or drops one fails here.
+test('decide mode checks the ballot before round 1: every surface, and a residual only where the table accepts one', async () => {
+  const decideText = quorumTexts['modes/decide.md'].replace(/\s+/gu, ' ');
+  const ballot = decideText.slice(decideText.indexOf('## Ballot check'), decideText.indexOf('## Positions and roles'));
+  assert.ok(decideText.indexOf('## Ballot check') > decideText.indexOf('## Question file'), 'decide.md has a Ballot check after Question file');
+  for (const sentence of [
+    'Before round 1, show the Human two lists',
+    'A surface no option uses and the question does not rule out is a missing option.',
+    'One that mechanism cannot record is no option.',
+    'never change the ballot without an answer.',
+  ]) assert.ok(ballot.includes(sentence), `Ballot check: ${sentence}`);
+  assert.ok(decideText.includes('After the ballot check, a run asks at most one question'), 'the one-question rule leaves room for the ballot check');
+  const { decideDisposition, loadTable } = await import('../plugins/aidrian/lib/finding-disposition.mjs');
+  const table = loadTable();
+  const blocking = new Set(['fix_now', 'drop_unless_cited']);
+  const accepting = new Set([table.botSourceWithoutAxis]);
+  for (const severity of table.severities) for (const likelihood of table.likelihoods) for (const affects of table.affects)
+    for (const cost of table.costs) for (const source of [{}, { source: 'bot', round: table.lateRoundFrom }]) {
+      const { disposition } = decideDisposition({ severity, likelihood, affects, cost, ...source }, table);
+      if (!blocking.has(disposition)) accepting.add(disposition);
+    }
+  const named = [...ballot.matchAll(/it prints `([a-z_]+)` or `([a-z_]+)`/gu)].flatMap((m) => [m[1], m[2]]);
+  assert.deepEqual(new Set(named), accepting);
+});

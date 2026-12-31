@@ -4986,8 +4986,11 @@ its checks passed, whose token reaches the process in its environment alone
 ([The gate makes the call](../handoff.md#the-gate-makes-the-call)). No agent gate reads shell text for this call.
 That process makes one write, `POST /api/session/<id>/compact` with
 `{"id": "msg_…", "delivery": "queue"}`, which the schema describes as delivered once the agent finishes its current
-work, and `serviceCall` accepts no other: a create, a prompt, or any other name answers `invalid` before the record is
-read. The route, its body and its answer, a `compaction` item naming the session, were read from the service's own
+work, and `compactSession` asks `serviceCall` for no other. `serviceCall` answers `invalid`, before the record is read,
+for a name it does not make or a request out of shape, and `ungranted` for any of its four writes (compact, and the
+[background route](#the-background-route)'s create, prompt and interrupt) without the grant for that session and
+operation key (`lib/hosts/opencode-grants.mjs`); with it, the write proceeds.
+The route, its body and its answer, a `compaction` item naming the session, were read from the service's own
 `/openapi.json` on 2.7.0.
 On OpenCode 2.7.0, on 2026-12-30, the call ran once against the running service, on a throwaway session made for it
 with no history and a model of no provider, so nothing it started could call a model; it was deleted after (`204`, then
@@ -5048,11 +5051,13 @@ create returned (`identify`), so a first message whose answer is lost leaves a s
 when it cannot file both, no message is sent and nothing started. A first message
 is surely not taken only when the service client says nothing it sent can have been acted on (`sent: false`, as for a
 401 or a 404); a 500, an answer too large, a timeout or a lost answer is sent once more, and when the second try fails
-too, even before it sends, as without a grant, the start is uncertain: its pending mark and launch claim stay, it
-keeps no start record, and the chain floor and unattended mark already filed under the session's id outlast the
-pending mark's 5 minutes and hold for their 30 days, so the session stays held and custody fails closed: the adapter
-reads no typed prompt (`humanPrompt`), so attaching with `opencode --session <id>` and typing leaves the hold in place
-until they expire. The gate's line names `opencode session list` and `opencode --session <id>` for finding it.
+too, even before it sends, as without a grant, the start is uncertain: its pending mark stays for its 5 minutes, and
+it keeps no start record, so custody, which moves only to a session the parent's start record names, never moves to
+it. The chain floor and the unattended mark already filed under the session's id each hold it for 30 days: the
+adapter reads no typed prompt (`humanPrompt`), so attaching with `opencode --session <id>` and typing leaves the mark
+in place until it expires. The launch claim is kept and never expires by itself; once no gate or session can still
+run, the Human removes it as [Recovering an unresolved start](../handoff.md#recovering-an-unresolved-start) says. The
+gate's line names `opencode session list` and `opencode --session <id>` for finding it.
 
 Read on OpenCode 2.7.0, 2026-12-30, from the service's own `/openapi.json` and one disposable session, created with
 `resume: false` so that no agent ran and then deleted:
@@ -5545,7 +5550,8 @@ OpenCode refused keeps every replacement below. `test/configured-merge.test.mjs`
   its own that nothing here can start, and there is no partial outcome to report.
   The body states that the Human attends every phase and answers what the shared steps would have settled for
   themselves, that the pull request stays a draft because marking it ready is a publication and the Human's step,
-  and that no brief written in the session resumes by itself, so the report is what a resume reads. Who merges is
+  and that a brief written in the session goes on by itself only by the handoff's own route, a fresh session on the
+  background route or this one compacted in place on the compact route, so the report is what a resume reads. Who merges is
   stated as a condition on the host, never as a session: a merge needs a checkout on a host that delivers the
   merge guard, Claude Code or Codex, and because `issue-implement` can publish a draft from here, the session
   that opened the pull request may be the one forbidden to merge. `test/opencode-autopilot-body.test.mjs` pins
@@ -5910,7 +5916,8 @@ On OpenCode 2.6.7 the skill description run printed
   Add `--checked` to send a synthetic brief from the output of `aidrian handoff verify`
   with that instruction. The terminal history and loopback request must match the full prompt.
   A changed copy leaves the new root open but empty, with no model request. Scripted keys
-  cannot establish human consent. Automatic continuation remains disabled.
+  cannot establish human consent. This probe does not exercise the handoff's
+  [automatic continuation](#automatic-continuation).
   `lesson-triage` is now offered, as a [replaced body](#attended-skills) that reads the inbox and records only the
   two ends needing no written reason, and so is `autopilot`, whose body stops at the draft. `project-autopilot`
   remains unavailable unless installed separately. [Startup reminders](../hooks.md) also give read-only commands:

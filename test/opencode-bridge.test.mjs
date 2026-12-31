@@ -25,6 +25,7 @@ import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { MAX_BYTES as SERVICE_MAX_BYTES, READ_MS as SERVICE_READ_MS, readServiceUsage } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { HELD_BUDGET_MS } from '../plugins/aidrian/lib/deadline.mjs';
 import { sectionLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
@@ -3712,33 +3713,75 @@ test('a declared client whose read fails still sends the context sample, and the
 
 // The running service, as the bridge reads it with no client of its own: a record in a state folder of the case's own,
 // and a loopback route behind the header the record's password makes. `answer(sessionID, url)` gives a page, a status
-// number, or `{ page, delay }`. `record: false` writes no record, so the state folder names no service at all.
+// number, `{ page, delay }`, `{ hold: true }`, which answers nothing until the case ends, or `{ destroy: true }`, which
+// closes the connection before any answer, as a service that stopped mid-request does. `received(n)` resolves once
+// `n` requests have reached the handler, and `holding()` says how many it holds unanswered. `record: false` writes no
+// record, so the state folder names no service at all.
 const SERVICE_PASSWORD = 'fixture-service-password';
 async function fixtureService(t, answer, { record = true } = {}) {
   const asked = [];
   const header = `Basic ${Buffer.from(`opencode:${SERVICE_PASSWORD}`).toString('base64')}`;
   const timers = new Set();
+  const held = new Set();
+  const waiters = [];
   const service = createServer((request, response) => {
     const url = new URL(request.url, 'http://fixture');
     asked.push(`${url.pathname}${url.search}`);
+    for (const waiter of waiters.filter((one) => asked.length >= one.n)) {
+      waiters.splice(waiters.indexOf(waiter), 1);
+      waiter.resolve();
+    }
     if (request.headers.authorization !== header) return response.writeHead(401).end('{}');
     const reply = answer(url.pathname.split('/')[3], url);
     if (typeof reply === 'number') return response.writeHead(reply).end('{}');
+    if (reply.destroy) return request.socket.destroy();
+    if (reply.hold) return held.add(response);
     const send = () => response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(reply.page ?? reply));
     if (!reply.delay) return send();
     const timer = setTimeout(() => { timers.delete(timer); send(); }, reply.delay);
     timers.add(timer);
   });
   await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    for (const timer of timers) clearTimeout(timer);
-    return new Promise((resolve) => service.close(resolve));
-  });
+  // Ends the service once, whoever asks first: a case that fails mid-read, or the test's own end.
+  let closed;
+  const close = () => {
+    closed ??= new Promise((resolve) => {
+      for (const timer of timers) clearTimeout(timer);
+      for (const response of held) response.destroy();
+      service.close(() => resolve());
+      service.closeAllConnections();
+    });
+    return closed;
+  };
+  t.after(close);
+  const received = (n) => (asked.length >= n ? Promise.resolve() : new Promise((resolve) => waiters.push({ n, resolve })));
   const state = mkdtempSync(path.join(ROOT, 'bridge-service-'));
   mkdirSync(path.join(state, 'opencode'));
   const file = path.join(state, 'opencode', 'service.json');
   if (record) writeFileSync(file, JSON.stringify({ id: 'svc', version: '2.7.0', url: `http://127.0.0.1:${service.address().port}`, pid: 1, password: SERVICE_PASSWORD }));
-  return { asked, state, file, env: { ...HOOK_ENV, XDG_STATE_HOME: state } };
+  return { asked, received, holding: () => held.size, close, state, file, env: { ...HOOK_ENV, XDG_STATE_HOME: state } };
+}
+
+// The service read's own deadline on demand: the reader's one timer of READ_MS is kept as it is set, and `fire()` runs
+// the newest one now, as if its ten seconds had passed, so a case reaches the deadline only after the service holds its
+// request. Every other timer is untouched, the request's own bound included. `restore()` puts setTimeout back.
+function readDeadline() {
+  const original = globalThis.setTimeout;
+  const pending = [];
+  globalThis.setTimeout = (fn, ms, ...rest) => {
+    const handle = original(fn, ms, ...rest);
+    if (ms === SERVICE_READ_MS) pending.push({ handle, fire: () => fn(...rest) });
+    return handle;
+  };
+  return {
+    fire() {
+      const timer = pending.pop();
+      assert.ok(timer, 'the reader set its deadline');
+      clearTimeout(timer.handle);
+      timer.fire();
+    },
+    restore() { globalThis.setTimeout = original; },
+  };
 }
 
 // A finished reply as the service's message route lists it, with its usage and a body the projection must drop.
@@ -3789,16 +3832,26 @@ test('the service read keeps the route`s ten-second deadline, not the in-process
 // The trigger that works today survives every way the service read answers nothing. Driven through the idle call and
 // the real Stop hook, for the reason the declared-client case above gives. The errored, tokenless reply is the accepted
 // residual of docs/providers/opencode.md: the reader refuses it, so the read answers nothing and only the ceiling fires.
+// The stopped service takes the idle's request and closes its connection before any answer. The deadline case holds
+// its request unanswered and, once the service has it, fires the reader's own ten-second timer, so it runs in
+// milliseconds; the byte budget is a page exactly one byte past MAX_BYTES. Each `reason` is checked at the reader itself
+// after the idle, so the case fails if its fixture stopped producing the failure it names.
 test('a service read that answers nothing still sends the context sample, and the real ceiling fires on it', { skip: WITHOUT_POSIX }, async (t) => {
+  const page = { data: [serviceReply('msg_a', 10000)], cursor: { next: null }, pad: '' };
+  const tooLarge = { ...page, pad: 'x'.repeat(SERVICE_MAX_BYTES + 1 - Buffer.byteLength(JSON.stringify(page))) };
+  assert.equal(Buffer.byteLength(JSON.stringify(tooLarge)), SERVICE_MAX_BYTES + 1, 'the page is one byte past the budget');
   const failures = {
     unauthorized: { record: { password: 'not-the-service-password' } },
     'not-found': { answer: () => 404 },
     refused: { answer: () => 500 },
     'errored reply': { answer: () => ({ data: [{ id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } }, serviceReply('msg_a', 10000)], cursor: { next: null } }) },
     'no record': { record: false },
+    stopped: { answer: () => ({ destroy: true }), reason: 'unreachable' },
+    'past the deadline': { answer: () => ({ hold: true }), deadline: true, reason: 'deadline' },
+    'past the byte budget': { answer: () => tooLarge, reason: 'too-large' },
   };
   const scripts = path.join(PLUGIN, 'scripts');
-  for (const [name, { answer = () => assert.fail('no request'), record = true }] of Object.entries(failures)) {
+  for (const [name, { answer = () => assert.fail('no request'), record = true, deadline = false, reason }] of Object.entries(failures)) {
     const directory = guardedCheckout(`service-failed-${name.replace(/\W/gu, '-')}`);
     writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
     const service = await fixtureService(t, answer, { record: record !== false });
@@ -3809,8 +3862,35 @@ test('a service read that answers nothing still sends the context sample, and th
     const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 9000, cache: { read: 1000, write: 0 } } };
     const context = fakeContext({ sessions: { ses_failed: { location: { directory } } }, messages: { ses_failed: [reply] } });
     const { calls, idle } = await stopBridge(`service-failed-${name.replace(/\W/gu, '-')}`, { context, spawn: realStop(scripts), scripts, env: service.env });
-    await idle('ses_failed');
-    assert.equal(service.asked.length, record === false ? 0 : 1, `${name}: the service was asked, unless there is none`);
+    const timer = deadline ? readDeadline() : null;
+    // A read whose deadline the case fires only once the service holds its `n`th request. A read that ends first, one
+    // that never asked the service or whose request never reached it, fails the case there, so it never waits on a
+    // receipt that cannot come.
+    const settled = async (n, read) => {
+      const reading = read();
+      if (timer) {
+        const first = await Promise.race([service.received(n).then(() => 'received'), reading.then(() => 'ended', () => 'ended')]);
+        assert.equal(first, 'received', `${name}: the read reached the service before it ended`);
+        assert.equal(service.holding(), n, `${name}: the service holds the request unanswered when the deadline fires`);
+        timer.fire();
+      }
+      return reading;
+    };
+    let askedAtIdle;
+    try {
+      await settled(1, () => idle('ses_failed'));
+      askedAtIdle = service.asked.length;
+      if (reason) {
+        const read = await settled(2, () => readServiceUsage('ses_failed', { env: service.env }));
+        assert.equal(read.reason, reason, `${name}: the fixture fails the read as ${reason}`);
+        // The budget's page is refused unread at the client, not decoded and then refused by the reader's own count.
+        if (reason === 'too-large') assert.deepEqual([read.pages, read.bytes], [0, 0], `${name}: the page past the budget was never read`);
+      }
+    } finally {
+      timer?.restore();
+      await service.close();
+    }
+    assert.equal(askedAtIdle, record === false ? 0 : 1, `${name}: the service was asked, unless there is none`);
     assert.equal(sent(calls[0]).usage_lines, undefined, `${name}: a read that answered nothing supplies no lines`);
     assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null }, `${name}: the sample survives the failed read`);
     assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, `${name}: and session.handoff.maxTokens fires on it`);

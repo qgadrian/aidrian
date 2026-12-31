@@ -1,10 +1,14 @@
 // A single-use grant for a host service write that only a gate makes, checked at the write itself, so the helper that
-// makes the write refuses however it is invoked. The handoff gate issues one for the compact route once its own checks
-// passed (handoff-continue.mjs compactInPlace), bound to the gate's session and the write's message id, and the service
-// module's compact call takes it before it reads the service record (hosts/opencode-service.mjs serviceCall).
+// makes the write refuses however it is invoked. The handoff gate issues one once a route's own checks passed, bound to
+// one session and the write's operation key (handoff-continue.mjs granter): the compact route's compact of the gate's
+// own session (compactInPlace), and the background route's create and first prompts of the session it starts
+// (startGranter) and its interrupt of that session alone. The key, in the `message` field, is the compaction's raw
+// message id for compact, `prompt:<message id>` for a prompt, and the literals `create` and `interrupt` for those two
+// (hosts/opencode-grants.mjs grantKey). The service module's call takes it before it reads the service record
+// (hosts/opencode-service.mjs serviceCall).
 //
 // The grant is a random token. Its file, owner-only in an owner-only folder (`<state root>/grants/`, grantFolder), is
-// named by the token's SHA-256 and holds the session, the message id and when it expires, never the token itself. The
+// named by the token's SHA-256 and holds the session, the operation key and when it expires, never the token itself. The
 // token and the folder travel only in the environment of the one process that makes the write (GRANT_ENV,
 // GRANT_FOLDER_ENV), never as an argument a process listing shows, and nothing here prints the token. Taking a grant
 // renames its file away first, so only one taker can win it, and deletes it whatever the answer, so a token works

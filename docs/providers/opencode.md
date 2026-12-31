@@ -2721,11 +2721,12 @@ temporary home. The loopback model and its connections close even on failure.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
-  [session guards](#optional-session-guards) on, not even that runs from a guarded tool: the guard scripts were in the
-  same folder, and a blocking route refuses a call whose script is missing (the `run` row under
+  [session guards](#optional-session-guards) on and a blocking route that registered, not even that runs from a guarded
+  tool: the guard scripts were in the same folder, and that route refuses a call whose script is missing (the `run` row under
   [Troubleshooting](#troubleshooting)), so such a session runs no command at all **while those scripts are missing**:
   the files back at that path are enough, and nothing has to be loaded again for the next call to reach the guard.
-  This repository's own install asks for session guards, so its sessions are among those. The command is also all that such a copy brings back: the
+  This repository's own install asks for session guards, so its sessions are among those whenever that registration
+  succeeded; a route that never registered refuses nothing. The command is also all that such a copy brings back: the
   bridge still names the evicted scripts, so this session's own hooks go on reporting `missing` — no ledger row, no
   root Stop check — and a command that answers is no evidence that the session's records or checks recovered, which its
   report has to say. A session with no vendored checkout reports that it cannot run the plugin's commands, and reports
@@ -5032,7 +5033,9 @@ contained: the receipt has exactly one reader, this row, and no host declares `c
 receipt, since all three stand-in lifts at the round cap route through the judge's host check and declaring both would
 let one forged record recompose every stand-in at once. This repository's own
 [working agreement](../working-agreement.md) adds no rule of its own here: its sessions merge from this host through
-`pr-auto-merge` on the gate's exit 0, as on the other hosts, and report the reviewed head where it refuses.
+`pr-auto-merge` on the gate's exit 0, as on the other hosts. A refusal the session can clear, such as a timed-out read
+or a pending check, it retries or clears; it reports the reviewed head only where the refusal needs Adrian's review,
+such as a guarded path or a settled bot answer.
 
 **Observed once, on a real host.** Before this, every permitting case rested on fixtures, because this repository's own
 install then asked for no session guards. One recorded trial on OpenCode 2.6.7 (darwin 25.6.0, plugin 0.179.2, a disposable
@@ -5101,7 +5104,8 @@ as a message with the error `provider.no-route`, and the session went idle with 
 Still unobserved: whether, during a turn, the compaction lands before the turn's last model call or after it, and
 whether a session whose compaction succeeds goes on by itself, since this probe ran no turn and its compaction failed.
 
-**A machine's merge consent is writable from here.** This host merges nothing, but the switch that opts a machine in,
+**A machine's merge consent is writable from here.** A default install, which asks for no session guards, merges
+nothing from this host, and one whose guards registered merges only on the gate's exit 0, but the switch that opts a machine in,
 `github.autoMerge` in `.aidrian.local.json` ([auto-merge](../config.md#auto-merge)), is one file in the checkout, and
 with tool gates off it is a file like any other here. So an OpenCode session can write back a switch someone withdrew,
 and on a machine that also runs Claude Code or Codex those sessions then read it as this machine's consent and merge
@@ -5347,8 +5351,10 @@ one consistent host version throughout each run.
   receipt of the approved commit is no receipt for this one. The approval is scripted, as every verdict here is;
   what this shows is that the head an approval names is the only head it counts for.
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
-  `human_merge` line, and tests cover it without a host. Whether a merge follows is the gate's answer either way, as
-  the next item says.
+  `human_merge` line, and tests cover it without a host. The gate refuses such a head with `trust: bot`
+  (`lib/pr-auto-merge.mjs`), whatever its host row says, so a settled bot answer that counts for the current head
+  leaves the merge to a person: a guard receipt does not clear it, and a session reports that head rather than
+  asking the gate again in the hope it will.
 - `aidrian pr auto-merge` refuses a detected OpenCode session for its host in every state but one: a guard of the setup
   now running must have judged a call of the session within ten minutes ([the host row](#the-merge-gates-host-row)),
   which needs session guards and a setup that registered. Every other precondition of the gate still decides.
@@ -5469,11 +5475,16 @@ one consistent host version throughout each run.
   `harness-setup`, `persona-audit-triage`, `skill-writer`, `pr-auto-merge` or `pr-merge-when-green` the same way.
   OpenCode's `autoinvoke: false` omits these skills from initial
   guidance. A model that knows an ID can still load it. Start only on a person's explicit request.
+  On an install whose session guards registered, `pr-auto-merge` and `pr-merge-when-green` are the exception: each
+  arrives as its shared steps under a notice that names the gate (`deliveryFor` in `opencode/install.mjs`), and
+  `pr-auto-merge` keeps its shared automatic invocation, while `pr-merge-when-green` stays manual-only by its own
+  `disable-model-invocation`.
   Keep the original approval steps. Export `aidrian-planning-agent` for planning and
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
   Review decisions only in the main session, with a person's answer for each change and
   `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
-  Stop if a required role or private file delivery is unavailable. Merge and unattended runs stay disabled.
+  Stop if a required role or private file delivery is unavailable. On a default install, merge and unattended runs
+  stay disabled; on one whose guards registered, the gate decides each merge, and unattended runs stay disabled.
 
 #### Attended skills
 
@@ -5511,6 +5522,8 @@ the shared steps — `plugins/aidrian/opencode/skill-bodies/<id>.md`, registered
 delivered text is the notice and that body, and no command block in it runs a merge, a publication or any other
 consequential command. `test/opencode-merge-bodies.test.mjs` asserts the delivered body, not the installer's input,
 and the [catalog proof](#installed-skill-catalog) observes the same bytes on the real CLI.
+That is the default install's delivery. A setup whose session guards registered receives the shared steps instead,
+under a notice that names the gate (`deliveryFor` in `install.mjs`, driven by `test/configured-merge.test.mjs`).
 
 Each replaced body is a fork, so it can go stale. `bodies` pins the SHA-256 of the shared `SKILL.md` each was
 written against, and the same test fails when the shared steps change, naming the body to re-read and the new
@@ -5964,7 +5977,9 @@ On OpenCode 2.6.7 the skill description run printed
   For `issue-implement`, check tracker access first. The skill can update the issue and publish
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
   Keep both workflows attended. On a default install the startup instructions leave every merge to a person even
-  when a local skill offers merging; with the guards on they name the gate as the decider. These instructions cannot enforce a direct forge call.
+  when a local skill offers merging; with the guards on and a setup that registered them, they name the gate as the
+  decider. Guards asked for whose registration failed leave the default wording, since the running setup supplied no
+  identifier (`mergeGuardDelivery` in `lib/guard-receipt.mjs` answers `none`). These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`

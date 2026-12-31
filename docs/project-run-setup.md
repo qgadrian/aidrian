@@ -553,3 +553,9 @@ Any other started issue is a blocker.
 A first attempt of any other issue cuts its branch from the base tip, so one whose branch is already on the forge parks
 as unreconciled at its start, with the branch and its pull request left as they are.
 To start it over, delete the branch on the forge, or give the issue another branch in the snapshot.
+
+A driver sets `started` only for a running issue whose snapshot was before started and whose latest start held its
+session. If a running issue was already `started`, `completed`, or `canceled` in the snapshot and owes no report,
+the guard refuses a status-only started write with that snapshot status and says to drop the write, not retry it.
+This says nothing about the live tracker status. It grants no write, and an owed report still decides what the driver
+may post. The role reader and hook are tested together with fixture run state; this is not live-host verification.

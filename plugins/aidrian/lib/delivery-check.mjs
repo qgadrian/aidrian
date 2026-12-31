@@ -44,6 +44,8 @@ const CLAIM = /(?<![\w.~/:@<>{}$*%#…\]?-])(~?[\w.-]*\/[\w.~/-]*\.(?:md|json))(
 const DELIVERY_LINE = /(?<![\w./-])(?:wrote|written|created|saved|handoffs?|outputs?)(?![\w./-])|📄/iu;
 // A path shortened with `...`, such as `.../review/x.json`: its full form is unknown, so it cannot be checked.
 const ELIDED = /(?:^|\/)\.{3,}(?:\/|$)/u;
+// A path no agent writes a file at: one name right under the root, or a folder named like a .md or .json file.
+const NO_FILE = /^\/[^/]+$|\.(?:md|json)\//u;
 // This plugin's folder: lib/ is one below it.
 const PLUGIN_FOLDER = path.resolve(import.meta.dirname, '..');
 
@@ -280,12 +282,14 @@ export function handoffRecord(report) {
 }
 
 // The .md and .json paths a message presents as delivered, once each, at most CLAIMED_PATHS. A path on any other line
-// is a mention, such as "docs/old.md does not exist", and is never checked; nor is a path shortened with `...` or `…`.
+// is a mention, such as "docs/old.md does not exist", and is never checked; nor is a path shortened with `...` or `…`,
+// nor one that is no file an agent writes: a name right under the root, `/openapi.json`, is a service's route, and one
+// with a .md or .json folder, `base.json/local.json`, is a list of file names joined by slashes.
 export function claimedPaths(message) {
   if (typeof message !== 'string') return [];
   const lines = message.split('\n').filter((line) => DELIVERY_LINE.test(line));
   const claims = lines.flatMap((line) => [...line.matchAll(CLAIM)].map((match) => match[1].replace(/[.]+$/u, '')));
-  return [...new Set(claims.filter((claim) => !ELIDED.test(claim)))].slice(0, CLAIMED_PATHS);
+  return [...new Set(claims.filter((claim) => !ELIDED.test(claim) && !NO_FILE.test(claim)))].slice(0, CLAIMED_PATHS);
 }
 
 // The claimed paths that exist nowhere: not absolute or from `cwd`, not from its checkout or the main checkout, and not

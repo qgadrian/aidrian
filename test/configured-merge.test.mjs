@@ -794,7 +794,8 @@ test('a configured install refuses the auto-merge switch to a subagent and to a 
     ['a main session no Human attends, by a shell command', shell({}), true]]) {
     const denial = refusal(input, unattended);
     assert.ok(denial, `${what}: the auto-merge switch write was allowed`);
-    assert.match(denial.match, /sets github\.autoMerge in \.aidrian\.local\.json/u, what);
+    // A file tool aimed at the file is refused as changing every switch, whatever it writes; a shell command by the key it names.
+    assert.match(denial.match, input.tool_name === 'Bash' ? /sets github\.autoMerge in \.aidrian\.local\.json/u : /^changes \.aidrian\.local\.json$/u, what);
   }
   // And allowed for an attended main session, which is the person whose consent the file records. This is the residual
   // the docs state, and it is the whole of it.
@@ -803,7 +804,7 @@ test('a configured install refuses the auto-merge switch to a subagent and to a 
 
   // `github.autoMerge` is the switch, not a switch: a guard that stopped naming it would leave configured merge's own
   // key unguarded while the others stayed held.
-  assert.match(refusal(write({ agent_id: 'a1' }), false).match, /github\.autoMerge/u);
+  assert.match(refusal(shell({ agent_id: 'a1' }), false).match, /github\.autoMerge/u);
   // The file is a policy file for the merge gate's paths row as well, which is a different protection: it keeps a pull
   // request from changing the policy that judges the next one, and says nothing about a write on disk.
   assert.match('.aidrian.local.json', GUARDED_PATHS);

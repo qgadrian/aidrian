@@ -180,6 +180,17 @@ test('claimedPaths reads only the lines that present a file as delivered', () =>
   assert.deepEqual(claimedPaths(message), ['docs/new.md', 'out/plan.json', '/abs/handoff.json']);
 });
 
+// Two read-only explorer reports were sent back for these: a grep's include list on a line with "handoff", and a
+// service's API route on a line with "created". Neither names a file an agent writes.
+test('claimedPaths reads no file out of a route under the root or a list of file names joined by slashes', () => {
+  const message = [
+    "  \"grep 'maxTokens|handoff' in .aidrian.json/.aidrian.local.json/config.json\",",
+    "the running service's /openapi.json was not queried, nor whether a session another client created reaches it.",
+    'Wrote /abs/out/handoff.json and docs/readme.md/notes.md.',
+  ].join('\n');
+  assert.deepEqual(claimedPaths(message), ['/abs/out/handoff.json']);
+});
+
 test('the hooks write dispatch, stop, and session rows inside a project, and nothing outside one', async (t) => {
   const { base, dir, log, hook, logged } = project(t);
   const transcript = path.join(base, 's1.jsonl');

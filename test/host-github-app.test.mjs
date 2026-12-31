@@ -119,7 +119,11 @@ test('turning on auto-merge through the connector counts as a merge, as gh pr me
   const bin = path.join(dir, 'bin');
   mkdirSync(bin);
   writeFileSync(path.join(bin, 'gh'), `#!/bin/sh\necho '{"number":5,"headRefOid":"${HEAD}"}'\n`, { mode: 0o755 });
-  const denied = hook(dir, RECORDED.autoMerge, {}, { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
+  // This case checks the pending-review policy, not the head lookup's wall-clock deadline.
+  const clock = new URL('./fixtures/frozen-clock.mjs', import.meta.url).href;
+  const nodeOptions = `${process.env.NODE_OPTIONS ?? ''} --import ${clock}`;
+  // process-proof: the connector auto-merge payload must reach the real hook entry and exit with its pending-review refusal.
+  const denied = hook(dir, RECORDED.autoMerge, {}, { PATH: `${bin}${path.delimiter}${process.env.PATH}`, NODE_OPTIONS: nodeOptions });
   assert.equal(denied.status, 2, denied.stderr);
   assert.match(denied.stderr, /pull request #5 at abcdef1/u);
   assert.match(denied.stderr, /never sent/u);

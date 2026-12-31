@@ -26,6 +26,19 @@ function project(t, config = { version: 1 }, files = {}) {
 
 const heredoc = (body) => `gh pr create --draft --title "[NOISSUE] feat: x" --body "$(cat <<'EOF'\n${body}EOF\n)"`;
 
+test('PR body reads exact and tab-stripped input without trusting multiple stdin sources', async (t) => {
+  const run = project(t);
+  await t.test('space-prefixed delimiter is body text', () => {
+    assert.equal(run("gh pr create -t x -F - <<'EOF'\n EOF\n## Summary\n## Tests run\nEOF"), null);
+  });
+  await t.test('tab-stripped headings and delimiter', () => {
+    assert.equal(run("gh pr create -t x -F - <<-'EOF'\n\t## Summary\n\t## Tests run\n\tEOF"), null);
+  });
+  await t.test('multiple bodies remain conservatively unreadable', () => {
+    assert.match(run("gh pr create -t x -F - <<'A' <<'B'\n## Summary\nA\n## Tests run\nB") ?? '', /cannot read/u);
+  });
+});
+
 test('a body with every required section passes, in each way gh takes one', (t) => {
   const run = project(t, { version: 1 }, { 'body.md': GOOD });
   assert.equal(run(heredoc(GOOD)), null);

@@ -135,7 +135,7 @@ async function registerAll(context, seams) {
     // `env` is the guards' own environment, and it starts without an inherited identifier or claim for the same reason:
     // a guard that ran under a setup which published nothing must write no record, and `noteGuardFiring` writes none
     // without both. The publishing path below replaces it with one that carries this setup's own.
-    context, env: withoutGuardSetup(env), startEnv, node, spawn, trace, routes, events, notices, unguarded: 0,
+    context, env: withoutGuardSetup(env), startEnv, node, spawn, trace, routes, events, notices, bin, unguarded: 0,
     briefs: events.SubagentStop ? new Map() : null,
     observeShellCall: seams?.observeShellCall,
     shellWakeTurn: seams?.shellWakeTurn,

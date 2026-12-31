@@ -187,7 +187,7 @@ Never report the guards as live: no config file shows a registration took effect
   worktree, refuses unknown tools, judges each tool call inside Code Mode as a direct one, and authorizes no merge and no
   unattended work. This brief names no answer to the session-guard question: it is asked at the end of step 4, after
   this dispatch has returned, and the session's own step 5 report names it.
-- Never write `.aidrian.local.json`: the config guard refuses a subagent's write of its switches. Return the recipe's
+- Never write `.aidrian.local.json`: the config guard refuses any subagent's write of it. Return the recipe's
   machine switches below, for the Human to add in the main checkout. The report prints them.
 
 ## Machine switches

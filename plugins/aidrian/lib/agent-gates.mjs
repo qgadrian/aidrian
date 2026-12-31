@@ -3,7 +3,7 @@
 // call. docs/config.md#agents gives the rules.
 
 import { agentAliases, deniedNames, opaqueShellCommand, toolNames } from './hosts/index.mjs';
-import { commandLines, inlineShellCommand, lexInputs, readGit, readInvocation, readsShellInput, SUBSTITUTION_DEPTH_LIMIT } from './shell-lex.mjs';
+import { commandLines, lexInputs, readGit, readInvocation, shellExecution, SUBSTITUTION_DEPTH_LIMIT } from './shell-lex.mjs';
 
 // The entry that applies to every agent, and the one for the main session, which has no `agent_id`. Both select gates;
 // neither is an agent a dispatch can name (config-types.mjs `agentName`).
@@ -213,9 +213,9 @@ function readCommands(command) {
       for (const [i, segment] of segments.entries()) {
         const invocation = readInvocation(segment);
         if (depth < SUBSTITUTION_DEPTH_LIMIT) {
-          const inner = inlineShellCommand(invocation);
-          if (inner !== null) read(inner, depth + 1);
-          else if (readsShellInput(invocation)) for (const body of inputs[i]) read(body, depth + 1);
+          const mode = shellExecution(invocation);
+          if (mode.kind === 'inline') read(mode.operand.text, depth + 1);
+          else if (mode.kind === 'stdin') for (const body of inputs[i]) read(body, depth + 1);
         }
         const each = words(segment);
         if (each.length > 0) found.push(each);

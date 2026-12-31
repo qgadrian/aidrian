@@ -111,7 +111,10 @@ test('a carried ruling answers the violated verdicts it was made on alone, besid
   assert.deepEqual(open({ more: judge, local: 'off' }), ['unspecified'], 'this machine`s switch is off');
   // What a dispute saves for a ruling on it.
   const saved = (options) => read({ more: { answers: undefined }, ...options }).disputesOf(flow);
-  const entry = { flow: 'booking', invariant: 'unspecified' };
+  const entry = { flow: 'booking', invariant: 'unspecified', support: {
+    version: 1, inputs: [{ pass: 'a', reviewer: 'a', head: ruled }, { pass: 'b', reviewer: 'b', head }],
+    backers: [{ pass: 'b', verdict: 'holds' }],
+  } };
   assert.deepEqual(read().disputesOf(flow), [{ ...entry, carried_from: ruled }]);
   assert.deepEqual(saved(), [{ ...entry, answers, covered: flow.files }]);
   assert.deepEqual(read({ more: own }).disputesOf(flow), [{ ...entry, answers, covered: flow.files }], 'settled here, so carried from nowhere');

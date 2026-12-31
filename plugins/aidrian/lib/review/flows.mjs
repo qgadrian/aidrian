@@ -276,17 +276,22 @@ export function citationProblem(evidence, { root, head, captures = new Set() }) 
 // `approved`, a set of invariant ids, holds those closed on this head by evidence outside the tool: a named approver's
 // review of the commit, or the Human's acceptance (lib/review/approvals.mjs). It takes an id out of `unverified` only:
 // an invariant a verdict says is violated stays open.
+export function invariantEvidence(invariant, verdicts, check) {
+  const mine = verdicts.filter((verdict) => verdict.invariant === invariant);
+  const violators = new Set(mine.filter((verdict) => verdict.verdict === 'violated').map((verdict) => verdict.reviewer));
+  const backers = mine.filter((verdict) => ['holds', 'not_affected'].includes(verdict.verdict) && check(verdict.evidence, verdict) === null);
+  return { violators, backers, independent: backers.filter((verdict) => !violators.has(verdict.reviewer)) };
+}
+
 export function flowState(invariants, verdicts, check, overruled = new Set(), approved = new Set()) {
   const open = [];
   const unverified = [];
   const disputed = [];
   for (const invariant of invariants) {
-    const mine = verdicts.filter((verdict) => verdict.invariant === invariant.id);
-    const violators = new Set(mine.filter((verdict) => verdict.verdict === 'violated').map((verdict) => verdict.reviewer));
-    const backers = mine.filter((verdict) => ['holds', 'not_affected'].includes(verdict.verdict) && check(verdict.evidence, verdict) === null);
+    const { violators, backers, independent } = invariantEvidence(invariant.id, verdicts, check);
     const violated = violators.size > 0;
     const backed = backers.length > 0;
-    const other = backers.some((verdict) => !violators.has(verdict.reviewer));
+    const other = independent.length > 0;
     if (violated && other) disputed.push(invariant.id);
     if (violated && !(other && overruled.has(invariant.id))) open.push(invariant.id);
     else if (!backed && !approved.has(invariant.id)) unverified.push(invariant.id);

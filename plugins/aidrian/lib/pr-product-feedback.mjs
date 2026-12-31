@@ -508,7 +508,13 @@ function readInputs(file) {
       if (each.kind !== undefined) throw new Error('--items: a persona item\'s kind comes from its sidecar, so it names only its audit_key, and carried_from when it carries an earlier item');
       inputs.persona.push({ key: each.audit_key, from: each.carried_from });
     } else if (isObject(each) && each.source === PRODUCT_MANAGER && typeof each.title === 'string' && each.title.trim() && KINDS.includes(each.kind)) {
-      inputs.manager.push({ title: cleanTitle(each.title), kind: each.kind });
+      // A product-manager item is known by its title, so a title given twice is one item at its highest kind, as a
+      // hand-over keeps it (checkHandOver). Two items under one title would let a later read that returns it match the
+      // first and supersede the second, an item that read did address.
+      const title = cleanTitle(each.title);
+      const earlier = inputs.manager.find((item) => item.title === title);
+      if (earlier) earlier.kind = higherKind(earlier.kind, each.kind);
+      else inputs.manager.push({ title, kind: each.kind });
     } else throw new Error(`--items: an item is { audit_key } or { source: "${PRODUCT_MANAGER}", title, kind }, with kind one of ${KINDS.join(', ')}`);
   }
   return inputs;

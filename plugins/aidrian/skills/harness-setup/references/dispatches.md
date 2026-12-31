@@ -29,7 +29,9 @@ It follows its "A new project" procedure, in this order, skipping what holds:
 1. `aidrian init`; `aidrian-knowledge init <Q3 folder>` when the folder has `.md` files and no index,
    then each doc's summary and tags. An index that exists gets the same pass for each doc whose summary is still the
    drafted one (its first heading and first sentence, or its file name) or that has no tags.
-2. Q4 team names to config.json `names`, a developer's own names to `.aidrian.local.json`, Q2 no to
+2. Q4 team names to config.json `names`, a developer's own names never written but returned in the result as a pending
+   edit, `.aidrian.local.json` in the main checkout and its exact `"names"` lines, since the config guard refuses any
+   subagent's write of that file; Q2 no to
    config.json `github.reviewer: null`, and Q1 Linear to config.json `tracker` and `requires.aidrian`,
    as [The tracker key](#the-tracker-key-linear-only) says, and the Q7 recipe as `references/recipes.md` says. No other config key.
 3. The `AGENTS.md` and `CLAUDE.md` lines; in Claude Code with Q6 yes, `.claude/settings.json`.

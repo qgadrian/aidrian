@@ -287,11 +287,11 @@ export default {
   toolName,
   githubTools,
   serverSpelling,
-  // The name the model calls a tool by: the namespace and the name it sees, run together, with one underscore here.
+  // The model sees connector methods in lowercase, joined to the connector with one underscore; hook names keep case.
   nativeToolName(standard) {
     if (Object.hasOwn(NATIVE_TOOLS, standard)) return NATIVE_TOOLS[standard];
     const match = STANDARD_APP_TOOL.exec(standard);
-    return match ? `mcp__codex_apps__${match[1]}_${match[2]}` : standard;
+    return match ? `mcp__codex_apps__${match[1]}_${match[2].toLowerCase()}` : standard;
   },
   // What a tool reaches a hook's matcher as, before any mapping.
   rawToolName(standard) {

@@ -418,7 +418,7 @@ test('a private copy the text checks left incomplete: a slice`s report posts who
   const flow = 'agent:code-reviewer:booking';
   const checker = textChecker({ context: CONTEXT, words: [], patterns: ['secret\\.js'] });
   const state = { ...emptyState(7, 'o/r'), revision: 4, passes: {
-    [flow]: { head, reviewer: 'code-reviewer', findings: 0, open: 0, verdicts: [{ flow: 'booking', invariant: 'i', verdict: 'holds', evidence: 'src/secret.js:1' }, { flow: 'booking', invariant: 'j', verdict: 'violated', evidence: 'src/secret.js:2' }] },
+    [flow]: { head, recording: 'same-recording', reviewer: 'code-reviewer', findings: 0, open: 0, verdicts: [{ flow: 'booking', invariant: 'i', verdict: 'holds', evidence: 'src/secret.js:1' }, { flow: 'booking', invariant: 'j', verdict: 'violated', evidence: 'src/secret.js:2' }] },
     [slice]: { head, reviewer: 'code-reviewer', findings: 0, open: 0, contracts: ['a()', 'secret.js exports b()'], cross_notes: ['n'] },
     [whole]: { head, reviewer: 'code-reviewer', findings: 0, open: 0, contracts: ['c()'], cross_notes: [] },
   } };
@@ -427,7 +427,7 @@ test('a private copy the text checks left incomplete: a slice`s report posts who
   const adopted = structuredClone(copy);
   fillWithheld(adopted, emptyState(7, 'o/r'));
   assert.deepEqual([adopted.passes[slice].notesWithheld, adopted.passes[whole].notesWithheld, adopted.passes[flow].evidenceWithheld], [true, undefined, true]);
-  // This machine's own same-head result fills both: nothing to run again.
+  // This machine's same-head report and same-recording verdicts fill both: nothing to run again.
   const filled = structuredClone(copy);
   fillWithheld(filled, state);
   assert.deepEqual([filled.passes[slice].notesWithheld, filled.passes[slice].contracts, filled.passes[flow].evidenceWithheld, filled.passes[flow].verdicts[0].evidence], [undefined, state.passes[slice].contracts, undefined, 'src/secret.js:1']);
@@ -444,7 +444,7 @@ test('a private copy built on over this machine`s same-head slice: the marks com
   // The first machine's newer record: a check withholds a contract, so the copy posts no contracts, and the evidence.
   const theirs = { ...emptyState(7, 'o/r'), revision: 9, passes: {
     [slice]: { head, reviewer: 'code-reviewer', findings: 0, open: 0, contracts: ['secret.js exports a()'], cross_notes: [] },
-    [flow]: { head, reviewer: 'code-reviewer', findings: 0, open: 0, verdicts: [{ flow: 'booking', invariant: 'i', verdict: 'holds', evidence: 'src/secret.js:1' }] },
+    [flow]: { head, recording: 'same-recording', reviewer: 'code-reviewer', findings: 0, open: 0, verdicts: [{ flow: 'booking', invariant: 'i', verdict: 'holds', evidence: 'src/secret.js:1' }] },
   } };
   const { copy } = postedCopy(theirs, { reading: PRIVATE, checker });
   assert.deepEqual([copy.passes[slice].contracts, copy.passes[slice].cross_notes], [undefined, []]);

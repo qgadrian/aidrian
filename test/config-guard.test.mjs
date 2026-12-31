@@ -1,3 +1,5 @@
+// checks-removed: a file-edit call aimed at .aidrian.local.json is now refused whatever it writes, so the suites that
+// judged what an Edit, Write, or patch leaves (the replay, the patch readings, the keychain entry) are one table.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -7,7 +9,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS } from '../plugins/aidrian/lib/config-guard.mjs';
+import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS, sameLocalFile, writeLimitDenial, writesNothing, writeTargets } from '../plugins/aidrian/lib/config-guard.mjs';
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
@@ -15,7 +17,6 @@ import { defaultSessionsFolders } from '../plugins/aidrian/lib/handoff-guard.mjs
 import { noteFrom, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { forgetGateSnapshot, saveGateSnapshot } from '../plugins/aidrian/lib/gate-snapshot.mjs';
-import { normalizeHookInput } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { configFiles, findProject, LOCAL_FILE as LOCAL_NAME, stateDir, stateRoot } from '../plugins/aidrian/lib/project.mjs';
 import { sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { originFolder, readOrigins } from '../plugins/aidrian/lib/session-origins.mjs';
@@ -67,6 +68,177 @@ const verdict = (cwd, input) => {
   const found = findProject(cwd);
   return configWriteDenial(input, found, loadConfig(found).config)?.reason ?? null;
 };
+
+test('execution mode and logical ownership reach the config guard independently', async t => {
+  const { dir } = project(t);
+  const body = 'printf x > .aidrian/config.json';
+  const interpreter = 'python3 -c "open(\'.aidrian/config.json\', \'w\').write(\'x\')"';
+  for (const [name, command, denied] of [
+    ['bare minus stdin', `bash - <<'EOF'\n${body}\nEOF`, true],
+    ['bare minus script data', `bash - /dev/null <<'EOF'\n${body}\nEOF`, false],
+    ['terminated script data', `bash -- /dev/null <<'EOF'\n${body}\nEOF`, false],
+    ['explicit stdin before minus', `bash -s - /dev/null <<'EOF'\n${body}\nEOF`, true],
+    ['grouped stdin', `bash -es marker <<'EOF'\n${body}\nEOF`, true],
+    ['grouped value option preserves inline guard', `bash -eo monitor -c '${body}'`, true],
+    ['multiple value options preserve inline guard', `bash -oo errexit nounset -c '${body}'`, true],
+    ['attached value preserves inline guard', `zsh -eoerrexit -c '${body}'`, true],
+    ['sh value option preserves inline guard', `sh -O extglob -c '${body}'`, true],
+    ['option display preserves heredoc guard', `bash -eo <<'EOF'\n${body}\nEOF`, true],
+    ['unknown mode limit', `bash "$MODE" <<'EOF'\n${body}\nEOF`, false],
+    ['unknown retains outer protection', `bash "$MODE" <<'EOF'\necho ok\nEOF\n${body}`, true],
+    ['detached quoted', `<<'EOF'\n${body}\nEOF\nbash </dev/null`, false],
+    ['second pending detached quoted', `cat <<'A'; <<'B'\nfirst\nA\n${body}\nB\nbash </dev/null`, false],
+    ['second pending detached expanding', `cat <<'A'; <<B\nfirst\nA\n$(${body})\nB\nbash </dev/null`, true],
+    ['logical nested expansion', `cat <<-OUTER\n\t$(cat <<INNER\n\tdata\n\tINNER\n\t${body}\n\t)\nOUTER`, true],
+    ['quoted logical nested data', `cat <<-'OUTER'\n\t$(cat <<INNER\n\tdata\n\tINNER\n\t${body}\n\t)\nOUTER`, false],
+    ['unknown retains outer interpreter', `bash "$MODE"; python3 -c "open('.aidrian/config.json', 'w').write('x')"`, true],
+    ['bare minus interpreter input', `bash - <<'EOF'\n${interpreter}\nEOF`, true],
+    ['bare minus interpreter data', `bash - /dev/null <<'EOF'\n${interpreter}\nEOF`, false],
+    ['terminated interpreter data', `bash -- /dev/null <<'EOF'\n${interpreter}\nEOF`, false],
+    ['explicit stdin interpreter input', `bash -s - /dev/null <<'EOF'\n${interpreter}\nEOF`, true],
+    ['grouped stdin interpreter input', `bash -es marker <<'EOF'\n${interpreter}\nEOF`, true],
+    ['unknown interpreter input limit', `bash "$MODE" <<'EOF'\n${interpreter}\nEOF`, false],
+  ]) {
+    await t.test(name, () => {
+      const answer = verdict(dir, subagent(dir, 'Bash', { command }));
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
+test('interpreter input retains quoted second bodies and tab-stripped code independently of shell stdin', async (t) => {
+  const { dir } = project(t);
+  for (const [name, command, denied] of [
+    ['python second body', "python3 - <<A <<'B'\n\nA\nopen('.aidrian/config.json', 'w').write('{}')\nB", true],
+    ['node tab body', "node <<-'EOF'\n\trequire('fs').writeFileSync('.aidrian/config.json', '{}')\n\tEOF", true],
+    ['python read-only body', "python3 - <<A <<'B'\n\nA\nprint(open('.aidrian/config.json').read())\nB", false],
+    ['node read-only body', "node <<-'EOF'\n\tconsole.log(require('fs').readFileSync('.aidrian/config.json', 'utf8'))\n\tEOF", false],
+  ]) {
+    await t.test(name, () => {
+      const answer = verdict(dir, subagent(dir, 'Bash', { command }));
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
+test('config shell-input traversal preserves execution, directory ownership and nested interpreter policy', async (t) => {
+  const { dir } = project(t);
+  const shell = body => `bash <<'SCRIPT'\n${body}\nSCRIPT`;
+  const at = command => verdict(dir, subagent(dir, 'Bash', { command }));
+  assert.match(at('rm .aidrian/config.json') ?? '', /sets this project's agent gates/u, 'setup: ordinary protected write');
+  assert.equal(at('cat .aidrian/config.json'), null, 'setup: ordinary read');
+  const cases = [
+    ['single quoted body', shell('rm .aidrian/config.json'), true],
+    ['here-string', "sh -s <<< 'rm .aidrian/config.json'", true],
+    ['same quoted data', "cat <<'SCRIPT'\nrm .aidrian/config.json\nSCRIPT", false],
+    ['words in echo', shell("echo 'rm .aidrian/config.json'"), false],
+    ['words in printf', shell("printf '%s' 'rm .aidrian/config.json'"), false],
+    ['words in comment', shell('# rm .aidrian/config.json'), false],
+    ['script operand', "bash script.sh <<'SCRIPT'\nrm .aidrian/config.json\nSCRIPT", false],
+    ['inline operand ignores stdin', "bash -c 'echo ok' <<'SCRIPT'\nrm .aidrian/config.json\nSCRIPT", false],
+    ['inline still executes', "bash -c 'rm .aidrian/config.json' <<'SCRIPT'\necho ok\nSCRIPT", true],
+    ['wrapper directory', `env -C ${dir}/.aidrian ${shell('rm config.json')}`, true],
+    ['wrapper unrelated directory', `env -C ${dir}/src ${shell('rm config.json')}`, false],
+    ['cd failure retains old place', `cd src && ${shell('rm .aidrian/config.json')}`, true],
+    ['child cd then parent write', `${shell('cd src')}\nrm .aidrian/config.json`, true],
+    ['child cd target', shell('cd .aidrian && rm config.json'), true],
+    ['subshell restored in child', shell('(cd src); rm .aidrian/config.json'), true],
+    ['unknown child folder', shell('cd "$UNKNOWN" && rm .aidrian/config.json'), true],
+    ['absolute protected path', shell(`rm ${dir}/.aidrian/config.json`), true],
+    ['unrelated absolute path', shell(`rm ${dir}/src/unrelated.txt`), false],
+    ['glob', shell('rm .aidrian/conf*.json'), true],
+    ['git restoration', shell('git restore .aidrian/config.json'), true],
+    ['inline feeds input shell', 'bash -c "sh -s <<< \'rm .aidrian/config.json\'"', true],
+    ['input feeds inline shell', shell("sh -c 'rm .aidrian/config.json'"), true],
+    ['interpreter write inside input', shell("node -e \"require('fs').writeFileSync('.aidrian/config.json', '{}')\""), true],
+    ['interpreter read inside input', shell("node -e \"console.log(require('fs').readFileSync('.aidrian/config.json', 'utf8'))\""), false],
+    ['python input inside shell', shell("python3 - <<'PY'\nopen('.aidrian/config.json', 'w').write('{}')\nPY"), true],
+    ['opener before cd', `bash <<'SCRIPT'; cd src\nrm .aidrian/config.json\nSCRIPT`, true],
+    ['conservative attached fd bodies', "bash 3<<'A' <<'B'\nrm .aidrian/config.json\nA\necho ok\nB", true],
+    ['trailing substitution has no input segment', "bash <<'A'; <<B\necho ok\nA\n$(rm .aidrian/config.json)\nB", true],
+  ];
+  for (const [name, command, denied] of cases) {
+    await t.test(name, () => {
+      const answer = at(command);
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+  await t.test('main session keeps its existing permission', () => {
+    assert.equal(verdict(dir, { cwd: dir, tool_name: 'Bash', tool_input: { command: shell('rm .aidrian/config.json') } }), null);
+  });
+  const nested = (body, depth) => {
+    for (let i = 0; i < depth; i += 1) body = `bash <<'LEVEL${i}'\n${body}\nLEVEL${i}`;
+    return body;
+  };
+  await t.test('existing six-level boundary reads direct writes', () => assert.match(at(nested('rm .aidrian/config.json', 6)) ?? '', /sets this project's agent gates/u));
+  await t.test('existing depth bound does not invent a seventh body', () => assert.equal(at(nested('rm .aidrian/config.json', 7)), null));
+  await t.test('nested interpreter follows the same shell-input depth boundary', () => {
+    const body = "node -e \"require('fs').writeFileSync('.aidrian/config.json', '{}')\"";
+    assert.match(at(nested(body, 6)) ?? '', /sets this project's agent gates/u);
+    assert.equal(at(nested(body, 7)), null);
+  });
+  await t.test('machine switches keep their agent and attended-main policy', () => {
+    const found = findProject(dir);
+    const settings = loadConfig(found).config;
+    const input = subagent(dir, 'Bash', { command: shell('rm .aidrian.local.json') });
+    assert.ok(machineSwitchWriteDenial(input, found, settings));
+    assert.equal(machineSwitchWriteDenial({ ...input, agent_id: undefined }, found, settings), null);
+  });
+  await t.test('shared target count and empty-write policy retain their boundaries', () => {
+    const input = subagent(dir, 'Bash', { command: shell(`rm ${Array.from({ length: 1025 }, (_, i) => `f${i}`).join(' ')}`) });
+    assert.equal(writeTargets(input).files.length, 1025);
+    assert.match(writeLimitDenial(input, loadConfig(findProject(dir)).config)?.reason ?? '', /at most 1024/u);
+    assert.equal(writesNothing({ tool_name: 'Read', tool_input: { file_path: '.aidrian/config.json' }, cwd: dir }), true);
+    assert.equal(writesNothing(subagent(dir, 'Bash', { command: shell('echo ok') })), false, 'shell calls still consume guard budget');
+  });
+});
+
+test('config guard keeps protected writes on the executable side of nested heredoc boundaries', async (t) => {
+  const { dir } = project(t);
+  const at = command => verdict(dir, subagent(dir, 'Bash', { command }));
+  assert.match(at('rm .aidrian/config.json') ?? '', /sets this project's agent gates/u);
+  assert.equal(at('cat .aidrian/config.json'), null);
+  for (const [name, command, denied] of [
+    ['later pending body closes only at its delimiter',
+      "echo \"$(cat <<'A' <<'B'\nfirst\nA\n)\nB\nrm .aidrian/config.json\n)\"; echo after", true],
+    ['later pending body protected words remain quoted data',
+      "echo \"$(cat <<'A' <<'B'\nfirst\nA\n)\nrm .aidrian/config.json\nB\nprintf safe\n)\"; echo after", false],
+    ['nested false delimiter cannot hide the following protected write',
+      "echo \"$(cat <<'EOF'\n EOF\n)\nEOF\nrm .aidrian/config.json\n)\"; echo after", true],
+    ['nested false delimiter keeps protected words in quoted data',
+      "echo \"$(cat <<'EOF'\n EOF\n)\nrm .aidrian/config.json\nEOF\nprintf safe\n)\"; echo after", false],
+    ['nested tab delimiter leaves the parent protected write executable',
+      "echo \"$(cat <<-'EOF'\n\tliteral )\n\tEOF\n)\"; rm .aidrian/config.json", true],
+    ['nested tab body protected words remain quoted data',
+      "echo \"$(cat <<-'EOF'\n\trm .aidrian/config.json\n\tliteral )\n\tEOF\n)\"; echo after", false],
+  ]) {
+    await t.test(name, () => {
+      const answer = at(command);
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
+test('config guard reads ordered body expansions and shell input without executing quoted data', async (t) => {
+  const { dir } = project(t);
+  for (const [name, command, denied] of [
+    ['expanding second body', 'cat <<A <<B\nfirst\nA\n# $(rm .aidrian/config.json)\nB', true],
+    ['quoted data', "cat <<A <<'B'\nfirst\nA\n$(rm .aidrian/config.json)\nB", false],
+    ['quoted shell input', "bash <<A <<'B'\nfirst\nA\nrm .aidrian/config.json\nB", true],
+    ['exact delimiter', 'cat <<EOF\n EOF\n# $(rm .aidrian/config.json)\nEOF', true],
+    ['tab stripped input', "bash <<-'EOF'\n\trm .aidrian/config.json\n\tEOF", true],
+  ]) {
+    await t.test(name, () => {
+      const answer = verdict(dir, subagent(dir, 'Bash', { command }));
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
 
 test('a subagent may not change a file that sets the gates, with any write tool or a Bash command that writes it', async (t) => {
   const { dir, spelled } = project(t);
@@ -507,34 +679,25 @@ test('ln, truncate, install, dd, git checkout --, git restore, and a glob that m
   }
 });
 
-test('a subagent may not set the auto-merge switch, with or without gates; other local writes and the main session stay allowed', async (t) => {
+test('a subagent may not set the auto-merge switch by Bash, with or without gates; reads and the main session stay allowed', async (t) => {
   const on = JSON.stringify({ github: { autoMerge: 'on' } });
   const gated = project(t).dir;
   const denied = await inHook({ input: JSON.stringify(subagent(gated, 'Write', { file_path: '.aidrian.local.json', content: on })), cwd: gated, encoding: 'utf8' });
   assert.equal(denied.status, 2);
-  assert.match(denied.stderr, /github\.autoMerge/u, 'with gates, this rule answers first');
+  assert.match(denied.stderr, /removes \.aidrian\.local\.json, or may, which holds the machine's switches/u, 'with gates, this rule answers first');
   {
     const { dir } = project(t, { version: 1 });
     const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
     for (const [tool, toolInput] of [
-      ['Write', { file_path: path.join(dir, '.aidrian.local.json'), content: on }],
-      ['Write', { file_path: '.aidrian.local.json', content: on }],
-      ['Write', { file_path: '.AIDRIAN.LOCAL.JSON', content: on }],
-      ['Edit', { file_path: '.aidrian.local.json', old_string: '"off"', new_string: '"autoMerge": "on"' }],
-      ['Write', { file_path: '/elsewhere/main/.aidrian.local.json', content: on }],
       ['Bash', { command: `echo '${on}' > .aidrian.local.json` }],
       ['Bash', { command: `cd "$d" && echo '${on}' > .aidrian.local.json` }],
       ['Bash', { command: `python3 -c "open('.aidrian.local.json','w').write('autoMerge')"` }],
-      // A patch is not applied here: the value on a line of its own, under a key on an unchanged context line.
-      ['apply_patch', { command: '*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n     "autoMerge": {\n-      "enabled": false\n+      "enabled": true\n*** End Patch\n' }],
     ]) {
       const result = await run(subagent(dir, tool, toolInput));
       assert.equal(result.status, 2, JSON.stringify(toolInput));
       assert.match(result.stderr, /github\.autoMerge/u);
     }
     for (const [tool, toolInput] of [
-      ['Write', { file_path: '.aidrian.local.json', content: JSON.stringify({ names: { human: 'x' } }) }],
-      ['Edit', { file_path: '.aidrian.local.json', old_string: 'a', new_string: 'b' }],
       ['Write', { file_path: 'docs/notes.md', content: 'autoMerge is a key of .aidrian.local.json' }],
       ['Read', { file_path: '.aidrian.local.json' }],
       ['Bash', { command: 'jq .github.autoMerge .aidrian.local.json' }],
@@ -608,17 +771,13 @@ test('a docs or test file that mentions the local file and a switch is edited wi
   ]) assert.match(judge(command) ?? 'allowed', match, command);
 });
 
-test('a subagent may not set the review approvals switch, with or without gates; other local writes and the main session stay allowed', async (t) => {
+test('a subagent may not set the review approvals switch, with or without gates; the main session still may', async (t) => {
   const { dir } = project(t, { version: 1 });
   const local = path.join(dir, '.aidrian.local.json');
   writeFileSync(local, `${JSON.stringify({ names: { human: 'x' }, reviewApprovals: 'off' }, null, 2)}\n`);
   const on = JSON.stringify({ reviewApprovals: 'on' });
   const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
   for (const [tool, toolInput] of [
-    ['Write', { file_path: '.aidrian.local.json', content: on }],
-    ['Edit', { file_path: '.aidrian.local.json', old_string: '"off"', new_string: '"on"' }],
-    ['Write', { file_path: '.aidrian.local.json', content: '{ "review\\u0041pprovals": "on" }' }],
-    ['apply_patch', { command: '*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n-  "reviewApprovals": "off"\n+  "reviewApprovals": "on"\n*** End Patch\n' }],
     ['Bash', { command: `echo '${on}' > .aidrian.local.json` }],
   ]) {
     const result = await run(subagent(dir, tool, toolInput));
@@ -626,7 +785,6 @@ test('a subagent may not set the review approvals switch, with or without gates;
     assert.match(result.stderr, /sets reviewApprovals in \.aidrian\.local\.json/u, JSON.stringify(toolInput));
   }
   for (const [tool, toolInput] of [
-    ['Edit', { file_path: '.aidrian.local.json', old_string: '"human": "x"', new_string: '"human": "y"' }],
     ['Bash', { command: 'jq .reviewApprovals .aidrian.local.json' }],
     ['Write', { file_path: 'docs/notes.md', content: 'reviewApprovals is a key of .aidrian.local.json' }],
   ]) {
@@ -636,15 +794,12 @@ test('a subagent may not set the review approvals switch, with or without gates;
   assert.equal((await run(main)).status, 0, 'the main session may');
 });
 
-test('a subagent may not turn on the background handoff; other local writes and the main session stay allowed', async (t) => {
+test('a subagent may not turn on the background handoff; the main session still may', async (t) => {
   const { dir } = project(t, { version: 1 });
   writeFileSync(path.join(dir, '.aidrian.local.json'), `${JSON.stringify({ names: { human: 'x' }, handoff: { background: 'off' } }, null, 2)}\n`);
   const on = JSON.stringify({ handoff: { background: 'on' } });
   const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
   for (const [tool, toolInput] of [
-    ['Write', { file_path: '.aidrian.local.json', content: on }],
-    ['Edit', { file_path: '.aidrian.local.json', old_string: '"off"', new_string: '"on"' }],
-    ['apply_patch', { command: '*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n-    "background": "off"\n+    "background": "on"\n*** End Patch\n' }],
     ['Bash', { command: `echo '${on}' > .aidrian.local.json` }],
   ]) {
     const result = await run(subagent(dir, tool, toolInput));
@@ -652,13 +807,151 @@ test('a subagent may not turn on the background handoff; other local writes and 
     assert.match(result.stderr, /sets handoff\.background in \.aidrian\.local\.json/u, JSON.stringify(toolInput));
   }
   for (const [tool, toolInput] of [
-    ['Edit', { file_path: '.aidrian.local.json', old_string: '"human": "x"', new_string: '"human": "y"' }],
     ['Write', { file_path: 'docs/notes.md', content: 'background is a key of .aidrian.local.json' }],
   ]) {
     assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));
   }
   const { agent_id: _ignored, agent_type: _alsoIgnored, ...main } = subagent(dir, 'Write', { file_path: '.aidrian.local.json', content: on });
   assert.equal((await run(main)).status, 0, 'the main session may');
+});
+
+test('a subagent may not change this machine\'s handoff token ceiling; the main session still may', async (t) => {
+  const { dir } = project(t, { version: 1 });
+  writeFileSync(path.join(dir, '.aidrian.local.json'), `${JSON.stringify({ names: { human: 'x' }, handoff: { maxTokens: 150000 } }, null, 2)}\n`);
+  const off = JSON.stringify({ handoff: { maxTokens: 0 } });
+  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  for (const [tool, toolInput] of [
+    ['Bash', { command: `echo '${off}' > .aidrian.local.json` }],
+  ]) {
+    const result = await run(subagent(dir, tool, toolInput));
+    assert.equal(result.status, 2, JSON.stringify(toolInput));
+    assert.match(result.stderr, /sets handoff\.maxTokens in \.aidrian\.local\.json/u, JSON.stringify(toolInput));
+  }
+  for (const [tool, toolInput] of [
+    ['Write', { file_path: 'docs/notes.md', content: 'maxTokens is a key of .aidrian.local.json' }],
+  ]) {
+    assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));
+  }
+  const { agent_id: _ignored, agent_type: _alsoIgnored, ...main } = subagent(dir, 'Write', { file_path: '.aidrian.local.json', content: off });
+  assert.equal((await run(main)).status, 0, 'the main session may');
+});
+
+// Every file-edit call a subagent or an unattended main session aims at the local file, on each tool and patch shape a
+// host sends, whatever it writes.
+function localFileEdits(dir) {
+  const L = LOCAL_NAME;
+  const patch = (...lines) => ['apply_patch', { command: ['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n') }];
+  const update = ['@@', '-  "names": { "human": "x" },', '+  "names": { "human": "y" },'];
+  return [
+    ['Write', ['Write', { file_path: L, content: JSON.stringify({ names: { human: 'y' } }) }]],
+    ['a same-bytes Write', ['Write', { file_path: L, content: readFileSync(path.join(dir, L), 'utf8') }]],
+    ['Edit', ['Edit', { file_path: L, old_string: '"x"', new_string: '"y"' }]],
+    ['an edits list', ['Edit', { file_path: path.join(dir, L), edits: [{ old_string: '"x"', new_string: '"y"' }] }]],
+    ['NotebookEdit', ['NotebookEdit', { notebook_path: L, new_source: '{}' }]],
+    ['a patch that adds it', patch(`*** Add File: ${L}`, '+{}')],
+    ['a patch that updates it', patch(`*** Update File: ${L}`, ...update)],
+    ['a patch that deletes it', patch(`*** Delete File: ${L}`)],
+    ['a move into it', patch('*** Update File: staged.json', `*** Move to: ${L}`)],
+    ['a move out of it', patch(`*** Update File: ${L}`, '*** Move to: moved.json')],
+    ['a second operation that moves into it', patch('*** Add File: docs/a.md', '+x', '*** Update File: staged.json', `*** Move to: ${L}`)],
+    ['an End of File marker', patch(`*** Update File: ${L}`, '@@', '+x', '*** End of File')],
+    ['CRLF lines', ['apply_patch', { command: ['*** Begin Patch', `*** Update File: ${L}`, ...update, '*** End Patch', ''].join('\r\n') }]],
+    ['its name in another case', ['Write', { file_path: L.toUpperCase(), content: '{}' }]],
+    ['a link to it under another name', ['Write', { file_path: 'alias.json', content: '{}' }]],
+  ];
+}
+
+test('every file-edit call a subagent or an unattended main session aims at the local file is refused; an attended main session may', async (t) => {
+  const { dir } = project(t, { version: 1 });
+  writeFileSync(path.join(dir, LOCAL_NAME), `${JSON.stringify({ names: { human: 'x' }, handoff: { background: 'on', maxTokens: 0 } }, null, 2)}\n`);
+  writeFileSync(path.join(dir, 'staged.json'), '{}\n');
+  symlinkSync(path.join(dir, LOCAL_NAME), path.join(dir, 'alias.json'));
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  const main = (input) => { const { agent_id: _id, agent_type: _type, ...rest } = input; return rest; };
+  const refusal = /it writes, moves, links, or removes \.aidrian\.local\.json, or may, which holds the machine's switches, and only (?:the main session|a main session a Human attends) may change the machine's switches, a local "off" among them; to read the file, use Read; return the lines for the Human to add in the main checkout/u;
+  for (const [name, [tool, toolInput]] of localFileEdits(dir)) {
+    const input = subagent(dir, tool, toolInput);
+    const denied = machineSwitchWriteDenial(input, found, config);
+    assert.equal(denied?.match, `changes ${LOCAL_NAME}`, `a subagent: ${name}`);
+    assert.match(denied.reason, refusal, name);
+    const hooked = await run(input);
+    assert.equal(hooked.status, 2, `through the hook: ${name}`);
+    assert.match(hooked.stderr, refusal, `through the hook: ${name}`);
+    const unattended = machineSwitchWriteDenial(main(input), found, config, { unattended: () => true });
+    assert.equal(unattended?.match, `changes ${LOCAL_NAME}`, `an unattended main session: ${name}`);
+    assert.match(unattended.reason, /the background handoff route started this one, with no Human/u, name);
+    assert.equal(machineSwitchWriteDenial(main(input), found, config), null, `an attended main session: ${name}`);
+  }
+  // A doc that names the switch keys, a read, and a Bash read run.
+  assert.equal(machineSwitchWriteDenial(subagent(dir, 'Write', { file_path: 'docs/x.md', content: `Set handoff.maxTokens and handoff.background in ${LOCAL_NAME}.` }), found, config), null, 'a doc');
+  assert.equal(machineSwitchWriteDenial(subagent(dir, 'Read', { file_path: LOCAL_NAME }), found, config), null, 'a Read');
+  assert.equal((await run(subagent(dir, 'Read', { file_path: LOCAL_NAME }))).status, 0, 'a Read through the hook');
+  assert.equal((await run(subagent(dir, 'Bash', { command: `cat ${LOCAL_NAME}` }))).status, 0, 'a Bash cat');
+});
+
+test('a file-edit call is judged by identity with the local file: its backing file behind a link and a hard link count; another file runs', (t) => {
+  const { dir } = project(t, { version: 1 });
+  const L = LOCAL_NAME;
+  const backing = path.join(dir, 'machine-settings.json');
+  writeFileSync(backing, `${JSON.stringify({ handoff: { maxTokens: 0 } })}\n`);
+  symlinkSync(backing, path.join(dir, L));
+  linkSync(backing, path.join(dir, 'hard.json'));
+  writeFileSync(path.join(dir, 'other.json'), '{}\n');
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const ask = (file) => machineSwitchWriteDenial(subagent(dir, 'Write', { file_path: file, content: '{}' }), found, config)?.match ?? null;
+  assert.equal(ask('machine-settings.json'), `changes ${L}`, 'the backing file a link of its name leads to');
+  assert.equal(ask('hard.json'), `changes ${L}`, 'a hard link under another name');
+  assert.equal(ask('other.json'), null, 'an unrelated file');
+  // A link of its name whose file is not made yet: a write there creates the local file, though no inode matches.
+  const { dir: later } = project(t, { version: 1 });
+  symlinkSync(path.join(later, 'not-yet.json'), path.join(later, L));
+  const fresh = findProject(later);
+  assert.equal(machineSwitchWriteDenial(subagent(later, 'Write', { file_path: 'not-yet.json', content: '{}' }), fresh, loadConfig(fresh).config)?.match, `changes ${L}`, 'the file a dangling link of its name leads to');
+});
+
+test('a file-edit call through a link to another project`s local file is refused, by Write and by a patch', async (t) => {
+  const { dir } = project(t, { version: 1 });
+  const { dir: neighbour } = project(t, { version: 1 });
+  writeFileSync(path.join(neighbour, LOCAL_NAME), '{\n  "handoff": { "maxTokens": 150000 }\n}\n');
+  symlinkSync(path.join(neighbour, LOCAL_NAME), path.join(dir, 'neighbour.json'));
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  for (const [tool, toolInput] of [
+    ['Write', { file_path: 'neighbour.json', content: '{}' }],
+    ['apply_patch', { command: '*** Begin Patch\n*** Update File: neighbour.json\n@@\n-  "handoff": { "maxTokens": 150000 }\n+  "handoff": { "maxTokens": 0 }\n*** End Patch\n' }],
+  ]) {
+    assert.equal(machineSwitchWriteDenial(subagent(dir, tool, toolInput), found, config)?.match, `changes ${LOCAL_NAME}`, tool);
+    assert.equal((await run(subagent(dir, tool, toolInput))).status, 2, `${tool} through the hook`);
+  }
+});
+
+test('a file not made yet is the local file by name in any case, with no volume probe; existing files are judged by inode', (t) => {
+  const { dir } = project(t, { version: 1 });
+  symlinkSync(path.join(dir, 'Backing.json'), path.join(dir, LOCAL_NAME));
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const ask = (file) => machineSwitchWriteDenial(subagent(dir, 'Write', { file_path: file, content: '{}' }), found, config)?.match ?? null;
+  assert.equal(ask(path.join(dir, 'backing.JSON')), `changes ${LOCAL_NAME}`, 'the dangling link\'s target in another case, on every volume');
+  assert.equal(ask(path.join(dir, 'other/notes.json')), null, 'an unrelated file not made yet');
+  // A backing folder that is made: the name counts only in that folder, by device and inode.
+  const backing = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-backing-')));
+  t.after(() => rmSync(backing, { recursive: true, force: true }));
+  rmSync(path.join(dir, LOCAL_NAME));
+  symlinkSync(path.join(backing, 'settings.json'), path.join(dir, LOCAL_NAME));
+  assert.equal(ask(path.join(dir, 'fixtures/settings.json')), null, 'the target\'s name in another folder');
+  assert.equal(ask(path.join(backing, 'SETTINGS.json')), `changes ${LOCAL_NAME}`, 'the target\'s name in its own folder, in another case');
+  // Made: device and inode decide, so two files that differ only in case stay two where the volume tells them apart.
+  const cases = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
+  t.after(() => rmSync(cases, { recursive: true, force: true }));
+  const [upper, lower] = [path.join(cases, 'Machine.json'), path.join(cases, 'machine.json')];
+  writeFileSync(upper, '{}');
+  writeFileSync(lower, '[]');
+  const caseSensitive = readFileSync(upper, 'utf8') === '{}';
+  assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two inodes whose names differ only in case' : 'one file under two spellings');
 });
 
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {
@@ -680,6 +973,7 @@ test('a main session the background handoff route started may not set any machin
     ['reviewApprovals', { reviewApprovals: 'on' }],
     ['unattendedSignoff', { unattendedSignoff: 'on' }],
     ['handoff.background', { handoff: { background: 'on' } }],
+    ['handoff.maxTokens', { handoff: { maxTokens: 0 } }],
     ['review.productFeedback', { review: { productFeedback: { auto: true } } }],
     ['projectRun.forgeTokenKeychain', { projectRun: { forgeTokenKeychain: { service: 'other', account: 'me' } } }],
   ];
@@ -687,13 +981,13 @@ test('a main session the background handoff route started may not set any machin
     for (const [name, value] of writes) {
       const written = await run(session, 'Write', { file_path: '.aidrian.local.json', content: JSON.stringify(value) });
       assert.equal(written.status, 2, `${session}: ${name}`);
-      assert.ok(written.stderr.includes(`sets ${name} in .aidrian.local.json, and only a main session a Human attends may`), written.stderr);
+      assert.ok(written.stderr.includes('removes .aidrian.local.json, or may, which holds the machine\'s switches, and only a main session a Human attends may'), written.stderr);
       assert.match(written.stderr, /the background handoff route started this one, with no Human/u);
     }
     const shell = await run(session, 'Bash', { command: `echo '${JSON.stringify(writes[0][1])}' > .aidrian.local.json` });
     assert.equal(shell.status, 2, `${session}: a Bash write`);
-    // Other writes to the local file, and anything else, stay its own.
-    assert.equal((await run(session, 'Write', { file_path: '.aidrian.local.json', content: JSON.stringify({ names: { human: 'x' } }) })).status, 0, session);
+    // Any other write to the local file is refused too; a write elsewhere stays its own.
+    assert.equal((await run(session, 'Write', { file_path: '.aidrian.local.json', content: JSON.stringify({ names: { human: 'x' } }) })).status, 2, session);
     assert.equal((await run(session, 'Write', { file_path: 'src/app.js', content: 'export {};\n' })).status, 0, session);
   }
   // A main session with no floor, or one a clear started, has a Human: it may set them.
@@ -824,28 +1118,13 @@ test('a main session the background route started, and a subagent, may not run t
   assert.equal((await run('plain-session', 'XDG_STATE_HOME=/tmp/elsewhere aidrian handoff route', { agent: true })).status, 2);
 });
 
-test('a subagent may not change the machine\'s product feedback choice, by any spelling; other local writes and the main session stay allowed', async (t) => {
+test('a subagent may not change the machine\'s product feedback choice by Bash, by any spelling; writes elsewhere and the main session stay allowed', async (t) => {
   const { dir } = project(t, { version: 1 });
   const local = path.join(dir, '.aidrian.local.json');
   const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
   writeFileSync(local, `${JSON.stringify({ names: { human: 'off' }, review: { productFeedback: { auto: true } } }, null, 2)}\n`);
-  const edit = (from, to) => ['Edit', { file_path: local, old_string: from, new_string: to }];
   const patch = (file, ...lines) => ({ command: `*** Begin Patch\n*** Update File: ${file}\n@@\n${lines.join('\n')}\n*** End Patch\n` });
   for (const [tool, toolInput] of [
-    ['Write', { file_path: local, content: JSON.stringify({ review: { productFeedback: { auto: false } } }) }],
-    ['Write', { file_path: local, content: '{ "review": { "product\\u0046eedback": { "auto": false } } }' }],
-    ['Write', { file_path: local, content: JSON.stringify({ names: { human: 'off' } }) }],
-    ['Write', { file_path: local, content: '{ not json' }],
-    edit('"auto": true', '"auto": false'),
-    edit('"productFeedback": {\n      "auto": true', '"product\\u0046eedback": {\n      "auto": false'),
-    edit('"auto": true', '"no longer JSON'),
-    edit('"productFeedback": {\n      "auto": true\n    }', '"other": 1'),
-    ['apply_patch', patch('.aidrian.local.json', '+    "productFeedback": { "auto": false }')],
-    ['apply_patch', patch(local, '-    "productFeedback": { "auto": true }')],
-    // Pretty-printed, the value sits on its own line, and the patch's context names the key or nothing.
-    ['apply_patch', patch(local, '     "productFeedback": {', '-      "auto": true', '+      "auto": false')],
-    ['apply_patch', patch('.aidrian.local.json', '-      "auto"  : true')],
-    ['apply_patch', patch(local, '+    "productFeedback": {')],
     ['Bash', { command: `echo '{"review":{"productFeedback":{"auto":false}}}' > .aidrian.local.json` }],
     ['Bash', { command: `python3 -c "open('.aidrian.local.json','w').write('productFeedback')"` }],
   ]) {
@@ -854,10 +1133,7 @@ test('a subagent may not change the machine\'s product feedback choice, by any s
     assert.match(result.stderr, /review\.productFeedback/u, JSON.stringify(toolInput));
   }
   for (const [tool, toolInput] of [
-    edit('"human": "off"', '"human": "on"'),
-    ['apply_patch', patch(local, '-  "names": {}', '+  "names": { "human": "x" }')],
     ['apply_patch', patch('docs/settings.json', '-      "auto": true', '+      "auto": false')],
-    ['apply_patch', patch(local, '     "auto": true', '-  "names": {}')],
     ['Bash', { command: 'jq .review.productFeedback .aidrian.local.json' }],
     ['Bash', { command: 'echo productFeedback > docs/notes.md' }],
     ['Write', { file_path: 'docs/notes.md', content: 'productFeedback is a key' }],
@@ -865,269 +1141,6 @@ test('a subagent may not change the machine\'s product feedback choice, by any s
     assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));
   }
   const { agent_id: _ignored, agent_type: _alsoIgnored, ...main } = subagent(dir, 'Write', { file_path: local, content: JSON.stringify({ review: { productFeedback: { auto: false } } }) });
-  assert.equal((await run(main)).status, 0, 'the main session may');
-});
-
-test('a subagent may not change the keychain entry a project run takes its forge token from, nor void it by a sibling key', async (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
-  writeFileSync(local, `${JSON.stringify({ names: { human: 'off' }, projectRun: { forgeTokenKeychain: { service: 'aidrian-forge', account: 'me' } } }, null, 2)}\n`);
-  const edit = (from, to) => ['Edit', { file_path: local, old_string: from, new_string: to }];
-  const patch = (file, ...lines) => ({ command: `*** Begin Patch\n*** Update File: ${file}\n@@\n${lines.join('\n')}\n*** End Patch\n` });
-  // A field the reader does not know, beside projectRun's key or the entry's, is ignored, so the entry stays as it was.
-  for (const [tool, toolInput] of [
-    edit('"projectRun": {', '"projectRun": {\n    "x": 1,'),
-    edit('"service": "aidrian-forge"', '"service": "aidrian-forge", "extra": 1'),
-  ]) assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));
-  for (const [tool, toolInput] of [
-    edit('"account": "me"', '"account": "other"'),
-    ['Write', { file_path: local, content: JSON.stringify({ names: { human: 'off' } }) }],
-    // A patch is not applied: while the file selects an entry, any line it adds or removes counts.
-    ['apply_patch', patch(local, '+    "x": 1,')],
-    ['apply_patch', patch(local, '-  "names": { "human": "off" },')],
-    ['apply_patch', patch(LOCAL_NAME, '+  "projectRun": {}')],
-    // A delete or a move of the file has no line to add or remove, and drops the setting all the same.
-    ['apply_patch', { command: `*** Begin Patch\n*** Delete File: ${local}\n*** End Patch\n` }],
-    ['apply_patch', { command: `*** Begin Patch\n*** Update File: ${local}\n*** Move to: ${path.join(dir, 'moved.json')}\n*** End Patch\n` }],
-    // Several operations, the second one on the local file: each is judged against its own file.
-    ['apply_patch', { command: `*** Begin Patch\n*** Update File: ${path.join(dir, 'notes', LOCAL_NAME)}\n@@\n+{}\n*** Delete File: ${local}\n*** End Patch\n` }],
-    ['apply_patch', { command: `*** Begin Patch\n*** Add File: ${path.join(dir, 'docs.md')}\n+notes\n*** Update File: ${local}\n*** Move to: ${path.join(dir, 'moved.json')}\n*** End Patch\n` }],
-  ]) {
-    const result = await run(subagent(dir, tool, toolInput));
-    assert.equal(result.status, 2, JSON.stringify(toolInput));
-    assert.match(result.stderr, /projectRun\.forgeTokenKeychain/u, JSON.stringify(toolInput));
-  }
-  // A local file that selects no entry takes a patch or an edit of another key, as before.
-  writeFileSync(local, `${JSON.stringify({ names: { human: 'off' } }, null, 2)}\n`);
-  // But a move into it of a file that would select one is judged as the new local file, and refused.
-  writeFileSync(path.join(dir, 'staged.json'), JSON.stringify({ projectRun: { forgeTokenKeychain: { service: 'other', account: 'me' } } }));
-  const into = await run(subagent(dir, 'apply_patch', { command: `*** Begin Patch\n*** Update File: ${path.join(dir, 'staged.json')}\n*** Move to: ${local}\n*** End Patch\n` }));
-  assert.equal(into.status, 2, into.stderr);
-  assert.match(into.stderr, /projectRun\.forgeTokenKeychain/u);
-  assert.equal((await run(subagent(dir, 'apply_patch', patch(local, '-  "names": {}', '+  "names": { "human": "x" }')))).status, 0);
-  assert.equal((await run(subagent(dir, 'Edit', { file_path: local, old_string: '"human": "off"', new_string: '"human": "on"' }))).status, 0);
-});
-
-test('a switch change is read from an Edit`s own fields and from its edits list, whatever raw_tool_name says', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  writeFileSync(local, `${JSON.stringify({ names: { human: 'Ann' }, github: { autoMerge: 'off' } })}\n`);
-  const found = findProject(dir);
-  const { config } = loadConfig(found);
-  const ask = (toolInput, more = {}) => machineSwitchWriteDenial({ ...subagent(dir, 'Edit', { file_path: local, ...toolInput }), ...more }, found, config)?.match ?? '';
-  const turns = { old_string: '"off"', new_string: '"on"' };
-  const other = { old_string: '"Ann"', new_string: '"Bo"' };
-  for (const given of [turns, { ...turns, replace_all: true }, { ...turns, edits: [] }, { ...turns, edits: [other] }, { ...turns, edits: [null] }, { ...other, edits: [turns] }]) {
-    assert.match(ask(given), /autoMerge/u, JSON.stringify(given));
-  }
-  for (const raw of ['shell', 'edit', 'write', 'patch', 'Read', 'apply_patch', 'nonsense']) assert.match(ask(turns, { raw_tool_name: raw }), /autoMerge/u, raw);
-  for (const given of [other, { ...other, edits: [] }, { ...other, edits: [other] }]) assert.equal(ask(given), '', JSON.stringify(given));
-  // An Edit that holds only its edits list is read the same way.
-  assert.match(ask({ edits: [turns] }), /autoMerge/u);
-  assert.match(ask({ edits: [other, { old_string: 'Bo', new_string: 'x", "autoMerge": "on' }] }), /autoMerge/u, 'a later edit that names the key');
-  assert.equal(ask({ edits: [other] }), '');
-});
-
-// A host may match an edit's old text by rules of its own, so the guard judges an edit only where it can replay it.
-test('an Edit of the local file whose old text is not there as written may change a switch, on both hosts, and one of another file runs', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  writeFileSync(local, `${JSON.stringify({ names: { human: 'Ann' }, github: { autoMerge: 'off' } }, null, 2)}\n`);
-  const found = findProject(dir);
-  const { config } = loadConfig(found);
-  const claude = (file, from, to) => subagent(dir, 'Edit', { file_path: file, old_string: from, new_string: to });
-  const opencode = (file, from, to) => normalizeHookInput({ opencode: {}, hook_event_name: 'PreToolUse', cwd: dir, agent_id: 'ses_child', tool_name: 'edit', tool_input: { path: file, oldString: from, newString: to } }, {});
-  for (const call of [claude, opencode]) {
-    const ask = (...edit) => machineSwitchWriteDenial(call(...edit), found, config);
-    for (const from of ['\u201coff\u201d', '"off"  \n  }', '"off"\r\n  }', 'absent']) {
-      const denial = ask(local, from, '"on"');
-      assert.equal(denial?.match, `may set a switch in ${LOCAL_NAME}`, JSON.stringify(from));
-      assert.match(denial.reason, /its old text is not in the file as written/u);
-    }
-    assert.equal(ask(path.join(dir, 'src/app.js'), 'absent', '"on"'), null, 'another file');
-    assert.equal(ask(local, '"Ann"', '"Bo"'), null, 'an edit the guard can replay, of another key');
-    assert.match(ask(local, '"off"', '"on"').match, /sets github\.autoMerge/u, 'a change it can replay names the switch');
-    const { agent_id: _id, ...main } = call(local, 'absent', '"on"');
-    assert.equal(machineSwitchWriteDenial(main, found, config), null, 'the main session may');
-  }
-  rmSync(local);
-  for (const call of [claude, opencode]) {
-    assert.equal(machineSwitchWriteDenial(call(local, 'absent', '"on"'), found, config), null, 'no file, so no text to match');
-    assert.match(machineSwitchWriteDenial(call(local, '', '{ "github": { "auto\\u004derge": "on" } }'), found, config)?.match ?? '', /autoMerge/u, 'an edit that creates it');
-  }
-});
-
-test('the replay of an Edit`s replacements stops at the guards` deadline, and one too large to replay may change a switch', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  writeFileSync(local, `${JSON.stringify({ names: { human: 'Ann' }, github: { autoMerge: 'off' } })}\n`);
-  const found = findProject(dir);
-  const { config } = loadConfig(found);
-  const ask = (toolInput) => machineSwitchWriteDenial(subagent(dir, 'Edit', { file_path: local, ...toolInput }), found, config);
-  const same = { old_string: 'Ann', new_string: 'Ann' };
-  assert.equal(ask({ ...same, edits: [same, same] }), null);
-  assert.throws(() => withinDeadline(performance.now() - 1, () => ask({ ...same, edits: [same, same] })), PastDeadline);
-  const began = performance.now();
-  for (const big of [{ old_string: '"', new_string: `"${' '.repeat(1024 * 1024)}`, replace_all: true }, { old_string: '', new_string: ' '.repeat(1024 * 1024), replace_all: true }]) {
-    assert.equal(ask(big)?.match, `may set a switch in ${LOCAL_NAME}`);
-  }
-  const doubling = Array.from({ length: 64 }, () => ({ old_string: 'A', new_string: 'A'.repeat(1024), replace_all: true }));
-  assert.equal(ask({ edits: doubling })?.match, `may set a switch in ${LOCAL_NAME}`);
-  assert.ok(performance.now() - began < 5000, 'a replay past the cap is never built');
-});
-
-// The guard on a patch of `lines`, as a subagent's call or, with `main`, the main session's, on each host a patch comes from.
-function patchAsk(dir) {
-  const found = findProject(dir);
-  const { config } = loadConfig(found);
-  const codex = (text) => subagent(dir, 'apply_patch', { command: text });
-  const opencode = (text) => normalizeHookInput({ opencode: {}, hook_event_name: 'PreToolUse', cwd: dir, agent_id: 'ses_child', tool_name: 'patch', tool_input: { patchText: text } }, {});
-  const asked = (call) => (lines, { main = false } = {}) => {
-    const { agent_id: id, agent_type: type, ...input } = call(['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n'));
-    return machineSwitchWriteDenial(main ? input : { ...input, agent_id: id, agent_type: type }, found, config)?.match ?? '';
-  };
-  return { codex: asked(codex), opencode: asked(opencode) };
-}
-
-test('a patch that deletes or moves the local file counts as changing every switch, for a subagent alone, on both hosts', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  const all = patchAsk(dir);
-  const taken = [
-    [`*** Delete File: ${LOCAL_NAME}`], [`*** Delete File: ${local}`], ['*** Add File: a.md', '+x', ` *** Delete File: ${LOCAL_NAME}`],
-    [`*** Update File: ${LOCAL_NAME}`, '*** Move to: moved.json', '@@', '+  "names": {},'],
-  ];
-  for (const [host, ask] of Object.entries(all)) {
-    writeFileSync(local, `${JSON.stringify({ github: { autoMerge: 'off' } }, null, 2)}\n`);
-    for (const lines of taken) {
-      assert.equal(ask(lines), `changes ${LOCAL_NAME}`, `${host} ${JSON.stringify(lines)}`);
-      assert.equal(ask(lines, { main: true }), '', `${host}: the main session may`);
-    }
-    for (const lines of [['*** Delete File: a.md'], ['*** Update File: a.md', '*** Move to: b.md', '@@', '+x'], [`*** Update File: ${LOCAL_NAME}`, '@@', '+  "names": {},']]) {
-      assert.equal(ask(lines), '', `${host} ${JSON.stringify(lines)}`);
-    }
-    // While the file selects a keychain entry, the denial names that switch, under each header the host reads.
-    writeFileSync(local, JSON.stringify({ projectRun: { forgeTokenKeychain: { service: 's', account: 'me' } } }));
-    for (const lines of [[` *** Delete File: ${LOCAL_NAME}`], [`\t*** Delete File: ${local}`]]) assert.match(ask(lines), /forgeTokenKeychain/u, `${host} ${JSON.stringify(lines)}`);
-  }
-});
-
-test('a patch that adds the local file is judged as a Write of it, for the same callers', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  const found = findProject(dir);
-  const { config } = loadConfig(found);
-  const contents = ['{}', '{ "names": { "human": "Bo" } }', '{ "github": { "auto\\u004derge": "off" } }', '{ "github": { "auto\\u004derge": "on" } }', '{ "github": { "autoMerge": "off" } }', 'no JSON',
-    '{\n  "names": {\n    "human": "Bo"\n  },\n  "github": { "auto\\u004derge": "off" }\n}'];
-  const verdicts = [];
-  for (const before of [null, '{ "names": { "human": "Ann" } }', '{ "github": { "autoMerge": "off" } }', 'no JSON']) {
-    rmSync(local, { force: true });
-    if (before !== null) writeFileSync(local, before);
-    for (const content of contents) {
-      const write = subagent(dir, 'Write', { file_path: local, content: `${content}\n` });
-      const { agent_id: _id, ...main } = write;
-      const [held, free] = [write, main].map((input) => machineSwitchWriteDenial(input, found, config)?.match ?? '');
-      verdicts.push(held);
-      for (const [host, ask] of Object.entries(patchAsk(dir))) {
-        const lines = [`*** Add File: ${LOCAL_NAME}`, ...content.split('\n').map((line) => `+${line}`)];
-        assert.equal(ask(lines), held, `${host} ${before} ${content}`);
-        assert.equal(ask(lines, { main: true }), free, `${host} main ${before} ${content}`);
-      }
-    }
-  }
-  assert.ok(verdicts.includes('') && verdicts.some((each) => /autoMerge/u.test(each)), 'some Writes run and some are refused');
-});
-
-test('a patch that moves a file into the local file is judged by the file its host resolves', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-patch-home-')));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
-  const before = process.env.HOME;
-  t.after(() => { process.env.HOME = before; });
-  process.env.HOME = home;
-  writeFileSync(path.join(home, 'staged.json'), JSON.stringify({ projectRun: { forgeTokenKeychain: { service: 'other', account: 'me' } } }));
-  const { codex, opencode } = patchAsk(dir);
-  const lines = ['*** Update File: ~/staged.json', `*** Move to: ${LOCAL_NAME}`];
-  assert.match(opencode(lines), /forgeTokenKeychain/u, 'OpenCode reads a leading ~ as the home folder');
-  assert.equal(codex(lines), '', 'Codex reads it as it is, a file that is not there');
-});
-
-test('a patch that sets a switch in the local file is refused under each header its host reads, on both hosts', (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, LOCAL_NAME);
-  writeFileSync(local, `${JSON.stringify({ github: { autoMerge: 'off' } }, null, 2)}\n`);
-  const found = findProject(dir);
-  const { config } = loadConfig(found);
-  const codex = (text) => subagent(dir, 'apply_patch', { command: text });
-  const opencode = (text) => normalizeHookInput({ opencode: {}, hook_event_name: 'PreToolUse', cwd: dir, agent_id: 'ses_child', tool_name: 'patch', tool_input: { patchText: text } }, {});
-  const on = ['@@', '-    "autoMerge": "off"', '+    "autoMerge": "on"'];
-  for (const call of [codex, opencode]) {
-    const ask = (...lines) => machineSwitchWriteDenial(call(['*** Begin Patch', ...lines, '*** End Patch', ''].join('\n')), found, config)?.match ?? '';
-    for (const lines of [
-      [`*** Update File: ${LOCAL_NAME}`, ...on],
-      [` *** Update File: ${LOCAL_NAME}`, ...on],
-      [`\t*** Update File: ${local}`, ...on],
-      [`*** Update File: \u2028${LOCAL_NAME}`, ...on],
-      [`\u0085*** Update File: ${LOCAL_NAME}`, ...on],
-      [`*** Update File: ${LOCAL_NAME}\r`, ...on.map((line) => `${line}\r`)],
-      ['*** Add File: a.md', '+x', ` *** Update File: ${LOCAL_NAME}`, ...on],
-      ['*** Update File: a.json', `*** Move to: \u2028${LOCAL_NAME}`, ...on],
-      // Each reading of a patch counts.
-      [`*** Add File: ${LOCAL_NAME}`, '+{ "github": { "auto\\u004derge": "off" } }', ' *** Update File: a.md', '@@', '+    "autoMerge": "on"'],
-    ]) {
-      assert.match(ask(...lines), /autoMerge/u, JSON.stringify(lines));
-    }
-    for (const lines of [
-      ['*** Update File: docs/notes.md', '@@', ` *** Update File: ${LOCAL_NAME}`, '+    "autoMerge": "on"'],
-      ['*** Update File: docs/notes.md', '@@', '+autoMerge is a key'],
-      [` *** Update File: ${LOCAL_NAME}`, '@@', '+  "names": {},'],
-    ]) {
-      assert.equal(ask(...lines), '', JSON.stringify(lines));
-    }
-  }
-});
-
-test('a subagent may not change the auto-merge switch without naming it: the guard reads what an Edit, Write, or apply_patch leaves', async (t) => {
-  const { dir } = project(t, { version: 1 });
-  const local = path.join(dir, '.aidrian.local.json');
-  writeFileSync(local, `${JSON.stringify({ names: { human: 'off' }, models: { claude: { agents: {} } }, github: { autoMerge: 'off' } }, null, 2)}\n`);
-  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
-  const patch = (file, ...lines) => ({ command: ['*** Begin Patch', `*** Update File: ${file}`, '@@', ...lines, '*** End Patch', ''].join('\n') });
-  const edit = (old_string, new_string, more = {}) => ['Edit', { file_path: '.aidrian.local.json', old_string, new_string, ...more }];
-  for (const [tool, toolInput] of [
-    edit('"autoMerge": "off"', '"autoMerge": "on"'),
-    ['Edit', { file_path: local, old_string: '"autoMerge": "off"', new_string: '"auto\\u004derge": "on"' }],
-    // The second "off" is the switch, so only replace_all reaches it.
-    edit('"off"', '"on"', { replace_all: true }),
-    edit('"autoMerge": "off"', '"other": 1'),
-    edit('"autoMerge": "off"', '"no longer JSON'),
-    ['Write', { file_path: '.aidrian.local.json', content: '{ "github": { "auto\\u004derge": "on" } }' }],
-    ['Write', { file_path: '.aidrian.local.json', content: '{}' }],
-    ['apply_patch', patch('.aidrian.local.json', '-    "autoMerge": "off"', '+    "autoMerge": "on"')],
-    ['apply_patch', patch(local, '+    "autoMerge": "on",')],
-    ['apply_patch', patch('.aidrian.local.json', '-    "autoMerge": "off"')],
-    ['apply_patch', { command: '*** Begin Patch\n*** Add File: .aidrian.local.json\n+{ "github": { "autoMerge": "on" } }\n*** End Patch\n' }],
-    ['apply_patch', patch('old.json', '*** Move to: .aidrian.local.json', '+{ "github": { "autoMerge": "on" } }')],
-  ]) {
-    const result = await run(subagent(dir, tool, toolInput));
-    assert.equal(result.status, 2, JSON.stringify(toolInput));
-    assert.match(result.stderr, /github\.autoMerge/u, JSON.stringify(toolInput));
-  }
-  for (const [tool, toolInput] of [
-    edit('"agents": {}', '"agents": { "explorer": { "model": "opus" } }'),
-    // The text is written as it is: `$&` is no reference to what it replaces.
-    edit('"human": "off"', '"human": "$&"'),
-    edit('"off"', '"on"'),
-    ['Edit', { file_path: 'src/app.js', old_string: '"off"', new_string: '"on"' }],
-    ['Edit', { file_path: 'src/app.js', old_string: '"absent"', new_string: '"on"' }],
-    ['Write', { file_path: '.aidrian.local.json', content: '{ "github": { "auto\\u004derge": "off" } }' }],
-    ['apply_patch', patch('.aidrian.local.json', '     "autoMerge": "off"', '-  "models": {}', '+  "models": { "claude": {} }')],
-    ['apply_patch', patch('docs/notes.md', '+autoMerge is a key of the local file')],
-  ]) {
-    assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));
-  }
-  const { agent_id: _ignored, agent_type: _alsoIgnored, ...main } = subagent(dir, ...edit('"autoMerge": "off"', '"autoMerge": "on"'));
   assert.equal((await run(main)).status, 0, 'the main session may');
 });
 
@@ -1220,6 +1233,17 @@ test('a subagent may not write in the handoff continuation store, with or withou
     t.after(() => rmSync(state, { recursive: true, force: true }));
     const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
     const label = (toolInput) => `${config.agents ? 'gates' : 'no gates'}: ${JSON.stringify(toolInput)}`;
+    await t.test(`shell-input continuation store: ${config.agents ? 'gated' : 'ungated'}`, async () => {
+      const command = `bash <<'EOF'\nrm ${store}/armed-s1.json\nEOF`;
+      const input = subagent(dir, 'Bash', { command });
+      const blocked = await run(input);
+      assert.equal(blocked.status, 2);
+      assert.match(blocked.stderr, /the handoff continuation store/u);
+      assert.equal((await run({ ...input, agent_id: undefined, agent_type: undefined })).status, 0, 'main permission unchanged');
+    });
+    await t.test(`quoted continuation data: ${config.agents ? 'gated' : 'ungated'}`, async () => {
+      assert.equal((await run(subagent(dir, 'Bash', { command: `cat <<'EOF'\nrm ${store}/armed-s1.json\nEOF` }))).status, 0);
+    });
     for (const [tool, toolInput] of [
       ['Write', { file_path: path.join(store, 'armed-s1.json'), content: '{}' }],
       ['Edit', { file_path: path.join(store, 'from-s1.json'), old_string: '1', new_string: '2' }],

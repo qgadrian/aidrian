@@ -47,9 +47,9 @@ function scanParen(command, open, limit, arithmetic) {
     else if (ch === '<' && command[j + 1] === '<' && command[j + 2] === '<') j += 2; // a here-string; its word lexes as usual
     else if (ch === '<' && command[j + 1] === '<') {
       // The delimiter is the next word, read as the lexer reads it; its body starts after the next newline.
-      const { delimiter, quoted, end } = readDelimiter(command, j + 2, limit);
-      if (delimiter || quoted) heredocs.push(delimiter);
-      j = end - 1;
+      const descriptor = readDelimiter(command, j + 2, limit);
+      if (descriptor.delimiter || descriptor.quoted) heredocs.push(descriptor);
+      j = descriptor.end - 1;
     } else if (ch === '(') {
       const inner = !arithmetic && command[j + 1] === '(' ? closingParen(command, j + 1, limit, true) : limit;
       if (inner + 1 < limit && command[inner + 1] === ')') {
@@ -72,10 +72,11 @@ function closingParen(command, open, limit, arithmetic = false) {
   return ends.get(key);
 }
 
-// The delimiter word of a heredoc whose `<<` ends at `from`, as { delimiter, quoted, end }: its text without its quotes,
-// which may hold a space (`<<'END HERE'`), whether any of it is quoted, and the index after it.
+// The delimiter word after `<<`: quote-removed text (which may hold spaces), quoting and tab-strip modes,
+// and the raw index after the word. Both body readers keep the same descriptor.
 function readDelimiter(command, from, limit) {
-  let at = command[from] === '-' ? from + 1 : from;
+  const stripTabs = command[from] === '-';
+  let at = stripTabs ? from + 1 : from;
   while (command[at] === ' ' || command[at] === '\t') at += 1;
   let delimiter = '';
   let quoted = false;
@@ -91,7 +92,7 @@ function readDelimiter(command, from, limit) {
     else delimiter += ch;
     quoted ||= ch === "'" || ch === '"' || ch === '\\';
   }
-  return { delimiter, quoted, end: Math.min(at, limit) };
+  return { delimiter, quoted, stripTabs, end: Math.min(at, limit) };
 }
 
 // Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
@@ -149,20 +150,47 @@ function closingExpansion(command, at, limit, quoted) {
 
 // Index of the newline that ends the last delimiter line of the heredoc bodies starting after `newline`, or `limit`
 // when one never ends. A delimiter followed by `)`, as in `EOF)`, ends its body there and leaves the `)` to be read.
-function heredocBodiesEnd(command, newline, delimiters, limit) {
+function heredocBodiesEnd(command, newline, descriptors, limit) {
   let at = newline;
-  for (const delimiter of delimiters) {
-    for (;;) {
-      if (at + 1 >= limit) return limit;
-      const end = indexOrLimit(command.indexOf('\n', at + 1), limit);
-      const line = command.slice(at + 1, end).trim();
-      if (line.startsWith(`${delimiter})`)) return command.indexOf(`${delimiter})`, at + 1) + delimiter.length - 1;
-      at = end;
-      if (line === delimiter) break;
-      if (end >= limit) return limit;
-    }
+  for (const descriptor of descriptors) {
+    const body = readHeredocBody(command, Math.min(at + 1, limit), descriptor, limit, true);
+    at = body.end;
+    if (body.closesParen || at >= limit) return at;
   }
   return at;
+}
+
+// Only <<- removes leading tabs from logical lines. Delimiter matching still uses the supplied string.
+// The nested scanner alone permits the established EOF) closing boundary; ordinary delimiter lines are exact.
+function readHeredocBody(command, from, { delimiter, stripTabs }, limit, nested = false) {
+  for (let at = from; at < limit;) {
+    const end = indexOrLimit(command.indexOf('\n', at), limit);
+    let start = at;
+    if (stripTabs) while (command[start] === '\t' && start < end) start += 1;
+    const line = command.slice(start, end);
+    if (line === delimiter) return { bodyEnd: at, end, closesParen: false };
+    if (nested && line.startsWith(`${delimiter})`)) {
+      return { bodyEnd: at, end: start + delimiter.length - 1, closesParen: true };
+    }
+    at = end + 1;
+  }
+  return { bodyEnd: limit, end: limit, closesParen: false };
+}
+
+// A body occurrence, not a string-keyed map. Runs name ranges of this exact parent view, so deleted tabs never
+// become a guessed contiguous physical span. Public recursion receives text alone and starts its own coordinate
+// space; sourceOf and spans there deliberately describe that supplied string, not an ancestor's offsets.
+function heredocView(parent, from, to, stripTabs) {
+  const runs = [];
+  for (let at = from; at < to;) {
+    const newline = indexOrLimit(parent.text.indexOf('\n', at), to);
+    const end = Math.min(newline + 1, to);
+    let start = at;
+    if (stripTabs) while (start < newline && parent.text[start] === '\t') start += 1;
+    runs.push({ view: parent, start, end });
+    at = end;
+  }
+  return { parent, runs, text: runs.map(run => run.view.text.slice(run.start, run.end)).join('') };
 }
 
 // Pushes the body of every `$(…)` and `` `…` `` in command[from, to) onto `into`: text that expands but is not lexed,
@@ -192,6 +220,7 @@ function collectSubstitutions(command, from, to, limit, into) {
 // `spans[i]` is [start, end), where segment i sits in `command` without its separator, for a rule that quotes it back.
 // A token holding an unquoted `$(…)` or backtick body is `substituted`: its `text` keeps a bare `$` or nothing of it.
 function lexSegments(command) {
+  const source = { parent: null, text: command };
   const segments = [];
   const separators = [];
   const substitutions = [];
@@ -206,6 +235,8 @@ function lexSegments(command) {
   let segmentStart = null;
   // The newline whose heredoc bodies end the segment: where that segment's span ends.
   let heredocAt = null;
+  // An owner exists before the first redirect, even when the unit emits no tokens.
+  let unit = { segment: null };
 
   // Where the character being read sits, and where the current token began: a token's source is the text between its
   // start and the character that ends it.
@@ -235,6 +266,7 @@ function lexSegments(command) {
   const endSegment = (separator = null, at = heredocAt ?? command.length) => {
     endToken();
     if (tokens.length > 0) {
+      unit.segment = segments.length;
       let end = at;
       while (end > segmentStart && /\s/u.test(command[end - 1])) end -= 1;
       segments.push(tokens);
@@ -247,6 +279,7 @@ function lexSegments(command) {
       separators[separators.length - 1] = separator;
     }
     tokens = [];
+    unit = { segment: null };
     segmentStart = null;
     heredocAt = null;
   };
@@ -258,24 +291,17 @@ function lexSegments(command) {
     if (ch === '\n' && pendingHeredocs.length > 0) heredocAt = i;
 
     if (ch === '\n' && pendingHeredocs.length > 0) {
-      // Skip the body lines up to the delimiter line, then lex on.
-      const { delimiter, expands, segment, fd } = pendingHeredocs.shift();
-      const rest = command.slice(i + 1);
-      let consumed = 0;
-      let body = 0;
-      let closed = false;
-      for (const line of rest.split('\n')) {
-        consumed += line.length + 1;
-        if (line.trim() === delimiter) {
-          closed = true;
-          break;
-        }
-        body = consumed;
+      // Every body starts immediately after the previous delimiter, never as ordinary command text.
+      for (const descriptor of pendingHeredocs.splice(0)) {
+        const { quoted, stripTabs, owner, fd } = descriptor;
+        const from = Math.min(i + 1, command.length);
+        const { bodyEnd, end } = readHeredocBody(command, from, descriptor, command.length);
+        const view = heredocView(source, from, bodyEnd, stripTabs);
+        const body = view.text;
+        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }) });
+        if (!quoted) collectSubstitutions(body, 0, body.length, body.length, substitutions);
+        i = end;
       }
-      const bodyEnd = Math.min(i + 1 + body, command.length);
-      heredocs.push({ segment, body: command.slice(i + 1, bodyEnd), expands, ...(fd === undefined ? {} : { fd }) });
-      if (expands) collectSubstitutions(command, i + 1, bodyEnd, bodyEnd, substitutions);
-      i += closed ? consumed : rest.length;
       endSegment();
       continue;
     }
@@ -295,6 +321,7 @@ function lexSegments(command) {
       const closing = ch === '"' ? closingDoubleQuote(command, i, command.length) : indexOrLimit(command.indexOf(ch, i + 1), command.length);
       let j = i + 1;
       let body = '';
+      let active = false;
       while (j < closing) {
         if (ch === '"' && command[j] === '\\' && j + 1 < command.length) {
           const next = command[j + 1];
@@ -302,6 +329,7 @@ function lexSegments(command) {
           j += 2;
           continue;
         }
+        if (ch === '"' && (command[j] === '$' || command[j] === '`')) active = true;
         body += command[j];
         j += 1;
       }
@@ -309,7 +337,7 @@ function lexSegments(command) {
       token.text += body;
       shape(token, '_'.repeat(body.length));
       quoted.add(token);
-      if (ch === '"' && /[$`]/u.test(body)) {
+      if (active) {
         token.dynamic = true;
         collectSubstitutions(command, i + 1, closing, command.length, substitutions);
       }
@@ -402,9 +430,9 @@ function lexSegments(command) {
       }
       if (operator === '<<') {
         // A heredoc: the delimiter is the next word, and any quote in it stops the body from expanding.
-        const { delimiter, quoted: literal, end } = readDelimiter(command, i + 1, command.length);
-        pendingHeredocs.push({ delimiter, expands: !literal, segment: segments.length, ...named });
-        i = end - 1;
+        const descriptor = readDelimiter(command, i + 1, command.length);
+        pendingHeredocs.push({ ...descriptor, owner: unit, ...named });
+        i = descriptor.end - 1;
         continue;
       }
       tokens.push({ text: operator, dynamic: false, operator: operator === '<' ? '<' : operator, ...named });
@@ -433,7 +461,8 @@ function lexSegments(command) {
 
   cursor = command.length;
   endSegment();
-  return { segments, separators, substitutions, ends, heredocs, spans };
+  const attached = heredocs.map(({ owner, ...body }) => ({ ...body, segment: owner.segment }));
+  return { segments, separators, substitutions, ends, heredocs: attached, spans };
 }
 
 // The segments, the operator that ended each one, and where each sits in `command` (`spans`).
@@ -847,40 +876,62 @@ function wrapperOption({ text, dynamic }, valueFlags) {
 }
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
-const SHELL_VALUE_OPTIONS = new Set(['-o', '+o', '-O', '+O']);
 
-// The command line a `sh -c "<string>"` runs, from readInvocation's { program, args }: the first operand after `-c` and
-// any shell options, or null when the program is not a shell given `-c`.
-export function inlineShellCommand({ program, args }) {
-  if (!SHELLS.has(program)) return null;
-  const at = args.findIndex((token) => !token.dynamic && /^-[a-zA-Z]*c[a-zA-Z]*$/u.test(token.text));
-  if (at === -1) return null;
-  let i = at + 1;
-  while (args[i] && !args[i].dynamic) {
-    const { text } = args[i];
-    if (text === '--') {
+// Mode selection is separate from knowing what an operand expands to. Borrow the original normalized token:
+// dynamic inline code is still an identified inline operand; a dynamic option cannot select a known mode.
+export function shellExecution({ program, args }) {
+  if (!SHELLS.has(program)) return { kind: 'none', operand: null };
+  let inline = false;
+  let stdin = false;
+  let i = 0;
+  for (; i < args.length; i += 1) {
+    const token = args[i];
+    if (token.dynamic) {
+      if (inline) break;
+      if (stdin) return { kind: 'stdin', operand: null };
+      return { kind: 'unknown', operand: token, reason: 'dynamic-mode' };
+    }
+    const { text } = token;
+    if (text === '--' || text === '-') {
       i += 1;
       break;
     }
-    if (SHELL_VALUE_OPTIONS.has(text)) i += 2;
-    else if (/^[-+]\S/u.test(text)) i += 1;
+    if (/^[-+][a-zA-Z]+$/u.test(text)) {
+      for (let at = 1; at < text.length; at += 1) {
+        const flag = text[at];
+        inline ||= text[0] === '-' && flag === 'c';
+        stdin ||= text[0] === '-' && flag === 's';
+        if (flag !== 'o' && !(flag === 'O' && (program === 'bash' || program === 'sh'))) continue;
+        // Zsh/Ksh attach the name; Bash/sh/Dash consume one argument per value letter.
+        if ((program === 'zsh' || program === 'ksh') && at + 1 < text.length) break;
+        if (args[i + 1]) i += 1; // No name left is the option-display form, followed by stdin.
+      }
+    } else if (/^[-+]\S/u.test(text)) continue;
     else break;
   }
-  return args[i]?.text ?? null;
+  const operand = args[i] ?? null;
+  if (inline) return operand ? { kind: 'inline', operand } : { kind: 'unknown', operand, reason: 'missing-operand' };
+  if (stdin || !operand) return { kind: 'stdin', operand: null };
+  if (operand.dynamic) return { kind: 'unknown', operand, reason: 'dynamic-mode' };
+  return { kind: 'script', operand };
+}
+
+// Compatibility projections do not certify that the selected code is static or that unread input is safe.
+export function inlineShellOperand(invocation) {
+  const mode = shellExecution(invocation);
+  return mode.kind === 'inline' ? mode.operand : null;
+}
+
+// The command line a `sh -c "<string>"` runs, including dynamic text and the empty string. Metadata-sensitive readers
+// use inlineShellOperand; this compatibility view does not decide whether the text is statically executable.
+export function inlineShellCommand(invocation) {
+  return inlineShellOperand(invocation)?.text ?? null;
 }
 
 // Whether readInvocation's { program, args } is a shell that reads its commands from its input: one given no `-c` and
 // no script, as in `bash <<'EOF'` or `sh -s <<< "cmd"`, so a heredoc or here-string fed to it holds command lines.
 export function readsShellInput(invocation) {
-  if (!SHELLS.has(invocation.program) || inlineShellCommand(invocation) !== null) return false;
-  const { args } = invocation;
-  for (let i = 0; i < args.length; i += 1) {
-    const { text } = args[i];
-    if (text === '-s' || text === '--' || text === '-') return true;
-    if (SHELL_VALUE_OPTIONS.has(text)) i += 1;
-    else if (!/^[-+]\S/u.test(text)) return false;
-  }
-  return true;
+  return shellExecution(invocation).kind === 'stdin';
 }
 
 // Programs that run a script, and the script paths that are aidrian: the plugin's cli.mjs, or its bin/aidrian.
@@ -1074,7 +1125,7 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
     const piped = (index) => {
       let first = index;
       while (first > 0 && (separators[first - 1] === '|' || separators[first - 1] === '|&')) first -= 1;
-      const bodies = heredocs.filter((each) => each.segment >= first && each.segment < index).map((each) => each.body);
+      const bodies = heredocs.filter((each) => each.segment !== null && each.segment >= first && each.segment < index).map((each) => each.body);
       return [line.slice(spans[first][0], spans[index][1]), ...bodies].join('\n');
     };
     let here = start;
@@ -1129,13 +1180,15 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
       // eval joins its words with spaces and runs the result as a command line; a leading `--` only ends its options.
       const evalWords = invocation.program === 'eval' ? invocation.args.slice(invocation.args[0]?.text === '--' ? 1 : 0) : [];
       const evaluated = evalWords.length > 0 ? evalWords.map((token) => token.text).join(' ') : null;
-      const inner = inlineShellCommand(invocation) ?? evaluated;
+      const mode = shellExecution(invocation);
+      const inner = mode.kind === 'inline' ? mode.operand.text : evaluated;
       if (inner !== null) {
         if (!nested(inner, folder, chained)) unread.push(inner);
-      } else if (SHELLS.has(invocation.program)) {
-        if (readsShellInput(invocation) && inputs.length > 0) {
+      } else if (mode.kind !== 'none') {
+        if (mode.kind === 'stdin' && inputs.length > 0) {
           for (const body of inputs) if (!nested(body, folder, chained)) unread.push(body);
-        } else unread.push(piped(index));
+        } else if (mode.kind === 'unknown') unread.push(inputs.join('\n') || piped(index) || 'shell execution mode unresolved');
+        else unread.push(piped(index));
       }
       if (unread.length) entry.unread = unread.join('\n');
       if (closes) breakChain();

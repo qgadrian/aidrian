@@ -36,6 +36,14 @@ function fixture(t) {
 
 const ENV = '{ "env": { "AIDRIAN_ALLOW_MAIN_WRITE": "1" } }';
 
+test('override target reading sees shell stdin writes without changing allowed data or file policy', (t) => {
+  const { ask } = fixture(t);
+  const shell = body => `bash <<'EOF'\n${body}\nEOF`;
+  assert.match(ask('Bash', { command: shell(`echo '${ENV}' > .claude/settings.json`) })?.reason ?? '', /writes an AIDRIAN_ALLOW_\* override/u);
+  assert.equal(ask('Bash', { command: shell(`echo '${ENV}' > notes.txt`) }), null);
+  assert.equal(ask('Bash', { command: `cat <<'EOF'\necho '${ENV}' > .claude/settings.json\nEOF` }), null);
+});
+
 test('a write, an edit, a patch, or a shell write that puts an override in a host settings file is refused, naming the Human\'s shell', (t) => {
   const { dir, config, ask } = fixture(t);
   for (const [tool, input] of [

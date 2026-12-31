@@ -263,8 +263,8 @@ export function projectAt(start) {
 
 // The project rooted at `root`, whether or not its folder exists yet:
 // { root, dir, paths, sources, checkouts, localModels, localNames, localTelemetry, localAgents, localReview, localDecisions,
-// localAutoMerge, localUnattendedWaiver, localReviewApprovals, localHandoffBackground, localFullAutonomy, localFeedbackAuto,
-// localForgeTokenKeychain, top, errors, warnings, unreadable }. `top` is the top folder of the checkout `root` is in, or
+// localAutoMerge, localUnattendedWaiver, localReviewApprovals, localHandoffBackground, localHandoffMaxTokens, localFullAutonomy,
+// localFeedbackAuto, localForgeTokenKeychain, top, errors, warnings, unreadable }. `top` is the top folder of the checkout `root` is in, or
 // null outside git.
 // `dir` and every path are POSIX-style and relative to `root`. `sources` lists where knowledge indexes are read from:
 // the project folder first, then each local source. `checkouts` is `root`, then, when it is in a git worktree, the same
@@ -280,7 +280,9 @@ export function projectAt(start) {
 // `localReviewApprovals` is its `reviewApprovals`, read the same way: "on" or
 // "off", "unset" when no file sets it; the team's `review.approvals.allow` still decides (lib/review/approvals.mjs).
 // `localHandoffBackground` is its `handoff.background`, read the same way; the base branch's session.handoff still
-// decides (lib/handoff-continue.mjs backgroundGate).
+// decides (lib/handoff-continue.mjs backgroundGate). `localHandoffMaxTokens` is the main checkout's `handoff.maxTokens`, a
+// whole number of 0 or more that config.mjs puts over the team's session.handoff.maxTokens, or undefined when unset or
+// unusable (mainHandoffMaxTokens), so the team's value holds.
 // `localFeedbackAuto` is the main checkout's `review.productFeedback.auto`: true or false, or undefined when unset or
 // unusable (mainFeedbackAuto), so the team's value holds. `localForgeTokenKeychain` is the main checkout's
 // `projectRun.forgeTokenKeychain`, `{ service, account }`, or null (config-local.mjs localForgeTokenKeychain, mainKeychain). `errors` lists the problems in the root files; a broken
@@ -317,6 +319,7 @@ export function openProject(root, roots, read) {
     localReviewApprovals: local.reviewApprovals,
     localUnattendedSignoff: local.unattendedSignoff,
     localHandoffBackground: local.handoffBackground,
+    localHandoffMaxTokens: local.handoffMaxTokens,
     localFullAutonomy: local.fullAutonomy,
     localFeedbackAuto: local.feedbackAuto,
     localForgeTokenKeychain: local.forgeTokenKeychain ?? null,
@@ -507,7 +510,7 @@ function readLocal(checkouts, { errors, warnings }, unreadable, read) {
   if (!holder) return none;
   const main = checkouts.at(-1);
   const raw = readJson(holder, LOCAL, errors);
-  const own = raw && checkedLocal(raw, holder);
+  const own = raw && checkedLocal(raw, holder, holder === main);
   if (own) {
     errors.push(...own.problems);
     warnings.push(...own.unknown);
@@ -518,15 +521,17 @@ function readLocal(checkouts, { errors, warnings }, unreadable, read) {
   const switches = machineSwitches(mainFile, tracked, errors);
   const feedbackAuto = mainFeedbackAuto(mainFile?.raw, tracked, errors);
   const forgeTokenKeychain = mainKeychain(mainFile, tracked, errors);
-  if (!own) return { ...none, ...switches, feedbackAuto, forgeTokenKeychain };
+  const handoffMaxTokens = mainHandoffMaxTokens(mainFile, tracked, errors);
+  if (!own) return { ...none, ...switches, feedbackAuto, forgeTokenKeychain, handoffMaxTokens };
   const { models, names, telemetry, agents, review } = raw;
-  return { sources: own.sources, models, names, telemetry, agents, review, decisions: mainFile?.raw.decisions, ...switches, feedbackAuto, forgeTokenKeychain };
+  return { sources: own.sources, models, names, telemetry, agents, review, decisions: mainFile?.raw.decisions, ...switches, feedbackAuto, forgeTokenKeychain, handoffMaxTokens };
 }
 
 // Every check of the local file `raw`, read from `dir`, whichever checkout it is in: { raw, sources, autoMerge,
 // unattendedWaiver, reviewApprovals, problems, unknown }, with each switch as the file sets it, `problems` every error in
 // it, and `unknown` the warning for each key, top-level or in `github`, that this plugin does not read and ignores.
-function checkedLocal(raw, dir) {
+// `handoff.maxTokens` is checked only when `isMain`, the main checkout's file: a worktree's copy of it is never read.
+function checkedLocal(raw, dir, isMain) {
   const found = [];
   for (const key of Object.keys(raw)) {
     if (!LOCAL_KEYS.includes(key)) found.push(`${LOCAL}: unknown key ${quoteName(key)}`);
@@ -537,10 +542,11 @@ function checkedLocal(raw, dir) {
   const reviewApprovals = localReviewApprovals(raw, found);
   const unattendedSignoff = localUnattendedSignoff(raw, found);
   const handoffBackground = localHandoffBackground(raw, found);
+  const handoffMaxTokens = isMain ? localHandoffMaxTokens(raw, found) : undefined;
   const fullAutonomy = localFullAutonomy(raw, found);
   const forgeTokenKeychain = localForgeTokenKeychain(raw, found, LOCAL);
   const { errors: problems, warnings: unknown } = splitUnknownKeys(found, LOCAL);
-  return { raw, sources, autoMerge, unattendedWaiver, reviewApprovals, unattendedSignoff, handoffBackground, fullAutonomy, forgeTokenKeychain, problems, unknown };
+  return { raw, sources, autoMerge, unattendedWaiver, reviewApprovals, unattendedSignoff, handoffBackground, handoffMaxTokens, fullAutonomy, forgeTokenKeychain, problems, unknown };
 }
 
 // The main checkout's local file behind a worktree's own copy, through checkedLocal: undefined when there is none, null
@@ -549,7 +555,7 @@ function mainLocal(main, errors, warnings) {
   if (!isFile(path.join(main, LOCAL))) return undefined;
   const raw = readJson(main, LOCAL, errors);
   if (!raw) return null;
-  const file = checkedLocal(raw, main);
+  const file = checkedLocal(raw, main, true);
   errors.push(...file.problems);
   warnings.push(...file.unknown);
   return file;
@@ -631,6 +637,20 @@ function mainKeychain(file, tracked, errors) {
     ? `${LOCAL}: git tracks it, so a branch could carry it; "projectRun.forgeTokenKeychain" is ignored until it is untracked (git rm --cached ${LOCAL})`
     : `${LOCAL}: git could not say whether it tracks it, so "projectRun.forgeTokenKeychain" is ignored`);
   return null;
+}
+
+// The main checkout's `handoff.maxTokens`, as checkedLocal read it, or undefined, so the team's value holds: only while
+// git says it tracks no local file there, since a branch that carried one could turn a session's token reminder off.
+// Asked only when a value is set, so a hook pays no git call for a file with none.
+function mainHandoffMaxTokens(file, tracked, errors) {
+  const value = file?.handoffMaxTokens;
+  if (value === undefined) return undefined;
+  const status = tracked();
+  if (status === 1) return value;
+  errors.push(status === 0
+    ? `${LOCAL}: git tracks it, so a branch could carry it; "handoff.maxTokens" is ignored until it is untracked (git rm --cached ${LOCAL})`
+    : `${LOCAL}: git could not say whether it tracks it, so "handoff.maxTokens" is ignored`);
+  return undefined;
 }
 
 function mainFeedbackAuto(raw, tracked, errors) {
@@ -722,14 +742,28 @@ function localUnattendedSignoff(raw, errors) {
 
 // The local file's `handoff.background` as "on", "off", or "unset": whether this machine lets a handoff start a new
 // session in the background with no Human, when the team's base branch resolves session.handoff.continue to
-// "background" (docs/handoff.md#the-background-route). `handoff` reads that one key, and any other is an unknown key
-// (knownFields); a value that is neither is an error and reads "off".
+// "background" (docs/handoff.md#the-background-route). `handoff` reads it and `maxTokens` (localHandoffMaxTokens), and any
+// other is an unknown key (knownFields); a value that is neither is an error and reads "off".
 function localHandoffBackground(raw, errors) {
   if (!Object.hasOwn(raw, 'handoff')) return 'unset';
-  const given = isObject(raw.handoff) ? knownFields(raw.handoff, ['background'], 'handoff', LOCAL, errors) : null;
+  const given = isObject(raw.handoff) ? knownFields(raw.handoff, HANDOFF_FIELDS, 'handoff', LOCAL, errors) : null;
   if (given && ['on', 'off', undefined].includes(given.background)) return given.background ?? 'unset';
-  errors.push(`${LOCAL}: "handoff" must be { "background": "on" } or { "background": "off" }`);
+  errors.push(`${LOCAL}: "handoff" must be an object whose "background" is "on" or "off" and whose "maxTokens" is a whole number, 0 or more`);
   return 'off';
+}
+
+const HANDOFF_FIELDS = Object.freeze(['background', 'maxTokens']);
+
+// The local file's `handoff.maxTokens`: this machine's own token ceiling for the handoff reminder, over the team's
+// session.handoff.maxTokens (config.mjs loadConfig), 0 to turn it off. A whole number of 0 or more, or undefined when
+// unset; any other value is an error and reads unset, so the team's value stands. A `handoff` that is no object is
+// localHandoffBackground's error.
+function localHandoffMaxTokens(raw, errors) {
+  if (!isObject(raw.handoff) || !Object.hasOwn(raw.handoff, 'maxTokens')) return undefined;
+  const value = raw.handoff.maxTokens;
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  errors.push(`${LOCAL}: "handoff.maxTokens" must be a whole number, 0 or more`);
+  return undefined;
 }
 
 // The local file's `autonomy.full` as "on", "off", or "unset": whether this machine takes part in full autonomy, when the

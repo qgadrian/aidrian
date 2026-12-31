@@ -1,3 +1,4 @@
+import { handoffSegment } from '../aidrian/lib/handoff-segment.mjs';
 import { coordinator, validProfileName } from '../aidrian/opencode/orchestration.mjs';
 
 // Keep theme lookup in the view so an open cockpit follows theme changes.
@@ -159,10 +160,22 @@ function progressRows(progress, detail, review) {
   return rows;
 }
 
+// The levels at which a handoff is asked for or was: the row is drawn in the warning colour, the others muted.
+const HANDOFF_WARNINGS = new Set(['due', 'ceiling', 'reminded']);
+
+// The handoff estimate the Stop hook recorded at the session's last idle, in the status line's words
+// (lib/handoff-segment.mjs), or none: nothing recorded yet, no ratio, or the key off.
+function handoffRows(handoff, settings) {
+  const segment = settings.handoff === false ? '' : handoffSegment(handoff);
+  if (!segment) return [];
+  return [[span(`⏳ ${segment}`, HANDOFF_WARNINGS.has(handoff.level) ? 'warning' : 'muted')]];
+}
+
 export function rows(snapshot, detail = false, settings = {}) {
-  const { links, tickets, prs, lessons, decisions, audits, worktrees, progress, review, errors } = snapshot;
+  const { links, tickets, prs, lessons, decisions, audits, worktrees, progress, review, errors, handoff } = snapshot;
   const result = [];
   if (errors?.length) result.push([span(`Unavailable or partial: ${errors.join(', ')}`, 'warning')]);
+  result.push(...handoffRows(handoff, settings));
   if (settings.worktrees !== false && links) result.push([span('⎇  Worktree: '), span(links.branch, 'warning', true)]);
   if (settings.tickets !== false && tickets?.length) result.push([span('Tickets: '), span(tickets.map(t => t.key).join(', '), 'ticket')]);
   const changes = prs?.filter(pr => settings.prs !== false && (detail || !['merged', 'closed'].includes(pr.state))) ?? [];

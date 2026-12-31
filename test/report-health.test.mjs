@@ -559,6 +559,7 @@ test('formatHealth prints the problems worst first, then each signal with its sa
     '  Drafts: not enough data; no orchestrator or autopilot session opened a draft pull request',
     '  Hook denies: problem (n=12 sessions); 7 blocks: git-amend 6, process-kill 1 (5 or more by one rule is a hot spot)',
     '  Decisions: not enough data (n=0, needs 5 reviewed); 0 made alone, 0 escalated (20% overridden or more is a problem)',
+    '    Coverage: dispatch-log only; counts omit decisions made in confined project-run issue sessions, including decisions past a pause, because those sessions cannot write the dispatch log.',
     '  Session cost: problem (n=6 sessions a half); 12 sessions, $19.00; $2.17 a session in the newer half against $1.00, up 117% (threshold 50%)',
     '  Model prices: ok; 1 model in the window, 0 without a price row of its own; every table read within 60 days',
     '  Lessons: problem; 3 open, 1 P1, the oldest 20 days; 1 fix in the window, 1 recurred',
@@ -578,6 +579,7 @@ test('formatHealth with no data says so on every signal', () => {
     '  Drafts: not enough data; no orchestrator or autopilot session opened a draft pull request',
     '  Hook denies: not enough data (n=0, needs 5 sessions); 0 blocks (5 or more by one rule is a hot spot)',
     '  Decisions: not enough data (n=0, needs 5 reviewed); 0 made alone, 0 escalated (20% overridden or more is a problem)',
+    '    Coverage: dispatch-log only; counts omit decisions made in confined project-run issue sessions, including decisions past a pause, because those sessions cannot write the dispatch log.',
     '  Session cost: not enough data (n=0, needs 5 sessions a half); 0 sessions, $0.00',
     '  Model prices: ok; 0 models in the window, 0 without a price row of its own; every table read within 60 days',
     '  Lessons: ok; 0 open, 0 P1; 0 fixes in the window, 0 recurred',
@@ -601,6 +603,25 @@ const answered = (kept, undone) => [
 ];
 const judged = (rows, health) => summarizeHealth({ rows, sinceMs: SINCE, now: NOW, knowledge: EMPTY_KNOWLEDGE, reviews: null, config: configWith(health) });
 const overrideProblem = ({ problems }) => problems.find(({ kind }) => kind === 'decision-override');
+
+test('decision coverage discloses confined issue-session omissions for every status without changing logged counts', () => {
+  const made = { event: 'decision_made', ts: at(10), key: 'made', past_pause: true };
+  const escalated = { event: 'decision_escalated', ts: at(10), key: 'asked' };
+  for (const [rows, status, counts] of [
+    [[], 'not_enough_data', [0, 0, 0, 0, 0, null]],
+    [[made, escalated, ...answered(1, 0)], 'not_enough_data', [1, 1, 1, 1, 0, 0]],
+    [[made, escalated, ...answered(5, 0)], 'ok', [1, 1, 1, 5, 0, 0]],
+    [[made, escalated, ...answered(4, 1)], 'problem', [1, 1, 1, 5, 1, 20]],
+  ]) {
+    const health = judged(rows);
+    const signal = health.signals.decisions;
+    assert.equal(signal.status, status);
+    assert.deepEqual(signal.coverage, { source: 'dispatch-log', excludes: ['confined-issue-session-decisions'] });
+    assert.deepEqual([signal.made, signal.past_pause, signal.escalated, signal.sample.n, signal.overridden, signal.percent], counts);
+    assert.match(formatHealth(health, { file: 'f', since: '30d' }),
+      /Coverage: dispatch-log only; counts omit decisions made in confined project-run issue sessions, including decisions past a pause, because those sessions cannot write the dispatch log\./u);
+  }
+});
 
 test('summarizeHealth ranks the override rate once it reaches its threshold, over at least decisionMinSample reviewed decisions', () => {
   const reached = judged(answered(4, 1));
@@ -694,17 +715,35 @@ test('aidrian report health prints the page since 30d, --json all of it, takes -
   // The shipped price tables age with the clock, but a stale one is a problem only in the plugin's own repository.
   assert.match(empty.stdout, /^Harness health, from .*dispatch-log\.jsonl, since 30d\nProblems: none at these thresholds\.\n/u);
   assert.match(empty.stdout, /\n {2}Reviews: not enough data; rounds not enough data \(n=0, needs 5 reviewed\)/);
+  const disclosure = /Coverage: dispatch-log only; counts omit decisions made in confined project-run issue sessions, including decisions past a pause, because those sessions cannot write the dispatch log\./u;
+  assert.match(empty.stdout, disclosure);
+  // process-proof: the real JSON CLI must disclose omissions even before any decision row exists.
+  const emptyJson = report(['--json']);
+  assert.equal(emptyJson.status, 0, emptyJson.stderr);
+  assert.deepEqual(JSON.parse(emptyJson.stdout).signals.decisions.coverage,
+    { source: 'dispatch-log', excludes: ['confined-issue-session-decisions'] });
+  assert.equal(JSON.parse(emptyJson.stdout).signals.decisions.sample.n, 0);
   const state = spawnSync(CLI, ['state'], { cwd: dir, env, encoding: 'utf8' }).stdout.trim();
   mkdirSync(state, { recursive: true });
   // The fixture rows and a run written before stop rows recorded `sent_back`, moved into the last day so that they fall in any window.
   const legacy = run('planner', 's8', 'p1', { sentBack: true, legacy: true });
-  const recent = [...RUN_ROWS, ...SESSION_ROWS, ...DENY_ROWS, ...legacy].map((row) => ({ ...row, ts: new Date(Date.now() - (NOW - Date.parse(row.ts)) / 20).toISOString() }));
+  const decisions = [...answered(5, 0), { event: 'decision_made', ts: at(10), key: 'logged', past_pause: true }];
+  const recent = [...RUN_ROWS, ...SESSION_ROWS, ...DENY_ROWS, ...legacy, ...decisions].map((row) => ({ ...row, ts: new Date(Date.now() - (NOW - Date.parse(row.ts)) / 20).toISOString() }));
   writeFileSync(path.join(state, 'dispatch-log.jsonl'), `${recent.map((row) => JSON.stringify(row)).join('\n')}\n`);
   const text = report(['--prs', '5']);
   assert.equal(text.status, 0, text.stderr);
   assert.match(text.stdout, /\nPartial: 1 agent runs named a missing file before stop rows recorded send-backs; the share sent back leaves them out\.\n/);
   assert.match(text.stdout, /\n {2}1\. aidrian:explorer: 40% of 10 dispatches repeated a task/);
-  const json = JSON.parse(report(['--json', '--since', '7d']).stdout);
+  assert.match(text.stdout, disclosure);
+  assert.match(text.stdout, /Decisions: ok \(n=5 reviewed\); 0% overridden, 1 made alone \(1 past a domain's pause, under full autonomy\), 0 escalated/u);
+  // process-proof: the populated JSON CLI must preserve logged counts and match the text view's exclusion.
+  const jsonResult = report(['--json', '--since', '7d']);
+  assert.equal(jsonResult.status, 0, jsonResult.stderr);
+  const json = JSON.parse(jsonResult.stdout);
+  assert.deepEqual(json.signals.decisions.coverage, { source: 'dispatch-log', excludes: ['confined-issue-session-decisions'] });
+  assert.deepEqual([json.signals.decisions.made, json.signals.decisions.past_pause, json.signals.decisions.sample.n], [1, 1, 5]);
+  assert.equal(readFileSync(path.join(state, 'dispatch-log.jsonl'), 'utf8'), `${recent.map((row) => JSON.stringify(row)).join('\n')}\n`,
+    'reporting adds no synthetic decisions or other log rows');
   assert.deepEqual(Object.keys(json), ['file', 'rotated', 'since', 'skipped', 'coverage', 'thresholds', 'problems', 'signals']);
   assert.equal(json.coverage.runs_without_send_back, 1);
   assert.equal(json.since, '7d');

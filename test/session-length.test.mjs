@@ -1,7 +1,11 @@
+// checks-removed: the recorded figure moved out of the marker into its own file, so the withoutShown cases and the
+// strip-before-decide case went with the step they proved; the race case below shows the decision's marker untouched.
+// The figure's idle ordering, and its case, were removed for last-write-wins: the next idle corrects a stale figure.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -18,7 +22,7 @@ import {
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from '../plugins/aidrian/lib/model-prices.mjs';
 
 import { hookCall } from './hook-call.mjs';
-import { foldUsage, foldedReminder, newUsageFold, savedFirst } from '../plugins/aidrian/lib/session-length.mjs';
+import { foldUsage, foldedReminder, newUsageFold, sampleUsage, savedFirst, shownPath, shownStatus } from '../plugins/aidrian/lib/session-length.mjs';
 import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
 
 test('uncached complete-line reminder folds agree with full text including duplicate usage and compactions', t => {
@@ -216,7 +220,10 @@ function setup(t, session) {
   };
   // A temporary repository driven with `git -C`: no test sets GIT_DIR.
   const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', '-C', dir, ...args], { encoding: 'utf8' });
-  return { stop, plan, program, reach, temp, marker, markers, counts: () => JSON.parse(readFileSync(marker, 'utf8')), transcript, dir, git };
+  // `shown` is the figure an OpenCode stop records beside the marker (shownPath), or null when there is none.
+  const shownFile = `${marker}.shown`;
+  const shown = () => (markers().includes(path.basename(shownFile)) ? JSON.parse(readFileSync(shownFile, 'utf8')) : null);
+  return { stop, plan, program, reach, temp, marker, markers, counts: () => JSON.parse(readFileSync(marker, 'utf8')), shown, shownFile, transcript, dir, git };
 }
 
 const QUIET = { status: 0, stderr: '' };
@@ -336,6 +343,92 @@ test('only a whole read saves the first call`s context, on a host that sends sam
   assert.equal(savedFirst(JSON.stringify(due.marker)), 30_000);
   for (const text of [null, '', '{', '[]', '{"first":-1}', '{"first":"1"}', '{"first":1.5}']) assert.equal(savedFirst(text), null, String(text));
   assert.equal(savedFirst('{"first":0}'), 0, 'a first call measured at 0 is saved as 0, not as none');
+});
+
+const SHOWN = Object.freeze({ ratio: 2.5, breakEven: 12, level: 'due', nextRatio: 2, context: 250_000, ceiling: null, at: '2026-12-31T10:00:00.000Z' });
+
+test('shownStatus is handoffStatus`s figure with its time, read against the marker, and none with no call or no first', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 100_000, resumeTokens: 30_000 };
+  const usage = usageOf({ first: 40_000, last: 150_000 });
+  const marker = JSON.stringify({ lastRatio: 2.5, tokens: 1, compactions: 0 });
+  const at = '2026-12-31T10:00:00.000Z';
+  const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, marker);
+  assert.deepEqual(shownStatus(usage, handoff, marker, at), { ratio, breakEven, level, nextRatio: next, context, ceiling, at });
+  assert.deepEqual([level, ceiling, next], ['reminded', 200_000, 5], 'the marker`s firings reach the level, the ceiling and the next ratio');
+  assert.equal(shownStatus(usage, handoff, null, at).level, 'ceiling', 'with no marker the same usage is at the ceiling');
+  for (const first of [undefined, null, -1, 1.5, '40000']) assert.equal(shownStatus({ ...usage, first }, handoff, marker, at), null, `first ${first}`);
+  assert.equal(shownStatus({ ...usage, calls: 0 }, handoff, marker, at), null, 'no call');
+  assert.equal(shownStatus({ ...usage, first: 0 }, handoff, marker, at).ratio, 150_000 / 30_000, 'a first measured at 0 is a value');
+  // A fresh session that costs nothing, W 0 and B 0: the ratio is unbounded, returned as null and not Infinity, at due.
+  const unbounded = shownStatus({ ...usage, first: 0 }, { ...handoff, resumeTokens: 0, maxTokens: 0 }, null, at);
+  assert.deepEqual([unbounded.ratio, unbounded.level], [null, 'due']);
+  assert.ok(Number.isFinite(unbounded.breakEven));
+  // Zero over that zero baseline is no ratio, NaN: no figure is recorded, rather than one that reads as unbounded.
+  assert.equal(shownStatus({ ...usage, first: 0, last: 0 }, { ...handoff, resumeTokens: 0, maxTokens: 0 }, null, at), null);
+  // A sample's one call prices as sampleReminder priced the firing it recorded.
+  const sample = { tokens: 210_000, boundary: null, model: OPENCODE_MODEL };
+  const fired = sampleReminder(sample, { ...handoff, maxTokens: 0 }, JSON.stringify({ first: 40_000 }));
+  assert.equal(shownStatus({ ...sampleUsage(sample, 40_000), compactions: 0, boundary: null }, handoff, null, at).ratio, fired.marker.lastRatio);
+});
+
+test('an OpenCode stop records the figure it priced, a Claude Code stop records none, and a failed record leaves the decision', async (t) => {
+  const fields = { opencode: {}, transcript_path: undefined };
+  const sample = { tokens: 200_000, boundary: null, model: OPENCODE_MODEL, first: 40_000 };
+  const run = setup(t, { handoff: { maxTokens: 0 } });
+  const due = await run.stop({ ...fields, context_sample: sample });
+  assert.equal(due.status, 2);
+  const cost = handoffCost(sampleUsage(sample, 40_000));
+  assert.deepEqual([run.shown().ratio, run.shown().breakEven, run.shown().level], [cost.ratio, cost.breakEven, 'reminded'],
+    'the decision`s cost, at the level the marker it just wrote gives');
+  assert.deepEqual(run.shown().resume, { tokens: RESUME_TOKENS, source: 'default', samples: 0 }, 'and the B it priced with, with its source');
+  assert.equal(run.shownFile, shownPath('abc-123', { env: { XDG_STATE_HOME: path.dirname(path.dirname(path.dirname(run.marker))) } }), 'beside the marker');
+  assert.deepEqual(run.counts(), { boundary: null, tokens: 0, lastRatio: cost.ratio }, 'the marker holds the decision`s keys alone');
+  const claude = setup(t);
+  claude.reach(205_352);
+  assert.equal((await claude.stop()).status, 2);
+  assert.equal(claude.shown(), null, 'a Claude Code stop records no figure');
+  // The record's own write fails; the decision's write before it does not.
+  const failing = setup(t, { handoff: { maxTokens: 0 } });
+  const real = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
+    if (String(file).includes('.shown')) throw new Error('disk full');
+    return real(file, data, ...rest);
+  });
+  syncBuiltinESMExports();
+  let kept;
+  try {
+    kept = await failing.stop({ ...fields, context_sample: sample });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(kept, due, 'the same send-back');
+  assert.deepEqual(failing.counts(), run.counts(), 'and the same decision`s marker');
+  assert.equal(failing.shown(), null, 'with no figure');
+});
+
+// Two stops of one session can overlap: a quiet one reads the marker, a firing one records a newer decision, then the
+// quiet one writes its figure. The figure goes to its own file, so the newer decision is what the marker still holds.
+test('a display write after a newer decision leaves the decision`s marker as that decision wrote it', async (t) => {
+  const fields = { opencode: {}, transcript_path: undefined };
+  const run = setup(t, { handoff: { maxTokens: 0 } });
+  assert.deepEqual(await run.stop({ ...fields, usage_lines: projected('w', 40_000) }), QUIET, 'a whole read saves the first');
+  const newer = { lastRatio: 3.1, tokens: 2, compactions: 0, first: 40_000, boundary: 'later' };
+  const real = fs.writeFileSync;
+  t.mock.method(fs, 'writeFileSync', (file, data, ...rest) => {
+    // The other stop's decision lands between this stop's read of the marker and its figure's write.
+    if (String(file).includes('.shown')) real(run.marker, `${JSON.stringify(newer)}\n`);
+    return real(file, data, ...rest);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.deepEqual(await run.stop({ ...fields, context_sample: { tokens: 60_000, boundary: null, model: OPENCODE_MODEL } }), QUIET);
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(run.counts(), newer, 'the firing count, the backoff, the boundary and the saved first stay');
+  assert.equal(run.shown().context, 60_000, 'and the figure was still recorded');
 });
 
 test('with maxTokens 0 a failed history read still fires the cost trigger from the sample, with the project`s B', async (t) => {
@@ -620,6 +713,7 @@ test('SessionEnd deletes the reminder marker the Stop hook wrote for the session
   mkdirSync(counts, { recursive: true });
   writeFileSync(path.join(counts, `aidrian-session-length-${session}`), '{"ratio":1,"tokens":0,"compactions":0}\n');
   writeFileSync(path.join(counts, 'aidrian-session-length-other'), 'remind\n');
+  writeFileSync(path.join(counts, `aidrian-session-length-${session}.shown`), '{}\n');
   const end = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-session-end.mjs');
   const env = { ...process.env, TMPDIR: temp, XDG_STATE_HOME: temp };
   spawnSync(process.execPath, [end], { input: JSON.stringify({ session_id: session, cwd: temp }), cwd: temp, env, encoding: 'utf8' });

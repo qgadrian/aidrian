@@ -753,8 +753,9 @@ test('an OpenCode edit that turns a machine switch on is refused a subagent, as 
   writeFileSync(local, `${JSON.stringify({ github: { autoMerge: 'off' } })}\n`);
   const { config } = loadConfig(project);
   const ask = (input) => machineSwitchWriteDenial(opencode.hookInput(sentCall('edit', input, { cwd: root, agent_id: 'ses_child' })), project, config);
-  assert.match(ask({ path: local, oldString: '"off"', newString: '"on"' })?.match ?? '', /autoMerge/u, 'the edit turns the switch on');
-  assert.equal(ask({ path: local, oldString: '"off"', newString: '"off" ' }), null, 'an edit that leaves it as it was runs');
+  // Any edit of the local file is refused as changing every switch, whatever it writes.
+  assert.equal(ask({ path: local, oldString: '"off"', newString: '"on"' })?.match, `changes ${project.paths.local}`, 'the edit turns the switch on');
+  assert.equal(ask({ path: local, oldString: '"off"', newString: '"off" ' })?.match, `changes ${project.paths.local}`, 'a whitespace-only edit is refused too');
 });
 
 test('only the owner of a nested dispatch waits for its report without a correction', () => {
@@ -870,6 +871,51 @@ test('the tracker record hook records the workspace an OpenCode Linear read repo
   assert.equal(ran.status, 0, ran.stderr);
   const record = JSON.parse(readFileSync(snapshotPath(session, { env }).replace(/\.json$/u, '.tracker.json'), 'utf8'));
   assert.deepEqual([record.value, record.unreadable, record.tool], ['https://linear.app/acme', false, 'mcp__linear__get_workspace']);
+});
+
+// A live OpenCode 2.7.0 Code Mode read whose server answered structuredContent and a text block that is not JSON: the
+// host hands the structured object over as `output`, so only that field holds the workspace.
+test('a Code Mode Linear read that answers structuredContent records its workspace, and the write after it runs', async (t) => {
+  const { post: captured } = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/hosts/opencode/tracker-read-structured.json'), 'utf8'));
+  const expect = captured.tool_response.output.user.organization.url;
+  const tracker = { enabled: true, provider: 'linear', workspace: { expect } };
+  const { root, env } = project(t, { tracker });
+  const session = 'ses_tracker2';
+  const at = (tool, name, more) => sentCall(tool, {}, { session_id: session, cwd: root, opencode: { version: '2.7.0', info: { name, namespace: 'linear' } }, ...more });
+  const write = at('linear_save_comment', 'save_comment', {});
+  const before = await hookCall(SCRIPT('hook-tracker-pre.mjs'), { input: JSON.stringify(write), cwd: root, env });
+  assert.equal(before.status, 2, 'no read yet');
+  // The probe's server named its read get_current_user; Linear's own connection names it GetCurrentUser.
+  const read = at('linear_GetCurrentUser', 'GetCurrentUser', { hook_event_name: 'PostToolUse', tool_response: captured.tool_response });
+  const ran = await hookCall(SCRIPT('hook-tracker-post.mjs'), { input: JSON.stringify(read), cwd: root, env });
+  assert.equal(ran.status, 0, ran.stderr);
+  const record = JSON.parse(readFileSync(snapshotPath(session, { env }).replace(/\.json$/u, '.tracker.json'), 'utf8'));
+  assert.deepEqual([record.value, record.unreadable], [expect, false]);
+  const after = await hookCall(SCRIPT('hook-tracker-pre.mjs'), { input: JSON.stringify(write), cwd: root, env });
+  assert.equal(after.status, 0, after.stderr);
+  assert.deepEqual(opencode.toolResponse(captured.tool_response).map((each) => each.user?.organization?.url), [undefined, expect],
+    'the structured object reads after the result itself; its text block is not JSON');
+});
+
+// A server whose structuredContent names one workspace and whose JSON text names another: `output` is what OpenCode
+// took as the result, so it is the one recorded, and a write the text alone would clear is refused.
+test('an OpenCode read whose output and JSON text name different workspaces records the output`s, and the write is refused', async (t) => {
+  const expect = 'https://linear.app/acme';
+  const other = 'https://linear.app/elsewhere';
+  const user = (url) => ({ user: { name: 'Probe', organization: { name: 'Probe', url } } });
+  const tracker = { enabled: true, provider: 'linear', workspace: { expect } };
+  const { root, env } = project(t, { tracker });
+  const session = 'ses_tracker3';
+  const at = (tool, name, more) => sentCall(tool, {}, { session_id: session, cwd: root, opencode: { version: '2.7.0', info: { name, namespace: 'linear' } }, ...more });
+  const tool_response = { output: user(other), content: [{ type: 'text', text: JSON.stringify(user(expect)) }] };
+  const read = at('linear_GetCurrentUser', 'GetCurrentUser', { hook_event_name: 'PostToolUse', tool_response });
+  const ran = await hookCall(SCRIPT('hook-tracker-post.mjs'), { input: JSON.stringify(read), cwd: root, env });
+  assert.equal(ran.status, 0, ran.stderr);
+  const record = JSON.parse(readFileSync(snapshotPath(session, { env }).replace(/\.json$/u, '.tracker.json'), 'utf8'));
+  assert.equal(record.value, other, 'output reads before the text block');
+  const write = at('linear_save_comment', 'save_comment', {});
+  const after = await hookCall(SCRIPT('hook-tracker-pre.mjs'), { input: JSON.stringify(write), cwd: root, env });
+  assert.equal(after.status, 2, 'the recorded workspace is not the expected one');
 });
 
 test('an OpenCode subagent call`s agent reads as subagent_type, whatever the call gives under that name, and every other field stays', () => {
@@ -1019,6 +1065,8 @@ test('the write hook refuses an OpenCode edit, write, or patch of a main-checkou
 });
 
 test('the agent gate hook refuses an unattended session`s OpenCode edit of a protected host path or the main checkout, and runs one in its worktree', async (t) => {
+  // Judge these paths, not elapsed time; the test context restores the clock after this case.
+  t.mock.method(performance, 'now', () => 0);
   const { main, worktree, env, run } = guarded(t);
   assert.ok(markUnattended(MARKED, { root: main, cwd: worktree, env }));
   const hostFiles = [

@@ -12,7 +12,7 @@ import { isRefName, REF_NAME_MAX_BYTES, stubGitSpawn } from '../plugins/aidrian/
 import { arm, noteFrom, noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { planFacts, planStatus, sliceCounts, workspaceDecision } from '../plugins/aidrian/lib/plan-file.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
+import { shownPath, stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
 import { cachedValue } from '../plugins/aidrian/lib/session-cached-value.mjs';
 import { foreignRecords, RECORD_FILE_CAP, readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { reserveSessionFile } from '../plugins/aidrian/lib/session-folder.mjs';
@@ -21,6 +21,7 @@ import { planCheckouts, sessionCheckout } from '../plugins/aidrian/lib/session-p
 import { isPlanRow, markedGroups, PLANS, PLANS_MAX_BYTES } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { reviewSection, reviewStage } from '../plugins/aidrian/lib/session-snapshot-review.mjs';
 import { DISPLAY_CAPS, displayText, MERGED_HEADS, PRS_CACHE, snapshot, snapshotLine } from '../plugins/aidrian/lib/session-snapshot.mjs';
+import { handoffSegment } from '../plugins/aidrian/lib/handoff-segment.mjs';
 import { auditsSection, lessonsSection, PLANS_SCAN, progressSection, snapshotContext } from '../plugins/aidrian/lib/session-snapshot-state.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
@@ -217,6 +218,19 @@ test('the line names the first whole call count above the break-even, so an exac
   assert.equal(line(38.4), '2.3x · handoff worth it if 39+ calls left');
   for (const level of ['offer', 'reminded']) assert.equal(line(38, level), '2.3x · handoff worth it if 39+ calls left', level);
   assert.equal(line(null), '2.3x', 'no break-even: the ratio alone');
+  // A level from a file is checked as a string: Object.hasOwn would read ["due"] as the key "due".
+  // A null ratio is unbounded only where a firing gives it, due or ceiling; elsewhere it is no ratio, as JSON spells NaN.
+  assert.equal(handoffSegment({ ratio: null, breakEven: 10, level: 'due' }), '∞x · handoff worth it if 11+ calls left');
+  for (const level of ['quiet', 'offer', 'reminded']) assert.equal(handoffSegment({ ratio: null, breakEven: 10, level }), '', `null at ${level}`);
+  for (const level of [['due'], { due: 1 }, 'loud']) {
+    assert.equal(line(38, level), '', JSON.stringify(level));
+    assert.equal(handoffSegment({ ratio: 2.3, breakEven: 38, level }), '', `the formatter: ${JSON.stringify(level)}`);
+  }
+  // An armed chain is a fraction within a counted limit, and the chain alone for an unlimited one.
+  const armed = (maxChain, chain = 2) => handoffSegment({ ratio: 2.3, breakEven: null, level: 'quiet', continueArmed: true, chain, maxChain });
+  assert.equal(armed(3), '2.3x · armed 2/3');
+  assert.equal(armed('unlimited'), '2.3x · armed 2', 'as the Claude mod`s status line shows it');
+  assert.equal(armed(3, 5), '2.3x · armed 5', 'never a fraction above one');
 });
 
 test('an armed continuation adds its chain to the line; the store is read and left as it was', (t) => {
@@ -400,6 +414,92 @@ test('under mode off the level is quiet and the numbers stay', (t) => {
   const { handoff } = env.run(['--session', ID, '--transcript', transcript]).json;
   assert.equal(handoff.level, 'quiet');
   assert.ok(handoff.ratio >= 2 && handoff.breakEven > 0, 'at the threshold');
+});
+
+// The figure a Stop hook on a host that sends samples records beside the marker (scripts/hook-stop.mjs recordShown).
+const recorded = (env, shown) => {
+  countsOf(env);
+  writeFileSync(shownPath(ID, { env: env.env }), `${JSON.stringify(shown)}\n`);
+};
+const DEFAULT_B = Object.freeze({ tokens: 44_000, source: 'default', samples: 0 });
+const RECORDED_AT = '2026-12-31T10:00:00.000Z';
+
+test('without --transcript the handoff is the Stop hook`s recorded figure, in the words the transcript`s numbers give', (t) => {
+  const env = setup(t);
+  const transcript = path.join(env.base, 'session.jsonl');
+  writeFileSync(transcript, turnsOf('handoff-cost')[4]);
+  const priced = env.run(['--session', ID, '--transcript', transcript]).json.handoff;
+  const { ratio, breakEven, level, nextRatio, context, ceiling, resume } = priced;
+  assert.equal(level, 'due');
+  recorded(env, { ratio, breakEven, level, nextRatio, context, ceiling, resume, at: RECORDED_AT });
+  const { json } = env.run(['--session', ID]);
+  assert.deepEqual(json.handoff, { ...priced, recordedAt: RECORDED_AT }, 'the record`s numbers, the same resume and continuation keys, and its time');
+  assert.deepEqual(Object.keys(json.handoff), ['ratio', 'breakEven', 'level', 'nextRatio', 'context', 'ceiling', 'resume', 'recordedAt', 'chain', 'maxChain', 'continueArmed', 'lastBrief']);
+  assert.deepEqual(json.errors, []);
+  const line = env.run(['--session', ID, '--line']).stdout;
+  assert.equal(line, env.run(['--session', ID, '--transcript', transcript, '--line']).stdout, 'the status line`s own words');
+  assert.match(line, /^\d\.\dx · handoff worth it if \d+\+ calls left\n$/u);
+  // The B shown is the one the record was priced with, not the one the project holds now.
+  const measured = { tokens: 90_000, source: 'measured', samples: 5 };
+  recorded(env, { ratio, breakEven, level, nextRatio, context, ceiling, resume: measured, at: RECORDED_AT });
+  assert.deepEqual(env.run(['--session', ID]).json.handoff.resume, measured);
+  // A measured B of 0, the median of samples that each measured 0, is a B the estimate was priced with, not a bad record.
+  const zero = { tokens: 0, source: 'measured', samples: 5 };
+  recorded(env, { ratio, breakEven, level, nextRatio, context, ceiling, resume: zero, at: RECORDED_AT });
+  assert.deepEqual(env.run(['--session', ID]).json.handoff?.resume, zero);
+  assert.deepEqual(priced.resume, DEFAULT_B, 'while the project`s own B is still the default');
+  // With a transcript the record is not read: the transcript prices the session.
+  recorded(env, { ratio: 9, breakEven: 1, level: 'ceiling', nextRatio: 2, context: 1, ceiling: null, resume: DEFAULT_B, at: RECORDED_AT });
+  assert.deepEqual(env.run(['--session', ID, '--transcript', transcript]).json.handoff, priced);
+});
+
+// A fresh session that costs nothing: a first call's context of 0 and a measured B of 0, through the real Stop hook as
+// OpenCode calls it, then the snapshot. The ratio is unbounded, so the record must still be one the snapshot reads.
+test('a zero fresh-session baseline is recorded as an unbounded ratio at due, and the line shows it', async (t) => {
+  const env = setup(t, { config: { session: { handoff: { maxTokens: 0 } } } });
+  const samples = Array.from({ length: 5 }, (_, index) => ({ session: `z-${index}`, tokens: 0, at: Date.now() - 60_000 }));
+  mkdirSync(env.projectState(), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(env.projectState(), 'resume-tokens.json'), JSON.stringify({ samples }));
+  countsOf(env);
+  const input = JSON.stringify({ hook_event_name: 'Stop', session_id: ID, cwd: env.dir, stop_hook_active: false, opencode: {},
+    context_sample: { tokens: 50_000, boundary: null, model: 'local/probe', first: 0 } });
+  assert.equal((await hookCall(HOOK, { input, cwd: env.dir, env: env.env })).status, 2, 'the cost trigger fires');
+  const { handoff, errors } = env.run(['--session', ID]).json;
+  assert.deepEqual([handoff?.ratio, handoff?.level, handoff?.resume], [null, 'due', { tokens: 0, source: 'measured', samples: 5 }]);
+  assert.ok(handoff.breakEven > 0, 'with a break-even');
+  assert.equal(errors.includes('handoff'), false);
+  assert.match(env.run(['--session', ID, '--line']).stdout, /^∞x · handoff worth it if \d+\+ calls left\n$/u);
+});
+
+test('no marker, none recorded, or a record that fails its checks shows no handoff and is no error; mode off is quiet', (t) => {
+  const env = setup(t);
+  const read = () => env.run(['--session', ID]).json;
+  const none = (what) => {
+    const json = read();
+    assert.equal(json.handoff, null, what);
+    assert.equal(json.errors.includes('handoff'), false, `${what}: not a failed read`);
+  };
+  none('no marker');
+  countsOf(env);
+  writeFileSync(stopMarkerPath(ID, { env: env.env }), `${JSON.stringify({ lastRatio: 0, tokens: 0, shown: { ratio: 2 } })}\n`);
+  none('a marker with no record beside it, whatever the marker holds');
+  const good = { ratio: 2.3, breakEven: 37.5, level: 'due', nextRatio: 2, context: 200_000, ceiling: null, resume: DEFAULT_B, at: RECORDED_AT };
+  for (const bad of [[], 'x', null, { ...good, level: 'loud' }, { ...good, level: ['due'] }, { ...good, level: { due: 1 } }, { ...good, ratio: '2.3' },
+    { ...good, breakEven: 'x' }, { ...good, nextRatio: null }, { ...good, context: Infinity }, { ...good, ceiling: '1' }, { ...good, at: undefined },
+    { ...good, at: 'yesterday' }, { ...good, resume: undefined }, { ...good, resume: { ...DEFAULT_B, tokens: 0 } },
+    { ...good, resume: { ...DEFAULT_B, source: 'guess' } }, { ...good, resume: { tokens: 9, source: 'config', samples: 3 } },
+    { ...good, ratio: null, level: 'quiet' }, { ...good, ratio: null, level: 'offer' }, { ...good, ratio: null, level: 'reminded' }]) {
+    recorded(env, bad);
+    none(JSON.stringify(bad));
+  }
+  writeFileSync(shownPath(ID, { env: env.env }), '{');
+  none('a record that is no JSON');
+  recorded(env, good);
+  assert.equal(read().handoff.level, 'due', 'the same marker with a good record shows it');
+  const off = setup(t, { config: { session: { handoff: { mode: 'off' } } } });
+  recorded(off, good);
+  const { handoff } = off.run(['--session', ID]).json;
+  assert.deepEqual([handoff.level, handoff.ratio, handoff.recordedAt], ['quiet', 2.3, RECORDED_AT], 'under mode off the level is quiet and the numbers stay');
 });
 
 test('a named pipe at the marker path or as the transcript leaves handoff null, in errors, without waiting', { skip: WITHOUT_POSIX }, (t) => {

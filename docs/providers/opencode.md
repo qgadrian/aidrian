@@ -1793,7 +1793,8 @@ loads the handoff commands' modules on first use. Restart the terminal after edi
 It uses the latest assistant reply for model and variant, falling back to the child session's
 selection before the first reply. A background child whose first reply is still outstanding has
 neither, so its row carries no model or effort line at all rather than a guess, as the concurrent
-trial below read. The sidebar needs no transcript or automatic handoff support.
+trial below read. The sidebar needs no transcript or automatic handoff support; only its handoff row, below, needs
+the bridge's Stop hook.
 
 On macOS with Python 3.11 or later and OpenCode 2.6.7, run
 `node scripts/opencode-coordinator-start-proof.mjs` directly from the harness checkout.
@@ -1833,6 +1834,21 @@ return from one redrawn as the few cells that changed. Each clause of the criter
 | Saving a default must not change the active session | This trial, in the last two of the six recordings. |
 | Explicit model overrides, unsupported variants, adaptive exclusions | `test/opencode-orchestration.test.mjs`, `test/opencode-model-profiles.test.mjs`, `test/opencode-adaptive-effort.test.mjs` and `test/opencode-adaptive-models.test.mjs`: a terminal override replaces the whole pair and reports itself as `terminal`, an effort no model offers refuses by name with the variants it does offer, and adaptive effort excludes pinned roles and models with fewer than two supported levels rather than inventing one. |
 | A fresh coordinator starts without submitting a prompt | This trial, which expects zero model requests through shutdown and empty histories in both roots, and `test/opencode-settings.test.mjs`, where every write and send the cockpit could reach a session with fails the start path by name. |
+
+**Handoff estimate** is the sidebar's first row after the unavailable one: `⏳` and the words Claude Code's status line
+shows, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, or `armed 1` under an unlimited `maxChain`, in the
+warning colour once a handoff is due, at the ceiling, or reminded, and muted below that. It is the figure the Stop hook
+[recorded](../handoff.md#the-recorded-figure) in its own file beside the session-length marker at the session's last
+settled idle, which the snapshot returns without a transcript, so it is the last idle's figure,
+not a live one: during a long turn it stands still until the turn ends, and the cockpit's next poll, every
+**Refresh seconds**, picks up the new one. Overlapping idles write the figure last-wins, so the row can briefly show an
+older figure, or none, until the next idle; only the display reads it, and the reminder's decisions never do. A Stop
+still running when the session is deleted can leave its figure behind, which the age sweep removes after seven days, on
+a later SessionEnd. Neither the cockpit nor the snapshot reads the history for it. It shows
+nothing before the first idle, for a sample-priced session whose first call's context is unknown, and with the
+**Handoff estimate** toggle off, which clears the row at once. **Estimate handoff cost**, below, stays for an on-demand
+look with the default assumptions. The row is checked through `rows()` by `test/opencode-cockpit.test.mjs`, not in a
+live terminal.
 
 On an idle root without a [fork](#compare-profile-outcomes) or revert, choose **Ctrl+P → Aidrian: Estimate handoff cost**.
 Only that command pages through the current session’s messages with the terminal client.
@@ -2696,6 +2712,12 @@ temporary home. The loopback model and its connections close even on failure.
   ledger row for a pull request call, because a trace's `run` line stands for a missing script, a timeout and a failed
   exit as much as for a clean run, and names no session.
   Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
+  What stays is the bridge itself, loaded in the service's memory: on each model step and compaction request it checks
+  that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
+  [notices](#session-hooks-and-what-reaches-the-model) carry one more, which says only what that check shows: the
+  folder is gone, so this session's own `aidrian` command is unavailable and a bare `aidrian` may run another copy,
+  and the way back below. It offers the vendored copy below on the condition that session guards are off or their
+  scripts are still there. The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
@@ -3662,7 +3684,8 @@ gets, the plugin's `bin/` first on the service's, so its lines name commands as 
 with a `PATH` of its own in OpenCode is not read. No script runs on a request of a session that started. A session's
 `session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
 for them: a `session.deleted` subscription (including for start or Stop alone), a `PreCompact` route
-(compaction only), or a notice, such as the one that says no Node was found.
+(compaction only), or a notice, such as the one that says no Node was found. One notice is read on each request rather
+than at setup: the installed copy's `bin/` folder gone from disk ([Running aidrian](#running-aidrian)).
 Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
 A routed `PreCompact` still supplies its checklist.
 The native checklist is static text that needs no folder and no session read, so the `compaction` callback registered
@@ -3787,7 +3810,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | A file read's path | `hook-agent-gates.mjs`, through `fileReadOf` alone | The adapter's `fileRead`: `path` of the `read`, `grep`, and `glob` tools' input, the call's folder when unset |
 | An MCP tool's input | `hook-mcp-github.mjs`, `hook-tracker-pre.mjs` | The event's `input`, as the server takes it, once a route runs before a tool call |
 | The input of `Agent`, `AskUserQuestion`, and `EnterWorktree` | `hook-agent-pre.mjs`, `hook-agent-post.mjs`, `hook-ask.mjs`, `hook-enter-worktree.mjs` | OpenCode has no `EnterWorktree`. The adapter maps a native `subagent` call's `agent` to `subagent_type`. After dispatch, a child `sessionID` in the input marks a resume. A returned ID alone does not. |
-| `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`. For `subagent`, the adapter reads `output` and `metadata` to identify the child and mark a [background launch](#limits). The result is a launch receipt, not the child's final report. |
+| `tool_response` | `hook-bash-post.mjs` (`shellOutput`), `hook-tracker-post.mjs` (`toolResponse`), `hook-agent-post.mjs` | A completed call's `result`. An MCP call's, direct or in code mode, is `{ output, content }`: OpenCode 2.7.0 sends the server's `structuredContent` as `output`, its only top-level name (an MCP app's answer also keeps it at `metadata.mcpApp.structuredContent`), and its blocks as `content`, whose text need not be JSON. With no `structuredContent`, `output` is the text blocks joined by newlines: `null` when that text is empty, and, when the tool declares no output schema and the text starts with `{` or `[`, parsed as JSON or left as the string when that fails. So an object `output` alone does not show that the server sent `structuredContent`. `toolResponse` lists the result itself, then `output` when it is a non-array object, then the first text block that parses, only when that value is a non-array object. Each caller picks among them its own way: the workspace reader takes the first with a usable value, so `output` wins a conflict only when it holds the field (`test/opencode-adapter.test.mjs`, the conflicting workspaces case), and the issue-text reader keeps the later of two equally complete reads of one issue (`test/project-issue-text.test.mjs`, the later of equals). `test/fixtures/hosts/opencode/tracker-read-structured.json`, a live Code Mode read, shows structured `output` beside a plain-text block. For `subagent`, the adapter reads `output` and `metadata` to identify the child and mark a [background launch](#limits). The result is a launch receipt, not the child's final report. |
 | `transcript_path` | `hook-agent-gates.mjs` (the Human's typed prompts, which lift a session's unattended mark), `hook-subagent-stop.mjs` (the requests a subagent's transcript copies from its parent's), `hook-prompt.mjs`, `hook-stop.mjs`, `hook-session-end.mjs`, `hook-plan-exit.mjs`, and the rules of `hook-bash.mjs` and `hook-mcp-github.mjs` that read the Human's answers or a commit's author | None: OpenCode keeps a session in its own store, which no transcript reader of this plugin reads (`transcripts: false`) |
 | `agent_transcript_path` | `hook-subagent-stop.mjs` | None, for the same reason |
 | `handoff_request` | `hook-subagent-stop.mjs`, through `reportRequest` and `deliveryRequest` (`lib/brief-markers.mjs`), which stand in for the brief a host with a transcript keeps | At a child idle, the `Handoff file:` markers the bridge parsed out of the prompt of the dispatch that launched that child, with `started_at`, the child session's `time.created`, supplied only while every identity field of the kept brief still matches the session read (`opencode/briefs.mjs` `briefFor`). The prompt itself never travels, and a later resume replaces neither the markers nor the time. `settled: true` is added when the idle snapshot's last assistant message carries `finish: "stop"` with no `error` and no `retry` (`opencode/call.mjs` `settledTurn`), which is the host's vouch that authorizes the delivery write and nothing else; with no `settled` the request is checked for reporting alone ([the delivery check](../hooks.md#delivery-check)) |
@@ -3924,8 +3947,9 @@ attempted, so nothing registered after it can change what it says.
   the [session ledger](../hooks.md#session-ledger) records.
 - `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
   the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
-  ([Running aidrian](#running-aidrian)). Only the files back at that exact path reach the session that is running, and
-  a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
+  ([Running aidrian](#running-aidrian)), which the bridge's notice `aidrian's installed bin/ folder is gone from disk` names.
+  Only the files back at that exact path reach the session that is running,
+  and a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
   copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project
   that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
   read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed

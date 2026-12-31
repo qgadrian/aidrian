@@ -93,6 +93,17 @@ function fixture(t) {
 }
 
 const write = (file, more = {}) => ({ tool_name: 'Write', tool_input: { file_path: file, content: 'x' }, ...more });
+
+test('shell-input targets inherit unattended protected files and allowed worktree writes', (t) => {
+  const fx = fixture(t);
+  const ask = fx.steady();
+  const input = command => ({ tool_name: 'Bash', tool_input: { command } });
+  const shell = body => `bash <<'EOF'\n${body}\nEOF`;
+  assert.ok(ask(input(shell(`rm ${fx.home}/.gitconfig`))), 'protected file remains protected');
+  assert.equal(ask(input(shell('echo ok > ordinary.txt'))), null, 'owned worktree remains writable');
+  assert.equal(ask(input(`cat <<'EOF'\nrm ${fx.home}/.gitconfig\nEOF`)), null, 'quoted data writes nothing');
+  assert.equal(fx.ask(input(shell(`rm ${fx.home}/.gitconfig`)), { held: null }), null, 'attended context retains policy');
+});
 const bash = (command, more = {}) => ({ tool_name: 'Bash', tool_input: { command }, ...more });
 
 // The refused writes of the fixture `fx`, each with what its reason must say.

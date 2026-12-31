@@ -861,9 +861,7 @@ test('a branch that pushes to a differently named branch is compared with that o
 });
 
 test('a push whose destination branch no configuration resolves is unread, never the local name', () => {
-  // `branch.<name>.merge` holding several values is such a destination: git refuses that push as an ambiguous upstream,
-  // and `--get` would answer with the last of them, which names a branch no push could land on.
-  for (const [merge, mode] of [[null, 'upstream'], ['refs/heads/published', 'nothing'], ['refs/heads/published', 'tomorrow'], ['refs/heads/published\nrefs/heads/other', 'upstream']]) {
+  for (const [merge, mode] of [[null, 'upstream'], ['refs/heads/published', 'nothing'], ['refs/heads/published', 'tomorrow']]) {
     const { calls, read } = gitReader(upstreamPush(merge, mode));
     const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
     assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true], `${mode} ${merge}`);
@@ -889,6 +887,25 @@ test('a push whose remote is not the branch\'s upstream is unread, however full 
   const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
   // The repository was read, so the artifact is judged as that fork's; only what the branch pushed is unread.
   assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, null, null, true]);
+  assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
+});
+
+test('an upstream of several merge values is unread, never the last of them', () => {
+  const { calls, read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    'config --get push.default': says('upstream\n'),
+    'config --get branch.fix/one.remote': says('origin\n'),
+    // Two upstream branches: git refuses that push as ambiguous, and `--get` would answer with the last of them —
+    // whose ref is here with the local tip in it, which is exactly what reading it would take as "pushed, nothing left".
+    'config --get-all branch.fix/one.merge': says('refs/heads/published\nrefs/heads/other\n'),
+    'rev-parse --verify --quiet refs/remotes/origin/other^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/origin/other..refs/heads/fix/one': says('0\n'),
+    'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: REPO });
+  assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true]);
   assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
 });
 

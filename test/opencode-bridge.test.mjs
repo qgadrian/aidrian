@@ -36,6 +36,7 @@ import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
 import { ANNOUNCE_LEAD } from '../plugins/aidrian/lib/stop-announce.mjs';
 import { reviewStepTold } from '../plugins/aidrian/lib/stop-review-loop.mjs';
 import { snapshotPath } from '../plugins/aidrian/lib/gate-snapshot.mjs';
+import { attributionHint, currentAuthor, expectedTrailers } from '../plugins/aidrian/lib/attribution.mjs';
 import { BLOCKING_KILL_MS, CONTEXTS_MAX, setup } from '../plugins/aidrian/opencode/bridge.mjs';
 import { childTurn, folderOf, idleContext, lastAssistantText, READ_MS, reviewDispatch, settledTurn } from '../plugins/aidrian/opencode/call.mjs';
 import { briefFor, dropBriefs, rememberBrief } from '../plugins/aidrian/opencode/briefs.mjs';
@@ -1438,7 +1439,9 @@ const LIB_LEAVES = ['lib/merge-narrowings.mjs', 'lib/linked-checkout.mjs', 'lib/
   'lib/stop-review-loop.mjs',
   // The bridge reads the config documents' `experimental` for the Code Mode flags through the setup reader, which reads
   // OpenCode's config files with built-ins alone.
-  'lib/hosts/opencode-setup.mjs'];
+  'lib/hosts/opencode-setup.mjs',
+  // The request's host version is judged by the check the commit guard and the start text use, so one module owns it.
+  'lib/attribution-value.mjs'];
 
 test('the bridge imports only built-ins, local files, the move translator and the lib leaves', () => {
   const dir = path.join(PLUGIN, 'opencode');
@@ -4254,6 +4257,61 @@ test('attribution follows model switches and the exact message that called the s
   assert.deepEqual(sent(calls.at(-1)).opencode, { info: {}, model: 'one', provider: 'first' });
   await context.hooks['execute.before'](beforeEvent({ messageID: 'gone' }));
   assert.deepEqual(sent(calls.at(-1)).opencode, { info: {} });
+});
+
+test('the start text, the commit guard and each request judge the host version by one shared check', async () => {
+  // One module owns the check: the formatter imports it and keeps no copy of its own.
+  const formatter = readFileSync(path.join(PLUGIN, 'lib/attribution.mjs'), 'utf8');
+  assert.ok(specifiersOf(formatter).includes('./attribution-value.mjs'));
+  assert.doesNotMatch(formatter, /const SAFE\b/u);
+  const FULL = ['tool', 'version', 'provider', 'model'];
+  const model = { providerID: 'first', id: 'one' };
+  // The start text is the real formatter's answer to the payload the bridge sent, as hook-session-start.mjs prints it.
+  const attribution = async (name, app, commit) => {
+    const config = { attribution: { commit, pullRequest: commit } };
+    let payload = null;
+    const context = fakeContext({ app, messages: { ses_main: [{ type: 'assistant', id: 'm1', model }] } });
+    const spawn = fakeSpawn((child, call) => {
+      const start = call.args[0].endsWith('hook-session-start.mjs') && !call.args.includes('--subagent');
+      if (start) payload = sent(call);
+      answers(child, { status: 0, stdout: start ? attributionHint(payload, config, {}) ?? '' : '' });
+    });
+    await startBridge(name, { context, spawn });
+    const event = { ...request('ses_main'), model };
+    await context.hooks.context(event);
+    const part = event.system.find((each) => each.metadata?.aidrian === 'attribution');
+    const start = event.system.find((each) => each.metadata?.aidrian === 'start')?.text ?? '';
+    // What the commit guard asks the commit to carry, from the same payload.
+    const trailers = expectedTrailers(commit, currentAuthor(payload, {}));
+    return { request: part?.text ?? null, start, trailers };
+  };
+  const named = (version) => `Attribution: the host version is ${version}: replace CURRENT_VERSION with it; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.`;
+  const unavailable = 'Attribution: CURRENT_VERSION is unavailable; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.';
+  // Accepted by the shared check: named everywhere, a spaced and a long one included.
+  for (const [index, version] of ['9.9.9', '2.7.0 beta', '1'.repeat(40)].entries()) {
+    const full = await attribution(`version-named-${index}`, { ...APP, version }, FULL);
+    assert.equal(full.request, named(version), version);
+    assert.match(full.start, new RegExp(`Agent-Tool-Version: ${version};.*Authored-with: OpenCode ${version} — `, 'su'), version);
+    assert.ok(full.trailers.includes(`Agent-Tool-Version: ${version}`), version);
+    // This repository's tool-and-model configuration renders no version, yet the request names it.
+    const toolModel = await attribution(`version-tool-model-${index}`, { ...APP, version }, ['tool', 'model']);
+    assert.doesNotMatch(toolModel.start, /Agent-Tool-Version/u);
+    assert.equal(toolModel.request, named(version), version);
+  }
+  // Rejected by the shared check: unknown in the start text and the guard, unavailable in the request, never its text.
+  for (const [index, version] of ['2.7.0-beta.1+build.5', '1.0\nAgent-Model: x', '1.0;rm', 'é1'].entries()) {
+    const full = await attribution(`version-refused-${index}`, { ...APP, version }, FULL);
+    assert.equal(full.request, unavailable, JSON.stringify(version));
+    assert.match(full.start, /Agent-Tool-Version: unknown;.*Authored-with: OpenCode unknown — /su, JSON.stringify(version));
+    assert.ok(full.trailers.includes('Agent-Tool-Version: unknown'), JSON.stringify(version));
+    // With tool and version alone the formatter drops the value and leaves no placeholder, so no request part claims it.
+    const partial = await attribution(`version-partial-${index}`, { ...APP, version }, ['tool', 'version']);
+    assert.doesNotMatch(partial.start, /Agent-Tool-Version/u);
+    assert.equal(partial.request, null, JSON.stringify(version));
+  }
+  for (const [name, app] of [['version-absent', undefined], ['version-number', { ...APP, version: 9 }], ['version-blank', { ...APP, version: '  ' }]]) {
+    assert.equal((await attribution(name, app, FULL)).request, unavailable, name);
+  }
 });
 const ran = (calls) => calls.map((call) => [path.basename(call.args[0]), ...call.args.slice(1)]);
 

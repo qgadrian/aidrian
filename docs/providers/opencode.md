@@ -3562,6 +3562,10 @@ and file effects on OpenCode 2.6.4. The installed write guard requires `sessionG
 
 When a project requests commit or pull request attribution, the session start supplies the configured format.
 Each model request supplies its own provider and model IDs, so switching models updates the guidance.
+Each request also supplies the host version from the plugin context's `app.version` whenever the shared attribution
+check accepts it, the check the start text and the commit guard judge it by (`lib/attribution-value.mjs`); otherwise it
+says `CURRENT_VERSION is unavailable`. It does so whenever the session text holds any `CURRENT_` placeholder, so a
+project text asking for the host version gets it even when the configured trailers omit `version`.
 This is guidance only. The Bash guard requires `sessionGuards`.
 
 The [live Bash probe](#live-bash-probe) checks OpenCode 2.6.4's `app.version` and the `providerID` and `id`

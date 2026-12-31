@@ -1,3 +1,4 @@
+import { attributionValue } from '../lib/attribution-value.mjs';
 import { summaryContext } from '../lib/summary-context.mjs';
 
 // The OpenCode bridge's session hooks: the start a session runs once, and what the plugin's text gives the model. Each
@@ -128,15 +129,21 @@ const addParts = (event, parts) => {
   if (parts.length > 0 && Array.isArray(event?.system)) event.system.push(...parts);
 };
 
+// The plugin context's `app.version` when the shared attribution check accepts it, the check the start text and the
+// commit guard judge the same value by; anything else, a newline included, is no version and reaches no system part.
+const hostVersion = (context) => attributionValue(context?.app?.version);
+
 // The `context` callback: the session's start, then its system parts on the request. It never rejects.
 export function contextHook(runner) {
   return settle(async (event) => {
     await started(runner, event?.sessionID);
     const parts = await systemParts(runner, event?.sessionID);
-    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER)/u.test(part.text))) {
+    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER|VERSION)/u.test(part.text))) {
       const { provider, model } = modelIdentity(event.model);
       const instruction = (key, value) => value ? `replace ${key} with ${value}` : `${key} is unavailable`;
-      parts.push(systemPart(`Attribution: ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
+      const version = hostVersion(runner.context);
+      const host = version ? `the host version is ${version}: replace CURRENT_VERSION with it` : 'CURRENT_VERSION is unavailable';
+      parts.push(systemPart(`Attribution: ${host}; ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
     }
     addParts(event, parts);
   });

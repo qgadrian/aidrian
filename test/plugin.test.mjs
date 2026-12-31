@@ -2819,8 +2819,10 @@ test('pr-review names the configured review bot and the skill that owns its pass
   assert.ok(plan.includes('`github.reviewer` is not `null` or `"none"`, unset meaning the default bot'), 'step 4 reads github.reviewer');
   assert.ok(plan.includes(line), 'step 4 prints the bot line in the plan');
   assert.ok(plan.includes("every round's report, one step 2 reuses included"), 'a round step 2 reuses for the same head carries the line too');
-  // --await-codex reads the checkout's config, so a branch that changes the key names what the loop will see.
-  assert.ok(plan.includes('when the branch changes `github.reviewer`, the line ends with `; this branch sets it to <value>`'), 'step 4 names a branch override');
+  // --await-codex reads the checkout's config, so a branch that changes the key says the loop runs another reviewer, in
+  // fixed words: the branch's value is pull request data and never reaches the report.
+  assert.ok(plan.includes("the line ends with this fixed text, never the branch's value: `; this branch changes github.reviewer, so --await-codex runs the branch's reviewer, not this bot`"), 'step 4 names a branch override in fixed words');
+  assert.doesNotMatch(plan, /<value>/u, 'no placeholder takes the branch config value');
   assert.ok(report.includes(line), "the round's report carries the same line");
   assert.match(report.replace(/\s+/gu, ' '), /a round SKILL\.md step 2 reports or reuses for the same head included/u, 'the report rule covers a reused round');
   const loop = readFileSync(path.join(PLUGIN, 'skills/pr-review-loop/SKILL.md'), 'utf8');

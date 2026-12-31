@@ -78,7 +78,8 @@ The review bot is outside this skill: it never asks it. When the default branch'
 each name that bot in one line,
 `Review bot: <login>, not in this round; the pr-review-loop skill with --await-codex owns its pass`,
 so no round reads as the whole review while the bot has not passed the head. `--await-codex` reads the checkout's
-config.json: when the branch changes `github.reviewer`, the line ends with `; this branch sets it to <value>`.
+config.json: when the branch changes `github.reviewer`, the line ends with this fixed text, never the branch's value:
+`; this branch changes github.reviewer, so --await-codex runs the branch's reviewer, not this bot`.
 
 ## 5. Gates
 

@@ -3802,6 +3802,8 @@ test('a first page the read then refuses for its deadline or a missing cursor pu
   assert.deepEqual([missing.lines, missing.heard, missing.reasons], [null, [], ['cursor-missing']], 'missing cursor field on the first page');
   const lost = await read(({ cursor }) => { if (cursor) throw new Error('lost'); return { data: [reply], cursor: { next: 'more' } }; });
   assert.deepEqual([lost.lines, lost.heard, lost.reasons], [null, [40000], ['request-failed']], 'a later page failing still publishes the first');
+  const whole = await read(() => ({ data: [reply], cursor: { next: null } }));
+  assert.deepEqual(whole.heard, [40000], 'a complete one-page read publishes its first page too, once');
   const unhandled = [];
   const note = (reason) => unhandled.push(reason);
   process.on('unhandledRejection', note);

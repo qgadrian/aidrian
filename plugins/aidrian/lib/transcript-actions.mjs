@@ -322,6 +322,18 @@ function settleCalls(entry, calls) {
   return settled;
 }
 
+// What one shell call did, for a hook that sees the call and has no transcript to fold it from, by the very rules
+// settleCalls reads a transcript's call by: `{ draft, opened, pull, looped, merged }`, or null for a call none of them
+// counts. `draft` is a draft create that ended with no error, `opened` one whose output links a pull request, `pull`
+// that pull request, `looped` the pull requests its review commands reviewed, and `merged` those its merges merged.
+// `error` is whether the call ended in an error, as far as the host says: unknown reads as none.
+export function shellCall(command, output, { error = false } = {}) {
+  const calls = new Map();
+  settleCalls({ message: { content: [{ type: 'tool_use', id: 'call', name: SHELL_TOOL, input: { command } }] } }, calls);
+  const [call] = settleCalls({ message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: output, is_error: error }] } }, calls);
+  return call ? { draft: call.draft && call.ran, opened: call.opened, pull: call.pull, looped: call.looped, merged: call.merged } : null;
+}
+
 // The exits of a review that stopped on a question only the Human answers: human_required (9) and extension_ask (11)
 // in review/run.mjs EXIT, which test/transcript.test.mjs checks them against. exitOf reads the `Exit code <n>` line
 // Claude Code starts a failed Bash result with, or null.

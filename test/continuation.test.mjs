@@ -11,7 +11,7 @@ import test from 'node:test';
 import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, judgeObligationsHeld,
   OBLIGATION_CAP, OBLIGATION_KINDS, obligationOf, obligationsHeld, pendingDispatches, pendingJudgeObligation,
   pendingObligation, recordDispatches, recordJudgeObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
-import { MARKER_CAP, noteJudge, noteReview, openStore, readDispatchNote, readJudgeNote, readReviewNote,
+import { MARKER_CAP, noteDraft, noteJudge, noteReview, openStore, readDispatchNote, readJudgeNote, readReviewNote,
   sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
@@ -176,7 +176,11 @@ test('the obligation head is checked per kind: judge takes 40 or 64 hex, dispatc
   assert.deepEqual(obligationOf({ kind: 'judge', pr: 42, head: LONG }), { kind: 'judge', pr: 42, head: LONG });
   assert.deepEqual(obligationOf({ kind: 'judge', pr: 1, head: HEAD }), { kind: 'judge', pr: 1, head: HEAD });
   for (const kind of ['dispatch', 'running']) assert.equal(obligationOf({ kind, pr: 42, head: LONG }), null);
-  assert.deepEqual([...OBLIGATION_KINDS].sort(), ['dispatch', 'judge', 'running']);
+  assert.deepEqual([...OBLIGATION_KINDS].sort(), ['dispatch', 'draft', 'judge', 'running']);
+  // A draft carries no head at all, and every other kind refuses one that is missing.
+  assert.deepEqual(obligationOf({ kind: 'draft', pr: 12, head: null }), { kind: 'draft', pr: 12, head: null });
+  for (const kind of ['dispatch', 'running', 'judge']) assert.equal(obligationOf({ kind, pr: 12, head: null }), null);
+  assert.equal(obligationOf({ kind: 'draft', pr: 12 }), null);
   // What no kind takes: a head of the wrong length, one in upper case, a pull request that is no positive integer, and
   // a kind the list does not hold, including one inherited from Object's own prototype.
   for (const kind of OBLIGATION_KINDS) {
@@ -247,8 +251,9 @@ test('each note takes its own kinds alone, so a write of the other kind fails cl
   // Each kind the contract holds belongs to exactly one of the two notes, derived from the guards and not from a list
   // written here: the obligation of a new kind has a note or it has none, never half of one.
   for (const kind of OBLIGATION_KINDS) {
-    const entry = [{ kind, pr: 42, head: HEAD }];
-    const notes = [noteJudge(open, `ses_${kind}`, entry), noteReview(open, `ses_${kind}`, entry)].filter(Boolean);
+    const entry = [{ kind, pr: 42, head: kind === 'draft' ? null : HEAD }];
+    const notes = [noteJudge(open, `ses_${kind}`, entry), noteReview(open, `ses_${kind}`, entry),
+      noteDraft(open, `ses_${kind}`, entry)].filter(Boolean);
     assert.equal(notes.length, 1, `${kind} belongs to exactly one note`);
   }
   // A note on disk holding the other kind's entry is read as no note at all, so it suppresses nothing: the entries

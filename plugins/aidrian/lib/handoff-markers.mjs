@@ -93,8 +93,8 @@ export const OWN_ENDING_WINDOW = STARTED_AGE;
 // How long a record that a terminal follows a background session holds: a hop's session rarely runs longer.
 export const FOLLOW_AGE = 12 * 60 * 60 * 1000;
 // How long each kind of file lives: a read past it ignores the file, and the sweep deletes it.
-const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, judge: DAY, dispatch: DAY };
-const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|judge|dispatch)-/u;
+const AGES = { cancelled: 2 * DAY, armed: DAY, ready: DAY, checked: DAY, tasks: DAY, taken: DAY, started: STARTED_AGE, claim: Infinity, from: 30 * DAY, gone: 30 * DAY, continued: 30 * DAY, ending: OWN_ENDING_WINDOW, stopping: DAY, follow: FOLLOW_AGE, worktree: 30 * DAY, review: DAY, judge: DAY, draft: DAY, dispatch: DAY };
+const KIND = /^(cancelled|armed|ready|checked|tasks|taken|started|claim|from|gone|continued|ending|stopping|follow|worktree|review|judge|draft|dispatch)-/u;
 // The highest chain a floor may hold. A floor is never read against session.handoff.maxChain: a floor above the limit of
 // the config that reads it is stricter, never void, so a lower maxChain in a worktree cannot drop it.
 export const CHAIN_CEILING = 10_000;
@@ -305,14 +305,18 @@ export const OBLIGATION_CAP = 8;
 // (lib/dispatch-owed.mjs): a 64-hex `dispatch_owed` row is invisible there today, and widened it would be returned,
 // refused again by the review-loop check's own 40-hex step test, and so mask every other owed row of that session
 // until it left the day's window, in silence. test/dispatch-owed.test.mjs holds that.
+//
+// `draft` carries no head at all, `null`: a pull request is opened once, so the pull request alone names the draft a
+// session owes a review (lib/dispatch-owed.mjs draftObligation), and a head it never read would be a claim of nothing.
 const HEAD_40 = /^[a-f0-9]{40}$/u;
 const HEAD_40_OR_64 = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u;
-const OBLIGATION_HEADS = Object.freeze({ dispatch: HEAD_40, running: HEAD_40, judge: HEAD_40_OR_64 });
+const OBLIGATION_HEADS = Object.freeze({ dispatch: HEAD_40, running: HEAD_40, judge: HEAD_40_OR_64, draft: null });
 export const OBLIGATION_KINDS = Object.freeze(Object.keys(OBLIGATION_HEADS));
 export const isObligation = (value) => isObject(value) && Object.keys(value).length === 3
   && typeof value.kind === 'string' && Object.hasOwn(OBLIGATION_HEADS, value.kind)
   && Number.isSafeInteger(value.pr) && value.pr > 0
-  && typeof value.head === 'string' && OBLIGATION_HEADS[value.kind].test(value.head);
+  && (OBLIGATION_HEADS[value.kind] === null ? value.head === null
+    : typeof value.head === 'string' && OBLIGATION_HEADS[value.kind].test(value.head));
 // A note of obligations, of the kinds `kinds` and no others. The kind set is part of each note's own shape, not left
 // to its callers: the two notes exist so that neither obligation can starve the other at the cap
 // (scripts/hook-stop.mjs stops each read at its own note's), and a write of the wrong kind into either note would
@@ -325,6 +329,7 @@ const noteOf = (kinds) => (value) => isObject(value) && Number.isFinite(value.at
   && value.seen.every((each) => isObligation(each) && kinds.includes(each.kind));
 const isReviewNote = noteOf(['dispatch', 'running']);
 const isJudgeNote = noteOf(['judge']);
+const isDraftNote = noteOf(['draft']);
 
 // The obligations `session` was already told about in the last day, as { seen, at }, or null when the store holds none
 // it can use (readMarker). A note that cannot be read suppresses nothing: the obligation is owed again.
@@ -351,6 +356,16 @@ export const readJudgeNote = (store, session, { now = Date.now() } = {}) =>
 export function noteJudge(store, session, seen, { now = Date.now() } = {}) {
   const value = { seen: seen.slice(-OBLIGATION_CAP), at: now };
   return isJudgeNote(value) ? writeMarker(store, sessionFile('judge', session), value) : null;
+}
+
+// The drafts `session` was already told it owes a review, in `draft-<session>.json`, by the judge note's rules and for
+// the judge note's reason: a note of its own, so neither reminder spends the other's cap.
+export const readDraftNote = (store, session, { now = Date.now() } = {}) =>
+  readMarker(store, sessionFile('draft', session), { now, field: 'at', shape: isDraftNote });
+
+export function noteDraft(store, session, seen, { now = Date.now() } = {}) {
+  const value = { seen: seen.slice(-OBLIGATION_CAP), at: now };
+  return isDraftNote(value) ? writeMarker(store, sessionFile('draft', session), value) : null;
 }
 
 // A dispatch note's records: the dispatches the session was already told about (lib/continuation.mjs). `sent` holds at

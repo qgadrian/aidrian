@@ -46,8 +46,8 @@
 // session cannot dispatch an agent inside its own cycle on every host, so an obligation a session cannot discharge
 // itself still has to reach a coordinator by hand. docs/hooks.md#review-loop-check describes the check that reads it.
 
-import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteJudge, noteReview, OBLIGATION_CAP, OBLIGATION_KINDS,
-  readDispatchNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
+import { DISPATCH_CAP, isObligation, isSent, noteDispatch, noteDraft, noteJudge, noteReview, OBLIGATION_CAP,
+  OBLIGATION_KINDS, readDispatchNote, readDraftNote, readJudgeNote, readReviewNote } from './handoff-markers.mjs';
 
 export { DISPATCH_CAP, OBLIGATION_CAP, OBLIGATION_KINDS };
 
@@ -75,6 +75,7 @@ const same = (a, b) => a.kind === b.kind && a.pr === b.pr && a.head === b.head;
 const NOTES = Object.freeze({
   review: { read: readReviewNote, write: noteReview },
   judge: { read: readJudgeNote, write: noteJudge },
+  draft: { read: readDraftNote, write: noteDraft },
 });
 
 // The obligations the note `note` holds for `session`.
@@ -164,6 +165,19 @@ export function recordJudgeObligation(store, session, evidence, { now = Date.now
 // back there.
 export const judgeObligationsHeld = (store, session, { now = Date.now() } = {}) =>
   seenIn('judge', store, session, now).length;
+
+// The same three over the draft note, for a draft a host with no transcript recorded and no review closed
+// (lib/dispatch-owed.mjs draftObligation), by the judge note's rules and in a note of its own for the judge note's reason.
+export function pendingDraftObligation(store, session, evidence, { now = Date.now() } = {}) {
+  return pendingIn('draft', store, session, evidence, now);
+}
+
+export function recordDraftObligation(store, session, evidence, { now = Date.now() } = {}) {
+  return recordIn('draft', store, session, evidence, now);
+}
+
+export const draftObligationsHeld = (store, session, { now = Date.now() } = {}) =>
+  seenIn('draft', store, session, now).length;
 
 // The dispatch `evidence` names, as `{ child, marker }`, or null when it names none. Its two fields are checked by the
 // store's own shape, so a dispatch this names is one the store can hold.

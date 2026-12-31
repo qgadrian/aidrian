@@ -4,7 +4,7 @@
 // writes again, so the announced work never starts. The hook sends the agent back once, to do it, or to ask the Human
 // with the question tool when it needs a decision first. docs/hooks.md#announced-work describes it.
 // It reads the turn's last message alone, which every host puts in the Stop payload when its own read of the turn gave
-// one, so unlike the review-loop check's draft half it is blind on no host (docs/hooks.md#announced-work).
+// one, so it needs no transcript and is blind on no host (docs/hooks.md#announced-work).
 //
 // Only the last paragraph can announce work. A next priority also needs a merge report in the message.
 // A background task of its own still running does not hold the check: a wake-up that delivers one task's result starts

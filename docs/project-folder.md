@@ -741,7 +741,7 @@ $XDG_STATE_HOME/aidrian/projects/<project-id>/
 │   ├── prs.jsonl             the session's pull request ledger, one row per pull request a Bash call touched (hooks.md#session-ledger)
 │   ├── links.jsonl           the worktrees the session's aidrian worktree new calls created, one row each (hooks.md#session-ledger)
 │   ├── checks.jsonl          the session's check-run record, one row per test run a Bash call or aidrian finished (hooks.md#check-runs)
-│   ├── plans.jsonl           the local plans the session marked, a row per aidrian plan set or record that exited 0, unless a retained row of that plan is dated within the hour before it (#marking-a-plan)
+│   ├── plans.jsonl           the local plans the session marked, the first and the newest mark of each, from aidrian plan set or record that exited 0 (#marking-a-plan)
 │   ├── prs-cache.json        the ledger's pull requests as the forge last answered, and when it was last asked
 │   ├── merged-heads-cache.json  the merged pull requests' head commits, and when the forge was last asked
 │   └── <cache>.<window>.lock  held for a moment while a snapshot records its forge attempt
@@ -1191,8 +1191,9 @@ A decision that changes what any slice must do is content, so it never goes in a
   session's until it is `complete`, so a session that marks a second live plan shows neither.
 - Exit 0 also records the mark in `plans.jsonl`, as a row `{ at, kind: "plan", plan }`, `plan` the plan's file name, in the folder of the session
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
-  The mark appends no row when a retained row of that plan is dated at or before it and at most an hour before it, so a
-  session that keeps marking one plan adds a row an hour, and its newest mark stays within the warning's 2 hours. The
+  The plan's first retained row stays, and the mark replaces any later row of that plan, so the record holds at most two
+  rows a plan: the first mark, which an ancestor's handoff cut reads, and the newest, which the warning reads. A session
+  that keeps marking one plan grows the record by no row, so its repeats never push another plan's row out. The
   snapshot ignores rows more than 60 seconds ahead of its own clock, and an ancestor's rows count only up to its handoff
   time. An append that reaches 16 KB compacts the record, which can drop old rows, a plan's mark included.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
@@ -1221,10 +1222,12 @@ exit status and stdout stay as they were. Each line is one of:
   root and the sessions it was [handed off](handoff.md) from are left out. Only a session folder whose `plans.jsonl`
   changed within the window is read, and the dispatch log only once another session's mark is found.
 - `a recent handoff brief names this plan: <path>`, for at most three briefs in `<state>/handoffs/` changed within
-  the window whose text holds the plan's file name, read as the handoff gate reads one: no symlink, no other user's
-  file. A brief records no writer, so it is listed beside the sessions, never tied to one, and it says nothing about
-  whether the plan was taken over.
-- `could not read <what>`: a session id, `the session folders`, `the dispatch log`, `the handoff store` when the
+  the window whose text names the plan's whole file name, so `new-a.md` is no reference to `a.md`.
+  Each is read as the handoff gate reads one: no symlink, no other user's file.
+  A brief records no writer, so it is listed beside the sessions, never tied to one, and it says nothing about whether
+  the plan was taken over.
+- `could not read <what>`: a session id, `the session folders`, `the dispatch log`, also when it was read only in part,
+  so a child may be named as a root of its own, `the handoff store` when the
   store is refused, so neither its briefs nor the lineage are read, or a brief's path.
 
 Only session ids, times, and brief paths are printed, never a brief's text. `aidrian plan marks` exits 1 only when

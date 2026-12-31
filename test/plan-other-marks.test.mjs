@@ -90,10 +90,10 @@ test('the marks of one root and its child are one entry with the newer time, and
   fx.mark('ses_Rkid', 20);
   fx.mark('ses_S', 40);
   fx.mark('ses_S', 35);
-  assert.deepEqual(fx.read('ses_A').marks, [{ session: 'ses_R', lastMark: iso(20) }, { session: 'ses_S', lastMark: iso(40) }]);
+  assert.deepEqual(fx.read('ses_A').marks, [{ session: 'ses_R', lastMark: iso(20) }, { session: 'ses_S', lastMark: iso(35) }]);
 });
 
-test('a session whose first mark is older than the window and who marks again is named with its new time; a mark within the hour appends no row', (t) => {
+test('a session whose first mark is older than the window and who marks again is named with its new time; the record keeps the first mark and the newest', (t) => {
   const fx = fixture(t);
   fx.mark('ses_B', 180);
   assert.deepEqual(fx.read('ses_A').marks, [], 'the old mark alone');
@@ -101,8 +101,18 @@ test('a session whose first mark is older than the window and who marks again is
   assert.deepEqual(fx.read('ses_A').marks, [{ session: 'ses_B', lastMark: iso(10) }]);
   fx.mark('ses_C', 50);
   fx.mark('ses_C', 20);
-  assert.deepEqual(fx.rows('ses_C').map(({ at }) => at), [iso(50)], 'within the hour: no row');
-  assert.deepEqual(fx.read('ses_A').marks.find(({ session }) => session === 'ses_C'), { session: 'ses_C', lastMark: iso(50) });
+  fx.mark('ses_C', 15);
+  assert.deepEqual(fx.rows('ses_C').map(({ at }) => at), [iso(50), iso(15)], 'the first row stays, and the newest replaces the one between');
+  assert.deepEqual(fx.read('ses_A').marks.find(({ session }) => session === 'ses_C'), { session: 'ses_C', lastMark: iso(15) });
+});
+
+// A mark made soon after the first is the newest one a reader must see: dropped, the first mark ages out of the window
+// while the session marked the plan well inside it.
+test('a second mark soon after the first keeps the session named once the first is older than the window', (t) => {
+  const fx = fixture(t);
+  fx.mark('ses_B', 121);
+  fx.mark('ses_B', 62);
+  assert.deepEqual(fx.read('ses_A').marks, [{ session: 'ses_B', lastMark: iso(62) }]);
 });
 
 test('a dispatch row whose session_id is no session id maps nothing, and that id never reaches the output', (t) => {
@@ -136,6 +146,32 @@ test('the dispatch log is read only once another session`s mark is found, and a 
   fx.mark('ses_B', 10);
   assert.deepEqual(fx.read('ses_A', { readDispatch }), { marks: [{ session: 'ses_B', lastMark: iso(10) }], briefs: [], unread: [DISPATCH_LOG] });
   assert.equal(reads, 1);
+});
+
+// readLog says when it read the log only in part: a line it skipped, or a rotated part that moved on every try. The
+// edge that maps a child to its root may be the row it lost, so the warning names the log while it maps what it read.
+test('a dispatch log read only in part maps the rows it holds and is named', (t) => {
+  for (const partial of [{ skipped: 1, torn: false }, { skipped: 0, torn: true }]) {
+    const fx = fixture(t);
+    fx.mark('ses_kid', 10);
+    fx.mark('ses_B', 20);
+    const readDispatch = () => ({ rows: [child('ses_kid', 'ses_A')], ...partial });
+    assert.deepEqual(fx.read('ses_A', { readDispatch }), { marks: [{ session: 'ses_B', lastMark: iso(20) }], briefs: [], unread: [DISPATCH_LOG] }, JSON.stringify(partial));
+  }
+  const whole = fixture(t);
+  whole.mark('ses_B', 20);
+  assert.deepEqual(whole.read('ses_A', { readDispatch: () => ({ rows: [], skipped: 0, torn: false }) }).unread, [], 'a whole read names nothing');
+});
+
+test('a brief names the plan only by its whole file name: a longer name that ends with it is another plan', { skip: POSIX }, (t) => {
+  const fx = fixture(t);
+  const longer = [4, 3, 2].map((minutes) => fx.brief(`2026-12-31-new-${minutes}.md`, `Resume new-${PLAN} and x${PLAN}, or ${PLAN}x.md, or ${PLAN}.bak.`, minutes));
+  const whole = [
+    fx.brief('2026-12-31-path.md', `Resume <state>/plans/${PLAN}.`, 10),
+    fx.brief('2026-12-31-code.md', `Resume \`${PLAN}\`, slice S2`, 11),
+  ];
+  assert.equal(longer.length, 3);
+  assert.deepEqual(fx.read('ses_A').briefs, whole, 'the three newer briefs name other plans and fill no slot');
 });
 
 test('recent briefs that name the plan are listed newest first, at most three; a symlinked one is unread, and an old one left out', { skip: POSIX }, (t) => {

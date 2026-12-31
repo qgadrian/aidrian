@@ -10,7 +10,7 @@ import test from 'node:test';
 
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { planCommand } from '../plugins/aidrian/lib/plan-cli.mjs';
-import { isPlanRow, PLANS, recordPlanMark } from '../plugins/aidrian/lib/session-plan-marks.mjs';
+import { isPlanRow, PLANS, PLANS_MAX_BYTES, recordPlanMark } from '../plugins/aidrian/lib/session-plan-marks.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 import { cliCall } from './cli-call.mjs';
 
@@ -691,28 +691,34 @@ test('records the session that marked the plan, on each host, for set and record
     assert.deepEqual([rows[0].kind, rows[0].plan], ['plan', 'abc-483-implementation.md'], host);
     const recorded = await fx.run.as(env, 'record', fx.file, '--by', 'a', '--text', 'done');
     assert.deepEqual([recorded.status, recorded.stderr], [0, ''], host);
-    assert.deepEqual(planMarks(fx, id), rows, `${host}: plan record holds the mark too, as the one row its first mark wrote, and says nothing`);
+    const after = planMarks(fx, id);
+    assert.deepEqual(after.slice(0, 1), rows, `${host}: plan record keeps the first mark's row, and says nothing`);
+    assert.equal(after.length, 2, `${host}: and adds its own as the plan's newest`);
+    assert.ok(isPlanRow(after[1]) && after[1].plan === rows[0].plan, host);
   }
 });
 
-// The reader keeps one name a plan, so a row a plan already has within the hour adds nothing: written again on every
-// mark, one plan marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would
-// drop the other live plan's mark, so the snapshot would count one plan where the session marked two. A row an hour
-// keeps the newest mark within the 2 hours the warning of `aidrian plan` reads (otherMarks).
-test('marking one plan again and again keeps the other plan`s mark and writes the repeated plan once an hour', (t) => {
+// The reader keeps one name a plan, so a plan's repeated marks must not grow the record: written as new rows, one plan
+// marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would drop the other
+// live plan's mark, so the snapshot would count one plan where the session marked two. Each mark keeps the plan's first
+// row and replaces any later one, so 300 marks, far past what fills the cap as rows of their own, leave three rows.
+test('marking one plan again and again, past what would fill the record, keeps the other plan`s mark, the first mark and the newest', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
-  const mark = (plan, minute) => recordPlanMark({ state, checkouts: [], session: 'ses_A', plan, now: new Date(Date.UTC(2026, 10, 18, 8, minute)) });
+  const at = (minute) => new Date(Date.UTC(2026, 10, 18, 8, minute));
+  const mark = (plan, minute) => recordPlanMark({ state, checkouts: [], session: 'ses_A', plan, now: at(minute) });
   assert.equal(mark('a-plan.md', 0), true);
   assert.equal(mark('b-plan.md', 1), true);
-  for (let minute = 2; minute < 400; minute += 1) assert.equal(mark('a-plan.md', minute), true, 'a mark the record holds is recorded');
-  const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  const hourly = [0, 61, 122, 183, 244, 305, 366].map((minute) => ['a-plan.md', new Date(Date.UTC(2026, 10, 18, 8, minute)).toISOString()]);
-  assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [hourly[0], ['b-plan.md', '2026-11-18T08:01:00.000Z'], ...hourly.slice(1)]);
+  const marks = 300;
+  for (let n = 1; n <= marks; n += 1) assert.equal(mark('a-plan.md', n * 61), true, 'a mark the record holds is recorded');
+  const text = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8');
+  assert.ok(marks * Buffer.byteLength(`${JSON.stringify({ at: at(0).toISOString(), kind: 'plan', plan: 'a-plan.md' })}\n`) > PLANS_MAX_BYTES, 'as rows of their own, the marks would pass the cap');
+  const rows = text.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.deepEqual(rows.map(({ plan, at: when }) => [plan, when]), [['a-plan.md', at(0).toISOString()], ['b-plan.md', at(1).toISOString()], ['a-plan.md', at(marks * 61).toISOString()]]);
 });
 
-// The writer skips the append only when a retained row of the plan is dated at or before the mark, so a row dated
-// after it, as a clock set back leaves, does not stop the append.
+// No row stops a mark from being written, a row dated after it, as a clock set back leaves, included: the plan's first
+// row stays, and the newest mark replaces the rest.
 test('a row of the plan dated after the mark, from a clock set back, does not hold it: the mark writes a row of its own', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
@@ -721,7 +727,7 @@ test('a row of the plan dated after the mark, from a clock set back, does not ho
   assert.equal(mark(10), true, 'marked once the clock was set back');
   assert.equal(mark(20), true, 'marked again, before the ahead row is due');
   const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:10:00.000Z'], 'the row dated ahead does not stop the append; the one at or before the mark does');
+  assert.deepEqual(rows.map(({ at }) => at), ['2026-11-18T08:30:00.000Z', '2026-11-18T08:20:00.000Z'], 'the first row, dated ahead, stays; the newest mark replaces the one between');
 });
 
 test('a mark with no host session, or one refused, records nothing', async (t) => {

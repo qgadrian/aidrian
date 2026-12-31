@@ -2800,7 +2800,10 @@ shows of the findings ([config](config.md#keys)):
 - `.aidrian.local.json` may set only `summary: "counts"` and `inline: false`, which post less. Any other key or value
   there, `publicSecurity: "full"` included, is a config error, and the team's value stays.
 - The `pr-review` skill posts no comment of its own, so this summary comment is the one a reader looks at on the pull
-  request. The skill's finding text stays in its manifest and its report in chat.
+  request. The skill's finding text stays in its manifest and its report in chat. It never asks the review bot: while
+  the default branch's `github.reviewer` names one, its plan and each round's report, a reused one included, say in one
+  line that the `pr-review-loop` skill with `--await-codex` owns the bot's pass, so a round of local agents never reads
+  as the whole review.
 
 **How the posts look.** Every post shows a severity as one badge, an emoji and a priority from one table
 (`lib/review/findings.mjs` `severityBadge`): `🔴 P0` critical, `🟠 P1` high, `🟡 P2` medium, `🟢 P3` low, and `⚪`

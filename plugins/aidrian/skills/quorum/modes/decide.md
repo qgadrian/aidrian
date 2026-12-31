@@ -4,6 +4,7 @@ Each advocate argues one position on a question, and the architect rules which p
 Read this file once the mode is `decide`. Here `<plan>` is the question file.
 
 - [Question file](#question-file): what question text becomes, and the file's name.
+- [Ballot check](#ballot-check): every delivery surface and a recordable outcome for each option, before round 1.
 - [Positions and roles](#positions-and-roles): who argues which position, on which runner, and who rules.
 - [Rounds](#rounds): the cap, the cases, the cross-examination, the rulings, and the rebuttals.
 - [Who wins](#who-wins): the governing winner and the flip.
@@ -27,6 +28,24 @@ The file is `<state>/quorum/questions/<slug>-<h7>.md`. `<h7>` is the first 7 cha
 `<slug>` comes from the question's first line, without its `# `, in these steps: lowercase it; drop backticks, `*`,
 and `_`; turn each run of other characters outside a-z and 0-9 into one `-`; leave no `-` at either end; cut it to 60
 characters, with no `-` left at the end; use `question` when nothing is left.
+
+## Ballot check
+
+A quorum rules only among the options it is given. Before round 1, show the Human two lists with the question file's path:
+
+1. **Surfaces**: every surface the requirement could be delivered on, such as a skill's steps, an agent, a hook, a
+   gate, config, or the session-start line, and whether a project can replace each; a project's own copy of a skill
+   replaces its steps. A surface no option uses and the question does not rule out is a missing option, unless it is
+   only another way to deliver a position already on the ballot: list it under that position.
+   A claim keeps its two positions, `true` and `false`.
+2. **Outcomes**: each option's end state, and the mechanism that records it. One that mechanism cannot record is no
+   option. For a review finding, run `aidrian pr disposition` on its axes, and with its source and review round for one
+   no person wrote: "state the residual and ship" is an outcome only when it prints `accepted_residual` or
+   `acceptable_as_is`, or `fix_now` for a medium or low finding an Accepted residuals line may name,
+   in the pull request body. A high, critical, or security finding never is.
+
+Ask the Human about each missing or unrecordable option, as the core's Asking the Human does; never change the ballot
+without an answer. A changed ballot is a new question file, with the answer word for word in `## Context`.
 
 ## Positions and roles
 
@@ -120,7 +139,7 @@ In a `complete` ledger, the governing winner's case needs a passing citation: a 
 
 ## Asking the Human
 
-A run asks at most one question: the escalated ruling, first or final.
+After the ballot check, a run asks at most one question: the escalated ruling, first or final.
 Each position is an option named by its label, never its id, with its citations in the option's description;
 the recommended answer comes first, with the one reason that decides it.
 The answer goes into `human_answer`, word for word. Deferred, `human_answer` stays `null`, and the report's Open

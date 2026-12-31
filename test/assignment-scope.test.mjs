@@ -135,7 +135,7 @@ test('the brief guide`s handoff templates keep a state folder holding a space wh
     assert.equal(paths.length, 1, filled);
     assert.ok(paths[0].startsWith(`${state}/dispatch/`) && paths[0].endsWith('.json'), `${filled} parses as ${paths[0]}`);
     // The limit the guide states: a backtick in the path ends the quoted value there.
-    assert.notEqual(handoffMarkers(filled.replace('<branch>', 'fix-a`b'))[0], paths[0].replace('<branch>', 'fix-a`b'));
+    assert.deepEqual(handoffMarkers(filled.replace('<branch>', 'fix-a`b')), [`${paths[0].split('<branch>')[0]}fix-a`]);
   }
 });
 

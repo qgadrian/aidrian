@@ -4,7 +4,8 @@ The steps a flow runs when it opens a draft or marks one ready: `pr-review-loop`
 `pr-merge-when-green`. `<n>` is the pull request's number. With product feedback off, the default, `status` exits 0, says
 why, and nothing else runs. `status --json` gives `state`, `reason`, and `owed`: each owed item's id, title, kind, source, state,
 the command that answers it, and what that command's placeholder takes: a choice's `decisions`, each with the value it
-`needs`, and a fix's re-check `outcomes`.
+`needs`, and a fix's re-check `outcomes`. A fix owed a re-check also gives `accepted`, the answer that accepts its
+finding unfixed, with the reason that answer needs.
 
 ## After the draft opens
 
@@ -47,6 +48,13 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    on `<n>` and answer what it found, as § After the draft opens says, then `status` again.
 4. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
+   A fix re-checked `reopened` is owed a re-check again, so another re-check is the way on only while the fix is still
+   coming: a finding that is real and deliberately not being fixed in this pull request is accepted unfixed instead,
+   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, the whole `'<why>'` replaced by the
+   reason, shell-quoted as one argument.
+   That reason is the record of it, and the comment prints it. Never `confirmed`, which would say a fix holds that
+   nobody made. Where the acceptance is the Human's, report it as a decision for them, with that command, and leave
+   the draft: no session records it for them.
 5. Last, once the feedback is clear, run `aidrian pr reviewed-head <n>`, the coverage check. Green checks say nothing of
    whether the review covered this head, and ready says it did. A fix the steps above pushed moves the head, so this
    step always comes after them. Exit 0: the review record certifies this head, so mark it ready as the flow says.
@@ -102,7 +110,7 @@ This step never ends the issue `environment` or `failed`.
    each item a kind as that step says: `choice`, `minor`, or `defect`. With `decided_by` `product-manager`, the brief
    also says: "For each item, give your verdict, judged against the project's definition docs: a defect `fix-now`; a
    minor item `defer`, with a reason; a choice the decision you recommend, with what it needs: `issue` or `duplicate`
-   with an issue key or URL, `drop` with a reason, `documented` with a doc and section, or `fix-now` or `defer`."
+   with an issue key or URL, `drop` with a reason, `documented` with a doc and section, `fix-now`, or `defer` with a reason."
    With a fix already pushed for an item whose `source` is `product-manager` and `decision` is `fix-now` in `items <n> --json`,
    one an earlier read confirmed included, since each read replaces every re-check of the one before,
    the brief also lists its id and title, and says: "For each of these, say whether the fix holds in this diff,
@@ -131,6 +139,7 @@ other finding, by the `orchestration` skill's § 4, and push the fix with the ne
    A read, its verdicts, and its re-checks count only for the head and the base branch they were handed over for. After
    any later push, a merge of the base included, run this section again, from step 1, before the ready mark or the merge.
 3. Any other exit 2, a `persona` fix still owed included, or a fix reopened: leave the draft, and record the result `pr_open` with the stop
+   (accepting a fix's finding unfixed is an answer, which an issue session never gives: it is the Human's, through the skill)
    "product feedback is owed on #<n>, which an issue session cannot answer: the Human runs pr-product-feedback on it, then marks it ready".
    The report lists it under Decisions for the Human: run the `pr-product-feedback` skill on `<n>` in a session they
    attend, then `gh pr ready <n>`. The pull request body gets one plain line, through `pr-write`:

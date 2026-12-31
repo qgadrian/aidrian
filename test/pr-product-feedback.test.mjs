@@ -1122,6 +1122,58 @@ test('fix-now counts only after a re-check confirmed at a different head, and re
   assert.equal(run(t, other, ['recheck', '7', 'PF1', 'maybe'], later).code, 3);
 });
 
+test('a fix whose finding still shows is accepted unfixed by its own answer, with a reason, and never by a confirmed re-check', (t) => {
+  // A defect took fix-now, the only decision a session may give it, and a ruling then said the work was out of
+  // mandate. `reopened` is the truthful re-check, and it sets the item back to not_rechecked, so re-checking alone
+  // leads from reopened to reopened while the ready hold keeps the draft. The way on is the item's own answer.
+  // process-proof: both stores, the persona triage file and the product-manager record, are read by the CLI from a real committed repository at two heads.
+  const r = repo(t);
+  const extra = [{ source: 'product-manager', title: 'The page never says what the number does', kind: 'defect' }];
+  recorded(t, r, [finding('F1', 'Something is broken')], { extra });
+  const later = { view: { headRefOid: LATER } };
+  for (const id of ['PF1', 'PF2']) {
+    assert.equal(run(t, r, ['answer', '7', id, 'fix-now']).code, 0);
+    assert.equal(run(t, r, ['recheck', '7', id, 'reopened'], later).code, 0);
+  }
+  const owed = status(t, r, later);
+  assert.deepEqual([owed.code, owed.json.reason, owed.json.owed.map(({ state }) => state)], [2, 'not_rechecked', ['not_rechecked', 'not_rechecked']]);
+  // The loop itself: the two outcomes lead back to this state, and `status` names the way out beside them.
+  assert.deepEqual(owed.json.owed.map(({ outcomes }) => outcomes), [['confirmed', 'reopened'], ['confirmed', 'reopened']]);
+  assert.deepEqual(owed.json.owed.map(({ accepted }) => accepted), [
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF1 defer --by human --reason '<why>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF2 defer --by human --reason '<why>'",
+  ]);
+  // The escape cannot be taken without its reason, on either store, and a refused answer records nothing.
+  for (const id of ['PF1', 'PF2']) {
+    const bare = run(t, r, ['answer', '7', id, 'defer', '--by', 'human'], later);
+    assert.equal(bare.code, 3, id);
+    assert.match(bare.err.join('\n'), /defer on a defect needs --reason/u);
+  }
+  assert.equal(readTriage(r.audits).reports[REPORT].F1.decision, 'fix-now', 'the persona item keeps its fix-now');
+  assert.equal(recordOf(r).items[1].answer.decision, 'fix-now');
+  // The printed command pasted before its reason is filled in is refused too: its placeholder is no reason.
+  for (const { id, accepted } of owed.json.owed) {
+    const pasted = accepted.replace('aidrian pr product-feedback ', '').split(' ').map((word) => word.replace(/^'(.*)'$/u, '$1'));
+    const unfilled = run(t, r, pasted, later);
+    assert.equal(unfilled.code, 3, id);
+    assert.match(unfilled.err.join('\n'), /is a placeholder/u);
+  }
+  assert.equal(status(t, r, later).code, 2, 'nothing was accepted, so it is still owed');
+  // With the reason, each reaches a terminal state, and `status` exits 0 with no re-check ever confirmed.
+  const why = 'a quorum ruled the work out of this pull request\'s mandate';
+  for (const id of ['PF1', 'PF2']) assert.equal(run(t, r, ['answer', '7', id, 'defer', '--by', 'human', '--reason', why], later).code, 0);
+  const clear = status(t, r, later);
+  assert.deepEqual([clear.code, clear.json.reason, clear.json.owed], [0, 'nothing_open', []]);
+  // The record stays truthful: the finding still shows, and the reason says it was accepted that way.
+  assert.deepEqual(recordOf(r).items.map(({ rechecked }) => rechecked.status), ['reopened', 'reopened']);
+  assert.deepEqual([readTriage(r.audits).reports[REPORT].F1.decision, readTriage(r.audits).reports[REPORT].F1.reason], ['defer', why]);
+  assert.deepEqual([recordOf(r).items[1].answer.decision, recordOf(r).items[1].answer.reason], ['defer', why]);
+  // `items --json` carries that reason on both stores, so the comment can print it.
+  assert.deepEqual(JSON.parse(run(t, r, ['items', '7', '--json'], later).out.join('\n')).items.map(({ decision, reason }) => [decision, reason]), [['defer', why], ['defer', why]]);
+  // And no confirmed re-check was needed or written for either: `confirmed` would have said the fix holds.
+  assert.ok(recordOf(r).items.every(({ rechecked }) => rechecked.status !== 'confirmed'));
+});
+
 test('a decision through aidrian audits record counts the same: the Human\'s answers, a session\'s on a choice does not, and the Audit inbox falls', (t) => {
   const r = repo(t);
   recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' })]);
@@ -1770,19 +1822,21 @@ test('items lists every item and where it stands, whatever auto says, and no rec
     { decision: 'fix-now', needs: null },
     { decision: 'duplicate', needs: '--issue <key> or --url <url>' },
     { decision: 'drop', needs: "--reason '<why>'" },
-    { decision: 'defer', needs: null },
+    { decision: 'defer', needs: "--reason '<why>'" },
     { decision: 'documented', needs: "--doc '<path#section>'" },
   ]);
   assert.deepEqual([json.items[0].decisions, json.items[2].decisions], [null, null], 'only a choice lists decisions');
   const owedText = run(t, r, ['status', '7'], { ...later, files: { [MAIN_FILE]: configText() } }).out;
-  assert.ok(owedText.includes("  <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), owedText.join('\n'));
+  assert.ok(owedText.includes("  <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer (--reason '<why>'), documented (--doc '<path#section>')"), owedText.join('\n'));
   assert.ok(owedText.includes('  <outcome>: confirmed, reopened'), owedText.join('\n'));
+  // Beside the two outcomes, the way on for a finding that keeps showing and is not going to be built here.
+  assert.ok(owedText.includes("  or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF1 defer --by human --reason '<why>'"), owedText.join('\n'));
   // The ready hold's deny names the same values beside each command, so a session that relays it asks for a decision's value.
   const fake = fakeGh({ view: { headRefOid: LATER } });
   const forge = (cwd, options) => createGithubForge({ ...options, cwd, run: (args) => fake.gh(args) });
   const denied = readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => null }) ?? '';
-  assert.ok(denied.includes('"Something is broken": `aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened'), denied);
-  assert.ok(denied.includes("\"A rule to decide\": `aidrian pr product-feedback answer 7 PF2 <decision> --by human`, with <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer, documented (--doc '<path#section>')"), denied);
+  assert.ok(denied.includes('"Something is broken": `aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened, or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: aidrian pr product-feedback answer \'https://github.com/acme/notes/pull/7\' PF1 defer --by human --reason \'<why>\''), denied);
+  assert.ok(denied.includes("\"A rule to decide\": `aidrian pr product-feedback answer 7 PF2 <decision> --by human`, with <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer (--reason '<why>'), documented (--doc '<path#section>')"), denied);
   // The text output names each item by its title, for a person.
   const text = run(t, r, ['items', '7'], later);
   assert.deepEqual(text.out, ['- "Something is broken", defect: not_rechecked', '- "A rule to decide", choice: unanswered', '- "The guest is told nothing", minor: unanswered']);
@@ -1891,7 +1945,8 @@ test('OpenCode reserves human answers and outside posts for an independent shell
   const record = ['record', '7', '--items', items];
   assert.equal(run(t, r, record, { view: { isCrossRepository: true } }).code, 0);
   const post = ['post', '7', '--body-file', bodyAt(r, 'Who may cancel?')];
-  const answer = ['answer', '7', 'PF1', 'defer', '--by=human'];
+  // A defer carries its reason on every kind now, so the command the Human runs in their own shell carries one too.
+  const answer = ['answer', '7', 'PF1', 'defer', '--by=human', '--reason=after launch'];
   const before = recordOf(r);
   for (const env of [{ OPENCODE: '1' }, { OPENCODE_SESSION_ID: 'ses_probe' },
     { OPENCODE: '1', OPENCODE_SESSION_ID: 'ses_probe', CLAUDECODE: '1' }]) {
@@ -2282,7 +2337,7 @@ test('answer records a persona decision under the key the record holds when it w
 });
 
 // An item the Human's own entry leaves owed is still open: the protected answer is the one the item counts, by the table
-// of itemState, so a `defer` the Human gave a minor item with no reason never locks the command `status` prints.
+// of itemState, so a `defer` the Human gave with no reason, of any kind, never locks the command `status` prints.
 test('an entry of the Human\'s that answers nothing leaves the item open to whoever the team lets decide', (t) => {
   // process-proof: the command under test is the one status itself prints for that item, not one this test spells.
   const r = repo(t);
@@ -2293,6 +2348,49 @@ test('an entry of the Human\'s that answers nothing leaves the item open to whoe
   const answered = run(t, r, ['answer', '7', 'PF1', 'defer', '--reason', 'next cycle']);
   assert.equal(answered.code, 0, answered.err.join('\n'));
   assert.equal(status(t, r).json.reason, 'nothing_open');
+});
+
+// A record written before a `defer` needed its reason on every kind: the Human's reasonless `defer` on a defect or a
+// choice answers nothing now, so the item reads owed, and whoever the team lets decide may answer it over that entry.
+test('a reasonless defer the Human gave a defect or a choice reads owed, and a later answer may replace it', (t) => {
+  // process-proof: the old entry is written to triage.json as an earlier plugin left it, and only the CLI reads it back.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'Something is broken'), finding('F2', 'A rule to decide', { owner: 'product-manager' })]);
+  decide(r, REPORT, 'F1', { decision: 'defer', by: 'human' });
+  decide(r, REPORT, 'F2', { decision: 'defer', by: 'human' });
+  const owed = status(t, r, { files: DECIDING });
+  assert.deepEqual([owed.code, owed.json.reason, owed.json.owed.map(({ id, state }) => [id, state])], [2, 'unanswered', [['PF1', 'unanswered'], ['PF2', 'unanswered']]]);
+  const fix = run(t, r, ['answer', '7', 'PF1', 'fix-now'], { files: DECIDING });
+  assert.equal(fix.code, 0, fix.err.join('\n'));
+  const verdict = run(t, r, ['answer', '7', 'PF2', 'defer', '--by', 'product-manager', '--reason', 'after the launch'], { files: DECIDING });
+  assert.equal(verdict.code, 0, verdict.err.join('\n'));
+  assert.deepEqual([readTriage(r.audits).reports[REPORT].F1.decision, readTriage(r.audits).reports[REPORT].F2.decision], ['fix-now', 'defer']);
+});
+
+// The way out of a fix that keeps showing goes to whoever may replace the fix-now: a choice takes it as a defect does,
+// and the Human's own fix-now is the Human's to change, so where the team delegates, the command still names the Human.
+test('a choice re-checked reopened has the accepted way out too, and the Human\'s own fix-now names --by human where the team delegates', (t) => {
+  // process-proof: the printed command is run as status prints it, over a real record at two heads.
+  const r = repo(t);
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' }), finding('F2', 'Something is broken'), finding('F3', 'Something else is broken')]);
+  const later = { view: { headRefOid: LATER }, files: DECIDING };
+  assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now', '--by', 'human'], { files: DECIDING }).code, 0);
+  assert.equal(run(t, r, ['answer', '7', 'PF2', 'fix-now', '--by', 'human'], { files: DECIDING }).code, 0);
+  // A session's fix-now is no answer of the Human's, so where the team delegates, the product manager may replace it.
+  assert.equal(run(t, r, ['answer', '7', 'PF3', 'fix-now'], { files: DECIDING }).code, 0);
+  for (const id of ['PF1', 'PF2', 'PF3']) assert.equal(run(t, r, ['recheck', '7', id, 'reopened'], later).code, 0);
+  const owed = status(t, r, later);
+  assert.deepEqual(owed.json.owed.map(({ accepted }) => accepted), [
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF1 defer --by human --reason '<why>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF2 defer --by human --reason '<why>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF3 defer --by product-manager --reason '<why>'",
+  ]);
+  for (const { id, accepted } of owed.json.owed) {
+    const words = accepted.replace('aidrian pr product-feedback ', '').replace("'<why>'", 'PLACEHOLDER').split(' ');
+    const ran = run(t, r, words.map((word) => (word === 'PLACEHOLDER' ? 'out of this mandate' : word.replace(/^'(.*)'$/u, '$1'))), later);
+    assert.equal(ran.code, 0, `${id}: ${ran.err.join('\n')}`);
+  }
+  assert.deepEqual([status(t, r, later).code, status(t, r, later).json.reason], [0, 'nothing_open']);
 });
 
 // A decision the record found under a persona item's key, and did not copy there, answers nothing (itemState), so it

@@ -1577,7 +1577,7 @@ every other decision there stays the Human's, either way.
   Human's decision on a persona finding, which is the same entry, and the run's gate keeps no hand-over verdict over
   it either. Only `--by human` replaces it, so the Human changes their own answer whenever they like. A refusal takes
   nothing away: the decision the Human made stands, and whatever it still owes stays owed, as a `fix-now` owes its
-  re-check. An item the Human's own entry leaves owed, such as a `defer` on a minor item with no reason, is still open,
+  re-check. An item the Human's own entry leaves owed, such as a `defer` with no reason, whatever its kind, is still open,
   and whoever the team lets decide may answer it.
 - A verdict is recorded with `--by product-manager`, never `--by human`: `answer <PR> <item> <decision> --by product-manager`,
   which the [answer rule](hooks.md#bash-rules) leaves alone, since it holds `--by human` alone.
@@ -1636,7 +1636,7 @@ differ. Review the updated file and run the reported `post` command in an indepe
 An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `stale_read`,
 whether `status` owes the read again, as its `stale_read` row says; `limited`; `human_answer`, as above; and each
-item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, the read that `superseded` it
+item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision with its `reason`, re-check with its own head, the read that `superseded` it
 or null, and the command that answers it.
 A `superseded` item takes no command and no `ask`: the mark records that a later read retired it, and says nothing
 of whether that read weighed it, since a reworded finding and a missed one leave the same mark ([`--supersede`](#the-record)).
@@ -1645,13 +1645,28 @@ A choice's command holds the placeholder `<decision>`, and its `decisions` lists
 `needs`, such as `--doc '<path#section>'` for `documented`, or null.
 A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, and its `outcomes` lists `confirmed` and `reopened`.
 Each of the two is null on every other item.
+A fix waiting for its re-check also gives `accepted`, the one answer that ends it without a fix:
+`answer <PR URL> <item> defer --by <human or product-manager> --reason '<why>'`, null on every other item. It names the
+pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason, shell-quoted as one argument, takes the place of the whole `'<why>'`.
+It names `--by human` where the team lets the Human alone decide, and wherever the fix-now it would replace is the Human's
+own, which only the Human changes; `--by product-manager` only where the team delegates and the fix-now is not the Human's.
+It records the Human's or a dispatched product manager's ruling, never a blocked session's own, and its words say so.
+A re-check records what was observed, so a finding that still shows is `reopened`, and `reopened` leaves the item owed a
+re-check again: re-checking alone therefore leads from `reopened` to `reopened` for a finding nobody is going to fix, and
+`confirmed` would say a fix holds that nobody made. The way on is the item's own decision again, from whoever decides it:
+`defer` with the reason that says why it was accepted unfixed. The record keeps both, the re-check `reopened` beside the
+`defer` and its reason, so nothing says a finding was fixed that still shows, and the feedback comment prints that reason
+beside the finding ("Accepted, still shows at `<head>`: `<reason>`").
+A `defer` needs `--reason` on every kind here, from the Human as from the product manager: `answer` refuses one without
+it and `status` counts it as no answer, so an item put off always says why.
 `ask` is how to ask the Human about an `unanswered` item, and null on any other: `question`, the exact text to ask, with a double
 quote inside the title written as a single one, and `options`, one for each decision the item takes now. Each option has its `label`, to
 which only ` (Recommended)` may be added, its `decision`, what it `needs`, and a `command` that records it `--by human`, with the pull
 request's URL, the item, and the decision written out. A decision that needs a value has a quoted placeholder there, such as
 `--reason '<why>'`: fill it in before running or handing over the command, which refuses it unfilled. An answer to that question with one of those labels is what the
 [answer rule](hooks.md#bash-rules) takes, on a host whose answers it reads.
-`status` gives each item's command, `decisions`, and `outcomes` too, its text prints those values on a line of their own under the command, and the ready hold's deny names them beside it.
+`status` gives each item's command, `decisions`, `outcomes`, and `accepted` too.
+Its text prints those values on lines of their own under the command, and the ready hold's deny names them beside it.
 `diff` writes the pull request's diff, read with `--repo <host>/<owner>/<name>`, to `diff.patch` beside the record, a path held
 inside the state folder, and prints that path, alone, on stdout: the [pr-product-feedback](personas.md#product-feedback-on-a-pull-request) skill's
 product-manager read takes it, since that agent runs no shell.
@@ -1688,7 +1703,7 @@ that fails, exits 3 with nothing written, so the feedback stays owed.
 | `not_run` | 2 | No record, one whose `repo`, `pr`, or `version` does not match, or an empty one with no report and no read named. An unparsable one exits 3. |
 | `stale_read` | 2 | The last read is one a project run's issue session handed over, and the pull request's head or base branch is another now. Its `why` says to run `diff` and `record` again ([In an issue session](#in-an-issue-session)). |
 | `unanswered` | 2 | An item has no answer that counts. `owed` lists each item's id, title, kind, source, and the command that answers it, with its `decisions` and `outcomes`. |
-| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head, or none that the last hand-over gave, when an issue session hands them over. |
+| `not_rechecked` | 2 | What is left is a fix-now with no re-check confirmed at a different head, or none that the last hand-over gave, when an issue session hands them over. A re-check that found the finding still showing (`reopened`) leaves the item here, so its `owed` entry also names `accepted`, the answer that accepts the finding unfixed with a reason. |
 
 `status` takes `auto`, `files`, and `review.visual.targets` only from GitHub, at the default branch and at the base, with the
 project's folder as its prefix: `auto` is on when either says true, and the file lists are the union of what each branch gives,
@@ -2031,9 +2046,9 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 
 | Kind | What counts | Extra rule |
 | --- | --- | --- |
-| `defect` | `fix-now` from anyone; any other final decision only with `by: human` | `fix-now` counts only once re-checked as confirmed at a different head |
-| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed | `fix-now` counts only once re-checked as confirmed at a different head |
-| `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
+| `defect` | `fix-now` from anyone; `defer` with a reason from the Human, or from the product manager where [Who decides](#who-decides) delegates; any other final decision only with `by: human` | `fix-now` counts only once re-checked as confirmed at a different head |
+| `choice` | a final decision from the Human, or from the product manager where [Who decides](#who-decides) delegates; a `defer` only with a reason; `decided` alone is not final and stays owed | `fix-now` counts only once re-checked as confirmed at a different head |
+| `minor` | `defer` from anyone, with a reason; any other final decision from the Human, or from the product manager where [Who decides](#who-decides) delegates | none |
 
 An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this
 table would say: that read replaced the one that found it. A decision outranks the mark on every path, so a supersede hides no

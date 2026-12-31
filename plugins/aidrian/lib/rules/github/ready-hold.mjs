@@ -43,7 +43,7 @@ import { forgeFor } from '../../forges/index.mjs';
 import { resolvedPath } from '../../fs.mjs';
 import { runGit } from '../../git.mjs';
 import { VIEW_FIELDS } from '../../pr-auto-merge.mjs';
-import { feedbackStatus, issueReads, localFeedback, placeholderValues } from '../../pr-product-feedback.mjs';
+import { acceptedValues, feedbackStatus, issueReads, localFeedback, placeholderValues } from '../../pr-product-feedback.mjs';
 import { findProject } from '../../project.mjs';
 import { originRepo, repoName } from '../../review-gate.mjs';
 import { shellPlain, walkCommands } from '../../shell-lex.mjs';
@@ -189,10 +189,13 @@ const mainBranchOf = (project) => (pr) => {
 };
 
 // One owed item in the deny: its title, its command, and what the command's placeholder takes, such as each decision of
-// a choice with the value it needs, so a session that relays the deny names that value too.
+// a choice with the value it needs, so a session that relays the deny names that value too. A fix owed a re-check also
+// names the answer that accepts its finding unfixed (acceptedValues), so a finding that keeps showing and is
+// deliberately not built has a way on that is not a re-check anyone would have to word untruthfully.
 const owedLine = (each) => {
   const values = placeholderValues(each);
-  return `${JSON.stringify(each.title)}: \`${each.command}\`${values ? `, with ${values}` : ''}`;
+  const accepted = acceptedValues(each);
+  return `${JSON.stringify(each.title)}: \`${each.command}\`${values ? `, with ${values}` : ''}${accepted ? `, ${accepted}` : ''}`;
 };
 
 // The stop an issue session records while product feedback is owed on `pr`, which it cannot answer.

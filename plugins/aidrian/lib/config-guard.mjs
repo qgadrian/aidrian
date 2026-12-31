@@ -192,16 +192,24 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
 
 // Whether the path `file` is the local file `at`: for a file on disk, by device and inode (glob-links.mjs sameFile), so
 // two files whose names differ only in case stay two on a volume that tells them apart; for one not made yet, by name:
-// its links resolve to a path whose last part is, in any case, the last part of the path `at`'s links resolve to, in
-// any folder. A volume's case rules are not probed, so such a write is refused even where it would make another file;
-// a name a volume folds beyond lower-casing, as another Unicode form, is not matched.
+// its links resolve to a path whose last part is, in any case, the last part of the path `at`'s links resolve to, and
+// whose folder is that path's folder by device and inode, or in any folder while that folder is not made yet. A
+// volume's case rules are not probed, so such a write is refused even where it would make another file; a name a volume
+// folds beyond lower-casing, as another Unicode form, is not matched.
 export function sameLocalFile(file, at) {
   try {
     statSync(file);
     return sameFile(file, at);
   } catch {
     const [spelled, real] = [canonical(file), canonical(at)];
-    return path.basename(spelled).toLowerCase() === path.basename(real).toLowerCase();
+    if (path.basename(spelled).toLowerCase() !== path.basename(real).toLowerCase()) return false;
+    const backing = path.dirname(real);
+    try {
+      statSync(backing);
+    } catch {
+      return true;
+    }
+    return sameFile(path.dirname(spelled), backing);
   }
 }
 
@@ -216,9 +224,10 @@ function makesLink(command, cwd, local) {
     const operands = words.filter((text) => !text.startsWith('-'));
     if ((invocation.program === 'ln' || invocation.program === 'link') && operands.some(isLocal)) return true;
     if (invocation.program !== 'cp') continue;
-    // cp's options as the writer parser reads them, so a word after `--` or an option's value is no link flag.
-    const read = optionsOf('cp', invocation.args.filter((token) => !token.dynamic));
-    if (read.flags.some(linkFlag) && read.operands.some(({ text }) => isLocal(text))) return true;
+    // cp's options as the writer parser reads them, over every word in its place, a variable's too, so a word after `--`
+    // or an option's value is no link flag; an operand built from a variable is dropped only after.
+    const read = optionsOf('cp', invocation.args);
+    if (read.flags.some(linkFlag) && read.operands.some((token) => !token.dynamic && isLocal(token.text))) return true;
   }
   return false;
 }

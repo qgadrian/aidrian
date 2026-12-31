@@ -1629,14 +1629,15 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   The refusal says to return the lines for the Human to add in the main checkout. A file-edit call is refused the same
   way when its target's links resolve to a file named `.aidrian.local.json`, in any case and in any project, and when
   its target is one of this project's local files by identity: for a file on disk, the same device and inode, as a hard
-  link under another name has, or the file a link of that name leads to; for a target not made yet, any path whose final
-  name is the name a link of that name resolves to, in any case and in any folder, with no probe of the volume's case
-  rules. Existing files that differ only in case are two files where the volume tells them apart.
+  link under another name has, or the file a link of that name leads to; for a target not made yet, a path whose final
+  name is the name a link of that name resolves to, in any case, in that link target's own folder, compared by device
+  and inode, or in any folder while that folder is not made yet, with no probe of the volume's case rules. Existing
+  files that differ only in case are two files where the volume tells them apart.
   A link to the file made by a Bash route the guard does not parse is not seen: on every Bash call that spells the
   file's name, a switch named or not, the guard refuses `ln`, `ln -s`, or `link` with it as an operand and `cp` with a
-  link option such as `-l` or `--link`, read as the writer parser reads `cp`'s options, so a word after `--` or an
-  option's value is no link flag; but not `install -l`, `rsync --link-dest`, a built name, a glob, `find -exec` or
-  `xargs`, or interpreter code that builds the path. The identity check is for file-edit tools only: a Bash write
+  link option such as `-l` or `--link`, read as the writer parser reads `cp`'s options over every word in its place, a
+  variable's too, so a word after `--` or an option's value is no link flag; but not `install -l`, `rsync --link-dest`,
+  a built name, a glob, `find -exec` or `xargs`, or interpreter code that builds the path. The identity check is for file-edit tools only: a Bash write
   through a link already on disk under another name is not seen, as the known limits below say.
   Neither may run a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy` and
   writes the file, whether it names the file, a glob that matches it, such as `.aidrian.local.js*`, or a glob that

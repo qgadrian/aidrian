@@ -937,6 +937,13 @@ test('a file not made yet is the local file by name in any case, with no volume 
   const ask = (file) => machineSwitchWriteDenial(subagent(dir, 'Write', { file_path: file, content: '{}' }), found, config)?.match ?? null;
   assert.equal(ask(path.join(dir, 'backing.JSON')), `changes ${LOCAL_NAME}`, 'the dangling link\'s target in another case, on every volume');
   assert.equal(ask(path.join(dir, 'other/notes.json')), null, 'an unrelated file not made yet');
+  // A backing folder that is made: the name counts only in that folder, by device and inode.
+  const backing = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-backing-')));
+  t.after(() => rmSync(backing, { recursive: true, force: true }));
+  rmSync(path.join(dir, LOCAL_NAME));
+  symlinkSync(path.join(backing, 'settings.json'), path.join(dir, LOCAL_NAME));
+  assert.equal(ask(path.join(dir, 'fixtures/settings.json')), null, 'the target\'s name in another folder');
+  assert.equal(ask(path.join(backing, 'SETTINGS.json')), `changes ${LOCAL_NAME}`, 'the target\'s name in its own folder, in another case');
   // Made: device and inode decide, so two files that differ only in case stay two where the volume tells them apart.
   const cases = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
   t.after(() => rmSync(cases, { recursive: true, force: true }));

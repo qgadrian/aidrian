@@ -1123,9 +1123,10 @@ test('fix-now counts only after a re-check confirmed at a different head, and re
 });
 
 test('a fix whose finding still shows is accepted unfixed by its own answer, with a reason, and never by a confirmed re-check', (t) => {
-  // process-proof: a defect took fix-now, the only decision a session may give it, and a ruling then said the work was
-  // out of mandate. `reopened` is the truthful re-check, and it sets the item back to not_rechecked, so re-checking
-  // alone leads from reopened to reopened while the ready hold keeps the draft. The way on is the item's own answer.
+  // A defect took fix-now, the only decision a session may give it, and a ruling then said the work was out of
+  // mandate. `reopened` is the truthful re-check, and it sets the item back to not_rechecked, so re-checking alone
+  // leads from reopened to reopened while the ready hold keeps the draft. The way on is the item's own answer.
+  // process-proof: both stores, the persona triage file and the product-manager record, are read by the CLI from a real committed repository at two heads.
   const r = repo(t);
   const extra = [{ source: 'product-manager', title: 'The page never says what the number does', kind: 'defect' }];
   recorded(t, r, [finding('F1', 'Something is broken')], { extra });

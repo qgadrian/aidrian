@@ -614,7 +614,7 @@ test('with no Node found, setup registers no route hook, traces off once, and gi
   assert.deepEqual(context.reads, [], 'no start, so no session read');
 });
 
-test('once the installed copy`s bin/ folder is removed under a running setup, every request carries one notice naming the cause and the way back, until it is restored', async () => {
+test('once the installed copy`s bin/ folder is removed under a running setup, every request carries one notice naming the folder, the unavailable command, and the way back, until it is restored', async () => {
   const bin = path.join(ROOT, 'evicted-copy', 'bin');
   mkdirSync(bin, { recursive: true });
   const context = fakeContext();
@@ -629,8 +629,9 @@ test('once the installed copy`s bin/ folder is removed under a running setup, ev
   for (const hook of ['context', 'compaction']) {
     const text = await systemOf(hook);
     assert.ok(text.includes(`installed bin/ folder is gone from disk (${bin})`), hook);
-    assert.match(text, /the aidrian command fails, and its hooks and every skill's references\/ and steps\/ files fail too if they went with it\./u, `${hook}: only the command is said to fail for certain`);
-    assert.match(text, /cache cleaner.*exact path.*opencode service restart/su);
+    assert.match(text, /This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH\./u, hook);
+    assert.match(text, /exact path.*opencode service restart/su);
+    assert.doesNotMatch(text, /hooks|references\/|steps\/|unverified|cache cleaner/u, `${hook}: the notice claims nothing the bridge did not check`);
     assert.match(text, /vendors the plugin runs \.\/plugins\/aidrian\/bin\/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it\./u,
       `${hook}: the vendored copy is offered with the one condition that refuses it`);
   }

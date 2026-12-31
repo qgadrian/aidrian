@@ -93,7 +93,8 @@ function noticeParts({ notices, bin }) {
   return all.length ? [systemPart(all.join('\n'), 'notice')] : [];
 }
 
-const goneNotice = (bin) => `aidrian's installed bin/ folder is gone from disk (${bin}), as a cache cleaner removes OpenCode's package cache, so in this session the aidrian command fails, and its hooks and every skill's references/ and steps/ files fail too if they went with it. Only those files back at that exact path reach this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it. Until then, report whatever needed the plugin's files as unverified.`;
+// Only what the bridge checked: the folder is gone, so this session's own command is, and the way back.
+const goneNotice = (bin) => `aidrian's installed bin/ folder is gone from disk (${bin}). This session's own aidrian command is unavailable, so a bare aidrian may run another copy on the PATH. Only the folder back at that exact path reaches this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it.`;
 
 export function noticeHook(runner) {
   return settle((event) => addParts(event, noticeParts(runner)));

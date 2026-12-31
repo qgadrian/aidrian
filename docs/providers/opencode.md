@@ -2658,10 +2658,10 @@ temporary home. The loopback model and its connections close even on failure.
   Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
   What stays is the bridge itself, loaded in the service's memory: on each model step and compaction request it checks
   that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
-  [notices](#session-hooks-and-what-reaches-the-model) carry one more, which names the folder, the cause, that the
-  command fails, and the hooks and every skill's `references/` and `steps/` files too if they went with it, and the way back below, so the session gets
-  one diagnosis in place of each read failing on its own. It offers the vendored copy below on the condition that
-  session guards are off or their scripts are still there. The notice goes once the folder is back at that path.
+  [notices](#session-hooks-and-what-reaches-the-model) carry one more, which says only what that check shows: the
+  folder is gone, so this session's own `aidrian` command is unavailable and a bare `aidrian` may run another copy,
+  and the way back below. It offers the vendored copy below on the condition that session guards are off or their
+  scripts are still there. The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With

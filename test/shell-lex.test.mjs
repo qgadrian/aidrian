@@ -2,7 +2,7 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { aidrianArgs, assignsVariable, changesVariable, commandLines, lexCommand, lexInputs, lexPipeline, lexSteps, lexSubstitutions, quotedScalar, readGit, readInvocation, readShortOptions, sourceOf, walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { aidrianArgs, assignsVariable, changesVariable, commandLines, lexCommand, lexHeredocs, lexInputs, lexPipeline, lexSteps, lexSubstitutions, quotedScalar, readGit, readInvocation, readShortOptions, sourceOf, walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
 import * as shellLex from '../plugins/aidrian/lib/shell-lex.mjs';
 
 const texts = (line) => lexCommand(line).map((segment) => segment.map((token) => token.text));
@@ -359,6 +359,21 @@ test('a redirection keeps the descriptor it names, numbered or named, and a here
   const [entry] = walkCommands("gh pr create -F - 3<<'EOF'\nbody\nEOF", '/work');
   assert.deepEqual(entry.heredocs, [{ body: 'body\n', expands: false, fd: '3' }]);
   assert.deepEqual(walkCommands("cat <<'EOF'\nbody\nEOF", '/work')[0].heredocs, [{ body: 'body\n', expands: false }], 'none written, none kept');
+});
+
+// The credential-store guard cuts these ranges out of the raw command (lib/handoff-guard.mjs dataBodiesCut), so each
+// must hold exactly the bytes between the delimiter's line and the terminator line, in the command's own coordinates:
+// a `<<-` body keeps its leading tabs there, which its `body` view strips.
+test('a heredoc record carries its body range and its delimiter word as written, in the raw command', () => {
+  const ranged = (command) => lexHeredocs(command).heredocs.map(({ range: [from, to], word: [start, end] }) => [command.slice(from, to), command.slice(start, end)]);
+  assert.deepEqual(ranged("cat > out.json <<'EOF'\n{\"a\": 1}\n  two\nEOF\n"), [['{"a": 1}\n  two\n', "'EOF'"]]);
+  const tabbed = "cat > out.json <<-'EOF'\n\tone\n\t\ttwo\n\tEOF";
+  assert.deepEqual(ranged(tabbed), [['\tone\n\t\ttwo\n', "'EOF'"]]);
+  assert.equal(lexHeredocs(tabbed).heredocs[0].body, 'one\ntwo\n', 'the body view strips the tabs the range keeps');
+  assert.deepEqual(ranged('cat <<"A" > a 3<<\\B\nfirst\nA\nsecond\nB\n'), [['first\n', '"A"'], ['second\n', '\\B']]);
+  assert.deepEqual(ranged("cat <<'E'OF\nx\nEOF"), [['x\n', "'E'OF"]], 'a partly quoted word is kept as written');
+  const open = "cat <<'EOF'\nno end";
+  assert.deepEqual(lexHeredocs(open).heredocs[0].range, [12, open.length], 'with no terminator the range runs to the end');
 });
 
 test('a heredoc body is data; the lines after it are commands', () => {

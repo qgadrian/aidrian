@@ -73,11 +73,12 @@ function closingParen(command, open, limit, arithmetic = false) {
 }
 
 // The delimiter word after `<<`: quote-removed text (which may hold spaces), quoting and tab-strip modes,
-// and the raw index after the word. Both body readers keep the same descriptor.
+// and the raw indexes where the word starts and after it ends. Both body readers keep the same descriptor.
 function readDelimiter(command, from, limit) {
   const stripTabs = command[from] === '-';
   let at = stripTabs ? from + 1 : from;
   while (command[at] === ' ' || command[at] === '\t') at += 1;
+  const start = at;
   let delimiter = '';
   let quoted = false;
   for (; at < limit && !/[\s;|&<>()]/u.test(command[at]); at += 1) {
@@ -92,7 +93,7 @@ function readDelimiter(command, from, limit) {
     else delimiter += ch;
     quoted ||= ch === "'" || ch === '"' || ch === '\\';
   }
-  return { delimiter, quoted, stripTabs, end: Math.min(at, limit) };
+  return { delimiter, quoted, stripTabs, start: Math.min(start, limit), end: Math.min(at, limit) };
 }
 
 // Index of the `}` closing the `${` whose `{` is at `open`, or `limit`. Its word holds quotes of its own, as in
@@ -225,8 +226,11 @@ function lexSegments(command) {
   const separators = [];
   const substitutions = [];
   const ends = [];
-  // Each heredoc body as { segment, body, expands, fd? }: the index of the segment whose `<<` opened it, its text,
-  // whether bash expands it (its delimiter is unquoted), and the descriptor it feeds when one is written (`3<<EOF`).
+  // Each heredoc body as { segment, body, expands, fd?, range, word }: the index of the segment whose `<<` opened it, its
+  // text, whether bash expands it (its delimiter is unquoted), the descriptor it feeds when one is written (`3<<EOF`),
+  // and, as [start, end) in `command` as written, the body's bytes from the line after the delimiter's to the
+  // terminator line (`range`, its end the length of `command` when no terminator line came), and the delimiter word
+  // with its quotes (`word`).
   const heredocs = [];
   let tokens = [];
   let current = null;
@@ -298,7 +302,8 @@ function lexSegments(command) {
         const { bodyEnd, end } = readHeredocBody(command, from, descriptor, command.length);
         const view = heredocView(source, from, bodyEnd, stripTabs);
         const body = view.text;
-        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }) });
+        const ranges = { range: [from, bodyEnd], word: [descriptor.start, descriptor.end] };
+        heredocs.push({ owner, body, expands: !quoted, ...(fd === undefined ? {} : { fd }), ...ranges });
         if (!quoted) collectSubstitutions(body, 0, body.length, body.length, substitutions);
         i = end;
       }
@@ -475,6 +480,14 @@ export function lexPipeline(command) {
 // returned once, as the outer body.
 export function lexSubstitutions(command) {
   return lexSegments(command).substitutions;
+}
+
+// The segments, the operator that ended each one, the substitutions that would run, and each heredoc as
+// { segment, body, expands, fd?, range, word }, its body's range and its delimiter word's as [start, end) in `command`
+// as written: for a rule that leaves out of `command` exactly the bytes a heredoc feeds as data.
+export function lexHeredocs(command) {
+  const { segments, separators, substitutions, heredocs } = lexSegments(command);
+  return { segments, separators, substitutions, heredocs };
 }
 
 // The segments alone.

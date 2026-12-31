@@ -41,7 +41,7 @@ import { SIGNOFF_FOLDER, signoffFolders } from './review/signoff-store.mjs';
 import { canonical } from './rules/main-checkout.mjs';
 import { SESSION_FILES } from './session-folder.mjs';
 import { ORIGIN_FOLDER, originFolders, readOrigins } from './session-origins.mjs';
-import { aidrianArgs, changedVariables, changesVariable, readGit, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, changedVariables, changesVariable, lexHeredocs, readGit, readInvocation, sourceOf, walkCommands } from './shell-lex.mjs';
 import { TERMINAL_FOLDER, terminalFolders } from './terminal-replace.mjs';
 import { isAttended, issueHeld, MARK_FOLDER, markFolders, marksNaming } from './unattended-mark.mjs';
 
@@ -384,31 +384,100 @@ export function hostSessionStartDenial(input, { names: { human } }, { unattended
 // Human attends, asked last, only for a shell command whose text, unquoted, with each `$NAME` and `${NAME}` that `env`
 // gives an absolute path and each leading `~` expanded, and each absolute path normalized, so `/./` and `//` change
 // nothing, names one of the service's credential stores, which hold its
-// password, or one of its ports after a host, as `127.0.0.1:<port>` (hosts/index.mjs localServices): the hook's
-// `unattended()` reads the state folders, which runs git, so every other shell command runs none for this guard. Read as
-// text, so a command in any shell or interpreter counts; a path or port the command builds at run time does not (the
-// residuals in docs/hooks.md, Agent gates).
+// password, or one of its ports after a host, as `127.0.0.1:<port>` or `/dev/tcp/<host>/<port>` (hosts/index.mjs
+// localServices): the hook's `unattended()` reads the state folders, which runs git, so every other shell command runs
+// none for this guard. Read as text, so a command in any shell or interpreter counts, and so does a heredoc body, a
+// commit message, or a `jq` filter, except the bodies dataBodiesCut takes out; a path or port the command builds at run
+// time does not (the residuals in docs/hooks.md, Agent gates).
 export function hostServiceDenial(input, { names: { human } }, { unattended = () => false, env = process.env, home = env.HOME || homedir() } = {}) {
-  const command = opaqueShellCommand(input) ?? (bashCall(input) ? input.tool_input?.command : null);
+  const opaque = opaqueShellCommand(input);
+  const command = opaque ?? (bashCall(input) ? input.tool_input?.command : null);
   if (typeof command !== 'string') return null;
   // The value of the variable `name`, by `env`'s own text entries only: a name such as `constructor` reads a function
   // every object has, and a guard that passed one to path.isAbsolute would throw, which lets the whole call run.
   const variable = (name) => (Object.hasOwn(env, name) && typeof env[name] === 'string' ? env[name] : '');
-  const text = unquoted(command)
+  const read = opaque === null ? dataBodiesCut(command, input.cwd) : command;
+  const text = unquoted(read)
     .replace(/\$\{(\w+)\}|\$(\w+)/gu, (whole, braced, bare) => (path.isAbsolute(variable(braced ?? bare)) ? variable(braced ?? bare) : whole))
     .replace(/(^|[\s=:(])~(?=\/|\s|$)/gu, (_, before) => `${before}${home}`)
     .replace(/(?<![\w.~-])\/[^\s'"`;|&<>(){}]*/gu, (word) => path.normalize(word));
   const escape = (each) => each.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   for (const service of localServices({ env, home })) {
     const store = service.stores.find((each) => new RegExp(`(?<![\\w.-])${escape(each)}(?![\\w.-])`, 'iu').test(text));
-    const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:${each}(?!\d)`, 'u').test(text));
+    const port = service.ports.find((each) => new RegExp(String.raw`[\w\]]:0*${each}(?!\d)|/dev/(?:tcp|udp)/[^/\s]+/0*${each}(?!\d)`, 'iu').test(text));
     if (store === undefined && port === undefined) continue;
     if (!unattended()) return null;
     const named = store === undefined ? `its port ${port}` : `its credential store ${store}`;
     const why = `it names ${named}: ${service.name}'s local service starts a session no guard holds for any caller with the password its state folder keeps, ${UNATTENDED}`;
-    return { match: `reaches the local service of ${service.name}`, reason: projectRuleReason(input, why, human, 'to reach that service') };
+    const remedy = 'to write data that names it, use a file tool, a quoted heredoc to `cat` or `tee`, or return the JSON as the final message';
+    return { match: `reaches the local service of ${service.name}`, reason: projectRuleReason(input, why, human, 'to reach that service', { remedy }) };
   }
   return null;
+}
+
+// A heredoc delimiter after which the shell expands nothing in the body: a plain name wholly in single or double quotes,
+// or after a backslash. `<<'E'OF` quotes too, but a word the shell and the lexer might split apart gets no exemption.
+const DATA_DELIMITER = /^(?:'[A-Za-z_]\w*'|"[A-Za-z_]\w*"|\\[A-Za-z_]\w*)$/u;
+// The programs that only copy a heredoc body to a file, each with the options it may take: closed lists.
+const DATA_SINKS = new Map([['cat', new Set()], ['tee', new Set(['-a'])]]);
+// The redirections a data sink may write through: no descriptor, no `>|`, `&>`, `<`, or duplication.
+const DATA_WRITES = new Set(['>', '>>']);
+// The folders whose names reach a device or a process, such as `/dev/tcp/<host>/<port>` or `/proc/self/fd/3`.
+const DEVICE_ROOTS = ['/dev', '/proc'];
+
+// `command` without the body of each heredoc, when the whole command is one literal `cat` or `tee` that copies quoted
+// heredoc bodies on its standard input to plain files, which is data no program runs (security ruling (c),
+// docs/hooks.md, Agent gates); else `command` itself. The bodies leave by the ranges the lexer measured in the raw
+// command, before any unquoting, so the delimiter line, the terminator and every other byte are still read, and a
+// target that repeats a body's text is never taken out with it. Any heredoc that does not qualify keeps them all.
+function dataBodiesCut(command, cwd) {
+  const { segments, separators, substitutions, heredocs } = lexHeredocs(command);
+  if (heredocs.length === 0 || segments.length !== 1 || separators[0] !== null || substitutions.length !== 0) return command;
+  if (walkCommands(command, null).some((entry) => entry.unread !== undefined)) return command;
+  if (!heredocs.every((each) => dataHeredoc(command, each)) || !dataSink(segments[0], cwd)) return command;
+  let kept = '';
+  let at = 0;
+  for (const { range: [from, to] } of heredocs) {
+    kept += command.slice(at, from);
+    at = to;
+  }
+  const cut = kept + command.slice(at);
+  // `>|`, and `>&` before a word that names no descriptor, lex as `>`; only the text left tells them apart.
+  return />[|&]/u.test(cut) ? command : cut;
+}
+
+// Whether a heredoc of `command` is data: its delimiter quoted whole, its body ended by a terminator line and fed to
+// standard input of the command's one segment.
+const dataHeredoc = (command, { segment, expands, fd, range: [, bodyEnd], word: [start, end] }) => segment === 0 && !expands
+  && fd === undefined && bodyEnd < command.length && DATA_DELIMITER.test(command.slice(start, end));
+
+// Whether `segment` is the literal word `cat` or `tee`, with no assignment, wrapper or path before it, whose words are
+// only `--`, its own options before it, plain files for `tee`, and `>` or `>>` to plain files.
+function dataSink(segment, cwd) {
+  const invocation = readInvocation(segment);
+  const options = DATA_SINKS.get(invocation.program);
+  if (!options || invocation.dynamic || sourceOf(segment[0]) !== invocation.program) return false;
+  for (let i = 0; i < segment.length; i += 1) {
+    if (!segment[i].operator) continue;
+    if (!DATA_WRITES.has(segment[i].text) || segment[i].fd !== undefined || !plainFile(segment[i + 1], cwd)) return false;
+    i += 1;
+  }
+  let ended = false;
+  return invocation.args.every((token) => {
+    if (!ended && token.text === '--') return (ended = true);
+    if (!ended && options.has(token.text)) return true;
+    return invocation.program === 'tee' && token.text !== '-' && (ended || !token.text.startsWith('-')) && plainFile(token, cwd);
+  });
+}
+
+// Whether `token` is a word that names one file as written: no variable, substitution, glob, leading tilde or `=`
+// (zsh expands `=node` to that command's path), parenthesis or descriptor, and, resolved from `cwd` in any case, under
+// no folder that reaches a device or a process.
+function plainFile(token, cwd) {
+  if (!token || token.operator || token.fdDup || token.dynamic || token.expands || token.paren || token.text === '' || /^[~=]/u.test(token.text)) return false;
+  if (!path.isAbsolute(token.text) && !(typeof cwd === 'string' && path.isAbsolute(cwd))) return false;
+  const resolved = path.resolve(path.isAbsolute(token.text) ? '/' : cwd, token.text).toLowerCase();
+  return !DEVICE_ROOTS.some((root) => resolved === root || resolved.startsWith(`${root}/`));
 }
 
 // The `git remote` actions that point a remote at another repository, or move the ref of its default branch.

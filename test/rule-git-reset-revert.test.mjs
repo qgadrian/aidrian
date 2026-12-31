@@ -54,8 +54,12 @@ test('a fetch earlier on the line refuses the reset, and a reset or checkout of 
   const run = (command) => check(command, { cwd: REPO, env: {}, git });
   // Read before the fetch, `old` is an ancestor; the fetch can move it past HEAD before the reset runs.
   assert.match(run('git fetch origin && git reset --soft old') ?? '', /^Blocked: `git reset --soft old` runs after a fetch on the same line/u);
-  assert.match(run('git fetch && git reset base') ?? '', /Run the fetch on its own first/u);
-  assert.equal(run('git fetch && git rebase base && git reset --soft base'), null, 'a rebase after the fetch still moves HEAD');
+  assert.match(run('git fetch && git reset base') ?? '', /Split the reset into its own call/u);
+  // Whatever runs between them: a commit after the fetch leaves the fetched tip outside HEAD's ancestry, and even a
+  // rebase is refused, since only the reset in its own call is checked against the fetched commit.
+  for (const between of ['git commit -m work', 'git checkout README.md', 'git rebase base']) {
+    assert.match(run(`git fetch origin && ${between} && git reset --soft old`) ?? '', /^Blocked: `git reset --soft old` runs after a fetch on the same line/u, between);
+  }
   assert.equal(run('git fetch && git reset --hard base'), null);
   calls.length = 0;
   for (const before of ['git reset -- a', 'git reset base a', 'git reset', 'git checkout -- a']) {
@@ -65,7 +69,7 @@ test('a fetch earlier on the line refuses the reset, and a reset or checkout of 
   assert.equal(run('git checkout main && git reset --soft base'), null, 'a checkout of a branch moves HEAD');
 });
 
-test('a fetch after the last HEAD move refuses the reset, and a move in another checkout or of paths moves none here', () => {
+test('a fetch after a HEAD move refuses the reset, and a move in another checkout or of paths moves none here', () => {
   const { calls, git } = movedBase();
   const run = (command) => check(command, { cwd: REPO, env: {}, git });
   const fetchRefused = /^Blocked: `git reset --soft base` runs after a fetch on the same line/u;

@@ -1,16 +1,21 @@
 {
   "live": true,
-  "provenance": "OpenCode 2.7.0, 2026-12-31, standalone root session, scripted loopback model, sessionGuards true, inert local stdio MCP server with Code Mode on. One execute program called get_current_user, which answered a text block that is not JSON and structuredContent holding the user, then save_issue. `result` is what execute.after handed a plugin for the inner read, which the bridge sends a hook as tool_response unchanged (opencode/bridge.mjs toolPayload). Before the fix the write after that read was refused with: the read returned no user.organization.url (mcp__linear__get_current_user).",
-  "tool": "linear_get_current_user",
-  "codemode": true,
-  "info": { "name": "get_current_user", "namespace": "linear" },
-  "result": {
-    "output": {
-      "user": {
-        "name": "Probe",
-        "organization": { "name": "Probe", "url": "https://linear.app/probe" }
-      }
-    },
-    "content": [{ "type": "text", "text": "User: Probe (probe@example.com)" }]
+  "provenance": "OpenCode 2.7.0, 2026-12-31, standalone root session, scripted loopback model, sessionGuards true, inert local stdio MCP server with Code Mode on. One execute program called the server's get_current_user, which answered a text block that is not JSON and structuredContent holding the user, then save_issue. tool_response is the result execute.after handed a plugin for that inner read, which the bridge sends a hook unchanged (opencode/bridge.mjs toolPayload); the envelope around it is the bridge's, with the session id and cwd replaced. Before the fix the write after that read was refused because the read returned no user.organization.url.",
+  "post": {
+    "hook_event_name": "PostToolUse",
+    "opencode": { "version": "2.7.0", "info": { "name": "get_current_user", "namespace": "linear" } },
+    "session_id": "ses_0a1b2c3d4e5fAbCdEfGhIjKlMn",
+    "cwd": "<cwd>",
+    "tool_name": "linear_get_current_user",
+    "tool_input": {},
+    "tool_response": {
+      "output": {
+        "user": {
+          "name": "Probe",
+          "organization": { "name": "Probe", "url": "https://linear.app/probe" }
+        }
+      },
+      "content": [{ "type": "text", "text": "User: Probe" }]
+    }
   }
 }

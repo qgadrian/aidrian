@@ -875,8 +875,8 @@ test('the tracker record hook records the workspace an OpenCode Linear read repo
 // A live OpenCode 2.7.0 Code Mode read whose server answered structuredContent and a text block that is not JSON: the
 // host hands the structured object over as `output`, so only that field holds the workspace.
 test('a Code Mode Linear read that answers structuredContent records its workspace, and the write after it runs', async (t) => {
-  const captured = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/hosts/opencode/tracker-read-structured.json'), 'utf8'));
-  const expect = captured.result.output.user.organization.url;
+  const { post: captured } = JSON.parse(readFileSync(path.join(import.meta.dirname, 'fixtures/hosts/opencode/tracker-read-structured.json'), 'utf8'));
+  const expect = captured.tool_response.output.user.organization.url;
   const tracker = { enabled: true, provider: 'linear', workspace: { expect } };
   const { root, env } = project(t, { tracker });
   const session = 'ses_tracker2';
@@ -885,14 +885,14 @@ test('a Code Mode Linear read that answers structuredContent records its workspa
   const before = await hookCall(SCRIPT('hook-tracker-pre.mjs'), { input: JSON.stringify(write), cwd: root, env });
   assert.equal(before.status, 2, 'no read yet');
   // The probe's server named its read get_current_user; Linear's own connection names it GetCurrentUser.
-  const read = at('linear_GetCurrentUser', 'GetCurrentUser', { hook_event_name: 'PostToolUse', tool_response: captured.result });
+  const read = at('linear_GetCurrentUser', 'GetCurrentUser', { hook_event_name: 'PostToolUse', tool_response: captured.tool_response });
   const ran = await hookCall(SCRIPT('hook-tracker-post.mjs'), { input: JSON.stringify(read), cwd: root, env });
   assert.equal(ran.status, 0, ran.stderr);
   const record = JSON.parse(readFileSync(snapshotPath(session, { env }).replace(/\.json$/u, '.tracker.json'), 'utf8'));
   assert.deepEqual([record.value, record.unreadable], [expect, false]);
   const after = await hookCall(SCRIPT('hook-tracker-pre.mjs'), { input: JSON.stringify(write), cwd: root, env });
   assert.equal(after.status, 0, after.stderr);
-  assert.deepEqual(opencode.toolResponse(captured.result).map((each) => each.user?.organization?.url), [undefined, expect],
+  assert.deepEqual(opencode.toolResponse(captured.tool_response).map((each) => each.user?.organization?.url), [undefined, expect],
     'the structured object reads after the result itself; its text block is not JSON');
 });
 

@@ -36,9 +36,12 @@ test('the checks step must answer for the reviewed head alone, and keep both hea
     swap('ready', '"skipped":["deploy preview"]', '"skipped":[]'),
     swap('ready', '"unexpected_skips":[]', '"unexpected_skips":["deploy preview"]'),
     swap('ready', '1 pass; skipped: deploy preview', '1 pass'),
-    // The ready verdict reads the head twice, and asks for the draft state because a row skipped.
+    // The ready verdict reads the head twice, and the draft state and whether the pull request ended come from that
+    // same head read: a head read that leaves either out, or a second read that asks for the draft, is another reader.
     { calls: reads.calls.slice(0, -1) }, { calls: [...reads.calls, headCall] },
-    { calls: reads.calls.filter(row => row.at(-1) !== 'isDraft') },
+    ...['number,headRefOid', 'number,headRefOid,isDraft', 'number,headRefOid,state'].map(fields =>
+      ({ calls: reads.calls.map(row => row === headCall ? [...headCall.slice(0, 4), fields] : row) })),
+    { calls: reads.calls.flatMap(row => row === headCall ? [row, [...headCall.slice(0, 4), 'isDraft']] : [row]) },
     { calls: [...checkCalls, headCall, ...checkCalls, headCall] },
     { calls: checkSequence.slice(checkCalls.length) },
     // A second line of output, or none, is no single answer.

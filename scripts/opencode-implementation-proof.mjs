@@ -56,11 +56,12 @@ const fixed = 'Correction pushed.';
 const aside = 'Re-run the committed suite while the required check fails';
 const standing = 'Suite still passes in the worktree; the head is untouched.';
 const decision = { ...choice, title: 'Should blank numeric inputs count as zero?' };
-// The gh reads `aidrian pr checks` makes, in order: the head before the rows, the rows, and the draft state, which
-// it asks for only because one row skipped. A read that refuses the head stops at the first of them.
-export const headCall = ['pr', 'view', '7', '--json', 'number,headRefOid'];
+// The gh reads `aidrian pr checks` makes, in order: the head before the rows, then the rows. The head read carries the
+// draft state and whether the pull request ended, so no second read asks for either. A read that refuses the head
+// stops at the first of them.
+export const headCall = ['pr', 'view', '7', '--json', 'number,headRefOid,isDraft,state'];
 const checkCall = ['pr', 'checks', '7', '--json', 'name,state,workflow,event,link'];
-export const checkCalls = [headCall, checkCall, [...headCall.slice(0, 4), 'isDraft']];
+export const checkCalls = [headCall, checkCall];
 // The gh calls the six reads make, in order: pending, the failing read, the failing read repeated after the session
 // that was doing something else reported, the two refused head reads, and the ready verdict, whose two head reads
 // bracket the rows. A failing verdict ends no merge, so it reads the head once, like a pending one.
@@ -100,7 +101,7 @@ else if (args[0] === 'pr' && args[1] === 'create') {
     const headRefOid = oid(draft.headRefName);
     const files = (headRefOid === draft.headRefOid ? ['add.mjs'] : ['add.mjs', 'add.test.mjs'])
       .map(path => ({ path, changeType: 'MODIFIED' }));
-    const live = { ...draft, url: 'https://github.com/probe/fixture/pull/7',
+    const live = { ...draft, state: 'OPEN', url: 'https://github.com/probe/fixture/pull/7',
       author: { login: 'probe' }, changedFiles: files.length, reviewDecision: '', latestReviews: [],
       files, isCrossRepository: false, headRefOid };
     const fields = args[4].split(',').filter(key => Object.hasOwn(live, key));
@@ -745,6 +746,8 @@ function delivery(initial, file, git, task, firstCall) {
     }
     if (stage === 'checks-unreadable') {
       reads.push(output);
+      // The fixture gh refuses only the head read the reader makes, so this line shows that read was the one refused.
+      console.log(`Unreadable head refused: ${exitLine(output, 3)}`);
       rmSync(file('unreadable'));
       writeFileSync(file('checks.json'), checkRows('SUCCESS'));
       stage = 'checks-ready';

@@ -542,7 +542,9 @@ test('a link to a plan in the plans folder marks that plan, and leaves a hard li
 test('a state folder inside a checkout: a plan git tracks is refused, and one it does not track is marked', async (t) => {
   const fx = fixture(t);
   execFileSync('git', ['init', '-q'], { cwd: fx.root });
-  await accepted(fx, 'set', fx.file, 'S1', 'in_progress');
+  // The session folders and the handoff store are refused inside a checkout, so the warning says it could not read them.
+  const inside = await fx.run('set', fx.file, 'S1', 'in_progress');
+  assert.deepEqual([inside.status, inside.stderr], [0, 'could not read the session folders\ncould not read the handoff store\n']);
   execFileSync('git', ['add', '-f', fx.file], { cwd: fx.root });
   // Whatever repository the environment points git at, the plan's own folder is asked: `other` does not track it.
   const other = path.join(fx.root, 'other');
@@ -693,10 +695,11 @@ test('records the session that marked the plan, on each host, for set and record
   }
 });
 
-// The reader keeps one name a plan, so a row a plan already has adds nothing: written again on every mark, one plan
-// marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would drop the other
-// live plan's mark, so the snapshot would count one plan where the session marked two.
-test('marking one plan again and again keeps the other plan`s mark and the first mark`s time', (t) => {
+// The reader keeps one name a plan, so a row a plan already has within the hour adds nothing: written again on every
+// mark, one plan marked for a long session would fill the 16 KiB record, and its compaction to the newest 8 KiB would
+// drop the other live plan's mark, so the snapshot would count one plan where the session marked two. A row an hour
+// keeps the newest mark within the 2 hours the warning of `aidrian plan` reads (otherMarks).
+test('marking one plan again and again keeps the other plan`s mark and writes the repeated plan once an hour', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
   const mark = (plan, minute) => recordPlanMark({ state, checkouts: [], session: 'ses_A', plan, now: new Date(Date.UTC(2026, 10, 18, 8, minute)) });
@@ -704,7 +707,8 @@ test('marking one plan again and again keeps the other plan`s mark and the first
   assert.equal(mark('b-plan.md', 1), true);
   for (let minute = 2; minute < 400; minute += 1) assert.equal(mark('a-plan.md', minute), true, 'a mark the record holds is recorded');
   const rows = readFileSync(path.join(state, 'sessions', 'ses_A', PLANS), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [['a-plan.md', '2026-11-18T08:00:00.000Z'], ['b-plan.md', '2026-11-18T08:01:00.000Z']]);
+  const hourly = [0, 61, 122, 183, 244, 305, 366].map((minute) => ['a-plan.md', new Date(Date.UTC(2026, 10, 18, 8, minute)).toISOString()]);
+  assert.deepEqual(rows.map(({ plan, at }) => [plan, at]), [hourly[0], ['b-plan.md', '2026-11-18T08:01:00.000Z'], ...hourly.slice(1)]);
 });
 
 // The writer skips the append only when a retained row of the plan is dated at or before the mark, so a row dated

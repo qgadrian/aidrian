@@ -2860,3 +2860,14 @@ test('pr-review names the configured review bot and the skill that owns its pass
   const loop = readFileSync(path.join(PLUGIN, 'skills/pr-review-loop/SKILL.md'), 'utf8');
   assert.ok(loop.includes('With `--await-codex`, run `aidrian pr review <n> --with-bot`'), 'the owner the line names runs the bot');
 });
+
+test('issue-implement\'s In Progress step follows a refused write\'s named read once and resends the write only after that read', () => {
+  const steps = flat('plugins/aidrian/skills/issue-implement/steps/phases-1-4-implement.md');
+  const start = steps.indexOf('**Move the issue to In Progress**');
+  const end = steps.indexOf('## Phase 2', start);
+  assert.ok(start >= 0 && end > start, 'the In Progress step, up to Phase 2');
+  const step = steps.slice(start, end);
+  assert.match(step, /refuses the write and names a read, call that read once, then send the write again, by `references\/tracker\.md` in the `knowledge` skill/);
+  assert.match(step, /Never resend the refused write without first making that read\./);
+  assert.ok(flat('plugins/aidrian/skills/knowledge/references/tracker.md').includes('call the read tool the refusal names, then write again.'), 'the rule the step points to');
+});

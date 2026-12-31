@@ -12,7 +12,9 @@
 3. **Move the issue to In Progress**, the tracker's step for it. This session does it, never an agent, and only when work has not started.
    Already started: skip it, so a resumed run never writes twice and a status never moves back.
    Use the status the project's `issue_tracker` knowledge gives. When Linear rejects the name, find the team's `started` state
-   with `list_issue_statuses` and try once more. A failure goes in the report; it never blocks the run.
+   with `list_issue_statuses` and try once more. When the guard refuses the write and names a read, call that read once,
+   then send the write again, by `references/tracker.md` in the `knowledge` skill. Never resend the refused write without first making that read.
+   A failure goes in the report; it never blocks the run.
 
 ## Phase 2: slice plan
 

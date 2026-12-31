@@ -639,13 +639,19 @@ newline. The ledger carries only what its own writer could record
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
 `unpushed` until it is cleaned up; its pull request line says `merged` beside it.
-Six residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
-same `null` a branch with no pull request gives, so such a branch's draft state reads as none rather than unread;
-telling the two apart is the adapter's to do, in the call that keeps the partial answer. A branch checked out in two
-places at once, which git takes only with a forced checkout, is read in one of them, so work in the other is not read.
-And a remote whose fetch and push URLs name different repositories has one tracking ref for both, which a fetch can
-fill from the fetch repository, so a commit counted as pushed may sit in that one rather than where the branch pushes;
-reading that apart needs the network, which no view here touches.
+Five residuals stay here, beside the one the count rule above names for itself. A forge answer that resolved some refs
+and left others out of its data reaches this view as the same `null` a branch with no pull request gives, so such a
+branch's draft state reads as none rather than unread; telling the two apart is the adapter's to do, in the call that
+keeps the partial answer. A branch checked out in two places at once, which git takes only with a forced checkout, is
+read in one of them, so work in the other is not read. A remote whose fetch and push URLs name different repositories
+has one tracking ref for both, which a fetch can fill from the fetch repository, so a commit counted as pushed may sit
+in that one rather than where the branch pushes; reading that apart needs the network, which no view here touches.
+A branch of another repository whose name a checkout here also carries has that checkout's state read for it, since git
+lists checkouts by branch name and no repository.
+And the ledger drops a row whose fields another row of the last minute holds, by a key that leaves the agent out
+([Session ledger](hooks.md#session-ledger)), so an artifact two agents recorded from one folder belongs to whichever row
+survived — the work still shows under that agent's dispatch or in the worktrees line, and what can go unseen is a fully
+pushed branch whose only row was suppressed and whose pull request is still a draft.
 
 ### When the report is incomplete
 

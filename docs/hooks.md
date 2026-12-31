@@ -3374,9 +3374,10 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   resets it. A firing on `maxTokens` alone names the context only, with no ratio and no payback, and fires again at the
   next doubling of `maxTokens` the context has not yet reached.
 - A host declaring `capabilities.contextSample` can supply the current context size when no complete usage
-  history is available. Only `maxTokens` applies. The ceiling doubles after a firing, skipping thresholds
-  already reached. A new completed compaction ID resets the ceiling; a missing ID retains the last known
-  one. The sample supplies no conversation, resume measurement, cost estimate or compaction count.
+  history is available. `maxTokens` applies, and the cost ratio too when the first call's context is known, saved by
+  an earlier complete read or sent with the sample ([handoff.md](handoff.md)). The ceiling doubles after a firing,
+  skipping thresholds already reached. A new completed compaction ID resets the ceiling and the cost backoff; a missing
+  ID retains the last known one. The sample supplies no conversation, resume measurement, spend figure or compaction count.
 - When the Human approves a plan (Claude Code's `ExitPlanMode`), the plan hook tells the agent to offer the same handoff
   before its first build step, from halfway to `costRatio`: a cost ratio of 1.5 by default. With `maxTokens` set, it
   also offers once the context reaches half of `maxTokens`, whatever the ratio.
@@ -3408,8 +3409,8 @@ the cost ratio too once the first call's context is known ([handoff.md](handoff.
 whenever that read answers nothing or a compaction boundary or another call follows that reply; an idle that ends any
 other way gets neither ([provider page](providers/opencode.md#the-usage-read-over-the-service)),
 and has no plan offer; Codex runs neither. OpenCode samples at root idle only, so a turn that compacts
-mid-turn and reaches idle below `maxTokens` is not reminded by the token trigger. The cost ratio and the resume pricing
-need a complete usage history, and recording a resume sample needs a Claude Code transcript; with OpenCode's usage
+mid-turn and reaches idle below `maxTokens` is not reminded by the token trigger. The cost ratio needs a complete usage
+history or a context sample with the first call's context, and recording a resume sample needs a Claude Code transcript; with OpenCode's usage
 history, Stop prices a resume at a set `resumeTokens` without reading the samples; otherwise at the median of the
 eligible samples Claude Code saved for the project, once there are 5 or more; otherwise at 44,000
 ([Resume tokens](handoff.md#resume-tokens)); a context sample is priced at the same value. A context sample with no

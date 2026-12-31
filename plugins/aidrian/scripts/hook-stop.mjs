@@ -55,7 +55,8 @@
 //   mode to write the brief, or in either to do nothing (lib/session-length.mjs). A marker in the hooks' counts folder holds
 //   the ratio at the last cost firing and the ceiling's firings, so the cost reminder comes back once the ratio doubles
 //   in `ask` mode, or climbs one step in `auto` (lib/session-length.mjs nextRatio), and the ceiling once the context
-//   doubles. It reads a transcript or a host's usage lines, or a current sample for the ceiling alone on opted-in hosts.
+//   doubles. It reads a transcript or a host's usage lines, or on opted-in hosts a current sample, which the ceiling
+//   reads and the cost trigger too when the first call's context is known (lib/session-length.mjs sampleReminder).
 //   Its text follows the continue route the session's host can do
 //   (lib/session-length.mjs continuation): with `clear` or `background` the agent ends the turn after the brief, and on
 //   the background route in `auto` mode a Human who is not watching is no reason to skip the handoff. At the chain cap,

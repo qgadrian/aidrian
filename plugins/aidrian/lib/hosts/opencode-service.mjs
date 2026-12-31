@@ -32,7 +32,7 @@ import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
 import { GRANT_ENV, GRANT_FOLDER_ENV, takeGrant } from '../write-grant.mjs';
 import { grantKey, WRITES } from './opencode-grants.mjs';
-import { readFirstCall, readTranscript } from './opencode-transcript.mjs';
+import { readTranscript } from './opencode-transcript.mjs';
 
 // One read's bound, and the whole usage read's deadline. The deadline is raised from visitMessages' 1-second
 // default, which is sized for an in-process read, to what this route needs.
@@ -221,13 +221,14 @@ const STOPS = { 'session-id': 'rejected', 'page-bound': 'incomplete' };
 //   that could not be checked, not proof that history remains.
 // - `error`: the reader's own name, passed on unchanged, for a throw inside its pass that none of the above names.
 // `pages` and `bytes` say how far the read got.
+// `onFirst` is readTranscript's: the first page's first call's context, from this same read.
 export async function readServiceUsage(sessionID, { env = process.env, home = homedir(), ms = READ_MS, call = send,
-  signal } = {}) {
+  signal, onFirst } = {}) {
   const service = readService(serviceFile(env, home));
   if (!service.route) return { status: 'failed', reason: service.failure, pages: 0, bytes: 0 };
   const client = serviceClient(service.route, { ms, call });
   let stopped;
-  const lines = await readTranscript({ sessionID, ms, onStop: (reason) => { stopped = reason; }, readPage: (query, inner) =>
+  const lines = await readTranscript({ sessionID, ms, onFirst, onStop: (reason) => { stopped = reason; }, readPage: (query, inner) =>
     client.message.list(query, { signal: signal ? AbortSignal.any([signal, inner]) : inner }) });
   const { pages, bytes } = client;
   if (lines !== null) return { status: 'read', lines, pages, bytes };
@@ -236,15 +237,6 @@ export async function readServiceUsage(sessionID, { env = process.env, home = ho
   else if (stopped === 'request-failed') reason = client.failure ?? 'unreachable';
   else reason = STOPS[stopped] ?? stopped;
   return { status: 'failed', reason, pages, bytes };
-}
-
-// The session's first call's context from the first page alone (opencode-transcript.mjs readFirstCall), through the
-// same service record, client, deadline and byte budget as readServiceUsage, or null on any failed read.
-export async function readServiceFirst(sessionID, { env = process.env, home = homedir(), ms = READ_MS, call = send } = {}) {
-  const service = readService(serviceFile(env, home));
-  if (!service.route) return null;
-  const client = serviceClient(service.route, { ms, call });
-  return readFirstCall({ sessionID, ms, readPage: (query, signal) => client.message.list(query, { signal }) });
 }
 
 // The session calls of the handoff gate's two continue routes, by name, each checked before anything is sent. Their

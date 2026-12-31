@@ -24,10 +24,11 @@ Where only a context sample is available, OpenCode's, the cost trigger still fir
 is known: the same cost model prices the session as one call from `W` to the sample's context `C`, on the reply's
 model with 5-minute cache writes, with the same `B` and the same backoff, so `r` and `N` equal a complete read's.
 `W` comes from the session-length marker, where every complete read of the session saves it, else from the `W` the
-bridge sends with the sample: one it learned in its own process from a complete read or from one read of the history's
-first page, the same budget and row checks, used for that stop and never saved; a page with an errored reply or no call
-gives none. The bridge never reads the marker, so a restarted bridge makes that one first-page read even when the
-marker already holds `W`, and the marker's `W` still wins. Without `W` only `maxTokens` applies, so with `maxTokens` at its default of 0
+bridge sends with the sample: one it learned in its own process from that root's history reads, including the first
+page of a read that failed on a later page, used for that stop and never saved. A first page with an errored reply or
+no call gives none, and no idle reads the history twice, so a stalled source delays Stop once at most. A first call
+measured at 0 is `W` = 0 on both paths; only a missing one is none. The bridge never reads the marker; the marker's `W`
+wins over the bridge's. Without `W` only `maxTokens` applies, so with `maxTokens` at its default of 0
 such a session is never reminded. A sample records no resume sample and gives no spend figure.
 OpenCode samples only at root idle, never mid-turn: a turn whose tool calls cross the host's own compaction threshold
 can compact and reach idle below `maxTokens`, and then the token trigger does not fire.
@@ -138,7 +139,8 @@ The `SessionEnd` hook deletes the marker; a new session starts fresh.
 **Compaction.** On Claude Code a compaction writes a `compact_boundary` entry into the same transcript, under the same
 session id. When the transcript holds more of them than the marker's `compactions`, both triggers reset first,
 so a compacted session is reminded again once `r` climbs back to `costRatio`. From a context sample, a changed
-completed compaction id resets the ceiling instead, and a missing one keeps the last known.
+completed compaction id resets both too, the ceiling's count and the cost trigger's backoff, and keeps the saved first
+call's context `W`; a missing id keeps the last known.
 
 ## The plan offer
 

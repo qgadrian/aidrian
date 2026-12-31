@@ -4592,14 +4592,19 @@ same `handoffCost`, `B` and backoff as a complete read, so both give the same ra
 - **Where `W` comes from.** Every complete read on this host saves `W` as `first` in the session-length marker,
   whether or not a trigger fires, and only when it changed; a sample never writes it, and a new compaction boundary
   resets the marker's counts and backoff but keeps it. The bridge cannot read that marker, since it loads only the lib
-  leaves, so it keeps the `W` of each root it learned in its own process, from a complete read or else from one read of
-  the history's first page (`readFirstCall`, `readServiceFirst` on the service route), at most once per root per
-  process while it succeeds, with the same budget, deadline and row checks; a cursor left is no failure. It sends that
-  `W` as the sample's `first`; the hook prefers the marker's. So a restarted bridge makes one first-page read for a
-  root even when the marker already holds its `W`.
-- **Where it cannot.** A first page holding a refused row, an errored reply included, or no call, gives no `W`, and
-  that is retried at each such idle. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
+  leaves, so it keeps the `W` of each root it learned in its own process from the usage read itself: the whole read's
+  first page is the ascending first page, so once every row of it passes the checks the reader hands its first call's
+  context to the bridge (`readTranscript`'s `onFirst`), even when a later page then fails. No idle makes a second read,
+  so a stalled source delays Stop by one deadline at most. It sends that `W` as the sample's `first`; the hook prefers
+  the marker's. A first call measured at 0 is `W` = 0, on this path and the whole read's alike.
+- **Where it cannot.** A read that fails on its first page, or a first page holding a refused row, an errored reply
+  included, or no call, gives no `W`, and the next idle's read tries again. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
   reminded. The latest context still comes only from a finished reply.
+
+**The reminder's estimate is not the cockpit's dollar figure.** The ratio and the break-even a reminder states are
+token estimates of what continuing costs against a fresh session, from either a complete read or a sample, and no
+dollar amount; the cockpit's `$X spent` is the host's own reported cost, passed through. Neither is the other's
+corrected version, and a sample-priced reminder carries no spend figure at all.
 
 **The bridge reads it at every measured root idle that ends on the idle's own terminal reply.** With no client of its
 own, which is every entry but the [embedded one](#hooks), the bridge calls `readServiceUsage` for the root session at
@@ -4818,9 +4823,9 @@ that advice is shown nowhere; the probes ask for the refused thing on purpose.
 | Guards | Root Stop by default. Tool gates and child Stop require [session guards](#optional-session-guards). | Guards cannot cover independent shells, a plugin loaded after this one, or a setup that registered nothing. Those three paths stay uncovered in every install. `aidrian check` reads OpenCode's config files alone, so it reports what an install is configured for and never that a callback is live: the default install and an opt-in each report their own clause, read from the plugin entry's `options` (`sessionGuardsOption` in `lib/hosts/opencode-setup.mjs`), and an opt-in whose setup registered nothing reports as the opt-in it is written as, since no config file shows a registration took effect; that path is named uncovered rather than claimed about. A config file the check cannot parse is refused by name, not read as this host being absent, and leaves the option unknown rather than reported as asked for or not. Of those three paths, the plugin loaded after this one is the one those same files can show: the check names each plugin entry they order after this plugin's, in a `host.plugins:` warning (`laterPlugins`, [Limits](#limits)), and says nothing there either of whether one of them ran or changed a call. Turning them on authorizes no merge by itself; it is the precondition of the [guard receipt](#the-merge-gates-host-row), which is one row of the merge gate and no clearance for the rest. |
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
-| Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
+| Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn on the cost ratio or at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
 | Handoff | With [the background route](#the-background-route), the default once both of its switches are on, the gate starts a fresh session from the checked brief over the machine's managed service, with no person. With `session.handoff.continue: "compact"`, the session compacts in place and goes on, [attended as before](#automatic-continuation). Otherwise a reminder to write a brief leaves [resumption](#prepare-a-checked-brief-for-manual-handoff) to a person in a fresh session. A `--standalone` or `--server <url>` session is neither compacted nor handed to a started one. | No clear route, so no delivery into a cleared session. With tool gates off, the default, nothing checks a started session's tool calls or reads its unattended mark ([the residuals](#the-background-route)). |
-| History and usage | Default server Stop samples context tokens, without complete history or cost. The [cockpit](#optional-terminal-cockpit) meter sums loaded messages; the explicit handoff estimate reads paginated history. | [Private history probes](#private-history-proof) distinguish offline reads from live usage in an application-owned SDK host. |
+| History and usage | Default server Stop reads the root's history over the service for the cost ratio, and when that read answers nothing prices the cost ratio from a context sample and the first call's context, with no spend figure ([the usage read](#the-usage-read-over-the-service)). The [cockpit](#optional-terminal-cockpit) meter sums loaded messages; the explicit handoff estimate reads paginated history. | [Private history probes](#private-history-proof) distinguish offline reads from live usage in an application-owned SDK host. |
 | Background work | OpenCode runs child sessions and background shells. The background handoff route starts a root session. | The harness lists none of them, starts no project session, and ends no session from inside it, so a session that handed off stays open. Host exit does not prove descendants stopped. |
 
 **OpenCode constraints.** On 2.6.4 an [independent shell](#independent-shell-probe) could run

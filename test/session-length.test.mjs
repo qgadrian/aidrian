@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { firstCallOf } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { RESUME_FILE } from '../plugins/aidrian/lib/resume-tokens.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
@@ -263,6 +264,23 @@ test('a sample priced from the first call gives the ratio and break-even a compl
   assert.ok(sampleReminder(sample, { ...handoff, costRatio: 1, resumeTokens: 169_999 }, marker).reason);
 });
 
+test('a first call measured at 0 is a value on both paths: a whole read and a sample agree with W = 0', () => {
+  const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 0, resumeTokens: 30_000 };
+  const zero = JSON.stringify({ type: 'assistant', message: { id: 'z', model: OPENCODE_MODEL,
+    usage: { input_tokens: 0, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } });
+  const text = [zero, projected('c', 70_000)].join('\n');
+  const whole = stopReminder(text, handoff, null, {}, true);
+  assert.equal(whole.marker.first, 0, 'the whole read saves W = 0');
+  assert.equal(whole.marker.lastRatio, 70_000 / 30_000);
+  const sample = { tokens: 70_000, boundary: null, model: OPENCODE_MODEL };
+  for (const [name, priced] of [['saved', sampleReminder(sample, handoff, JSON.stringify({ ...whole.marker, lastRatio: 0 }))], ['sent', sampleReminder({ ...sample, first: 0 }, handoff, null)]]) {
+    assert.equal(priced.marker.lastRatio, whole.marker.lastRatio, `${name}: the same ratio`);
+    assert.equal(priced.reason, whole.reason, `${name}: the same reminder, break-even included`);
+  }
+  assert.equal(firstCallOf(`${zero}\n`), 0, 'the bridge reads a first call measured at 0 as 0');
+  assert.equal(firstCallOf(''), null, 'and no call as none');
+});
+
 test('a sample prices the cost trigger from the saved first, else its own, and with neither only the ceiling applies', () => {
   const handoff = { ...DEFAULTS.session.handoff, mode: 'ask', maxTokens: 0 };
   const sample = { tokens: 300_000, boundary: null, model: OPENCODE_MODEL };
@@ -277,8 +295,8 @@ test('a sample prices the cost trigger from the saved first, else its own, and w
   const own = sampleReminder({ ...sample, first: 30_000 }, handoff, null);
   assert.equal(own.marker.lastRatio, fired.marker.lastRatio);
   assert.equal('first' in own.marker, false, 'a sample never writes first');
-  // No first, or one that is no positive whole number: with the ceiling off, nothing fires and nothing is written.
-  for (const first of [undefined, 0, -1, 1.5, '30000', null]) {
+  // No first, or one that is no whole number of 0 or more: with the ceiling off, nothing fires and nothing is written.
+  for (const first of [undefined, -1, 1.5, '30000', null]) {
     assert.equal(sampleReminder({ ...sample, first }, handoff, null), null, `first ${first}`);
     assert.equal(sampleReminder({ ...sample, first }, handoff, '{"tokens":0}'), null, `first ${first} beside a marker with none`);
     assert.equal(sampleReminder({ ...sample, first, boundary: 'new' }, handoff, null), null, `first ${first}: not even a new boundary is written`);
@@ -316,7 +334,8 @@ test('only a whole read saves the first call`s context, on a host that sends sam
   assert.equal(due.marker.first, 30_000, 'a firing whole read saves it too');
   assert.equal('first' in stopReminder([projected('a', 30_000), projected('b', 300_000)].join('\n'), handoff, null).marker, false);
   assert.equal(savedFirst(JSON.stringify(due.marker)), 30_000);
-  for (const text of [null, '', '{', '[]', '{"first":0}', '{"first":"1"}', '{"first":1.5}']) assert.equal(savedFirst(text), null, String(text));
+  for (const text of [null, '', '{', '[]', '{"first":-1}', '{"first":"1"}', '{"first":1.5}']) assert.equal(savedFirst(text), null, String(text));
+  assert.equal(savedFirst('{"first":0}'), 0, 'a first call measured at 0 is saved as 0, not as none');
 });
 
 test('with maxTokens 0 a failed history read still fires the cost trigger from the sample, with the project`s B', async (t) => {

@@ -25,7 +25,7 @@ import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
-import { MAX_BYTES as SERVICE_MAX_BYTES, READ_MS as SERVICE_READ_MS, readServiceFirst, readServiceUsage } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
+import { MAX_BYTES as SERVICE_MAX_BYTES, READ_MS as SERVICE_READ_MS, readServiceUsage } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { HELD_BUDGET_MS } from '../plugins/aidrian/lib/deadline.mjs';
 import { sectionLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
@@ -3704,8 +3704,8 @@ test('a declared client whose read fails still sends the context sample, and the
   });
   const { calls, idle } = await stopBridge('failed-read', { context, client, spawn, scripts, env: HOOK_ENV });
   await idle('ses_failed');
-  // The whole read, then the one first-page read for a first call's context, which fails the same way.
-  assert.deepEqual(requests, [{ sessionID: 'ses_failed', limit: 100, order: 'asc' }, { sessionID: 'ses_failed', limit: 100, order: 'asc' }], 'the client was declared and asked, so only the sample`s own suppression can decide this case');
+  // One read: the first call's context comes from that read's own first page, never a second request.
+  assert.deepEqual(requests, [{ sessionID: 'ses_failed', limit: 100, order: 'asc' }], 'the client was declared and asked, so only the sample`s own suppression can decide this case');
   assert.equal(sent(calls[0]).usage_lines, undefined, 'a read that answered nothing supplies no lines');
   assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null, model: null }, 'the sample survives the failed read, with no first');
   assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, 'and session.handoff.maxTokens fires on it');
@@ -3713,9 +3713,8 @@ test('a declared client whose read fails still sends the context sample, and the
 });
 
 // The cost fallback, end to end through the real Stop hook with no token ceiling: a whole read that fails after its
-// first page still prices the session, from one first-page read when this process has no first call's context, and from
-// the first an earlier whole read gave when it has one. A first page with an errored reply or no call gives none, and
-// then nothing fires.
+// first page still prices the session, from that read's own first page, and from the first an earlier whole read gave.
+// A first page with an errored reply or no call gives none, and then nothing fires. No idle reads twice.
 // Each case has its own session, so its own session-length marker in the shared state folder.
 async function costFallback(name, pages, messages) {
   const session = `ses_${name.replace(/\W/gu, '')}`;
@@ -3739,17 +3738,17 @@ test('with maxTokens 0 and the history read failing, the cost trigger fires from
   const { calls, idle, requests, context, session } = await costFallback('cost-first-page',
     brokenAfterFirst([serviceReply('msg_a', 40000), serviceReply('msg_b', 100000)]), [costReply('msg_z', 200000)]);
   await idle();
-  assert.deepEqual(requests, [{ sessionID: session, limit: 100, order: 'asc' }, { sessionID: session, limit: 100, cursor: 'next' },
-    { sessionID: session, limit: 100, order: 'asc' }], 'the whole read, then one first page, its cursor left unread');
+  assert.deepEqual(requests, [{ sessionID: session, limit: 100, order: 'asc' }, { sessionID: session, limit: 100, cursor: 'next' }],
+    'one read: its first page, then the page that fails, and no second read');
   assert.equal(sent(calls[0]).usage_lines, undefined);
   assert.deepEqual(sent(calls[0]).context_sample, { tokens: 200000, boundary: null, model: 'local/probe', first: 40000 });
   assert.match(context.synthetics[0]?.text ?? '', /each call costs 2\.4 times .* pays back/u, 'W 40,000 and C 200,000 with the default B');
   assert.doesNotMatch(context.synthetics[0].text, /tokens of context/u, 'no ceiling');
   // The idle the send-back caused measures nothing; the next settled one fails its read again and uses the first this
-  // process learned, with no second first-page read.
+  // process learned.
   await idle();
   await idle();
-  assert.equal(requests.length, 5, 'two whole reads and one first page');
+  assert.equal(requests.length, 4, 'two reads of two pages each');
   assert.equal(sent(calls.at(-1)).context_sample.first, 40000);
 });
 
@@ -3767,7 +3766,7 @@ test('with maxTokens 0, a failed read after a whole one fires from the first tha
   messages.push(costReply('msg_z', 200000));
   broken = true;
   await idle();
-  assert.equal(requests.length, 2, 'no first-page read: the first is known');
+  assert.equal(requests.length, 2, 'one read an idle');
   assert.deepEqual(sent(calls[1]).context_sample, { tokens: 200000, boundary: null, model: 'local/probe', first: 40000 });
   assert.match(context.synthetics[0]?.text ?? '', /each call costs 2\.4 times/u);
 });
@@ -3778,7 +3777,7 @@ test('with maxTokens 0, a first page holding an errored reply or no call gives n
   for (const [name, data] of Object.entries(pages)) {
     const { calls, idle, requests, context } = await costFallback(`cost-none-${name.replace(/\W/gu, '-')}`, brokenAfterFirst(data), [costReply('msg_z', 200000)]);
     await idle();
-    assert.equal(requests.length, name === 'errored reply' ? 2 : 3, `${name}: the whole read stops at a refused row, else at the lost page; then one first page`);
+    assert.equal(requests.length, name === 'errored reply' ? 1 : 2, `${name}: the read stops at a refused row, else at the lost page, and is not repeated`);
     assert.deepEqual(sent(calls[0]).context_sample, { tokens: 200000, boundary: null, model: 'local/probe' }, `${name}: no first`);
     assert.deepEqual(context.synthetics, [], `${name}: only maxTokens applies, and it is off`);
   }
@@ -3909,20 +3908,21 @@ test('the service read keeps the route`s ten-second deadline, not the in-process
 // its request unanswered and, once the service has it, fires the reader's own ten-second timer, so it runs in
 // milliseconds; the byte budget is a page exactly one byte past MAX_BYTES. Each `reason` is checked at the reader itself
 // after the idle, so the case fails if its fixture stopped producing the failure it names.
-test('the service`s first-page read gives the first call`s context from one page, and null for a refused row or no call', { skip: WITHOUT_POSIX }, async (t) => {
+test('a service read hears the first call`s context of its first page, also when a later page fails, and none for a refused row or no call', { skip: WITHOUT_POSIX }, async (t) => {
   const pages = {
-    first: { data: [{ id: 'msg_u', type: 'user', time: { created: 0 } }, serviceReply('msg_a', 40000), serviceReply('msg_b', 90000)], cursor: { next: 'more' } },
-    errored: { data: [serviceReply('msg_a', 40000), { id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } }], cursor: { next: 'more' } },
-    none: { data: [{ id: 'msg_u', type: 'user', time: { created: 0 } }], cursor: { next: null } },
+    first: [{ data: [{ id: 'msg_u', type: 'user', time: { created: 0 } }, serviceReply('msg_a', 40000), serviceReply('msg_b', 90000)], cursor: { next: 'more' } }, 500],
+    zero: [{ data: [serviceReply('msg_a', 0)], cursor: { next: 'more' } }, 500],
+    errored: [{ data: [serviceReply('msg_a', 40000), { id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } }], cursor: { next: 'more' } }, 500],
+    none: [{ data: [{ id: 'msg_u', type: 'user', time: { created: 0 } }], cursor: { next: 'more' } }, 500],
   };
-  let page;
-  const service = await fixtureService(t, () => page);
-  for (const [name, expected] of [['first', 40000], ['errored', null], ['none', null]]) {
-    page = pages[name];
-    const before = service.asked.length;
-    assert.equal(await readServiceFirst('ses_first', { env: service.env }), expected, name);
-    assert.equal(service.asked.length - before, 1, `${name}: one page, its cursor left unread`);
-    assert.match(service.asked.at(-1), /order=asc/u);
+  let answers;
+  const service = await fixtureService(t, (_, url) => answers[url.searchParams.has('cursor') ? 1 : 0]);
+  for (const [name, expected] of [['first', [40000]], ['zero', [0]], ['errored', []], ['none', [null]]]) {
+    answers = pages[name];
+    const heard = [];
+    const read = await readServiceUsage('ses_first', { env: service.env, onFirst: (first) => heard.push(first) });
+    assert.equal(read.status, 'failed', `${name}: the read itself fails`);
+    assert.deepEqual(heard, expected, `${name}: what its first page gave, once`);
   }
 });
 
@@ -3956,7 +3956,8 @@ test('a service read that answers nothing still sends the context sample, and th
     // A read whose deadline the case fires only once the service holds its `n`th request. A read that ends first, one
     // that never asked the service or whose request never reached it, fails the case there, so it never waits on a
     // receipt that cannot come.
-    // The idle makes two reads, the whole history and then one first page, so its deadline fires at the first and second.
+    // The idle makes one read, so a stalled service holds it for one deadline alone: the first call's context comes
+    // from that read's own first page, never from a second read with a fresh deadline of its own.
     const settled = async (receipts, read) => {
       const reading = read();
       for (const n of timer ? receipts : []) {
@@ -3969,10 +3970,10 @@ test('a service read that answers nothing still sends the context sample, and th
     };
     let askedAtIdle;
     try {
-      await settled([1, 2], () => idle('ses_failed'));
+      await settled([1], () => idle('ses_failed'));
       askedAtIdle = service.asked.length;
       if (reason) {
-        const read = await settled([3], () => readServiceUsage('ses_failed', { env: service.env }));
+        const read = await settled([2], () => readServiceUsage('ses_failed', { env: service.env }));
         assert.equal(read.reason, reason, `${name}: the fixture fails the read as ${reason}`);
         // The budget's page is refused unread at the client, not decoded and then refused by the reader's own count.
         if (reason === 'too-large') assert.deepEqual([read.pages, read.bytes], [0, 0], `${name}: the page past the budget was never read`);
@@ -3981,7 +3982,7 @@ test('a service read that answers nothing still sends the context sample, and th
       timer?.restore();
       await service.close();
     }
-    assert.equal(askedAtIdle, record === false ? 0 : 2, `${name}: the service was asked for the history and a first page, unless there is none`);
+    assert.equal(askedAtIdle, record === false ? 0 : 1, `${name}: the service was asked once, unless there is none`);
     assert.equal(sent(calls[0]).usage_lines, undefined, `${name}: a read that answered nothing supplies no lines`);
     assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null, model: null }, `${name}: the sample survives the failed read, with no first`);
     assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, `${name}: and session.handoff.maxTokens fires on it`);

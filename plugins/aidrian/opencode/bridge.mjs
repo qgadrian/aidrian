@@ -56,9 +56,9 @@ import { fileURLToPath } from 'node:url';
 import { HELD_BUDGET_MS } from '../lib/deadline.mjs';
 import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
-import { readServiceFirst, readServiceUsage } from '../lib/hosts/opencode-service.mjs';
+import { readServiceUsage } from '../lib/hosts/opencode-service.mjs';
 import { configExperimental } from '../lib/hosts/opencode-setup.mjs';
-import { contextSample, firstCallOf, readClientFirst, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
+import { contextSample, firstCallOf, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, settledTurn, skipped } from './call.mjs';
 import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
@@ -440,41 +440,32 @@ function toolSteps(runner, hook, given) {
 // Accepted residual: this read runs on every such root idle, before Stop's own earlier exits, bounded by the route's
 // ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled handoff check.
 async function usageOf(runner, sessionID, replyID) {
-  const lines = runner.historyClient ? await readClientUsage(runner.historyClient, sessionID) : await serviceLines(runner, sessionID);
-  // A whole read's first call holds whichever reply it ends on, so a later idle's sample can be priced by it.
-  const first = lines ? firstCallOf(lines) : null;
-  if (first !== null) runner.firsts.set(sessionID, first);
+  // The first page's first call, heard as the read passes it, holds whether or not a later page fails; a complete
+  // read's first call holds whichever reply it ends on. Either prices a later sample of this root.
+  const onFirst = (first) => { if (first !== null) runner.firsts.set(sessionID, first); };
+  const lines = runner.historyClient ? await readClientUsage(runner.historyClient, sessionID, { onFirst })
+    : await serviceLines(runner, sessionID, onFirst);
+  onFirst(lines ? firstCallOf(lines) : null);
   return lines && finalCallOf(lines) === replyID ? lines : null;
 }
 
-async function serviceLines(runner, sessionID) {
+async function serviceLines(runner, sessionID, onFirst) {
   const { env } = runner;
   const named = (value) => typeof value === 'string' && value !== '';
   if (!named(env.XDG_STATE_HOME) && !named(env.HOME)) return null;
-  const read = await readServiceUsage(sessionID, { env, ...(named(env.HOME) ? { home: env.HOME } : {}) });
+  const read = await readServiceUsage(sessionID, { env, onFirst, ...(named(env.HOME) ? { home: env.HOME } : {}) });
   return read.status === 'read' ? read.lines : null;
 }
 
 // The idle's sample as Stop prices it when the whole read answered nothing: with `first`, the first call's context of
-// the root, which this process learned from an earlier whole read (usageOf) or, when it holds none, from one
-// first-page read through the same source as usageOf. Stop prefers the first a whole read saved in its marker
+// the root, when this process learned it from a whole read (usageOf), complete or not past its first page. No read of
+// its own, so a stalled source delays Stop once at most. Stop prefers the first a whole read saved in its marker
 // (session-length.mjs sampleReminder); the bridge cannot read that marker, since it loads no module beyond the lib
-// leaves, so it keeps its own per root, dropped with the session. A first-page read that fails, a refused or errored
-// row on that page, or a page with no call adds no `first`, and Stop then applies the token ceiling alone.
-async function pricedSample(runner, sessionID, sample) {
-  let first = runner.firsts.get(sessionID) ?? null;
-  if (first === null) {
-    first = runner.historyClient ? await readClientFirst(runner.historyClient, sessionID) : await serviceFirst(runner, sessionID);
-    if (first !== null) runner.firsts.set(sessionID, first);
-  }
-  return first === null ? sample : { ...sample, first };
-}
-
-async function serviceFirst(runner, sessionID) {
-  const { env } = runner;
-  const named = (value) => typeof value === 'string' && value !== '';
-  if (!named(env.XDG_STATE_HOME) && !named(env.HOME)) return null;
-  return readServiceFirst(sessionID, { env, ...(named(env.HOME) ? { home: env.HOME } : {}) });
+// leaves, so it keeps its own per root, dropped with the session. A read that failed on its first page, a refused or
+// errored row on that page, or a page with no call adds no `first`, and Stop then applies the token ceiling alone.
+function pricedSample(runner, sessionID, sample) {
+  const first = runner.firsts.get(sessionID);
+  return first === undefined ? sample : { ...sample, first };
 }
 
 // The message id of the reader's own final JSON Lines row when that row is a call, else null.
@@ -531,7 +522,7 @@ function idleSteps(runner, hook) {
       // hook-stop.mjs returns when it has neither the lines nor a sample, so keying the sample to the read's source
       // would cost the longest sessions the only trigger they have today. Stop prices the sample by the token ceiling and,
       // with a first call's context (pricedSample), by the cost trigger; the spend figure is unreachable without the lines.
-      const sample = usage || !reply ? null : await pricedSample(runner, sessionID, reply.sample);
+      const sample = usage || !reply ? null : pricedSample(runner, sessionID, reply.sample);
       // A background task of this root's own is no reason to withhold the step: the idle where several task results land
       // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
       // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.

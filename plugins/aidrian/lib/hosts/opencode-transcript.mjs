@@ -15,9 +15,9 @@ export function sessionTokenTotal(tokens) {
   return count(total) ? total : null;
 }
 
-// Supplied V2 message client only. The caller owns the session selection.
-export function readClientUsage(client, sessionID) {
-  return readTranscript({ sessionID, readPage: (query, signal) =>
+// Supplied V2 message client only. The caller owns the session selection. `onFirst` is readTranscript's.
+export function readClientUsage(client, sessionID, { onFirst } = {}) {
+  return readTranscript({ sessionID, onFirst, readPage: (query, signal) =>
     client.message.list(query, { signal }) });
 }
 
@@ -62,33 +62,24 @@ function append(lines, message) {
 // readPage({ sessionID, limit, order | cursor }, signal) returns the decoded SessionMessagesResponse.
 // Use a single deadline across pages. Return null on an incomplete read: a suffix would give the
 // reminder a false first request, and a prefix would give it a stale context size.
-export async function readTranscript(options) {
+// `onFirst(first)`, when given, hears firstCallOf of the first page once every row of it passed the checks, before the
+// read goes on, so a read that fails on a later page still gives the session's first call's context from the same
+// request, with no read of its own. A page with no call gives null; a read that fails on the first page gives nothing.
+export async function readTranscript({ onFirst, ...options }) {
   const lines = [];
-  if (!await visitMessages(options, message => append(lines, message))) return null;
+  const firstPage = onFirst && (() => onFirst(firstCallOf(lines.length ? `${lines.join('\n')}\n` : '')));
+  if (!await visitMessages({ ...options, firstPage }, message => append(lines, message))) return null;
   return lines.length ? `${lines.join('\n')}\n` : '';
 }
 
-// The context of the session's first call, from the first page alone, or null: the first projected call's input and
-// cache total. Every row of that page must pass the whole read's checks, an errored reply included; a cursor left is no
-// failure. A page with no call, or a first call measuring 0, is null too, never a guess. `options` are readTranscript's.
-export async function readFirstCall(options) {
-  const lines = [];
-  if (!await visitMessages({ ...options, firstPage: true }, message => append(lines, message))) return null;
-  return firstCallOf(lines.length ? `${lines.join('\n')}\n` : '');
-}
-
 // The context of the first call in readTranscript's lines, the input and cache total session-length.mjs reads as a
-// whole read's `first`, or null when they hold no call or it measures 0.
+// whole read's `first`, or null when they hold no call. A call measured at 0 is 0, as the whole read prices it.
 export function firstCallOf(text) {
   const row = text.split('\n').filter(Boolean).map(line => JSON.parse(line)).find(each => each.type === 'assistant');
   const usage = row?.message.usage;
-  const first = usage ? usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens : 0;
-  return Number.isSafeInteger(first) && first > 0 ? first : null;
-}
-
-// readFirstCall through a supplied V2 message client, as readClientUsage reads.
-export function readClientFirst(client, sessionID) {
-  return readFirstCall({ sessionID, readPage: (query, signal) => client.message.list(query, { signal }) });
+  if (!usage) return null;
+  const first = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
+  return Number.isSafeInteger(first) ? first : null;
 }
 
 // Only a true result permits using the projection. Discard partial observations on failure.
@@ -100,8 +91,9 @@ export function readClientFirst(client, sessionID) {
 // (MAX_PAGES read with a cursor left, whose page was never checked, or a recheck requested on the last page, which
 // no budget is left to start), and `error` for any other throw inside the read.
 // It changes no outcome: a throw or a rejected promise from it is ignored, and the read never waits for it.
-// `firstPage` ends a read that passed its first page's checks there, with or without a cursor left.
-export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, firstPage = false }, visit, recheck) {
+// `firstPage()`, when given, is called once, after every row of the first page passed the visitor, on the first pass
+// alone; a throw from it is ignored as onStop's is.
+export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, firstPage }, visit, recheck) {
   const stop = (reason) => {
     try {
       // A listener's failure is not the read's: a returned promise is neither awaited nor left to reject unhandled.
@@ -142,8 +134,15 @@ export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, fi
         ids.add(message.id);
         if (!visit(message)) return stop('rejected');
       }
+      if (i === 0 && firstPage) {
+        try {
+          firstPage();
+        } catch {
+          // A listener's failure is not the read's.
+        }
+        firstPage = null;
+      }
       if (performance.now() >= deadline) return stop('deadline');
-      if (firstPage) return true;
       const cursor = response.cursor?.next;
       if (cursor === null) {
         if (!recheck || !cursors.size) return true;

@@ -239,7 +239,8 @@ export function foldedReminder(fold, handoff, markerText, continuation = {}, rec
   // On a host that also sends samples, a whole read is the one source of the first call's context a sample is priced by
   // (sampleReminder), so it is saved whenever the saved one differs, firing or not. A sample never writes it.
   const saved = reconcileSamples ? savedFirst(markerText) : null;
-  const first = reconcileSamples && usage.first > 0 && usage.first !== saved ? usage.first : null;
+  // A first call measured at 0 is a value, as handoffCost prices it; only a missing one is null.
+  const first = reconcileSamples && usage.first !== saved ? usage.first : null;
   const reconciled = reconcileSamples && markerText && previous !== counts;
   if (reconcileSamples && (first ?? saved) !== null) counts = { ...counts, first: first ?? saved };
   if (!byCost && !byTokens) {
@@ -262,9 +263,9 @@ export function foldedReminder(fold, handoff, markerText, continuation = {}, rec
 const boundaryID = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\s\p{Cc}]/u.test(value);
 
 // The first call's context a whole history read saved in the marker's text, or null when none is saved or the text is no
-// marker: a positive safe integer only. Only sampleReminder and foldedReminder read it. The bridge never reads the
-// marker: it keeps its own first per root in process, so a restarted bridge makes one first-page read even when the
-// marker already holds first, and the saved one still wins here.
+// marker: a non-negative safe integer, 0 included, since a whole read prices a first call measured at 0.
+// Only sampleReminder and foldedReminder read it. The bridge never reads the marker: it keeps its own first per root in
+// process, from its own history reads, and the saved one wins here.
 export function savedFirst(markerText) {
   let marker;
   try {
@@ -273,14 +274,15 @@ export function savedFirst(markerText) {
     return null;
   }
   const first = marker?.first;
-  return Number.isSafeInteger(first) && first > 0 ? first : null;
+  return Number.isSafeInteger(first) && first >= 0 ? first : null;
 }
 
 // What the Stop hook does with a context sample, `{ tokens, boundary, model, first }`, when the whole history read
 // answered nothing, or null. The token ceiling reads `tokens` alone. The cost trigger reads the same handoffCost as a
 // whole read, as one call from the first call's context to `tokens`, on the reply's `model` and 5-minute cache, with
-// `handoff.resumeTokens` as B: `first` is the marker's, saved by an earlier whole read, else the sample's own from a
-// first-page read, which is used for this stop and never saved. With neither, only the ceiling applies.
+// `handoff.resumeTokens` as B: `first` is the marker's, saved by an earlier whole read, else the sample's own, which
+// the bridge learned from its history reads and which is used for this stop and never saved. With neither, only the
+// ceiling applies.
 export function sampleReminder(sample, handoff, markerText, continuation = {}) {
   if (handoff.mode === 'off') return null;
   if (!Number.isSafeInteger(sample?.tokens) || sample.tokens <= 0 ||
@@ -292,7 +294,7 @@ export function sampleReminder(sample, handoff, markerText, continuation = {}) {
     return null;
   }
   const saved = savedFirst(markerText);
-  const first = saved ?? (Number.isSafeInteger(sample.first) && sample.first > 0 ? sample.first : null);
+  const first = saved ?? (Number.isSafeInteger(sample.first) && sample.first >= 0 ? sample.first : null);
   const ceilingOn = handoff.maxTokens > 0;
   if (!ceilingOn && first === null) return null;
   const known = boundaryID(previous?.boundary) ? previous.boundary : null;

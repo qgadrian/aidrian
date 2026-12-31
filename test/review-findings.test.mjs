@@ -497,6 +497,15 @@ test('recordFindings: a ruling on a finding the index holds takes no index entry
   for (const id of Object.keys(copy.index)) if (id !== raised.id) delete copy.index[id];
   recordFindings(copy, null, null);
   assert.deepEqual(Object.values(copy.index).map((entry) => entry.title).sort(), [raised.title, 'Other'].sort(), 'a ruling whose text a copy withheld takes no entry either');
+  // That machine records the saved pass again, as a body residual's acceptance does: its rulings keep the id they name.
+  const again = recordFindings(copy, 'p', copy.passes.p, { mint: true, kept: true, paths: places() });
+  for (const ruling of [...again.carried, ...again.ruled]) assert.equal(ruling.ruled_id, raised.id, 'a saved ruling read again keeps its ruled_id');
+  assert.deepEqual(Object.values(copy.index).map((entry) => entry.title).sort(), [raised.title, 'Other'].sort(), 'a saved pass recorded again adds no entry');
+  // A fresh id moves the finding's entry and keeps the old id as an alias: a ruling that names the old id still repeats it.
+  const moved = freshId(copy, raised.id);
+  for (const id of Object.keys(copy.index)) if (id !== moved) delete copy.index[id];
+  recordFindings(copy, null, null);
+  assert.deepEqual(Object.values(copy.index).map((entry) => entry.title).sort(), [raised.title, 'Other'].sort(), 'a ruling on an alias takes no entry');
   // A ruling that names no finding the index holds open or accepted still gets its entry.
   const alone = recordFindings(state, 'q', { head: 'h2', list: [], ruled: [exec({ title: 'Never raised', already_ruled: 'Some residual text' })] }, { mint: true, paths: places() }).ruled[0];
   assert.ok(state.index[alone.id], 'a ruling with no raised finding to name keeps its own entry');

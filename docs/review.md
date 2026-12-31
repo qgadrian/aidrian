@@ -2538,9 +2538,10 @@ request: each finding's title, place, and axes, its outcome ([Findings one by on
 stage, and reviewer that recorded it, `placed`, the head that recorded its file and line, in any state, where every
 later write checks them again, `seen`, the head that last recorded it open or accepted, where a closing range starts,
 its security mark, which never clears, and, once closed, `closed_in`.
-A ruling whose `ruled_id` names an entry that is open or accepted takes no entry of its own: that entry is the
-finding, so the index, the findings table, and its count hold each finding once. A ruling that names nothing, or only a
-closed entry, gets its own.
+A ruling whose `ruled_id` names an entry that is open or accepted, by its id or an alias a fresh id left, takes no
+entry of its own, with or without its `already_ruled` text, which a private copy can withhold.
+That entry is the finding, so the index, the findings table, and its count hold each finding once.
+A ruling that names nothing, or only a closed entry, gets its own.
 A record an earlier release wrote gets an entry for each id it holds on its first write, rulings after every listing.
 A pass's list still holds each of its findings in full; a re-recorded list and a pruned pass delete no entry.
 

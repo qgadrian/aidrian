@@ -488,8 +488,13 @@ function enter(index, finding, group, at) {
 // Whether a ruling repeats a finding the index holds open or accepted, by the id it names (`ruled_id`): that entry is
 // the finding, so the ruling takes no entry of its own, and the index lists each finding once. Only a ruling holds a
 // `ruled_id`, and that id is what marks it: a private copy can withhold its `already_ruled` text and keep the id.
-const repeatsEntry = (index, finding) => isFindingId(finding.ruled_id)
-  && finding.ruled_id !== finding.id && isObject(index[finding.ruled_id]) && !isClosed(index[finding.ruled_id]);
+// A finding a fresh id moved (freshId) is found by the old id too, as it lists that id in its `aliases`.
+const repeatsEntry = (index, finding) => {
+  if (!isFindingId(finding.ruled_id) || finding.ruled_id === finding.id) return false;
+  const named = isObject(index[finding.ruled_id]) ? index[finding.ruled_id]
+    : Object.values(index).find((entry) => isObject(entry) && listOf(entry.aliases).includes(finding.ruled_id));
+  return isObject(named) && named.id !== finding.id && !isClosed(named);
+};
 
 // The pass's stage and reviewer as the record notes them: the plan note's word, else the dispatch note's stage and the
 // result's reviewer.
@@ -768,7 +773,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     // A security pass marks what it reports, its list and its rulings, never a carried ruling: that is a copy of an
     // earlier ruling the step offered it, which keeps only its own mark.
     const marked = flagged(security) || match?.security === true || securitySeverity(finding.severity) || (securityPass && group !== 'carried');
-    const out = { ...(identity ?? {}), ...finding, ...(marked ? { security: true } : {}) };
+    // A saved ruling read again keeps the id it names when a private copy withheld the text that would name it again.
+    const keptTarget = kept && ruling === false && isFindingId(kept.ruled_id) && kept.ruled_id === _named ? { ruled_id: kept.ruled_id } : {};
+    const out = { ...(identity ?? {}), ...finding, ...keptTarget, ...(marked ? { security: true } : {}) };
     const name = identity?.id ?? 'a finding with no id';
     if (asked && !named && idLike(returned)) dropped.push(`${name}: its returned id is not an open finding its input listed, so it was read as no id`);
     if (checked) return out;

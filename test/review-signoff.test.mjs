@@ -382,6 +382,13 @@ test('a sign-off an inline node or bun script runs through the CLI is refused, a
   for (const command of textOnly('Run aidrian pr signoff 9 --last yourself')) assert.equal(check(command, { cwd }), null, command);
 });
 
+// The check of text piped into a shell matched `signoff` before the hyphen, so `signoff-status`, which only reads, was refused.
+test('a shell fed text refuses a sign-off and runs `signoff-status`, whose hyphen goes on past `signoff`', (t) => {
+  const cwd = project(t);
+  assert.equal(check('echo "aidrian pr signoff 9 --last" | bash', { cwd }), REASON);
+  assert.equal(check('echo "aidrian pr signoff-status 9" | bash', { cwd }), null);
+});
+
 // A subagent has no answer route: it is told to hand the question to its dispatcher, rather than retry.
 test('a subagent`s sign-off is refused with the needs_input route, every shape alike', (t) => {
   const cwd = project(t);

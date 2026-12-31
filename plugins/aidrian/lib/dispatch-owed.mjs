@@ -268,6 +268,13 @@ export const draftOpenedRow = ({ ts, session, mainThread, repo, pr }) =>
 export const draftSettledRow = ({ ts, session, mainThread, repo, pr }) =>
   ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, repo, pr });
 
+// The row of the merge hand-back check on a host that reads no transcript
+// (docs/dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check): the gate verdicts, filings,
+// pushes and merges one shell call yielded (lib/transcript-actions.mjs shellActions), in the order the transcript fold
+// would give them. It carries no repository, as the transcript path filters gates by none, so writing it asks no git.
+export const callActionsRow = ({ ts, session, mainThread, actions }) =>
+  ({ event: 'call_actions', ts, session_id: session, main_thread: mainThread, actions });
+
 const mainRowOf = (row, event, session) => row?.event === event && row.session_id === session && row.main_thread === true;
 // A printed review of the draft's own repository, as `owner/name`, and pull request.
 const settles = (row, session, repo, pr) => mainRowOf(row, 'draft_settled', session)
@@ -312,6 +319,57 @@ export function draftObligation(project, config, session, { now = Date.now(), ta
     return { obligation, unread: obligation === null && unnumbered ? 'unnumbered' : null };
   } catch (error) {
     return { obligation: null, unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
+  }
+}
+
+// The shape of each action a `call_actions` row may hold, as callActions builds it. A route's fields become a command
+// the send-back recommends (stop-handback.mjs routeReason), and anything on the machine can write the log, so each is
+// held to the grammar pr-auto-merge-verdicts.mjs filingRoute gives it, and a path or repository to a string.
+const FILINGS = new Set(['file-residuals', 'file-findings']);
+const OWNER_NAME = /^[\w.-]+\/[\w.-]+$/u;
+const ownerOrNull = (value) => value === null || (typeof value === 'string' && OWNER_NAME.test(value));
+const pullOrNull = (value) => value === null || (Number.isSafeInteger(value) && value > 0);
+const only = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
+const isRoute = (route) => typeof route === 'object' && route !== null && only(route, ['kind', 'security', 'repo', 'named', 'head'])
+  && FILINGS.has(route.kind) && typeof route.security === 'boolean' && ownerOrNull(route.repo) && ownerOrNull(route.named)
+  && (route.head === null || (typeof route.head === 'string' && /^[0-9a-f]{40}$/u.test(route.head)));
+const ACTION_SHAPES = {
+  gate: (action) => only(action, ['kind', 'pr', 'path', 'plain', 'route']) && Number.isSafeInteger(action.pr) && action.pr > 0
+    && (action.path === null || typeof action.path === 'string') && (action.plain === undefined || action.plain === true)
+    && (action.route === undefined || isRoute(action.route)),
+  // A filing's `repo` is absent where its `--repo` could not be read, which the transcript fold holds as undefined.
+  filing: (action) => only(action, ['kind', 'filing', 'pr', 'security', 'repo']) && FILINGS.has(action.filing)
+    && pullOrNull(action.pr) && typeof action.security === 'boolean' && (action.repo === undefined || ownerOrNull(action.repo)),
+  push: (action) => only(action, ['kind']),
+  merge: (action) => only(action, ['kind', 'pr']) && pullOrNull(action.pr),
+};
+const isAction = (action) => typeof action === 'object' && action !== null && !Array.isArray(action)
+  && Object.hasOwn(ACTION_SHAPES, action.kind) && ACTION_SHAPES[action.kind](action);
+
+// The merge hand-back actions of `session`'s main thread that no settled stop has judged yet, as `{ actions, unread }`,
+// for a host that reads no transcript (scripts/hook-stop.mjs handBackStep): the `actions` of each `call_actions` row of
+// the window in log order, of the session's main thread, fresh (OWED_WINDOW_MS), later than `through`, the time the
+// session's last judging stop wrote (lib/continuation.mjs handBackThrough), and whose every action has its shape. A row
+// with one malformed action is dropped whole. Every failed read gives no actions, and `unread` names it.
+// SHORTCUT: a row stamped at the same millisecond as `through` is judged as before it. A call's post-tool hook ends
+// before the stop that follows it, and dispatch-log.mjs stamps whole milliseconds, so none is written after it in practice.
+export function handBackActions(project, config, session, { now = Date.now(), tail = TAIL_BYTES, window, through = 0 } = {}) {
+  try {
+    if (!logging(config)) return { actions: [], unread: 'telemetry' };
+    if (typeof session !== 'string' || session === '') return { actions: [], unread: null };
+    const { rows, unread } = window ?? logWindow(project, config, { tail });
+    if (rows === null) return { actions: [], unread };
+    const actions = [];
+    for (const row of rows) {
+      if (!mainRowOf(row, 'call_actions', session)) continue;
+      const at = Date.parse(row.ts);
+      if (!fresh(at, now, OWED_WINDOW_MS) || !(at > through)) continue;
+      if (!Array.isArray(row.actions) || row.actions.length === 0 || !row.actions.every(isAction)) continue;
+      for (const action of row.actions) actions.push(action);
+    }
+    return { actions, unread: null };
+  } catch (error) {
+    return { actions: [], unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
   }
 }
 

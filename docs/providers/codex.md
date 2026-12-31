@@ -95,8 +95,10 @@ export PATH="${aidrian_dir}bin:$PATH"
   continuation prompt: both come from the schema and messages the 0.167.0 binary embeds, and no live session has run them.
   So the [announce check](../hooks.md#announced-work) sends a Codex main session back once, naming `request_user_input`
   as its question tool, and the [hand-back check](../hooks.md#hand-back-check) reads the same message;
-  the [merge hand-back check](../hooks.md#merge-hand-back-check) reads Claude Code transcripts only and stays quiet,
-  while the [review-loop check](../hooks.md#review-loop-check)'s draft half reads the `draft_opened` row the Bash hook
+  the [merge hand-back check](../hooks.md#merge-hand-back-check) reads the `call_actions` row the Bash hook writes for
+  each shell call, by fixture only. Codex sends no exit for a shell call, so a merge, a filing or a push is never credited
+  there and none clears a refusal or a filing route; only a later gate answer does. The
+  [review-loop check](../hooks.md#review-loop-check)'s draft half reads the `draft_opened` row the Bash hook
   writes for a draft create, by fixture only.
   The session-length reminder stays quiet: Codex supplies
   neither a usage history nor a context sample. The

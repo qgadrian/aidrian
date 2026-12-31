@@ -11,8 +11,8 @@ import test from 'node:test';
 import { blockedSiblings, DISPATCH_CAP, dispatchesOf, dispatchOf, earlierDispatches, judgeObligationsHeld,
   OBLIGATION_CAP, OBLIGATION_KINDS, obligationOf, obligationsHeld, pendingDispatches, pendingJudgeObligation,
   pendingObligation, recordDispatches, recordJudgeObligation, recordObligation } from '../plugins/aidrian/lib/continuation.mjs';
-import { MARKER_CAP, noteDraft, noteJudge, noteReview, openStore, readDispatchNote, readJudgeNote, readReviewNote,
-  sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { MARKER_CAP, noteDraft, noteHandBack, noteJudge, noteReview, openStore, readDispatchNote, readHandBackNote, readJudgeNote,
+  readReviewNote, sweep } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { JUDGE_BRIEF_LEAD, judgeBriefDue, judgeBriefOwed } from '../plugins/aidrian/lib/stop-judge-brief.mjs';
@@ -312,6 +312,23 @@ test('the sweep removes a draft note past its day, and its leftover temporary fi
   sweep(store(state));
   assert.deepEqual(readdirSync(path.join(state, 'handoffs', '.continue'))
     .filter((name) => /^\.?(?:draft|judge)-/u.test(name)).sort(), ['draft-ses_new.json']);
+});
+
+// The merge hand-back watermark lives a day as the rows it retires do, so the same sweep removes it past its day.
+test('the handback watermark note reads back its time, refuses a wrong shape, and the sweep removes it past its day', (t) => {
+  const state = base(t, 'aidrian-continuation-handback-');
+  const now = Date.now();
+  assert.ok(noteHandBack(store(state), 'ses_old', now - 1000, { now }));
+  assert.ok(noteHandBack(store(state), 'ses_new', now, { now }));
+  assert.deepEqual(readHandBackNote(store(state), 'ses_new'), { through: now, at: now });
+  assert.equal(noteHandBack(store(state), 'ses_bad', 'soon'), null, 'a watermark that is no time');
+  writeFileSync(noteFile(state, 'handback-ses_bad.json'), `${JSON.stringify({ through: now, at: now, extra: 1 })}\n`);
+  assert.equal(readHandBackNote(store(state), 'ses_bad'), null, 'a note with another field');
+  const old = new Date(now - 25 * 60 * 60 * 1000);
+  utimesSync(noteFile(state, 'handback-ses_old.json'), old, old);
+  sweep(store(state));
+  assert.deepEqual(readdirSync(path.join(state, 'handoffs', '.continue')).filter((name) => name.startsWith('handback-')).sort(),
+    ['handback-ses_bad.json', 'handback-ses_new.json']);
 });
 
 // What the hook does when the review-loop check names the dispatches in a send-back. Each call opens the store afresh,

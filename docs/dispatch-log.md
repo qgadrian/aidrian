@@ -388,6 +388,41 @@ reader has no numbered draft to name: a numbered draft still owed in the same wi
 read. The read fails open in the
 same cases `dispatch_owed`'s does.
 
+### `call_actions`: what a shell call did, for the merge hand-back check
+
+The [PostToolUse hook for Bash](hooks.md#session-ledger) writes this row beside the draft rows, on the same hosts and
+by the same `main_thread` rule. It is what the [merge hand-back check](hooks.md#merge-hand-back-check) reads there in
+place of the transcript fold. It reads each call with `lib/transcript-actions.mjs` `shellActions`, which settles the
+call exactly as the fold settles one (`callActions`), so both paths read the same actions from the same call.
+
+| Row | Fields | Written for |
+| --- | --- | --- |
+| `call_actions` | `ts`, `session_id`, `main_thread`, `actions` | A shell call that yields at least one hand-back action, in the order the fold gives them: `{ kind: "gate", pr, path, plain?, route? }` for each verdict an `aidrian pr auto-merge` of the call printed, `{ kind: "filing", filing, pr, security, repo }` for an `aidrian pr file-residuals` or `file-findings`, `{ kind: "push" }` for a `git push` that updates a remote, and `{ kind: "merge", pr }` for each pull request a `gh pr merge` merged. |
+
+The row names no repository, as the transcript path filters gates by none, so writing it asks git nothing. A call
+that holds several of these, such as `gh pr merge 12 && gh pr merge 13`, writes them all in one row.
+
+**Which exit credits what.** Gate verdicts are what the output printed, whatever the exit. A filing, a push and a
+merge count only when the host reports the call's exit as zero (the adapter's `shellRun` `exitZero`), and, as on the
+transcript path, only from a line whose exit shows the command ran. On OpenCode that is the real exit, so a call that
+exited nonzero, or that OpenCode saw not complete, credits none. Codex reports no exit, so there no filing, push or
+merge is ever credited: a refusal or a route stays open until a later gate answer clears it, and can draw one
+send-back the transcript path would not.
+
+**How the stop reads it.** `lib/dispatch-owed.mjs` `handBackActions` reads it over the same bounded window the other
+readers share, so a stop still reads the log once. It keeps rows of the stopping session's main thread, a day at most,
+later than the session's watermark, and drops a row whole when any action has a wrong shape: a route's fields become a
+command the send-back recommends, so each is held to the grammar the gate's reader gives it. The stop hands the actions
+to the check in log order. The settled stop that runs the check then writes its own time as the watermark, in the
+[continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the check answered, so a
+row is judged once whether its report handed the refusal over or the stop sent it back. A stop an earlier check sent
+back first, a stop a hook caused, and a stop a background task holds judge nothing and leave the rows to the next
+settled stop. An unreadable watermark reads as none, which judges the day's rows again once.
+
+**It fails open.** Every failed read gives no actions and no send-back, and the reader names which failed:
+`telemetry`, `not-a-file`, `unparsable` or `threw`. With `telemetry.enabled` off the row is never written, so on Codex
+and OpenCode the merge hand-back check has nothing to read and is silent, as the draft half of the review-loop check is.
+
 ### `decision_made` and `decision_escalated`: when `resolve` answers
 
 `aidrian decisions resolve` writes one row for each answer: `decision_made` under `decide`, `decision_escalated` under `ask`.

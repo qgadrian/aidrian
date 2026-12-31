@@ -119,10 +119,15 @@ function configure(dir, port, stop) {
   }
   if (stop) {
     mkdirSync(path.join(dir, '.aidrian'));
-    write('.aidrian/config.json', { version: 1, session: stop.session });
+    write('.aidrian/config.json', { version: 1, session: stop.session, ...stop.config });
+    // A stop probe may add fixed files of its own, such as a stub command its scripted model runs.
+    stop.prepare?.(dir);
   }
+  // A stop probe runs the Stop route, and the record-only routes it names in `routes` beside it, each by its script.
   const event = stop ? 'Stop' : 'PreToolUse';
-  const routes = json(new URL('routes.generated.json', bridge)).filter((r) => r.event === event);
+  const extra = stop?.routes ?? [];
+  const routes = json(new URL('routes.generated.json', bridge))
+    .filter((r) => r.event === event || extra.some((each) => each.event === r.event && each.script === r.script));
   write('routes.json', routes);
   write('package.json', { name: 'proof', type: 'module', exports: { '.': './server.mjs' } });
   const seams = stop ? { guards: [stop.guard] } :

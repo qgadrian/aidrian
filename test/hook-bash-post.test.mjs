@@ -981,3 +981,76 @@ test('origin is read in the checkout the command ran in, so a worktree-specific 
   const [row] = await linkRows('aidrian worktree new feat/made-here', linked, { stdout: createdLine('feat/made-here', tree) });
   assert.deepEqual([row?.host, row?.path], ['github.com', 'acme/fork']);
 });
+
+// The `call_actions` row (docs/dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check): on a
+// host whose transcript the Stop hook does not read, the merge hand-back actions of the call, read through the host's
+// own exit. A project of its own, with its dispatch log in its state folder; it needs no remote, as the row names none.
+function handBackProject(name) {
+  const dir = path.join(ROOT, name);
+  const state = path.join(ROOT, `${name}-state`);
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: state } }));
+  const log = path.join(state, 'dispatch-log.jsonl');
+  const rows = (event) => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)) : [])
+    .filter((row) => row.event === event);
+  // An OpenCode shell call, as the bridge delivers it (test/fixtures/hosts/opencode/bash-post.json).
+  const opencode = (session, command, output, { exitCode = 0, status = 'completed', agent } = {}) => hookCall(HOOK, {
+    cwd: dir, env: { ...ENV, CLAUDECODE: '', OPENCODE: '1' }, input: JSON.stringify({ hook_event_name: 'PostToolUse',
+      opencode: { version: '2.7.0' }, session_id: session, cwd: dir, tool_name: 'shell', ...(agent ? { agent_id: agent } : {}),
+      tool_input: { command }, tool_response: { output: { output, exitCode }, content: [], metadata: { status } }, tool_use_id: 'call_1' }) });
+  // Codex's PostToolUse payload of a Bash call (test/fixtures/hosts/codex/bash-post.json): the output is one string.
+  const codex = (session, command, output) => hookCall(HOOK, { cwd: dir, env: { ...ENV, CLAUDECODE: '', OPENCODE: '' },
+    input: JSON.stringify({ session_id: session, turn_id: 'turn-1', transcript_path: null, cwd: dir, hook_event_name: 'PostToolUse',
+      model: 'gpt-5.5', permission_mode: 'default', tool_name: 'Bash', tool_input: { command }, tool_response: output, tool_use_id: 'call_1' }) });
+  return { dir, log, rows, opencode, codex };
+}
+
+const HAND_BACK_LINE = 'aidrian pr auto-merge 401 --check && aidrian pr file-residuals 1450 --security --brief && git push origin HEAD && gh pr merge 12 --squash';
+const HAND_BACK_OUTPUT = 'auto-merge off for #401: it changes "AGENTS.md", which instructs AI sessions\n{"status":"brief"}\n';
+const GATE_ACTION = { kind: 'gate', pr: 401, path: 'AGENTS.md', plain: true };
+
+test('an OpenCode call that completed with exit 0 records its gate verdict, filing, push and merge in a call_actions row', async () => {
+  const p = handBackProject('handback-credited');
+  await p.opencode('ses_credit', HAND_BACK_LINE, HAND_BACK_OUTPUT);
+  const [row, ...rest] = p.rows('call_actions');
+  assert.deepEqual(rest, []);
+  assert.deepEqual({ ...row, ts: typeof row.ts }, { event: 'call_actions', ts: 'string', session_id: 'ses_credit', main_thread: true, actions: [
+    GATE_ACTION, { kind: 'filing', filing: 'file-residuals', pr: 1450, security: true, repo: null }, { kind: 'push' }, { kind: 'merge', pr: 12 },
+  ] });
+  assert.ok(Number.isFinite(Date.parse(row.ts)));
+});
+
+test('an OpenCode call that did not complete, one that exited nonzero, and a Codex call credit no filing, push or merge, and keep the gate verdict', async () => {
+  const p = handBackProject('handback-uncredited');
+  await p.opencode('ses_not_completed', HAND_BACK_LINE, HAND_BACK_OUTPUT, { status: 'error' });
+  await p.opencode('ses_nonzero', HAND_BACK_LINE, HAND_BACK_OUTPUT, { exitCode: 1 });
+  await p.codex('ses_codex', HAND_BACK_LINE, HAND_BACK_OUTPUT);
+  assert.deepEqual(p.rows('call_actions').map(({ session_id: session, actions }) => [session, actions]), [
+    ['ses_not_completed', [GATE_ACTION]], ['ses_nonzero', [GATE_ACTION]], ['ses_codex', [GATE_ACTION]],
+  ]);
+});
+
+test('a subagent`s call records main_thread false, a call with no hand-back action records no row, and Claude Code records none', async () => {
+  const p = handBackProject('handback-scope');
+  await p.opencode('ses_root', 'gh pr merge 12 --squash', 'ok', { agent: 'sub-1' });
+  assert.deepEqual(p.rows('call_actions').map(({ main_thread: main, actions }) => [main, actions]), [[false, [{ kind: 'merge', pr: 12 }]]]);
+  await p.opencode('ses_none', 'gh pr view 12', 'title');
+  await p.opencode('ses_none', 'git push --dry-run origin HEAD', 'ok');
+  // Claude Code's PostToolUse payload of a Bash call: its transcript is folded instead.
+  await hookCall(HOOK, { cwd: p.dir, env: ENV, input: JSON.stringify({ session_id: 'claude-1', transcript_path: path.join(p.dir, 'none.jsonl'),
+    cwd: p.dir, hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command: 'gh pr merge 12 --squash' },
+    tool_response: { stdout: 'ok', stderr: '', interrupted: false } }) });
+  assert.deepEqual(p.rows('call_actions').map(({ session_id: session }) => session), ['ses_root']);
+});
+
+test('a draft create beside a merge writes the draft row as before and the merge in its own row; a draft alone writes no call_actions row', async () => {
+  const p = handBackProject('handback-draft');
+  const url = 'https://github.com/acme/widgets/pull/12';
+  await p.opencode('ses_draft', 'gh pr create --draft --title t --body-file b.md', `Creating draft pull request\n\n${url}\n`);
+  assert.deepEqual(p.rows('call_actions'), []);
+  await p.opencode('ses_both', 'gh pr create --draft --title t --body-file b.md && gh pr merge 13 --squash', `${url}\n`);
+  const strip = ({ ts, ...row }) => row;
+  assert.deepEqual(p.rows('draft_opened').map(strip), ['ses_draft', 'ses_both'].map((session) =>
+    ({ event: 'draft_opened', session_id: session, main_thread: true, repo: 'acme/widgets', pr: 12 })));
+  assert.deepEqual(p.rows('call_actions').map(strip), [{ event: 'call_actions', session_id: 'ses_both', main_thread: true, actions: [{ kind: 'merge', pr: 13 }] }]);
+});

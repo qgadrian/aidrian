@@ -2639,10 +2639,15 @@ test('the push preflight judges the remote of the folder the new session starts 
   // (extensions.worktreeConfig), so the two folders of one project push to different remotes.
   const split = (setting, own, linked) => {
     const dir = path.join(setting.root, 'linked');
+    // process-proof: the start folder must be a real linked worktree, which the gate's project lookup reads as this project.
     setting.git('worktree', 'add', '-q', '-b', 'linked', dir);
+    // process-proof: git must read each worktree's own config, or both folders share one origin and nothing differs.
     setting.git('config', 'extensions.worktreeConfig', 'true');
+    // process-proof: the main checkout's own origin is the remote the gate's folder would push to.
     setting.git('config', '--worktree', 'remote.origin.url', own);
+    // process-proof: the base branch's config is read from origin's main, which no fetch made here.
     setting.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    // process-proof: the linked worktree's own origin is the remote the preflight must judge instead.
     execFileSync('git', ['-C', dir, 'config', '--worktree', 'remote.origin.url', linked]);
     return realpathSync(dir);
   };

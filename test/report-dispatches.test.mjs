@@ -475,6 +475,23 @@ test('one reader reads a repository-wide or per-remote setting once, not once a 
   assert.deepEqual(['fix/one', 'fix/two'].map((branch) => made(`config --get branch.${branch}.pushRemote`)), [1, 1], calls.join('; '));
 });
 
+test('each remote keeps its own push URL, however the reader holds a read', () => {
+  const { calls, read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/here^{commit}': says('c0ffee'),
+    'rev-parse --verify --quiet refs/heads/fix/there^{commit}': says('c0ffee'),
+    'config --get branch.fix/there.pushRemote': says('fork\n'),
+    'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
+    'rev-parse --verify --quiet refs/remotes/origin/fix/here^{commit}': says('c0ffee'),
+    'rev-parse --verify --quiet refs/remotes/fork/fix/there^{commit}': says('c0ffee'),
+  }[line] ?? (line.startsWith('rev-list --count') ? says('0\n') : null)));
+  // The remote a push URL is asked for is the last argument of the command, so a held read keyed by anything less
+  // would answer for `fork` with `origin`'s URL — and call the second branch's artifact another repository's.
+  const here = read({ branch: 'fix/here', cwd: null, repo: REPO });
+  const there = read({ branch: 'fix/there', cwd: null, repo: 'github.com/someone/fork' });
+  assert.deepEqual([here.foreign, here.pushed, there.foreign, there.pushed], [false, true, false, true]);
+  assert.ok(calls.includes('remote get-url --push fork'), calls.join('; '));
+});
+
 test('a branch that tracks a remote with no push setting pushes there', () => {
   const { read } = gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
@@ -769,6 +786,13 @@ test('a stop from a message turn never ends the dispatch that followed it', () =
   const text = textOf(summary);
   assert.match(text, /"Resumed after a message".*no stop row/u);
   assert.doesNotMatch(text, /Every dispatch ended/u);
+  // And once that turn really ends, its own stop is the one it takes: passing the message turn's stop over never
+  // leaves the turn one stop behind for the rest of the agent's run.
+  const after = summarizeDispatches([...rows, stop('ses_again', '2026-12-30T09:40:00.000Z')], {
+    sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] },
+  });
+  const closed = after.dispatches.find((run) => run.description === 'Resumed after a message');
+  assert.deepEqual([closed.ended, closed.ended_at], [true, '2026-12-30T09:40:00.000Z']);
 });
 
 test('a foreground dispatch keeps the stop of its own place, which its row is written after', () => {
@@ -822,7 +846,7 @@ const upstreamPush = (merge, mode = 'upstream', tracked = 'origin') => (line) =>
   'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
   'config --get push.default': says(`${mode}\n`),
   'config --get branch.fix/one.remote': tracked === null ? UNSET : says(`${tracked}\n`),
-  'config --get branch.fix/one.merge': merge === null ? UNSET : says(`${merge}\n`),
+  'config --get-all branch.fix/one.merge': merge === null ? UNSET : says(`${merge}\n`),
   'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
   'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
   'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
@@ -837,7 +861,9 @@ test('a branch that pushes to a differently named branch is compared with that o
 });
 
 test('a push whose destination branch no configuration resolves is unread, never the local name', () => {
-  for (const [merge, mode] of [[null, 'upstream'], ['refs/heads/published', 'nothing'], ['refs/heads/published', 'tomorrow']]) {
+  // `branch.<name>.merge` holding several values is such a destination: git refuses that push as an ambiguous upstream,
+  // and `--get` would answer with the last of them, which names a branch no push could land on.
+  for (const [merge, mode] of [[null, 'upstream'], ['refs/heads/published', 'nothing'], ['refs/heads/published', 'tomorrow'], ['refs/heads/published\nrefs/heads/other', 'upstream']]) {
     const { calls, read } = gitReader(upstreamPush(merge, mode));
     const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
     assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true], `${mode} ${merge}`);
@@ -854,7 +880,7 @@ test('a push whose remote is not the branch\'s upstream is unread, however full 
     // which is exactly what reading it would take as "pushed, nothing left".
     'config --get branch.fix/one.pushRemote': says('fork\n'),
     'config --get branch.fix/one.remote': says('origin\n'),
-    'config --get branch.fix/one.merge': says('refs/heads/published\n'),
+    'config --get-all branch.fix/one.merge': says('refs/heads/published\n'),
     'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
     'rev-parse --verify --quiet refs/remotes/fork/published^{commit}': says('c0ffee'),
     'rev-list --count refs/remotes/fork/published..refs/heads/fix/one': says('0\n'),
@@ -892,4 +918,3 @@ test('a remote that fetches branches into another namespace leaves its ref unrea
   const none = gitReader(mapped('+refs/tags/*:refs/tags/*\n')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
   assert.deepEqual([none.pushed, none.failed], [null, true]);
 });
-

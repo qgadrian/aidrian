@@ -136,8 +136,10 @@ const SAME_NAME_PUSH = new Set(['simple', 'current', 'matching']);
 // The branch a push lands on at `remote`, as the configuration states it: the branch's own name under the values of
 // `push.default` that push by name, and `branch.<name>.merge` under `upstream` and `tracking`, which push to the branch
 // whose changes this one integrates and whose name may differ. `null` where no read answered, where `push.default` is
-// a value this view does not resolve, as `nothing` is, and where `upstream` names no `merge` branch, which is a push
-// git itself refuses: the comparison is then unread rather than made against a ref of the local branch's name.
+// a value this view does not resolve, as `nothing` is, and where `upstream` names no `merge` branch or more than one,
+// each of which git itself refuses as a push: the comparison is then unread rather than made against a ref of the
+// local branch's name. `branch.<name>.merge` is read whole for that reason, since git's own `--get` answers the last of
+// several values and would name a branch no push could land on.
 // Under those two values the upstream is `branch.<name>.merge` **at `branch.<name>.remote`**, never at the push remote,
 // and git refuses a push to any other remote outright (`setup_push_upstream`: "You are pushing to remote '<name>',
 // which is not the upstream of your current branch"). So where the two remotes differ nothing is pushed at all, while
@@ -150,9 +152,9 @@ function pushBranch(branch, remote, root, git) {
   if (!['upstream', 'tracking'].includes(mode)) return null;
   const tracked = configValue(`branch.${branch}.remote`, root, git);
   if (typeof tracked !== 'string' || tracked !== remote) return null;
-  const merge = configValue(`branch.${branch}.merge`, root, git);
-  if (typeof merge !== 'string') return null;
-  const named = merge.replace(/^refs\/heads\//u, '');
+  const merge = configValues(`branch.${branch}.merge`, root, git);
+  if (!Array.isArray(merge) || merge.length !== 1) return null;
+  const named = merge[0].replace(/^refs\/heads\//u, '');
   return readableBranch(named) ? named : null;
 }
 
@@ -183,12 +185,14 @@ function remoteRepository(name, root, git) {
 
 // Which reads are the repository's own or one remote's, rather than one branch's: `push.default` and
 // `remote.pushDefault` are repository-wide, and a remote's push refspec, its fetch mapping and its push URL are that
-// remote's. The key one is held under, or null for a read whose answer is a branch's and is never shared.
-function sharedKey([first, second, third]) {
-  if (first === 'remote' && second === 'get-url') return `remote get-url ${third}`;
-  if (first !== 'config' || (second !== '--get' && second !== '--get-all')) return null;
-  const shared = third === 'push.default' || third === 'remote.pushDefault' || /^remote\..*\.(?:push|fetch)$/u.test(third);
-  return shared ? `${second} ${third}` : null;
+// remote's. The key is the whole command, never a part of it: the remote a push URL is asked for is the last argument,
+// so a key built from the first few would hold one remote's URL under every remote's read.
+function sharedKey(args) {
+  const [first, second, third] = args;
+  const shared = (first === 'remote' && second === 'get-url')
+    || (first === 'config' && (second === '--get' || second === '--get-all')
+      && (third === 'push.default' || third === 'remote.pushDefault' || /^remote\..*\.(?:push|fetch)$/u.test(third)));
+  return shared ? args.join('\n') : null;
 }
 
 // `git`, with every read sharedKey names answered once for the whole reader. Each of those settings is read while a

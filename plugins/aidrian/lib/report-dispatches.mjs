@@ -77,10 +77,14 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 // An agent resumed by a message writes a `stop` row and no `dispatch` row ([`resumed`](docs/dispatch-log.md)), so an
 // agent can hold more stops than dispatches, and the count alone hands that extra stop to the agent's next dispatch —
 // which then reads as ended at a time before it was dispatched. A **background** row is the one row a host writes at
-// the launch, so a stop stamped before that row's own `ts` ended a turn that was over before this one began and is
-// never this turn's: it is withheld. The comparison moves no stop onto another turn, it only drops one, so the single
-// reading it can get wrong is a dispatch whose row was written late enough for its own stop to precede it, reported as
-// still open — the side a dispatcher reads as "still working" and acts on by asking, not by redispatching.
+// the launch, so a stop stamped before that row's own `ts` ended a turn that was over before this one began: the walk
+// passes over it and the turn takes the next stop that could be its own, so a resumed turn that really has ended keeps
+// its own stop rather than losing it with the message turn's.
+//
+// Every stop a background row is given is therefore at or after its launch, which is the one thing the rows always say.
+// What the walk can get wrong is a row the hook wrote late enough for its own stop to precede it: that turn passes its
+// own stop over and reads as ended at the next one, or as still open where there is none — the side a dispatcher reads
+// as "still working" and acts on by asking, not by counting it done.
 //
 // A row's place is its own, by identity among the rows this view was given, so two turns dispatched in the same
 // millisecond stay two turns.
@@ -94,15 +98,18 @@ function endTimes(rows) {
     if (row.event === 'dispatch') turns.set(agentKey(row), [...(turns.get(agentKey(row)) ?? []), { at, row }]);
   }
   for (const [key, times] of stops) stops.set(key, times.sort((a, b) => a - b));
-  for (const [key, placed] of turns) turns.set(key, placed.sort((a, b) => a.at - b.at));
-  return (row) => {
-    const placed = turns.get(agentKey(row)) ?? [];
-    const place = placed.findIndex((turn) => turn.row === row);
-    const ended = stops.get(agentKey(row)) ?? [];
-    const at = place >= 0 && place < ended.length ? ended[place] : null;
-    // A background row's `ts` is its launch, so a stop older than it belongs to a turn that was already over.
-    return at !== null && row.background === true && at < placed[place].at ? null : at;
-  };
+  const ended = new Map();
+  for (const [key, placed] of turns) {
+    const times = stops.get(key) ?? [];
+    let next = 0;
+    for (const turn of placed.sort((a, b) => a.at - b.at)) {
+      // A background row's `ts` is its launch, so a stop older than it ended a turn that was already over: the walk
+      // passes over it, and this turn takes the next stop that could be its own.
+      if (turn.row.background === true) while (next < times.length && times[next] < turn.at) next += 1;
+      ended.set(turn.row, next < times.length ? times[next++] : null);
+    }
+  }
+  return (row) => ended.get(row) ?? null;
 }
 
 // What `agentId` recorded in `ledger`: `{ branches, numbers }`, each keyed by its repository and the artifact

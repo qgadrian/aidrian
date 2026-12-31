@@ -243,8 +243,10 @@ test('a local ref that says solo turns nothing on when the forge says no or cann
 test('a pointer file that does not read strictly, on the default branch or the base, keeps solo and the waiver off', (t) => {
   // The default folder on every branch is stale and says solo and allows every switch: only the pointer can refuse.
   const where = { repo: REPO, host: 'github.com' };
+  // process-proof: soloOf reads the default branch's solo from this checkout's origin ref, which the signoff row needs.
   const unset = repo(t).project();
   // The waiver's machine switch on, so the team's allow alone decides it.
+  // process-proof: git must report the local file untracked for the waiver's machine switch to read on.
   const on = repo(t, { local: { github: { unattendedWaiver: { enabled: true } } } }).project();
   assert.equal(on.localUnattendedWaiver, 'on');
   const forgeOf = (branch, pointer) => (branch === 'main'
@@ -284,6 +286,7 @@ test('a pointer file that does not read strictly, on the default branch or the b
 test('a project run reads solo as off under a pointer file on the default branch that does not read strictly', (t) => {
   // The base branch, locally and on the forge, allows project runs and says solo, from the stale default folder.
   const RUN = { ...SOLO, projectRun: { allow: true } };
+  // process-proof: teamPolicy reads projectRun.allow and solo from the base branch commit git holds locally.
   const project = repo(t, { committed: RUN }).project();
   const repository = { host: 'github.com', owner: 'acme', name: 'notes' };
   assert.equal(teamPolicy(project, repository, fakeForge({ main: RUN })).solo, true, 'no pointer: solo');

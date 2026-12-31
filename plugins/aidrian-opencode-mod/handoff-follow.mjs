@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { isAbsolute } from 'node:path';
+import { atLaunchDirectory } from './snapshot.mjs';
 
 const OWNER = /^owner: (ses_[A-Za-z0-9]+)$/u;
 
@@ -35,12 +36,14 @@ export const STARTED = 'session.execution.started';
 
 const routeKey = (route) => (route?.type === 'session' ? `session:${route.sessionID}` : String(route?.type));
 
-// At the end of each turn of the root session this terminal shows, asks once who owns its work now, then asks once
-// more for that session's owner, which may have handed off while the first answer was on its way, and moves the
-// terminal to the last one named. A start of the session's next turn, or any route change, before the answers arrive
-// moves nothing. Failures are silent. Returns the function that stops listening and cancels a pending ask, with
-// `routed(route)`, which the view calls with the route whenever it changes.
-export function handoffFollow(context, { ask = ownerOf } = {}) {
+// At the end of each turn of the root session this terminal shows, asks once who owns its work now and moves the
+// terminal there. Once moved, the terminal shows that session, so its own next end is the same path; and since it may
+// have ended already, before the terminal arrived, one lookup for it runs at once, by that same path. A start of the
+// session's next turn, or any route change, before the answer moves nothing. Only a session in this terminal's own
+// launch folder, with no workspace, is looked up: the same local boundary as the snapshot (atLaunchDirectory).
+// Failures are silent. Returns the function that stops listening and cancels a pending ask, with `routed(route)`,
+// which the view calls with the route whenever it changes.
+export function handoffFollow(context, { ask = ownerOf, local = atLaunchDirectory } = {}) {
   const none = Object.assign(() => {}, { routed: () => {} });
   const binary = context.options?.binary;
   if (typeof binary !== 'string' || !isAbsolute(binary) || typeof context.data?.on !== 'function') return none;
@@ -54,29 +57,30 @@ export function handoffFollow(context, { ask = ownerOf } = {}) {
     seen = undefined;
   }
 
-  const live = (old, token) => pending.get(old) === token && !disposed && shown(context) === old;
-
-  async function follow(old, directory, token) {
-    const first = await ask(binary, directory, old, controller.signal);
-    if (!live(old, token) || first === old) return;
-    const latest = await ask(binary, directory, first, controller.signal).catch(() => first);
-    if (!live(old, token)) return;
-    pending.delete(old);
-    followSuccessor(context, latest === old ? first : latest);
+  // One lookup for the shown root session `old`, then the move.
+  function lookup(old) {
+    if (disposed || typeof old !== 'string' || pending.has(old) || shown(context) !== old) return;
+    const session = context.data.session.get(old);
+    const where = session?.location;
+    if (!session || session.parentID != null || !local(where?.directory, where?.workspaceID)) return;
+    const token = {};
+    pending.set(old, token);
+    ask(binary, where.directory, old, controller.signal).then((id) => {
+      if (pending.get(old) !== token) return;
+      pending.delete(old);
+      if (disposed || shown(context) !== old || id === old) return;
+      // The move is this follow's own: the route watch hears of it as already seen.
+      seen = routeKey({ type: 'session', sessionID: id });
+      followSuccessor(context, id);
+      lookup(id);
+    }, () => {
+      if (pending.get(old) === token) pending.delete(old);
+    }).catch(() => {});
   }
 
   function ended(event) {
     try {
-      const old = event?.data?.sessionID;
-      if (disposed || typeof old !== 'string' || pending.has(old) || shown(context) !== old) return;
-      const session = context.data.session.get(old);
-      const directory = session?.location?.directory;
-      if (!session || session.parentID != null || typeof directory !== 'string' || !isAbsolute(directory)) return;
-      const token = {};
-      pending.set(old, token);
-      follow(old, directory, token).catch(() => {}).finally(() => {
-        if (pending.get(old) === token) pending.delete(old);
-      });
+      lookup(event?.data?.sessionID);
     } catch {
       // A hook never breaks the terminal.
     }
@@ -114,4 +118,14 @@ export function handoffFollow(context, { ask = ownerOf } = {}) {
     seen = key;
   };
   return dispose;
+}
+
+// Tells `follow` of every route change, through the reactive read OpenCode's own plugins use, since the v2.7.0 TUI API
+// has no route event. The effect lives in a root of its own, because the host runs plugin setup under no owner: the
+// returned function disposes that root, so a reload leaves no watcher behind. `solid` is { createRoot, createEffect }.
+export function routeWatch(context, follow, { createRoot, createEffect }) {
+  return createRoot((dispose) => {
+    createEffect(() => follow.routed(context.ui.router.current()));
+    return dispose;
+  });
 }

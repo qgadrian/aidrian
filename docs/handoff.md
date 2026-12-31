@@ -1019,11 +1019,12 @@ No agent runs either: the [Bash rule](hooks.md#bash-rules) `shell-init-install` 
 main session's too, and says to hand the Human the command with `!`. The session start's lines word it the same way.
 
 On OpenCode, the shell function replaces nothing: the optional cockpit, with its `binary` option set, moves its own
-terminal instead. When a turn of the root session it shows ends, it asks `aidrian handoff owner --from <that session>`,
-then once more for the session named, and opens the last one named, with a short toast saying where it went
-([Follow a background handoff](providers/opencode.md#follow-a-background-handoff)). The old session stays open. A
-terminal taken back to an old session of the chain moves to the latest owner again when that session's next turn ends;
-the start of a new turn or any route change before the answer moves nothing, and a failure is silent.
+terminal instead. When a turn of the root session it shows ends, and that session works in the terminal's own launch
+folder with no workspace, it asks `aidrian handoff owner --from <that session>` once and opens the session named, with a
+short toast saying where it went ([Follow a background handoff](providers/opencode.md#follow-a-background-handoff)).
+It then looks up the new session once the same way, in case it already handed off in turn. The old session stays open.
+A terminal taken back to an old session of the chain moves to the latest owner again when that session's next turn
+ends; the start of a new turn or any route change before the answer moves nothing, and a failure is silent.
 It is unit-tested against OpenCode's terminal plugin context, not yet verified live or inside nvim's terminal.
 
 `--install` writes the block to `~/.zshrc`, `$ZDOTDIR/.zshrc` when `ZDOTDIR` is set, or `~/.bashrc`, creating the file

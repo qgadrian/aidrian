@@ -1873,7 +1873,7 @@ guarantee there is the pairing, since a measure never draws without the phase wo
 `INTEGRATION-REVIEW` slice included: it is a slice of the plan and it is marked like one. A slice whose `status:` is
 none of the four `aidrian plan` writes counts in `total` and in `other`, never in `complete`: reading `done` as complete
 would be a guess about a word no command writes.
-<!-- aidrian:decision id=plan-row-drop-marked status=unconfirmed class=product-behaviour domain=product date=2026-12-28 pr=1361 -->
+<!-- aidrian:decision id=plan-row-drop-marked status=confirmed class=product-behaviour domain=product date=2026-12-28 pr=1361 -->
 <!-- aidrian:decision-old id=plan-row-drop-marked text="The compact surfaces say the word too, as `2/4 marked complete`: every surface says that the fraction counts the\nslices marked complete." -->
 <!-- aidrian:decision-new id=plan-row-drop-marked text="The compact surfaces have no room for that sentence and drop the word: they say `2/4 complete`, and what carries the\nguarantee there is the pairing, since a measure never draws without the phase word that reports the window." -->
 
@@ -2122,7 +2122,7 @@ nothing **however ordinary its setup** — both checkouts fetching from the one 
 branch the plan names — and the row falls back to `4/4 complete` throughout review, for the one session the plan row
 exists for. The read is bounded and its failure is safe: a read that failed, and a checkout with no origin, leave the
 repository unknown, which is a tie that cannot be established, and so no tie.
-<!-- aidrian:decision id=tie-origin-second-read status=unconfirmed class=product-behaviour domain=product date=2026-12-29 pr=1361 -->
+<!-- aidrian:decision id=tie-origin-second-read status=confirmed class=product-behaviour domain=product date=2026-12-29 pr=1361 -->
 <!-- aidrian:decision-old id=tie-origin-second-read text="The snapshot reads origin in the checkout git named for the folder it runs in, and starts no call per candidate\ncheckout, so the repository of any other checkout is **unknown**: an orchestrating session in the main checkout whose\nplan resolves to a worktree it created ([Plan progress](#plan-progress)) ties that plan to nothing, and the row keeps\nthe plan's own fraction. That costs the review measure alone, and it is the only safe direction: a pull request of the\ncheckout's repository on a same-named branch would otherwise put another task's round and finding counts under this\nplan's phase word." -->
 <!-- aidrian:decision-new id=tie-origin-second-read text="So a plan resolved through **another** checkout costs one more `git remote get-url origin`, in that checkout itself:\none read, for the one checkout a plan actually resolved through, never one per candidate checkout, and none at all\nwhere the plan resolved through the checkout origin was already read in. Without it an orchestrating session in the\nmain checkout, whose plan resolves to a worktree it created ([Plan progress](#plan-progress)), ties that plan to\nnothing **however ordinary its setup** — both checkouts fetching from the one repository, the pull request on the very\nbranch the plan names — and the row falls back to `4/4 complete` throughout review, for the one session the plan row\nexists for. The read is bounded and its failure is safe: a read that failed, and a checkout with no origin, leave the\nrepository unknown, which is a tie that cannot be established, and so no tie." -->
 

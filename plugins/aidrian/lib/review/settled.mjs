@@ -398,6 +398,9 @@ export function waivingResiduals(state, residuals) {
   const reweighed = new Set(Object.values(isObject(state?.index) ? state.index : {}).filter((entry) => isObject(entry) && tableHeld(entry)).map(where));
   if (!reweighed.size) return residuals;
   const raised = raisedOf(state);
+  // Known limits, accepted in the pull request: once a covering pass ends the hold, its line can pass as a bare residual
+  // and waive a low repeat; and an above-low body waiver an earlier version recorded in place of a table hold is not
+  // released here, but stays an ended waiver while its line remains.
   return residuals.filter((text) => !namedBy(text, raised).some((each) => reweighed.has(where(each))));
 }
 
@@ -454,6 +457,8 @@ export function recordSettled(state, prior, residuals = [], files = null) {
   const covers = (finding) => !Array.isArray(files) || files.includes(trim(finding.file));
   const weighs = (finding) => tableHeld(finding) && covers(finding);
   const reweighed = rulings.filter((finding) => weighs(finding) && !present.has(where({ title: finding.already_ruled, file: finding.file })));
+  // Known limit, accepted in the pull request: a slice not covering the file can save this ruling again after the covering
+  // slice ended it, so the hold can outlast its fix; it errs toward holding the merge.
   const carried = rulings.filter((finding) => !weighs(finding))
     .map(({ file, line, severity, settled_severity: cap, settled_by: by, accepted_by: acceptedBy, already_ruled: name }) => ({
       title: trim(name), file, ...(line ? { line } : {}), severity: severityOf(cap) ?? severity, state: 'accepted', already_ruled: trim(name), carried: true, ...(trim(by) ? { settled_by: trim(by) } : {}), ...(trim(acceptedBy) ? { accepted_by: trim(acceptedBy) } : {}),

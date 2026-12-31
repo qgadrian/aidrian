@@ -278,6 +278,8 @@ export function passInput(s, pass, stage) {
     botComments: s.botComments ?? null,
     ...(merged ? { baseMerged: { base: merged.base, from, earlierBase: merged.earlierBase, merges: merged.merges, rolledBack: (merged.rolledBack ?? []).filter((file) => files.includes(file)) } } : {}),
     // Only the ids listed to this pass show: the only ones a finding it returns may take.
+    // Known limit, accepted in the pull request: a delta pass with no file list counts as covering every file, so a push
+    // to another file can end a medium hold while the problem remains.
     priorFindings: residuals ? [...contextFindings(earlier, listed), ...recordSettled(state, prior, residuals, files)] : earlier.map((finding) => idCopy(finding, listed)),
     ...(residuals ? { acceptedResiduals: residuals } : {}),
     ...(scope ? { remerge: head } : {}),

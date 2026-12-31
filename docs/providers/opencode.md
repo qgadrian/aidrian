@@ -4759,8 +4759,15 @@ says this host has already answered and the claim does not hold on it. It starts
 then move its row. The embedded-SDK probes have no row, because the
 version they read is a pinned dependency their own run asserts, not the host of the day.
 
-The `scripts/opencode-implementation-proof.mjs` row covers both of its modes, `--delivery` and `--concurrent`:
-it reads `passed` only when both passed on that host, so move it only after running both.
+The `scripts/opencode-implementation-proof.mjs` row covers two of that script's runs only, not its default run or
+its other options. To refresh it, run both of these on the host:
+
+```bash
+node scripts/opencode-implementation-proof.mjs --delivery
+node scripts/opencode-implementation-proof.mjs --concurrent
+```
+
+The row reads `passed` only when both passed on that host, so move it only after running both.
 
 `scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
 OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with

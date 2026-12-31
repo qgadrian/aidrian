@@ -2363,15 +2363,18 @@ test('a reasonless defer the Human gave a defect or a choice reads owed, and a l
 test('a choice re-checked reopened has the accepted way out too, and the Human\'s own fix-now names --by human where the team delegates', (t) => {
   // process-proof: the printed command is run as status prints it, over a real record at two heads.
   const r = repo(t);
-  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' }), finding('F2', 'Something is broken')]);
+  recorded(t, r, [finding('F1', 'A rule to decide', { owner: 'product-manager' }), finding('F2', 'Something is broken'), finding('F3', 'Something else is broken')]);
   const later = { view: { headRefOid: LATER }, files: DECIDING };
   assert.equal(run(t, r, ['answer', '7', 'PF1', 'fix-now', '--by', 'human'], { files: DECIDING }).code, 0);
   assert.equal(run(t, r, ['answer', '7', 'PF2', 'fix-now', '--by', 'human'], { files: DECIDING }).code, 0);
-  for (const id of ['PF1', 'PF2']) assert.equal(run(t, r, ['recheck', '7', id, 'reopened'], later).code, 0);
+  // A session's fix-now is no answer of the Human's, so where the team delegates, the product manager may replace it.
+  assert.equal(run(t, r, ['answer', '7', 'PF3', 'fix-now'], { files: DECIDING }).code, 0);
+  for (const id of ['PF1', 'PF2', 'PF3']) assert.equal(run(t, r, ['recheck', '7', id, 'reopened'], later).code, 0);
   const owed = status(t, r, later);
   assert.deepEqual(owed.json.owed.map(({ accepted }) => accepted), [
     "aidrian pr product-feedback answer 7 PF1 defer --by human --reason '<why it is accepted unfixed>'",
     "aidrian pr product-feedback answer 7 PF2 defer --by human --reason '<why it is accepted unfixed>'",
+    "aidrian pr product-feedback answer 7 PF3 defer --by product-manager --reason '<why it is accepted unfixed>'",
   ]);
   for (const { id, accepted } of owed.json.owed) {
     const words = accepted.replace('aidrian pr product-feedback ', '').replace("'<why it is accepted unfixed>'", 'PLACEHOLDER').split(' ');

@@ -114,8 +114,9 @@ test('a dispatch ends only from a stop of its own place among its agent\'s turns
   assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z')), [['One turn', true, '2026-12-30T09:30:00.000Z']]);
   // The hook sent it back, so that stop ended nothing and the turn is still the dispatcher's to wait on.
   assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z', { sent_back: true, sent_back_for: ['background'] })), [['One turn', false, null]]);
-  // Two turns and one stop: the oldest turn took it, and the resumed turn has none of its own. This is a count of the
-  // rows the hooks wrote, so a host that writes a row late changes nothing about it.
+  // Two turns and one stop: the oldest turn took it, that stop being inside its own window, and the resumed turn has
+  // none of its own. A stop outside every window is given to no turn at all, so a count of the rows is the floor of
+  // how many turns read as unended, never the whole of it.
   const again = dispatch('ses_one', 'Another turn', '2026-12-30T10:00:00.000Z', { resumed: true });
   assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z'), again), [
     ['Another turn', false, null],
@@ -810,6 +811,21 @@ test('a dispatch whose row the hook wrote late takes no stop of the turn after i
   const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
   assert.deepEqual([turns['Second turn'].ended, turns['Second turn'].ended_at], [true, '2026-12-30T09:30:00.000Z']);
   assert.deepEqual([turns['First turn, row written late'].ended, turns['First turn, row written late'].ended_at], [false, null]);
+});
+
+test('a stop stamped in the same millisecond as the next launch settles neither turn', () => {
+  // The tie between the two bounds: the stop is as much the first turn's end as the second turn's, and no row tells
+  // them apart, so neither takes it — least of all the turn that has not stopped.
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
+    stop('ses_again', '2026-12-30T09:20:00.000Z'),
+    dispatch('ses_again', 'Second turn', '2026-12-30T09:20:00.000Z', { resumed: true }),
+  ];
+  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
+  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
+  assert.deepEqual([turns['First turn'].ended, turns['Second turn'].ended], [false, false]);
+  assert.deepEqual([turns['First turn'].ended_at, turns['Second turn'].ended_at], [null, null]);
 });
 
 test('a foreground dispatch keeps the stop of its own place, which its row is written after', () => {

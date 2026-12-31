@@ -66,13 +66,15 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 
 // When each dispatch ended, or null when no stop of its agent was its own.
 //
-// **A count of rows, and one comparison that can only withhold a stop.** A dispatch takes the stop of its own place
-// among its agent's dispatch rows: the oldest dispatch takes the oldest stop, the next the next, and a dispatch past
-// the last stop has none. So an agent with fewer stops the hook did not
-// [send it back](docs/hooks.md#send-back-causes) at than dispatch rows has exactly that many turns no stop ended, and
-// they are its newest — which is the turn a dispatcher is waiting on. A host writes a foreground call's `dispatch` row
-// once the call is over, so its own stop is older than the row by design and no time here is read against it; how many
-// rows there are is a fact no lateness changes.
+// **A count of rows, and bounds that can only withhold a stop.** A dispatch takes the stop of its own place among its
+// agent's dispatch rows: the oldest dispatch takes the oldest stop, the next the next, and a dispatch past the last
+// stop has none. So an agent with fewer stops the hook did not
+// [send it back](docs/hooks.md#send-back-causes) at than dispatch rows has at least that many turns no stop ended, the
+// newest among them — which is the turn a dispatcher is waiting on. It can be more, and an older turn can be one of
+// them: a stop outside a background turn's own window below is given to no turn at all, so the agent keeps a stop this
+// view hands to nobody. A host writes a foreground call's `dispatch` row once the call is over, so its own stop is
+// older than the row by design and no time here is read against it; how many rows there are is a fact no lateness
+// changes.
 //
 // An agent resumed by a message writes a `stop` row and no `dispatch` row ([`resumed`](docs/dispatch-log.md)), so an
 // agent can hold more stops than dispatches, and the count alone hands that extra stop to the agent's next dispatch —
@@ -81,10 +83,10 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 // passes over it and the turn takes the next stop that could be its own, so a resumed turn that really has ended keeps
 // its own stop rather than losing it with the message turn's.
 //
-// Every stop a background row is given is therefore inside its own window: at or after its launch, and before the next
-// launch of that agent, since one agent runs one turn at a time. Both bounds only ever withhold a stop, so a row the
-// hook wrote late enough for its own stop to precede it reads as a dispatch still open rather than taking a stop that
-// is not its own — the side a dispatcher reads as "still working" and acts on by asking, not by counting it done.
+// Every stop a background row is given is therefore inside its own window: after its launch, and before the next launch
+// of that agent, since one agent runs one turn at a time. Both bounds only ever withhold a stop, so a row the hook wrote
+// late enough for its own stop to precede it reads as a dispatch still open rather than taking a stop that is not its
+// own — the side a dispatcher reads as "still working" and acts on by asking, not by counting it done.
 //
 // A row's place is its own, by identity among the rows this view was given, so two turns dispatched in the same
 // millisecond stay two turns.
@@ -108,10 +110,12 @@ function endTimes(rows) {
         ended.set(turn.row, next < times.length ? times[next++] : null);
         return;
       }
-      // A background row's `ts` is its launch, so a stop older than it ended a turn that was already over: the walk
+      // A background row's `ts` is its launch, so a stop at or before it ended a turn that was already over: the walk
       // passes over it. One agent runs one turn at a time, so a stop at or after the next launch is that turn's, and a
-      // background row left with no stop of its own window takes none rather than the next turn's.
-      while (next < times.length && times[next] < turn.at) next += 1;
+      // background row left with no stop of its own window takes none rather than the next turn's. Both bounds leave a
+      // stop stamped in the same millisecond as a launch to neither turn: it is as much the one ending as the one
+      // starting, and the rows hold nothing that tells them apart.
+      while (next < times.length && times[next] <= turn.at) next += 1;
       const until = sorted[index + 1]?.at ?? Infinity;
       const own = next < times.length && times[next] < until;
       ended.set(turn.row, own ? times[next++] : null);

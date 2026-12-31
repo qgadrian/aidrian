@@ -51,8 +51,10 @@ needs no change to the run. Only the quoting changes; the value given is always 
 ## What it does, and does not do
 
 - A product-manager item is marked with this read, and owed nothing, when the earlier read found it, no input of this
-  read matched **that item**, and nobody has decided it. The match is on the item, not the title: where two items carry
-  one title it takes the first, so a read returning that title can leave the first and mark the second.
+  read matched **that item**, and nobody has decided it. The match is on the item, not the title. A run records one
+  item a title, so a title the items file gives twice is one item at the higher kind; only a record written before
+  that can hold two items with one title, and there the match takes the first, so a read returning that title can
+  leave the first and mark the second.
   `status` leaves it out, and `items --json` gives its `state` as `superseded` with the
   read under `superseded`, so the comment and the reply can tell a superseded read from the live one. The `head` there
   is the one given as `--read-head`, which the record ties to no patch, and the mark carries no base either, so it says

@@ -183,6 +183,7 @@ const IGNORED = {
   stepProblems: 'the step acceptances inside the CLI\'s review-record judgement',
   waiverProblems: 'the waivers inside that same judgement',
   outcomeProblems: 'the outcome sentences inside that same judgement',
+  headProblem: 'the head comparison outcomeProblems starts from, inside that same judgement',
   owedProblem: 'what the record says is owed, inside that same judgement',
   headEntryProblem: 'why the head\'s own config could not be read, inside the head-policy row\'s judgement',
   closingProblems: 'the CLI\'s wrapper over closingTextsProblems and forgeClosingProblems, which the closing-words row names',

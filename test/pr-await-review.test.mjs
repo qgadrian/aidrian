@@ -1227,6 +1227,7 @@ test('aidrian pr prints its usage for an unknown action, and await-review report
     '       aidrian pr checks [PR] [-R OWNER/REPO] [--head SHA] [--wait] [--timeout-sec N]',
     '               [--interval-sec N] [--json]',
     '       aidrian pr ready-wait PR [-R [HOST/]OWNER/REPO] [--timeout-sec N] [--interval-sec N]',
+    '       aidrian pr reviewed-head PR [--repo [HOST/]OWNER/NAME]',
     '       aidrian pr auto-merge [PR] [--json] [--check] [--standalone]',
     '       aidrian pr resolve URL|NUMBER',
     '       aidrian pr disposition --severity S [--likelihood L --affects A] [--cost C] [--cites RULE]',

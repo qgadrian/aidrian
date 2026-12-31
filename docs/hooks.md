@@ -1384,6 +1384,21 @@ hook. It reads the ready calls the ready hold reads, and decides in this order:
    and the draft was not just opened. The times are GitHub's; only the 30 seconds is read against this machine's clock, and
    an edit time ahead of it by more than that runs. A check that started after the change lifts the hold, and so does the
    end of the 30 seconds, for a project with no check that runs on an edit; the deny says when.
+5. With nothing else holding it, a draft is held when its review record on this machine certifies no review of the head
+   gh gives: ready says the review covered the head, and green checks do not show that. The record certifies the head
+   only when its last outcome is on that head and is `received` or `none_needed`, or `round_limit` with a completed
+   pass on that head (`coverageProblem` in `lib/pr-auto-merge.mjs`): a result an attest or a finished stage recorded
+   there, with its count of findings. A round entry alone is not one, since a round opens before its passes run and
+   stays when a dispatched agent never attests. Every other status, an unknown one included, is held: `too_large` and
+   `error` record the head they tried and review nothing. The test is the outcome itself, never
+   the gate's reason `review`, which also holds a `none_needed` review the team keeps for the Human. The merge gate's
+   own comparison, `headProblem`, stays the head alone, and the gate judges the status apart. No record, one it cannot
+   read, or one of another user runs: a person's ready in a project that runs no review engine is theirs. The deny names
+   `aidrian pr reviewed-head <n>`, the same test as a command, which exits 0 when the record certifies the head, 2 for
+   any other outcome, one of another head, or no record, and 3 when a read fails. It is the last step of each ready list
+   in the `pr-product-feedback` skill's `references/in-a-flow.md`, § Before `gh pr ready` and the project run's
+   § Before marking it ready, after the product feedback clears, so a fix that feedback pushed is covered too. The ready
+   step reads it wherever this rule does not run.
 
 Every deny names the route: wait until every check reports, then mark it ready with `gh pr ready <n>` in a separate call.
 For a pending check the wait is `gh pr checks <n> --watch`. For a change no check has started since, and for an edit and a
@@ -1392,8 +1407,13 @@ before and returns at once, and sessions sent `gh pr ready` again after it, refu
 A check that finished and failed does not hold the draft; the review reads it.
 
 `aidrian pr ready-wait <PR> [-R [HOST/]OWNER/REPO] [--timeout-sec N] [--interval-sec N]` reads the view this rule reads every
-5 seconds, by default, until the rule would hold nothing: no check pending, and a check started since the last change or
-the 30 seconds past. It marks nothing ready. It exits 0 when the draft may be marked ready, or is not a draft; 2 when it is
+5 seconds, by default, until items 3 and 4 would hold nothing: no check pending, and a check started since the last change
+or the 30 seconds past. It marks nothing ready, and it does not wait on the review record of item 5: its exit 0 is
+clear of CI only. Once CI is clear, it asks item 5 once, with no network call. When this machine's review record does not
+cover the head, its clear line says so, and names a review round, then `aidrian pr reviewed-head <n>` until it exits 0,
+then `gh pr ready <n>`. For another repository, the line adds `--repo`, with the host kept for one not on github.com. With
+no record, as for a pull request reviewed by hand, item 5 lets the ready run, so the line names only `gh pr ready <n>`:
+`reviewed-head` exits 2 on no record. It exits 0 when CI no longer holds the draft, or it is not a draft; 2 when it is
 still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error, a
 view gh cannot read, or a pull request that is merged or closed ([A closed pull request](review.md#a-closed-pull-request)). A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
 time left of the one deadline, and the last sleep is cut short so the last poll reads with 2 seconds left: a run ends by

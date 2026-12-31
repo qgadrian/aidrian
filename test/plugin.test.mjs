@@ -2362,6 +2362,9 @@ test('each flow runs product feedback after its draft opens, and status and its 
     const recheck = step.indexOf('re-check when only that is owed');
     assert.ok(status !== -1 && status < ready, `${name} runs status before gh pr ready`);
     assert.ok(recheck > status && recheck < ready, `${name} names the re-check, then marks ready`);
+    // The coverage check runs last: a fix the feedback steps pushed moves the head after any earlier read.
+    const covered = step.indexOf('aidrian pr reviewed-head <n>');
+    assert.ok(covered > recheck && covered < ready, `${name} runs the coverage check after the feedback, then marks ready`);
     assert.match(step, /§ Before `gh pr ready`/u, `${name} follows the flow reference`);
     assert.match(step, /On exit 0, mark it ready|on exit 0, mark it ready/u, `${name} marks ready only on exit 0`);
   }
@@ -2399,6 +2402,14 @@ test('each flow runs product feedback after its draft opens, and status and its 
   assert.ok(order.every((at, i) => at !== -1 && (i === 0 || at > order[i - 1])), `the ready step's order: ${order}`);
   assert.match(before, /In an unattended run, ask nothing: the draft stays a draft, and the report lists each question/u);
   assert.match(before, /`opted_out`/u);
+  // Both ready lists end on the coverage check, after the feedback clears, and none marks ready on status alone.
+  for (const [list, cleared] of [[between(flow, '## Before `gh pr ready`', 'A product choice is the Human'), 'leave the draft'],
+    [between(flow, '### Before marking it ready', '`answer`, `recheck`, and `post` exit 3'), 'Exit 3: leave the draft']]) {
+    const coverage = list.indexOf('run `aidrian pr reviewed-head <n>`');
+    assert.ok(coverage !== -1 && coverage > list.indexOf('Then run `status` again') && coverage > list.indexOf(cleared), list);
+    assert.doesNotMatch(list.slice(0, coverage), /Exit 0: mark it ready/u, 'status exit 0 goes on to the coverage check');
+    assert.match(list.slice(coverage), /Exit 2: [^.]*run [^.]*review round on (?:it|this head), then this section again from step 1/u);
+  }
   assert.match(skill('pr-product-feedback/SKILL.md'), /\[references\/in-a-flow\.md\]\(references\/in-a-flow\.md\)/u);
   assert.match(skill('autopilot/SKILL.md'), /each open product choice of the pull request's product feedback, with its command, and that this machine opted out/u);
 });

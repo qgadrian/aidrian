@@ -39,14 +39,19 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 
 ## Before `gh pr ready`
 
-1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: mark it ready as the flow says.
+1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: go to step 5.
 2. Exit 2 with `reason` `not_rechecked`, so only fixes not re-checked are owed: run the `pr-product-feedback` skill on
    `<n>` with no `--full`. That is its re-check run: it walks only the fixed items and records each as confirmed or
-   reopened. Then run `status` again, and mark it ready only on exit 0.
+   reopened. Then run `status` again, and go to step 5 only on exit 0.
 3. Exit 2 with `reason` `stale_read`: the read a project run's session handed over is of an earlier diff. Run the skill
    on `<n>` and answer what it found, as § After the draft opens says, then `status` again.
 4. Any other non-zero exit, or reopened after the re-check: leave the draft. Report what is owed, each item by its
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
+5. Last, once the feedback is clear, run `aidrian pr reviewed-head <n>`, the coverage check. Green checks say nothing of
+   whether the review covered this head, and ready says it did. A fix the steps above pushed moves the head, so this
+   step always comes after them. Exit 0: the review record certifies this head, so mark it ready as the flow says.
+   Exit 2: no review covered this head, so run a review round on it, then this section again from step 1.
+   Exit 3: it stays a draft; report the line.
 
 A product choice is the Human's, unless `decided_by` is `product-manager`, as § After the draft opens says.
 `status --json` says where that decision can be recorded from, as `human_answer`, so no session has to guess:
@@ -119,10 +124,10 @@ other finding, by the `orchestration` skill's § 4, and push the fix with the ne
 
 ### Before marking it ready
 
-1. Run `status <n> --json`. Exit 0: mark it ready.
+1. Run `status <n> --json`. Exit 0: go to step 5.
 2. Exit 2 with `reason` `stale_read` or `not_run`; or `not_rechecked` with `decided_by` `product-manager`, an owed item whose
    `source` is `product-manager`, and its fix pushed: hand over the read again, as § Hand over the read says, with the
-   re-checks. Then run `status` again, and mark it ready only on exit 0.
+   re-checks. Then run `status` again, and go to step 5 only on exit 0.
    A read, its verdicts, and its re-checks count only for the head and the base branch they were handed over for. After
    any later push, a merge of the base included, run this section again, from step 1, before the ready mark or the merge.
 3. Any other exit 2, a `persona` fix still owed included, or a fix reopened: leave the draft, and record the result `pr_open` with the stop
@@ -131,6 +136,9 @@ other finding, by the `orchestration` skill's § 4, and push the fix with the ne
    attend, then `gh pr ready <n>`. The pull request body gets one plain line, through `pr-write`:
    "Product feedback: owed, for the Human, before this leaves draft", with no local path or state folder.
 4. Exit 3: leave the draft and report the line.
+5. Last, once the feedback is clear, run `aidrian pr reviewed-head <n>`, the coverage check of § Before `gh pr ready`
+   step 5. Exit 0: mark it ready. Exit 2: run the issue's review round on this head, then this section again from step 1.
+   Exit 3: leave the draft and report the line.
 
 `answer`, `recheck`, and `post` exit 3 in an issue session, and say so: never work around that.
 Never mark it ready while `status` says owed, whatever a ready call does here: record the stop instead, as step 3 says.

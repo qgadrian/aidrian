@@ -175,6 +175,8 @@ async function registerAll(context, seams) {
       if (hook === BLOCKING_HOOK) guardHook = accepted;
     }
   }
+  // Read by the notice for a removed installed copy: with the blocking hook in, its missing scripts refuse every guarded call.
+  runner.guarded = guardHook;
   const setup = newGuardSetup();
   // The identifier reaches a shell only once this setup published it, below, so a callback registered before that is
   // known hands out nothing in the meantime, and never anything for a setup that published nothing at all.

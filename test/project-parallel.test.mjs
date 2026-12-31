@@ -491,6 +491,7 @@ test('a project handoff without machine consent starts no background driver', (t
 // An issue session the driver started is no successor of the driver: an exit before the background hold, whether it
 // prints continue: none or arms a clear, keeps the driver working rather than stop it as owned elsewhere.
 test('a driver whose last start is its own issue\'s session is not told another session owns its work', (t) => {
+  // process-proof: the exception reads a real run ledger and driver mark, which only a started issue of a live run writes.
   const fx = runFixture(t, parallel(1, { config: { session: { handoff: { continue: 'background' } } } }));
   assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
   assert.equal(readStarted(fx.store, DRIVER)?.id, STARTED[0].id, 'the driver\'s last start record is the issue\'s');

@@ -2731,7 +2731,7 @@ test('a session whose folder is a symlink into a sibling project starts nothing 
 test('a session whose folder opens another continuation store than the gate\'s starts nothing', (t) => {
   const setting = setup(t, { mode: 'auto' });
   const linked = path.join(setting.root, 'linked');
-  // process-proof: the start folder must be a real linked worktree, which the gate's project lookup reads as this project.
+  // process-proof: the store check reads the config of a real linked worktree, which git lists as this project's checkout.
   setting.git('worktree', 'add', '-q', '-b', 'linked', linked);
   const config = JSON.parse(readFileSync(path.join(linked, '.aidrian/config.json'), 'utf8'));
   writeFileSync(path.join(linked, '.aidrian/config.json'), JSON.stringify({ ...config, state: { dir: path.join(setting.root, 'other-state') } }));

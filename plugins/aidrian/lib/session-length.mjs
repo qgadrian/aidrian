@@ -333,12 +333,13 @@ export const sampleUsage = (sample, first) => ({
 // The figure the Stop hook records for a display after a settled idle, from the usage its decision read, the handoff it
 // decided with, and the marker's text as this stop left it: handoffStatus's { ratio, breakEven, level, nextRatio,
 // context, ceiling }, and `at`, an ISO time. Null with no call or no first call's context, where no ratio is computable;
-// a first measured at 0 is a value, as savedFirst reads it. Display data only: it is kept in its own file (shownPath),
-// which no decision reads.
+// a first measured at 0 is a value, as savedFirst reads it. A fresh session that costs nothing, a first of 0 with a B of
+// 0, makes the ratio infinite, which JSON cannot hold: it is recorded as null, an unbounded ratio, and the level stays
+// what handoffStatus gave, due. Display data only: it is kept in its own file (shownPath), which no decision reads.
 export function shownStatus(usage, handoff, markerText, at) {
   if (!(usage?.calls > 0) || !Number.isSafeInteger(usage.first) || usage.first < 0) return null;
   const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, markerText);
-  return { ratio, breakEven, level, nextRatio: next, context, ceiling, at };
+  return { ratio: Number.isFinite(ratio) ? ratio : null, breakEven, level, nextRatio: next, context, ceiling, at };
 }
 
 function reminder(handoff, marker, tokens, cost, continuation) {

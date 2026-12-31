@@ -335,7 +335,8 @@ function recordedFigure(text) {
   if (shown === null || typeof shown !== 'object' || Array.isArray(shown)) return null;
   const { ratio, breakEven, level, nextRatio, context, ceiling, at } = shown;
   const resume = recordedResume(shown.resume);
-  const valid = finite(ratio) && ratio >= 0 && (breakEven === null || finite(breakEven)) && isLevel(level) &&
+  // A null ratio is an unbounded one (session-length.mjs shownStatus).
+  const valid = (ratio === null || (finite(ratio) && ratio >= 0)) && (breakEven === null || finite(breakEven)) && isLevel(level) &&
     finite(nextRatio) && finite(context) && (ceiling === null || finite(ceiling)) && resume !== null &&
     typeof at === 'string' && ISO_TIME.test(at);
   return valid ? { ratio, breakEven, level, nextRatio, context, ceiling, resume, at } : null;

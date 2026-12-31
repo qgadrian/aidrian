@@ -19,15 +19,17 @@ export const isLevel = (level) => typeof level === 'string' && Object.hasOwn(LEV
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 // The snapshot's `handoff` as one segment, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, or '' with no ratio
-// above 0. A level the table does not name, or a ratio that is no number, also gives '': the level may come from a
+// above 0. A null ratio is an unbounded one, as for a fresh session that costs nothing (session-length.mjs
+// shownStatus, and JSON's spelling of an infinite ratio), and shows as `∞x`. A level the table does not name, or a ratio that is no number, also gives '': the level may come from a
 // file the Stop hook wrote (docs/handoff.md#the-snapshot), and a segment that cannot be read is none. An armed chain
 // shows as `armed <chain>/<maxChain>` while it is within a counted limit, else as `armed <chain>`, as for a maxChain of
 // "unlimited", the words the Claude mod's status line uses (aidrian-claude-mod/lib/format.mjs armedWords).
 export function handoffSegment(handoff) {
-  if (!(typeof handoff?.ratio === 'number' && handoff.ratio > 0) || !isLevel(handoff.level)) return '';
+  const { ratio } = handoff ?? {};
+  if (!(ratio === null || (typeof ratio === 'number' && ratio > 0)) || !isLevel(handoff.level)) return '';
   const worth = typeof handoff.breakEven === 'number' ? `worth it if ${Math.floor(handoff.breakEven) + 1}+ calls left` : '';
   const { chain, maxChain } = handoff;
   const within = isCount(maxChain) && chain <= maxChain;
   const armed = handoff.continueArmed === true && isCount(chain) ? ` · armed ${within ? `${chain}/${maxChain}` : chain}` : '';
-  return `${LEVEL_WORDS[handoff.level](`${handoff.ratio.toFixed(1)}x`, worth)}${armed}`;
+  return `${LEVEL_WORDS[handoff.level](ratio === null ? '∞x' : `${ratio.toFixed(1)}x`, worth)}${armed}`;
 }

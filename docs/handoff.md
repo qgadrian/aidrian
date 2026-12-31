@@ -1544,7 +1544,10 @@ counts folder (`shownPath` and `shownStatus` in `lib/session-length.mjs`, from t
 the marker is, as a new owner-only temporary file renamed over it. The figure comes from the whole history read when
 that read succeeded, else from the one call the sample is priced as, with the same B; `resume` is that B,
 `{ tokens, source, samples }`, and the level is the one the marker as this stop left it gives, so right after a firing
-it reads `reminded`. The Stop hook never rewrites the marker for the figure, so a display write of one stop cannot undo
+it reads `reminded`. A fresh session that costs nothing, a first call's context of 0 with a measured B of 0, makes the
+ratio unbounded: the record holds `ratio: null` at level `due`, and the line shows `∞x`. `at` is the time the stop
+started, and a stop writes or removes the file only when the figure in it is not from a later idle. The Stop hook
+never rewrites the marker for the figure, so a display write of one stop cannot undo
 a decision another stop of the session recorded in between, and a recorded figure changes no reminder. Claude Code and
 Codex record nothing and keep pricing from `--transcript`. A sample-priced session with no known first call's context
 records no figure, and removes the file, so the snapshot shows none rather than a stale one; `mode: "off"` records

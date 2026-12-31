@@ -450,6 +450,24 @@ test('without --transcript the handoff is the Stop hook`s recorded figure, in th
   assert.deepEqual(env.run(['--session', ID, '--transcript', transcript]).json.handoff, priced);
 });
 
+// A fresh session that costs nothing: a first call's context of 0 and a measured B of 0, through the real Stop hook as
+// OpenCode calls it, then the snapshot. The ratio is unbounded, so the record must still be one the snapshot reads.
+test('a zero fresh-session baseline is recorded as an unbounded ratio at due, and the line shows it', async (t) => {
+  const env = setup(t, { config: { session: { handoff: { maxTokens: 0 } } } });
+  const samples = Array.from({ length: 5 }, (_, index) => ({ session: `z-${index}`, tokens: 0, at: Date.now() - 60_000 }));
+  mkdirSync(env.projectState(), { recursive: true, mode: 0o700 });
+  writeFileSync(path.join(env.projectState(), 'resume-tokens.json'), JSON.stringify({ samples }));
+  countsOf(env);
+  const input = JSON.stringify({ hook_event_name: 'Stop', session_id: ID, cwd: env.dir, stop_hook_active: false, opencode: {},
+    context_sample: { tokens: 50_000, boundary: null, model: 'local/probe', first: 0 } });
+  assert.equal((await hookCall(HOOK, { input, cwd: env.dir, env: env.env })).status, 2, 'the cost trigger fires');
+  const { handoff, errors } = env.run(['--session', ID]).json;
+  assert.deepEqual([handoff?.ratio, handoff?.level, handoff?.resume], [null, 'due', { tokens: 0, source: 'measured', samples: 5 }]);
+  assert.ok(handoff.breakEven > 0, 'with a break-even');
+  assert.equal(errors.includes('handoff'), false);
+  assert.match(env.run(['--session', ID, '--line']).stdout, /^∞x · handoff worth it if \d+\+ calls left\n$/u);
+});
+
 test('no marker, none recorded, or a record that fails its checks shows no handoff and is no error; mode off is quiet', (t) => {
   const env = setup(t);
   const read = () => env.run(['--session', ID]).json;

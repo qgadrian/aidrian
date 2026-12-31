@@ -232,6 +232,7 @@ test('the fixture stops a fake codex still running as its test ends before it re
   const note = path.join(notes, 'exit');
   let pid;
   await t.test('a test that leaves its fake codex running', (inner) => {
+    // process-proof: only the fixture's own folder and cleanup show that the removal waits for a detached fake to end.
     const fx = runFixture(inner, { init: false });
     const fake = fakeCodex(inner, fx.bin, { event: 'none', tool: false, exitNote: note });
     const fd = openSync(path.join(fx.root, 'fake.log'), 'w');

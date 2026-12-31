@@ -1184,7 +1184,7 @@ export function walkCommands(command, cwd, { enters = null, physicalOverrides = 
       } else if (mode.kind !== 'none') {
         if (mode.kind === 'stdin' && inputs.length > 0) {
           for (const body of inputs) if (!nested(body, folder, chained)) unread.push(body);
-        } else if (mode.kind === 'unknown') unread.push(inputs.join('\n') || piped(index) || 'unknown shell execution');
+        } else if (mode.kind === 'unknown') unread.push(inputs.join('\n') || piped(index) || 'shell execution mode unresolved');
         else unread.push(piped(index));
       }
       if (unread.length) entry.unread = unread.join('\n');

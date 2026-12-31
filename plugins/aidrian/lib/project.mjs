@@ -346,7 +346,7 @@ export function configFiles(project) {
 }
 
 // The config.json path, from the project root, that `commit` names through its own `.aidrian.json`, or the default
-// folder's when that commit has none; null when its `.aidrian.json` cannot be read or names no usable folder. What a
+// folder's when that commit has none; null when its `.aidrian.json` cannot be read, names no usable folder, or holds a key besides `dir`. What a
 // working copy's `.aidrian.json` says, committed later or never, cannot move a lookup at the base branch. Throws when
 // git does not answer, stopped by a timeout or the like, or cannot read a file the commit does have. 128 on the list is
 // git saying there is no such commit here. `git` gives each read's options, asked for before each one, so a hook's two
@@ -366,6 +366,8 @@ export function committedConfigFile(project, commit, git = () => undefined) {
     return null;
   }
   // The commit's own text, with no read of this disk: what the working tree holds at that name cannot change the answer.
+  // A key besides `dir` makes it unusable, as strictConfigPathIn reads it.
+  if (unknownPointerKey(raw) !== undefined) return null;
   const dir = joinedInside('', raw?.dir);
   return dir ? `${dir}/config.json` : null;
 }
@@ -412,6 +414,10 @@ export function configPathIn(read) {
   return `${(isObject(raw) ? joinedInside('', raw.dir) : null) ?? DEFAULT_DIR}/config.json`;
 }
 
+// Only `dir` belongs in the pointer, as a checkout's own read holds it (folderDir): the first other key of the parsed
+// `.aidrian.json` `raw`, or undefined.
+const unknownPointerKey = (raw) => (isObject(raw) ? Object.keys(raw).find((key) => key !== 'dir') : undefined);
+
 // configPathIn for a reader that must not fall back to the default folder: an `.aidrian.json` that is there but does not
 // parse, names no usable folder, or names one with no config.json throws. No `.aidrian.json` is still the default folder.
 export function strictConfigPathIn(read) {
@@ -423,8 +429,7 @@ export function strictConfigPathIn(read) {
   } catch (error) {
     throw new Error(`${OVERRIDE}: invalid JSON (${error.message})`);
   }
-  // Only `dir` belongs in the pointer, as a checkout's own read holds it (folderDir): any other key is an error here.
-  const unknown = isObject(raw) ? Object.keys(raw).find((key) => key !== 'dir') : undefined;
+  const unknown = unknownPointerKey(raw);
   if (unknown !== undefined) throw new Error(`${OVERRIDE}: unknown key ${JSON.stringify(unknown)}`);
   const dir = isObject(raw) ? joinedInside('', raw.dir) : null;
   if (!dir) throw new Error(`${OVERRIDE}: "dir" must be a relative folder inside the project`);

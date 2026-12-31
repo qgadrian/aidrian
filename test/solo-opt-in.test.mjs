@@ -169,7 +169,7 @@ test('solo on the base branch, with no local setting, turns each of the three sw
   const log = logPath(project, loadConfig(project).config);
   mkdirSync(path.dirname(log), { recursive: true });
   writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-03T14:30:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
-  assert.deepEqual(guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: fakeForge(), startedAt: Date.now() }), { allow: true, note: '', route: '' });
+  assert.deepEqual(guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: fakeForge(), startedAt: 0, now: () => 0 }), { allow: true, note: '', route: '' });
   // Through a pull request number, as aidrian pr settle reads it.
   assert.equal(prSolo(project, 5, { forge: fakeForge() }), true);
   // The base read on the forge is the pull request's, besides the default branch: both must commit it.
@@ -317,7 +317,7 @@ test('a project run reads solo as off under a pointer file on the default branch
 
 // Why an explicit sign-off switch needs no forge pointer read: a local "on" returns from machineSwitch before the solo
 // read is called, and the team's review.unattendedSignoff.allow comes from the base commit this checkout fetched, whose
-// pointer the review step reads strictly. committedConfigFile gives null for a pointer that does not parse, and the
+// pointer the review step reads strictly. committedConfigFile gives null for a pointer that does not parse or holds a key besides `dir`, and the
 // step's hold (in-force.mjs holdToBase) refuses before any ruling is weighed.
 test('an explicit sign-off switch reads the base commit\'s pointer strictly and never the forge\'s', (t) => {
   const commitPointer = (dir, text) => {
@@ -331,10 +331,13 @@ test('an explicit sign-off switch reads the base commit\'s pointer strictly and 
   };
   // A broken pointer in the base commit: the hold refuses, so no ruling is weighed, whatever the local switch says.
   // process-proof: the hold reads the base commit's pointer through git, which a broken one must be committed in.
-  const broken = repo(t, { local: { unattendedSignoff: 'on' } });
-  commitPointer(broken.dir, '{ "dir": ');
-  assert.equal(broken.project().localUnattendedSignoff, 'on');
-  assert.throws(() => holdToBase(broken.project(), null, { repo: REPO, base: 'main' }), /project folder differs from acme\/notes main/u);
+  // A pointer with a valid `dir` and an unknown key is refused the same way, as the strict read refuses it.
+  for (const [name, text] of [['invalid JSON', '{ "dir": '], ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true })]]) {
+    const broken = repo(t, { local: { unattendedSignoff: 'on' } });
+    commitPointer(broken.dir, text);
+    assert.equal(broken.project().localUnattendedSignoff, 'on', name);
+    assert.throws(() => holdToBase(broken.project(), null, { repo: REPO, base: 'main' }), /project folder differs from acme\/notes main/u, name);
+  }
   // A valid pointer in the base commit: the ruling counts on the base's allow and the local "on" alone, and the forge,
   // whose pointer is broken here, is never read.
   // process-proof: the hold and baseReviewAt read the committed config at the base tip through git.

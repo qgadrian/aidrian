@@ -1076,6 +1076,8 @@ change a remote or the local file ([agent gates](hooks.md#agent-gates)). Origin 
 config alone, and must name one URL. A read that fails turns nothing on, and so does a pointer file `.aidrian.json` on
 either branch that does not parse, holds a key other than `dir`, names no usable folder, or names one with no
 `config.json`: `solo` never falls back to the default folder's config.
+The review step's own read of the base commit this checkout fetched refuses a pointer that does not parse, holds a key
+other than `dir`, or names no usable folder, so a machine's explicit `"unattendedSignoff": "on"` weighs no ruling under one.
 A local `off`, or a local file that git tracks or that has an error, always wins.
 
 `solo` makes the default branch's content the switch: whoever can push to it turns the four switches on for every

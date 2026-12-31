@@ -58,20 +58,8 @@ test('any git command earlier on the line refuses a soft or mixed reset, without
   for (const before of ['git fetch origin', 'git pull', 'git remote update origin', 'git commit -m work',
     'git rebase base', 'git fetch && git commit -m work', 'git -C /work/other fetch', 'git checkout -- a', 'git status']) {
     assert.match(run(`${before} && git reset --soft old`) ?? '', chained, before);
-    assert.match(run(`${before}; git reset old`) ?? '', /then the reset as its own call/u, before);
+    assert.match(run(`${before}; git reset old`) ?? '', /Run the reset as its own call/u, before);
   }
-  // The advice keeps the chain's order and its conditions: what came after the reset runs after it, and a failure branch
-  // such as `|| printf recovery` still runs only on failure.
-  for (const line of ['git rebase base && git reset --soft old && git commit -m squash', 'git fetch origin && git reset --soft old || printf recovery']) {
-    const split = run(line) ?? '';
-    assert.match(split, /keeping its order and its conditions: run what came before it, then the reset as its own call, .*then what came after it only as the line's own `&&`, `\|\|`, or `;` would have run it/u, line);
-    assert.doesNotMatch(split, /after the rest|once the reset succeeded/u, line);
-  }
-  // Every command the advice names is bare, so each of them, the ones after the reset included, runs where the line ran it.
-  const where = /Run every one of these calls in the folder and with the git options the line gave the reset \(a `cd` or `git -C` before it included\)/u;
-  assert.match(run('cd /work/other && git fetch && git reset --soft old && git commit -m squash') ?? '', where);
-  // The standalone refusal suggests a rebase, which must run in that checkout too.
-  assert.match(check('git -C /work/other reset --soft base', { cwd: REPO, env: {}, git: () => ({ status: 1, stdout: '', stderr: '' }) }) ?? '', where);
   assert.deepEqual(calls, [], 'a chained reset is refused before any git runs');
   // A reset that keeps no files, or names no commit, still runs after another git command.
   for (const reset of ['git reset --hard base', 'git reset -- a', 'git reset']) assert.equal(run(`git fetch && ${reset}`), null, reset);

@@ -1010,3 +1010,8 @@ counted in the `Partial:` line. A table that drops a tier prices every token at 
   the same lock as the [lesson inbox's](lessons.md); a process that finds it held appends without rotating, and never
   waits. Nothing rewrites a row. A reader takes no lock: it reads both parts again when the rotated one changed meanwhile,
   at most 3 times, and after that a report shows what it read, while [the residual floor](config.md#the-residual-floor) refuses.
+- **A writer never waits on the log's path.** Every row is appended through one non-blocking open of the log
+  (`lib/jsonl.mjs` `appendRowsAtOnce`), checked as a regular file on that same descriptor, which also reads the last
+  byte to see whether the previous write was cut. A named pipe, or any other entry that is no regular file, at the
+  log's path makes the append throw at once, so the hook or command writing the row keeps its own error handling and
+  never hangs, as the readers leave such a path at once.

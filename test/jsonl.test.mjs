@@ -9,6 +9,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { appendRow, appendRowsAtOnce, LOCKED, readRows, realFile, withLocks } from '../plugins/aidrian/lib/jsonl.mjs';
+import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
 function tempFile(t) {
   const dir = mkdtempSync(path.join(tmpdir(), 'aidrian-jsonl-'));
@@ -65,6 +66,56 @@ test('final append callback follows tail read and serialization without swallowi
   events.length = 0;
   appendRowsAtOnce(file, [row], () => { events.push('check'); });
   assert.deepEqual(events, ['tail', 'serialize', 'check']);
+  assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"cut":\n{"id":2}\n');
+});
+
+// A blocking open of a named pipe with no reader waits forever, so the append runs in a child the case can stop: a writer
+// that lost the discipline fails this case by its kill rather than hanging the suite. The kill is far above the time the
+// child takes (test-processes.md, HANG_STOP in test/guard-budget.test.mjs), since it stops a run and asserts nothing.
+const APPEND_HANG_STOP = 60_000;
+
+test('an append to a named pipe with no reader fails at once and writes nothing, so its caller\'s own catch runs', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, (t) => {
+  const file = tempFile(t);
+  mkdirSync(path.dirname(file), { recursive: true });
+  // process-proof: only a real FIFO in the filesystem shows whether the writer's open waits for a reader that never comes.
+  const made = spawnSync('mkfifo', [file], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  const jsonl = pathToFileURL(path.resolve(import.meta.dirname, '../plugins/aidrian/lib/jsonl.mjs')).href;
+  const code = `import { appendRow } from ${JSON.stringify(jsonl)};
+try { appendRow(${JSON.stringify(file)}, { id: 1 }); console.log('appended'); } catch (error) { console.log(\`caught \${error.code}\`); }`;
+  // process-proof: a blocking open would hang this process, so only a child the case can kill turns a hang into a failure.
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', timeout: APPEND_HANG_STOP });
+  assert.equal(run.signal, null, `the append waited on the named pipe until the case stopped it: ${run.stderr}`);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout.trim(), /^caught E[A-Z]+$/u);
+  assert.ok(fs.lstatSync(file).isFIFO(), 'the named pipe is still at the path, replaced by no file');
+});
+
+// The tail probe and the write share one open, so nothing swaps the entry at the path between the check and the write.
+test('an append opens its file once, without waiting, and reads the cut tail through that same open', (t) => {
+  const file = tempFile(t);
+  appendRow(file, { id: 1 });
+  appendFileSync(file, '{"cut":');
+  const asked = [];
+  const { openSync, statSync } = fs;
+  let statted = 0;
+  t.mock.method(fs, 'openSync', function open(...args) {
+    if (args[0] === file) asked.push(args[1]);
+    return openSync.apply(this, args);
+  });
+  t.mock.method(fs, 'statSync', function stat(...args) {
+    if (args[0] === file) statted += 1;
+    return statSync.apply(this, args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  appendRow(file, { id: 2 });
+  assert.equal(asked.length, 1, JSON.stringify(asked));
+  assert.ok((asked[0] & constants.O_NONBLOCK) !== 0, `flags ${asked[0]}`);
+  assert.equal(statted, 0);
   assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"cut":\n{"id":2}\n');
 });
 

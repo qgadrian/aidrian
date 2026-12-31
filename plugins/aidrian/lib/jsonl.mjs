@@ -1,7 +1,7 @@
 // JSON Lines files for project state, such as the lesson inbox and the dispatch log: one JSON object per line.
 
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 
@@ -16,28 +16,37 @@ export function appendRow(file, row) {
 
 // Appends `rows` to `file` in one write, so a process cut between them leaves all of them or, at worst, a cut last line
 // a reader skips: never the first rows of a transition without the rest.
+//
+// The file is opened once, non-blocking, and written only when that open is a regular file, so a named pipe or any other
+// entry that is no regular file at the path throws at once rather than making the writer wait, and the tail probe reads
+// through the same open, so nothing swaps the entry between the check and the write.
 export function appendRowsAtOnce(file, rows, beforeAppend = () => {}) {
   if (rows.length === 0) return;
   mkdirSync(path.dirname(file), { recursive: true });
-  const text = `${endsCut(file) ? '\n' : ''}${rows.map((row) => `${JSON.stringify(row)}\n`).join('')}`;
-  // Tail probes and serialization can spend the caller's remaining deadline. Check outside the
-  // probe's best-effort catch, after all preparation and immediately before the single write.
-  beforeAppend(rows);
-  appendFileSync(file, text);
+  const fd = openSync(file, APPEND_FLAGS, 0o666);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw Object.assign(new Error(`${file}: not a regular file`), { code: 'ENOTREG' });
+    const text = `${endsCut(fd, stat.size) ? '\n' : ''}${rows.map((row) => `${JSON.stringify(row)}\n`).join('')}`;
+    // Tail probes and serialization can spend the caller's remaining deadline. Check outside the
+    // probe's best-effort catch, after all preparation and immediately before the single write.
+    beforeAppend(rows);
+    appendFileSync(fd, text);
+  } finally {
+    closeSync(fd);
+  }
 }
 
-function endsCut(file) {
-  let fd;
+// Read and write, since the tail probe reads through the append's own open; O_APPEND keeps every write at the end.
+const APPEND_FLAGS = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NONBLOCK ?? 0);
+
+function endsCut(fd, size) {
+  if (size === 0) return false;
   try {
-    const { size } = statSync(file);
-    if (size === 0) return false;
-    fd = openSync(file, 'r');
     const last = Buffer.alloc(1);
     return readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 0x0a;
   } catch {
     return false;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
   }
 }
 

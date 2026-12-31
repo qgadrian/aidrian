@@ -741,6 +741,17 @@ test('turnActions lists a pull request merge that ran, by its target or by what 
   assert.deepEqual(actions(turn.human('go'), merge('m1', 'gh pr merge fix/x --squash', '')), [{ kind: 'merge', pr: null }], 'a merge of a branch: a pull request it cannot tell');
 });
 
+// A call's actions are appended one by one: spread into push's arguments, a list past the engine's argument limit
+// throws RangeError, and the Stop hook that catches it loses the whole turn's evidence.
+test('turnActions keeps every merge of a call that printed more merged pull requests than a call takes arguments', () => {
+  const count = 300_000;
+  const output = Array.from({ length: count }, (_, index) => `✓ Squashed and merged pull request acme/notes#${index + 1}`).join('\n');
+  const actions = turnActions([turn.human('go'), turn.call('m1', 'Bash', { command: 'gh pr merge --squash' }), turn.result('m1', output)].join('\n'));
+  const merges = actions.filter((action) => action.kind === 'merge');
+  assert.equal(merges.length, count);
+  assert.deepEqual(merges.at(-1), { kind: 'merge', pr: count });
+});
+
 test('turnActions lists the main session`s replies of the turn, and no subagent`s', () => {
   const said = (text, extra = {}) => JSON.stringify({ type: 'assistant', ...extra, message: { role: 'assistant', content: [{ type: 'text', text }] } });
   const replies = (...lines) => turnActions(lines.flat().join('\n')).filter((action) => action.kind === 'reply').map((action) => action.text);

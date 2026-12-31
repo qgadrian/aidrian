@@ -655,7 +655,7 @@ function foldActions(lines) {
         writing = false;
       }
       for (const pr of call.looped) review(pr);
-      actions.push(...callActions(call));
+      for (const action of callActions(call)) actions.push(action);
     }
   }
   if (pending && humanPrompt(first)) actions.push(pending);

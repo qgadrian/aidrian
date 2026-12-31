@@ -58,6 +58,10 @@ import { withLocks } from './jsonl.mjs';
 // A session id that may name a file, and the own-file reader, both in lib/fs.mjs, a leaf every store of the plugin's
 // own records can load; this module is where the rest of the plugin asks for them.
 export { readOwnFile, SESSION_ID };
+
+// How the compact route's `fallback:` line begins when the request may have reached the host, so the session may still
+// compact (handoff-continue.mjs compactInPlace); the session-length reminder names it, so the agent passes that line on.
+export const MAY_HAVE_COMPACTED = 'the host may have compacted this session';
 // The one slug pattern of every route, held at the gate and on every read.
 export const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
 // The name of a brief the gate takes: `<UTC date>-<slug>.md`.

@@ -156,15 +156,69 @@ test('the registry finds its file edits by its tool names', () => {
   assert.equal(fileEditOf({ tool_name: 'write', tool_input: { path: 'a.md', content: 'x' } }).file, 'a.md');
 });
 
-test('its capabilities: no transcripts, no handoff route, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
+test('its capabilities: no transcripts, the compact handoff route alone, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
   const { capabilities } = opencode;
   assert.equal(capabilities.transcripts, false);
-  assert.deepEqual(capabilities.handoffContinue, { routes: [] });
+  const handoff = capabilities.handoffContinue;
+  assert.deepEqual(handoff.routes, ['compact'], 'no clear route, and no background route: this host starts no background session');
+  assert.deepEqual(Object.keys(handoff.steps), ['compact']);
+  assert.equal(typeof handoff.compact, 'function');
+  // Nothing that starts, stops, lists or opens another session, and nothing a clear needs.
+  for (const member of ['startBackground', 'startFolder', 'stopBackground', 'sessionEnded', 'attachLine', 'attachCommand', 'stopLine',
+    'findLine', 'replaceTerminal', 'startChoice', 'readAsked', 'keepsArmed', 'hookHostPid']) assert.equal(handoff[member], undefined, member);
   assert.deepEqual(capabilities.pushPermission(), { answer: 'unknown' });
   assert.equal(capabilities.trackerGuard.verified, 'none');
   assert.equal(capabilities.mergeGuard, false);
   assert.match(capabilities.trackerGuard.evidence, /checking tracker writes requires sessionGuards: true and successful guard setup/u);
   assert.deepEqual(capabilities.trackerGuard.unguardedRoutes, [{ name: 'any MCP tool without active session guards', reason: 'the sessionGuards plugin option defaults to false' }]);
+});
+
+// The compact route's act, with `run` standing in for the service module's command line: what it says about a request
+// that may have reached the service, and that only a compaction under the requested message id is the one asked for.
+test('compact says sent when the request may have reached the service, and takes only the compaction it asked for', () => {
+  const { compact } = opencode.capabilities.handoffContinue;
+  const sha256 = 'a'.repeat(64);
+  const asked = [];
+  const grants = [];
+  const answering = (reply, extra = {}) => (command, args, options) => {
+    asked.push(JSON.parse(args.at(-1)));
+    grants.push({ args, grant: options.env?.AIDRIAN_WRITE_GRANT });
+    return { status: 0, stdout: reply === undefined ? '' : `${JSON.stringify(typeof reply === 'function' ? reply(asked.at(-1)) : reply)}\n`, stderr: '', ...extra };
+  };
+  const authorized = [];
+  const authorize = (message) => {
+    authorized.push(message);
+    return { token: 'f'.repeat(64), folder: '/grants' };
+  };
+  const call = (run) => compact({ session: 'ses_gate1', sha256, env: {}, run, authorize });
+  // The control: the compaction under the requested id, of this session, is taken.
+  const taken = call(answering((request) => ({ ok: true, id: request.message, session: request.session })));
+  assert.deepEqual(taken, { ok: true, id: asked.at(-1).message });
+  // The gate authorized that message id, and its token went to the child in the environment, never as an argument.
+  assert.deepEqual(authorized, [asked.at(-1).message]);
+  assert.equal(grants.at(-1).grant, 'f'.repeat(64));
+  assert.ok(!grants.at(-1).args.some((arg) => arg.includes('f'.repeat(64))));
+  // A child the timeout killed printed nothing: it may have sent the request.
+  const timedOut = { status: null, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  assert.deepEqual(call(answering(undefined, timedOut)), { ok: false, reason: 'no-answer', sent: true });
+  // A failure after the request went out stays one that may have landed; one before it stays one that did not.
+  assert.deepEqual(call(answering({ ok: false, reason: 'malformed', sent: true })), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(call(answering({ ok: false, reason: 'unreachable', sent: true })), { ok: false, reason: 'unreachable', sent: true });
+  assert.deepEqual(call(answering({ ok: false, reason: 'absent', sent: false })), { ok: false, reason: 'absent', sent: false });
+  // An answer that omits `sent` cannot show the request stayed here.
+  assert.deepEqual(call(answering({ ok: false, reason: 'refused' })), { ok: false, reason: 'refused', sent: true });
+  // A compaction under another id, or of another session, is not the one asked for, and it may still have been queued.
+  assert.deepEqual(call(answering({ ok: true, id: 'msg_other', session: 'ses_gate1' })), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(call(answering((request) => ({ ok: true, id: request.message, session: 'ses_other' }))), { ok: false, reason: 'malformed', sent: true });
+  // A request this file refuses never left it.
+  const before = asked.length;
+  assert.deepEqual(compact({ session: 'not-a-session', sha256, env: {}, run: answering(undefined), authorize }), { ok: false, reason: 'invalid', sent: false });
+  assert.equal(asked.length, before);
+  // A call no gate authorized runs nothing: with no authorize, or one that issued no grant.
+  for (const unauthorized of [() => 'f'.repeat(64), () => ({ token: 'f'.repeat(64) }), undefined, () => null]) {
+    assert.deepEqual(compact({ session: 'ses_gate1', sha256, env: {}, run: answering(undefined), authorize: unauthorized }), { ok: false, reason: 'ungranted', sent: false });
+  }
+  assert.equal(asked.length, before);
 });
 
 // The transcript fields this adapter declares none of, as its decision record names them. `capabilities.transcripts`

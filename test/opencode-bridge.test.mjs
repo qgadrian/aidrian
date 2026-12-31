@@ -1426,7 +1426,8 @@ test('the bridge imports only built-ins, local files, the move translator and th
     'orchestration.mjs', 'output.mjs', 'route-select.mjs', 'routes.generated.json', 'routes.mjs', 'server.mjs', 'session-hooks.mjs', 'skill-catalog.mjs', 'triage-confirm.mjs']);
   const allowed = new Set([...files.map((name) => `./${name}`), ...LIB_LEAVES.map((leaf) => `../${leaf}`)]);
   allowed.add('../lib/hosts/opencode-move.mjs');
-  // The service reader, which imports the usage reader leaf beside node: built-ins and nothing else, held below.
+  // The service reader, which imports the usage reader leaf and the write grant leaf beside node: built-ins and nothing
+  // else, held below.
   allowed.add('../lib/hosts/opencode-service.mjs');
   allowed.delete('./agent-export.mjs');
   // Only the standalone Node check loads project settings, never the bridge.
@@ -1448,8 +1449,12 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
   const service = readFileSync(path.join(dir, '../lib/hosts/opencode-service.mjs'), 'utf8');
-  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['./opencode-transcript.mjs']);
+  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['../write-grant.mjs', './opencode-transcript.mjs']);
   assert.doesNotMatch(service, /\brequire\(/u);
+  // The compact write's grant, which the service module takes before it reads the record: node: built-ins alone.
+  const grant = readFileSync(path.join(dir, '../lib/write-grant.mjs'), 'utf8');
+  assert.deepEqual(specifiersOf(grant).filter((each) => !each.startsWith('node:')), []);
+  assert.doesNotMatch(grant, /\brequire\(/u);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'output.mjs'), 'utf8')).filter((each) => !each.startsWith('node:')), ['../lib/hook-result.mjs']);
   assert.deepEqual(specifiersOf(readFileSync(path.join(dir, 'call.mjs'), 'utf8')).filter(each => !each.startsWith('node:')), ['../lib/review-dispatch.mjs']);
   for (const half of ['agents.mjs', 'route-select.mjs', 'skill-catalog.mjs']) {

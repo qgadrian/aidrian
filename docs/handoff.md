@@ -189,15 +189,20 @@ Two switches more hold it, both read as `github.autoMerge` reads its own, so nei
 Without either, a handoff on the background route goes on by the clear route on a host that has it, else `none`, and
 the gate's `fallback:` line says which switch is off and, for the machine's, the exact edit that turns it on.
 
-The schema takes `"compact"` too, but no host lists it yet: until its release it falls back to `"none"`, and the gate
-says so in its `fallback:` line. A route the host does not list falls back the same way. Which host does which route:
+`"compact"` compacts the session that hands off, in place: the gate asks the host to compact it once the turn ends,
+and the session goes on with a summary of its own conversation and the brief beside it. It starts no session and arms
+nothing, and it reaches only a session the host's service serves: on OpenCode the machine's managed service, never a
+session started with `--standalone` or `--server <url>` ([The compact route](#the-compact-route)).
+A route the host does not list falls back to `"none"`, and the gate says so in its `fallback:` line.
+Which host does which route:
 
 | Route | Host |
 | --- | --- |
 | `clear` | Claude Code: verified on 2.1.325: [Handoff continuation](providers/claude-code.md#handoff-continuation) |
 | `background` | Claude Code: on 2.1.326, with `claude --bg`: [The background route](providers/claude-code.md#the-background-route) |
+| `compact` | OpenCode, over the running service: [Automatic continuation](providers/opencode.md#automatic-continuation) |
 | any | Codex: none, so every route falls back to `"none"` |
-| any | OpenCode: `"none"`; a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff), even with `mode: "auto"` |
+| `clear`, `background` | OpenCode: none, so either falls back to `"none"`, the default `mode: "auto"` derives included, and a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff) |
 
 ### The route the host runs
 
@@ -263,8 +268,15 @@ whatever the config says, and `background` only when the config says `"backgroun
 5. Otherwise it arms the continuation and prints `continue: <route>` and one `say:` line, the words the skill tells the
    Human: what the route takes from them, the brief's path, and how to resume by hand when no banner names the slug.
    On the background route it arms nothing: it starts the new session, as [The background route](#the-background-route)
-   says, and its `say:` line names that session and how to open it. A second run on the same bytes, in the same
-   session, prints the same lines again and starts nothing, before any other check.
+   says, and its `say:` line names that session and how to open it. On the compact route it arms nothing either: it
+   asks the host to compact this session, as [The compact route](#the-compact-route) says, and prints
+   `continue: compact` and its `say:` line only once the host took the compaction.
+   After a background start, a second run on the same bytes, in the same session, prints the same lines again and
+   starts nothing, before any other check.
+   A compact run has no such record: a second run checks the brief again, and, when it passes, sends the host another
+   compaction request under the same message id, which OpenCode 2.7.0 answered, while the first was still queued, with that same item
+   ([Automatic continuation](providers/opencode.md#automatic-continuation)). An unchanged brief run again more than 15 minutes after it was
+   written is refused as too old to arm, as any run is.
    One background start per session: while the gate's record of a session's last start lives, 24 hours, a run on any
    other bytes, an edit of the same brief or another brief, starts nothing until the host's own listing shows the
    started session as done. It prints `continue: none` and a `fallback:` line that names that session, what the listing
@@ -698,6 +710,58 @@ Limits:
     would move the store, the session the gate reads floors for, or the host command it runs.
   A store the hook cannot read finds no floor, and the session's call runs: only what the session can cause itself is
   closed.
+
+### The compact route
+
+`session.handoff.continue: "compact"`, or the skill's `--continue compact`, continues the work in the session that
+hands off. Once the brief passed every check of [the gate](#the-gate), the gate calls the host adapter's
+`handoffContinue.compact` with its own session id and the brief's sha256, and the host compacts that session in place
+once its turn ends. The session then goes on with a summary of its own conversation; the brief stays in the handoffs
+folder, and the `say:` line names it and the slug the `session-continue` skill resumes it by, for when the summary
+loses the thread.
+
+- **It acts in the gate and arms nothing.** Every reader of an armed marker is the clear route's, so the compact route
+  writes no marker, start record, or chain floor, and the store holds after it only what `aidrian handoff check` and
+  the gate's sweep left. `continue: compact` and its `say:` line print only once the host took the compaction; a host
+  that did not, or one that lists the route and declares no `compact` or no `steps.compact`, prints `continue: none`
+  and a `fallback:` line, and a person resumes the brief. When the host's answer says the request may have reached the
+  service (`sent: true`), as a timed-out call or a 500 does, the `fallback:` line says the host may have compacted this
+  session and to check before resuming the brief, never that it did not. A 401 or a 404 from the service refused the
+  caller or the session before it queued anything, so it is `sent: false`, and the line says the host did not compact.
+- **It starts no session**, so nothing runs unattended: the session a person attends is the one that goes on.
+- **It needs the host's service to serve the session.** On OpenCode that is the machine's managed service, the one
+  `service.json` records. A session started with `--standalone` or `--server <url>` is served elsewhere, so the call
+  reaches no session of that id, the gate prints `continue: none`, and a person resumes the brief.
+- <a id="the-gate-makes-the-call"></a>**The gate makes the call, bounded at the write.** The host's call reads the
+  service's address and password itself, so the write refuses unless the gate allowed it. Once the brief passed every
+  check, the gate issues one single-use grant
+  (`lib/write-grant.mjs`): a random token whose file, owner-only under `<state root>/grants/`, is named by the token's
+  SHA-256 and holds the gate's session id, the write's message id and an expiry a minute out, never the token. The
+  token goes to the host's helper in its environment alone, never as an argument, and nothing prints it. The helper's
+  write (OpenCode's `serviceCall` compact) takes the grant before it reads the service record: with no token, or one
+  used, expired, not this account's alone, or issued for another session or message, it answers `ungranted` and reads
+  and sends nothing. Taking a grant uses it up, matching or not. So the helper and the adapter's `compact` write nothing
+  outside the gate, however a session runs them, and no shell text is read for this call: a grep, a log search or a
+  commit that names the helper runs. What remains, and is accepted: a process of the same account that reads the
+  helper's environment in its short window could use the token, and one that writes a grant file of its own, or calls
+  the grant module itself, can make the write, a deliberate step from a shell of the same account. The gate's module
+  is the same: a subagent of the same account that loads it and calls its entry in-process, with a fresh brief that
+  passes the check, gets a real grant and an early compaction of the session, with no credential exposed. The gate has
+  no main-session check of its own; the only one is the [agent gates](hooks.md#agent-gates) hook, which reads the text
+  of an `aidrian handoff continue` command, and an in-process call has none.
+- **The reminder ends the turn only when the session may compact.** In `auto` mode the reminder and the plan offer
+  end the turn on `continue: compact`, and on a `continue: none` whose `fallback:` line says the host may have
+  compacted this session, which the agent passes on word for word. Any other `continue: none` compacted nothing and
+  starts nothing, so the session keeps working, or builds, in the same turn instead of waiting for a person to resume
+  the brief ([Session length](hooks.md#session-length)).
+- **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
+  come back to this same session, and records what still runs under Still running.
+- **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's
+  `Open risks and questions` section is the protection, and the compaction checklist
+  (`lib/summary-context.mjs`) keeps each question still unanswered. No check reads the conversation for a question.
+
+OpenCode is the host that lists it; [Automatic continuation](providers/opencode.md#automatic-continuation) says how its
+compaction is asked for.
 
 ### A project run
 

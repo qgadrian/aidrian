@@ -167,7 +167,14 @@ test('a marked session is held from a folder outside its project, and in another
     ['echo $constructor; cat ~/.local/state/opencode/service.json', /local service starts a session no guard holds/u],
     [`echo \${toString}; rm ${marks}/${full}.json`, /the unattended marks/u],
   ];
-  const allowed = ['ls', 'claude agents --json', `rm -f ${outside}/x`, 'echo hi > note.txt', 'aidrian handoff continue b.md', 'curl -s http://localhost:3000'];
+  // Read-only searches that name the compact route's service module, an import, or require: the write is bounded by the
+  // gate's grant at the write itself (lib/write-grant.mjs), so no shell-text guard reads them as a run.
+  const searches = [
+    "rg -F 'node ./opencode-service.mjs compact' docs",
+    "rg -F 'from ./opencode-service.mjs' docs",
+    "git log --fixed-strings --grep='require(' --grep=handoffContinue",
+  ];
+  const allowed = ['ls', 'claude agents --json', `rm -f ${outside}/x`, 'echo hi > note.txt', 'aidrian handoff continue b.md', 'curl -s http://localhost:3000', ...searches];
   for (const session of [full, short]) {
     for (const [command, reason] of refused) {
       const result = await run(session, command);
@@ -190,6 +197,9 @@ test('a marked session is held from a folder outside its project, and in another
   for (const [command] of refused) assert.equal((await run('plain-session', command)).status, 0, `attended: ${command}`);
   assert.equal((await run('plain-session', `rm ${marks}/${full}.json`, { agent: true })).status, 2, 'a subagent may not delete a mark');
   assert.equal((await run('plain-session', `printf x > ${marks}/plain-session.json`, { agent: true, cwd: dir })).status, 2, 'nor forge one, in a project');
+  for (const command of searches) {
+    for (const cwd of [outside, dir]) assert.equal((await run('plain-session', command, { agent: true, cwd })).status, 0, `a subagent's search: ${command}`);
+  }
   // The marks are still there: every refusal was judged before the call ran.
   assert.deepEqual(readUnattendedMark(full, { home: TEST_HOME }), { root: dir });
 });

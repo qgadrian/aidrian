@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { execFile as execFileCallback } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as createRawServer } from 'node:net';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, writeFileSync, writeSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -11,10 +12,11 @@ import { inspect, promisify } from 'node:util';
 // Above the module on purpose: a sibling that launches for its effects does so while the module is imported, before
 // any test body runs. `atImport` is what that import started, and must be nothing.
 import { launches, resetLaunches } from './launch-spy.mjs';
-import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceClient, serviceFile,
-  serviceRoute }
+import { MAX_BYTES, messagePath, READ_MS, readService, readServiceUsage, requestPage, serviceCall, serviceClient,
+  serviceFile, serviceRoute }
   from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { READ_MS as PROOF_READ_MS } from '../scripts/opencode-service-route-proof.mjs';
+import { GRANT_ENV, GRANT_FOLDER_ENV, GRANT_MS, grantFolder, issueGrant, takeGrant } from '../plugins/aidrian/lib/write-grant.mjs';
 
 const atImport = launches.slice();
 const MODULE = new URL('../plugins/aidrian/lib/hosts/opencode-service.mjs', import.meta.url);
@@ -424,4 +426,199 @@ test('the module reaches no launcher a spy cannot see, and names no command that
   assert.ok(!/\brequire\b/u.test(code), 'the module reaches for require');
   assert.ok(!/child_process/u.test(code), 'the module imports node:child_process');
   assert.ok(!/opencode\s+api/u.test(code), 'the module runs opencode api');
+});
+
+// A service that answers the compact route as the 2.7.0 schema says, recording each request's method, path, header and
+// body. `ses_other` is answered with a compaction of another session, `ses_odd` with no compaction at all, `ses_gone`
+// with 404, and `ses_echo` with a 500 whose body repeats the header it was sent.
+const compactStub = async (t) => {
+  const asked = [];
+  const server = createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => { body += chunk; });
+    request.on('end', () => {
+      asked.push({ method: request.method, url: request.url, authorization: request.headers.authorization ?? null,
+        type: request.headers['content-type'] ?? null, body });
+      const session = request.url.split('/')[3];
+      const send = (status, value) => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value));
+      if (request.headers.authorization !== HEADER) return send(401, { _tag: 'UnauthorizedError' });
+      if (session === 'ses_gone') return send(404, { _tag: 'SessionNotFoundError' });
+      if (session === 'ses_echo') return send(500, { echo: request.headers.authorization });
+      const id = JSON.parse(body || '{}').id;
+      if (session === 'ses_odd') return send(200, { data: { id, sessionID: session, type: 'prompt' } });
+      const owner = session === 'ses_other' ? 'ses_someone' : session;
+      return send(200, { data: { id, sessionID: owner, time: { created: 1 }, type: 'compaction', payload: { auto: false },
+        delivery: 'queue', summary: 'what the service holds' } });
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const state = mkdtempSync(join(tmpdir(), 'aidrian-compact-state-'));
+  mkdirSync(join(state, 'opencode'));
+  writeFileSync(join(state, 'opencode', 'service.json'),
+    JSON.stringify({ url: `http://127.0.0.1:${server.address().port}`, password: PASSWORD }));
+  const env = { XDG_STATE_HOME: state };
+  const folder = grantFolder(join(state, 'aidrian'));
+  const issue = (request, now) => ({ token: issueGrant({ ...request, folder, now }), folder });
+  // The call as the gate makes it: with a fresh grant for this session and message.
+  const granted = (request, options = {}) => serviceCall('compact', request, { env, ...options, grant: issue(request) });
+  return { asked, env, folder, issue, granted };
+};
+
+test('the compact write is one POST for the gate\'s session, delivered once the turn ends, keeping only its own fields', async t => {
+  const { asked, granted } = await compactStub(t);
+  const answer = await granted({ session: 'ses_gate1', message: 'msg_aidrian0123' });
+  assert.deepEqual(answer, { ok: true, id: 'msg_aidrian0123', session: 'ses_gate1' });
+  assert.equal(asked.length, 1);
+  assert.deepEqual({ ...asked[0], body: JSON.parse(asked[0].body) }, { method: 'POST', url: '/api/session/ses_gate1/compact',
+    authorization: HEADER, type: 'application/json', body: { id: 'msg_aidrian0123', delivery: 'queue' } });
+  // An answer that is not this session's compaction is no compaction of it.
+  assert.deepEqual(await granted({ session: 'ses_other', message: 'msg_a' }), { ok: false, reason: 'malformed', sent: true });
+  assert.deepEqual(await granted({ session: 'ses_odd', message: 'msg_a' }), { ok: false, reason: 'malformed', sent: true });
+  // A session the service does not hold, and a caller it refuses, are definite refusals: nothing was queued, so the
+  // gate reports no compaction and the session keeps working; a 500 may follow a queued one.
+  assert.deepEqual(await granted({ session: 'ses_gone', message: 'msg_a' }), { ok: false, reason: 'not-found', sent: false });
+  assert.deepEqual(await granted({ session: 'ses_echo', message: 'msg_a' }), { ok: false, reason: 'refused', sent: true });
+});
+
+test('a compact the service refuses for its credential is a definite no-compaction too', async t => {
+  const { env, granted } = await compactStub(t);
+  const file = join(env.XDG_STATE_HOME, 'opencode', 'service.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), password: 'not-the-password' }));
+  assert.deepEqual(await granted({ session: 'ses_gate1', message: 'msg_a' }), { ok: false, reason: 'unauthorized', sent: false });
+});
+
+test('compact is the only write: every other call, and a request out of shape, is refused before the record is read', async () => {
+  const call = () => { throw new Error('nothing may be sent'); };
+  // No service record either: a refusal that read it would answer `absent`, so `invalid` says it was never read.
+  const env = { XDG_STATE_HOME: mkdtempSync(join(tmpdir(), 'aidrian-compact-none-')) };
+  const refused = { ok: false, reason: 'invalid', sent: false };
+  for (const op of ['create', 'prompt', 'interrupt', 'session', 'active', 'message', 'delete', 'toString', '__proto__', 'constructor', '']) {
+    assert.deepEqual(await serviceCall(op, { session: 'ses_gate1', message: 'msg_a', id: 'ses_new', directory: '/tmp', text: 'go' }, { env, call }), refused, op);
+  }
+  for (const request of [null, 'ses_gate1', [], {}, { session: 'ses_gate1' }, { message: 'msg_a' }, { session: 'gate1', message: 'msg_a' },
+    { session: 'ses_gate1', message: 'a' }, { session: 'ses_a/../b', message: 'msg_a' }, { session: ['ses_a'], message: 'msg_a' },
+    { session: 'ses_gate1', message: 'msg_a\n' }]) {
+    assert.deepEqual(await serviceCall('compact', request, { env, call }), refused, JSON.stringify(request));
+  }
+  // The control: a well-formed, granted compact does read the record, and answers that it is not there.
+  const folder = grantFolder(join(env.XDG_STATE_HOME, 'aidrian'));
+  const grant = { token: issueGrant({ session: 'ses_gate1', message: 'msg_a', folder }), folder };
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env, call, grant }), { ok: false, reason: 'absent', sent: false });
+});
+
+test('no compact answer carries the credential, the service\'s own echo of it included, and nothing launches', async t => {
+  const { asked, env, granted } = await compactStub(t);
+  resetLaunches();
+  const answers = [];
+  for (const session of ['ses_gate1', 'ses_other', 'ses_odd', 'ses_gone', 'ses_echo']) {
+    answers.push(await granted({ session, message: 'msg_a' }));
+  }
+  answers.push(await serviceCall('compact', { session: 'ses_gate1', message: 'msg_a' }, { env: {}, home: '/nonexistent' }));
+  const output = JSON.stringify(answers) + inspect(answers, { depth: 6 });
+  for (const secret of [PASSWORD, BASE64, HEADER]) assert.ok(!output.includes(secret), 'an answer carried the credential');
+  // The service's own summary stays there too: only the named fields come back.
+  assert.ok(!output.includes('what the service holds'));
+  // The control: the header reached the service, and the echo case did send it back.
+  assert.ok(asked.length >= 5 && asked.every(call => call.authorization === HEADER));
+  assert.deepEqual(launches, []);
+});
+
+// The write boundary: only a grant the gate issued, unused, unexpired, and for this very session and message, lets the
+// compact call read the service record and send; anything else is refused before the record is read, and sends nothing.
+test('the compact write refuses a call with no grant, or a used, expired or mismatched one, before it reads the record', async t => {
+  const { asked, env, folder, issue } = await compactStub(t);
+  const request = { session: 'ses_gate1', message: 'msg_aidrian0123' };
+  const ungranted = { ok: false, reason: 'ungranted', sent: false };
+  const grant = (over = {}, now = Date.now()) => issue({ ...request, ...over }, now);
+  // A direct call, as a session's own script would make it, with no grant, one that is not a token, or no folder.
+  for (const given of [undefined, null, 'f'.repeat(64), { token: '' }, { token: 'x', folder }, { token: 'f'.repeat(64), folder }, { ...grant(), folder: undefined }]) {
+    assert.deepEqual(await serviceCall('compact', request, { env, grant: given }), ungranted, JSON.stringify(given));
+  }
+  // A grant for another session or another message, or one past its expiry.
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: grant({ session: 'ses_someone' }) }), ungranted, 'another session');
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: grant({ message: 'msg_other' }) }), ungranted, 'another message');
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: grant({}, Date.now() - GRANT_MS - 1) }), ungranted, 'expired');
+  // A grant used once, matching or not, is gone.
+  const mismatched = grant({ session: 'ses_someone' });
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_someone', message: 'msg_other' }, { env, grant: mismatched }), ungranted);
+  assert.deepEqual(await serviceCall('compact', { session: 'ses_someone', message: request.message }, { env, grant: mismatched }), ungranted, 'used up by a mismatch');
+  // A grant file this account does not hold alone is none.
+  const loose = grant();
+  for (const name of readdirSync(folder)) chmodSync(join(folder, name), 0o644);
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: loose }), ungranted, 'a grant others may read');
+  assert.equal(asked.length, 0, 'nothing reached the service');
+  // The helper's own command line, run directly with no grant, sends nothing either.
+  // process-proof: the helper's main reads the grant from its own environment, so only its command line shows that path.
+  const direct = await execFile(process.execPath, [MODULE.pathname, 'compact', JSON.stringify(request)], { env: { ...process.env, ...env } });
+  assert.deepEqual(JSON.parse(direct.stdout), ungranted);
+  assert.equal(asked.length, 0, 'the direct command line reached the service');
+  // The control: the gate's own grant, once, makes the one call, and a second use of it is refused.
+  const good = grant();
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: good }), { ok: true, id: request.message, session: request.session });
+  assert.deepEqual(await serviceCall('compact', request, { env, grant: good }), ungranted, 'reused');
+  assert.equal(asked.length, 1);
+  // And through the command line, with the token in its environment, which it prints nowhere.
+  const { token } = grant();
+  // process-proof: the token reaches the helper's command line by its environment, and its output must not show it.
+  const run = await execFile(process.execPath, [MODULE.pathname, 'compact', JSON.stringify(request)], { env: { ...process.env, ...env, [GRANT_ENV]: token, [GRANT_FOLDER_ENV]: folder } });
+  assert.deepEqual(JSON.parse(run.stdout), { ok: true, id: request.message, session: request.session });
+  assert.ok(!`${run.stdout}${run.stderr}`.includes(token));
+  assert.equal(asked.length, 2);
+});
+
+// Two gates issue at once: the second's sweep runs while the first's file exists but holds nothing yet, as a second
+// process would see it between the first's open and its write. writeFileSync is split at that point, and the other
+// issuer runs there; the first grant must survive it whole.
+test('a grant another issuer sweeps while it is being written is still there to take', (t) => {
+  const folder = grantFolder(mkdtempSync(join(tmpdir(), 'aidrian-grant-race-')));
+  const real = fs.writeFileSync;
+  let split = false;
+  let other = null;
+  fs.writeFileSync = (file, data, options) => {
+    if (split || typeof file !== 'string' || !file.startsWith(folder)) return real(file, data, options);
+    split = true;
+    const fd = openSync(file, options.flag, options.mode);
+    try {
+      other = issueGrant({ session: 'ses_other', message: 'msg_other', folder });
+      writeSync(fd, data);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fs.writeFileSync = real;
+    syncBuiltinESMExports();
+  });
+  const first = issueGrant({ session: 'ses_gate1', message: 'msg_a', folder });
+  assert.ok(first && other, 'both grants were issued');
+  assert.equal(takeGrant(first, { session: 'ses_gate1', message: 'msg_a', folder }), true, 'the sweep deleted a grant being written');
+  assert.equal(takeGrant(other, { session: 'ses_other', message: 'msg_other', folder }), true);
+  assert.deepEqual(readdirSync(folder), [], 'nothing is left behind');
+});
+
+// A cleanup that fails while a write or a take is failing leaves the answer as it was: issueGrant's null, and
+// takeGrant's false, which the compact call answers as `ungranted`.
+test('a grant cleanup that cannot remove its file never replaces the answer', (t) => {
+  const folder = grantFolder(mkdtempSync(join(tmpdir(), 'aidrian-grant-cleanup-')));
+  const good = issueGrant({ session: 'ses_gate1', message: 'msg_a', folder });
+  const { rmSync: realRm, renameSync: realRename } = fs;
+  let failRename = false;
+  fs.rmSync = (file, options) => {
+    if (typeof file === 'string' && file.startsWith(folder)) throw Object.assign(new Error('EBUSY: cannot remove'), { code: 'EBUSY' });
+    return realRm(file, options);
+  };
+  fs.renameSync = (from, to) => {
+    if (failRename && typeof from === 'string' && from.startsWith(folder)) throw Object.assign(new Error('EXDEV: cannot rename'), { code: 'EXDEV' });
+    return realRename(from, to);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    Object.assign(fs, { rmSync: realRm, renameSync: realRename });
+    syncBuiltinESMExports();
+  });
+  assert.equal(takeGrant(good, { session: 'ses_someone', message: 'msg_a', folder }), false, 'a mismatched take whose cleanup fails');
+  failRename = true;
+  assert.equal(issueGrant({ session: 'ses_gate1', message: 'msg_b', folder }), null, 'a failed write whose cleanup fails');
 });

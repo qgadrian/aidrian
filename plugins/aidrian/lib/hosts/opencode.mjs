@@ -4,18 +4,64 @@
 // OpenCode's. This file maps that to the standard names, so the hook scripts read it as they read any host's.
 // The facts below come from OpenCode 2.4.0: the types of @opencode/plugin@2.4.0 and the embedded source of its binary.
 
+import { createHash } from 'node:crypto';
 import { readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { foldPath } from '../fs.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
 import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
 import { laterPlugins, mcpServers, sessionGuardsOption, setUp } from './opencode-setup.mjs';
+import { GRANT_ENV, GRANT_FOLDER_ENV } from '../write-grant.mjs';
 import { patchEdit } from './patch.mjs';
+import { runCommand } from './process.mjs';
 import { responseObjects } from './response.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+// The service module the compact route runs as its own command line, and that call's bound: the call's own 10 seconds
+// and the start of a node process.
+const SERVICE = fileURLToPath(new URL('./opencode-service.mjs', import.meta.url));
+const CALL_TIMEOUT = 20_000;
+const SERVICE_SESSION = /^ses[\w-]{1,125}$/u;
+const HASH = /^[0-9a-f]{64}$/u;
+
+// The compact route's act (handoff-continue.mjs compactInPlace): asks the running service to compact `session`, the
+// gate's own session, once its current turn ends, and answers `{ ok: true, id }` or `{ ok: false, reason, sent }`.
+// The gate is synchronous, so the call runs as opencode-service.mjs's command line through `run`, spawnSync's shape:
+// that process reads the service record itself, so the credential never crosses a process boundary, and the arguments
+// carry the call's name, the session id and the compaction's message id alone. The message id is derived from the
+// session and the brief's `sha256`, so a second run on the same bytes asks for the same compaction. It starts no session.
+// `authorize(message)` is the gate's: it issues the single-use grant for this session and that message id and answers
+// `{ token, folder }`, which go to the child in its environment alone (lib/write-grant.mjs); with no grant nothing runs,
+// and the service module refuses a call without one in any case.
+// `sent` is false only when the request cannot have reached the service: this file refused it, or the service module
+// answered `sent: false`. A child that timed out, printed nothing readable, or answered a compaction under another id
+// may have sent it, so the session may have been compacted: `sent: true`, never a success.
+export function compactSession({ session, sha256, env, run = runCommand, authorize }) {
+  if (typeof session !== 'string' || !SERVICE_SESSION.test(session) || typeof sha256 !== 'string' || !HASH.test(sha256)) {
+    return { ok: false, reason: 'invalid', sent: false };
+  }
+  const digest = createHash('sha256').update(`aidrian compact\u0000${session}\u0000${sha256}`).digest('hex');
+  const request = { session, message: `msg_aidrian${digest.slice(0, 24)}` };
+  const grant = typeof authorize === 'function' ? authorize(request.message) : null;
+  if (typeof grant?.token !== 'string' || typeof grant.folder !== 'string') return { ok: false, reason: 'ungranted', sent: false };
+  const result = run(process.execPath, [SERVICE, 'compact', JSON.stringify(request)],
+    { timeout: CALL_TIMEOUT, env: { ...(env ?? process.env), [GRANT_ENV]: grant.token, [GRANT_FOLDER_ENV]: grant.folder } });
+  const line = String(result?.stdout ?? '').trim().split('\n').at(-1) ?? '';
+  let answer = null;
+  try {
+    answer = JSON.parse(line);
+  } catch {
+    // No answer it can read: the process may have sent the request before it ended.
+  }
+  if (answer?.ok === true && answer.id === request.message && answer.session === session) return { ok: true, id: answer.id };
+  if (answer?.ok === true) return { ok: false, reason: 'malformed', sent: true };
+  if (answer?.ok === false && typeof answer.reason === 'string') return { ok: false, reason: answer.reason, sent: answer.sent !== false };
+  return { ok: false, reason: 'no-answer', sent: true };
+}
 
 // The folder a project keeps its OpenCode agent definitions in, the one `aidrian agents sync` generates into and the
 // lint and the review check read. Declared here, where `projectFolders` is, so the one constant costs a hook's load of
@@ -371,10 +417,20 @@ export default {
     unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
-    // No handoff continue route runs here, so no start carries a model or an effort on, and session.handoff.models.opencode
-    // is read by nothing.
-    handoffContinue: { routes: [] },
-    // The harness starts no session here: no handoff route and no project start. docs/providers/opencode.md#limits.
+    // How a session goes on after its handoff (session.handoff.continue): the compact route alone. The gate asks the running
+    // service to compact the session that ran it, in place, once its turn ends (`compact`, compactSession above), and
+    // arms nothing. No background route, by the decision that this host starts no background session: no start, folder,
+    // stop, listing or attach call. No clear route: it needs a person to type the clear command. No start carries a model
+    // or an effort on, and session.handoff.models.opencode is read by nothing.
+    handoffContinue: {
+      routes: ['compact'],
+      steps: {
+        compact: 'nothing to type, since a session the machine\'s managed OpenCode service serves, never one started with --standalone or --server, compacts in place once this turn ends and goes on with a summary of its own conversation',
+      },
+      compact: ({ session, sha256, env, run, authorize }) => compactSession({ session, sha256, env, run, authorize }),
+    },
+    // The harness starts no session here: the compact route continues the same session, and there is no background
+    // route and no project start. docs/providers/opencode.md#limits.
     backgroundSessions: { unsupported: 'the harness starts no background session here, so none can stay after its work' },
   },
 };

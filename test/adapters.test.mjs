@@ -525,6 +525,9 @@ for (const host of HOSTS) {
       assert.equal(typeof host.capabilities.handoffContinue.hookHostPid, 'function', 'clear needs the host process a hook runs under');
       assert.equal(typeof host.capabilities.handoffContinue.keepsArmed, 'function', 'clear needs to know its own command cancels nothing');
     }
+    if (routes.includes('compact')) {
+      assert.equal(typeof host.capabilities.handoffContinue.compact, 'function', 'compact needs a way to compact the session in place');
+    }
     if (routes.includes('background')) {
       assert.equal(typeof host.capabilities.handoffContinue.startBackground, 'function', 'background needs a way to start the new session');
       const { startChoice, readAsked } = host.capabilities.handoffContinue;

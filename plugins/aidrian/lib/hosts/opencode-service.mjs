@@ -1,8 +1,11 @@
-// The running OpenCode service, read the way a plain process of the same account can: its record in `service.json`,
-// one HTTP Basic header, and one GET of the message route. This is the one copy of that read. The service-route proof
-// (scripts/opencode-service-route-proof.mjs) and the standalone history reader (opencode-history.mjs) are its callers.
+// The running OpenCode service, reached the way a plain process of the same account can: its record in `service.json`,
+// one HTTP Basic header, and one request. This is the one copy of that transport. The service-route proof
+// (scripts/opencode-service-route-proof.mjs) and the standalone history reader (opencode-history.mjs) read the message
+// route through it, and the handoff gate's compact route makes its one write through serviceCall, run as this file's
+// command line in a process of its own (opencode.mjs compactSession), so the credential stays in that process. The
+// write shares this file with the read because they are one trust boundary: every use of the service-wide header is here.
 //
-// It starts no process. Reading a service that is already running is a file read and a request, and never
+// It starts no process. Reaching a service that is already running is a file read and a request, and never
 // `opencode api`, whose bare form starts a background service when none records itself.
 // test/opencode-service-client.test.mjs holds this with test/launch-spy.mjs.
 //
@@ -18,12 +21,14 @@
 // set, and exempts no loopback address, so a service-wide header would reach whatever proxy the environment names.
 // A request of its own follows no redirect either, by construction.
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { inspect } from 'node:util';
+import { GRANT_ENV, GRANT_FOLDER_ENV, takeGrant } from '../write-grant.mjs';
 import { readTranscript } from './opencode-transcript.mjs';
 
 // One read's bound, and the whole usage read's deadline. The deadline is raised from visitMessages' 1-second
@@ -81,21 +86,22 @@ export const serviceRoute = (file) => readService(file).route ?? null;
 export const messagePath = (sessionID, query = {}) =>
   `/api/session/${encodeURIComponent(sessionID)}/message?${new URLSearchParams(query)}`;
 
-// The transport: one GET on a connection of its own, through no proxy, answered in the part of fetch's shape that
-// requestPage reads, `{ ok, status, body }`, where `body` is the response stream. `agent: false` is what keeps the
-// environment's proxy off it: the global agent is the one Node gives the proxy to.
+// The transport: one request, a GET unless `method` says otherwise, on a connection of its own, through no proxy,
+// answered in the part of fetch's shape that requestPage reads, `{ ok, status, body }`, where `body` is the response
+// stream. `agent: false` is what keeps the environment's proxy off it: the global agent is the one Node gives the proxy
+// to. `payload`, a string, is the request's body.
 // The headers are set on the request after it is built, never passed in its options: Node's debug logger prints
 // those options, the header among them, even when the connection fails. Read with the old options, NODE_DEBUG=http
 // printed it on Node 22.18.0 and 24.3.0, and NODE_DEBUG=net on 24.21.0 and 26.13.0, where http alone did not.
-export const send = (url, { headers = {}, signal }) => new Promise((resolve, reject) => {
+export const send = (url, { method = 'GET', headers = {}, signal, payload }) => new Promise((resolve, reject) => {
   const target = new URL(url);
   const request = (target.protocol === 'https:' ? https : http).request(target,
-    { method: 'GET', signal, agent: false },
+    { method, signal, agent: false },
     (response) => resolve({ ok: response.statusCode >= 200 && response.statusCode < 300, status: response.statusCode,
       body: response }));
   request.on('error', reject);
   for (const [name, value] of Object.entries(headers)) request.setHeader(name, value);
-  request.end();
+  request.end(payload);
 });
 
 // A body left unread is closed, not drained: a refusal's body is never read, and neither is the rest of one too large.
@@ -124,13 +130,16 @@ async function bounded(body, limit) {
 // answers `{ status, page, bytes }` with the decoded body and its length in bytes, or `{ status, page: null }`: the HTTP
 // status when the service refused, `too-large` when the body passed `limit`, which is never a part of the page, and
 // `unreachable` when nothing usable came back. The host's error is dropped, because its message can name the address
-// and the session. `call` is the transport, `send` unless a test hands it another in the same shape.
-export async function requestPage(route, pathAndQuery, { ms = READ_MS, signal, limit = MAX_BYTES } = {}, call = send) {
+// and the session. `call` is the transport, `send` unless a test hands it another in the same shape. `method` and
+// `json`, an object sent as the JSON body, make it a write; a read sends neither.
+export async function requestPage(route, pathAndQuery, { ms = READ_MS, signal, limit = MAX_BYTES, method, json } = {}, call = send) {
   const bound = AbortSignal.timeout(ms);
+  const write = json === undefined ? {} : { method, payload: JSON.stringify(json) };
+  const type = json === undefined ? {} : { 'content-type': 'application/json' };
   let response;
   try {
     response = await call(`${route.origin}${pathAndQuery}`,
-      { headers: { authorization: route.authorization }, signal: signal ? AbortSignal.any([signal, bound]) : bound });
+      { ...write, headers: { authorization: route.authorization, ...type }, signal: signal ? AbortSignal.any([signal, bound]) : bound });
   } catch {
     return { status: 'unreachable', page: null };
   }
@@ -225,3 +234,85 @@ export async function readServiceUsage(sessionID, { env = process.env, home = ho
   else reason = STOPS[stopped] ?? stopped;
   return { status: 'failed', reason, pages, bytes };
 }
+
+// The one write: the compaction of the session that runs the handoff gate, read from the service's own /openapi.json on
+// OpenCode 2.7.0 (docs/providers/opencode.md, § Automatic continuation). It starts no session and sends no message:
+// `delivery: "queue"` has the service compact once the session's agent finishes its current work, so the turn that ran
+// the gate ends first. The message id names the compaction, so a retry of the same request names the same one. A
+// session id starts with `ses` and a message id with `msg_`, as that schema says. Each shape is checked on a string
+// alone: RegExp's test turns any other value into text first, so `undefined` would pass as "undefined".
+const SESSION = /^ses[\w-]{1,125}$/u;
+const MESSAGE = /^msg_[\w-]{1,124}$/u;
+const is = (shape, value) => typeof value === 'string' && shape.test(value);
+// The most of an answer read: the answer is one queued item.
+const ANSWER_CAP = 64 * 1024;
+// The answers that say the service took no write: it refused the caller (401) or holds no such session (404).
+const REFUSED = new Set(['unauthorized', 'not-found']);
+const CALLS = {
+  compact: {
+    valid: ({ session, message }) => is(SESSION, session) && is(MESSAGE, message),
+    request: ({ session, message }) => ({ path: `/api/session/${session}/compact`, json: { id: message, delivery: 'queue' } }),
+    // The queued compaction is this session's: anything else of the answer stays here.
+    keep: (data, { session }) => (is(MESSAGE, data?.id) && data.sessionID === session && data.type === 'compaction'
+      ? { id: data.id, session } : null),
+  },
+};
+
+// The one write, `op` with `request`: `{ ok: true, ...kept }`, or `{ ok: false, reason, sent }` with the reason as
+// readServiceUsage names a failed read (`absent`, `unreadable`, `unauthorized`, `not-found`, `refused`, `unreachable`,
+// `too-large`), `invalid` for a call or request this file does not make, `ungranted` for one no grant allows, and
+// `malformed` for an answer out of shape. `sent` is false only when the service cannot have queued the compaction:
+// nothing reached it, or it answered 401 or 404 (REFUSED), refusing the caller or the session before it acts. Any other
+// failed answer, a 500 or a timeout among them, may follow a queued one, so it stays `sent: true`. `compact` is the only
+// op: every other name, a create or a prompt among them, is `invalid` before the service record is read. The write needs
+// `grant`, `{ token, folder }` of the single-use grant the handoff gate issued for this session and message id once its
+// checks passed (lib/write-grant.mjs), and takes it before it reads the record: with none, or one used, expired or issued for
+// another session or message, nothing is read or sent. It never throws, and nothing it returns holds the header, any part
+// of the service record, or the token.
+export async function serviceCall(op, request = {}, { env = process.env, home = homedir(), ms = READ_MS, call = send, grant } = {}) {
+  const spec = Object.hasOwn(CALLS, op) ? CALLS[op] : null;
+  if (!spec || request === null || typeof request !== 'object' || !spec.valid(request)) return { ok: false, reason: 'invalid', sent: false };
+  if (!takeGrant(grant?.token, { session: request.session, message: request.message, folder: grant?.folder })) return { ok: false, reason: 'ungranted', sent: false };
+  const service = readService(serviceFile(env, home));
+  if (!service.route) return { ok: false, reason: service.failure, sent: false };
+  const { path: route, json } = spec.request(request);
+  const { status, page } = await requestPage(service.route, route, { ms, limit: ANSWER_CAP, method: 'POST', json }, call);
+  if (page === null) {
+    const reason = failureOf(status);
+    return { ok: false, reason, sent: !REFUSED.has(reason) };
+  }
+  const kept = spec.keep(page?.data, request);
+  return kept ? { ok: true, ...kept } : { ok: false, reason: 'malformed', sent: true };
+}
+
+// The command line the compact route runs this file as: `node opencode-service.mjs <op> <request JSON>`, which prints
+// serviceCall's answer as one line of JSON and exits 0, whatever the answer. Only the call's name and its checked
+// request travel as arguments; the grant's token and folder come in the environment (GRANT_ENV, GRANT_FOLDER_ENV), which
+// this process drops before the call, and the credential is read here, from the record, and never leaves this process.
+async function main([op, given]) {
+  const grant = { token: process.env[GRANT_ENV], folder: process.env[GRANT_FOLDER_ENV] };
+  delete process.env[GRANT_ENV];
+  delete process.env[GRANT_FOLDER_ENV];
+  let request;
+  try {
+    request = JSON.parse(given ?? '');
+  } catch {
+    request = null;
+  }
+  let answer;
+  try {
+    answer = await serviceCall(op, request, { grant });
+  } catch {
+    answer = { ok: false, reason: 'unreachable', sent: true };
+  }
+  process.stdout.write(`${JSON.stringify(answer)}\n`);
+}
+
+const started = (() => {
+  try {
+    return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (started) await main(process.argv.slice(2));

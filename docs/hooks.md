@@ -1772,7 +1772,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   local service that starts a session no guard holds, by each adapter's `localService` ports and its
   `credentialStores`, which hold the service's password (`hostServiceDenial` in `lib/handoff-guard.mjs`): for OpenCode,
   its folders under the data, state, and config folders, such as the `service.json` of `~/.local/state/opencode`, and
-  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374`. The command's text is read unquoted, with each `$NAME` or
+  `127.0.0.1:49374`, `localhost:49374`, or `[::1]:49374`. The [compact route](handoff.md#the-compact-route)'s
+  service call is not this guard's: no shell text is read for it, and the call itself refuses without the single-use
+  grant the handoff gate issues ([The gate makes the call](handoff.md#the-gate-makes-the-call)).
+  The command's text is read unquoted, with each `$NAME` or
   `${NAME}` the hook's environment gives an absolute path and each leading `~` expanded, and each absolute path
   normalized, so `~/.local/state/./opencode` and `~/.local/state//opencode` count, as does a path in an interpreter's
   code; the refusal says the host's "local service starts a session no guard holds". A store path holding a space,
@@ -3383,6 +3386,13 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   background while this one does nothing more, and a Human who is not watching is no reason to skip it; `ask` says
   nothing is typed, and still counts a Human who is not watching. A background route this machine or the base branch
   has not turned on is worded as the clear route the gate falls back to, read only on a stop that fires.
+  With `compact`, `auto` does the same and carries the host's own phrase, as `ask` does, and a Human who is not watching
+  is no reason to skip it either. On OpenCode that phrase names the prerequisite: the machine's managed service, never a
+  session started with `--standalone` or `--server`. `auto` ends the turn only when the continue step prints
+  `continue: compact`. A `continue: none` whose `fallback:` line begins "the host may have compacted this session" is
+  passed on word for word, and the turn ends, since the session may still compact. Any other `continue: none` compacted
+  nothing and starts nothing, so nobody would resume an ended turn: the agent says so in one line and keeps working, or
+  builds, in the same turn.
   With `none`, or a route the host does not list, the text is as above.
 - Neither asks for a handoff when the session's chain is at the `maxChain` of every route the gate could take, which
   the gate would continue by no route: they read the gate's own check ([At the chain cap](handoff.md#the-reminder)), and the Stop hook records the

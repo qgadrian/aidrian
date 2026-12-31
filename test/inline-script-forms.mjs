@@ -10,6 +10,10 @@ export const cliScript = (words) => `import('./plugins/aidrian/lib/cli.mjs').the
 // entry, such as `commands.pr`, with no group word in the list.
 export const tableScript = (module, table, words) => `import('./plugins/aidrian/lib/${module}').then((m) => m.${table}.run(${list(words)}))`;
 
+// The same two scripts with the list of words declared before the import, so the words come first in the text.
+export const cliScriptWordsFirst = (words) => `const w = ${list(words)}; import('./plugins/aidrian/lib/cli.mjs').then((m) => m.runCli(w))`;
+export const tableScriptWordsFirst = (module, table, words) => `const w = ${list(words)}; import('./plugins/aidrian/lib/${module}').then((m) => m.${table}.run(w))`;
+
 // Each command line that hands `script` to node or bun inline.
 export const inlineForms = (script) => [
   `node -e "${script}"`,

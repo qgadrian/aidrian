@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { check, REASON, SHELL_NAMES } from '../plugins/aidrian/lib/rules/shell-init-install.mjs';
-import { cliScript, inlineForms, pythonBrief, tableScript, textOnly } from './inline-script-forms.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, pythonBrief, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-bash.mjs');
 const deny = (command) => assert.equal(check(command), REASON, `expected deny: ${command}`);
@@ -72,6 +72,9 @@ test('denies an install or uninstall that an inline node or bun script runs thro
   for (const flag of ['--install', '--uninstall']) {
     for (const command of inlineForms(cliScript(['shell-init', 'zsh', flag]))) refused(command);
     for (const command of inlineForms(tableScript('shell-init.mjs', "commands['shell-init']", ['zsh', flag]))) refused(command);
+    // A script may list its words before its import.
+    for (const command of inlineForms(cliScriptWordsFirst(['shell-init', 'zsh', flag]))) refused(command);
+    for (const command of inlineForms(tableScriptWordsFirst('shell-init.mjs', "commands['shell-init']", ['zsh', flag]))) refused(command);
   }
   for (const command of [...inlineForms(cliScript(['shell-init', 'zsh'])), 'node -e "console.log(1)"']) allow(command);
 });

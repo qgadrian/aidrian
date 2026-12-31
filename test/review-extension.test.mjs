@@ -19,7 +19,7 @@ import { emptyState, HELD_LINE, heldRevision, readLocalState, recordFile, stateF
 import { approved, check, mismatch, transcriptAnswers } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { transcriptTyped } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { promptEntry } from '../plugins/aidrian/lib/transcript-prompts.mjs';
-import { cliScript, inlineForms, pythonBrief, tableScript, textOnly } from './inline-script-forms.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, pythonBrief, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 test('Stop, reply and strict typed-grant policies retain their distinct provenance', () => {
   const base = { type: 'user', origin: { kind: 'human' }, promptSource: 'typed', message: { content: 'grant up to 5 review rounds on acme/notes#7' } };
@@ -399,7 +399,9 @@ test('the review-extend rule reads the call inside a shell string, eval, or a he
 test('the review-extend rule refuses an approval an inline node or bun script runs through the CLI, answered or not', (t) => {
   const g = guarded(t);
   g.write(g.answer(QUESTION, 'Approve round 3'));
-  for (const command of [...inlineForms(cliScript(['pr', 'extend', '12', '--human', 'approve'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['extend', '12', '--human', 'approve']))]) {
+  for (const command of [...inlineForms(cliScript(['pr', 'extend', '12', '--human', 'approve'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['extend', '12', '--human', 'approve'])),
+    // A script may list its words before its import.
+    ...inlineForms(cliScriptWordsFirst(['pr', 'extend', '12', '--human', 'approve'])), ...inlineForms(tableScriptWordsFirst('pr.mjs', 'commands.pr', ['extend', '12', '--human', 'approve']))]) {
     const denied = g.run(command) ?? '';
     assert.match(denied, /cannot read as commands/u, command);
     // The interpreter's own text opens with the file-tool route; a script piped in from echo is the echo's.

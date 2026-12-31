@@ -295,15 +295,17 @@ function feedbackOnMachine(activeIn, cwd) {
   return folders.some((folder) => isDirectory(path.join(folder, 'product-feedback'))) || Boolean(activeIn(cwd));
 }
 
-// Whether `text` names the aidrian call `words`, each the pattern of one word, such as ['pr', 'signoff']: after aidrian
-// or its cli.mjs, the words in order, apart by spaces or by the quotes and commas of a script's list of words, as an
+// Whether `text` names the aidrian call `words`, each the pattern of one word, such as ['pr', 'signoff']: aidrian or its
+// cli.mjs, and the words in order, apart by spaces or by the quotes and commas of a script's list of words, as an
 // inline node script that imports the CLI writes them (`runCli(['pr', 'signoff'])`). `module` is the file of the
-// plugin's lib/ that holds the words' command group, such as `pr.mjs`: after it the group word may be left out, as a
-// script that calls its command table writes them (`commands.pr.run(['signoff'])`). The text names for textDenial.
+// plugin's lib/ that holds the words' command group, such as `pr.mjs`: with it the group word may be left out, as a
+// script that calls its command table writes them (`commands.pr.run(['signoff'])`). The name and the words may come in
+// either order, as a script may list its words before its import. A word ends where a hyphen does not go on, so
+// `signoff-status` is not `signoff`. The text names for textDenial.
 const WORD_GAP = "[\\s'\"`,]+";
-const after = (words) => (words.length ? `[\\s\\S]*\\b${words.join(WORD_GAP)}\\b` : '');
-export const namesCall = (text, words, module = null) => new RegExp(`(?:\\baidrian\\b|\\bcli\\.mjs\\b)${after(words)}`, 'u').test(text) ||
-  (module !== null && new RegExp(`(?<![\\w.-])${module.replace('.', '\\.')}\\b${after(words.slice(1))}`, 'u').test(text));
+const sequence = (words) => new RegExp(`(?<![\\w-])${words.join(WORD_GAP)}(?![\\w-])`, 'u');
+export const namesCall = (text, words, module = null) => (/\baidrian\b|\bcli\.mjs\b/u.test(text) && sequence(words).test(text)) ||
+  (module !== null && new RegExp(`(?<![\\w.-])${module.replace('.', '\\.')}\\b`, 'u').test(text) && (words.length < 2 || sequence(words.slice(1)).test(text)));
 
 // Whether an interpreter's code or input, among the entries the word pass did not read, names the call (`names`): text
 // a script may run or only quote, as xargs or npx, which run their words, never do.

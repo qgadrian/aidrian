@@ -9,7 +9,7 @@ import test from 'node:test';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
 import { transcriptAnswers } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { check, REASON, signoffMiss, SUBAGENT_REASON, TEXT_ROUTE, textReason, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
-import { cliScript, inlineForms, tableScript, textOnly } from './inline-script-forms.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 // A deny of the sign-off: REASON, and after it the miss, when the session holds answers to go by.
 const denies = (got, why = '') => assert.ok(typeof got === 'string' && got.startsWith(REASON), `${why}: ${got}`);
@@ -369,10 +369,14 @@ test('a deny after the Human answered names the nearest miss', (t) => {
 test('a sign-off an inline node or bun script runs through the CLI is refused, and one that signs nothing runs', (t) => {
   const cwd = project(t);
   // A script piped in from echo is the echo's text, which no interpreter's own words hold, so it keeps the plain refusal.
-  for (const command of [...inlineForms(cliScript(['pr', 'signoff', '9', '--last'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['signoff', '9', '--last']))]) {
+  for (const command of [...inlineForms(cliScript(['pr', 'signoff', '9', '--last'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['signoff', '9', '--last'])),
+    // A script may list its words before its import.
+    ...inlineForms(cliScriptWordsFirst(['pr', 'signoff', '9', '--last'])), ...inlineForms(tableScriptWordsFirst('pr.mjs', 'commands.pr', ['signoff', '9', '--last']))]) {
     assert.equal(check(command, { cwd }), command.startsWith('echo ') ? REASON : textReason(REASON), command);
   }
-  for (const command of [...inlineForms(cliScript(['pr', 'review', '9'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['review', '9'])), 'node -e "console.log(1)"']) {
+  for (const command of [...inlineForms(cliScript(['pr', 'review', '9'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['review', '9'])),
+    // `signoff-status` only reads the sign-offs: the hyphen goes on past `signoff`.
+    ...inlineForms(cliScript(['pr', 'signoff-status', '9'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['signoff-status', '9'])), 'node -e "console.log(1)"']) {
     assert.equal(check(command, { cwd }), null, command);
   }
   for (const command of textOnly('Run aidrian pr signoff 9 --last yourself')) assert.equal(check(command, { cwd }), null, command);

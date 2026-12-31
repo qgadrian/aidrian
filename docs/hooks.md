@@ -463,8 +463,9 @@ What each rule matches:
   `"$(command -v aidrian)" pr signoff`) and a call only text names: `xargs`, `parallel`, `npx`, an interpreter's code,
   or a variable or alias whose words hold `aidrian … pr signoff`, as the product-feedback rule reads its own (its
   `textDenial`). The words may also stand as a script's list of them, quoted and apart by commas, as an inline node or
-  bun script that imports the plugin's `cli.mjs` writes them, and `signoff` alone counts after an import of `pr.mjs`,
-  whose command table holds it. A `--check` in such text is no dry run.
+  bun script that imports the plugin's `cli.mjs` writes them, and `signoff` alone counts with an import of `pr.mjs`,
+  whose command table holds it; the list may come before the import or after it. `signoff-status`, which only reads,
+  is not `signoff`. A `--check` in such text is no dry run.
   A command that only handles text, such as `echo`, `grep`, `git commit -m`, also after `git -C <dir>`, or a `gh api`
   body, still runs. Only the product-feedback rules count a `gh api` body as a call, since a feedback record is a
   pull request comment.

@@ -39,7 +39,8 @@ export function check(command) {
     if (words && words[0]?.text === 'shell-init' && words.slice(1).some((word) => FLAG.test(word.text))) return REASON;
     if (CARRIERS.has(invocation.program) && carries(invocation.args.map((token) => token.text))) return REASON;
   }
-  return textRefusal(entries, judged, REASON, (text) => namesCall(text, ['shell-init'], 'shell-init.mjs') && /\bshell-init\b[\s\S]*--(?:install|uninstall)\b/u.test(text), ROUTE);
+  // The flag in either order with the name, as namesCall reads them: a script may list its words first.
+  return textRefusal(entries, judged, REASON, (text) => namesCall(text, ['shell-init'], 'shell-init.mjs') && /(?<![\w-])--(?:install|uninstall)(?![\w-])/u.test(text), ROUTE);
 }
 
 // The file-tool route a call named only in an interpreter's text opens with (product-feedback-answer.mjs textRoute).

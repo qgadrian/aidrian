@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { check, REASON } from '../plugins/aidrian/lib/rules/decisions-set.mjs';
-import { cliScript, inlineForms, pythonBrief, tableScript, textOnly } from './inline-script-forms.mjs';
+import { cliScript, cliScriptWordsFirst, inlineForms, pythonBrief, tableScript, tableScriptWordsFirst, textOnly } from './inline-script-forms.mjs';
 
 const HOOK = path.resolve(import.meta.dirname, '../plugins/aidrian/scripts/hook-bash.mjs');
 const SUBAGENT = { agent_id: 'agent-1' };
@@ -61,6 +61,9 @@ test('a subagent cannot settle or undo a decision through an inline node or bun 
   for (const words of [['decisions', 'set', 'refund-copy', 'confirmed'], ['decisions', 'undo', 'refund-copy']]) {
     for (const command of inlineForms(cliScript(words))) refused(command);
     for (const command of inlineForms(tableScript('decisions-cli.mjs', 'commands.decisions', words.slice(1)))) refused(command);
+    // A script may list its words before its import.
+    for (const command of inlineForms(cliScriptWordsFirst(words))) refused(command);
+    for (const command of inlineForms(tableScriptWordsFirst('decisions-cli.mjs', 'commands.decisions', words.slice(1)))) refused(command);
   }
   for (const command of [...inlineForms(cliScript(['decisions', 'list'])), ...inlineForms(tableScript('decisions-cli.mjs', 'commands.decisions', ['list'])), 'node -e "console.log(1)"']) {
     assert.equal(check(command, { cwd, input: SUBAGENT }), null, command);

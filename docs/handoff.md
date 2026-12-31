@@ -1546,7 +1546,8 @@ that read succeeded, else from the one call the sample is priced as, with the sa
 `{ tokens, source, samples }`, and the level is the one the marker as this stop left it gives, so right after a firing
 it reads `reminded`. A fresh session that costs nothing, a first call's context of 0 with a measured B of 0, under a
 positive last context makes the ratio unbounded: the record holds `ratio: null` at level `due` (or `ceiling`, where the
-token ceiling fires too), and the line shows `∞x`; a last context of 0 over that baseline has no ratio and records no
+token ceiling fires too). At `due` the line shows `∞x`; at `ceiling` it reads `handoff now` whatever the ratio, as it
+does for every ceiling. A last context of 0 over that baseline has no ratio and records no
 figure. Each settled idle overwrites the file, last write wins, so overlapping idles can briefly leave an older figure,
 or none, until the next idle writes again; `at` is when it was written, as of that idle, and only the display reads it.
 The Stop hook never rewrites the marker for the figure, so a display write of one stop cannot undo

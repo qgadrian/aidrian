@@ -24,7 +24,9 @@ const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 export const unboundedRatio = (ratio, level) => ratio === null && (level === 'due' || level === 'ceiling');
 
 // The snapshot's `handoff` as one segment, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, or '' with no ratio
-// above 0. An unbounded ratio (unboundedRatio) shows as `∞x`; any other null ratio shows nothing. A level the table does not name, or a ratio that is no number, also gives '': the level may come from a
+// above 0. An unbounded ratio (unboundedRatio) shows as `∞x` at due; at ceiling the words are `handoff now` whatever the
+// ratio. Any other null ratio shows nothing. A level the table does not name, or a ratio that is no number, also gives
+// '': the level may come from a
 // file the Stop hook wrote (docs/handoff.md#the-snapshot), and a segment that cannot be read is none. An armed chain
 // shows as `armed <chain>/<maxChain>` while it is within a counted limit, else as `armed <chain>`, as for a maxChain of
 // "unlimited", the words the Claude mod's status line uses (aidrian-claude-mod/lib/format.mjs armedWords).

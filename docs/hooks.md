@@ -3464,6 +3464,44 @@ status remains unproven too, with or without xargs. This does not reinterpret gr
 an ordinary argument such as `printf "!"` does not veto status.
 An uncounted pass supports no claim of five tests, or any other stated count.
 Executable identity, foreign output, status propagation and configured-component identity are separate facts.
+Configured static scripts keep their keys, rows, bare and quoted claims, and full-suite push-first checks; an unread
+script is not an unknown selection of a shell execution mode. Static script contents are not inspected.
+A locally configured inline wrapper can own its sole nested test's counts under its exact wrapper key when the
+body is complete, has one executable after any supported leading directory changes, carries status, and has no
+substitution output, competing producer or unknown execution. The same rule can delegate through transparent
+single wrappers. An inner test key cannot use that wrapper's row, and adjacent tests cannot share its counts.
+
+The recorder uses defaults and already-discovered project configurations as negative recognition context.
+Each discovered configuration is read once per hook call. That snapshot supplies recognition, local eligibility,
+state options and recording; the next call reads afresh. A read that is not current or reports any error makes
+recognition incomplete, including errors outside testing. Its fallback/default or partly validated values grant no
+local custom key or wrapper delegation. Other complete local keys and built-in identities remain recognizable,
+but incomplete context withholds both aggregate counts everywhere. Independently proven `&&` status can still
+support an uncounted pass. Warnings alone do not mark a snapshot incomplete.
+The hook emits one nonblocking `PostToolUse` additional-context diagnostic before recording when a source is
+incomplete. It identifies the source root/config path with JSON-escaped control characters, bounds each displayed
+path to 512 characters with an explicit truncation suffix, and caps the message at 8192 characters with a count of
+omitted incomplete sources. The only reasons are “configuration validation failed” or “configuration unavailable
+or invalid”. Parser messages, supplied versions, validation keys/values and configuration contents stay in
+invocation-local memory, never hook output or a persisted diagnostic. Healthy calls stay silent apart from existing
+attempt warnings. Fixture evidence verifies the output envelope, not live model visibility on every host.
+Equal keys retain every distinct configuration origin, but each execution occurrence counts once. Context can
+withhold pass and fail aggregates; it cannot grant another project's configured key, wrapper ownership, execution
+folder or row. Nested tests never create rows. With foreign output a successful complete `&&` chain can still
+record `passed` with both counts absent; fallback or missing status proof records `unjudged` with both absent.
+Origins are assigned only by actual configured-prefix matches, deduplicated across overlapping keys for each
+occurrence. Built-in recognition is separate and never supplies an unrelated configuration origin.
+
+Claim readers do not discover foreign configurations. A composite with readable inline execution outside the
+selected candidate's delegated subtree remains identifiable but unresolved when the whole command cannot carry
+status, even if the local configuration recognizes no producer in that inline body. This applies to code spans
+and mapped surrounding claims by execution occurrence, not equal text. A genuine standalone row cannot rescue
+that composite. Thus some noncarrying composites with unrecognized inline bodies are refused despite genuine
+standalone evidence; direct standalone claims and transparent configured-wrapper counts remain supported.
+Whole-command status proof permits only the existing uncounted path, never a new aggregate-count grant.
+Dynamic, unknown, substitution and numeric-ownership restrictions remain independent and stronger.
+Quoted command-looking data creates no execution occurrence. This does not authenticate arbitrary non-runner
+output or inspect opaque scripts: the existing ordinary static-cleanup compatibility remains.
 A recognized nested test runner can print a foreign summary without being a top-level test candidate.
 For example, `npm test || printf "%s" "$(npm test -- xargs)"` records the outer `npm test` as
 `unjudged` with both counts null. The same applies without the nested `xargs` argument or with a configured nested

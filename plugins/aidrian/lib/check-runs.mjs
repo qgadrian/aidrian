@@ -30,7 +30,7 @@ import { runGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
-import { aidrianArgs, inlineShellOperand, lexPipeline, lexSteps, lexSubstitutions, readInvocation, shellPlain, sourceOf, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, lexPipeline, lexSteps, lexSubstitutions, readInvocation, shellExecution, shellPlain, sourceOf, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
 
 // The record's name in the session folder (lib/session-folder.mjs APPENDED_FILES), and the most it grows: a write that
 // would pass it keeps the newest rows within half of it.
@@ -130,14 +130,54 @@ export function isTestRun(invocation, testing = {}) {
 const configuredKeys = (testing) =>
   [...(testing.fullSuite ?? []), ...(testing.changedCommand ? [testing.changedCommand] : [])].map(keyOfText).filter(Boolean);
 
+// Recognition origins are negative evidence only; no key here grants a recording project's eligibility.
+export function contributorContext(sources) {
+  const keys = new Map();
+  const failures = [];
+  for (const { origin, testing, read } of sources) {
+    if (read && (read.current !== true || read.errors.length > 0)) {
+      failures.push({ origin, ...read });
+      continue;
+    }
+    const identity = originIdentity(origin);
+    for (const key of configuredKeys(testing)) {
+      if (!keys.has(key)) keys.set(key, new Map());
+      keys.get(key).set(identity, { ...origin });
+    }
+  }
+  return recognitionContext(new Map([...keys].map(([key, origins]) => [key, [...origins.values()]])), failures);
+}
+
+const originIdentity = origin => JSON.stringify([origin.kind, origin.id, origin.root, origin.folder]);
+const localContext = (configured, cwd) => recognitionContext(new Map(configured.map(key =>
+  [key, [{ kind: 'local', id: 'local', root: null, folder: cwd }]])), []);
+
+function recognitionContext(keys, failures) {
+  return { keys, failures, complete: failures.length === 0,
+    originsFor(invocation, association) {
+      const matched = new Map();
+      for (const [key, origins] of keys) {
+        if (!configuredMatch(invocation, [key], association)) continue;
+        for (const origin of origins) matched.set(originIdentity(origin), origin);
+      }
+      return [...matched.values()];
+    } };
+}
+
 function attributedTest(invocation, configured, association) {
   if (invocation.dynamic) return false;
   const key = fullKey(invocation);
   if (startsWith(key, 'xargs')) return false;
   if (builtInRun(invocation)) return true;
-  if (aidrianArgs(invocation)) return false;
+  return configuredMatch(invocation, configured, association);
+}
+
+function configuredMatch(invocation, configured, association) {
+  if (invocation.dynamic) return false;
+  const key = fullKey(invocation);
+  if (startsWith(key, 'xargs')) return false;
   // Configuration may name a suite, but cannot prove an unknown carrier's arguments inert.
-  if (executableAssociation(association)) return false;
+  if (!builtInRun(invocation) && (aidrianArgs(invocation) || executableAssociation(association))) return false;
   return configured.some((prefix) => prefix && startsWith(key, prefix));
 }
 
@@ -196,27 +236,37 @@ function alignedProjection(text, { segments, separators, spans }, steps) {
   return steps.every((step) => Array.isArray(step.substitutions) && step.substitutions.every((body) => typeof body === 'string'));
 }
 
-// Nested execution supplies only negative provenance, never a candidate. Configuration reads executable topology
-// with configured=null; it does not recognize output producers or recurse through configured runner recognition.
-function nestedExecution(bodies, configured, depth) {
+// Child occurrence paths stay local to their parent; identical body text never merges executions.
+// Configuration reads topology with configured=null and never recurses through configured-key normalization.
+function nestedExecution(bodies, configured, depth, context, cwd, occurrence) {
   if (!bodies.length) return { executable: false, foreign: false };
   if (depth >= SUBSTITUTION_DEPTH_LIMIT) return { executable: true, foreign: true };
   let executable = false;
   let foreign = false;
-  for (const body of bodies) {
-    const child = commandAttribution(body, configured, depth + 1);
+  const children = [];
+  for (const [index, body] of bodies.entries()) {
+    const child = commandAttribution(body, configured, depth + 1, context, cwd, `${occurrence}/${index}`);
+    children.push(child);
     executable ||= !child.complete || child.trailingHazard || child.associations.some(executableAssociation) ||
       child.invocations.some((invocation) => invocation.dynamic || invocation.uncertain);
-    foreign ||= child.outputShared || (configured !== null && child.invocations.some((invocation, index) =>
-      attributedTest(invocation, configured, child.identities[index])));
+    foreign ||= child.outputShared || child.contributors.length > 0;
   }
-  return { executable, foreign };
+  return { executable, foreign, children };
 }
 
-const INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+function transparentBody(child) {
+  if (!child || !carriesStatus(child) || child.trailingOutput) return false;
+  const executable = child.invocations.map((invocation, index) => ({ invocation, index }))
+    .filter(({ invocation }) => !CHANGES_DIRECTORY.has(invocation.program));
+  if (executable.length !== 1) return false;
+  const { invocation, index } = executable[0];
+  if (child.invocations.slice(index + 1).length) return false;
+  return attributedTest(invocation, child.configured ?? [], child.identities[index]) &&
+    child.owned[index] && child.contributors.every(node => node.top === index);
+}
 
 // Preserve original indices and source slices: skipped directory changes still govern status ownership.
-function commandAttribution(text, configured = null, depth = 0) {
+function commandAttribution(text, configured = null, depth = 0, context = null, cwd = null, occurrence = 'root') {
   let parsed = { segments: [], separators: [], spans: [] };
   let steps;
   let complete = false;
@@ -229,25 +279,64 @@ function commandAttribution(text, configured = null, depth = 0) {
   }
   const invocations = parsed.segments.map((segment) => readInvocation(segment));
   const identities = invocations.map(invocationAssociation);
+  const recognition = context ?? localContext(configured ?? [], cwd);
+  const entries = walkCommands(text, cwd).filter(entry => entry.line === text);
+  let next = 0;
+  const folders = invocations.map(invocation => {
+    if (CHANGES_DIRECTORY.has(invocation.program)) return null;
+    const entry = entries[next++];
+    return entry && entry.folder === entry.chained ? entry.folder ?? null : null;
+  });
   const children = invocations.map((invocation, index) => {
-    const operand = inlineShellOperand(invocation);
-    if (operand?.dynamic) return { executable: true, foreign: true };
+    const mode = shellExecution(invocation);
+    if (mode.kind === 'unknown' || mode.kind === 'stdin' || (mode.kind === 'inline' && mode.operand.dynamic)) {
+      return { executable: true, foreign: true, owned: false };
+    }
     const bodies = complete ? [...steps[index].substitutions] : [];
-    if (operand !== null) bodies.push(operand.text);
-    const child = nestedExecution(bodies, configured, depth);
-    // An unread shell operand is not ordinary argument data. Do not invent a parser for it.
-    if (operand === null && INLINE_SHELLS.has(invocation.program)) return { executable: true, foreign: true };
-    return child;
+    const substitutions = nestedExecution(bodies, configured, depth, recognition, folders[index], `${occurrence}/${index}/substitution`);
+    const inline = nestedExecution(mode.kind === 'inline' ? [mode.operand.text] : [], configured, depth,
+      recognition, folders[index], `${occurrence}/${index}/inline`);
+    const localWrapper = mode.kind === 'inline' && configured?.some(prefix => startsWith(fullKey(invocation), prefix));
+    const ownsInline = localWrapper && !substitutions.foreign && transparentBody(inline.children?.[0]);
+    return { executable: substitutions.executable || inline.executable,
+      foreign: substitutions.foreign || (inline.foreign && !ownsInline),
+       owned: !substitutions.foreign && (!inline.foreign || ownsInline), ownsInline, inlineChild: inline.children?.[0],
+      nested: [...(substitutions.children ?? []), ...(inline.children ?? [])] };
   });
   const associations = identities.map((identity, index) => children[index].executable ? 'potential' : identity);
   const trailing = complete && steps.length > invocations.length ? steps.at(-1).substitutions : [];
-  const terminal = nestedExecution(trailing, configured, depth);
+  const terminal = nestedExecution(trailing, configured, depth, recognition, null, `${occurrence}/trailing`);
   const trailingHazard = terminal.executable;
   const foreignOutput = children.map((child) => child.foreign);
   const outputShared = !complete || trailingHazard || terminal.foreign ||
     associations.some(executableAssociation) || foreignOutput.some(Boolean);
+  const contributors = invocations.flatMap((invocation, index) => {
+    const origins = recognition.originsFor(invocation, identities[index]);
+    const own = builtInRun(invocation) || origins.length > 0;
+    const nodes = children[index].nested?.flatMap(child => child.contributors) ?? [];
+    return [...(own ? [{ occurrence: `${occurrence}/${index}`, top: index, folder: folders[index],
+      builtIn: builtInRun(invocation), origins }] : []), ...nodes.map(node => ({ ...node, top: index }))];
+  });
+  const owned = children.map((child, index) => recognition.complete && complete && !trailingHazard && !terminal.foreign &&
+    !associations.some(executableAssociation) && child.owned !== false && !child.foreign &&
+    contributors.every(node => node.top === index));
+  // Claim-context completeness is structural, not recognition: retain each inline edge even
+  // when its body names no locally recognized producer. It never grants or revokes recorder rows.
+  const inlineOccurrences = invocations.flatMap((invocation, index) => {
+    const own = shellExecution(invocation).kind === 'inline' ? [{ occurrence: `${occurrence}/${index}/inline`, top: index }] : [];
+    const nested = children[index].nested?.flatMap(child => child.inlineOccurrences) ?? [];
+    return [...own, ...nested.map(node => ({ ...node, top: index }))];
+  }).concat((terminal.children ?? []).flatMap(child => child.inlineOccurrences.map(node => ({ ...node, top: -1 }))));
+  const delegatedInline = children.map((child, index) => {
+    if (!child.ownsInline) return [];
+    const selected = child.inlineChild.invocations.findIndex(invocation => !CHANGES_DIRECTORY.has(invocation.program));
+    return [`${occurrence}/${index}/inline`, ...child.inlineChild.delegatedInline[selected]];
+  });
+  const externalInline = invocations.map((_, index) =>
+    inlineOccurrences.some(node => !delegatedInline[index].includes(node.occurrence)));
   return { ...parsed, invocations, identities, associations, steps, trailing, trailingHazard,
-    trailingOutput: terminal.foreign, foreignOutput, complete, outputShared };
+    trailingOutput: terminal.foreign, foreignOutput, complete, outputShared, configured, contributors, owned,
+    inlineOccurrences, delegatedInline, externalInline };
 }
 
 function carriesStatus({ segments, separators, invocations, associations, complete, trailingHazard }) {
@@ -300,7 +389,9 @@ function attributedRuns(command, cwd, configured, parsed) {
     next += 1;
     if (segment.length === 0 || invocation.uncertain || !attributedTest(invocation, configured, parsed.identities[index])) return;
     const told = entry !== undefined && entry.folder === entry.chained;
-    runs.push({ key: commandKey(invocation), folder: told ? entry.folder ?? null : null, carries });
+    const run = { key: commandKey(invocation), folder: told ? entry.folder ?? null : null, carries };
+    Object.defineProperty(run, 'index', { value: index });
+    runs.push(run);
   });
   return runs;
 }
@@ -487,23 +578,22 @@ export function outputText(output, persisted = null) {
 // the whole line holds when other projects' configs read some of them, so the line's one count goes to a lone run only.
 export function checkRows({
   command, cwd, output, persisted = null, exitZero, exitNonzero = false, testing = {}, agentId = null, turnId,
-  at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
+  at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null, contributors = null,
 }) {
   const configured = configuredKeys(testing);
-  const parsed = commandAttribution(command, configured);
+  const parsed = commandAttribution(command, configured, 0, contributors, cwd);
   const runs = attributedRuns(command, cwd, configured, parsed);
   if (!runs.length) return [];
   const text = outputText(output, persisted);
   const counts = runCounts(text);
-  const shared = parsed.outputShared;
   const trees = new Map();
-  return runs.flatMap(({ key, folder, carries }) => {
+  return runs.flatMap(({ key, folder, carries, index }) => {
     if (!keep(folder, key)) return [];
     if (!trees.has(folder)) trees.set(folder, folder === null ? {} : tree(folder) ?? {});
     const { tree: full = null, trackedTree = null, untrackedCode = [] } = trees.get(folder);
     // Excluded xargs can still produce output: neither a lone eligible row nor a caller's lineRuns transfers it.
     // Without owned counts, only a run whose status the line carries is judged by that exit.
-    const own = !shared && (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
+    const own = parsed.owned[index] && (lineRuns ?? runs.length) === 1 ? counts : { pass: null, fail: null };
     // A failed command line may have failed outside the test run. Its counts alone cannot certify a pass.
     const verdict = runStatus(own, exitZero && carries);
     // `aidrian test changed` and `aidrian test run`, whose own words the key leaves out, state the exit last: a nonzero
@@ -740,7 +830,7 @@ const PASS_COUNT = /(?<!\b(?!all\b|only\b)[A-Za-z]+\s)\b(\d+)\s*\/\s*\d+\b|(?<!\
 // report quotes other agents and pull request bodies; a pull request body's `## Tests run` section is its author's own,
 // so that rule reads every line.
 export function passClaims(body, { section = 'Tests run', testing = {}, ownOnly = false } = {}) {
-  const suites = (testing.fullSuite ?? []).map(keyOfText).filter((key) => key && !startsWith(key, 'xargs'));
+  const suites = configuredKeys(testing).filter((key) => key && !startsWith(key, 'xargs'));
   const own = { said: saidBefore(suites), ends: endsAtCommand(suites) };
   const texts = ownOnly && section === null ? reportTexts(String(body)) : [body];
   return texts.flatMap((text) => textClaims(text, { section, testing, ownOnly, suites, own }));
@@ -775,7 +865,7 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
         const invocation = parsed.invocations[parsed.selected];
         if (!invocation || !attributedTest(invocation, configured, parsed.identities[parsed.selected])) continue;
         const key = commandKey(invocation);
-        const unresolved = code ? bareReason(syntax, source, code) : 'unmapped';
+        const unresolved = code ? bareReason(syntax, source, code, counts.length > 0) : 'unmapped';
         if (unresolved) claims.push({ clause: clause.trim(), key, counts, commits, unresolved, source });
         else keys.push(key);
       }
@@ -784,7 +874,7 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
         for (const match of bare.matchAll(new RegExp(`(^|[\\s(])(${escape(suite)})(?=$|[\\s:,.)])`, 'gu'))) {
           const at = match.index + match[1].length;
           const source = originalRange(ranges, at, at + suite.length);
-          const unresolved = bareReason(syntax, source);
+          const unresolved = bareReason(syntax, source, null, counts.length > 0);
           if (unresolved) claims.push({ clause: clause.trim(), key: capped(suite), counts, commits, unresolved, source });
           else keys.push(capped(suite));
         }
@@ -884,8 +974,9 @@ function bareOwnership(unit, configured) {
     const xargs = parsed.associations[index] !== 'none' || parsed.foreignOutput[index];
     const codeHazards = codes.filter((code) => code.start < end && code.end > start &&
       !literals.some((literal) => literal.start <= code.start && code.end <= literal.end && literal.substitutionFree) &&
-      (code.outputShared || code.associations.some((association) => association !== 'none')));
-    return { start, end, mapped, words, xargs, codeHazards };
+      (code.outputShared || code.externalInline.some(Boolean) || code.associations.some((association) => association !== 'none')));
+    return { start, end, mapped, words, xargs, codeHazards,
+      externalInline: parsed.externalInline[index], carries: carriesStatus(parsed) };
   }) : [];
   return { projection, codes, ownership, literals, complete: parsed.complete,
     trailingHazard: parsed.trailingHazard || parsed.trailingOutput };
@@ -927,14 +1018,16 @@ function claimCode(content, configured) {
   return { ...parsed, selected };
 }
 
-function independentOwnCode(code) {
+function independentOwnCode(code, counted) {
   const { invocations, selected, associations } = code;
   const ordinary = invocations[selected];
   if (!code.complete || code.trailingHazard || !ordinary || ordinary.negated || ordinary.uncertain || ordinary.dynamic) return false;
+  if (code.externalInline[selected] && !carriesStatus(code)) return false;
+  if (counted && code.externalInline[selected] && !code.owned[selected]) return false;
   return (!code.outputShared && !associations.some(executableAssociation)) || carriesStatus(code);
 }
 
-function bareReason(syntax, source, ownCode = null) {
+function bareReason(syntax, source, ownCode = null, counted = false) {
   if (!source) return 'unmapped';
   if (syntax.literals.some((range) => source.start < range.end && source.end > range.start)) return 'literal';
   if (!syntax.complete) return 'unmapped';
@@ -943,7 +1036,8 @@ function bareReason(syntax, source, ownCode = null) {
   const words = segment?.words.filter((word) => source.start < word.end && source.end > word.start) ?? [];
   if (!segment?.mapped || !words.length) return 'unmapped';
   if (words.some((word) => word.literal)) return 'literal';
-  return segment.xargs || segment.codeHazards.some((code) => code !== ownCode || !independentOwnCode(code)) ? 'xargs' : null;
+  if (segment.externalInline && !segment.carries) return 'external-inline';
+  return segment.xargs || segment.codeHazards.some((code) => code !== ownCode || !independentOwnCode(code, counted)) ? 'xargs' : null;
 }
 
 // The original ranges of `clause` that are the writer's own: [] when it opens with "according to" an outside source,

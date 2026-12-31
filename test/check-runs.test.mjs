@@ -7,6 +7,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,9 +16,10 @@ import test, { after } from 'node:test';
 
 import {
   appendCheckRuns, checkRows, claimFacts, claimProblem, commandKey, fileTail, isFullSuite, mayRunTests, outputText, passClaims, readCheckRuns, runCounts, runStatus, testRuns, unsupportedClaims,
-  workingTree, testFolders,
+  workingTree, testFolders, contributorContext,
 } from '../plugins/aidrian/lib/check-runs.mjs';
-import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
+import { DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { findProject } from '../plugins/aidrian/lib/project.mjs';
 import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
@@ -69,6 +72,496 @@ const gitIn = (dir) => (...args) => {
 let gitDates = {};
 
 const invocation = (text) => readInvocation(lexPipeline(text).segments[0]);
+
+async function supportedOwnershipEvidence(t, dir, testing, now) {
+  const script = 'bash scripts/test.sh';
+  const wrapper = "bash -c 'npm test'";
+  const call = (name, payload) => hookCall(path.join(SCRIPTS, name), { input: JSON.stringify(payload), env: ENV });
+  for (const [index, command] of [script, wrapper, 'bash scripts/changed.sh'].entries()) {
+    const key = commandKey(invocation(command));
+    const session = `ownership-supported-${index}`;
+    await t.test(`discovery ${command}`, () => assert.deepEqual(testRuns(command, dir, testing).map(r => r.key), [key]));
+    await t.test(`record ${command}`, async () => {
+      const result = await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+      assert.equal(result.status, 0);
+    });
+    await t.test(`row ${command}`, () => assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]), [[key, 'passed', 5, 0]]));
+    if (command !== 'bash scripts/changed.sh') {
+      await t.test(`push-first ${command}`, () => assert.match(pushFirst(command, { cwd: dir, env: {}, now }) ?? '', /runs the full suite/u));
+    }
+    // Bare script claims are required; inline wrappers use the existing complete code-span claim grammar.
+    const claims = [`\`${command}\` passed, 5 tests passed.`];
+    if (command !== wrapper) claims.push(`${command} passed.`);
+    for (const text of claims) {
+      await t.test(`claim presence ${text}`, () => assert.deepEqual(passClaims(text, { section: null, testing }).map(r => r.key), [key]));
+      for (const [ledger, allowed] of [[session, true], ['ownership-empty', false], ['disconnected-wrong', false]]) {
+        await t.test(`PR ${ledger} ${text}`, () => {
+          const rows = recorded(ledger);
+          const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+            cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => rows,
+          });
+          if (allowed) assert.equal(answer, null);
+          else assert.ok(answer, 'independent ledger refusal');
+        });
+        await t.test(`subagent ${ledger} ${text}`, async () => {
+          const answer = await call('hook-subagent-stop.mjs', { session_id: ledger, cwd: dir, agent_id: 'a1',
+            agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false });
+          assert.equal(answer.status, allowed ? 0 : 2);
+        });
+      }
+    }
+  }
+  await t.test('ordinary full-suite push-first control', () =>
+    assert.match(pushFirst('npm test', { cwd: dir, env: {}, now }) ?? '', /runs the full suite/u));
+  for (const [index, shell] of ['sh', 'bash', 'flock /tmp/ownership-lock'].entries()) {
+    for (const escaped of [true, false]) {
+      const body = escaped ? 'printf \'%s\' \\$HOME' : '$BODY';
+      const command = `npm test && ${shell} -c "${body}"`;
+      const session = `ownership-escape-${index}-${escaped}`;
+      await t.test(`escaped operand recorder ${command}`, async () =>
+        assert.equal((await call('hook-bash-post.mjs', postPayload(command, {
+          cwd: dir, session, agent: 'a1', stdout: JEST_PASS,
+        }))).status, 0));
+      await t.test(`escaped operand row ${command}`, () =>
+        assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]),
+          [['npm test', escaped ? 'passed' : 'unjudged', escaped ? 5 : null, escaped ? 0 : null]]));
+      for (const text of ['`npm test` passed, 5 tests passed.', `\`${command}\` passed, 5 tests passed.`]) {
+        await t.test(`escaped PR ${command}: ${text}`, () => {
+          const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+            cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+          });
+          if (escaped) assert.equal(answer, null);
+          else assert.ok(answer);
+        });
+        await t.test(`escaped subagent ${command}: ${text}`, async () => {
+          const answer = await call('hook-subagent-stop.mjs', { session_id: session, cwd: dir, agent_id: 'a1',
+            agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false });
+          assert.equal(answer.status, escaped ? 0 : 2);
+        });
+      }
+    }
+  }
+}
+
+test('ownership correction distinguishes candidate-local delegation from competing contributors', async (t) => {
+  const wrapper = "bash -c 'npm test'";
+  const testing = { fullSuite: [wrapper, "bash -c 'cd /w && npm test'", "bash -c 'npm test; npm test'", 'bash scripts/test.sh'] };
+  for (const [command, exitZero, expected] of [
+    [wrapper, true, [['bash -c npm test', 'passed', 5, 0]]],
+    [wrapper, false, [['bash -c npm test', 'passed', 5, 0]]],
+    ["bash -c 'cd /w && npm test'", true, [['bash -c cd /w && npm test', 'passed', 5, 0]]],
+    [`npm test || ${wrapper}`, true, [['npm test', 'unjudged', null, null], ['bash -c npm test', 'unjudged', null, null]]],
+    [`npm test && ${wrapper}`, true, [['npm test', 'passed', null, null], ['bash -c npm test', 'passed', null, null]]],
+    ["bash -c 'npm test; npm test'", true, [['bash -c npm test; npm test', 'passed', null, null]]],
+    ['npm test && bash scripts/cleanup.sh', true, [['npm test', 'passed', 5, 0]]],
+    ['npm test || bash "$MODE"', true, [['npm test', 'unjudged', null, null]]],
+    ['npm test || bash -c "$BODY"', true, [['npm test', 'unjudged', null, null]]],
+    ['npm test || echo "$(npm test)"', true, [['npm test', 'unjudged', null, null]]],
+  ]) {
+    await t.test(`${command}, exitZero=${exitZero}`, () => {
+      const rows = checkRows({ command, cwd: '/w', testing, output: JEST_PASS, exitZero, tree: () => ({}) });
+      assert.deepEqual(rows.map(r => [r.command, r.status, r.pass, r.fail]), expected, command);
+    });
+  }
+});
+
+test('ownership correction keeps recognition origins negative and occurrence-local', async t => {
+  const project = (id, folder) => ({ kind: 'project', id, root: `/projects/${id}`, folder });
+  const a = { origin: project('a', '/projects/a/.aidrian'), testing: { fullSuite: ['make smoke'] } };
+  const b = { origin: project('b', '/projects/b/.aidrian'), testing: { fullSuite: ['make smoke'] } };
+  const alternate = { origin: project('a', '/projects/a/alternate'), testing: { changedCommand: 'make smoke' } };
+  const defaults = { origin: { kind: 'defaults', id: 'defaults', root: null, folder: null }, testing: { fullSuite: ["bash -c 'make smoke'"] } };
+  const local = { origin: { kind: 'local', id: 'local', root: null, folder: null }, testing: { fullSuite: ['make smoke'] } };
+  const sources = [a, b, alternate, defaults, local];
+  await t.test('equal keys retain all distinct origins and deduplicate repeats', () =>
+    assert.deepEqual(contributorContext([...sources, a, b]).keys.get('make smoke'), [a.origin, b.origin, alternate.origin, local.origin]));
+  await t.test('default provenance is explicit and has no invented folder', () =>
+    assert.deepEqual(contributorContext(sources).keys.get('bash -c make smoke'), [defaults.origin]));
+  for (const ordered of [sources, [...sources].reverse(), [...sources, ...sources]]) {
+    const contributors = contributorContext(ordered);
+    for (const [command, testing, expected] of [
+      ['make smoke', { fullSuite: ['make smoke'] }, [['make smoke', 'passed', 5, 0]]],
+      ['make smoke', {}, []],
+      ["bash -c 'make smoke'", {}, []],
+      ["npm test || bash -c 'make smoke'", {}, [['npm test', 'unjudged', null, null]]],
+      ["npm test && bash -c 'make smoke'", {}, [['npm test', 'passed', null, null]]],
+      ["bash -c 'make smoke'", { fullSuite: ["bash -c 'make smoke'"] }, [['bash -c make smoke', 'passed', null, null]]],
+      ["bash -c 'make smoke'", { fullSuite: ["bash -c 'make smoke'", 'make smoke'] }, [['bash -c make smoke', 'passed', 5, 0]]],
+      ['npm test || echo "$(make smoke)" "$(make smoke)"', {}, [['npm test', 'unjudged', null, null]]],
+    ]) await t.test(`context order ${ordered.map(s => s.origin.id).join(',')}: ${command}, local=${JSON.stringify(testing)}`, () => {
+      const rows = checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, testing, contributors, tree: () => ({}) });
+      assert.deepEqual(rows.map(r => [r.command, r.status, r.pass, r.fail]), expected);
+    });
+  }
+  await t.test('unknown folder is not supplied by a recognition origin', () => {
+    const rows = checkRows({ command: 'env -C "$WHERE" make smoke', cwd: '/w', output: JEST_PASS, exitZero: true,
+      testing: { fullSuite: ['make smoke'] }, contributors: contributorContext(sources),
+      tree: () => { throw new Error('an unknown execution folder must not read a tree'); } });
+    assert.equal(rows[0].folder, 'unknown');
+    assert.equal(rows[0].tree, null);
+  });
+});
+
+test('ownership correction delegates only recursively transparent local bodies', async t => {
+  for (const [command, pass] of [
+    ["bash -c 'cd /w && npm test'", 5],
+    [`bash -c 'sh -c "npm test"'`, 5],
+    ["bash -c 'npm test && echo ok'", null],
+    ["bash -c 'npm test && npm test'", null],
+    ['bash -c \'npm test "$(npm test)"\'', null],
+  ]) await t.test(command, () => {
+    const testing = { fullSuite: [command, 'sh -c "npm test"'] };
+    const rows = checkRows({ command, cwd: '/w', testing, output: JEST_PASS, exitZero: true, tree: () => ({}) });
+    assert.equal(rows.length, 1, 'nested executions never become rows');
+    assert.equal(rows[0].pass, pass);
+    assert.equal(rows[0].fail, pass === null ? null : 0);
+  });
+});
+
+test('ownership correction cross-project recorder withholds foreign nested summaries', async (t) => {
+  // process-proof: the recorder must discover distinct existing project configurations and persist real rows.
+  const { dir: home } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
+  // process-proof: only the foreign project's existing configuration recognizes its nested make smoke producer.
+  const { dir: foreign } = repo({ config: { version: 1, testing: { fullSuite: ['make smoke'] } } });
+  // The trace shows ten identical home branch reads. Reuse only the existing guarded
+  // branch/index-location helper; foreign discovery, configuration, trees and ledgers remain live.
+  immutableBranchFact(t, home);
+  const session = 'ownership-cross-project';
+  const command = `npm test || env -C '${foreign}' bash -c 'make smoke'`;
+  const call = (name, payload) => hookCall(path.join(SCRIPTS, name), { input: JSON.stringify(payload), env: ENV });
+  await t.test('recorder completes', async () => assert.equal((await call('hook-bash-post.mjs',
+    postPayload(command, { cwd: home, session, agent: 'a1', stdout: JEST_PASS }))).status, 0));
+  await t.test('outer row is unjudged and uncounted', () =>
+    assert.deepEqual(recorded(session).filter(r => r.command === 'npm test').map(r => [r.status, r.pass, r.fail]), [['unjudged', null, null]]));
+  await t.test('no nested positive rows', () => assert.ok(recorded(session).every(r => r.command === 'npm test')));
+  for (const text of ['`npm test` passed.', '`npm test` passed, 5 tests passed.',
+    `\`${command}\` passed.`, `\`${command}\` passed, 5 tests passed.`]) {
+    await t.test(`PR refuses foreign counts ${text}`, () => assert.ok(prBody(
+      `gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+      })));
+    await t.test(`subagent refuses foreign counts ${text}`, async () => assert.equal((await call('hook-subagent-stop.mjs', {
+      session_id: session, cwd: home, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+      last_assistant_message: text, stop_hook_active: false,
+    })).status, 2));
+  }
+  await t.test('independent standalone seed records normally', async () => assert.equal((await call('hook-bash-post.mjs',
+    postPayload('npm test', { cwd: home, session, agent: 'a1', stdout: JEST_PASS }))).status, 0));
+  await t.test('standalone seed is a distinct counted row after the unjudged composite', () =>
+    assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]),
+      [['npm test', 'unjudged', null, null], ['npm test', 'passed', 5, 0]]));
+  for (const [text, allowed] of [
+    ['`npm test` passed.', true],
+    ['`npm test` passed, 5 tests passed.', true],
+    [`\`${command}\` passed.`, false],
+    [`\`${command}\` passed, 5 tests passed.`, false],
+  ]) {
+    await t.test(`PR standalone seed cannot rescue composite: ${text}`, () => {
+      const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+      });
+      if (allowed) assert.equal(answer, null);
+      else assert.ok(answer);
+    });
+    await t.test(`subagent standalone seed cannot rescue composite: ${text}`, async () => {
+      const answer = await call('hook-subagent-stop.mjs', { session_id: session, cwd: home, agent_id: 'a1',
+        agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false });
+      assert.equal(answer.status, allowed ? 0 : 2);
+    });
+  }
+  const carried = `npm test && env -C '${foreign}' bash -c 'make smoke'`;
+  const carriedSession = 'ownership-cross-carried';
+  await t.test('successful chain records independently', async () => assert.equal((await call('hook-bash-post.mjs',
+    postPayload(carried, { cwd: home, session: carriedSession, agent: 'a1', stdout: JEST_PASS }))).status, 0));
+  await t.test('successful chain carries no aggregate', () =>
+    assert.deepEqual(recorded(carriedSession).map(r => [r.command, r.status, r.pass, r.fail]), [['npm test', 'passed', null, null]]));
+  for (const [text, allowed] of [[`\`${carried}\` passed.`, true], [`\`${carried}\` passed, 5 tests passed.`, false]]) {
+    await t.test(`PR carried uncounted only: ${text}`, () => {
+      const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(carriedSession),
+      });
+      if (allowed) assert.equal(answer, null);
+      else assert.ok(answer);
+    });
+    await t.test(`subagent carried uncounted only: ${text}`, async () =>
+      assert.equal((await call('hook-subagent-stop.mjs', { session_id: carriedSession, cwd: home, agent_id: 'a1',
+        agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false })).status, allowed ? 0 : 2));
+  }
+});
+
+test('external inline claim completeness depends on occurrence ancestry, not local recognition', async t => {
+  const testing = { fullSuite: ['npm test', "bash -c 'npm test'"] };
+  const seed = [{ command: 'npm test', status: 'passed', pass: 5, fail: 0, tree: 't' }];
+  const wrapperSeed = [{ ...seed[0], command: 'bash -c npm test' }];
+  for (const [command, unresolved] of [
+    ["npm test || bash -c 'make opaque'", true],
+    ["npm test; sh -c 'echo ok'", true],
+    ['npm test || flock /lock -c "make opaque"', true],
+    ['npm test && sh -c "$BODY"', true],
+    ['npm test && bash "$MODE"', true],
+    ["npm test || echo 'bash -c make opaque'", false],
+    ['npm test && bash scripts/cleanup.sh', false],
+    ["npm test && bash -c 'make opaque'", false],
+  ]) {
+    await t.test(`uncounted ${command}`, () => {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, testing });
+      assert.equal(claims.length, 1);
+      assert.equal(Boolean(claims[0].unresolved), unresolved);
+      assert.equal(unsupportedClaims(claims, seed, { tree: 't' }).length, unresolved ? 1 : 0);
+    });
+  }
+  for (const text of [
+    '`npm test && bash -c "npm test"` passed, 5 tests passed.',
+    'npm test || bash -c "make opaque" passed.',
+    'bash -c "make opaque" || npm test passed.',
+    'echo "$(npm test)" and `npm test` passed.',
+    '`bash -c "npm test" || bash -c "npm test"` passed, 5 tests passed.',
+    '`echo ok || npm test` passed.',
+  ]) await t.test(`no later or surrounding rescue: ${text}`, () => {
+    const claims = passClaims(text, { section: null, testing });
+    if (text.startsWith('`echo')) assert.deepEqual(claims, [], 'first selected command never promotes a later test');
+    else {
+      assert.ok(claims.length);
+      assert.equal(unsupportedClaims(claims, [...seed, ...wrapperSeed], { tree: 't' }).length, claims.length);
+    }
+  });
+  await t.test('transparent configured wrapper owns its own inline occurrence', () => {
+    const claims = passClaims('`bash -c "npm test"` passed, 5 tests passed.', { section: null, testing });
+    assert.deepEqual(unsupportedClaims(claims, wrapperSeed, { tree: 't' }), []);
+    assert.ok(unsupportedClaims(claims, seed, { tree: 't' }).length);
+  });
+  await t.test('delegation does not absorb an inline occurrence on a substitution edge', () => {
+    const wrapper = 'bash -c \'npm test "$(sh -c echo)"\'';
+    const local = { fullSuite: [wrapper] };
+    const rows = checkRows({ command: wrapper, cwd: '/w', testing: local, output: JEST_PASS,
+      exitZero: true, tree: () => ({ tree: 't' }) });
+    const claims = passClaims(`\`${wrapper} || true\` passed.`, { section: null, testing: local });
+    assert.equal(rows.length, 1);
+    assert.equal(claims.length, 1);
+    assert.ok(claims[0].unresolved, 'the substitution is outside the wrapper delegation');
+    assert.equal(unsupportedClaims(claims, rows, { tree: 't' }).length, 1);
+  });
+});
+
+test('configuration completeness assigns only matching distinct origins', async t => {
+  const origin = { kind: 'project', id: 'one', root: '/one', folder: '/one/.aidrian' };
+  const other = { ...origin, folder: '/one/another' };
+  const source = { origin, testing: { fullSuite: ['make smoke', 'npm test', 'npm test -- unit'] } };
+  const context = contributorContext([source, source, { origin: other, testing: { fullSuite: ['npm test'] } }]);
+  for (const [command, association, expected] of [
+    ['npm test -- unit', 'none', [origin, other]], ['node --test unit.mjs', 'none', []],
+    ['make smoke', 'none', [origin]], ['make smoke', 'potential', []], ['xargs npm test', 'actual', []],
+    ['npm "$WHICH"', 'none', []],
+  ]) await t.test(`${command} ${association}`, () =>
+    assert.deepEqual(context.originsFor(invocation(command), association), expected));
+  await t.test('built-in recognition alone assigns no unrelated origin', () =>
+    assert.deepEqual(contributorContext([{ origin, testing: { fullSuite: ['make smoke'] } }])
+      .originsFor(invocation('npm test'), 'none'), []));
+  await t.test('built-in aidrian identity still needs an exact matching configured prefix for origins', () => {
+    const own = contributorContext([{ origin, testing: { fullSuite: ['aidrian test changed'] } }]);
+    assert.deepEqual(own.originsFor(invocation('aidrian test changed'), 'none'), [origin]);
+    assert.deepEqual(own.originsFor(invocation('aidrian report'), 'none'), []);
+  });
+  await t.test('current false without errors is incomplete and contributes no keys', () => {
+    const read = { file: '/one/config.json', current: false, errors: [] };
+    const incomplete = contributorContext([{ ...source, read }]);
+    assert.equal(incomplete.complete, false);
+    assert.deepEqual(incomplete.failures, [{ origin, ...read }]);
+    assert.equal(incomplete.keys.size, 0);
+    const rows = checkRows({ command: 'npm test', cwd: '/one', output: JEST_PASS, exitZero: true,
+      contributors: incomplete, tree: () => ({}) });
+    assert.deepEqual(rows.map(r => [r.status, r.pass, r.fail]), [['passed', null, null]]);
+  });
+});
+
+test('configuration completeness real recorder and consumers withhold failed-source counts without disclosure', async t => {
+  const healthy = { version: 1, testing: { fullSuite: ['npm test', 'bash scripts/check.sh', "bash -c 'npm test'"] } };
+  // process-proof: home config and persisted evidence must come from a genuine independent checkout.
+  const { dir: home } = repo({ config: healthy, files: { '.aidrian.json': '{}' } });
+  // process-proof: a separate discoverable root remains visible even when its configuration file cannot be read.
+  const { dir: foreign } = repo({ config: { version: 1, testing: { fullSuite: ['make smoke'] } }, files: { '.aidrian.json': '{}' } });
+  const foreignHealthy = JSON.stringify({ version: 1, testing: { fullSuite: ['make smoke'] } });
+  const call = (name, payload) => hookCall(path.join(SCRIPTS, name), { input: JSON.stringify(payload), env: ENV });
+  const post = (command, session) => call('hook-bash-post.mjs',
+    postPayload(command, { cwd: home, session, agent: 'a1', stdout: JEST_PASS }));
+  await t.test('each discovered configuration is opened once for the real hook snapshot', async child => {
+    const opens = new Map([[path.join(home, '.aidrian/config.json'), 0], [path.join(foreign, '.aidrian/config.json'), 0]]);
+    const open = fs.openSync;
+    child.mock.method(fs, 'openSync', (file, ...args) => {
+      if (opens.has(file)) opens.set(file, opens.get(file) + 1);
+      return open(file, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal((await post(`npm test || env -C '${foreign}' bash -c 'make smoke'`, 'completeness-snapshot')).status, 0);
+      assert.deepEqual([...opens.values()], [1, 1], 'observe actual opens; replace no read result');
+    } finally {
+      child.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+  const claims = async (label, text, session, allowed) => {
+    await t.test(`PR ${label}`, () => {
+      const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+      });
+      if (allowed) assert.equal(answer, null);
+      else assert.ok(answer);
+    });
+    await t.test(`subagent ${label}`, async () => assert.equal((await call('hook-subagent-stop.mjs', {
+      session_id: session, cwd: home, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+      last_assistant_message: text, stop_hook_active: false,
+    })).status, allowed ? 0 : 2));
+  };
+  const variants = [
+    ['malformed', 'FOREIGN_PARSE_SECRET', 'FOREIGN_PARSE_SECRET', false],
+    ['version', 'FOREIGN_VERSION_SECRET', JSON.stringify({ version: 'FOREIGN_VERSION_SECRET' }), false],
+    ['validation', 'FOREIGN_VALIDATION_SECRET', JSON.stringify({ version: 1, FOREIGN_VALIDATION_SECRET: true }), true],
+    ['directory', '', null, false],
+    ['missing', '', undefined, false],
+  ];
+  await post('npm test', 'completeness-untouched-home');
+  await call('hook-bash-post.mjs', postPayload('make smoke', {
+    cwd: foreign, session: 'completeness-untouched-foreign', agent: 'a1', stdout: JEST_PASS,
+  }));
+  const ledgerBytes = session => readdirSync(path.join(STATE, 'aidrian/projects'))
+    .map(id => path.join(STATE, 'aidrian/projects', id, 'sessions', session, 'checks.jsonl'))
+    .filter(file => fs.existsSync(file)).map(file => [file, readFileSync(file)]);
+  const untouched = ['completeness-untouched-home', 'completeness-untouched-foreign'].map(ledgerBytes);
+  await t.test('both untouched evidence ledgers exist independently', () => {
+    assert.deepEqual(untouched.map(files => files.length), [1, 1]);
+    assert.notEqual(untouched[0][0][0], untouched[1][0][0]);
+  });
+  for (const [name, sentinel, bytes, current] of variants) {
+    const file = path.join(foreign, '.aidrian/config.json');
+    rmSync(file, { recursive: true, force: true });
+    if (bytes === null) mkdirSync(file);
+    else if (bytes !== undefined) writeFileSync(file, bytes);
+    await t.test(`${name} actual discovered read`, () => {
+      const project = findProject(foreign);
+      assert.equal(project?.root, foreign);
+      const loaded = loadConfig(project);
+      assert.equal(loaded.current, current);
+      assert.ok(loaded.errors.length);
+      if (sentinel) assert.ok(loaded.errors.join('\n').includes(sentinel));
+    });
+    const session = `completeness-${name}`;
+    const command = `npm test || env -C '${foreign}' bash -c 'make smoke'`;
+    const result = await post(command, session);
+    await t.test(`${name} nonblocking content-safe diagnostic`, () => {
+      assert.equal(result.status, 0);
+      const output = JSON.parse(result.stdout);
+      assert.equal(output.hookSpecificOutput.hookEventName, 'PostToolUse');
+      const message = output.hookSpecificOutput.additionalContext;
+      assert.ok(message.includes(file));
+      assert.ok(message.includes(current ? 'configuration validation failed' : 'configuration unavailable or invalid'));
+      assert.ok(message.length <= 8192);
+      assert.equal(result.stderr, '');
+    });
+    await t.test(`${name} secret absent from all output`, () => {
+      if (sentinel) assert.ok(!`${result.stdout}${result.stderr}`.includes(sentinel));
+    });
+    await t.test(`${name} actual recorder no aggregate or nested row`, () =>
+      assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]),
+        [['npm test', 'unjudged', null, null]]));
+    await claims(`${name} direct count before seed`, '`npm test` passed, 5 tests passed.', session, false);
+    await claims(`${name} composite before seed`, `\`${command}\` passed, 5 tests passed.`, session, false);
+    await claims(`${name} uncounted composite before seed`, `\`${command}\` passed.`, session, false);
+    if (name === 'validation') {
+      const carried = `${session}-carried`;
+      const result = await post(`npm test && env -C '${foreign}' bash -c 'make smoke'`, carried);
+      await t.test('foreign partial validation preserves only independently carried status', () => {
+        assert.equal(result.status, 0);
+        assert.deepEqual(recorded(carried).map(r => [r.status, r.pass, r.fail]), [['passed', null, null]]);
+      });
+      await claims('foreign partial validation counted', '`npm test` passed, 5 tests passed.', carried, false);
+      await claims('foreign partial validation uncounted', '`npm test` passed.', carried, true);
+    }
+    const before = JSON.stringify(recorded(session));
+    rmSync(file, { recursive: true, force: true });
+    writeFileSync(file, foreignHealthy);
+    const recovery = `${session}-recovery`;
+    const recovered = await post('npm test', recovery);
+    await t.test(`${name} recovery silent and independently counted`, () => {
+      assert.deepEqual([recovered.status, recovered.stdout, recovered.stderr], [0, '', '']);
+      assert.deepEqual(recorded(recovery).map(r => [r.command, r.pass, r.fail]), [['npm test', 5, 0]]);
+      assert.equal(JSON.stringify(recorded(session)), before);
+    });
+    await claims(`${name} recovery direct`, '`npm test` passed, 5 tests passed.', recovery, true);
+    await claims(`${name} recovery cannot rescue composite`, `\`${command}\` passed, 5 tests passed.`, recovery, false);
+    await claims(`${name} recovery cannot rescue uncounted composite`, `\`${command}\` passed.`, recovery, false);
+    const foreignRecovery = await post(command, `${recovery}-foreign`);
+    await t.test(`${name} valid foreign recovery remains negative`, () => {
+      assert.deepEqual([foreignRecovery.status, foreignRecovery.stdout, foreignRecovery.stderr], [0, '', '']);
+      assert.deepEqual(recorded(`${recovery}-foreign`).map(r => [r.status, r.pass, r.fail]), [['unjudged', null, null]]);
+      assert.deepEqual(['completeness-untouched-home', 'completeness-untouched-foreign'].map(ledgerBytes), untouched);
+    });
+  }
+  const file = path.join(home, '.aidrian/config.json');
+  writeFileSync(file, JSON.stringify({ ...healthy, HOME_VALIDATION_SECRET: true }));
+  for (const [index, command, expected] of [
+    [0, 'npm test && echo ok', [['npm test', 'passed', null, null]]],
+    [1, 'bash scripts/check.sh', []], [2, "bash -c 'npm test'", []],
+  ]) {
+    const session = `completeness-local-${index}`;
+    const result = await post(command, session);
+    await t.test(`failed local eligibility ${command}`, () => {
+      assert.equal(result.status, 0);
+      assert.ok(!`${result.stdout}${result.stderr}`.includes('HOME_VALIDATION_SECRET'));
+      assert.ok(JSON.parse(result.stdout).hookSpecificOutput.additionalContext.includes('configuration validation failed'));
+      assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]), expected);
+    });
+  }
+  const localTree = recorded('completeness-local-0')[0].tree;
+  await claims('failed local built-in count', `\`npm test\` passed, 5 tests passed at ${localTree}.`, 'completeness-local-0', false);
+  await claims('failed local built-in uncounted', `\`npm test\` passed at ${localTree}.`, 'completeness-local-0', true);
+  // Restore the actual local configuration before asserting fresh custom-key recovery.
+  writeFileSync(file, JSON.stringify(healthy));
+  for (const [index, command] of ['bash scripts/check.sh', "bash -c 'npm test'"].entries()) {
+    const session = `completeness-local-recovered-${index}`;
+    const result = await post(command, session);
+    await t.test(`local recovery ${command}`, () => {
+      assert.deepEqual([result.status, result.stdout, result.stderr], [0, '', '']);
+      assert.equal(recorded(session)[0].pass, 5);
+    });
+    await claims(`local recovery ${command}`, `\`${command}\` passed, 5 tests passed.`, session, true);
+  }
+});
+
+test('configuration completeness bounds and escapes actual diagnostic source paths', async t => {
+  // process-proof: real nested project discovery and recording must survive long source paths without mocking config reads.
+  const { dir: home } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
+  const roots = [];
+  for (let index = 0; index < 12; index += 1) {
+    const root = path.join(home, `source-${index}\nline`, 'g'.repeat(180), 'h'.repeat(180), 'j'.repeat(180));
+    mkdirSync(path.join(root, '.aidrian'), { recursive: true });
+    writeFileSync(path.join(root, '.aidrian/config.json'), 'PATH_DIAGNOSTIC_SECRET');
+    roots.push(root);
+  }
+  const command = ['npm test', ...roots.map(root => `env -C '${root}' bash -c 'make smoke'`)].join(' || ');
+  const result = await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), {
+    input: JSON.stringify(postPayload(command, { cwd: home, session: 'completeness-paths', stdout: JEST_PASS })), env: ENV,
+  });
+  await t.test('bounded valid content-free envelope', () => {
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr, '');
+    assert.ok(!result.stdout.includes('PATH_DIAGNOSTIC_SECRET'));
+    const message = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+    assert.ok(message.length <= 8192);
+    assert.ok(message.includes('\\nline'));
+    assert.ok(!message.includes('\nline'));
+    assert.ok(message.includes('[truncated]'));
+    assert.match(message, /Additional incomplete sources omitted: [1-9]\d*\./u);
+    for (const line of message.split('\n').filter(line => line.startsWith('Source '))) {
+      const [root, config] = line.slice('Source '.length).split('; config ');
+      assert.ok(root.length <= 512);
+      assert.ok(config.slice(0, config.indexOf(': configuration')).length <= 512);
+    }
+  });
+  await t.test('diagnostic limits never grant a count', () =>
+    assert.deepEqual(recorded('completeness-paths').map(r => [r.command, r.status, r.pass, r.fail]),
+      [['npm test', 'unjudged', null, null]]));
+});
 
 test('a test run is read through wrappers and redirects, and keyed the same way a claim names it', () => {
   assert.equal(commandKey(invocation('rtk npm run check 2>&1')), 'npm run check');
@@ -1298,7 +1791,10 @@ test('the PostToolUse hook records a finished run, and nothing for one stopped o
 
 test('configured xargs gets no PostToolUse row, push-first classification, or claim-consumer credit', async (t) => {
   const disconnected = 'make smoke; <<EOF\n$(xargs printf)\nEOF';
-  const testing = { ...XARGS_TESTING, fullSuite: XARGS_TESTING.fullSuite.map(command => command === 'make smoke' ? disconnected : command) };
+  const testing = { ...XARGS_TESTING,
+    fullSuite: [...XARGS_TESTING.fullSuite.map(command => command === 'make smoke' ? disconnected : command),
+      'bash scripts/test.sh', "bash -c 'npm test'", 'npm test'],
+    changedCommand: 'bash scripts/changed.sh' };
   // process-proof: the hook and both consumers read a real project's config and an unpushed commit.
   const { dir, git } = repo({ config: { version: 1, testing } });
   // process-proof: push-first needs a remote copy that lacks the next commit.
@@ -1403,6 +1899,10 @@ test('configured xargs gets no PostToolUse row, push-first classification, or cl
       });
     }
   }
+  await t.test('ownership wrong-key ledger is real and separate', () =>
+    assert.deepEqual(recorded(wrongSession).map(row => row.command), ['npm test']));
+  await t.test('ownership correction preserves configured script and sole wrapper evidence independently', async child =>
+    supportedOwnershipEvidence(child, dir, testing, now));
 });
 
 test('both real claim consumers keep ambiguous same-key occurrences unverified beside a supported run', async (t) => {

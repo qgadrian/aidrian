@@ -347,7 +347,7 @@ export function shownStatus(usage, handoff, markerText, at) {
 }
 
 // `again` says the marker this firing read already records a firing since the last compaction, a cost ratio or a ceiling
-// count: from that second firing on, the reminder drains running work instead of deferring to it (notWorthIt).
+// count: from that second firing on, the reminder no longer defers to running work (notWorthIt).
 function reminder(handoff, marker, tokens, cost, continuation, again) {
   if (continuation.capped === true) return { reason: null, marker };
   const next = [];
@@ -368,17 +368,19 @@ const userSaid = (route, mode) => (mode === 'auto' && ['background', 'compact'].
 
 // When a handoff costs more than it saves, and what the agent does then: nothing. The agent judges these; the hook cannot
 // see them. A running job defers only the first firing: a session that always has one, such as an orchestrator, would
-// otherwise never hand off, so from the second (`again`) it drains instead, and hands off with nothing still running
-// (docs/handoff.md, The reminder).
-const notWorthIt = (cost, next, said, again) => 'Judge first whether a handoff is worth it. It is not when the task is done or nearly done, ' +
+// otherwise never hand off, so from the second (`again`) it no longer waits for one. On the clear and background routes,
+// which leave this session, it drains them first, and hands off with nothing still running; on none and compact, where
+// this session keeps their results, the session-handoff skill lists them under Still running (docs/handoff.md, The drain).
+const notWorthIt = (cost, next, said, again, route) => 'Judge first whether a handoff is worth it. It is not when the task is done or nearly done, ' +
   (cost ? 'or the work left takes fewer model calls than the handoff needs to pay back, ' : '') +
   (again ? '' : 'when a subagent or background job is still running and its result comes back to this session, ') +
   `or when ${said}: then end this turn without mentioning this reminder, ` +
   `which comes back once ${next.join(' or ')}. ` +
-  (again
-    ? 'A subagent or background job still running is no reason to wait any more: before the handoff, dispatch no new work, ' +
-      'wait for every running one to return, and stop any that never ends on its own, such as a watch or a dev server. '
-    : '');
+  (!again ? ''
+    : ['clear', 'background'].includes(route)
+      ? 'A subagent or background job still running is no reason to wait any more: before the handoff, dispatch no new work, ' +
+        'wait for every running one to return, and stop any that never ends on its own, such as a watch or a dev server. '
+      : 'A subagent or background job still running is no reason to wait any more. ');
 
 // The route the hooks word a handoff for, from config.json `session.handoff` and the session's host: { route, how },
 // where `how` is the host's phrase for what the route takes from the Human (its adapter's `steps[route]`). The gate's
@@ -432,7 +434,7 @@ const askHow = (how) => `Say in it what a handoff takes from them: ${how}. `;
 export function handoffReason(mode, { cost = null, tokens = null, next, route = 'none', how = null, again = false }) {
   const found = [tokens !== null && kTokens(tokens), cost && costLine(cost)].filter(Boolean).join(', and ');
   const why = cost ? '' : 'A fresh session started from a handoff brief works from a smaller context. ';
-  const head = `This session is long: ${found}. ${why}${notWorthIt(cost, next, userSaid(route, mode), again)}`;
+  const head = `This session is long: ${found}. ${why}${notWorthIt(cost, next, userSaid(route, mode), again, route)}`;
   const clear = continues({ route, how });
   if (mode === 'auto') {
     if (clear && route === 'compact') {

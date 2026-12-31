@@ -63,11 +63,13 @@ start it. Then the agent ends the turn without a word about it. Otherwise it act
 **The drain.** A running job defers only the reminder's first firing since the last compaction. A session that always
 has one, such as an orchestrator running several pull requests, would otherwise end its turn at every firing and never
 hand off. From the second firing, read from the marker, which already records a cost ratio or a ceiling count, the
-reminder drops that case and says instead: before the handoff, dispatch no new work, wait for every running job to
-return, and stop any that never ends on its own, such as a watch or a dev server. The handoff then follows the
+reminder drops that case on every route and says a running job is no reason to wait any more. On the `clear` and
+`background` routes, which leave this session, it adds: before the handoff, dispatch no new work, wait for every running
+job to return, and stop any that never ends on its own, such as a watch or a dev server. The handoff then follows the
 `session-handoff` skill's first step with Still running None. Handing off with jobs still running would let a late report
 cancel a clear continuation or run beside a background session; stopping every job would throw away work already paid for.
-The other cases stay.
+On `none` and `compact` this session keeps receiving the jobs' results, so the skill's first step lists them under Still
+running and leaves them running. The other cases stay.
 
 In `auto` the Human has already decided, so the session never asks whether to hand off or keep going, at a reminder
 or on its own: it judges by itself, and runs the `session-handoff` skill when a handoff is worth it. The

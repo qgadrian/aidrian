@@ -66,8 +66,8 @@ hand off. From the second firing, read from the marker, which already records a 
 reminder drops that case on every route and says a running job is no reason to wait any more, and that the
 `session-handoff` skill's first step settles it. That step goes by the route `aidrian handoff route` prints: before
 `clear` and `background` it waits for or stops every job, so Still running is None; on `none` and `compact`, where
-results still come back to this session, it waits for the ones the brief needs, stops only the ones it chooses to
-stop, and lists each one left running under Still running. The other cases stay.
+results still come back to this session, it waits for the ones the brief needs, stops the rest on purpose, and lists
+each one left running under Still running. The other cases stay.
 
 In `auto` the Human has already decided, so the session never asks whether to hand off or keep going, at a reminder
 or on its own: it judges by itself, and runs the `session-handoff` skill when a handoff is worth it. The

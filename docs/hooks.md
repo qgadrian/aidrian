@@ -211,6 +211,13 @@ A hook on Codex runs only after that person's trust, so while `tracker.enabled` 
 `aidrian check` warns when Codex has the plugin and no trust on record for both tracker hooks, or has either of them turned off.
 A session that reaches a known server the key leaves out hears it at the start.
 
+For a project run's driver, a status-only `started` write on a running issue that owes no report is refused with
+its snapshot status when that status was `started`, `completed`, or `canceled` and its latest start held its session.
+The refusal says to drop the write, not retry it. These snapshot facts explain a refusal only: they grant no write,
+read no live tracker status, and never replace an owed report. Unknown keys, comments, and writes with extra fields
+keep their existing restrictions. `test/project-run-report.test.mjs` verifies the real role reader and hook together
+with fixture marks and ledger rows, not a live host session.
+
 ## Turning hooks off
 
 | Hook | Off with |
@@ -684,6 +691,31 @@ a zsh glob qualifier on the program path (`/usr/bin/git(N) push`), and an array 
 A long option it blocks also matches the shorter prefixes the program accepts, such as `--no-veri` for `--no-verify`,
 `--am` for `--amend`, and `--cou` for grep's `--count`.
 Every rule also reads the command substitutions that run: `$(…)`, backticks, `<(…)`, and those in a heredoc that expands.
+Pending heredoc bodies are read in declaration order before ordinary commands resume, each with its own delimiter
+quoting and input descriptor. An ordinary `<<` delimiter matches its whole line exactly: leading or trailing spaces
+and tabs are body text. `<<-` strips leading tabs, not spaces, from body and delimiter lines. Quoting still decides
+whether the body expands. The same delimiter policy keeps parentheses inside a body from closing a surrounding
+command substitution early. Expansion discovery reads the logical body after tab stripping, including nested
+heredocs. Each input keeps its original command owner even when a standalone redirection emits no command:
+its quoted data never becomes the next shell's input, while its unquoted substitutions remain executable.
+Display spans and token sources are UTF-16 coordinates and spelling relative to the exact string supplied to
+that lexer call. On the original command they are physical; on a recursively supplied logical body they are
+local to that body, not offsets into the parent command. Equal body text does not establish common ownership.
+Double-quoted expansion metadata is read before escape removal: an escaped dollar or backtick is literal in
+the outer shell, even when the decoded child command may expand it later.
+This is bounded shell reading, not a complete shell syntax validator.
+
+The shared shell-mode reader distinguishes inline code, stdin, a script operand, and an unknown selection.
+Its inline and script operands are the original normalized tokens, retaining identity, empty text and expansion
+metadata. `-s`, including grouped `-es`, selects stdin; `--` and bare `-` terminate option parsing.
+With no selected inline command or explicit `-s`, a following operand is the script, otherwise no operand means
+stdin. Thus `bash -` reads its input, `bash - script.sh` does not execute redirected input as code, and
+`bash -s - script.sh` still reads stdin. Text after option termination cannot reopen `-c` or `-s` selection.
+Dynamic mode selection or a missing required operand leaves execution unknown. The bounded target, agent-gate
+and git-state readers infer no child action from that unknown mode; independent outer writes, substitutions,
+interpreter checks and textual gates still apply. The shared command walk retains an unread marker, which
+readers such as the merge guard judge under their existing unread-text policies. No inferred child action is
+not a proof of safety, and no script file is opened by this reader.
 The process rules also read `sh -c`, `eval`, and `xargs`. The git hook bypass, attribution, pull request body, extra round
 approval, quota fallback, product feedback answer and post, and merge guard rules read `sh -c`, `eval`, and a heredoc or here-string fed
 to a shell; the last four refuse text piped or scripted into a shell that names the command they guard, such as
@@ -1551,6 +1583,17 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   and a Bash command by the paths it writes, such as `>`, `sed -i`, `cp`, `mv`, and `rm`.
 - Unlike that rule, it follows each `cd`, and reads the command line of `sh -c` and `bash -c`.
   After a `cd` to a folder it cannot name, such as `cd "$dir"`, a relative path counts when its name is one of the files or the project folder.
+- It also reads attached heredoc and here-string input of a shell recognized as reading stdin. A quoted body fed to
+  `bash` is code; the same body fed to `cat`, or protected path names printed by `echo`, stay data. A shell given a
+  script operand or `-c` does not execute its redirected body merely because it exists. Direct writes use the shell
+  invocation's wrapper directory, retain the possible locations after a failed `cd`, and do not let a child's
+  directory changes move later parent commands. Recognized interpreter code nested in that input keeps the
+  interpreter policy below.
+  This read conservatively enumerates attached bodies, including bodies for named descriptors; it does not simulate
+  final stdin redirection precedence, reconstruct pipeline input, load scripts, or infer dynamic input. It shares the
+  existing six-level traversal bound and deadline policy. Only the config guard's shared target reader opts into this
+  behavior; guards using its targets inherit the improved visibility without changing their protected files or
+  enforcement contexts. The main-checkout write reader's default shell-input limitation remains unchanged.
 - An interpreter given code on its command line or its input, such as `python3 -c`, `node -e`, `perl -e`, `ruby -e`, or a heredoc,
   counts as a write to each of the files its code or its other words name, whatever the code calls.
   Only code that is nothing but reads runs: in Python `json.load(open(p))` and `open(p).read()`,
@@ -3614,6 +3657,133 @@ A test run is a command of config.json [`testing.fullSuite`](config.md#testing) 
 and its pnpm, yarn, and bun forms, `node --test`, vitest, jest, pytest, `go test`, `cargo test`, `mix test`, rspec,
 `make test`, `make check`, or `aidrian test changed`, read through wrappers such as `rtk`, `timeout`, and `npx`, with
 redirects dropped. A project's own script, such as `npm run check`, counts once `testing.fullSuite` names it.
+Runs through `xargs` never count, even when `testing.fullSuite` or `testing.changedCommand` names them: they write
+no check-run row, count as no full suite for push first, and supply no quoted or bare pass-claim key.
+Configuration whose first pipeline-connected component contains `xargs` grants no key to its feeder either.
+Only `|` and `|&` connect that component; a separately configured ordinary command remains eligible.
+This scope includes a final substitution-only heredoc step only when every link from the first command is a pipe.
+Thus configuration written as `make smoke; <<EOF` with an expanding `$(xargs printf)` body still names `make smoke`,
+as does the explicit `cat` form after the semicolon. A pipe-connected version does not. Push first still recognizes
+the preserved suite, a later plain run records normally, and its bare and quoted claims still require exact evidence.
+Executing the full disconnected composite does not acquire that plain run's output or status ownership.
+An unrecognized statement is not verified evidence. A later ordinary test command on the same line still records
+its own run; quoted claims still read only the first command that is not a directory change.
+A line containing a top-level normalized `xargs` invocation gives no ordinary row its shared pass or fail counts,
+even when the row is the only eligible one or runs in another project. An established successful exit with only
+`&&` separators can still establish a nonnegated ordinary command's uncounted pass; without that evidence it stays
+unjudged. A runner marked negated (`!`) cannot borrow the successful inverted shell exit. Its owned failure counts
+can still establish failure, but shared counts remain withheld.
+If normalization leaves `!` in command position, as after the shell keyword `time` before a negated group,
+status remains unproven too, with or without xargs. This does not reinterpret group extent or cancel negations;
+an ordinary argument such as `printf "!"` does not veto status.
+An uncounted pass supports no claim of five tests, or any other stated count.
+Executable identity, foreign output, status propagation and configured-component identity are separate facts.
+Configured static scripts keep their keys, rows, bare and quoted claims, and full-suite push-first checks; an unread
+script is not an unknown selection of a shell execution mode. Static script contents are not inspected.
+A locally configured inline wrapper can own its sole nested test's counts under its exact wrapper key when the
+body is complete, has one executable after any supported leading directory changes, carries status, and has no
+substitution output, competing producer or unknown execution. The same rule can delegate through transparent
+single wrappers. An inner test key cannot use that wrapper's row, and adjacent tests cannot share its counts.
+
+The recorder uses defaults and already-discovered project configurations as negative recognition context.
+Each discovered configuration is read once per hook call. That snapshot supplies recognition, local eligibility,
+state options and recording; the next call reads afresh. A read that is not current or reports any error makes
+recognition incomplete, including errors outside testing. Its fallback/default or partly validated values grant no
+local custom key or wrapper delegation. Other complete local keys and built-in identities remain recognizable,
+but incomplete context withholds both aggregate counts everywhere. Independently proven `&&` status can still
+support an uncounted pass. Warnings alone do not mark a snapshot incomplete.
+The hook emits one nonblocking `PostToolUse` additional-context diagnostic before recording when a source is
+incomplete. It identifies the source root/config path with JSON-escaped control characters, bounds each displayed
+path to 512 characters with an explicit truncation suffix, and caps the message at 8192 characters with a count of
+omitted incomplete sources. The only reasons are “configuration validation failed” or “configuration unavailable
+or invalid”. Parser messages, supplied versions, validation keys/values and configuration contents stay in
+invocation-local memory, never hook output or a persisted diagnostic. Healthy calls stay silent apart from existing
+attempt warnings. Fixture evidence verifies the output envelope, not live model visibility on every host.
+Equal keys retain every distinct configuration origin, but each execution occurrence counts once. Context can
+withhold pass and fail aggregates; it cannot grant another project's configured key, wrapper ownership, execution
+folder or row. Nested tests never create rows. With foreign output a successful complete `&&` chain can still
+record `passed` with both counts absent; fallback or missing status proof records `unjudged` with both absent.
+Origins are assigned only by actual configured-prefix matches, deduplicated across overlapping keys for each
+occurrence. Built-in recognition is separate and never supplies an unrelated configuration origin.
+
+Claim readers do not discover foreign configurations. A composite with readable inline execution outside the
+selected candidate's delegated subtree remains identifiable but unresolved when the whole command cannot carry
+status, even if the local configuration recognizes no producer in that inline body. This applies to code spans
+and mapped surrounding claims by execution occurrence, not equal text. A genuine standalone row cannot rescue
+that composite. Thus some noncarrying composites with unrecognized inline bodies are refused despite genuine
+standalone evidence; direct standalone claims and transparent configured-wrapper counts remain supported.
+Whole-command status proof permits only the existing uncounted path, never a new aggregate-count grant.
+Dynamic, unknown, substitution and numeric-ownership restrictions remain independent and stronger.
+Quoted command-looking data creates no execution occurrence. This does not authenticate arbitrary non-runner
+output or inspect opaque scripts: the existing ordinary static-cleanup compatibility remains.
+A recognized nested test runner can print a foreign summary without being a top-level test candidate.
+For example, `npm test || printf "%s" "$(npm test -- xargs)"` records the outer `npm test` as
+`unjudged` with both counts null. The same applies without the nested `xargs` argument or with a configured nested
+runner. With an established successful exit, `npm test && echo "$(npm test -- xargs)"` instead retains
+`passed` with both counts null: the whole-chain status proof establishes the outer success, not ownership of
+the printed summary. Without that trustworthy exit it remains unjudged. A direct uncounted claim can use the
+carried pass, but a counted claim cannot borrow the foreign summary.
+
+The execution record, not inference from prose, is authoritative. A suite occurrence associated with a remaining
+executable/argument `xargs` token or foreign nested output in the same original shell segment, inside quoted or escaped literal data, or
+lacking a reliable source interval remains **unverified**, even if another occurrence of the same suite has a matching successful run.
+Opening parentheses and absolute paths do not hide that association. An unknown prose lead-in does not grant
+credit, and `and` or `but` does not prove that a second command ran. Independent shell segments and separate list
+items retain their ordinary evidence requirements. Each ambiguous occurrence remains unresolved; a supported
+occurrence cannot erase it. State an independent direct claim with its own finished-run evidence.
+This is not a claim that the command failed, nor that no ordinary run exists.
+The raw boundaries belong to each complete list item, joined paragraph or synthesized table row before clause
+splitting and outside-source attribution; removing text cannot turn literal data into a verified command.
+Complete single-backtick spans are opaque to outer separators and retain their original source intervals.
+Both bare and existing quoted candidates obey the same surrounding ownership: partial formatting of `xargs`
+or its target does not remove that association. Original closed single/double-quoted ownership is read before
+provisional prose joining. It remains literal across projected separators and code wrappers; even partial
+overlap with a candidate withholds credit. Code is opaque only when no surrounding original quote is open.
+A quoted candidate can ignore the xargs hazard contributed by its exact own code span only after its ordinary
+first non-directory invocation qualifies statically, without negation or uncertain/dynamic attribution.
+A statically recognized built-in runner's ordinary argument named xargs is not an xargs invocation; a configured
+prefix alone cannot prove argument ownership. Claims and recordings share the distinction between ordinary arguments,
+actual normalized xargs and potential executable association. An unpeeled carrier such as external `time`,
+an unknown wrapper with an xargs argument, or xargs in an executable substitution remains potential, not ordinary.
+Normalized redirection targets and consumed wrapper operands are data: a configured `make smoke` retains its
+key, counts and claim when written as `make smoke > /tmp/xargs` or `env -u xargs make smoke`. These claims still
+require exact evidence; omitting a claim is not verification. Executable substitutions in such operands remain
+separate hazards. Thus `cat < xargs` inside a substitution contributes no xargs execution, while a redirect
+filename formed by `$(xargs printf)` does. Surrounding executable substitutions also withhold credit from both
+quoted and configured bare claims; single-quoted substitution text alone does not.
+Potential association stays unresolved even with only `&&`; external `time` is not normalized as the shell keyword.
+If the span contains actual normalized xargs (including supported wrappers and paths) or foreign nested test output, every link throughout
+the span must be `&&`, with complete lexer metadata, and every original invocation must be static, certain and
+nonnegated, including skipped directory changes. No precise group analysis is inferred. Pipes (`|`, `|&`), `||`,
+semicolons, background `&`, and any unknown or detached link retain the
+unresolved hazard, including links before or after the selected command. The safe `&&` case verifies only the
+selected ordinary command, not xargs or a nested test; it restores no shared-output counts. Unknown hazard-bearing invocation
+normalization is not proof of an ordinary argument. No blanket link restriction applies to spans without hazards.
+Outer tokens, other external code spans and surrounding literal ownership still apply. A code span exports no
+hazard only when one original closed literal contains its entire wrapper-inclusive range and the shared shell lexer
+finds no executable substitution in that exact original quoted slice. Single-quoted backticks and escaped backticks
+in double quotes can qualify; unescaped backticks or `$(...)` in double quotes cannot. All contributors in a literal
+with a substitution stay conservative, without guessing which nested text owns which output. Partial overlap or
+several disjoint literal regions cannot grant that exemption; any candidate overlap still withholds credit.
+Thus literal backticks cannot taint a genuinely outside claim, without making sentence punctuation a shell boundary.
+The selected command still requires its exact execution key: a run of `npm test` does not verify `npm test -- xargs`.
+Quoted eligibility never discovers a later command.
+In outer prose only, an unescaped ASCII apostrophe immediately between Unicode letters or numbers is a provisional
+word join, outside code and explicit literals. A single contraction or possessive does not make the suite literal.
+An original closed pair bracketing a candidate remains ambiguous with quoted shell data and therefore unverified,
+even across separators or inline code. This can withhold ordinary prose too. Code formatting inside that region
+is not recovery. Replace the ambiguous claim with an independent item outside it, backed by finished-run evidence.
+The accepted wording limit is narrow: a bare statement such as “The developers' npm test passed.” remains
+unverified even when an ordinary run is recorded, because its unmatched apostrophe cannot safely be distinguished
+from an unclosed shell literal. Use a separate Markdown item, such as “- `npm test` passed.”, keeping possessive
+context out of that item. It still requires matching execution evidence and all scope/count checks.
+Do not merely append a supported item while retaining the ambiguous claimed-pass item: every unresolved
+occurrence survives. This limit accepts uncertainty in wording, never false verification or a claim that execution failed.
+Original display text and UTF-16 coordinates remain unchanged; execution commands use the unchanged shell lexer.
+These unresolved occurrences follow the existing pull request body and first subagent-stop checks. Unchanged
+old body occurrences retain their exemption one for one, matched by command, clause and unresolved classification.
+An added identical occurrence is still judged. An unreadable record retains the existing no-judgment behavior, not
+certification. No new ledger schema, universal prose parser or later quoted-command discovery is involved.
 A key past 300 characters keeps its first 300 and a digest of the whole, so a run of other files is never its run.
 A configured command is still matched as a prefix of the whole command, so a long `testing.changedCommand` with files after it is a run.
 A call stopped, started in the background, or moved there at its timeout records nothing: no hook sees it end.
@@ -3644,16 +3814,53 @@ started in and the host sends the home folder as its cwd, the run goes only to t
 There, a run whose folder is unknown goes nowhere, since no project is known to hold it.
 The line's one count goes to a run only when it is the line's one run: every run any
 config of the line, the defaults included, reads on it counts once, by its command and folder, so a run in no project,
-or one only another project's config reads, withholds the count.
+or one only another project's config reads, withholds the count. Actual or potential executable `xargs` association
+and foreign nested test output also withhold both pass and fail counts, even when filtering leaves one eligible row: removing its eligibility does
+not transfer its output to another command. Ordinary runner arguments, such as `npm test -- xargs`, retain their
+exact key and owned counts. Configuration cannot turn an unresolved carrier into a test run.
+
+Attribution reads both segment topology and execution-order substitutions from the same complete input.
+Display spans are not re-parsed to discover execution: expanding heredoc bodies can lie outside those spans,
+and their substitutions stay on the execution-order step the lexer supplies, even after an intervening segment.
+A trailing substitution-only step remains whole-command negative provenance, never an invented test run.
+Quoted heredoc delimiters contribute no executable substitution. Nested substitutions use the same normalized
+operand roles; unread children at the lexer's depth bound remain unknown. No nested test becomes a top-level row.
+Inline shell operands use the shared `inlineShellOperand` reader after invocation normalization. It returns the
+selected token itself, as borrowed read-only data, so attribution checks that operand's dynamic metadata before
+parsing its text. A static prefix such as `echo` does not make `"echo $BODY"` a static child command.
+Skipped option values and later positional arguments do not become command operands merely because they expand.
+Short shell-option groups with `-` or `+` consume one argument per `o` (also `O` for Bash/sh).
+Zsh/Ksh take an attached option-name suffix instead, without treating its letters as mode flags.
+With no option name left, the option-display form still reads stdin.
+The existing `inlineShellCommand` text view remains compatible, including dynamic text and empty-string operands.
+Consequently `flock /tmp/lock -c "xargs printf"`, the same command with a lock named `xargs`, and
+`sh -c "xargs printf"` expose the same nested executable hazard; the lock filename grants no exemption.
+An unread or dynamic shell operand remains unknown. No additional shell options or variable-built command strings
+are decoded. The lock filename alone and `cat < xargs` remain data, while executable substitutions in data operands
+contribute separately. Configuration keys are resolved from executable topology before recognizing configured
+nested test output, avoiding a circular classification.
+Each pending body retains its own expansion mode, and false delimiter lines containing spaces remain body data;
+the shared lexer rules above apply to multiple bodies and tab-stripped input as well.
+The two lexer projections must agree on original token structure and sources, segment counts and ordered spans.
+Incomplete provenance grants neither successful status nor aggregate counts, and cannot grant an own-span
+exemption; an identifiable claim remains unresolved. This is not a new shell grammar or a guarantee against
+arbitrary programs printing misleading summaries. This bounded analysis detects recognized nested test runners
+and readable shell operands, not universal output authenticity.
 
 Claude Code runs the hook only for a call that exited 0, so there a run passed unless its counts show a failure, when
-the line's status is the run's: no separator but `&&` before or after it. After `;` or `||` the run may not have run,
+the line's status is the run's: complete provenance and `&&` links, no negated, dynamic, uncertain or residual
+command-position `!` invocation, and no potential executable xargs association. This is the same status proof used
+by own-span claims, before directory
+changes are skipped: absolute `env -C` proves a folder, not a successful inverted group. Known actual xargs can
+retain this all-`&&` status proof but never contributes owned counts. Without either status proof or owned counts,
+the ordinary row is `unjudged` with null counts, not a fabricated failure. Negation alone does not remove legitimately
+owned counts, so direct reported failures still count. After `;` or `||` the run may not have run,
 or another command's status is the line's. Such a run, a run behind a pipe, and every run on Codex, which runs the hook
 for a failed call too and sends no exit status, is judged by its counts alone: passed with a pass count above 0 and a
 fail count of 0, failed with a fail count above 0, and `unjudged` when it printed no count. A counts-only verdict reads
 the runner's summary, not the command's exit, so a script that runs the tests and then fails a later step reads as
 passed there: an accepted limit until a host sends an exit status.
-OpenCode reports the completed command's exit code. A zero exit supports a pass under the same separator
+OpenCode reports the completed command's exit code. A zero exit supports a pass under the same status-ownership
 rules as Claude Code. A nonzero exit leaves passing counts `unjudged` because another step could have
 failed. The record retains the counts, and reported test failures still count as failures.
 The counts come from one family of summary lines, summed over every line of it and never added to another family's,

@@ -356,8 +356,9 @@ test('a gh api path the shell fills in passes a session no Human attends only as
 test('a digit segment passes only as the intact filter, in one double-quoted endpoint with no quote, backslash, or gh placeholder', () => {
   const read = (command) => readMerge(readInvocation(lexCommand(command)[0]), {});
   const reply = (segment) => `gh api "repos/OWNER/REPO/pulls/37/comments/${segment}/replies" -f body=x`;
-  // The lexer reads each of these without its quotes or escapes, as `${CID//[^0-9]/}` or `${CID//[!0-9]/}`, but bash and
-  // zsh read the quoted or escaped character literally, so the filter keeps what it should strip, `../../merge?x=` included.
+  // These dollar introducers are active. The lexer removes quotes or escapes inside their filters, but bash and
+  // zsh read those filter characters literally, so the filter may keep what it should strip, `../../merge?x=` included.
+  // An escaped dollar introducer instead makes the whole expression literal; the separate endpoint case covers it.
   for (const segment of [
     '${CID//["^"0-9]/}',
     '${CID//[^"0-9"]/}',
@@ -382,7 +383,6 @@ test('a digit segment passes only as the intact filter, in one double-quoted end
     '${CID//\\[^0-9\\]/}',
     '${CID\\/\\/[^0-9]/}',
     '${CID//[^0-9]\\/}',
-    '\\${CID//[^0-9]/}',
   ]) assert.equal(read(reply(segment))?.unsure, true, segment);
   // Quoted only in part, the endpoint is not the one double-quoted string the form names.
   for (const command of [
@@ -392,6 +392,19 @@ test('a digit segment passes only as the intact filter, in one double-quoted end
   ]) assert.equal(read(command)?.unsure, true, command);
   assert.equal(read(reply('${CID//[^0-9]/}')), null, 'the intact filter passes');
   assert.equal(sourceOf(lexCommand('gh api "a/${X}"')[0][2]), '"a/${X}"', 'the lexer keeps a token\'s source, quotes included');
+});
+
+test('an escaped dollar makes the non-merge endpoint literal, not an active digit filter', () => {
+  const command = 'gh api "repos/OWNER/REPO/pulls/37/comments/\\${CID//[^0-9]/}/replies" -f body=x';
+  const invocation = readInvocation(lexCommand(command)[0]);
+  const endpoint = invocation.args[1];
+  assert.equal(invocation.args[0].text, 'api');
+  assert.equal(endpoint.text, 'repos/OWNER/REPO/pulls/37/comments/${CID//[^0-9]/}/replies');
+  assert.equal(sourceOf(endpoint), '"repos/OWNER/REPO/pulls/37/comments/\\${CID//[^0-9]/}/replies"');
+  assert.equal(endpoint.dynamic, false);
+  assert.equal(endpoint.splits, undefined);
+  assert.equal(endpoint.expands, undefined);
+  assert.equal(readMerge(invocation, {}), null);
 });
 
 test('a gh placeholder in a writing gh api endpoint is unread, the leading repos/{owner}/{repo} included, for a session no Human attends', () => {

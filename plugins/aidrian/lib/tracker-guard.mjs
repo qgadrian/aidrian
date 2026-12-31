@@ -342,11 +342,12 @@ export function runCallKind({ tool, rawTool, input, tracker = null, writeTools =
 //   { role: 'child', run, issue }   an issue's session: it writes only its own issue, by its key, through the adapter's
 //                                   `run` tools and fields, status `started` only, with text no mention, link, address,
 //                                   image, HTML, or hidden character; a create, a UUID, or another tool is refused;
-//   { role: 'driver', run, owed, started }
+//   { role: 'driver', run, owed, started, startedUnneeded }
 //                                   the run's current driver: it writes only what `aidrian project report` owes, each
 //                                   [{ key, status, label, sha256 }]: the status and label as printed, and a comment
 //                                   whose body has that sha256; and, on an issue that owes none, the started status
-//                                   `started` lists, [{ key, status }], with no other field;
+//                                   `started` lists, [{ key, status }], with no other field. `startedUnneeded` holds
+//                                   diagnostic { key, status, snapshotStatus } facts only, granting no write;
 //   { role: 'unattended' }          a session no Human attends outside a run, or a driver whose mark
 //                                   `aidrian project release-mark` released: the merge and ready rules alone;
 //   { role: 'held', why, next? }    a session that cannot be told apart from one of these: every write refused, with
@@ -503,6 +504,11 @@ function driverRefusal(writer, call, adapter, short, human) {
   if (!call) return refused(`${short} is not a write the run's tools make, and ${only}`, `Write only through ${runTools(adapter)}, with the values ${report} printed${otherSpelling(adapter)}`);
   const owed = (writer.owed ?? []).find((each) => each.key === call.key);
   const start = owed ? undefined : (writer.started ?? []).find((each) => each.key === call.key);
+  const unneeded = owed ? undefined : (writer.startedUnneeded ?? []).find((each) => each.key === call.key);
+  if (unneeded && call.kind === 'issue' && call.input[call.spec.status] === unneeded.status
+    && call.fields.length === 2 && call.fields.includes(call.spec.key) && call.fields.includes(call.spec.status)) {
+    return refused(`${unneeded.key} was already ${unneeded.snapshotStatus} when the run began, so the run sets no started status on it; the write is not needed`, 'Drop the started status write; do not retry it');
+  }
   const key = keyProblem(call, () => owed !== undefined || start !== undefined);
   if (key) return refused(`${key}, and ${only}`, `Write only to an issue ${report} lists, or one the run started, by its key, or tell ${human}`);
   if (start) return startedRefusal(call, start, short);

@@ -24,11 +24,11 @@ import { holdLines } from '../plugins/aidrian/lib/project-forge-holds.mjs';
 import { mergeNotes } from '../plugins/aidrian/lib/project-preflight.mjs';
 import { SETUP_DOC, SETUP_SECTIONS, setupDocUrl } from '../plugins/aidrian/lib/project-setup-doc.mjs';
 import { pluginRepository } from '../plugins/aidrian/lib/config-version.mjs';
-import { owedReports, reportBody, reportCalls, reportPolicy, runWriter, startedWrites } from '../plugins/aidrian/lib/project-report.mjs';
+import { owedReports, reportBody, reportCalls, reportPolicy, runWriter, startedUnneeded, startedWrites } from '../plugins/aidrian/lib/project-report.mjs';
 import { appendToRun, planRun, readRun, runFolder } from '../plugins/aidrian/lib/project-run.mjs';
 import { commitProblem } from '../plugins/aidrian/lib/project-start.mjs';
 import { findProject } from '../plugins/aidrian/lib/project.mjs';
-import { bodyHash } from '../plugins/aidrian/lib/tracker-guard.mjs';
+import { bodyHash, runWriteRefusal } from '../plugins/aidrian/lib/tracker-guard.mjs';
 import linear from '../plugins/aidrian/lib/trackers/linear.mjs';
 import { markDriver, markPending, markUnattended, PENDING_AGE, readDriverMark, readUnattendedMark } from '../plugins/aidrian/lib/unattended-mark.mjs';
 import { signoffFolder } from '../plugins/aidrian/lib/review/signoff-store.mjs';
@@ -348,15 +348,89 @@ test('the hook lets the driver set the started status of an issue the run starte
   assert.match((await hook(fx, DRIVER, 'mcp__linear__save_issue', set)).stderr, /id is "ENG-1", and the run launch's driver writes only what/u, 'a settled issue, recorded');
 });
 
+test('the hook explains an unnecessary started write from the running issue snapshot', async (t) => {
+  const statuses = ['started', 'completed', 'canceled'];
+  const issues = ISSUES.map((issue, index) => ({ ...issue, status: statuses[index] }));
+  // process-proof: the hook must read a real driver's marks, base policy, and snapshot-bound ledger.
+  const fx = runFixture(t, { config: { tracker: { provider: 'linear' } }, issues });
+  const at = new Date().toISOString();
+  // Seed the ledger state independently of the start planner, including later snapshot statuses:
+  // the guard's decision is about a running issue, not permission for the planner to start it.
+  const seeded = appendToRun(fx.state, 'launch', () => ({ rows: issues.flatMap(({ key }) => [
+    { event: 'start', key, attempt: 1, outcome: 'started', session: DRIVER, id: CHILD, child: null, cwd: fx.dir, name: 'issue', at },
+    { event: 'issue', key, state: 'running', at },
+  ]) }));
+  assert.equal(seeded.problem, undefined);
+  const file = path.join(runFolder(fx.state, 'launch'), 'snapshot.json');
+  const snapshot = JSON.parse(readFileSync(file, 'utf8'));
+  const ledger = readFileSync(path.join(runFolder(fx.state, 'launch'), 'ledger.jsonl'), 'utf8');
+  const writer = runWriter({ session: DRIVER, env: fx.env, home: fx.home });
+  assert.equal(writer.role, 'driver');
+  assert.deepEqual(writer.started, [], 'diagnostic facts grant no started write');
+  for (const { key, status } of issues) {
+    const refused = await hook(fx, DRIVER, 'mcp__linear__save_issue', { id: key, state: 'started' });
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.ok(refused.stderr.includes(`${key} was already ${status} when the run began`), refused.stderr);
+    assert.match(refused.stderr, /Drop the started status write; do not retry it/u);
+  }
+  assert.deepEqual(writer.startedUnneeded, issues.map(({ key, status }) => ({ key, status: 'started', snapshotStatus: status })));
+  for (const [tool, input] of [
+    ['save_issue', { id: 'ENG-99', state: 'started' }],
+    ['save_issue', { id: 'ENG-1', state: 'completed' }],
+    ['save_issue', { id: 'ENG-1' }],
+    ['save_issue', { id: 'ENG-1', state: 'started', estimate: 2 }],
+    ['save_issue', { id: 'ENG-1', state: 'started', addLabels: ['needs-decision'] }],
+    ['save_issue', { id: 'ENG-1', state: 'started', description: null }],
+    ['save_comment', { issueId: 'ENG-1', body: 'started' }],
+  ]) {
+    const refused = await hook(fx, DRIVER, `mcp__linear__${tool}`, input);
+    assert.equal(refused.status, 2, refused.stderr);
+    assert.match(refused.stderr, /the run launch's driver writes only what `aidrian project report launch` owes/u);
+    assert.doesNotMatch(refused.stderr, /was already|Drop the started status write/u);
+  }
+  // Even if overlapping facts reach the guard, an owed report keeps priority over diagnostic metadata.
+  const owed = { key: 'ENG-1', status: 'completed', label: null, sha256: bodyHash('report') };
+  const judge = (tool, input) => runWriteRefusal({ writer: { ...writer, owed: [owed] }, tool: `mcp__linear__${tool}`, input, tracker: { provider: 'linear' } });
+  assert.match(judge('save_issue', { id: 'ENG-1', state: 'started' }).reason, /owes "completed"/u);
+  assert.equal(judge('save_issue', { id: 'ENG-1', state: 'completed' }), null);
+  assert.equal(judge('save_comment', { issueId: 'ENG-1', body: 'report' }), null);
+  const unread = runWriter({ session: DRIVER, env: fx.env, home: fx.home, base: () => ({ why: 'unreadable' }) });
+  assert.deepEqual(unread.started, []);
+  assert.deepEqual(unread.startedUnneeded, [], 'an unreadable policy establishes no diagnostic facts');
+  assert.equal(readFileSync(path.join(runFolder(fx.state, 'launch'), 'ledger.jsonl'), 'utf8'), ledger, 'the refusal records no report or start');
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), snapshot, 'the refusal changes no snapshot');
+});
+
 test('the started status may be set only on an issue that runs on a start that held its session, from a status before started', (t) => {
   const fx = started(t);
   const found = readRun(fx.state, 'launch');
   const policy = reportPolicy(baseReader(fx.project)());
   const writes = (snapshot = found.snapshot, rows = found.rows, more = {}) => startedWrites({ found: { ...found, snapshot, rows }, policy: { ...policy, ...more } });
+  const unneeded = (snapshot = found.snapshot, rows = found.rows, more = {}, states = found.states) =>
+    startedUnneeded({ found: { ...found, snapshot, rows, states }, policy: { ...policy, ...more } });
   assert.deepEqual(writes(), [{ key: 'ENG-1', status: 'started' }]);
+  assert.deepEqual(unneeded(), [], 'before-started status needs its write, not a diagnostic');
   for (const status of ['started', 'completed', 'canceled']) {
     const snapshot = { ...found.snapshot, issues: found.snapshot.issues.map((issue) => (issue.key === 'ENG-1' ? { ...issue, status } : issue)) };
     assert.deepEqual(writes(snapshot), [], `the snapshot holds ENG-1 ${status}`);
+    assert.deepEqual(unneeded(snapshot), [{ key: 'ENG-1', status: 'started', snapshotStatus: status }]);
+    const held = found.rows.findLast((row) => row.event === 'start');
+    for (const outcome of ['uncertain', 'unheld', 'void']) {
+      assert.deepEqual(unneeded(snapshot, [...found.rows, { ...held, attempt: 2, outcome }]), [], `latest start is ${outcome}`);
+    }
+    assert.deepEqual(unneeded(snapshot, found.rows.filter((row) => row.event !== 'start')), [], 'no start');
+    for (const state of ['open', 'parked', 'done', 'skipped', undefined]) {
+      assert.deepEqual(unneeded(snapshot, found.rows, {}, new Map([['ENG-1', { state }]])), [], `not running: ${state}`);
+    }
+    for (const startedStatus of [undefined, '', null, 2]) {
+      assert.deepEqual(unneeded(snapshot, found.rows, { adapter: { run: { issue: { started: startedStatus } } } }), [], 'no usable adapter started status');
+    }
+    assert.deepEqual(unneeded(snapshot, found.rows, { adapter: null }), [], 'no adapter');
+  }
+  for (const status of [undefined, null, '', 'unknown', 'Started']) {
+    const snapshot = { ...found.snapshot, issues: found.snapshot.issues.map((issue) => ({ ...issue, status })) };
+    assert.deepEqual(writes(snapshot), [], 'invalid snapshot status grants no write');
+    assert.deepEqual(unneeded(snapshot), [], 'invalid snapshot status establishes no explanation');
   }
   const held = found.rows.findLast((row) => row.event === 'start');
   assert.deepEqual(writes(found.snapshot, [...found.rows, { ...held, attempt: 2, outcome: 'uncertain', pending: true }]), [], 'a start the gate has not confirmed');

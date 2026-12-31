@@ -8,6 +8,11 @@ import { excerpt, lexCommand, lexPipeline, shellRedirections, shellWord } from '
 // it could not keep, and the words written back as the shell reads them.
 const texts = (line) => lexCommand(line).map((segment) => segment.map((token) => token.text));
 
+test('multiple tab-mode heredocs preserve display spans rather than normalized body coordinates', () => {
+  const line = "cat <<A <<-'B' | bash\nfirst\nA\n\tprintf second\n\tB\nafter";
+  assert.deepEqual(lexPipeline(line).spans.map(([start, end]) => line.slice(start, end)),
+    ["cat <<A <<-'B'", 'bash', 'after']);
+});
 test('lexPipeline gives where each segment sits in the line, without its separator or the spaces around it', () => {
   const line = 'a && grep -c x "f g" | wc -l ;  b  ';
   const { spans } = lexPipeline(line);

@@ -7,6 +7,8 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -14,14 +16,16 @@ import test, { after } from 'node:test';
 
 import {
   appendCheckRuns, checkRows, claimFacts, claimProblem, commandKey, fileTail, isFullSuite, mayRunTests, outputText, passClaims, readCheckRuns, runCounts, runStatus, testRuns, unsupportedClaims,
-  workingTree, testFolders,
+  workingTree, testFolders, contributorContext,
 } from '../plugins/aidrian/lib/check-runs.mjs';
-import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
+import { DEFAULTS, loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { findProject } from '../plugins/aidrian/lib/project.mjs';
+import { stubGitSpawn } from '../plugins/aidrian/lib/git.mjs';
 import { configDir } from '../plugins/aidrian/lib/hosts/claude-code-config.mjs';
 import { detectHost, HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { check as prBody } from '../plugins/aidrian/lib/rules/github/pr-body.mjs';
 import { check as pushFirst, remoteCopy, unpushed } from '../plugins/aidrian/lib/rules/push-first.mjs';
-import { lexPipeline, readInvocation } from '../plugins/aidrian/lib/shell-lex.mjs';
+import { lexPipeline, lexSteps, readInvocation, SUBSTITUTION_DEPTH_LIMIT } from '../plugins/aidrian/lib/shell-lex.mjs';
 import { changeBase, literalPattern, needlesOf, testCommand, testRunner, touchedTests } from '../plugins/aidrian/lib/test-changed.mjs';
 import { hookCall } from './hook-call.mjs';
 
@@ -69,6 +73,496 @@ let gitDates = {};
 
 const invocation = (text) => readInvocation(lexPipeline(text).segments[0]);
 
+async function supportedOwnershipEvidence(t, dir, testing, now) {
+  const script = 'bash scripts/test.sh';
+  const wrapper = "bash -c 'npm test'";
+  const call = (name, payload) => hookCall(path.join(SCRIPTS, name), { input: JSON.stringify(payload), env: ENV });
+  for (const [index, command] of [script, wrapper, 'bash scripts/changed.sh'].entries()) {
+    const key = commandKey(invocation(command));
+    const session = `ownership-supported-${index}`;
+    await t.test(`discovery ${command}`, () => assert.deepEqual(testRuns(command, dir, testing).map(r => r.key), [key]));
+    await t.test(`record ${command}`, async () => {
+      const result = await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+      assert.equal(result.status, 0);
+    });
+    await t.test(`row ${command}`, () => assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]), [[key, 'passed', 5, 0]]));
+    if (command !== 'bash scripts/changed.sh') {
+      await t.test(`push-first ${command}`, () => assert.match(pushFirst(command, { cwd: dir, env: {}, now }) ?? '', /runs the full suite/u));
+    }
+    // Bare script claims are required; inline wrappers use the existing complete code-span claim grammar.
+    const claims = [`\`${command}\` passed, 5 tests passed.`];
+    if (command !== wrapper) claims.push(`${command} passed.`);
+    for (const text of claims) {
+      await t.test(`claim presence ${text}`, () => assert.deepEqual(passClaims(text, { section: null, testing }).map(r => r.key), [key]));
+      for (const [ledger, allowed] of [[session, true], ['ownership-empty', false], ['disconnected-wrong', false]]) {
+        await t.test(`PR ${ledger} ${text}`, () => {
+          const rows = recorded(ledger);
+          const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+            cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => rows,
+          });
+          if (allowed) assert.equal(answer, null);
+          else assert.ok(answer, 'independent ledger refusal');
+        });
+        await t.test(`subagent ${ledger} ${text}`, async () => {
+          const answer = await call('hook-subagent-stop.mjs', { session_id: ledger, cwd: dir, agent_id: 'a1',
+            agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false });
+          assert.equal(answer.status, allowed ? 0 : 2);
+        });
+      }
+    }
+  }
+  await t.test('ordinary full-suite push-first control', () =>
+    assert.match(pushFirst('npm test', { cwd: dir, env: {}, now }) ?? '', /runs the full suite/u));
+  for (const [index, shell] of ['sh', 'bash', 'flock /tmp/ownership-lock'].entries()) {
+    for (const escaped of [true, false]) {
+      const body = escaped ? 'printf \'%s\' \\$HOME' : '$BODY';
+      const command = `npm test && ${shell} -c "${body}"`;
+      const session = `ownership-escape-${index}-${escaped}`;
+      await t.test(`escaped operand recorder ${command}`, async () =>
+        assert.equal((await call('hook-bash-post.mjs', postPayload(command, {
+          cwd: dir, session, agent: 'a1', stdout: JEST_PASS,
+        }))).status, 0));
+      await t.test(`escaped operand row ${command}`, () =>
+        assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]),
+          [['npm test', escaped ? 'passed' : 'unjudged', escaped ? 5 : null, escaped ? 0 : null]]));
+      for (const text of ['`npm test` passed, 5 tests passed.', `\`${command}\` passed, 5 tests passed.`]) {
+        await t.test(`escaped PR ${command}: ${text}`, () => {
+          const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+            cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+          });
+          if (escaped) assert.equal(answer, null);
+          else assert.ok(answer);
+        });
+        await t.test(`escaped subagent ${command}: ${text}`, async () => {
+          const answer = await call('hook-subagent-stop.mjs', { session_id: session, cwd: dir, agent_id: 'a1',
+            agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false });
+          assert.equal(answer.status, escaped ? 0 : 2);
+        });
+      }
+    }
+  }
+}
+
+test('ownership correction distinguishes candidate-local delegation from competing contributors', async (t) => {
+  const wrapper = "bash -c 'npm test'";
+  const testing = { fullSuite: [wrapper, "bash -c 'cd /w && npm test'", "bash -c 'npm test; npm test'", 'bash scripts/test.sh'] };
+  for (const [command, exitZero, expected] of [
+    [wrapper, true, [['bash -c npm test', 'passed', 5, 0]]],
+    [wrapper, false, [['bash -c npm test', 'passed', 5, 0]]],
+    ["bash -c 'cd /w && npm test'", true, [['bash -c cd /w && npm test', 'passed', 5, 0]]],
+    [`npm test || ${wrapper}`, true, [['npm test', 'unjudged', null, null], ['bash -c npm test', 'unjudged', null, null]]],
+    [`npm test && ${wrapper}`, true, [['npm test', 'passed', null, null], ['bash -c npm test', 'passed', null, null]]],
+    ["bash -c 'npm test; npm test'", true, [['bash -c npm test; npm test', 'passed', null, null]]],
+    ['npm test && bash scripts/cleanup.sh', true, [['npm test', 'passed', 5, 0]]],
+    ['npm test || bash "$MODE"', true, [['npm test', 'unjudged', null, null]]],
+    ['npm test || bash -c "$BODY"', true, [['npm test', 'unjudged', null, null]]],
+    ['npm test || echo "$(npm test)"', true, [['npm test', 'unjudged', null, null]]],
+  ]) {
+    await t.test(`${command}, exitZero=${exitZero}`, () => {
+      const rows = checkRows({ command, cwd: '/w', testing, output: JEST_PASS, exitZero, tree: () => ({}) });
+      assert.deepEqual(rows.map(r => [r.command, r.status, r.pass, r.fail]), expected, command);
+    });
+  }
+});
+
+test('ownership correction keeps recognition origins negative and occurrence-local', async t => {
+  const project = (id, folder) => ({ kind: 'project', id, root: `/projects/${id}`, folder });
+  const a = { origin: project('a', '/projects/a/.aidrian'), testing: { fullSuite: ['make smoke'] } };
+  const b = { origin: project('b', '/projects/b/.aidrian'), testing: { fullSuite: ['make smoke'] } };
+  const alternate = { origin: project('a', '/projects/a/alternate'), testing: { changedCommand: 'make smoke' } };
+  const defaults = { origin: { kind: 'defaults', id: 'defaults', root: null, folder: null }, testing: { fullSuite: ["bash -c 'make smoke'"] } };
+  const local = { origin: { kind: 'local', id: 'local', root: null, folder: null }, testing: { fullSuite: ['make smoke'] } };
+  const sources = [a, b, alternate, defaults, local];
+  await t.test('equal keys retain all distinct origins and deduplicate repeats', () =>
+    assert.deepEqual(contributorContext([...sources, a, b]).keys.get('make smoke'), [a.origin, b.origin, alternate.origin, local.origin]));
+  await t.test('default provenance is explicit and has no invented folder', () =>
+    assert.deepEqual(contributorContext(sources).keys.get('bash -c make smoke'), [defaults.origin]));
+  for (const ordered of [sources, [...sources].reverse(), [...sources, ...sources]]) {
+    const contributors = contributorContext(ordered);
+    for (const [command, testing, expected] of [
+      ['make smoke', { fullSuite: ['make smoke'] }, [['make smoke', 'passed', 5, 0]]],
+      ['make smoke', {}, []],
+      ["bash -c 'make smoke'", {}, []],
+      ["npm test || bash -c 'make smoke'", {}, [['npm test', 'unjudged', null, null]]],
+      ["npm test && bash -c 'make smoke'", {}, [['npm test', 'passed', null, null]]],
+      ["bash -c 'make smoke'", { fullSuite: ["bash -c 'make smoke'"] }, [['bash -c make smoke', 'passed', null, null]]],
+      ["bash -c 'make smoke'", { fullSuite: ["bash -c 'make smoke'", 'make smoke'] }, [['bash -c make smoke', 'passed', 5, 0]]],
+      ['npm test || echo "$(make smoke)" "$(make smoke)"', {}, [['npm test', 'unjudged', null, null]]],
+    ]) await t.test(`context order ${ordered.map(s => s.origin.id).join(',')}: ${command}, local=${JSON.stringify(testing)}`, () => {
+      const rows = checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, testing, contributors, tree: () => ({}) });
+      assert.deepEqual(rows.map(r => [r.command, r.status, r.pass, r.fail]), expected);
+    });
+  }
+  await t.test('unknown folder is not supplied by a recognition origin', () => {
+    const rows = checkRows({ command: 'env -C "$WHERE" make smoke', cwd: '/w', output: JEST_PASS, exitZero: true,
+      testing: { fullSuite: ['make smoke'] }, contributors: contributorContext(sources),
+      tree: () => { throw new Error('an unknown execution folder must not read a tree'); } });
+    assert.equal(rows[0].folder, 'unknown');
+    assert.equal(rows[0].tree, null);
+  });
+});
+
+test('ownership correction delegates only recursively transparent local bodies', async t => {
+  for (const [command, pass] of [
+    ["bash -c 'cd /w && npm test'", 5],
+    [`bash -c 'sh -c "npm test"'`, 5],
+    ["bash -c 'npm test && echo ok'", null],
+    ["bash -c 'npm test && npm test'", null],
+    ['bash -c \'npm test "$(npm test)"\'', null],
+  ]) await t.test(command, () => {
+    const testing = { fullSuite: [command, 'sh -c "npm test"'] };
+    const rows = checkRows({ command, cwd: '/w', testing, output: JEST_PASS, exitZero: true, tree: () => ({}) });
+    assert.equal(rows.length, 1, 'nested executions never become rows');
+    assert.equal(rows[0].pass, pass);
+    assert.equal(rows[0].fail, pass === null ? null : 0);
+  });
+});
+
+test('ownership correction cross-project recorder withholds foreign nested summaries', async (t) => {
+  // process-proof: the recorder must discover distinct existing project configurations and persist real rows.
+  const { dir: home } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
+  // process-proof: only the foreign project's existing configuration recognizes its nested make smoke producer.
+  const { dir: foreign } = repo({ config: { version: 1, testing: { fullSuite: ['make smoke'] } } });
+  // The trace shows ten identical home branch reads. Reuse only the existing guarded
+  // branch/index-location helper; foreign discovery, configuration, trees and ledgers remain live.
+  immutableBranchFact(t, home);
+  const session = 'ownership-cross-project';
+  const command = `npm test || env -C '${foreign}' bash -c 'make smoke'`;
+  const call = (name, payload) => hookCall(path.join(SCRIPTS, name), { input: JSON.stringify(payload), env: ENV });
+  await t.test('recorder completes', async () => assert.equal((await call('hook-bash-post.mjs',
+    postPayload(command, { cwd: home, session, agent: 'a1', stdout: JEST_PASS }))).status, 0));
+  await t.test('outer row is unjudged and uncounted', () =>
+    assert.deepEqual(recorded(session).filter(r => r.command === 'npm test').map(r => [r.status, r.pass, r.fail]), [['unjudged', null, null]]));
+  await t.test('no nested positive rows', () => assert.ok(recorded(session).every(r => r.command === 'npm test')));
+  for (const text of ['`npm test` passed.', '`npm test` passed, 5 tests passed.',
+    `\`${command}\` passed.`, `\`${command}\` passed, 5 tests passed.`]) {
+    await t.test(`PR refuses foreign counts ${text}`, () => assert.ok(prBody(
+      `gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+      })));
+    await t.test(`subagent refuses foreign counts ${text}`, async () => assert.equal((await call('hook-subagent-stop.mjs', {
+      session_id: session, cwd: home, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+      last_assistant_message: text, stop_hook_active: false,
+    })).status, 2));
+  }
+  await t.test('independent standalone seed records normally', async () => assert.equal((await call('hook-bash-post.mjs',
+    postPayload('npm test', { cwd: home, session, agent: 'a1', stdout: JEST_PASS }))).status, 0));
+  await t.test('standalone seed is a distinct counted row after the unjudged composite', () =>
+    assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]),
+      [['npm test', 'unjudged', null, null], ['npm test', 'passed', 5, 0]]));
+  for (const [text, allowed] of [
+    ['`npm test` passed.', true],
+    ['`npm test` passed, 5 tests passed.', true],
+    [`\`${command}\` passed.`, false],
+    [`\`${command}\` passed, 5 tests passed.`, false],
+  ]) {
+    await t.test(`PR standalone seed cannot rescue composite: ${text}`, () => {
+      const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+      });
+      if (allowed) assert.equal(answer, null);
+      else assert.ok(answer);
+    });
+    await t.test(`subagent standalone seed cannot rescue composite: ${text}`, async () => {
+      const answer = await call('hook-subagent-stop.mjs', { session_id: session, cwd: home, agent_id: 'a1',
+        agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false });
+      assert.equal(answer.status, allowed ? 0 : 2);
+    });
+  }
+  const carried = `npm test && env -C '${foreign}' bash -c 'make smoke'`;
+  const carriedSession = 'ownership-cross-carried';
+  await t.test('successful chain records independently', async () => assert.equal((await call('hook-bash-post.mjs',
+    postPayload(carried, { cwd: home, session: carriedSession, agent: 'a1', stdout: JEST_PASS }))).status, 0));
+  await t.test('successful chain carries no aggregate', () =>
+    assert.deepEqual(recorded(carriedSession).map(r => [r.command, r.status, r.pass, r.fail]), [['npm test', 'passed', null, null]]));
+  for (const [text, allowed] of [[`\`${carried}\` passed.`, true], [`\`${carried}\` passed, 5 tests passed.`, false]]) {
+    await t.test(`PR carried uncounted only: ${text}`, () => {
+      const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(carriedSession),
+      });
+      if (allowed) assert.equal(answer, null);
+      else assert.ok(answer);
+    });
+    await t.test(`subagent carried uncounted only: ${text}`, async () =>
+      assert.equal((await call('hook-subagent-stop.mjs', { session_id: carriedSession, cwd: home, agent_id: 'a1',
+        agent_type: 'aidrian:backend-developer', last_assistant_message: text, stop_hook_active: false })).status, allowed ? 0 : 2));
+  }
+});
+
+test('external inline claim completeness depends on occurrence ancestry, not local recognition', async t => {
+  const testing = { fullSuite: ['npm test', "bash -c 'npm test'"] };
+  const seed = [{ command: 'npm test', status: 'passed', pass: 5, fail: 0, tree: 't' }];
+  const wrapperSeed = [{ ...seed[0], command: 'bash -c npm test' }];
+  for (const [command, unresolved] of [
+    ["npm test || bash -c 'make opaque'", true],
+    ["npm test; sh -c 'echo ok'", true],
+    ['npm test || flock /lock -c "make opaque"', true],
+    ['npm test && sh -c "$BODY"', true],
+    ['npm test && bash "$MODE"', true],
+    ["npm test || echo 'bash -c make opaque'", false],
+    ['npm test && bash scripts/cleanup.sh', false],
+    ["npm test && bash -c 'make opaque'", false],
+  ]) {
+    await t.test(`uncounted ${command}`, () => {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, testing });
+      assert.equal(claims.length, 1);
+      assert.equal(Boolean(claims[0].unresolved), unresolved);
+      assert.equal(unsupportedClaims(claims, seed, { tree: 't' }).length, unresolved ? 1 : 0);
+    });
+  }
+  for (const text of [
+    '`npm test && bash -c "npm test"` passed, 5 tests passed.',
+    'npm test || bash -c "make opaque" passed.',
+    'bash -c "make opaque" || npm test passed.',
+    'echo "$(npm test)" and `npm test` passed.',
+    '`bash -c "npm test" || bash -c "npm test"` passed, 5 tests passed.',
+    '`echo ok || npm test` passed.',
+  ]) await t.test(`no later or surrounding rescue: ${text}`, () => {
+    const claims = passClaims(text, { section: null, testing });
+    if (text.startsWith('`echo')) assert.deepEqual(claims, [], 'first selected command never promotes a later test');
+    else {
+      assert.ok(claims.length);
+      assert.equal(unsupportedClaims(claims, [...seed, ...wrapperSeed], { tree: 't' }).length, claims.length);
+    }
+  });
+  await t.test('transparent configured wrapper owns its own inline occurrence', () => {
+    const claims = passClaims('`bash -c "npm test"` passed, 5 tests passed.', { section: null, testing });
+    assert.deepEqual(unsupportedClaims(claims, wrapperSeed, { tree: 't' }), []);
+    assert.ok(unsupportedClaims(claims, seed, { tree: 't' }).length);
+  });
+  await t.test('delegation does not absorb an inline occurrence on a substitution edge', () => {
+    const wrapper = 'bash -c \'npm test "$(sh -c echo)"\'';
+    const local = { fullSuite: [wrapper] };
+    const rows = checkRows({ command: wrapper, cwd: '/w', testing: local, output: JEST_PASS,
+      exitZero: true, tree: () => ({ tree: 't' }) });
+    const claims = passClaims(`\`${wrapper} || true\` passed.`, { section: null, testing: local });
+    assert.equal(rows.length, 1);
+    assert.equal(claims.length, 1);
+    assert.ok(claims[0].unresolved, 'the substitution is outside the wrapper delegation');
+    assert.equal(unsupportedClaims(claims, rows, { tree: 't' }).length, 1);
+  });
+});
+
+test('configuration completeness assigns only matching distinct origins', async t => {
+  const origin = { kind: 'project', id: 'one', root: '/one', folder: '/one/.aidrian' };
+  const other = { ...origin, folder: '/one/another' };
+  const source = { origin, testing: { fullSuite: ['make smoke', 'npm test', 'npm test -- unit'] } };
+  const context = contributorContext([source, source, { origin: other, testing: { fullSuite: ['npm test'] } }]);
+  for (const [command, association, expected] of [
+    ['npm test -- unit', 'none', [origin, other]], ['node --test unit.mjs', 'none', []],
+    ['make smoke', 'none', [origin]], ['make smoke', 'potential', []], ['xargs npm test', 'actual', []],
+    ['npm "$WHICH"', 'none', []],
+  ]) await t.test(`${command} ${association}`, () =>
+    assert.deepEqual(context.originsFor(invocation(command), association), expected));
+  await t.test('built-in recognition alone assigns no unrelated origin', () =>
+    assert.deepEqual(contributorContext([{ origin, testing: { fullSuite: ['make smoke'] } }])
+      .originsFor(invocation('npm test'), 'none'), []));
+  await t.test('built-in aidrian identity still needs an exact matching configured prefix for origins', () => {
+    const own = contributorContext([{ origin, testing: { fullSuite: ['aidrian test changed'] } }]);
+    assert.deepEqual(own.originsFor(invocation('aidrian test changed'), 'none'), [origin]);
+    assert.deepEqual(own.originsFor(invocation('aidrian report'), 'none'), []);
+  });
+  await t.test('current false without errors is incomplete and contributes no keys', () => {
+    const read = { file: '/one/config.json', current: false, errors: [] };
+    const incomplete = contributorContext([{ ...source, read }]);
+    assert.equal(incomplete.complete, false);
+    assert.deepEqual(incomplete.failures, [{ origin, ...read }]);
+    assert.equal(incomplete.keys.size, 0);
+    const rows = checkRows({ command: 'npm test', cwd: '/one', output: JEST_PASS, exitZero: true,
+      contributors: incomplete, tree: () => ({}) });
+    assert.deepEqual(rows.map(r => [r.status, r.pass, r.fail]), [['passed', null, null]]);
+  });
+});
+
+test('configuration completeness real recorder and consumers withhold failed-source counts without disclosure', async t => {
+  const healthy = { version: 1, testing: { fullSuite: ['npm test', 'bash scripts/check.sh', "bash -c 'npm test'"] } };
+  // process-proof: home config and persisted evidence must come from a genuine independent checkout.
+  const { dir: home } = repo({ config: healthy, files: { '.aidrian.json': '{}' } });
+  // process-proof: a separate discoverable root remains visible even when its configuration file cannot be read.
+  const { dir: foreign } = repo({ config: { version: 1, testing: { fullSuite: ['make smoke'] } }, files: { '.aidrian.json': '{}' } });
+  const foreignHealthy = JSON.stringify({ version: 1, testing: { fullSuite: ['make smoke'] } });
+  const call = (name, payload) => hookCall(path.join(SCRIPTS, name), { input: JSON.stringify(payload), env: ENV });
+  const post = (command, session) => call('hook-bash-post.mjs',
+    postPayload(command, { cwd: home, session, agent: 'a1', stdout: JEST_PASS }));
+  await t.test('each discovered configuration is opened once for the real hook snapshot', async child => {
+    const opens = new Map([[path.join(home, '.aidrian/config.json'), 0], [path.join(foreign, '.aidrian/config.json'), 0]]);
+    const open = fs.openSync;
+    child.mock.method(fs, 'openSync', (file, ...args) => {
+      if (opens.has(file)) opens.set(file, opens.get(file) + 1);
+      return open(file, ...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      assert.equal((await post(`npm test || env -C '${foreign}' bash -c 'make smoke'`, 'completeness-snapshot')).status, 0);
+      assert.deepEqual([...opens.values()], [1, 1], 'observe actual opens; replace no read result');
+    } finally {
+      child.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+  const claims = async (label, text, session, allowed) => {
+    await t.test(`PR ${label}`, () => {
+      const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+        cwd: home, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+      });
+      if (allowed) assert.equal(answer, null);
+      else assert.ok(answer);
+    });
+    await t.test(`subagent ${label}`, async () => assert.equal((await call('hook-subagent-stop.mjs', {
+      session_id: session, cwd: home, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+      last_assistant_message: text, stop_hook_active: false,
+    })).status, allowed ? 0 : 2));
+  };
+  const variants = [
+    ['malformed', 'FOREIGN_PARSE_SECRET', 'FOREIGN_PARSE_SECRET', false],
+    ['version', 'FOREIGN_VERSION_SECRET', JSON.stringify({ version: 'FOREIGN_VERSION_SECRET' }), false],
+    ['validation', 'FOREIGN_VALIDATION_SECRET', JSON.stringify({ version: 1, FOREIGN_VALIDATION_SECRET: true }), true],
+    ['directory', '', null, false],
+    ['missing', '', undefined, false],
+  ];
+  await post('npm test', 'completeness-untouched-home');
+  await call('hook-bash-post.mjs', postPayload('make smoke', {
+    cwd: foreign, session: 'completeness-untouched-foreign', agent: 'a1', stdout: JEST_PASS,
+  }));
+  const ledgerBytes = session => readdirSync(path.join(STATE, 'aidrian/projects'))
+    .map(id => path.join(STATE, 'aidrian/projects', id, 'sessions', session, 'checks.jsonl'))
+    .filter(file => fs.existsSync(file)).map(file => [file, readFileSync(file)]);
+  const untouched = ['completeness-untouched-home', 'completeness-untouched-foreign'].map(ledgerBytes);
+  await t.test('both untouched evidence ledgers exist independently', () => {
+    assert.deepEqual(untouched.map(files => files.length), [1, 1]);
+    assert.notEqual(untouched[0][0][0], untouched[1][0][0]);
+  });
+  for (const [name, sentinel, bytes, current] of variants) {
+    const file = path.join(foreign, '.aidrian/config.json');
+    rmSync(file, { recursive: true, force: true });
+    if (bytes === null) mkdirSync(file);
+    else if (bytes !== undefined) writeFileSync(file, bytes);
+    await t.test(`${name} actual discovered read`, () => {
+      const project = findProject(foreign);
+      assert.equal(project?.root, foreign);
+      const loaded = loadConfig(project);
+      assert.equal(loaded.current, current);
+      assert.ok(loaded.errors.length);
+      if (sentinel) assert.ok(loaded.errors.join('\n').includes(sentinel));
+    });
+    const session = `completeness-${name}`;
+    const command = `npm test || env -C '${foreign}' bash -c 'make smoke'`;
+    const result = await post(command, session);
+    await t.test(`${name} nonblocking content-safe diagnostic`, () => {
+      assert.equal(result.status, 0);
+      const output = JSON.parse(result.stdout);
+      assert.equal(output.hookSpecificOutput.hookEventName, 'PostToolUse');
+      const message = output.hookSpecificOutput.additionalContext;
+      assert.ok(message.includes(file));
+      assert.ok(message.includes(current ? 'configuration validation failed' : 'configuration unavailable or invalid'));
+      assert.ok(message.length <= 8192);
+      assert.equal(result.stderr, '');
+    });
+    await t.test(`${name} secret absent from all output`, () => {
+      if (sentinel) assert.ok(!`${result.stdout}${result.stderr}`.includes(sentinel));
+    });
+    await t.test(`${name} actual recorder no aggregate or nested row`, () =>
+      assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]),
+        [['npm test', 'unjudged', null, null]]));
+    await claims(`${name} direct count before seed`, '`npm test` passed, 5 tests passed.', session, false);
+    await claims(`${name} composite before seed`, `\`${command}\` passed, 5 tests passed.`, session, false);
+    await claims(`${name} uncounted composite before seed`, `\`${command}\` passed.`, session, false);
+    if (name === 'validation') {
+      const carried = `${session}-carried`;
+      const result = await post(`npm test && env -C '${foreign}' bash -c 'make smoke'`, carried);
+      await t.test('foreign partial validation preserves only independently carried status', () => {
+        assert.equal(result.status, 0);
+        assert.deepEqual(recorded(carried).map(r => [r.status, r.pass, r.fail]), [['passed', null, null]]);
+      });
+      await claims('foreign partial validation counted', '`npm test` passed, 5 tests passed.', carried, false);
+      await claims('foreign partial validation uncounted', '`npm test` passed.', carried, true);
+    }
+    const before = JSON.stringify(recorded(session));
+    rmSync(file, { recursive: true, force: true });
+    writeFileSync(file, foreignHealthy);
+    const recovery = `${session}-recovery`;
+    const recovered = await post('npm test', recovery);
+    await t.test(`${name} recovery silent and independently counted`, () => {
+      assert.deepEqual([recovered.status, recovered.stdout, recovered.stderr], [0, '', '']);
+      assert.deepEqual(recorded(recovery).map(r => [r.command, r.pass, r.fail]), [['npm test', 5, 0]]);
+      assert.equal(JSON.stringify(recorded(session)), before);
+    });
+    await claims(`${name} recovery direct`, '`npm test` passed, 5 tests passed.', recovery, true);
+    await claims(`${name} recovery cannot rescue composite`, `\`${command}\` passed, 5 tests passed.`, recovery, false);
+    await claims(`${name} recovery cannot rescue uncounted composite`, `\`${command}\` passed.`, recovery, false);
+    const foreignRecovery = await post(command, `${recovery}-foreign`);
+    await t.test(`${name} valid foreign recovery remains negative`, () => {
+      assert.deepEqual([foreignRecovery.status, foreignRecovery.stdout, foreignRecovery.stderr], [0, '', '']);
+      assert.deepEqual(recorded(`${recovery}-foreign`).map(r => [r.status, r.pass, r.fail]), [['unjudged', null, null]]);
+      assert.deepEqual(['completeness-untouched-home', 'completeness-untouched-foreign'].map(ledgerBytes), untouched);
+    });
+  }
+  const file = path.join(home, '.aidrian/config.json');
+  writeFileSync(file, JSON.stringify({ ...healthy, HOME_VALIDATION_SECRET: true }));
+  for (const [index, command, expected] of [
+    [0, 'npm test && echo ok', [['npm test', 'passed', null, null]]],
+    [1, 'bash scripts/check.sh', []], [2, "bash -c 'npm test'", []],
+  ]) {
+    const session = `completeness-local-${index}`;
+    const result = await post(command, session);
+    await t.test(`failed local eligibility ${command}`, () => {
+      assert.equal(result.status, 0);
+      assert.ok(!`${result.stdout}${result.stderr}`.includes('HOME_VALIDATION_SECRET'));
+      assert.ok(JSON.parse(result.stdout).hookSpecificOutput.additionalContext.includes('configuration validation failed'));
+      assert.deepEqual(recorded(session).map(r => [r.command, r.status, r.pass, r.fail]), expected);
+    });
+  }
+  const localTree = recorded('completeness-local-0')[0].tree;
+  await claims('failed local built-in count', `\`npm test\` passed, 5 tests passed at ${localTree}.`, 'completeness-local-0', false);
+  await claims('failed local built-in uncounted', `\`npm test\` passed at ${localTree}.`, 'completeness-local-0', true);
+  // Restore the actual local configuration before asserting fresh custom-key recovery.
+  writeFileSync(file, JSON.stringify(healthy));
+  for (const [index, command] of ['bash scripts/check.sh', "bash -c 'npm test'"].entries()) {
+    const session = `completeness-local-recovered-${index}`;
+    const result = await post(command, session);
+    await t.test(`local recovery ${command}`, () => {
+      assert.deepEqual([result.status, result.stdout, result.stderr], [0, '', '']);
+      assert.equal(recorded(session)[0].pass, 5);
+    });
+    await claims(`local recovery ${command}`, `\`${command}\` passed, 5 tests passed.`, session, true);
+  }
+});
+
+test('configuration completeness bounds and escapes actual diagnostic source paths', async t => {
+  // process-proof: real nested project discovery and recording must survive long source paths without mocking config reads.
+  const { dir: home } = repo({ config: { version: 1, testing: { fullSuite: ['npm test'] } } });
+  const roots = [];
+  for (let index = 0; index < 12; index += 1) {
+    const root = path.join(home, `source-${index}\nline`, 'g'.repeat(180), 'h'.repeat(180), 'j'.repeat(180));
+    mkdirSync(path.join(root, '.aidrian'), { recursive: true });
+    writeFileSync(path.join(root, '.aidrian/config.json'), 'PATH_DIAGNOSTIC_SECRET');
+    roots.push(root);
+  }
+  const command = ['npm test', ...roots.map(root => `env -C '${root}' bash -c 'make smoke'`)].join(' || ');
+  const result = await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), {
+    input: JSON.stringify(postPayload(command, { cwd: home, session: 'completeness-paths', stdout: JEST_PASS })), env: ENV,
+  });
+  await t.test('bounded valid content-free envelope', () => {
+    assert.equal(result.status, 0);
+    assert.equal(result.stderr, '');
+    assert.ok(!result.stdout.includes('PATH_DIAGNOSTIC_SECRET'));
+    const message = JSON.parse(result.stdout).hookSpecificOutput.additionalContext;
+    assert.ok(message.length <= 8192);
+    assert.ok(message.includes('\\nline'));
+    assert.ok(!message.includes('\nline'));
+    assert.ok(message.includes('[truncated]'));
+    assert.match(message, /Additional incomplete sources omitted: [1-9]\d*\./u);
+    for (const line of message.split('\n').filter(line => line.startsWith('Source '))) {
+      const [root, config] = line.slice('Source '.length).split('; config ');
+      assert.ok(root.length <= 512);
+      assert.ok(config.slice(0, config.indexOf(': configuration')).length <= 512);
+    }
+  });
+  await t.test('diagnostic limits never grant a count', () =>
+    assert.deepEqual(recorded('completeness-paths').map(r => [r.command, r.status, r.pass, r.fail]),
+      [['npm test', 'unjudged', null, null]]));
+});
+
 test('a test run is read through wrappers and redirects, and keyed the same way a claim names it', () => {
   assert.equal(commandKey(invocation('rtk npm run check 2>&1')), 'npm run check');
   assert.equal(commandKey(invocation('npx vitest run a.test.ts')), 'vitest run a.test.ts');
@@ -85,6 +579,571 @@ test('a test run is read through wrappers and redirects, and keyed the same way 
   assert.ok(isFullSuite(invocation('npm run check'), TESTING));
   assert.ok(!isFullSuite(invocation('npm run check'), DEFAULTS.testing), 'not by default');
   assert.ok(!isFullSuite(invocation('npm test -- test/a.test.mjs'), TESTING), 'one file is no full suite');
+});
+
+// Configured commands cannot turn xargs into evidence: its input, not these words, decides what it runs.
+const XARGS_COMMANDS = ['xargs npx jest && node --version', 'xargs npx jest', 'env CI=1 /usr/bin/xargs npx jest'];
+const XARGS_TESTING = { ...TESTING, fullSuite: ['xargs npx jest', 'make smoke', 'fd -e test.js | xargs node --test'] };
+
+test('configured xargs records no test rows, without excluding a later ordinary runner', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of XARGS_COMMANDS) {
+    assert.deepEqual(testRuns(command, '/w', XARGS_TESTING), [], command);
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, testing: XARGS_TESTING, tree }), [], command);
+  }
+  assert.deepEqual(testRuns('xargs npx jest', '/w', { changedCommand: 'xargs npx jest' }), []);
+  const rows = checkRows({ command: 'xargs npx jest && make smoke', cwd: '/w', output: JEST_PASS, exitZero: true, testing: XARGS_TESTING, tree });
+  assert.deepEqual(rows.map(({ command, status, pass, fail }) => [command, status, pass, fail]), [['make smoke', 'passed', null, null]]);
+  assert.equal(unsupportedClaims(passClaims(BODY(['- `make smoke`: 5 passed.']), { testing: XARGS_TESTING }), rows).length, 1);
+});
+
+test('xargs pipeline configuration grants no feeder identity in either field', () => {
+  for (const pipe of ['|', '|&']) {
+    for (const field of ['fullSuite', 'changedCommand']) {
+      const command = `fd -e test.js ${pipe} env CI=1 /usr/bin/xargs node --test`;
+      const testing = { [field]: field === 'fullSuite' ? [command] : command };
+      for (const text of [command, 'fd -e test.js']) {
+        assert.deepEqual(testRuns(text, '/w', testing), [], `${field}: ${text}`);
+        assert.equal(isFullSuite(invocation(text), testing), false);
+        assert.deepEqual(passClaims(BODY([`- \`${text}\` passed.`]), { testing }), []);
+        assert.deepEqual(passClaims(BODY([`- ${text} passed.`]), { testing }), []);
+      }
+      assert.deepEqual(testRuns(`${command} && make smoke`, '/w', { ...testing, fullSuite: [...(testing.fullSuite ?? []), 'make smoke'] }).map(r => r.key), ['make smoke']);
+    }
+  }
+  assert.equal(isFullSuite(invocation('make smoke'), { fullSuite: ['make smoke && xargs npm test'] }), true,
+    'a separate component does not revoke the ordinary configured key');
+});
+
+test('xargs shared counts are withheld independently of eligibility and supplied lineRuns', () => {
+  for (const configured of [true, false]) {
+    for (const separator of ['&&', '||', ';', '|', '|&']) {
+      for (const [exitZero, exitNonzero] of [[true, false], [false, false], [false, true], [true, true]]) {
+        for (const lineRuns of [null, 1]) {
+          const rows = checkRows({ command: `xargs npx jest ${separator} make smoke`, cwd: '/w', output: JEST_PASS,
+            exitZero, exitNonzero, lineRuns, testing: { fullSuite: ['make smoke', ...(configured ? ['xargs npx jest'] : [])] }, tree: () => ({}) });
+          assert.deepEqual(rows.map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+            [['make smoke', separator === '&&' && exitZero && !exitNonzero ? 'passed' : 'unjudged', null, null]]);
+        }
+      }
+    }
+  }
+  const [direct] = checkRows({ command: 'make smoke', cwd: '/w', output: JEST_PASS, exitZero: true,
+    testing: XARGS_TESTING, tree: () => ({}) });
+  assert.deepEqual([direct.status, direct.pass, direct.fail], ['passed', 5, 0]);
+});
+
+test('bare xargs candidates retain raw ownership and unresolved occurrences through preprocessing', () => {
+  const testing = { fullSuite: ['npm test'] };
+  const ledger = [{ command: 'npm test', status: 'passed', pass: 5 }];
+  const cases = [
+    ['- xargs npm test passed.', ['xargs']],
+    ['Successfully ran (xargs npm test) passed.', ['xargs']],
+    ['(xargs npm test) passed.', ['xargs']],
+    ['- (xargs npm test) passed.', ['xargs']],
+    ['((xargs npm test)) passed.', ['xargs']],
+    ['Tests: ((/usr/bin/xargs npm test)) passed.', ['xargs']],
+    ['We ran xargs npm test passed and npm test passed.', ['xargs', 'xargs']],
+    ['`echo` Ran xargs npm test passed.', ['xargs']],
+    ['`echo` - xargs npm test passed.', ['xargs']],
+    ['xargs printf passed "literal" and npm test passed.', ['xargs']],
+    ["xargs printf passed 'literal' and npm test passed.", ['xargs']],
+    ['- env MODE=test /usr/bin/xargs -0 -n 1 npm test passed.', ['xargs']],
+    ['- timeout 10 xargs -I{} npm test passed.', ['xargs']],
+    ['xargs npm test && npm test passed.', ['xargs', undefined]],
+    ['npm test && xargs npm test passed.', ['xargs', undefined]],
+    ['- "xargs npm test passed." and npm test passed.', ['literal', undefined]],
+    ['echo "a; npm test passed." && npm test passed.', ['literal', undefined]],
+    ['echo "a. Npm text npm test passed." && npm test passed.', ['literal', undefined]],
+    ['xargs npm test\npassed and npm test passed.', ['xargs', 'xargs']],
+    ['- xargs npm test passed.\n- npm test passed.', ['xargs', undefined]],
+    ['| Command | Result |\n| --- | --- |\n| xargs npm test | passed |', ['xargs']],
+    ['| xargs npm test | Result |\n| --- | --- |\n| | passed |', ['xargs', 'xargs']],
+    ['| Command | Result |\n| --- | --- |\n| "xargs; npm test passed." | passed |', ['literal']],
+    ['`long 😀 quoted command` && (xargs npm test) && npm test passed.', ['xargs', undefined]],
+  ];
+  for (const [text, expected] of cases) {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly, testing });
+      assert.deepEqual(claims.map(c => c.unresolved), expected, text);
+      const held = claims.filter(c => c.unresolved);
+      assert.deepEqual(unsupportedClaims(claims, ledger), held, text);
+      for (const claim of held) {
+        assert.equal(claim.source.end - claim.source.start, 8);
+        if (!text.includes('\n')) assert.equal(text.slice(claim.source.start, claim.source.end), 'npm test');
+        assert.match(claimProblem([claim], ledger, { where: 'This report' }), /unverified/u);
+        assert.doesNotMatch(claimProblem([claim], ledger, { where: 'This report' }), /no finished run|command failed/u);
+        assert.match(claimFacts(claim, ledger, { tree: null }), /unverified/u);
+      }
+    }
+  }
+  const outside = passClaims('The issue says xargs npm test passed and npm test passed.', { section: null, ownOnly: true, testing });
+  assert.ok(outside.length > 0);
+  assert.ok(outside.every(c => c.unresolved === 'xargs'), 'retained words keep ownership even when attribution removes xargs');
+  for (const text of ['npm test passed.', '(npm test) passed.', 'We ran npm test passed.']) {
+    const claims = passClaims(text, { section: null, testing });
+    assert.equal(claims.length, 1);
+    assert.deepEqual(unsupportedClaims(claims, ledger), []);
+    assert.equal(unsupportedClaims(claims, []).length, 1);
+  }
+  assert.deepEqual(passClaims('`git status && npm test` passed.', { section: null, testing }), []);
+  const noncontiguous = passClaims('npm and the issue says npm test hangs and test passed.', { section: null, ownOnly: true,
+    testing: { fullSuite: ['npm and test', 'npm test'] } });
+  assert.equal(noncontiguous[0]?.unresolved, 'unmapped', 'retained joining text cannot manufacture a contiguous source');
+  for (const text of ['xargs npm test failed.', 'CI: xargs npm test passed.', '- env CI=1 /usr/bin/xargs npm test passed.',
+    'According to the issue xargs npm test passed.']) {
+    assert.deepEqual(passClaims(text, { section: null, testing, ownOnly: true }), [], text);
+  }
+});
+
+test('negated runner success never carries the shell exit', () => {
+  for (const command of ['! npm test', 'xargs printf && ! npm test', 'xargs printf && ! env MODE=test npm test',
+    '(! npm test)', 'xargs printf && (! npm test)', '! ! npm test']) {
+    assert.equal(testRuns(command, '/w', {}).at(-1).carries, false, command);
+    const [row] = checkRows({ command, cwd: '/w', output: '', exitZero: true, tree: () => ({}) });
+    assert.deepEqual([row.command, row.status, row.pass, row.fail], ['npm test', 'unjudged', null, null]);
+  }
+  for (const [command, output, expected] of [
+    ['xargs printf && ! npm test', '# pass 0\n# fail 1\n', ['unjudged', null, null]],
+    ['! npm test', '# pass 0\n# fail 1\n', ['failed', 0, 1]],
+    ['xargs printf && npm test', '', ['passed', null, null]],
+  ]) {
+    const [row] = checkRows({ command, cwd: '/w', output, exitZero: true, tree: () => ({}) });
+    assert.deepEqual([row.status, row.pass, row.fail], expected);
+  }
+});
+
+test('claim-only code spans and word joins preserve outer ownership', () => {
+  const testing = { fullSuite: ['npm test'] };
+  const ledger = [{ command: 'npm test', status: 'passed', pass: 5 }];
+  const positives = ["I've run npm test and it passed.", "The project's npm test passed.",
+    'The project’s npm test passed.', "I've run `npm test` and it passed.", '😀 `npm test` passed.',
+    "é'2 npm test passed.", "𐐀'2 npm test passed.", "𝟚'2 npm test passed.", "2'𐐀 npm test passed."];
+  const negatives = [
+    ["😀'2 npm test passed.", 'literal'],
+    ["\ud801'2 npm test passed.", 'literal'],
+    ["\udc00'2 npm test passed.", 'literal'],
+    ['The `xargs` npm test passed.', 'xargs'],
+    ['xargs `npm test` passed.', 'xargs'],
+    ["I've run xargs npm test and it passed.", 'xargs'],
+    ["The project's `xargs` npm test passed.", 'xargs'],
+    ['echo " `npm test` passed."', 'literal'],
+    ["echo ' npm test passed.'", 'literal'],
+    ["pre'abc npm test def'post passed.", 'literal'],
+    ["I've run npm test and the project's result passed.", 'literal'],
+    ['`xargs ; echo` npm test passed.', 'xargs'],
+    ['xargs `echo && ignored` npm test passed.', 'xargs'],
+    ['echo \\`npm test` passed.', 'literal'],
+    ['😀 The `xargs` npm test passed.', 'xargs'],
+  ];
+  for (const ownOnly of [false, true]) {
+    for (const text of positives) {
+      const claims = passClaims(text, { section: null, testing, ownOnly });
+      assert.equal(claims.length, 1, text);
+      assert.deepEqual(unsupportedClaims(claims, ledger), [], text);
+      assert.equal(unsupportedClaims(claims, []).length, 1, text);
+    }
+    for (const [text, reason] of negatives) {
+      const claims = passClaims(text, { section: null, testing, ownOnly });
+      assert.equal(claims.length, 1, text);
+      assert.equal(claims[0].unresolved, reason, text);
+      assert.equal(unsupportedClaims(claims, ledger).length, 1, text);
+      assert.ok(claims[0].source, text);
+      assert.match(text.slice(claims[0].source.start, claims[0].source.end), /npm test/u);
+    }
+    const mixed = passClaims('xargs `npm test` && `npm test` passed.', { section: null, testing, ownOnly });
+    assert.deepEqual(mixed.map(c => c.unresolved), ['xargs', undefined]);
+    assert.deepEqual(passClaims('`git status && npm test` passed.', { section: null, testing, ownOnly }), []);
+  }
+});
+
+const CLOSED_CLAIMS = [
+  "echo pre'abc && npm test && def'post passed.",
+  "echo pre'abc ; npm test passed; def'post",
+  "echo pre'abc `npm test` def'post passed.",
+  "I've run `npm test` and the project's result passed.",
+  "😀 echo pre'abc && npm test && def'post passed.",
+];
+for (const text of CLOSED_CLAIMS) {
+  test(`original closed ownership survives projection: ${text}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly, testing: { fullSuite: ['npm test'] } });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, 'literal');
+      assert.match(text.slice(claims[0].source.start, claims[0].source.end), /npm test/u);
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+  });
+}
+
+test('quoted candidates exclude only their own code hazard and require the exact ordinary key', () => {
+  for (const ownOnly of [false, true]) {
+    for (const [text, key] of [['`npm test && xargs printf` passed.', 'npm test'],
+      ['`npm test -- xargs` passed.', 'npm test -- xargs']]) {
+      const claims = passClaims(text, { section: null, ownOnly });
+      assert.deepEqual(claims.map(c => [c.key, c.unresolved]), [[key, undefined]]);
+      assert.deepEqual(unsupportedClaims(claims, [{ command: key, status: 'passed' }]), []);
+      assert.equal(unsupportedClaims(claims, []).length, 1);
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test other', status: 'passed' }]).length, 1);
+    }
+    for (const text of ['`xargs` `npm test` passed.', 'xargs `npm test -- xargs` passed.',
+      'The `xargs` npm test passed.']) {
+      const claims = passClaims(text, { section: null, ownOnly, testing: { fullSuite: ['npm test'] } });
+      assert.equal(claims[0]?.unresolved, 'xargs', text);
+    }
+  }
+});
+
+test('raw literal boundaries and accepted wording limit retain independent recovery', () => {
+  const options = { section: null, testing: { fullSuite: ['npm test'] } };
+  const ledger = [{ command: 'npm test', status: 'passed' }];
+  for (const text of ["The developers' npm test passed.", "echo developers' npm test passed.",
+    "' npm test passed.", '" npm test passed.', "echo pre'abc \\ && npm test def'post passed.",
+    'echo "prefix \\" npm test passed."']) {
+    const claims = passClaims(text, options);
+    assert.equal(claims[0]?.unresolved, 'literal', text);
+    assert.equal(unsupportedClaims(claims, ledger).length, 1, text);
+  }
+  for (const text of ["`echo 'literal'` && npm test passed.", "echo \\'literal && npm test passed.",
+    "echo pre'abc' && `npm test` passed.", "I've run `npm test` and it passed."]) {
+    const claims = passClaims(text, options);
+    assert.equal(claims.length, 1, text);
+    assert.deepEqual(unsupportedClaims(claims, ledger), [], text);
+  }
+  const mixed = passClaims("echo pre'abc `npm test` def'post passed. && npm test passed.", options);
+  assert.deepEqual(mixed.map(c => c.unresolved), ['literal', undefined]);
+  const items = passClaims("- The developers' npm test passed.\n- `npm test` passed.", options);
+  assert.deepEqual(items.map(c => c.unresolved), ['literal', undefined]);
+  assert.equal(unsupportedClaims(items, ledger).length, 1, 'appending a valid item does not erase the ambiguous one');
+  assert.deepEqual(unsupportedClaims(passClaims('- `npm test` passed.', options), ledger), []);
+  assert.deepEqual(passClaims("echo pre'abc ; npm test ; def'post passed.", options), []);
+});
+
+const UNSAFE_OWN_XARGS = [
+  'npm test | xargs printf', 'npm test |& env X=1 /usr/bin/xargs printf',
+  "npm test | env -S 'xargs printf'", "npm test || env -S 'xargs printf'",
+  'npm test || xargs printf', 'npm test || command xargs printf',
+  'npm test ; xargs printf', 'npm test & xargs printf',
+  'npm test && xargs printf || true', 'cd /w ; npm test && xargs printf',
+  '! npm test && xargs printf', 'npm test && $RUNNER xargs',
+];
+const DIRECTORY_PREFIX_CLAIM = "`cd /w && cd /w && cd /w && cd /w && env -S 'npm test'` passed.";
+const EXECUTABLE_LITERAL_CLAIMS = [
+  'echo "`xargs npm test`" and `npm test` passed.',
+  'echo "$(printf x)`xargs npm test`" and `npm test` passed.',
+];
+const INERT_LITERAL_CLAIMS = [
+  "echo '`xargs npm test`' and `npm test` passed.",
+  'echo "\\`xargs npm test\\`" and `npm test` passed.',
+];
+const POTENTIAL_XARGS = [
+  'npm test || /usr/bin/time xargs printf', 'npm test | /usr/bin/time xargs printf',
+  'npm test && /usr/bin/time xargs printf', 'npm test && unknown-wrapper xargs printf',
+  'npm test && $RUNNER xargs printf', 'npm test && printf "$(xargs printf)"',
+  "npm test && env -S 'unknown-wrapper xargs printf'",
+];
+const groupedNegation = (dir) => `! (cd ${dir} && env -C ${dir} npm test && xargs printf)`;
+const HEREDOC_HAZARDS = [
+  'npm test || cat <<EOF\n$(xargs printf)\nEOF',
+  'npm test || cat <<EOF; printf end\n$(xargs printf)\nEOF',
+  'npm test; <<EOF\n$(xargs printf)\nEOF',
+];
+const OUTER_SUBSTITUTION_CLAIMS = [
+  'echo "$(xargs printf)" and `npm test` passed.',
+  'echo $(xargs printf) and npm test passed.',
+];
+const DATA_OPERAND_COMMANDS = ['make smoke > /tmp/xargs', 'env -u xargs make smoke'];
+const nestedSubstitution = (body, depth) => {
+  for (let at = 0; at < depth; at += 1) body = `echo "$(${body})"`;
+  return `npm test && ${body}`;
+};
+
+test('full-input step provenance retains expanding, intervening and trailing heredoc hazards', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of HEREDOC_HAZARDS) {
+    const steps = lexSteps(command);
+    const pipeline = lexPipeline(command);
+    assert.deepEqual(steps.filter(step => step.segment.length).map(step => step.segment), pipeline.segments);
+    assert.equal(pipeline.separators.length, pipeline.segments.length);
+    assert.equal(pipeline.spans.length, pipeline.segments.length);
+    assert.ok(steps.some(step => step.substitutions.includes('xargs printf')));
+    const rows = checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree, lineRuns: 1 });
+    assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]], command);
+  }
+  assert.equal(lexSteps(HEREDOC_HAZARDS[1]).at(-1).segment[0].text, 'printf', 'preserve execution order, not guessed opener');
+  assert.equal(lexSteps(HEREDOC_HAZARDS[2]).at(-1).segment.length, 0, 'trailing provenance has no invented command');
+  const quoted = "npm test || cat <<'EOF'\n$(xargs printf)\nEOF";
+  assert.ok(lexSteps(quoted).every(step => step.substitutions.length === 0));
+  assert.deepEqual(checkRows({ command: quoted, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+    .map(({ status, pass, fail }) => [status, pass, fail]), [['passed', 5, 0]], 'quoted data alone is no executable hazard');
+});
+test('full-input surrounding substitutions retain quoted and bare claim occurrences', () => {
+  for (const ownOnly of [false, true]) {
+    for (const text of OUTER_SUBSTITUTION_CLAIMS) {
+      const claims = passClaims(text, { section: null, ownOnly, testing: { fullSuite: ['npm test'] } });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, 'xargs');
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+    const literal = passClaims("echo '$(xargs printf)' and `npm test` passed.", { section: null, ownOnly });
+    assert.deepEqual(literal.map(claim => [claim.key, claim.unresolved]), [['npm test', undefined]]);
+  }
+});
+test('normalized data operands preserve configured identity without dropping claims', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of DATA_OPERAND_COMMANDS) {
+    const testing = { fullSuite: [command] };
+    assert.ok(isFullSuite(invocation(command), testing), command);
+    assert.deepEqual(testRuns(command, '/w', testing).map(run => [run.key, run.carries]), [['make smoke', true]]);
+    assert.deepEqual(checkRows({ command, cwd: '/w', testing, output: JEST_PASS, exitZero: true, tree })
+      .map(({ command: key, status, pass, fail }) => [key, status, pass, fail]), [['make smoke', 'passed', 5, 0]]);
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, ownOnly, testing });
+      assert.deepEqual(claims.map(claim => [claim.key, claim.unresolved]), [['make smoke', undefined]]);
+      assert.equal(unsupportedClaims(claims, []).length, 1, 'omission is not verification');
+    }
+  }
+});
+test('full-input substitution roles and depth limits preserve data but withhold unread execution', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  assert.deepEqual(testRuns('echo "$(npm test)"', '/w'), [], 'nested tests never become top-level rows');
+  assert.deepEqual(passClaims('`echo "$(npm test)"` passed.', { section: null }), [], 'nor positive quoted candidates');
+  for (const [command, safe, foreign = false] of [
+    ['npm test && echo "$(cat < xargs)"', true],
+    ['npm test && cat > "$(xargs printf)"', false],
+    ['npm test && env -u "$(xargs printf)" true', false],
+    ['npm test && A="$(xargs printf)" true', false],
+    [nestedSubstitution('xargs printf', SUBSTITUTION_DEPTH_LIMIT), false],
+    [nestedSubstitution('cat < xargs', SUBSTITUTION_DEPTH_LIMIT), true],
+    [nestedSubstitution('cat < xargs', SUBSTITUTION_DEPTH_LIMIT + 1), false],
+    ['npm test && echo "$(npm test -- xargs)"', true, true],
+  ]) {
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+      .map(({ status, pass, fail }) => [status, pass, fail]),
+    [[safe ? 'passed' : 'unjudged', safe && !foreign ? 5 : null, safe && !foreign ? 0 : null]], command);
+  }
+});
+test('configured identity follows only the first pipeline component, while execution output stays global', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const tail of ['<<EOF\n$(xargs printf)\nEOF', 'cat <<EOF\n$(xargs printf)\nEOF']) {
+    for (const separator of [';', '&&', '||', '\n', '|', '|&']) {
+      const command = `make smoke ${separator} ${tail}`;
+      const testing = { fullSuite: [command] };
+      const connected = ['|', '|&'].includes(separator);
+      assert.equal(isFullSuite(invocation('make smoke'), testing), !connected, command);
+      const rows = checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree, testing, lineRuns: 1 });
+      assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]),
+        connected ? [] : [['unjudged', null, null]], command);
+      const claims = passClaims('make smoke passed.', { section: null, testing });
+      assert.deepEqual(claims.map(({ key }) => key), connected ? [] : ['make smoke']);
+      if (!connected) assert.equal(unsupportedClaims(claims, []).length, 1);
+    }
+  }
+});
+test('foreign nested counts cannot transfer through filtering or a caller supplied single-run count', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  const testing = { fullSuite: ['make smoke; <<EOF\n$(xargs printf)\nEOF'] };
+  for (const nested of ['npm test', 'npm test -- xargs', 'make smoke', 'sh -c "npm test"']) {
+    const command = `npm test && vitest run && echo '$data' "$(${nested})"`;
+    const rows = checkRows({ command, cwd: '/w', testing, output: '# pass 5\n# fail 2\n', exitZero: true,
+      tree, lineRuns: 1, keep: (_folder, key) => key === 'npm test' });
+    assert.deepEqual(rows.map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
+      [['npm test', 'passed', null, null]], nested);
+    assert.deepEqual(testRuns(`echo "$(${nested})"`, '/w', testing), [], 'no nested candidate');
+    assert.deepEqual(passClaims(`\`echo "$(${nested})"\` passed.`, { section: null, testing }), []);
+  }
+});
+test('unread shell operands and bounded inline recursion stay unknown, not ordinary data', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
+  let deep = 'cat < xargs';
+  for (let at = 0; at <= SUBSTITUTION_DEPTH_LIMIT; at += 1) deep = `sh -c ${quote(deep)}`;
+  for (const child of ['sh -c "$BODY"', 'bash -c', 'flock /tmp/lock -c "$BODY"', deep]) {
+    const command = `npm test && ${child}`;
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree, lineRuns: 1 })
+      .map(({ command: key, status, pass, fail }) => [key, status, pass, fail]), [['npm test', 'unjudged', null, null]]);
+    const claims = passClaims(`\`${command}\` passed.`, { section: null });
+    assert.equal(claims.length, 1, 'unknown execution must not erase the selected outer claim');
+    assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed', pass: 5, fail: 0 }]).length, 1);
+  }
+  for (const command of ['flock /tmp/xargs npm test', 'flock /tmp/lock npm test',
+    'npm test && sh -c "cat < xargs"']) {
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+      .map(({ command: key, status, pass, fail }) => [key, status, pass, fail]), [['npm test', 'passed', 5, 0]]);
+  }
+});
+test('residual control position cannot prove status, while ordinary arguments and owned failures remain', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const suffix of ['', ' && xargs printf']) {
+    const command = `time ! (cd /w && env -C /w npm test${suffix})`;
+    assert.equal(testRuns(command, '/w')[0]?.carries, false);
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: '', exitZero: true, tree })
+      .map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+  }
+  for (const command of ['time npm test', 'npm test && printf "!"']) {
+    assert.equal(testRuns(command, '/w')[0]?.carries, true);
+  }
+  assert.deepEqual(checkRows({ command: 'time ! (cd /w && env -C /w npm test)', cwd: '/w',
+    output: 'Tests: 1 failed, 1 total\n', exitZero: true, tree }).map(row => row.status), ['failed']);
+});
+
+for (const text of [...EXECUTABLE_LITERAL_CLAIMS, ...INERT_LITERAL_CLAIMS]) {
+  test(`substitution-free literal proof: ${text}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, EXECUTABLE_LITERAL_CLAIMS.includes(text) ? 'xargs' : undefined);
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length,
+        EXECUTABLE_LITERAL_CLAIMS.includes(text) ? 1 : 0);
+    }
+  });
+}
+for (const command of [groupedNegation('/w'), ...POTENTIAL_XARGS]) {
+  test(`shared attribution withholds uncertain composite: ${command}`, () => {
+    const tree = () => ({ tree: 't', trackedTree: 't' });
+    assert.equal(testRuns(command, '/w')[0]?.carries, false);
+    for (const output of ['', JEST_PASS, 'Tests: 2 failed, 5 total\n']) {
+      for (const lineRuns of [null, 1, 2]) {
+        const rows = checkRows({ command, cwd: '/w', output, exitZero: true, tree, lineRuns, keep: () => true });
+        assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+      }
+    }
+  });
+  test(`shared attribution claim keeps independent evidence insufficient: ${command}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, ownOnly });
+      assert.equal(claims[0]?.unresolved, 'xargs');
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+  });
+}
+test('shared association cannot be granted by configuration or keep filtering', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const carrier of ['/usr/bin/time xargs printf', 'unknown-wrapper xargs printf', 'make smoke xargs']) {
+    const testing = { fullSuite: [carrier, 'npm test', 'make smoke'] };
+    assert.deepEqual(testRuns(carrier, '/w', testing), []);
+    assert.deepEqual(passClaims(`\`${carrier}\` passed.`, { section: null, testing }), []);
+    assert.equal(isFullSuite(invocation(carrier), testing), false);
+    assert.equal(isFullSuite(invocation('npm test'), { fullSuite: [`npm test | ${carrier}`] }), false);
+    const rows = checkRows({ command: `npm test && ${carrier} && env -C /other make smoke`,
+      cwd: '/w', testing, output: JEST_PASS, exitZero: true, tree, lineRuns: 1, keep: folder => folder === '/w' });
+    assert.deepEqual(rows.map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+      [['npm test', 'unjudged', null, null]]);
+  }
+});
+test('shared association retains normalized argument provenance behind env split strings', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  const command = "npm test && env -S 'unknown-wrapper xargs printf'";
+  assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+    .map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+  for (const ownOnly of [false, true]) {
+    assert.equal(passClaims(`\`${command}\` passed.`, { section: null, ownOnly })[0]?.unresolved, 'xargs');
+    const external = "`env -S 'npm test -- xargs'` and `npm test` passed.";
+    const claims = passClaims(external, { section: null, ownOnly });
+    assert.equal(claims.length, 2);
+    assert.equal(claims.find(claim => claim.key === 'npm test')?.unresolved, 'xargs');
+  }
+  const ordinary = "env -S 'npm test -- xargs'";
+  assert.deepEqual(checkRows({ command: ordinary, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+    .map(({ command: key, status, pass, fail }) => [key, status, pass, fail]), [['npm test -- xargs', 'passed', 5, 0]]);
+});
+test('shared status and argument proof retain attributable ordinary controls', () => {
+  const tree = () => ({ tree: 't', trackedTree: 't' });
+  for (const command of ['npm test', 'npm test -- xargs', 'npx vitest run -- xargs', 'make smoke']) {
+    const rows = checkRows({ command, cwd: '/w', testing: { fullSuite: ['make smoke'] },
+      output: JEST_PASS, exitZero: true, tree });
+    assert.deepEqual(rows.map(({ status, pass, fail }) => [status, pass, fail]), [['passed', 5, 0]], command);
+  }
+  for (const command of ['npm test && xargs printf', 'cd /w && env -C /w npm test && env X=1 /usr/bin/xargs printf']) {
+    assert.equal(testRuns(command, '/w')[0].carries, true);
+    assert.deepEqual(checkRows({ command, cwd: '/w', output: JEST_PASS, exitZero: true, tree })
+      .map(({ status, pass, fail }) => [status, pass, fail]), [['passed', null, null]]);
+  }
+  for (const command of ['! npm test', '! (cd /w && env -C /w npm test)', 'npm test && $RUNNER']) {
+    assert.equal(testRuns(command, '/w')[0].carries, false);
+  }
+  assert.deepEqual(checkRows({ command: '! npm test', cwd: '/w', output: 'Tests: 1 failed, 1 total\n',
+    exitZero: true, tree }).map(({ status, fail }) => [status, fail]), [['failed', 1]]);
+});
+test('directory-prefix position does not consume invocation normalization depth', () => {
+  for (const ownOnly of [false, true]) {
+    const claims = passClaims(DIRECTORY_PREFIX_CLAIM, { section: null, ownOnly });
+    assert.deepEqual(claims.map(c => [c.key, c.unresolved]), [['npm test', undefined]]);
+    assert.deepEqual(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]), []);
+    assert.equal(unsupportedClaims(claims, []).length, 1);
+    assert.equal(unsupportedClaims(claims, [{ command: 'npm test other', status: 'passed' }]).length, 1);
+  }
+});
+const LITERAL_HAZARD_RECOVERY = [
+  "echo pre'prefix && `xargs` && suffix'post. `npm test` passed.",
+  "😀 echo pre'prefix && `xargs` && suffix'post. `npm test` passed.",
+  "echo pre'prefix && `xargs` && suffix'post && `npm test` passed.",
+  "echo pre'prefix && `xargs` && suffix'post.\n\n`npm test` passed.",
+];
+for (const command of UNSAFE_OWN_XARGS) {
+  test(`own-span dependency retains hazard: ${command}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(`\`${command}\` passed.`, { section: null, ownOnly });
+      assert.equal(claims.length, 1);
+      assert.equal(claims[0].unresolved, 'xargs');
+      assert.equal(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]).length, 1);
+    }
+  });
+}
+for (const text of LITERAL_HAZARD_RECOVERY) {
+  test(`literal-owned code exports no hazard: ${text}`, () => {
+    for (const ownOnly of [false, true]) {
+      const claims = passClaims(text, { section: null, ownOnly });
+      assert.deepEqual(claims.map(c => [c.key, c.unresolved]), [['npm test', undefined]]);
+      assert.deepEqual(unsupportedClaims(claims, [{ command: 'npm test', status: 'passed' }]), []);
+      assert.equal(unsupportedClaims(claims, []).length, 1);
+    }
+  });
+}
+test('partial code ownership never suppresses external hazards or candidate overlap', () => {
+  for (const text of [
+    "echo pre'prefix `xargs ' tail`. `npm test` passed.",
+    "echo pre'prefix `xargs ' gap 'suffix` end'post. `npm test` passed.",
+    'The `xargs` `npm test` passed.',
+  ]) {
+    const claims = passClaims(text, { section: null });
+    assert.equal(claims.at(-1)?.unresolved, 'xargs', text);
+  }
+  for (const text of [
+    "😀 echo pre'prefix `npm test ' tail` passed.",
+    "echo pre'prefix `npm test ' gap 'suffix` end'post passed.",
+  ]) {
+    const claims = passClaims(text, { section: null });
+    assert.equal(claims[0]?.unresolved, 'literal', text);
+    assert.match(text.slice(claims[0].source.start, claims[0].source.end), /^`npm test/u);
+  }
+});
+
+test('configured xargs is never a full suite, including normalized wrappers', () => {
+  for (const command of XARGS_COMMANDS) assert.equal(isFullSuite(invocation(command), XARGS_TESTING), false, command);
+  assert.equal(isFullSuite(invocation('make smoke'), XARGS_TESTING), true);
+  assert.equal(isFullSuite(invocation('make smoke file.test.js'), XARGS_TESTING), false);
+});
+
+test('configured xargs supplies no quoted claim key', () => {
+  for (const command of XARGS_COMMANDS) {
+    assert.deepEqual(passClaims(BODY([`- \`${command}\` passed.`]), { testing: XARGS_TESTING }), [], command);
+  }
+  assert.deepEqual(passClaims(BODY(['- `git status && make smoke` passed.']), { testing: XARGS_TESTING }), [],
+    'later-segment claim parsing remains outside this change');
+});
+
+test('configured xargs supplies no bare claim key, while ordinary configured claims keep their evidence', () => {
+  for (const suite of ['xargs npx jest', 'env CI=1 /usr/bin/xargs npx jest']) {
+    const testing = { fullSuite: [suite, 'make smoke'] };
+    for (const command of XARGS_COMMANDS) assert.deepEqual(passClaims(BODY([`- ${command} passed.`]), { testing }), [], command);
+    for (const line of ['- make smoke passed.', '- `make smoke` passed.']) {
+      const claims = passClaims(BODY([line]), { testing });
+      assert.deepEqual(claims.map(({ key }) => key), ['make smoke']);
+      assert.equal(unsupportedClaims(claims, []).length, 1);
+      assert.deepEqual(unsupportedClaims(claims, [{ command: 'make smoke', status: 'passed', pass: 5 }]), []);
+    }
+  }
 });
 
 // A jest run of named test files, as a body line quotes it (#548): the record and the claim read the quoted command the
@@ -730,6 +1789,606 @@ test('the PostToolUse hook records a finished run, and nothing for one stopped o
     [{ command: 'npm run check', status: 'passed', pass: 7, at: null, trackedTree: null, folder: 'unknown' }]);
 });
 
+test('configured xargs gets no PostToolUse row, push-first classification, or claim-consumer credit', async (t) => {
+  const disconnected = 'make smoke; <<EOF\n$(xargs printf)\nEOF';
+  const testing = { ...XARGS_TESTING,
+    fullSuite: [...XARGS_TESTING.fullSuite.map(command => command === 'make smoke' ? disconnected : command),
+      'bash scripts/test.sh', "bash -c 'npm test'", 'npm test'],
+    changedCommand: 'bash scripts/changed.sh' };
+  // process-proof: the hook and both consumers read a real project's config and an unpushed commit.
+  const { dir, git } = repo({ config: { version: 1, testing } });
+  // process-proof: push-first needs a remote copy that lacks the next commit.
+  git('push', '-q', 'origin', 'feat/x');
+  writeFileSync(path.join(dir, 'fix.txt'), 'fix\n');
+  // process-proof: stage the only change so the next commit is genuinely ahead of the remote.
+  git('add', 'fix.txt');
+  // process-proof: a second real commit makes the ordinary full-suite control refuse.
+  git('commit', '-qm', 'fix');
+  immutableBranchFact(t, dir);
+  const now = Date.now() + 3_600_000;
+  const session = 'configured-xargs';
+  let recordReads = 0;
+  const claim = (line) => prBody(`gh pr create --draft --title x --body-file - <<'EOF'\n${BODY([line])}EOF`, {
+    cwd: dir, env: ENV, input: { session_id: session }, listOpenPrs: () => [],
+    readRuns: () => { recordReads += 1; return recorded(session); },
+  });
+  for (const command of XARGS_COMMANDS.slice(0, 2)) {
+    await t.test(`configured xargs entry and absence: ${command}`, () => {
+      // process-proof: real PostToolUse stdin and script entry must leave no persisted row for either xargs form.
+      const ran = runScript('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, stdout: JEST_PASS }));
+      assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', '']);
+      assert.deepEqual(recorded(session), [], command);
+    });
+    await t.test(`configured xargs push-first classification: ${command}`, () =>
+      assert.equal(pushFirst(command, { cwd: dir, env: {}, now }), null, command));
+    await t.test(`configured xargs claims consult no evidence: ${command}`, () => {
+      assert.equal(claim(`- \`${command}\` passed.`), null);
+      assert.equal(claim(`- ${command} passed.`), null);
+      assert.equal(recordReads, 0, 'unrecognized xargs text consults no evidence and certifies no pass');
+    });
+  }
+  for (const command of ['fd -e test.js | xargs node --test', 'fd -e test.js']) {
+    await t.test(`configured feeder recording: ${command}`, async () => {
+      const ran = await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), {
+        input: JSON.stringify(postPayload(command, { cwd: dir, session, stdout: JEST_PASS })), env: ENV,
+      });
+      assert.equal(ran.status, 0);
+      assert.deepEqual(recorded(session), []);
+    });
+    await t.test(`configured feeder push-first classification: ${command}`, () =>
+      assert.equal(pushFirst(command, { cwd: dir, env: {}, now }), null));
+    await t.test(`configured feeder claims consult no evidence: ${command}`, () => {
+      assert.equal(claim(`- \`${command}\` passed.`), null);
+      assert.equal(claim(`- ${command} passed.`), null);
+      assert.equal(recordReads, 0, 'a feeder config grants no evidence identity');
+    });
+  }
+  await t.test('configured later ordinary suite retains composite push-first refusal', () =>
+    assert.match(pushFirst('xargs npx jest && make smoke', { cwd: dir, env: {}, now }), /^Blocked: `make smoke` runs the full suite/u));
+  await t.test('configured ordinary claim requires evidence before recording', () =>
+    assert.match(claim('- `make smoke` passed.') ?? '', /^Blocked: the `## Tests run` section says `make smoke` passed/u));
+  await t.test('configured ordinary claim reaches the ledger', () =>
+    assert.ok(recordReads > 0, 'the ordinary claim reaches the evidence consumer'));
+  await t.test('configured composite recorder completes normally', async () => {
+    const ran = await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), {
+      input: JSON.stringify(postPayload('xargs npx jest && make smoke', { cwd: dir, session, stdout: JEST_PASS })), env: ENV,
+    });
+    assert.deepEqual([ran.status, ran.stdout, ran.stderr], [0, '', '']);
+  });
+  await t.test('configured composite recorder retains only uncounted status', () =>
+    assert.deepEqual(recorded(session).map(({ command, status, pass, fail }) => [command, status, pass, fail]), [['make smoke', 'passed', null, null]]));
+  await t.test('configured composite supports a quoted uncounted direct claim', () =>
+    assert.equal(claim('- `make smoke` passed.'), null));
+  await t.test('configured composite supports a bare uncounted direct claim', () =>
+    assert.equal(claim('- make smoke passed.'), null));
+  await t.test('configured composite does not support a counted direct claim', () =>
+    assert.match(claim('- `make smoke`: 5 passed.') ?? '', /showed no count/u));
+  const plainSession = 'disconnected-plain';
+  const wrongSession = 'disconnected-wrong';
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  for (const [id, command] of [[plainSession, 'make smoke'], [wrongSession, 'npm test']]) {
+    await t.test(`disconnected configuration recording completes: ${id}`, async () =>
+      assert.equal((await call('hook-bash-post.mjs', postPayload(command, {
+        cwd: dir, session: id, agent: 'a1', stdout: JEST_PASS,
+      }))).status, 0));
+  }
+  await t.test('disconnected configured suite still refuses live push-first', () =>
+    assert.match(pushFirst('make smoke', { cwd: dir, env: {}, now }) ?? '', /^Blocked: `make smoke` runs the full suite/u));
+  await t.test('disconnected configured suite records a later plain run', () =>
+    assert.deepEqual(recorded(plainSession).map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+      [['make smoke', 'passed', 5, 0]]));
+  for (const text of ['make smoke passed.', '`make smoke` passed, 5 tests passed.']) {
+    await t.test(`disconnected configured claim remains discoverable: ${text}`, () =>
+      assert.deepEqual(passClaims(text, { section: null, testing }).map(({ key, unresolved }) => [key, unresolved]),
+        [['make smoke', undefined]]));
+    for (const [id, allowed] of [[plainSession, true], ['disconnected-empty', false], [wrongSession, false]]) {
+      await t.test(`PR disconnected configuration evidence ${id}: ${text}`, () => {
+        const answer = prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+          cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(id),
+        });
+        if (allowed) assert.equal(answer, null);
+        else assert.match(answer ?? '', /no run/u);
+      });
+      await t.test(`subagent disconnected configuration evidence ${id}: ${text}`, async () => {
+        const sent = await call('hook-subagent-stop.mjs', {
+          session_id: id, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+          last_assistant_message: text, stop_hook_active: false,
+        });
+        assert.equal(sent.status, allowed ? 0 : 2);
+        if (!allowed) assert.match(sent.stderr, /no run/u);
+      });
+    }
+  }
+  await t.test('ownership wrong-key ledger is real and separate', () =>
+    assert.deepEqual(recorded(wrongSession).map(row => row.command), ['npm test']));
+  await t.test('ownership correction preserves configured script and sole wrapper evidence independently', async child =>
+    supportedOwnershipEvidence(child, dir, testing, now));
+});
+
+test('both real claim consumers keep ambiguous same-key occurrences unverified beside a supported run', async (t) => {
+  // process-proof: both real consumers require a project, branch and persisted child evidence.
+  const { dir } = repo({ config: { version: 1, testing: { fullSuite: ['npm test', 'make smoke', '/usr/bin/time xargs printf'] } } });
+  immutableBranchFact(t, dir);
+  const session = 'xargs-unresolved';
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  await call('hook-bash-post.mjs', postPayload('xargs printf && ! npm test', {
+    cwd: dir, session: 'negated-xargs', agent: 'a1', stdout: '# pass 0\n# fail 1\n',
+  }));
+  assert.deepEqual(recorded('negated-xargs').map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+    [['npm test', 'unjudged', null, null]]);
+  await call('hook-bash-post.mjs', postPayload('npm test', { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+  const judge = (line, runs = recorded(session), extra = {}, operation = 'create --draft --title x') => prBody(`gh pr ${operation} --body-file - <<'EOF'\n${BODY([line])}EOF`, {
+    cwd: dir, env: ENV, input: { session_id: session }, listOpenPrs: () => [], readRuns: () => runs, ...extra,
+  });
+  const stop = (line, active = false, agent = 'a1') => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: agent, agent_type: 'aidrian:backend-developer',
+    last_assistant_message: line, stop_hook_active: active,
+  });
+  await t.test('PR normalizes directory-prefixed command with exact evidence', () => {
+    assert.equal(judge(DIRECTORY_PREFIX_CLAIM), null);
+  });
+  await t.test('PR requires evidence for directory-prefixed command', () => {
+    assert.match(judge(DIRECTORY_PREFIX_CLAIM, []) ?? '', /no run/u);
+  });
+  await t.test('subagent normalizes directory-prefixed command with exact evidence', async () => {
+    assert.equal((await stop(DIRECTORY_PREFIX_CLAIM)).status, 0);
+  });
+  await t.test('subagent requires evidence for directory-prefixed command', async () => {
+    assert.equal((await stop(DIRECTORY_PREFIX_CLAIM, false, 'no-runs')).status, 2);
+  });
+  for (const command of UNSAFE_OWN_XARGS) {
+    const text = `\`${command}\` passed.`;
+    await t.test(`PR retains own-span dependency: ${command}`, () => assert.match(judge(text) ?? '', /unverified.*xargs/u));
+    await t.test(`subagent retains own-span dependency: ${command}`, async () => {
+      const sent = await stop(text);
+      assert.equal(sent.status, 2, sent.stderr);
+      assert.match(sent.stderr, /unverified.*xargs/u);
+    });
+  }
+  for (const text of LITERAL_HAZARD_RECOVERY) {
+    await t.test(`PR excludes literal-owned contributor: ${text}`, () => {
+      assert.equal(judge(text), null);
+      assert.match(judge(text, []) ?? '', /no run/u);
+    });
+    await t.test(`subagent excludes literal-owned contributor: ${text}`, async () => {
+      assert.equal((await stop(text)).status, 0);
+      assert.equal((await stop(text, false, 'no-runs')).status, 2);
+    });
+  }
+  for (const [index, command] of [
+    'npm test | xargs printf', 'npm test |& env X=1 /usr/bin/xargs printf',
+    'npm test || xargs printf', 'npm test || command xargs printf',
+    'npm test && xargs printf', 'npm test -- xargs',
+  ].entries()) {
+    const compositeSession = `own-span-record-${index}`;
+    await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session: compositeSession, agent: 'a1', stdout: JEST_PASS }));
+    await t.test(`actual recording preserves dependency: ${command}`, () => {
+      const safe = index >= 4;
+      assert.equal(testRuns(command, dir)[0].carries, safe);
+      assert.deepEqual(recorded(compositeSession).map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
+        [[index === 5 ? command : 'npm test', safe ? 'passed' : 'unjudged', index === 5 ? 5 : null, index === 5 ? 0 : null]]);
+    });
+    if (index < 4) {
+      await t.test(`PR cannot borrow unjudged composite: ${command}`, () =>
+        assert.match(judge(`\`${command}\` passed.`, recorded(compositeSession)) ?? '', /unverified.*xargs/u));
+      await t.test(`subagent cannot borrow unjudged composite: ${command}`, async () => {
+        const sent = await call('hook-subagent-stop.mjs', {
+          session_id: compositeSession, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+          last_assistant_message: `\`${command}\` passed.`, stop_hook_active: false,
+        });
+        assert.equal(sent.status, 2);
+        assert.match(sent.stderr, /unverified.*xargs/u);
+      });
+    }
+  }
+  await t.test('shared attribution reaches independent real consumers and the production recorder', (t) => sharedAttributionConsumers(t, dir));
+  await t.test('full-input provenance reaches actual recorder and independent consumers', (t) => fullInputConsumers(t, dir));
+  await t.test('nested output reaches independent recorder and both consumers', (t) => nestedOutputConsumers(t, dir));
+  for (const text of CLOSED_CLAIMS) {
+    await t.test(`PR preserves original literal: ${text}`, () => assert.match(judge(text) ?? '', /unverified/u));
+    await t.test(`subagent preserves original literal: ${text}`, async () => {
+      const sent = await stop(text);
+      assert.equal(sent.status, 2, sent.stderr);
+      assert.match(sent.stderr, /literal/u);
+    });
+  }
+  await t.test('subagent does not borrow the ordinary key for an argument-bearing own-span claim', async () => {
+    assert.equal((await stop('`npm test -- xargs` passed.')).status, 2);
+  });
+  await call('hook-bash-post.mjs', postPayload('npm test -- xargs', { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+  for (const [text, key] of [['`npm test && xargs printf` passed.', 'npm test'],
+    ['`npm test -- xargs` passed.', 'npm test -- xargs']]) {
+    await t.test(`PR accepts only exact own-span evidence: ${key}`, () => {
+      assert.equal(judge(text), null);
+      assert.match(judge(text, []) ?? '', /no run/u);
+      assert.match(judge(text, recorded(session).filter(row => row.command !== key)) ?? '', /no run/u);
+    });
+    await t.test(`subagent accepts own-span evidence: ${key}`, async () => assert.equal((await stop(text)).status, 0));
+    await t.test(`subagent requires own-span evidence: ${key}`, async () => assert.equal((await stop(text, false, 'no-runs')).status, 2));
+  }
+  for (const line of ['- xargs npm test && npm test passed.', '- echo "a; npm test passed." && npm test passed.',
+    '- ((xargs npm test)) passed at deadbeef.', 'The `xargs` npm test passed.', 'xargs `npm test` passed.',
+    "The project's `xargs` npm test passed.", "pre'abc npm test def'post passed.",
+    '`xargs` `npm test` passed.', 'xargs `npm test -- xargs` passed.', "The developers' npm test passed."]) {
+    assert.match(judge(line) ?? '', /unverified/u, line);
+    assert.match(judge(line, []) ?? '', /unverified/u, 'readable empty ledger');
+    assert.equal(judge(line, null), null, 'unreadable record retains fail-open no-judgment');
+    const sent = await stop(line);
+    assert.equal(sent.status, 2, sent.stderr);
+    assert.match(sent.stderr, /unverified/u);
+    assert.equal((await stop(line, true)).status, 0, 'existing once-per-turn scope');
+  }
+  assert.equal(judge('- npm test passed.'), null);
+  assert.equal((await stop('npm test passed.')).status, 0);
+  for (const line of ["I've run npm test and it passed.", "The project's npm test passed.", "I've run `npm test` and it passed."]) {
+    assert.equal(judge(line), null, line);
+    assert.equal((await stop(line)).status, 0, line);
+    assert.match(judge(line, []) ?? '', /no run/u);
+  }
+  assert.match(judge('- npm test passed.', []) ?? '', /no run/u);
+  const old = [{ number: 7, headRefName: 'feat/x', body: BODY(['- xargs npm test passed.']) }];
+  assert.equal(judge('- xargs npm test passed.', [], { listOpenPrs: () => old }, 'edit 7'), null,
+    'unchanged old unresolved lines retain their exemption');
+  for (const line of ['- xargs npm test passed.', '- npm test passed.']) {
+    for (const [before, after] of [[0, 0], [0, 1], [1, 1], [1, 2], [2, 1]]) {
+      const previous = [{ number: 7, headRefName: 'feat/x', body: BODY(Array(before).fill(line)) }];
+      const answer = judge(Array(after).fill(line).join('\n'), line.includes('xargs') ? recorded(session) : [],
+        { listOpenPrs: () => previous }, 'edit 7');
+      if (after > before) assert.match(answer ?? '', /unverified|no run/u, `${line}: ${before}/${after}`);
+      else assert.equal(answer, null);
+    }
+  }
+  const formerlyEligible = [{ number: 7, headRefName: 'feat/x', body: BODY(['- npm test passed.']) }];
+  assert.match(judge('echo "prefix; - npm test passed.', recorded(session), { listOpenPrs: () => formerlyEligible }, 'edit 7') ?? '',
+    /unverified/u, 'same display clause/key with changed raw ownership is not exempt');
+  assert.equal(judge('- xargs npm test passed.', [], {}, 'create --draft --title x --head other'), null, 'out-of-scope branch');
+  const projectIds = readdirSync(path.join(STATE, 'aidrian/projects'));
+  const checks = projectIds.map(id => path.join(STATE, 'aidrian/projects', id, 'sessions', session, 'checks.jsonl'))
+    .find(file => { try { return readFileSync(file, 'utf8').includes('"npm test"'); } catch { return false; } });
+  assert.ok(checks);
+  rmSync(checks);
+  mkdirSync(checks);
+  assert.equal((await stop('xargs npm test passed.')).status, 0, 'unreadable ledger remains no judgment, not verified');
+});
+
+// Only this fixture's branch identity and index location are immutable, not the index bytes or any tree/history.
+// Read each real answer once per exact call context; changed repository location, HEAD, refs or config fails reuse.
+function immutableBranchFact(t, dir) {
+  const gitDir = path.join(dir, '.git');
+  const fingerprint = () => {
+    const files = ['HEAD', 'config', ...readdirSync(path.join(gitDir, 'refs'), { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile()).map(entry => path.relative(gitDir, path.join(entry.parentPath, entry.name)))];
+    const packed = path.join(gitDir, 'packed-refs');
+    const packedRefs = readdirSync(gitDir).includes('packed-refs') ? readFileSync(packed, 'utf8') : null;
+    return [realpathSync(gitDir), packedRefs, files.sort().map(file => [file, readFileSync(path.join(gitDir, file), 'utf8')])];
+  };
+  const before = fingerprint();
+  const answers = new Map();
+  const reused = { branch: 0, indexLocation: 0 };
+  stubGitSpawn((program, args, options) => {
+    const tail = args.slice(-4).join(' ');
+    const fact = {
+      'symbolic-ref --quiet --short HEAD': 'branch',
+      'rev-parse --path-format=absolute --git-path index': 'indexLocation',
+    }[tail] ?? null;
+    if (program !== 'git' || options.cwd !== dir || fact === null)
+      // process-proof: retain each uncached recorder tree/history read through counted Git; reuse no such answer within the unchanged 750-process file cap.
+      return spawnSync(program, args, options);
+    assert.deepEqual(fingerprint(), before, 'branch facts cannot change inside this fixture');
+    const key = JSON.stringify([args, options]);
+    if (answers.has(key)) {
+      reused[fact] += 1;
+      return answers.get(key);
+    }
+    // process-proof: seed branch or index location from real Git in this exact context; never reuse index contents, tree hashes, history or ledger results.
+    const result = spawnSync(program, args, options);
+    assert.equal(result.status, 0, 'immutable location/branch fact comes from successful real git');
+    assert.equal(result.stdout, fact === 'branch' ? 'feat/x\n' : `${path.join(gitDir, 'index')}\n`);
+    answers.set(key, result);
+    return result;
+  });
+  t.after(() => {
+    stubGitSpawn();
+    assert.deepEqual(fingerprint(), before);
+    t.diagnostic(`Immutable facts reused: branch ${reused.branch}, index location ${reused.indexLocation}; tree/history and ledger work not cached.`);
+  });
+}
+
+async function sharedAttributionConsumers(t, dir) {
+  // process-proof: persisted PostToolUse rows, real branch/tree and both actual consumer handlers, no decision mocks.
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  // Reuse the exact standalone row already produced above, not a second invocation of the same recording.
+  const standalone = 'xargs-unresolved';
+  assert.deepEqual(recorded(standalone).map(({ status, pass }) => [status, pass]), [['passed', 5]]);
+  const knownTree = recorded(standalone)[0].tree;
+  assert.match(knownTree, /^[0-9a-f]{40}$/u);
+  const judge = (text, session) => prBody(`gh pr create --draft --title x --body-file - <<'EOF'\n${BODY([text])}EOF`, {
+    cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+  });
+  const stop = (text, session) => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: text, stop_hook_active: false,
+  });
+  for (const text of [...EXECUTABLE_LITERAL_CLAIMS, ...INERT_LITERAL_CLAIMS]) {
+    const unsafe = EXECUTABLE_LITERAL_CLAIMS.includes(text);
+    await t.test(`PR substitution proof with standalone evidence: ${text}`, () => {
+      if (unsafe) assert.match(judge(text, standalone) ?? '', /unverified.*xargs/u);
+      else {
+        assert.equal(judge(text, standalone), null);
+        assert.match(judge(text, 'shared-empty') ?? '', /no run/u);
+      }
+    });
+    await t.test(`subagent substitution proof with standalone evidence: ${text}`, async () => {
+      const sent = await stop(text, standalone);
+      assert.equal(sent.status, unsafe ? 2 : 0, sent.stderr);
+      if (unsafe) assert.match(sent.stderr, /unverified.*xargs/u);
+      else assert.equal((await stop(text, 'shared-empty')).status, 2);
+    });
+  }
+  for (const [index, command] of [groupedNegation(dir), ...POTENTIAL_XARGS].entries()) {
+    const text = `\`${command}\` passed.`;
+    await t.test(`PR independent shared-attribution refusal: ${command}`, () =>
+      assert.match(judge(text, standalone) ?? '', /unverified.*xargs/u));
+    await t.test(`subagent independent shared-attribution refusal: ${command}`, async () => {
+      const sent = await stop(text, standalone);
+      assert.equal(sent.status, 2, sent.stderr);
+      assert.match(sent.stderr, /unverified.*xargs/u);
+    });
+    for (const [outputIndex, stdout] of ['', JEST_PASS].entries()) {
+      const session = `shared-composite-${index}-${outputIndex}`;
+      const sent = await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout }));
+      assert.equal(sent.status, 0);
+      await t.test(`production shared-attribution row: ${index}/${outputIndex}`, () => {
+        assert.deepEqual(recorded(session).map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
+          [['npm test', 'unjudged', null, null]]);
+        assert.equal(recorded(session)[0].tree, knownTree, 'same known source tree, independently recorded');
+      });
+      await t.test(`PR composite-only shared evidence: ${index}/${outputIndex}`, () => {
+        assert.match(judge(text, session) ?? '', /unverified.*xargs/u);
+        assert.match(judge('`npm test` passed.', session) ?? '', /no run/u, 'recorder cannot manufacture an ordinary pass');
+      });
+      await t.test(`subagent composite-only shared evidence: ${index}/${outputIndex}`, async () => {
+        assert.equal((await stop(text, session)).status, 2);
+        assert.equal((await stop('`npm test` passed.', session)).status, 2, 'recorder cannot manufacture an ordinary pass');
+      });
+    }
+  }
+  for (const [index, command] of ['npm test && xargs printf',
+    `cd ${dir} && env -C ${dir} npm test && env X=1 /usr/bin/xargs printf`, 'npm test -- xargs'].entries()) {
+    // The safe unprefixed and argument rows were independently recorded and asserted by the enclosing fixture.
+    const session = ['own-span-record-4', 'shared-positive-directory', 'own-span-record-5'][index];
+    if (index === 1) await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout: JEST_PASS }));
+    await t.test(`production shared-attribution positive: ${command}`, () => {
+      assert.deepEqual(recorded(session).map(({ status, pass, fail }) => [status, pass, fail]),
+        [['passed', index === 2 ? 5 : null, index === 2 ? 0 : null]]);
+    });
+    await t.test(`PR shared-attribution positive: ${command}`, () => {
+      assert.equal(judge(`\`${command}\` passed.`, session), null);
+      assert.match(judge(`\`${command}\` passed.`, 'shared-empty') ?? '', /no run/u);
+      if (index === 2) assert.match(judge(`\`${command}\` passed.`, standalone) ?? '', /no run/u);
+    });
+    await t.test(`subagent shared-attribution positive: ${command}`, async () => {
+      assert.equal((await stop(`\`${command}\` passed.`, session)).status, 0);
+      assert.equal((await stop(`\`${command}\` passed.`, 'shared-empty')).status, 2);
+      if (index === 2) assert.equal((await stop(`\`${command}\` passed.`, standalone)).status, 2);
+    });
+  }
+}
+
+async function nestedOutputConsumers(t, dir) {
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  const judge = (text, session) => prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+    cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+  });
+  const stop = (text, session) => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: text, stop_hook_active: false,
+  });
+  const standalone = 'xargs-unresolved';
+  assert.deepEqual(recorded(standalone).map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+    [['npm test', 'passed', 5, 0]], 'genuine standalone seed precedes all ownership refusals');
+  await t.test('PR independently accepts genuine standalone seed', () => assert.equal(judge('`npm test` passed, 5 tests passed.', standalone), null));
+  await t.test('subagent independently accepts genuine standalone seed', async () =>
+    assert.equal((await stop('`npm test` passed, 5 tests passed.', standalone)).status, 0));
+  const cases = [
+    ['npm test || printf "%s" "$(npm test -- xargs)"', false],
+    ['npm test || printf "%s" "$(npm test)"', false],
+    ['npm test || printf "%s" "$(make smoke)"', false],
+    ['npm test || flock /tmp/xargs -c "xargs printf"', false],
+    ['npm test || flock /tmp/lock -c "xargs printf"', false],
+    ['npm test || sh -c "xargs printf"', false],
+    ['npm test && echo "$(npm test -- xargs)"', true],
+    ['npm test && echo "$(npm test -- xargs)"', false, true],
+  ];
+  for (const [index, [command, passed, noExit]] of cases.entries()) {
+    const session = `nested-output-${index}`;
+    const input = postPayload(command, { cwd: dir, session, agent: 'a1', stdout: JEST_PASS });
+    const env = noExit ? { ...ENV, CLAUDECODE: '' } : ENV;
+    if (noExit) input.tool_response = JEST_PASS;
+    assert.equal((await hookCall(path.join(SCRIPTS, 'hook-bash-post.mjs'), { input: JSON.stringify(input), env })).status, 0);
+    await t.test(`actual nested-output recorder ${index}`, () => {
+      assert.deepEqual(recorded(session).map(({ command: key, status, pass, fail }) => [key, status, pass, fail]),
+        [['npm test', passed ? 'passed' : 'unjudged', null, null]]);
+      assert.equal(recorded(session)[0]?.tree, recorded(standalone)[0].tree);
+    });
+    for (const counted of [false, true]) {
+      const text = counted ? '`npm test` passed, 5 tests passed.' : '`npm test` passed.';
+      const allowed = passed && !counted;
+      await t.test(`PR composite-only nested output ${index}/${counted}`, () => {
+        const answer = judge(text, session);
+        if (allowed) assert.equal(answer, null);
+        else assert.match(answer ?? '', /no run|showed no count/u);
+      });
+      await t.test(`subagent composite-only nested output ${index}/${counted}`, async () => {
+        const sent = await stop(text, session);
+        assert.equal(sent.status, allowed ? 0 : 2);
+        if (!allowed) assert.match(sent.stderr, /no run|showed no count/u);
+      });
+    }
+    if (index < 6) {
+      const text = `\`${command}\` passed.`;
+      await t.test(`PR unsafe nested composite cannot borrow standalone ${index}`, () =>
+        assert.match(judge(text, standalone) ?? '', /unverified/u));
+      await t.test(`subagent unsafe nested composite cannot borrow standalone ${index}`, async () => {
+        const sent = await stop(text, standalone);
+        assert.equal(sent.status, 2);
+        assert.match(sent.stderr, /unverified/u);
+      });
+    } else if (passed) {
+      await t.test('PR nested successful chain retains only uncounted own-span proof', () => {
+        assert.equal(judge(`\`${command}\` passed.`, session), null);
+        assert.match(judge(`\`${command}\` passed, 5 tests passed.`, session) ?? '', /showed no count/u);
+      });
+      await t.test('subagent nested successful chain retains only uncounted own-span proof', async () => {
+        assert.equal((await stop(`\`${command}\` passed.`, session)).status, 0);
+        assert.equal((await stop(`\`${command}\` passed, 5 tests passed.`, session)).status, 2);
+      });
+    }
+  }
+  for (const text of ['echo "$(npm test)" and `npm test` passed.', '`sh -c "xargs printf"` and `npm test` passed.']) {
+    await t.test(`PR foreign surrounding output: ${text}`, () => assert.match(judge(text, standalone) ?? '', /unverified/u));
+    await t.test(`subagent foreign surrounding output: ${text}`, async () => {
+      const sent = await stop(text, standalone);
+      assert.equal(sent.status, 2);
+      assert.match(sent.stderr, /unverified/u);
+    });
+  }
+  for (const [index, carrier] of ['sh', 'flock /tmp/lock'].entries()) {
+    const child = `${carrier} -c "echo $BODY"`;
+    const session = `dynamic-output-${index}`;
+    await t.test(`dynamic operand actual recording completes: ${carrier}`, async () => {
+      const sent = await call('hook-bash-post.mjs', postPayload(`npm test || ${child}`, {
+        cwd: dir, session, agent: 'a1', stdout: JEST_PASS,
+      }));
+      assert.equal(sent.status, 0);
+    });
+    await t.test(`dynamic operand actual recorder withholds summary: ${carrier}`, () => {
+      assert.deepEqual(recorded(session).map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+        [['npm test', 'unjudged', null, null]]);
+      assert.equal(recorded(session)[0]?.tree, recorded(standalone)[0].tree);
+    });
+    for (const text of ['`npm test` passed.', '`npm test` passed, 5 tests passed.']) {
+      await t.test(`PR dynamic composite-only ledger: ${carrier}/${text}`, () =>
+        assert.match(judge(text, session) ?? '', /no run/u));
+      await t.test(`subagent dynamic composite-only ledger: ${carrier}/${text}`, async () => {
+        const sent = await stop(text, session);
+        assert.equal(sent.status, 2);
+        assert.match(sent.stderr, /no run/u);
+      });
+    }
+    for (const text of [`\`npm test || ${child}\` passed.`, `\`npm test && ${child}\` passed.`,
+      `\`${child}\` and \`npm test\` passed.`]) {
+      await t.test(`PR dynamic operand cannot borrow genuine seed: ${text}`, () =>
+        assert.match(judge(text, standalone) ?? '', /unverified/u));
+      await t.test(`subagent dynamic operand cannot borrow genuine seed: ${text}`, async () => {
+        const sent = await stop(text, standalone);
+        assert.equal(sent.status, 2);
+        assert.match(sent.stderr, /unverified/u);
+      });
+    }
+    const literal = `npm test && ${carrier} -c 'echo $BODY' "$ARG"`;
+    await t.test(`static literal operand retains independent counts/status: ${carrier}`, () => {
+      assert.deepEqual(checkRows({ command: literal, cwd: dir, output: JEST_PASS, exitZero: true,
+        tree: () => ({ tree: 't', trackedTree: 't' }) }).map(({ status, pass, fail }) => [status, pass, fail]), [['passed', 5, 0]]);
+      assert.deepEqual(checkRows({ command: `npm test && ${child}`, cwd: dir, output: JEST_PASS, exitZero: true,
+        tree: () => ({ tree: 't', trackedTree: 't' }) }).map(({ status, pass, fail }) => [status, pass, fail]), [['unjudged', null, null]]);
+    });
+    await t.test(`PR static literal operand keeps genuine independent evidence: ${carrier}`, () => {
+      assert.equal(judge(`\`${literal}\` passed.`, standalone), null);
+      assert.match(judge(`\`${literal}\` passed.`, 'dynamic-empty') ?? '', /no run/u);
+    });
+    await t.test(`subagent static literal operand keeps genuine independent evidence: ${carrier}`, async () => {
+      assert.equal((await stop(`\`${literal}\` passed.`, standalone)).status, 0);
+      assert.equal((await stop(`\`${literal}\` passed.`, 'dynamic-empty')).status, 2);
+    });
+  }
+}
+
+async function fullInputConsumers(t, dir) {
+  const call = (script, input) => hookCall(path.join(SCRIPTS, script), { input: JSON.stringify(input), env: ENV });
+  const judge = (text, session) => prBody(`gh pr create --draft --title x --body-file - <<'PROOF'\n${BODY([text])}PROOF`, {
+    cwd: dir, env: ENV, listOpenPrs: () => [], readRuns: () => recorded(session),
+  });
+  const stop = (text, session) => call('hook-subagent-stop.mjs', {
+    session_id: session, cwd: dir, agent_id: 'a1', agent_type: 'aidrian:backend-developer',
+    last_assistant_message: text, stop_hook_active: false,
+  });
+  assert.ok(recorded('xargs-unresolved').some(row => row.command === 'npm test' && row.status === 'passed'));
+  const knownTree = recorded('xargs-unresolved')[0].tree;
+  assert.match(knownTree, /^[0-9a-f]{40}$/u);
+  const cases = [
+    ...HEREDOC_HAZARDS.map(command => [command, 'npm test', false, JEST_PASS]),
+    ["npm test || cat <<'EOF'\n$(xargs printf)\nEOF", 'npm test', true, JEST_PASS],
+    ...DATA_OPERAND_COMMANDS.map(command => [command, 'make smoke', true, JEST_PASS]),
+    ['npm test && echo "$(cat < xargs)"', 'npm test', true, JEST_PASS],
+    ['npm test && cat > "$(xargs printf)"', 'npm test', false, JEST_PASS],
+    [`time ! (cd ${dir} && env -C ${dir} npm test && xargs printf)`, 'npm test', false, ''],
+    [`time ! (cd ${dir} && env -C ${dir} npm test)`, 'npm test', false, ''],
+    ['npm test || cat <<A <<B\nfoo\nA\n# $(xargs printf)\nB', 'npm test', false, JEST_PASS],
+    ['npm test || cat <<EOF\n EOF\n# $(xargs printf)\nEOF', 'npm test', false, JEST_PASS],
+    ['npm test || cat <<-EOF\n\t EOF\n\t# $(xargs printf)\n\tEOF', 'npm test', false, JEST_PASS],
+  ];
+  for (const [index, [command, key, safe, stdout]] of cases.entries()) {
+    const session = `full-input-${index}`;
+    assert.equal((await call('hook-bash-post.mjs', postPayload(command, { cwd: dir, session, agent: 'a1', stdout }))).status, 0);
+    await t.test(`known tree before full-input ownership: ${index}`, () => {
+      assert.equal(recorded(session)[0]?.tree, knownTree);
+      assert.equal(recorded(session)[0]?.agentId, 'a1');
+    });
+    await t.test(`actual full-input recorder: ${index}`, () => {
+      const rows = recorded(session);
+      assert.deepEqual(rows.map(({ command: actual, status, pass, fail }) => [actual, status, pass, fail]),
+        [[key, safe ? 'passed' : 'unjudged', safe ? 5 : null, safe ? 0 : null]]);
+      assert.ok(rows[0].tree, 'not a missing-tree refusal');
+      assert.equal(rows[0].tree, knownTree, 'same known source tree, independently recorded');
+      assert.equal(rows[0].agentId, 'a1');
+    });
+    await t.test(`PR direct claim from only full-input record: ${index}`, () => {
+      const answer = judge(`\`${key}\` passed.`, session);
+      if (safe) assert.equal(answer, null);
+      else assert.match(answer ?? '', /no run/u);
+    });
+    await t.test(`subagent direct claim from only full-input record: ${index}`, async () =>
+      assert.equal((await stop(`\`${key}\` passed.`, session)).status, safe ? 0 : 2));
+    if (command.includes('<<A <<B') || command.includes('\n EOF\n') || command.includes('\t EOF\n')) {
+      await t.test(`PR counted claim from only heredoc record: ${index}`, () =>
+        assert.match(judge(`\`${key}\` passed, 5 tests passed.`, session) ?? '', /no run/u));
+      await t.test(`subagent counted claim from only heredoc record: ${index}`, async () =>
+        assert.equal((await stop(`\`${key}\` passed, 5 tests passed.`, session)).status, 2));
+    }
+    if (DATA_OPERAND_COMMANDS.includes(command) || index === 6) {
+      const text = `\`${command}\` passed.`;
+      await t.test(`PR preserves identifiable data-operand claim: ${index}`, () => {
+        assert.equal(passClaims(text, { section: null, testing: { fullSuite: ['make smoke'] } }).length, 1);
+        assert.equal(judge(text, session), null);
+        assert.match(judge(text, 'full-empty') ?? '', /no run/u);
+        if (key === 'make smoke') assert.match(judge(text, 'xargs-unresolved') ?? '', /no run/u);
+      });
+      await t.test(`subagent preserves identifiable data-operand claim: ${index}`, async () => {
+        assert.equal((await stop(text, session)).status, 0);
+        assert.equal((await stop(text, 'full-empty')).status, 2);
+        if (key === 'make smoke') assert.equal((await stop(text, 'xargs-unresolved')).status, 2);
+      });
+    }
+  }
+  for (const text of [...OUTER_SUBSTITUTION_CLAIMS, "echo '$(xargs printf)' and `npm test` passed."]) {
+    const unsafe = OUTER_SUBSTITUTION_CLAIMS.includes(text);
+    await t.test(`PR surrounding provenance with standalone evidence: ${text}`, () => {
+      if (unsafe) assert.match(judge(text, 'xargs-unresolved') ?? '', /unverified.*xargs/u);
+      else {
+        assert.equal(judge(text, 'xargs-unresolved'), null);
+        assert.match(judge(text, 'full-empty') ?? '', /no run/u);
+      }
+    });
+    await t.test(`subagent surrounding provenance with standalone evidence: ${text}`, async () => {
+      const sent = await stop(text, 'xargs-unresolved');
+      assert.equal(sent.status, unsafe ? 2 : 0);
+      if (unsafe) assert.match(sent.stderr, /unverified.*xargs/u);
+      else assert.equal((await stop(text, 'full-empty')).status, 2);
+    });
+  }
+}
+
 // Another session removed this session's starting worktree: the host sends the home folder as its cwd, and the session
 // runs its tests after a `cd` into a worktree that still exists. The run is recorded in that worktree's project.
 test('a run after a cd is recorded when the call\'s own folder holds no project', async () => {
@@ -771,6 +2430,18 @@ test('a run after a cd is recorded when the call\'s own folder holds no project'
   const { dir: integration } = repo({ config: { version: 1, testing: { fullSuite: ['make integration'] } } });
   await call(`make integration && env -C ${smoke} make smoke && env -C ${integration} true`, 'moved-7');
   assert.deepEqual(recorded('moved-7').map(({ command, pass }) => [command, pass]), [['make smoke', null]]);
+  for (const [separator, status] of [['&&', 'passed'], ['||', 'unjudged']]) {
+    const session = `xargs-cross-${status}`;
+    await call(`xargs npx jest ${separator} env -C ${smoke} make smoke`, session);
+    assert.deepEqual(recorded(session).map(({ command, status: actual, pass, fail }) => [command, actual, pass, fail]),
+      [['make smoke', status, null, null]], 'excluded xargs cannot donate cross-project output');
+  }
+  for (const [index, separator] of ['&&', '||', '|'].entries()) {
+    const session = `potential-cross-${index}`;
+    await call(`env -C ${smoke} make smoke ${separator} /usr/bin/time xargs printf`, session);
+    assert.deepEqual(recorded(session).map(({ command, status, pass, fail }) => [command, status, pass, fail]),
+      [['make smoke', 'unjudged', null, null]], 'potential executable output stays shared after project selection');
+  }
 });
 
 // The sessions' folders that hold a record for `session`, by project, as [[project id, rows]].
@@ -921,7 +2592,7 @@ test('the shell adapters say whether a call finished and whether its exit status
   assert.deepEqual(codex.shellRun('out'), { output: 'out', finished: true, exitZero: false });
 });
 
-test('the pull request body rule refuses a pass the session record does not support', () => {
+test('the pull request body rule refuses a pass the session record does not support', (t) => {
   // The test's folders are all in the system temp folder, which the rule otherwise refuses a body file in.
   const { dir, git } = repo({ config: { ...CONFIG, github: { pullRequest: { sharedTempBodyFile: false } } } });
   const tree = git('rev-parse', 'HEAD^{tree}');
@@ -980,6 +2651,8 @@ test('the pull request body rule refuses a pass the session record does not supp
   writeFileSync(path.join(dir, 'later.txt'), 'l\n');
   git('add', 'later.txt');
   git('commit', '-q', '-m', 'later');
+  // Only after the last ref change: reuse the branch name, never the history/tree answers these assertions judge.
+  immutableBranchFact(t, dir);
   assert.match(judge([claim], [{ ...run, ...ran }]) ?? '', /^Blocked/u, 'a run of an earlier commit is not one of HEAD');
   assert.equal(judge([`- \`npm run check\` at ${first.slice(0, 7)}: 4071/4071 pass`], [{ ...run, ...ran }]), null, 'a line that names the commit its run was of');
   // Digits alone that git cannot read are a number, never a commit that leaves the line unjudged.

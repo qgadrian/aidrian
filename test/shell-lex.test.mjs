@@ -3,10 +3,289 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { aidrianArgs, assignsVariable, changesVariable, commandLines, lexCommand, lexInputs, lexPipeline, lexSteps, lexSubstitutions, quotedScalar, readGit, readInvocation, readShortOptions, sourceOf, walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
+import * as shellLex from '../plugins/aidrian/lib/shell-lex.mjs';
 
 const texts = (line) => lexCommand(line).map((segment) => segment.map((token) => token.text));
 const programOf = (line) => readInvocation(lexCommand(line)[0]).program;
 const argsOf = (line) => readInvocation(lexCommand(line)[0]).args.map((token) => token.text);
+
+for (const [command, kind, index, reason] of [
+  ['echo hello', 'none', null], ['bash', 'stdin', null], ['bash -', 'stdin', null],
+  ['bash --', 'stdin', null], ['bash - /dev/null', 'script', 1],
+  ['bash -- /dev/null', 'script', 1], ['bash -s - /dev/null', 'stdin', null],
+  ['bash -es marker', 'stdin', null], ['bash -s marker', 'stdin', null],
+  ["bash -eo monitor -c 'echo inline'", 'inline', 3],
+  ["bash +eo monitor -c 'echo inline'", 'inline', 3],
+  ["bash -oe monitor -c 'echo inline'", 'inline', 3],
+  ["bash -eO extglob -c 'echo inline'", 'inline', 3],
+  ["bash +eO extglob -c 'echo inline'", 'inline', 3],
+  ['bash -e script.sh', 'script', 1],
+  ["bash -oo errexit nounset -c 'echo inline'", 'inline', 4],
+  ["dash -oo errexit nounset -c 'echo inline'", 'inline', 4],
+  ["bash -oO errexit extglob -c 'echo inline'", 'inline', 4],
+  ["bash -Oo extglob errexit -c 'echo inline'", 'inline', 4],
+  ["bash +oO errexit extglob -c 'echo inline'", 'inline', 4],
+  ["zsh -eoerrexit -c 'echo inline'", 'inline', 2],
+  ["zsh -oerrexit -c 'echo inline'", 'inline', 2],
+  ["zsh +oerrexit -c 'echo inline'", 'inline', 2],
+  ["ksh -eoerrexit -c 'echo inline'", 'inline', 2],
+  ["ksh -oerrexit -c 'echo inline'", 'inline', 2],
+  ["ksh +oerrexit -c 'echo inline'", 'inline', 2],
+  ['zsh -onounset script.sh', 'script', 1],
+  ['ksh -onounset script.sh', 'script', 1],
+  ['bash -eo', 'stdin', null], ['bash +eo', 'stdin', null],
+  ['bash -eO', 'stdin', null], ['bash +eO', 'stdin', null],
+  ['dash -eo', 'stdin', null], ['dash +eo', 'stdin', null],
+  ["sh -O extglob -c 'echo inline'", 'inline', 3],
+  ["sh +O extglob -c 'echo inline'", 'inline', 3],
+  ['bash -- -c code', 'script', 1], ['bash - -s code', 'script', 1],
+  ['bash script -c code', 'script', 0], ["bash -c -- ''", 'inline', 2],
+  ["bash -c - 'echo ok'", 'inline', 2], ["bash -c 'echo ok' -", 'inline', 1],
+  ["bash -lc +O extglob -o pipefail -- ''", 'inline', 6],
+  ["bash --noprofile --norc -c 'echo ok'", 'inline', 3],
+  ['bash -c "$BODY"', 'inline', 1], ['flock /tmp/lock -c "$BODY"', 'inline', 1],
+  ['bash "$MODE"', 'unknown', 0, 'dynamic-mode'],
+  ['bash -c', 'unknown', null, 'missing-operand'],
+  ['bash -o', 'stdin', null],
+]) {
+  test(`execution mode and borrowed operand: ${command}`, () => {
+    const invocation = readInvocation(lexCommand(command)[0]);
+    const before = structuredClone(invocation);
+    const mode = shellLex.shellExecution(invocation);
+    assert.equal(mode.kind, kind);
+    assert.equal(mode.operand, index === null ? null : invocation.args[index]);
+    assert.equal(mode.reason, reason);
+    assert.equal(shellLex.readsShellInput(invocation), kind === 'stdin');
+    assert.equal(shellLex.inlineShellOperand(invocation), kind === 'inline' ? mode.operand : null);
+    assert.equal(shellLex.inlineShellCommand(invocation), kind === 'inline' ? mode.operand.text : null);
+    assert.deepEqual(invocation, before);
+  });
+}
+
+for (const carrier of ['sh', 'bash', 'flock /tmp/lock']) {
+  for (const [spelling, dynamic] of [
+    ['"echo \\$HOME"', false], ['"echo $HOME"', true],
+    ['"echo \\`date\\`"', false], ['"echo `date`"', true],
+    ['"echo \\\\$HOME"', true], ["'echo $HOME'", false],
+    ['prefix"\\$HOME"', false], ['$ACTIVE"\\$HOME"', true],
+  ]) {
+    test(`escape provenance ${carrier} ${spelling}`, () => {
+      const invocation = readInvocation(lexCommand(`${carrier} -c ${spelling}`)[0]);
+      const token = shellLex.inlineShellOperand(invocation);
+      assert.equal(token, invocation.args[1]);
+      assert.equal(token.dynamic, dynamic);
+      assert.equal(sourceOf(token), spelling);
+    });
+  }
+}
+
+for (const [prefix, inputs] of [['', [[]]], ["cat <<'A'; ", [['first\n'], []]]]) {
+  test(`detached second or sole input retains its owner: ${prefix}`, () => {
+    const first = prefix ? 'first\nA\n' : '';
+    const line = `${prefix}<<'B'\n${first}rm protected\nB\nbash </dev/null`;
+    assert.deepEqual(lexInputs(line).inputs, inputs);
+    assert.deepEqual(walkCommands(line, '/w').find(row => row.invocation.program === 'bash').inputs, []);
+  });
+  test(`detached expanding second or sole input retains execution: ${prefix}`, () => {
+    const first = prefix ? 'first\nA\n' : '';
+    const line = `${prefix}<<B\n${first}$(rm protected)\nB\nbash </dev/null`;
+    assert.deepEqual(lexSubstitutions(line), ['rm protected']);
+    assert.ok(walkCommands(line, '/w').some(row => row.invocation.program === 'rm'));
+  });
+}
+
+test('logical nested heredoc expansion and public coordinates use their own supplied strings', () => {
+  const nested = 'cat <<INNER\ndata\nINNER\nprintf x > protected\n';
+  const logical = `$(cat <<INNER\ndata\nINNER\nprintf x > protected\n)\n`;
+  const physical = logical.replace(/^/gmu, '\t').slice(0, -1);
+  const line = `echo 🧭; cat <<-OUTER\n${physical}OUTER\ncat <<-OUTER\n${physical.replace(/^\t/gmu, '\t\t')}OUTER`;
+  assert.deepEqual(lexSubstitutions(line), [nested, nested]);
+  const bodies = lexInputs(line).inputs.flat();
+  assert.deepEqual(bodies, [logical, logical]);
+  for (const body of bodies) {
+    const projection = lexPipeline(body);
+    assert.equal(projection.spans[0][0], 0);
+    assert.equal(sourceOf(projection.segments[0][0]), body.trimEnd());
+  }
+  const root = lexPipeline(line);
+  assert.equal(sourceOf(root.segments[0][1]), '🧭');
+  assert.equal(line.slice(...root.spans[0]), 'echo 🧭');
+});
+
+test('unknown mode retains unread evidence without fabricated children or losing outer actions', () => {
+  const rows = walkCommands('bash "$MODE" <<\'EOF\'\nrm hidden\nEOF\nrm visible', '/w');
+  assert.ok(rows.find(row => row.invocation.program === 'bash').unread);
+  assert.deepEqual(rows.filter(row => row.invocation.program === 'rm').map(row => row.invocation.args[0].text), ['visible']);
+  assert.ok(walkCommands('bash "$MODE"', '/w')[0].unread);
+});
+
+test('equal nested logical occurrences remain separate through recursive tab stripping', () => {
+  const body = "cat <<-INNER\n$(printf '🧭')\nINNER\n";
+  const outer = `$(${body})\n`;
+  const physical = tabs => outer.replace(/^/gmu, tabs).slice(0, -tabs.length);
+  const command = `cat <<-A\n${physical('\t')}A\ncat <<-B\n${physical('\t\t')}B`;
+  assert.deepEqual(lexSubstitutions(command), [body, body]);
+  const rows = walkCommands(command, '/w');
+  const prints = rows.filter(row => row.invocation.program === 'printf');
+  assert.equal(prints.length, 2);
+  assert.notEqual(prints[0].segment, prints[1].segment);
+  for (const row of prints) {
+    assert.equal(row.line, "printf '🧭'");
+    assert.equal(sourceOf(row.invocation.args[0]), "'🧭'");
+    assert.deepEqual(lexPipeline(row.line).spans, [[0, row.line.length]]);
+  }
+  assert.deepEqual(lexInputs(command).inputs, [[outer], [outer]]);
+});
+
+for (const [command, index, text, dynamic] of [
+  ['sh -c "echo $BODY"', 1, 'echo $BODY', true],
+  ['bash -lc "echo $BODY"', 1, 'echo $BODY', true],
+  ['flock /tmp/lock -c "echo $BODY"', 1, 'echo $BODY', true],
+  ["sh -c 'echo $BODY'", 1, 'echo $BODY', false],
+  ["flock /tmp/xargs -c 'echo $BODY'", 1, 'echo $BODY', false],
+  ["sh -c -o 'echo $BODY' \"echo $BODY\" 'echo $BODY'", 3, 'echo $BODY', true],
+  ["sh -c -o \"echo $BODY\" 'echo $BODY' \"echo $BODY\"", 3, 'echo $BODY', false],
+  ["sh -c -- 'echo $BODY' \"$ARG\"", 2, 'echo $BODY', false],
+  ["bash -lc +O extglob -o pipefail -- '' \"$ARG\"", 6, '', false],
+  ['sh -c', null, null, null],
+  ['sh -c -o pipefail', null, null, null],
+  ['echo -c hello', null, null, null],
+]) {
+  test(`inline operand exposes exact normalized token without changing text: ${command}`, () => {
+    const invocation = readInvocation(lexCommand(command)[0]);
+    const before = structuredClone(invocation);
+    const originals = [...invocation.args];
+    const sources = originals.map(sourceOf);
+    assert.equal(shellLex.inlineShellCommand(invocation), text);
+    assert.equal(typeof shellLex.inlineShellOperand, 'function', 'metadata selector is a public API');
+    const operand = shellLex.inlineShellOperand(invocation);
+    assert.equal(operand, index === null ? null : originals[index]);
+    if (operand !== null) {
+      assert.equal(operand.dynamic, dynamic);
+      assert.equal(sourceOf(operand), sources[index]);
+    }
+    assert.deepEqual(invocation, before);
+    invocation.args.forEach((token, i) => assert.equal(token, originals[i]));
+  });
+}
+
+for (const [first, second, substitutions] of [
+  ['A', 'B', ['one', 'two']], ["'A'", 'B', ['two']], ['A', "'B'", ['one']],
+]) {
+  test(`pending heredocs retain declaration order and independent quoting: ${first} ${second}`, () => {
+    const line = `cat 3<<${first} <<${second}\n# $(one)\nA\n# $(two)\nB\necho done`;
+    assert.deepEqual(lexInputs(line).inputs, [['# $(one)\n', '# $(two)\n'], []]);
+    assert.deepEqual(lexSubstitutions(line), substitutions);
+    assert.deepEqual(texts(line), [['cat'], ['echo', 'done']]);
+    assert.deepEqual(walkCommands(line, '/w').find(row => row.invocation.program === 'cat').heredocs, [
+      { body: '# $(one)\n', expands: first === 'A', fd: '3' },
+      { body: '# $(two)\n', expands: second === 'B' },
+    ]);
+  });
+}
+
+for (const [mode, prefix, suffix] of [
+  ['<<', ' ', ''], ['<<', '\t', ''], ['<<', '', ' '], ['<<', '', '\t'],
+  ['<<-', ' ', ''], ['<<-', ' \t', ''], ['<<-', '', ' '],
+]) {
+  test(`heredoc delimiter is exact in ${mode}: ${JSON.stringify([prefix, suffix])}`, () => {
+    const body = `${prefix}EOF${suffix}\n# $(visible)\n`;
+    const line = `cat ${mode}EOF\n${body}EOF\necho after`;
+    assert.deepEqual(lexInputs(line).inputs, [[body], []]);
+    assert.deepEqual(lexSubstitutions(line), ['visible']);
+    assert.deepEqual(texts(line), [['cat'], ['echo', 'after']]);
+  });
+  test(`nested heredoc delimiter is exact in ${mode}: ${JSON.stringify([prefix, suffix])}`, () => {
+    const body = `cat ${mode}EOF\n${prefix}EOF${suffix}\n) # body, not the closing parenthesis\nEOF\n`;
+    const line = `echo "$(${body})"; after`;
+    assert.deepEqual(lexSubstitutions(line), [body]);
+    assert.deepEqual(texts(line).at(-1), ['after']);
+    assert.equal(sourceOf(lexCommand(line)[0][1]), `"$(${body})"`);
+  });
+}
+
+test('tab-stripped bodies retain raw substitution offsets and independent modes', () => {
+  const line = "cat <<-A <<-'B' <<<word\n\t\t$(one)\n\tA\n\t$(literal)\n\tB\nafter";
+  assert.deepEqual(lexInputs(line).inputs, [['$(one)\n', '$(literal)\n', 'word'], []]);
+  assert.deepEqual(lexSubstitutions(line), ['one']);
+  assert.deepEqual(texts(line), [['cat', '<<<', 'word'], ['after']]);
+});
+
+for (const [mode, delimiter, close] of [
+  ['<<', "'END HERE'", 'END HERE'], ['<<-', "E'O'F", '\tEOF'],
+  ['<<-', '\\EOF', '\tEOF'], ['<<-', '"EOF"', '\tEOF'],
+]) {
+  test(`nested heredoc mode and quoted delimiter: ${mode}${delimiter}`, () => {
+    const body = `cat ${mode}${delimiter}\n\t) # $(literal)\n${close}\n`;
+    assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+    assert.deepEqual(lexSubstitutions(body), []);
+    assert.deepEqual(lexInputs(body).inputs, [[mode === '<<-' ? ') # $(literal)\n' : '\t) # $(literal)\n']]);
+  });
+}
+
+test('nested pending bodies finish before the outer substitution closes', () => {
+  const body = "cat <<A <<-'B'\n)\nA\n\t# ) $(literal)\n\tB\n";
+  assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+  assert.deepEqual(lexInputs(body).inputs, [[')\n', '# ) $(literal)\n']]);
+  assert.deepEqual(lexSubstitutions(body), []);
+});
+
+for (const { name, body, inputs, commands, following } of [
+  {
+    name: 'active closing parenthesis in the second pending body',
+    body: "cat <<'A' <<'B'\nfirst\nA\n)\nB\nrm .aidrian/config.json\n",
+    inputs: [['first\n', ')\n'], []],
+    commands: [['cat'], ['rm', '.aidrian/config.json']],
+    following: ['echo', 'after'],
+  },
+  {
+    name: 'space-prefixed false delimiter before a body parenthesis',
+    body: "cat <<'EOF'\n EOF\n)\nEOF\nrm .aidrian/config.json\n",
+    inputs: [[' EOF\n)\n'], []],
+    commands: [['cat'], ['rm', '.aidrian/config.json']],
+    following: ['echo', 'after'],
+  },
+  {
+    name: 'tab-stripped delimiter before the outer close and following write',
+    body: "cat <<-'EOF'\n\tliteral )\n\tEOF\n",
+    inputs: [['literal )\n']],
+    commands: [['cat']],
+    following: ['rm', '.aidrian/config.json'],
+  },
+]) {
+  test(`nested boundary keeps the complete substitution and following commands: ${name}`, () => {
+    const quoted = `"$(${body})"`;
+    const line = `echo ${quoted}; ${following.join(' ')}`;
+    assert.deepEqual(lexSubstitutions(line), [body], 'complete outer substitution, not an early close or swallowed tail');
+    assert.equal(sourceOf(lexCommand(line)[0][1]), quoted, 'raw outer token ends at its own closing quote');
+    assert.deepEqual(texts(line).slice(1), [following], 'following command remains outside the substitution');
+    assert.deepEqual(lexInputs(body).inputs, inputs, 'each declared body keeps its exact logical identity');
+    assert.deepEqual(texts(body), commands, 'only commands after the final delimiter execute inside');
+    assert.deepEqual(lexSteps(line).map(({ substitutions }) => substitutions), [[body], []]);
+  });
+}
+
+test('nested delimiter-parenthesis accommodation is exact and strips only permitted tabs', () => {
+  for (const [mode, close] of [['<<', 'EOF'], ['<<-', '\tEOF']]) {
+    const body = `cat ${mode}EOF\nbody )\n${close}`;
+    assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+  }
+  const body = 'cat <<EOF\n EOF) not a terminator\nbody )\nEOF\n';
+  assert.deepEqual(lexSubstitutions(`echo "$(${body})"; after`), [body]);
+  assert.deepEqual(lexInputs('cat <<EOF\nEOF)\ndata\nEOF').inputs, [['EOF)\ndata\n']]);
+});
+
+test('empty pending bodies, unclosed tails and execution-order steps preserve opener inputs', () => {
+  assert.deepEqual(lexInputs('cat <<A <<B\nA\nB\nafter').inputs, [['', ''], []]);
+  assert.deepEqual(lexInputs('cat <<A <<B\nA\nremaining\n').inputs, [['', 'remaining\n']]);
+  assert.deepEqual(texts('cat <<A <<B\nA\nremaining\n'), [['cat']]);
+  const line = 'cat <<A <<B; cd /tmp\n$(one)\nA\n$(two)\nB';
+  assert.deepEqual(lexInputs(line).inputs, [['$(one)\n', '$(two)\n'], []]);
+  assert.deepEqual(lexSteps(line).map(({ segment, substitutions }) => [segment.map(t => t.text), substitutions]),
+    [[['cat'], []], [['cd', '/tmp'], ['one', 'two']]]);
+  assert.deepEqual(lexSteps('<<A <<B\n$(one)\nA\n$(two)\nB').map(({ segment, substitutions }) => [segment, substitutions]),
+    [[[], ['one', 'two']]]);
+});
 
 test('quotes, escapes, and substitutions: text without quotes, and dynamic when it may expand', () => {
   assert.deepEqual(lexCommand(`echo 'a $b' "c d" e\\ f`), [[

@@ -2,16 +2,109 @@
 // overrulings, and acceptances, and the approvals outside the tool. lib/review/step.mjs builds these for its step.
 
 import { changedFiles, diffLines, isAncestor, mergeBase } from './diff.mjs';
-import { answersFor, citationProblem, flowState, textOf, violatedRecordings } from './flows.mjs';
+import { answersFor, citationProblem, flowState, invariantEvidence, textOf, violatedRecordings } from './flows.mjs';
 import { approvalsSwitch, hasApprovers, isJudgeRuling, readApprovals, settleSwitch } from './approvals.mjs';
 import { contentFlows } from './content.mjs';
 import { touchedCitations } from './cited.mjs';
 import { baseReviewMoved } from './in-force.mjs';
 import { classify, detectFlows, HARNESS_FLOW, pathPattern } from './plan.mjs';
 import { viewSolo } from '../solo.mjs';
-import { sameCommit, SHA_FULL } from './state.mjs';
+import { isObject } from '../fs.mjs';
+import { FINISHED, sameCommit, SHA_FULL } from './state.mjs';
 import { captureKeys, readManifest } from './visual.mjs';
 import { runPlanCommand } from './base-worktree.mjs';
+import { listOf } from './findings.mjs';
+
+// Eligibility is decided by the live resolver, not inferred from what a result says it reviewed.
+export function eligibleFlowResults(passes, flow, resolve) {
+  return passes.filter((pass) => listOf(pass.flows).includes(flow)).flatMap((pass) => {
+    const result = resolve(pass);
+    return result ? [{ pass, result }] : [];
+  });
+}
+const flowVerdicts = (rows, flow) => rows.flatMap(({ pass, result }) => listOf(result.verdicts)
+  .filter((verdict) => verdict?.flow === flow)
+  .map((verdict) => ({ ...verdict, at: result.head, reviewer: pass.reviewer, pass: pass.id, recordedReviewer: result.reviewer })));
+
+// Only this receipt remembers the completing step's resultFor decisions, including reused earlier heads.
+function validSupport(support) {
+  if (!isObject(support) || support.version !== 1 || !Array.isArray(support.inputs) || !support.inputs.length ||
+    !Array.isArray(support.backers) || !support.backers.length) return false;
+  const inputs = support.inputs;
+  if (!inputs.every((v) => isObject(v) && textOf(v.pass) !== null && textOf(v.reviewer) !== null &&
+    typeof v.head === 'string' && SHA_FULL.test(v.head)) || new Set(inputs.map((v) => v.pass)).size !== inputs.length) return false;
+  return support.backers.every((v) => isObject(v) && inputs.some((input) => input.pass === v.pass) &&
+    ['holds', 'not_affected'].includes(v.verdict)) &&
+    new Set(support.backers.map((v) => JSON.stringify([v.pass, v.verdict]))).size === support.backers.length;
+}
+
+// No git, citation validation or resultFor replay here. Every saved input and expected backer must still be available.
+// The detached tuples include all nonempty independent support, not just the first tuple of one expected backer.
+function rulingSupport(state, { flow, invariant }) {
+  const support = listOf(state.disputes?.items).find((v) => v?.flow === flow && v.invariant === invariant)?.support;
+  if (!validSupport(support)) return null;
+  const passes = support.inputs.map((v) => ({ id: v.pass, reviewer: v.reviewer, head: v.head, flows: [flow] }));
+  const rows = eligibleFlowResults(passes, flow, (pass) => {
+    const result = state.passes?.[pass.id];
+    return result?.head === pass.head && result.evidenceWithheld !== true && result.notesWithheld !== true ? result : null;
+  });
+  if (rows.length !== passes.length) return null;
+  const verdicts = flowVerdicts(rows, flow);
+  const { independent } = invariantEvidence(invariant, verdicts, (evidence) => textOf(evidence) === null ? 'unavailable' : null);
+  for (const backer of support.backers) {
+    const matching = verdicts.filter((v) => v.invariant === invariant && v.pass === backer.pass && v.verdict === backer.verdict);
+    if (!matching.length || !matching.every((v) => independent.includes(v))) return null;
+  }
+  return new Set(independent.map((v) => JSON.stringify([v.pass, v.reviewer, v.recordedReviewer, v.at, v.verdict, v.evidence])));
+}
+
+function supportReceipt(rows, flow, invariant, check) {
+  const { independent } = invariantEvidence(invariant, flowVerdicts(rows, flow), check);
+  return {
+    version: 1,
+    inputs: rows.map(({ pass, result }) => ({ pass: pass.id, reviewer: pass.reviewer, head: result.head })),
+    backers: [...new Map(independent.map((v) => [JSON.stringify([v.pass, v.verdict]), { pass: v.pass, verdict: v.verdict }])).values()],
+  };
+}
+
+// Capture before recordFindings or releaseHolds mutates a pass. Only already-counted pairs establish this baseline.
+export function completedRulingSupport(state) {
+  return new Map(listOf(state.disputes?.items)
+    .filter((pair) => isObject(pair) && countedRuling(state, { ...pair, head: state.outcome?.head }))
+    .map((pair) => [JSON.stringify([pair.flow, pair.invariant]), rulingSupport(state, pair)]));
+}
+
+// Whether the completed step already counted a ruling for these exact recordings. Its head-bound snapshots,
+// not a raw ruling or today's switches, establish authority. A carry is counted only where that step named it.
+// Older snapshots lacking that evidence ask for another step; the live step's legacy interpretation stays unchanged.
+export function completedRulingAnswers(state, pair, support) {
+  if (!countedRuling(state, pair)) return false;
+  const before = support?.get(JSON.stringify([pair.flow, pair.invariant]));
+  const now = rulingSupport(state, pair);
+  return Boolean(before?.size && now?.size && [...before].every((entry) => now.has(entry)));
+}
+
+function countedRuling(state, { head, flow, invariant }) {
+  if (!FINISHED.has(state.outcome?.status) || !sameCommit(state.outcome?.head, head)) return false;
+  const pair = (entry) => isObject(entry) && textOf(entry.flow) !== null && textOf(entry.invariant) !== null;
+  const answers = (entry) => entry.answers === undefined ||
+    (Array.isArray(entry.answers) && entry.answers.length > 0 && entry.answers.every((id) => textOf(id) !== null));
+  const carried = (entry) => Object.hasOwn(entry, 'carried_from');
+  const validDispute = (entry) => pair(entry) && answers(entry) &&
+    (!carried(entry) || (typeof entry.carried_from === 'string' && SHA_FULL.test(entry.carried_from) && !sameCommit(entry.carried_from, head)));
+  const validInvariant = (entry) => pair(entry) && ['violated', 'unverified'].includes(entry.state);
+  for (const [snapshot, valid] of [[state.disputes, validDispute], [state.invariants, validInvariant]]) {
+    if (!isObject(snapshot) || !sameCommit(snapshot.head, head) || !Array.isArray(snapshot.items) || !snapshot.items.every(valid)) return false;
+  }
+  const matches = (entry) => entry.flow === flow && entry.invariant === invariant;
+  const dispute = state.disputes.items.find(matches);
+  if (!dispute || state.invariants.items.some(matches)) return false;
+  if (!carried(dispute) && !answersFor(state, dispute, false)) return false;
+  const from = carried(dispute) ? dispute.carried_from : head;
+  return Array.isArray(state.overrulings) && state.overrulings.some((ruling) =>
+    pair(ruling) && answers(ruling) && matches(ruling) && sameCommit(ruling.head, from) &&
+    answersFor(state, ruling, sameCommit(ruling.head, head)));
+}
 
 // The ids of the flows the change from an earlier head to `head` selects, read once a head, through the same selection
 // as the plan: its globs, added-line patterns, content tracing, plan command, tests, and invariants doc. What the Human
@@ -80,10 +173,8 @@ export async function carriedRulingsOf({ project, head, baseTip, review, harness
 // at each call: the capture of this head may land during the step.
 export function evidenceOf(s) {
   const { project, root, n, repo, head, forge, review, state, plan, passes, resultFor, carriedRulings } = s;
-  const verdictsFor = (flowId) => passes.filter((pass) => (pass.flows ?? []).includes(flowId)).flatMap((pass) => {
-    const result = resultFor(pass);
-    return (result?.verdicts ?? []).filter((verdict) => verdict.flow === flowId).map((verdict) => ({ ...verdict, at: result.head, reviewer: pass.reviewer }));
-  });
+  const rowsFor = (flowId) => eligibleFlowResults(passes, flowId, resultFor);
+  const verdictsFor = (flowId) => flowVerdicts(rowsFor(flowId), flowId);
   // A capture is evidence for the head it was taken of: a verdict carried forward from an earlier head cites that
   // head's captures. The keys live in the review record too, so another machine without the images can check them.
   const capturesOf = (at) => new Set([...(state.captured?.[at] ?? []), ...captureKeys(at === head ? s.manifest : readManifest(project, n, at))]);
@@ -103,9 +194,18 @@ export function evidenceOf(s) {
   const disputesOf = (flow) => {
     const rulings = rulingsOn(flow.id);
     const covered = review.planCommand || s.scope || !flow.files?.length ? null : flow.files;
-    return flowStatus(flow).disputed.map((invariant) => {
+    const rows = rowsFor(flow.id);
+    const checked = new Map();
+    const check = (evidence, verdict) => {
+      const key = JSON.stringify([evidence, verdict.at]);
+      if (!checked.has(key)) checked.set(key, checkCitation(evidence, verdict));
+      return checked.get(key);
+    };
+    const status = flowState(flow.invariants, flowVerdicts(rows, flow.id), check, overruledOn(flow.id), approvedOn(flow.id));
+    return status.disputed.map((invariant) => {
       const ruling = rulings.findLast((each) => each.invariant === invariant);
-      return { flow: flow.id, invariant, ...(ruling && !ownHead(ruling) ? { carried_from: ruling.head } : { answers: violatedRecordings(state, flow.id, invariant), covered }) };
+      return { flow: flow.id, invariant, support: supportReceipt(rows, flow.id, invariant, check),
+        ...(ruling && !ownHead(ruling) ? { carried_from: ruling.head } : { answers: violatedRecordings(state, flow.id, invariant), covered }) };
     });
   };
   // Evidence outside the tool (lib/review/approvals.mjs): a named approver's review of this head, read once per step,
@@ -116,7 +216,8 @@ export function evidenceOf(s) {
   // The Human's acceptances on this head (`aidrian pr signoff --accept`), each on outside evidence they named.
   const acceptedOn = (flowId) => (state.acceptances ?? []).filter((each) => each.flow === flowId && sameCommit(each.head, head) && stands(each));
   const approvedOn = (flowId) => new Set([...approvals().approvals.filter((each) => each.flow === flowId), ...acceptedOn(flowId)].map((each) => each.invariant));
-  const flowStatus = (flow, { outside = true } = {}) => flowState(flow.invariants, verdictsFor(flow.id), (evidence, verdict) => citationProblem(evidence, { root, head, captures: capturesOf(verdict?.at ?? head) }), overruledOn(flow.id), outside ? approvedOn(flow.id) : new Set());
+  const checkCitation = (evidence, verdict) => citationProblem(evidence, { root, head, captures: capturesOf(verdict?.at ?? head) });
+  const flowStatus = (flow, { outside = true } = {}) => flowState(flow.invariants, verdictsFor(flow.id), checkCitation, overruledOn(flow.id), outside ? approvedOn(flow.id) : new Set());
   // The outside evidence that closed an invariant on this head, of the ones the reviewers left unverified: the approvals,
   // and the Human's acceptances.
   const outsideClosed = () => {

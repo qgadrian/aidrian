@@ -22,6 +22,7 @@
 // product-access terms, reaches it in a write's post context (lib/review/dispatch.mjs postContext).
 
 import { homedir } from 'node:os';
+import { isDeepStrictEqual } from 'node:util';
 
 import { bannedLines } from '../banned-terms.mjs';
 import { boundedSearch, timeBudget } from '../bounded-regexp.mjs';
@@ -430,6 +431,7 @@ const FIXED_KEYS = new Set([
   'already_ruled', 'attested', 'round', 'pass', 'requested_head', 'index', 'closed_in', 'seen', 'placed', 'current', 'to',
   'thread', 'reviewId', 'commentId', 'fallbackId', 'replyId', 'replied', 'resolved', 'earlier', 'textless', 'resolvedByEngine',
   'delegations', 'issue', 'answers', 'covered', 'recording', 'substitutes', 'comment', 'follow_up', 'residuals', 'record', 'brief', 'residualBriefs',
+  'support', 'inputs', 'backers',
 ]);
 // The keys of a finding's thread that name a comment, as the delete's `textless` mark lists them.
 const THREAD_COMMENT_KEYS = new Set(['replyId', 'commentId', 'fallbackId']);
@@ -503,6 +505,8 @@ function privateCopy(value, checker, counter) {
     // the machine that builds on the copy knows it lacks it (fillWithheld) and runs the slice again. So are the
     // files a ruling covers: from part of the list, it would carry over a push to a file left out.
     if (REPORT_KEYS.has(key) && Array.isArray(each) && Array.isArray(kept) && kept.length < each.length) kept = undefined;
+    // Eligibility provenance is usable only whole: nested filtering must never turn it into a smaller valid receipt.
+    if (key === 'support' && !isDeepStrictEqual(each, kept)) kept = undefined;
     // With an id withheld, or no list, an empty one, which answers nothing: none would read as an older release's ruling.
     if (key === 'answers' && !(Array.isArray(each) && kept.length === each.length)) kept = [];
     if (kept === undefined) counter.n += 1;
@@ -941,6 +945,20 @@ const fillKeys = (target, source, only = null) => {
 };
 const matching = (list, entry, keys) => (Array.isArray(list) ? list : []).find((each) => isObject(each) && keys.every((key) => each[key] === entry[key])) ?? null;
 
+// A filtered citation has no occurrence identity. Neither array order nor a surviving sibling proves which local
+// citation belongs to it, so only a one-to-one identity group may fill missing fields.
+function uniqueVerdicts(verdicts) {
+  const groups = new Map();
+  for (const verdict of Array.isArray(verdicts) ? verdicts : []) {
+    if (!isObject(verdict)) continue;
+    const identity = [verdict.flow, verdict.invariant, verdict.verdict];
+    if (!identity.every((value) => typeof value === 'string' && value.trim() !== '')) continue;
+    const key = JSON.stringify(identity);
+    groups.set(key, groups.has(key) ? null : verdict);
+  }
+  return groups;
+}
+
 // `remote`, the higher-revision private copy a pull request's comment carried, with every field its checks withheld
 // filled from `local`, this machine's own record: a finding's title, body, evidence, reasons, file, line, and security
 // mark by its id and mint mark together (Q2-A2), and a string outside a finding by the entry's own key, with the head and
@@ -989,7 +1007,14 @@ export function fillWithheld(remote, local) {
     const same = isObject(theirs) && sameHead(result.head, theirs.head);
     if (same) {
       fillKeys(result, theirs, ['contracts', 'cross_notes', 'dropped', 'files']);
-      for (const verdict of Array.isArray(result.verdicts) ? result.verdicts : []) fillKeys(verdict, matching(theirs.verdicts, verdict, ['flow', 'invariant', 'verdict']));
+    }
+    // Missing verdict fields belong to one recording, not merely to one pass on this head. Re-attesting can change
+    // its citations, so an older recording cannot supply evidence hidden from the newer copy.
+    const sameRecording = same && Object.hasOwn(result, 'recording') && Object.hasOwn(theirs, 'recording') &&
+      typeof result.recording === 'string' && result.recording.trim() !== '' && result.recording === theirs.recording;
+    if (sameRecording) {
+      const localVerdicts = uniqueVerdicts(theirs.verdicts);
+      for (const [key, verdict] of uniqueVerdicts(result.verdicts)) fillKeys(verdict, localVerdicts.get(key));
     }
     // Both marks are read from the result as filled, never carried from either copy's marks alone, so the review step
     // does not count the pass as finished and runs it again here. A slice whose report is still not whole is marked

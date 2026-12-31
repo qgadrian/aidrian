@@ -1064,6 +1064,8 @@ test('the write hook refuses an OpenCode edit, write, or patch of a main-checkou
 });
 
 test('the agent gate hook refuses an unattended session`s OpenCode edit of a protected host path or the main checkout, and runs one in its worktree', async (t) => {
+  // Judge these paths, not elapsed time; the test context restores the clock after this case.
+  t.mock.method(performance, 'now', () => 0);
   const { main, worktree, env, run } = guarded(t);
   assert.ok(markUnattended(MARKED, { root: main, cwd: worktree, env }));
   const hostFiles = [

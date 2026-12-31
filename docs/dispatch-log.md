@@ -388,6 +388,8 @@ A `set` that changes nothing, and an `undo` that refuses, write none.
 A decision reviewed twice counts once, by its last answer in the window.
 
 A row that cannot be written fails no command: `aidrian decisions` answers as it would with telemetry off.
+Confined project-run issue sessions cannot write the dispatch log, so their decision rows are omitted.
+The decision records remain with the change; the health report discloses this gap rather than recovering those counts.
 
 ### `rotate`: when the log rotates
 
@@ -844,6 +846,7 @@ Signals; n is the sample, and a signal under 5 (telemetry.health.minSample) is n
   Drafts: ok; 3 orchestrator or autopilot sessions opened a draft pull request, 0 with no review round
   Hook denies: problem (n=10 sessions); 6 blocks: git-amend 6 (5 or more by one rule is a hot spot)
   Decisions: not enough data (n=2, needs 5 reviewed); 4 made alone, 7 escalated (20% overridden or more is a problem)
+    Coverage: dispatch-log only; counts omit decisions made in confined project-run issue sessions, including decisions past a pause, because those sessions cannot write the dispatch log.
   Session cost: ok (n=5 sessions a half); 10 sessions, $22.50; $2.50 a session in the newer half against $2.00, up 25% (threshold 50%)
   Model prices: ok; 4 models in the window, 0 without a price row of its own; every table read within 60 days
   Lessons: problem; 2 open, 1 P1, the oldest 6 days; 0 fixes in the window, 0 recurred
@@ -874,6 +877,12 @@ Each signal names its sample and is judged by config.json [`telemetry.health`](c
 - **Decisions**, over the decisions the Human reviewed in the window, with a `decision_confirmed` or `decision_overridden` row:
   a problem when `decisionOverridePercent` of them or more were overridden, over at least `decisionMinSample`, which stands in for `minSample` here.
   The line also counts the decisions made alone, with those made past a domain's pause under full autonomy, and escalated. Fix: `decision-authority`.
+  These counts come only from the dispatch log. An always-present coverage line says they omit decisions made in confined
+  project-run issue sessions, including decisions past a pause, because those sessions cannot write the log.
+  The omission applies even with zero rows or not enough data: zero logged decisions is not proof of no decisions.
+  In `--json`, `signals.decisions.coverage` is
+  `{"source":"dispatch-log","excludes":["confined-issue-session-decisions"]}` for every decision status,
+  separate from the top-level host telemetry `coverage`. Neither output estimates the omitted count.
 - **Session cost**, over each half of the window's sessions, in the order they ended, each [at today's list prices](#prices-at-report-time),
   so a price change between the halves is no rise: a problem when the newer half costs over `costRisePercent` more a
   session than the older half. Only the sessions priced at today's tables compare: one that keeps the price it logged
@@ -978,7 +987,8 @@ counted in the `Partial:` line. A table that drops a tier prices every token at 
 - **Drafts come from the Bash tool.** A draft opened another way, such as through an MCP tool, is not counted.
   A session that hands its pull request to a fresh session before any review round is counted as unreviewed: the round ran elsewhere.
 - **Decisions on this machine.** The rows sit in this machine's log, so a decision another machine reviewed counts there,
-  and a marker edited by hand counts nowhere.
+  and a marker edited by hand counts nowhere. Confined project-run issue-session decisions are also absent, including
+  decisions past a pause; the health report always discloses this exclusion. The sandbox grants no write to the log.
 - **Only the plugin's own blocks.** A block by Claude Code's permissions, or by another plugin's or the project's hook, writes no row.
 - **Costs are estimates** from list prices, read on the date each [price row](#model-prices) records, and priced
   [at report time](#prices-at-report-time). A model no table prices counts as zero.

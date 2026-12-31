@@ -8,13 +8,14 @@
 // loses no ledger row. The check-run record (docs/hooks.md#check-runs): one row in `checks.jsonl` for each test run on the
 // call's top level that the call ran to its end, with its status and counts (lib/check-runs.mjs), read through the
 // adapter's `shellRun`, and from the tail of the file the host kept a long output in; a call stopped, or started in or moved to the background, records none. The hook writes nothing
-// outside the session folders, always exits 0, and prints nothing, so no record or output text reaches the model. It
+// outside the session folders and always exits 0. Incomplete configuration reads emit a bounded, content-free
+// additionalContext diagnostic; healthy check recording is silent. It
 // writes nothing for a call the host stopped, a session id that fails SESSION_ID, or a folder with no project; a test run is
 // filed in the project of the call's folder, and in that of the folder it runs in, after a `cd` or with `env -C`.
 
 import path from 'node:path';
 
-import { isMain, runHook } from '../lib/hook-io.mjs';
+import { isMain, print, runHook } from '../lib/hook-io.mjs';
 import { detectHost } from '../lib/hosts/index.mjs';
 
 // A command that holds none of these words can record no pull request or link; one of only programs that run no tests,
@@ -33,9 +34,10 @@ async function body(input) {
   const { mayRunTests } = await import('../lib/check-runs.mjs');
   const mayTest = mayRunTests(command, input.cwd);
   if (!MAY_RECORD.test(command) && !mayTest) return;
+  const snapshots = new Map();
   if (mayTest) {
     try {
-      await recordCheckRuns(input, command);
+      await recordCheckRuns(input, command, snapshots);
     } catch {
       // A record that cannot be written leaves the ledger to record.
     }
@@ -51,7 +53,11 @@ async function body(input) {
     import('../lib/rules/github/session-calls.mjs'),
   ]);
   // The state folder lies outside every checkout of the repository, as the snapshot holds it; none when git cannot list them.
-  const folderOf = (project, read) => sessionFolder(stateDir(project, read ? { read } : {}), input.session_id, { checkouts: projectCheckouts(project, read) });
+  const folderOf = (project, read) => {
+    const snapshot = snapshots.get(path.resolve(project.root, project.paths.config));
+    const options = { ...(read ? { read } : {}), ...(snapshot ? { config: snapshot.result.config } : {}) };
+    return sessionFolder(stateDir(project, options), input.session_id, { checkouts: projectCheckouts(project, read) });
+  };
   const project = findProject(input.cwd);
   if (project) {
     // Each forge's reader of its own command, by its adapter's id.
@@ -76,10 +82,10 @@ if (isMain(import.meta.url)) await runHook(handle);
 // pull request body rule reads the record there. A run whose folder is unknown is in no such project. Two worktrees of
 // one repository share a state folder but may differ in config, so a run in the other one is filed once, as
 // that one reads it, or as the session's own does when only that config names it.
-async function recordCheckRuns(input, command) {
+async function recordCheckRuns(input, command, snapshots) {
   const run = detectHost({ input }).shellRun?.(input.tool_response);
   if (!run?.finished) return;
-  const [{ checkRows, appendCheckRuns, testFolders, testRuns, statedTrees, treelessRun, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
+  const [{ checkRows, appendCheckRuns, contributorContext, testFolders, testRuns, statedTrees, treelessRun, workingTree }, { findProject, projectCheckouts, stateDir }, { DEFAULTS, loadConfig }, { sessionFolder }, { walkCommands }] = await Promise.all([
     import('../lib/check-runs.mjs'),
     import('../lib/project.mjs'),
     import('../lib/config.mjs'),
@@ -100,15 +106,24 @@ async function recordCheckRuns(input, command) {
     moved = Boolean(read.tree);
     return {};
   };
-  const record = (project, keep, lineRuns) => {
-    const { config } = loadConfig(project);
+  const snapshotOf = (project) => {
+    const file = path.resolve(project.root, project.paths.config);
+    if (!snapshots.has(file)) {
+      const result = loadConfig(project);
+      const testing = result.current === true && result.errors.length === 0 ? result.config.testing : {};
+      snapshots.set(file, { project, file, result, testing,
+        origin: { kind: 'project', id: project.root, root: project.root, folder: path.resolve(project.root, project.dir) } });
+    }
+    return snapshots.get(file);
+  };
+  const record = (project, keep, lineRuns, contributors) => {
+    const { result: { config }, testing } = snapshotOf(project);
     const rows = checkRows({ command, cwd: input.cwd, output: run.output, persisted: run.persisted ?? null,
-      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing: config.testing, agentId, turnId: input.evidence_turn_id, tree, keep, lineRuns }).map((row) => ({ ...row, ...treeless, ...(moved && !row.tree ? { filesChanged: true } : {}) }));
+      exitZero: run.exitZero, exitNonzero: run.exitNonzero, testing, agentId, turnId: input.evidence_turn_id, tree, keep, lineRuns, contributors }).map((row) => ({ ...row, ...treeless, ...(moved && !row.tree ? { filesChanged: true } : {}) }));
     const folder = rows.length ? sessionFolder(stateDir(project, { config }), input.session_id, { checkouts: projectCheckouts(project) }) : null;
     if (folder) appendCheckRuns(folder, rows);
   };
   const home = findProject(input.cwd);
-  const homeState = home ? stateDir(home) : null;
   // A session opened in one project runs tests in another's worktree, and one whose starting folder another session
   // removed gets the home folder as its cwd from the host: both after a `cd` into a worktree, or with `env -C`. Finding
   // a project may ask git, and this runs before the ledger's row, so with a home only the folders a test may have run in
@@ -120,8 +135,19 @@ async function recordCheckRuns(input, command) {
     const project = findProject(folder);
     if (project && !projects.has(project.root) && project.root !== home?.root) projects.set(project.root, project);
   }
+  const sources = [
+    { origin: { kind: 'defaults', id: 'defaults', root: null, folder: null }, testing: DEFAULTS.testing },
+    ...[...(home ? [home] : []), ...projects.values()].map(project => {
+      const { origin, testing, file, result } = snapshotOf(project);
+      return { origin, testing, read: { file, current: result.current, errors: result.errors } };
+    }),
+  ];
+  const contributors = contributorContext(sources);
+  if (!contributors.complete) reportIncomplete(contributors.failures);
+  const stateOf = project => stateDir(project, { config: snapshotOf(project).result.config });
+  const homeState = home ? stateOf(home) : null;
   if (home && projects.size === 0) {
-    record(home);
+    record(home, undefined, undefined, contributors);
     return;
   }
   const keeps = [...projects.values()].map((project) => [project, (folder) => folder !== null && findProject(folder)?.root === project.root]);
@@ -129,7 +155,7 @@ async function recordCheckRuns(input, command) {
   // command and folder, as often as the config that reads it most often does. So a run in no project, or one only another
   // project reads, counts too: the line's one count goes to a lone run only, and a count too high only withholds it.
   const most = new Map();
-  for (const testing of [DEFAULTS.testing, ...[...(home ? [home] : []), ...projects.values()].map((project) => loadConfig(project).config.testing)]) {
+  for (const { testing } of sources) {
     const seen = new Map();
     for (const { key, folder } of testRuns(command, input.cwd, testing)) {
       const id = `${key}\u0000${folder ?? ''}`;
@@ -139,10 +165,34 @@ async function recordCheckRuns(input, command) {
   }
   const lineRuns = [...most.values()].reduce((sum, count) => sum + count, 0);
   const id = (key, folder) => `${key}\u0000${folder ?? ''}`;
-  const shared = new Set(keeps.filter(([project]) => home && stateDir(project) === homeState).flatMap(([project, keep]) =>
-    testRuns(command, input.cwd, loadConfig(project).config.testing).filter(({ folder }) => keep(folder)).map(({ key, folder }) => id(key, folder))));
-  if (home) record(home, (folder, key) => !shared.has(id(key, folder)), lineRuns);
-  for (const [project, keep] of keeps) record(project, keep, lineRuns);
+  const shared = new Set(keeps.filter(([project]) => home && stateOf(project) === homeState).flatMap(([project, keep]) =>
+    testRuns(command, input.cwd, snapshotOf(project).testing).filter(({ folder }) => keep(folder)).map(({ key, folder }) => id(key, folder))));
+  if (home) record(home, (folder, key) => !shared.has(id(key, folder)), lineRuns, contributors);
+  for (const [project, keep] of keeps) record(project, keep, lineRuns, contributors);
+}
+
+// Only independently held source paths and fixed categories leave the invocation.
+// JSON path encoding precedes clipping, so control characters cannot create another diagnostic line.
+function reportIncomplete(failures) {
+  const display = value => {
+    const encoded = JSON.stringify(value);
+    const suffix = '… [truncated]';
+    return encoded.length <= 512 ? encoded : encoded.slice(0, 512 - suffix.length) + suffix;
+  };
+  const explanation = 'Test counts were withheld because configuration recognition is incomplete.';
+  let message = explanation;
+  let included = 0;
+  for (const failure of failures) {
+    const reason = failure.current === true ? 'configuration validation failed' : 'configuration unavailable or invalid';
+    const entry = `\nSource ${display(failure.origin.root)}; config ${display(failure.file)}: ${reason}.`;
+    const omitted = failures.length - included - 1;
+    const notice = `\nAdditional incomplete sources omitted: ${omitted}.`;
+    if (message.length + entry.length + notice.length > 8192) break;
+    message += entry;
+    included += 1;
+  }
+  if (included < failures.length) message += `\nAdditional incomplete sources omitted: ${failures.length - included}.`;
+  print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: message } }));
 }
 
 // Records the links of `command`, run from `cwd`, whose output was `output`: for each `aidrian worktree new` of the line

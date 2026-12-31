@@ -635,6 +635,14 @@ An older plugin that does not take these locks is not a cooperating writer. An o
 wrote has no `answers`: it counts on its own head alone, whatever is recorded there. An empty list, or anything but a
 list, answers nothing.
 
+The completing step also saves `support` on each dispute: a version-1 receipt of the flow-assigned passes whose
+results that evaluation actually used (`inputs`: pass id, planned reviewer and effective result head), and every
+independent, citation-validated backing pass/verdict pair (`backers`). A reused result can name an earlier effective
+head. The receipt adds no ruling authority and carries no citation text, digest or recording id. A later attest
+requires this provenance as well as the existing ruling and violated-answer checks; it never reconstructs eligibility
+from reported verdict text or from all current passes. A fresh step still applies the existing own-head legacy rule
+above, and never gives that rule to a carry.
+
 While a carried overrule stands, `--overrule` on the new head is refused, the judge's too: nothing is left to settle.
 A pass with a file list, as an agent's on the flow, keeps its verdict
 past a push that touches none of those files; the independent reviewer and a pass over the whole change run again on every
@@ -877,6 +885,36 @@ An `aidrian pr attest` after it that leaves a pass of the noted plan with `open`
 `incomplete` on the head it covered, with a reason that says to run `aidrian pr review` again.
 That pass is the attested one, or another whose count a security twin raised; a record with no plan note reads every pass.
 Both gates then refuse the head until the next step judges it again.
+
+A `violated` verdict on a pass of that same plan also reopens the outcome, even with zero findings. The reason names
+the pass, flow and invariant. It stays finished only when the completed step's head-bound disputes and unresolved
+invariants show that a ruling already counted for that exact pair, and the ruling still answers every violated
+recording. An own-head dispute must also retain its matching recording identities; a counted carry names the earlier
+ruling's head. Raw ruling presence, a stale answer, or missing or malformed completed evidence grants no exception:
+run the next review step. Recording identical violated text again gives it a new identity and reopens the review.
+An unrelated attest preserves a counted ruling while those identities and its backing evidence are unchanged,
+including a judge's ruling after a switch changes; the next step reads the switches again.
+
+An overrule rests on another reviewer's `holds` or `not_affected` evidence, not the ruling alone. Before replacing
+a pass, attest validates the completed dispute's version-1 support receipt. Every recorded input must remain available
+at its effective head, and every expected backer must still have nonempty evidence and be independent within those
+inputs. An out-of-flow result cannot change that independence. Missing, empty, malformed or unavailable provenance
+requires another step: an older completion without a receipt cannot preserve this exception on a violating attest,
+whether the ruling was own-head or carried. No migration invents a receipt; only a fresh step can write one.
+
+Attest then saves a detached baseline of all nonempty independent backing citations, verdicts, heads and reviewer
+identities within those eligible inputs, including every matching tuple of a backing pass, not just its first.
+With a violation still present, withdrawing that support, answering `cannot_verify`,
+changing its citation or head, or losing reviewer independence reopens the outcome. Another remaining backer does
+not excuse a changed existing citation: the completed snapshot does not say which citation was validated.
+Identical backing evidence from the same reviewer on the same head may get a new recording id without reopening;
+violated recording ids remain strict. A finding-only release compares the effective judgments it preserves, not
+an empty verdict input. Holds-only verdicts with no violation do not reopen by themselves.
+
+The attest compares the merged passes with that detached opening support again under the record lock, before
+saving. If a concurrent write changes the completed decision or plan instead, it refuses the write and asks for a
+retry; it cannot safely reconcile new authority. It does not recompute the review, reread judge switches, or delete
+the ruling.
 
 ## Paths
 
@@ -2659,6 +2697,8 @@ which the review step alone writes, are kept from the comment.
   checks withhold, and every collaborator, the edit history, and a later visibility change see it: a repository made
   public later shows what was posted while it read `PRIVATE`. `review.record: "local"` keeps the record's text off the
   pull request altogether.
+  A dispute's `support` receipt posts whole and unchanged or not at all: any nested key, member or value removed by
+  filtering omits the entire receipt, even if the remaining object would look valid.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra
@@ -2666,7 +2706,8 @@ which the review step alone writes, are kept from the comment.
   and judge; a delegation line shows its head and the follow-up issue's reference and URL; and the outside evidence, overrides, quota, and visual lines show no reason and no person. A security
   finding has no file or line there ([Reviewers](#reviewers)), and a verdict posts no evidence and no reason. A judge's ruling keeps
   `judge:<name>` for a name the plan or config defines, else `judge:` alone, so it never reads as the Human's. This
-  copy is for display: no machine builds its record on it (A second machine, below).
+  copy is for display: no machine builds its record on it (A second machine, below). It never includes a dispute's
+  `support` receipt, in the encoded record or its rendered lines.
 - **Text checks.** Every string that may be posted is checked first, on its text with whitespace runs collapsed and on
   a decoded copy, and a hit withholds it and never fails the step: token-shaped strings and local paths always (in the
   context the product feedback post uses, with the product-access terms and values), and the base branch's and the
@@ -2690,7 +2731,18 @@ which the review step alone writes, are kept from the comment.
     or evidence. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
-    machine's own same-head result does not fill, is not counted as finished, so it runs again here. A
+    machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict
+    fields fill only when both copies explicitly hold the same nonempty string recording id on that same-head pass,
+    and the flow/invariant/verdict identity occurs exactly once on each side. Missing, invalid or different recording
+    ids cannot borrow an older attestation's citations. This restriction does not change restoration of unrelated
+    reports or require local evidence for fully available remote verdicts. Duplicate identities on either side leave
+    missing citations unavailable: array position, order and a first
+    matching occurrence cannot identify withheld evidence. Surviving remote citations are never overwritten.
+    Fully available duplicate verdicts remain usable; another available backer cannot replace an ambiguous mandatory
+    backer. A
+    missing `support` receipt is never filled from an older local completion. Intact provenance with fully restored
+    eligible citation evidence can preserve a completed ruling; incomplete evidence or provenance cannot, and a
+    subsequent attest with a remaining violation reopens the outcome. A
     finding it gets no text for is marked adopted, on this machine's record only, until this machine records a fresh
     report of it. Adopting a copy never clears a security mark, and every write stores the mark on each twin the record
     at hand ties. A review step whose record holds an open, blocking finding with no text stops as `incomplete` with

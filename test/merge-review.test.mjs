@@ -1,4 +1,5 @@
 import '../scripts/test-state.mjs';
+import { privateRerecordedSupport, privateSupportCopy, withCountedSupport, withDuplicateSupport } from './review-support-fixture.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -24,6 +25,34 @@ const HEAD = 'abcdef1234567890abcdef1234567890abcdef12';
 // The strategy placeholder every merge command a deny names carries (remotes.mjs STRATEGY_FLAG).
 const STRATEGY = '<the team\'s strategy flag, such as --squash>';
 const NEXT = '1234567890abcdef1234567890abcdef12345678';
+
+test('merge guard sees pending-body actions but not quoted data', async (t) => {
+  // process-proof: the real origin and project-local pending review must drive the refusal; one four-command Git setup serves both setup controls and all five heredoc cases.
+  const { run, record } = repo(t);
+  record(5, state => (outcome(state, 'none_needed'), owe(state, 'request')));
+  assert.match(run('gh pr merge 5') ?? '', /never sent/u, 'setup: ordinary action is guarded');
+  assert.equal(run('gh pr view 5'), null, 'setup: ordinary read is not guarded');
+  for (const [name, command, denied] of [
+    ['expanding second body', 'cat <<A <<B\nfirst\nA\n# $(gh pr merge 5)\nB', true],
+    ['quoted data', "cat <<A <<'B'\nfirst\nA\n$(gh pr merge 5)\nB", false],
+    ['quoted shell input', "bash <<A <<'B'\nfirst\nA\ngh pr merge 5\nB", true],
+    ['exact delimiter', 'cat <<EOF\n EOF\n# $(gh pr merge 5)\nEOF', true],
+    ['tab stripped shell input', "bash <<-'EOF'\n\tgh pr merge 5\n\tEOF", true],
+    ['bare minus shell input', "bash - <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['bare minus script data', "bash - /dev/null <<'EOF'\ngh pr merge 5\nEOF", false],
+    ['terminated script data', "bash -- /dev/null <<'EOF'\ngh pr merge 5\nEOF", false],
+    ['explicit stdin before minus', "bash -s - /dev/null <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['grouped stdin', "bash -es marker <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['unknown retains unread named merge', "bash \"$MODE\" <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['unknown retains outer merge', "bash \"$MODE\" <<'EOF'\necho data\nEOF\ngh pr merge 5", true],
+  ]) {
+    await t.test(name, () => {
+      const answer = run(command);
+      if (denied) assert.match(answer ?? '', /^Blocked/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
 
 // A git repository with an origin and one commit, holding a project whose state folder is beside it (never a real
 // repository's, and no GIT_DIR), and a transcript file for the hook payload.
@@ -137,6 +166,98 @@ test('the head needs a finished outcome on itself', (t) => {
   assert.match(r.run('gh pr merge 8') ?? '', /is `fix_required`/u);
   r.record(9, (state) => state.rounds.push({ head: HEAD }));
   assert.match(r.run('gh pr merge 9') ?? '', /no finished review of head abcdef1/u, 'rounds from before outcomes were kept');
+});
+
+test('a violated attest makes the real merge hook refuse the exact formerly finished head', async (t) => {
+  // process-proof: the hook resolves the real origin and review record, with no pending review or other refusal.
+  const r = repo(t);
+  r.record(5, (state) => outcome(state, 'received', r.commit));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  const allowed = await hook();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'agent:critic', reviewer: 'critic', findings: 0, fixed: 0,
+    verdictsText: JSON.stringify([{ flow: 'pay', invariant: 'total', verdict: 'violated', evidence: 'src/app.js:1', reason: 'wrong total' }]) });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  assert.ok(denied.stderr.includes(r.commit.slice(0, 7)), 'refusal names the attested commit');
+  // process-proof: the refused pre-tool hook cannot have changed the checkout's head.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+  r.record(5, (state) => withCountedSupport(state, r.commit));
+  assert.equal((await hook()).status, 0, 'the intact snapshot allows before private adoption');
+  const adopted = privateSupportCopy(readLocalState(r.project, 5, 'acme/notes'));
+  rmSync(recordFile(r.project, 5, 'acme/notes'));
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'unrelated', reviewer: 'other', findings: 0, fixed: 0, ...adopted });
+  const withheld = await hook();
+  assert.equal(withheld.status, 2, withheld.stderr);
+  assert.match(withheld.stderr, /is `incomplete`/u);
+  // process-proof: adopting withheld evidence must not change the checkout while the hook refuses the merge.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+  assert.equal(readLocalState(r.project, 5, 'acme/notes').outcome.status, 'incomplete');
+});
+
+test('withdrawn support makes the real merge hook refuse a previously eligible overruled review', async (t) => {
+  // process-proof: origin and the actual committed head must pass every hook gate before support is withdrawn.
+  const r = repo(t);
+  r.record(5, (state) => withCountedSupport(state, r.commit, true));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  const allowed = await hook();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0 });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  // process-proof: a refused hook must leave the real disposable checkout at its previously eligible head.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+});
+
+test('ambiguous private restoration cannot clear the merge hook after citation withdrawal', async (t) => {
+  // process-proof: actual origin and committed head must allow the hook before ambiguous private adoption.
+  const r = repo(t);
+  r.record(5, (state) => withDuplicateSupport(state, r.commit));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  assert.equal((await hook()).status, 0);
+  const state = readLocalState(r.project, 5, 'acme/notes');
+  const adopted = privateSupportCopy(state, ['src/app.js:1', 'src/app.js:2']);
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'backer', reviewer: 'backer',
+    findings: 0, fixed: 0, verdictsText: JSON.stringify([state.passes.backer.verdicts[0]]), ...adopted });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  // process-proof: a refused real pre-tool hook cannot mutate the committed checkout.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
+});
+
+test('stale recording restoration cannot clear the merge hook after private adoption', async (t) => {
+  // process-proof: the hook must allow the real committed head before adopting another recording's filtered evidence.
+  const r = repo(t);
+  r.record(5, (state) => withCountedSupport(state, r.commit));
+  const command = `gh pr merge 5 --squash --match-head-commit ${r.commit}`;
+  const hook = () => hookCall(path.resolve('plugins/aidrian/scripts/hook-bash.mjs'), {
+    input: JSON.stringify({ tool_name: 'Bash', cwd: r.dir, tool_input: { command } }),
+    env: { ...process.env, AIDRIAN_TELEMETRY: '0' },
+  });
+  assert.equal((await hook()).status, 0);
+  const state = readLocalState(r.project, 5, 'acme/notes');
+  recordPass(r.project, { pr: 5, repo: 'acme/notes', head: r.commit, pass: 'backer', reviewer: 'backer', findings: 0, fixed: 0,
+    verdictsText: JSON.stringify(state.passes.backer.verdicts), ...privateRerecordedSupport(state) });
+  const denied = await hook();
+  assert.equal(denied.status, 2, denied.stderr);
+  assert.match(denied.stderr, /is `incomplete`/u);
+  // process-proof: refusal after cross-recording adoption must leave the disposable checkout's actual head intact.
+  assert.equal(r.git('rev-parse', 'HEAD'), r.commit);
 });
 
 test('the deny quotes record text clipped, so a long reason keeps the message short and still names the pull request and the next step', (t) => {

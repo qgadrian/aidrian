@@ -40,6 +40,8 @@ test('denies a soft or mixed reset to a base that moved past the branch, and all
   allow('git reset');
   allow('git reset -- a');
   allow('git reset base -- a');
+  allow('git reset -p base');
+  allow('git reset --pathspec-from-file=paths.txt base');
   // The sanctioned route: a rebase first, after which the base is an ancestor.
   allow('git rebase base && git reset --soft base');
   allow('echo git reset --soft base');
@@ -63,6 +65,23 @@ test('a fetch earlier on the line refuses the reset, and a reset or checkout of 
   assert.equal(run('git checkout main && git reset --soft base'), null, 'a checkout of a branch moves HEAD');
 });
 
+test('a fetch after the last HEAD move refuses the reset, and a move in another checkout or of paths moves none here', () => {
+  const { calls, git } = movedBase();
+  const run = (command) => check(command, { cwd: REPO, env: {}, git });
+  const fetchRefused = /^Blocked: `git reset --soft base` runs after a fetch on the same line/u;
+  assert.match(run('git rebase base && git fetch origin && git reset --soft base') ?? '', fetchRefused);
+  // Worktrees share refs, so a fetch from another checkout moves this one's too.
+  assert.match(run('git -C /work/other fetch && git reset --soft base') ?? '', fetchRefused);
+  calls.length = 0;
+  const moved = /^Blocked: `git reset --soft base` moves the branch/u;
+  for (const before of ['git -C /work/other rebase base', 'git checkout -p', 'git checkout --patch main',
+    'git reset -p base', 'git reset --patch base', 'git reset --pathspec-from-file=paths.txt base',
+    'git reset --pathspec-from-file paths.txt']) {
+    assert.match(run(`${before} && git reset --soft base`) ?? '', moved, before);
+  }
+  assert.equal(calls.length, 7, 'each reset after a move elsewhere or of paths read its ancestry');
+});
+
 test('the refusal quotes a ref the shell would read, in every command it suggests', () => {
   const git = () => ({ status: 1, stdout: '', stderr: '' });
   const message = check("git reset --soft 'origin/a;b$(x)'", { cwd: REPO, env: {}, git }) ?? '';
@@ -70,6 +89,10 @@ test('the refusal quotes a ref the shell would read, in every command it suggest
   assert.ok(message.includes(`\`git reset --soft ${quoted}\``) && message.includes(`\`git rebase ${quoted}\``), message);
   assert.doesNotMatch(message.replaceAll(quoted, ''), /a;b/u);
   assert.match(check('git reset --soft origin/main', { cwd: REPO, env: {}, git }) ?? '', /`git rebase origin\/main`/u);
+  // zsh's extended glob reads `^` and `~` as pattern syntax.
+  for (const ref of ['origin/main^', 'origin/main~2']) {
+    assert.ok((check(`git reset --soft ${ref}`, { cwd: REPO, env: {}, git }) ?? '').includes(`\`git rebase '${ref}'\``), ref);
+  }
 });
 
 test('runs no git for a command with no reset', () => {

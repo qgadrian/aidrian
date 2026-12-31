@@ -4,7 +4,8 @@
 // collapse a branch into one commit, and it is harmless only while the base has not moved: once `origin/main` gained
 // commits, `git reset --soft origin/main` stages a revert of all of them. A reset to an ancestor, a hard reset, a reset
 // of paths, and a reset a git command earlier on the same line may have moved HEAD for (a rebase, say) all run.
-// A reset after a fetch on the same line is refused: the fetch moves the commit it names after this rule read it.
+// A reset after a fetch on the same line, with no HEAD move in its checkout between them, is refused: the fetch can move
+// the commit it names after this rule read it.
 // Its one process is `git merge-base --is-ancestor`, for a reset this rule matched; a commit git cannot read lets it run.
 
 import { runGit } from '../git.mjs';
@@ -23,39 +24,46 @@ const GIT_MS = 1000;
 // The deny reason for `command`, or null. `git` is runGit's seam.
 export function check(command, { cwd = process.cwd(), env = process.env, git = runGit } = {}) {
   if (env[OVERRIDE] === '1' || !/\breset\b/u.test(command)) return null;
-  let moved = false;
-  let fetched = false;
-  for (const { segment, invocation, folder } of walkCommands(command, cwd)) {
+  // Where on the line the last fetch ran, in any checkout, since worktrees share their refs; and the last HEAD move in
+  // each checkout. A move in another checkout, as `git -C <dir>` names one, says nothing about this one's HEAD.
+  let lastFetch = -1;
+  const lastMove = new Map();
+  for (const [at, { segment, invocation, folder }] of walkCommands(command, cwd).entries()) {
     const parsed = readGit(segment);
     if (!parsed) continue;
-    if (parsed.subcommand === 'reset' && !moved) {
+    const where = folder ?? cwd;
+    const here = plainGlobals(parsed.globals) && !changesGitTarget(invocation);
+    if (parsed.subcommand === 'reset' && here) {
       const target = resetTarget(parsed);
-      if (target && plainGlobals(parsed.globals) && !changesGitTarget(invocation)) {
-        // The ancestry read now is of the commit before the fetch, which may be the one that gains the base's commits.
-        if (fetched) return fetchReason(target);
-        const where = folder ?? cwd;
+      // A fetch after the last HEAD move can move the commit past HEAD after this rule read it.
+      if (target && lastFetch > (lastMove.get(where) ?? -1)) return fetchReason(target);
+      if (target && !lastMove.has(where)) {
         const answer = git(['merge-base', '--is-ancestor', target.commit, 'HEAD'], where, { timeout: GIT_MS, killSignal: 'SIGKILL' });
         // 0 is an ancestor, 1 is not; anything else is a commit or a repository git could not read.
         if (answer.status === 1) return reason(target);
       }
     }
-    if (parsed.subcommand === 'fetch') fetched = true;
-    else if (movesHead(parsed)) moved = true;
+    if (parsed.subcommand === 'fetch') lastFetch = at;
+    else if (here && movesHead(parsed)) lastMove.set(where, at);
   }
   return null;
 }
+
+// Options that make a reset or checkout one of paths, which moves no HEAD.
+const PATH_FORMS = /^(?:-p|--patch|--pathspec-from-file(?:=.*)?)$/u;
 
 // Whether a git command may move HEAD. A reset or checkout of paths, and a bare reset, leave it where it is.
 function movesHead({ subcommand, rest }) {
   if (!MOVES_HEAD.has(subcommand)) return false;
   if (subcommand !== 'reset' && subcommand !== 'checkout') return true;
-  if (rest.some((token) => token.text === '--')) return false;
+  if (rest.some((token) => token.text === '--' || PATH_FORMS.test(token.text))) return false;
   if (subcommand === 'checkout') return true;
   return rest.filter((token) => !token.text.startsWith('-')).length === 1;
 }
 
-// `text` as one shell word, quoted unless it holds only the characters a plain ref name needs.
-const word = (text) => (/^[\w./@^~+-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
+// `text` as one shell word, quoted unless it holds only characters no shell reads, so zsh's extended glob, which reads
+// `^` and `~`, gets it as written.
+const word = (text) => (/^[\w./@+-]+$/u.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`);
 
 // `{ mode, commit }` of a reset that keeps HEAD's files and names a commit, or null: no commit named, a hard reset, a
 // reset of paths, or a word this rule cannot read.
@@ -64,7 +72,7 @@ export function resetTarget({ rest }) {
   const words = [];
   for (const token of rest) {
     if (token.dynamic) return null;
-    if (token.text === '--') return null;
+    if (token.text === '--' || PATH_FORMS.test(token.text)) return null;
     if (KEEPS_FILES.has(token.text)) mode = token.text;
     else if (OTHER_MODES.has(token.text)) return null;
     else if (token.text.startsWith('-')) continue;

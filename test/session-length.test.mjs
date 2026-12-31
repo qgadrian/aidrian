@@ -772,6 +772,50 @@ test('a costRatio raised mid-session above twice the last firing holds: no firin
   assert.match(fired.reason, /comes back once each call costs 6 times/);
 });
 
+test('a running job defers only the first firing: from the second it is no reason to wait, on every route, and the skill settles it', () => {
+  // A 50k baseline is 94k fresh: 200k is r 2.1, the first firing, and 450k is r 4.8, past both ask's 4.3 and auto's 3.1.
+  const DEFERS = /when a subagent or background job is still running and its result comes back to this session/;
+  const LATER = /A subagent or background job still running is no reason to wait any more; the session-handoff skill's first step settles it\. /;
+  // No route-specific drain: the skill's first step owns what happens to running work.
+  const DRAIN = /dispatch no new work|wait for every running|stop any that never ends|no reason to wait any more:/;
+  for (const mode of ['ask', 'auto']) {
+    const handoff = { ...DEFAULTS.session.handoff, mode };
+    const first = stopReminder([call('w', 50_000), call('c', 200_000)].join('\n'), handoff, null);
+    assert.match(first.reason, DEFERS, `${mode}: the first firing keeps the exception`);
+    assert.doesNotMatch(first.reason, DRAIN, mode);
+    const second = stopReminder([call('w', 50_000), call('c', 450_000)].join('\n'), handoff, JSON.stringify(first.marker));
+    assert.doesNotMatch(second.reason, DEFERS, `${mode}: the second firing drops it`);
+    assert.match(second.reason, LATER, mode);
+    assert.doesNotMatch(second.reason, DRAIN, mode);
+    assert.match(second.reason, /It is not when the task is done or nearly done, or the work left takes fewer model calls than the handoff needs to pay back, or when the user already said to finish here/, `${mode}: the other cases stay`);
+    assert.match(second.reason, /run the session-handoff skill|hand off now, or keep going\?/, mode);
+    // A compaction resets the marker, so the next firing is a first again.
+    const compacted = [call('w', 50_000), JSON.stringify({ type: 'system', subtype: 'compact_boundary' }), call('c', 300_000)].join('\n');
+    assert.match(stopReminder(compacted, handoff, JSON.stringify(first.marker)).reason, DEFERS, `${mode}: after a compaction`);
+  }
+  // A sample reads the same marker, and the ceiling's count is a firing too.
+  const handoff = { ...DEFAULTS.session.handoff, maxTokens: 100_000 };
+  const sample = { tokens: 150_000, boundary: null, model: null, first: 50_000 };
+  assert.match(sampleReminder(sample, handoff, '{}').reason, DEFERS, 'a sample\'s first firing');
+  const later = sampleReminder({ ...sample, tokens: 250_000 }, handoff, JSON.stringify({ tokens: 1 })).reason;
+  assert.match(later, LATER, 'a sample\'s second firing');
+  assert.doesNotMatch(later, DEFERS, 'a sample\'s second firing');
+  // Every route gets the same sentence; the hook does not branch on the route for it.
+  const cost = handoffCost(usageOf({ first: 58_676, last: 215_620 }));
+  for (const mode of ['ask', 'auto']) {
+    for (const route of ['clear', 'background', 'compact', 'none']) {
+      const reason = handoffReason(mode, { cost, next: ['x'], route, how: route === 'none' ? null : 'automatic', again: true });
+      assert.doesNotMatch(reason, DEFERS, `${mode} ${route}`);
+      assert.match(reason, LATER, `${mode} ${route}`);
+      assert.doesNotMatch(reason, DRAIN, `${mode} ${route}: no drain wording`);
+      assert.equal(reason.match(new RegExp(LATER.source, 'g')).length, 1, `${mode} ${route}: once`);
+      const first = handoffReason(mode, { cost, next: ['x'], route, how: route === 'none' ? null : 'automatic' });
+      assert.match(first, DEFERS, `${mode} ${route}: the first firing defers`);
+      assert.doesNotMatch(first, LATER, `${mode} ${route}: the first firing`);
+    }
+  }
+});
+
 // Today's texts, before any continue route: with no route, or route none, both hooks keep them word for word.
 const NOT_WORTH = 'Judge first whether a handoff is worth it. It is not when the task is done or nearly done, or the work left takes fewer model calls than the handoff needs to pay back, when a subagent or background job is still running and its result comes back to this session, or when the user already said to finish here or that they are not watching: then end this turn without mentioning this reminder, which comes back once x. ';
 const LONG = 'This session is long: each call costs 2.1 times what it would in a fresh session started from a handoff brief, and a handoff pays back after about 54 more model calls, an estimate. ';

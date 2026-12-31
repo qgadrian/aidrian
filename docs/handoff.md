@@ -60,6 +60,15 @@ start it. Then the agent ends the turn without a word about it. Otherwise it act
 | `auto` | The agent writes the brief with the `session-handoff` skill and tells the Human its path. |
 | `off` | Nothing; neither hook sends the agent anything. |
 
+**The drain.** A running job defers only the reminder's first firing since the last compaction. A session that always
+has one, such as an orchestrator running several pull requests, would otherwise end its turn at every firing and never
+hand off. From the second firing, read from the marker, which already records a cost ratio or a ceiling count, the
+reminder drops that case on every route and says a running job is no reason to wait any more, and that the
+`session-handoff` skill's first step settles it. That step goes by the route `aidrian handoff route` prints: before
+`clear` and `background` it waits for or stops every job, so Still running is None; on `none` and `compact`, where
+results still come back to this session, it waits for the ones the brief needs, stops only the ones it chooses to
+stop, and records each one it leaves running under Still running. The other cases stay.
+
 In `auto` the Human has already decided, so the session never asks whether to hand off or keep going, at a reminder
 or on its own: it judges by itself, and runs the `session-handoff` skill when a handoff is worth it. The
 [session start](hooks.md#start-lines) says so in a `Handoff:` line of the main session's context, and the skill says
@@ -235,8 +244,11 @@ whether it works an issue of a project run cannot be told; it starts no continua
 A session with no mark is unchanged.
 It reads the config, the machine's local file, and the base branch's config, writes nothing, and exits 2 on an
 unknown `--route` or a config with errors.
-The `session-handoff` skill runs it in its first step, so it settles every running agent only when a continuation can
-follow. The gate may still fall back for what only the brief or the store tells, such as the brief's chain.
+The `session-handoff` skill runs it in its first step, so it settles every running agent only before `clear` and
+`background`.
+On `none` and `compact`, where results still come back to this session, it waits for the ones the brief needs, stops
+only the ones it chooses to stop, and records each one it leaves running under Still running.
+The gate may still fall back for what only the brief or the store tells, such as the brief's chain.
 It does not run the [push preflight](#the-push-preflight), which reads host settings: only the gate does, so a push
 the host would refuse can still send a background route to the clear route there.
 
@@ -2389,7 +2401,7 @@ Preparation starts no session and sends no prompt.
   continue step runs [the gate](#the-gate) after the check: `continue: none` prints the resume instructions, and a
   route tells the Human the `say:` line, after the `fallback:` line when the gate fell back to the clear route.
   A checkpoint brief that a running skill writes and works past skips it. Its first step runs `aidrian handoff route`
-  and settles every running agent unless the route is `none`: on the clear route a turn after the gate cancels the
+  and settles every running agent unless the route is `none` or `compact`: on the clear route a turn after the gate cancels the
   continuation, and on the background route it runs beside the new session.
 - `aidrian handoff check <brief> [--prior <brief>]` holds the brief it checks to what a resume needs, since after a
   continuation the brief is all the new session has. It exits 1, with one finding each, for:

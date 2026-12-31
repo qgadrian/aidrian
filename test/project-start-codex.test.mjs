@@ -78,6 +78,7 @@ const pidOf = (text) => (/^[1-9][0-9]*$/u.test(String(text).trim()) && Number(te
 function groupTable() {
   const program = psProgram();
   if (!program) return null;
+  // process-proof: only the real process table tells a zombie and a group's members apart before the cleanup signals.
   const ran = spawnSync(program, ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8', maxBuffer: PS_BUFFER, env: { ...process.env, LC_ALL: 'C' } });
   if (ran.status !== 0) return null;
   return ran.stdout.split('\n').flatMap((line) => {
@@ -186,6 +187,7 @@ setTimeout(() => process.exit(0), 600000);
     // The suite's quick scripts (scripts/quick-scripts.mjs) run the fake from its copy in `bin/.run`.
     const fake = [bin, realpathSync(bin)].flatMap((dir) => [path.join(dir, 'codex'), path.join(dir, '.run', 'codex')]);
     const isFake = (pid) => {
+      // process-proof: only the real command line of the pid shows it is still the fake before the cleanup kills it.
       const ran = spawnSync(psProgram(), ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', maxBuffer: PS_BUFFER });
       return ran.status === 0 && fake.some((file) => ran.stdout.includes(file));
     };

@@ -209,7 +209,7 @@ const WRITERS = new Set(['rm', 'mv', 'cp', 'ln', 'truncate', 'tee', 'touch', 'dd
 const LINK_COPY = /^(?:--link|--symbolic-link|-[A-Za-z]*[ls][A-Za-z]*)$/u;
 
 // Whether a Bash call that names no key changes the local file in a way its write targets do not show: a link made
-// from it (`ln`, `ln -s`, `cp -l`, `cp -s`), which a later write through the link changes; `git clean` with `-x` or `-X`,
+// from it (`ln`, `ln -s`, `link`, `cp -l`, `cp -s`), which a later write through the link changes; `git clean` with `-x` or `-X`,
 // or `git stash` with `-a` or `--all`, run in the main checkout or a folder the guard cannot know, which takes the
 // ignored file away; and, when `plain`, the command's unquoted text, names the file, a write to a word built from a
 // variable, or a bracket glob, either of which may spell it. Known limits: a link already on disk under another name,
@@ -225,7 +225,7 @@ function erasesOtherwise(input, project, plain, globs) {
     checkDeadline();
     const words = invocation.args.filter((token) => !token.dynamic).map((token) => token.text);
     const operands = words.filter((text) => !text.startsWith('-'));
-    if (invocation.program === 'ln' && operands.some(isLocal)) return true;
+    if ((invocation.program === 'ln' || invocation.program === 'link') && operands.some(isLocal)) return true;
     if (invocation.program === 'cp' && words.some((text) => LINK_COPY.test(text)) && operands.some(isLocal)) return true;
     const git = invocation.program === 'git' ? readGit(segment) : null;
     if (git && wipesIgnored(git)) {

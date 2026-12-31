@@ -31,7 +31,7 @@ nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; s
    `reopened` is recorded, whoever decides the item accepts it unfixed with the item's `accepted` command from
    `items --json` as printed, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, whose reason says why,
    in the Human's own words or the ruling's. Never `confirmed`: the finding still shows, and `confirmed` would say a fix
-   holds that nobody made. Where the acceptance is the Human's, hand them that command as printed, for their own shell:
+   holds that nobody made. Where the acceptance is the Human's, hand them that command, for their own shell, with `<why>` to replace by their reason:
    `items --json` gives such an item no `ask`, so no question this run asks is one the answer rule reads.
    The reason reaches the comment, as [comment-format.md](comment-format.md) words it.
 5. Start from the last posted body at `<state>/tmp/product-feedback-<number>.md`, and change only the lines of items

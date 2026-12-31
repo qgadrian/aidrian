@@ -52,7 +52,18 @@ const FILES = {
     "test('it ran', () => {});",
   ],
   'fails.test.mjs': ["import test from 'node:test';", "test('fails', () => { throw new Error('a failure'); });"],
-  'kills.test.mjs': ["import test from 'node:test';", "test('kills its runner', () => { process.kill(process.ppid, 'SIGKILL'); });"],
+  // Kills its runner, then lives on for a second as an orphaned file does, and writes in its folder whether the
+  // script's log folder is still there, where its row would land as it exits.
+  'kills.test.mjs': [
+    "import { readdirSync, writeFileSync } from 'node:fs';",
+    "import { tmpdir } from 'node:os';",
+    "import test from 'node:test';",
+    "test('kills its runner', () => {",
+    "  process.kill(process.ppid, 'SIGKILL');",
+    '  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);',
+    "  writeFileSync('kills.seen', String(readdirSync(tmpdir()).some((name) => name.startsWith('aidrian-test-log-'))));",
+    '});',
+  ],
   // Passes, and leaves a read-only folder holding a file in the script's log folder, so the script cannot remove it.
   'locks.test.mjs': [
     "import { chmodSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';",
@@ -293,6 +304,7 @@ test('the run exits with the runner`s status, and 1 when a signal ended the runn
   const killed = runTests(where, ['kills.test.mjs']);
   assert.equal(killed.status, 1, killed.stderr);
   assert.match(killed.stderr, /\nNo failing test file is named here: read the test runner's own output\.\nResult: exit 1, SIGKILL ended the test runner\n$/u);
+  assert.equal(readFileSync(path.join(where.dir, 'kills.seen'), 'utf8'), 'true', 'the script waited for the file that outlived its runner before it removed the log folder');
   assert.deepEqual(readdirSync(where.temp), []);
 });
 

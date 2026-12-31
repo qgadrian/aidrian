@@ -6,7 +6,8 @@
 //   node scripts/run-tests.mjs [node --test arguments and files]
 //
 // The runner's output passes through. Each test file's preload (scripts/test-state.mjs) appends a start line as the file
-// loads and its row as it exits to the file AIDRIAN_TEST_LOG names, in a temporary folder this script removes. The exit
+// loads and its row as it exits to the file AIDRIAN_TEST_LOG names, in a temporary folder this script removes once no file
+// that started still runs, or after ORPHAN_WAIT_MS, as when a signal ended the runner before its files. The exit
 // status is the runner's, or 1 when a signal ended it or the budget below fails the run, even when the table or the
 // cleanup fails. A file run alone, `node --test test/<name>.test.mjs`, still works, with no table.
 //
@@ -36,12 +37,16 @@ import { availableParallelism, loadavg, platform, tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { pauseSync } from '../plugins/aidrian/lib/fs.mjs';
 import { casesRan, emptyFilter, filterGiven, formatSummary, nameFilters, reporterArgs } from './run-failures.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
 const SHOWN = 10;
 const BUDGET_FILE = path.join('test', 'child-process-budget.json');
 const DEFAULT_BUDGET = 300;
+// How long the cleanup waits for test files still running once the runner ended: far above a file's exit, and short
+// enough that a file stuck in a loop delays a run's end by no more than this.
+const ORPHAN_WAIT_MS = 10_000;
 
 // The JSON lines of a log's text, skipping a line a killed process left half written.
 function parseLines(text) {
@@ -78,6 +83,24 @@ function readLog(log, held) {
   const started = parseLines(readFileSync(held, 'utf8')).filter(isStart).length;
   if (started) throw new Error(`it was removed or replaced after ${started === 1 ? '1 test file' : `${started} test files`} started, so their rows cannot be judged: run them again`);
   return [];
+}
+
+// Whether the process `pid` still runs. EPERM is a process of another user, which runs too.
+function runs(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === 'EPERM';
+  }
+}
+
+// Waits until no test file that logged its start still runs, for at most `limit` milliseconds. A file outlives a
+// runner a signal ended, and the row it appends as it exits is its last write to the log folder: removed before that
+// write, the folder can be left behind with the row in it. A runner that ended by itself waited for its files already.
+function awaitFiles(lines, limit = ORPHAN_WAIT_MS) {
+  const pids = lines.filter(isStart).map((line) => line.pid).filter(Number.isInteger);
+  for (const end = Date.now() + limit; pids.some(runs) && Date.now() < end;) pauseSync(20);
 }
 
 const seconds = (ms) => (ms / 1000).toFixed(1);
@@ -258,6 +281,7 @@ runner.on('exit', (code, signal) => {
     const problems = status === 0 ? judge(lines, unreadable, counted) : [];
     if (problems.length) status = 1;
     attempt('close the test log', () => closeSync(held));
+    attempt('wait for the test files still running', () => awaitFiles(lines));
     attempt(`remove the test log folder ${dir}`, () => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
     // A pipe can take the text later, so the process ends once stderr took it, or can take nothing any more.
     process.stderr.on('error', () => {});

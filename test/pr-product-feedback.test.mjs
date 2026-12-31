@@ -596,7 +596,9 @@ test('record --supersede marks the product-manager items a fresh read did not fi
   const fresh = itemsFile(r, [choice('Which refund reaches a split bill')], 'fresh.json');
   const added = run(t, r, ['record', '7', '--items', fresh, ...SUPERSEDE]);
   assert.equal(added.code, 0, added.err.join('\n'));
-  assert.match(added.out.join('\n'), /recorded 4 items for #7 at .*, superseding 3 the earlier read found/u);
+  // The line names the items this run marked, by id. `items` lists every item that stands marked, earlier reads'
+  // included, and carries no `recorded_at`, so this line is the only place a reader learns which marks are this run's.
+  assert.match(added.out.join('\n'), /recorded 4 items for #7 at .*, superseding 3 the earlier read found \(PF1 PF2 PF3\)/u);
   const owed = status(t, r).json.owed;
   assert.deepEqual(owed.map(({ id, title }) => [id, title]), [['PF4', 'Which refund reaches a split bill']], 'the fresh read is what is owed, and nothing beside it');
   const after = recordOf(r);
@@ -610,11 +612,16 @@ test('record --supersede marks the product-manager items a fresh read did not fi
   assert.deepEqual(read[0].superseded, after.items[0].superseded, 'a reader tells a superseded read from the live one');
   assert.deepEqual([read[0].command, read[0].ask], [null, null], 'nothing to ask about a superseded item');
 
-  // A third read that does not find them either leaves the mark of the read that first retired each one.
-  const third = run(t, r, ['record', '7', '--items', itemsFile(r, [choice('Which refund reaches a split bill')], 'third.json'), ...SUPERSEDE], {}, { now: () => new Date('2027-01-02T10:00:00.000Z') });
+  // A third read that does not find them either leaves the mark of the read that first retired each one. Its clock is
+  // fixed to the second read's own time, so a line built from the marks' times would name those three again: the ids
+  // come from the merge, which marked none here, and the clause is absent.
+  const atSecond = () => new Date(after.recorded_at);
+  const third = run(t, r, ['record', '7', '--items', itemsFile(r, [choice('Which refund reaches a split bill')], 'third.json'), ...SUPERSEDE], {}, { now: atSecond });
   assert.equal(third.code, 0, third.err.join('\n'));
   assert.equal(recordOf(r).items[0].superseded.at, after.recorded_at, 'the mark still names the read that retired it');
-  assert.doesNotMatch(third.out.join('\n'), /superseding/u, 'and this read superseded none of its own');
+  // The whole line, path included, rather than a search for words: a temporary folder holding `PF1` or `superseding`
+  // would fail a search that was right, and a search of the text before the path would miss a clause printed after it.
+  assert.equal(third.out.join('\n'), `recorded 4 items for #7 at ${HEAD.slice(0, 7)}: ${r.file}`, 'this read superseded none of its own, at the same millisecond, and names no earlier read\'s item');
 
   // A read that finds the gap again takes the mark off: this read did find it.
   const again = itemsFile(r, [choice('Who may cancel a booking')], 'again.json');

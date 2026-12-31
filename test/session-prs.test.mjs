@@ -12,7 +12,7 @@ import test, { after } from 'node:test';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { forgeFor } from '../plugins/aidrian/lib/forges/index.mjs';
 import {
-  appendLedger, changesSummary, headBranchOf, headRepoOf, isChangeRow, LEDGER_MAX_BYTES, MAX_REFS, readLedger, resolveChanges, sessionRefs, SUMMARY_BUDGET,
+  appendLedger, changesSummary, headBranchOf, headRepoOf, isChangeRow, LEDGER_MAX_BYTES, MAX_REFS, readLedger, resolveChanges, resolveSelection, sessionRefs, shownChanges, SUMMARY_BUDGET,
 } from '../plugins/aidrian/lib/session-prs.mjs';
 import { readSessionTail, sessionFolder } from '../plugins/aidrian/lib/session-folder.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
@@ -177,6 +177,36 @@ test('resolveChanges sends the refs in one batched read, and rows of one pull re
   assert.deepEqual(rows.map((each) => [each.repo, each.number]), [['acme/notes', 7]], 'a pushed and a created row of one pull request: one entry');
   assert.ok(rows.every(isChangeRow));
   assert.deepEqual(resolveChanges(createGithubForge({ cwd: ROOT, run: () => '{"data":{"r0":{"pullRequests":{"nodes":[]},"parent":null}}}' }), refs.slice(2)), [], 'a branch with none: no row');
+});
+
+test('resolveChanges keeps the body keys a later number ref read when the budget skipped its branch ref`s body', () => {
+  // Branch, branch, number, then branch C and number 9 for C's pull request: 10 + 10 + 1 leaves 9 slots of 30, so C's
+  // 10 skip its body and 9's 1 reads it. The answer carries bodyText only where the query asked for it. C's row alone
+  // names #5, so the merge must keep the first row's references as well as add the later row's.
+  const node = (number, branch, body, issues = [4]) => ({
+    number, title: `t${number}`, url: `https://github.com/acme/notes/pull/${number}`, isDraft: false, state: 'OPEN', mergeable: 'MERGEABLE', reviewDecision: null,
+    createdAt: '2026-11-18T10:00:00Z', headRefName: branch, headRepository: { name: 'notes', owner: { login: 'acme' } }, repository: { name: 'notes', owner: { login: 'acme' } },
+    reviewThreads: { nodes: [] }, commits: { nodes: [{ commit: { statusCheckRollup: null } }] }, viewerDidAuthor: true,
+    closingIssuesReferences: { nodes: issues.map((issue) => ({ number: issue, repository: { name: 'notes', owner: { login: 'acme' } } })) }, ...(body ? { bodyText: 'Fixes ABC-12' } : {}),
+  });
+  // One alias's text of the query, up to the next alias or the fragment.
+  const aliasText = (text, alias) => text.slice(text.indexOf(` ${alias}: repository`)).split(/ r\d+: repository|\nfragment/u)[1] ?? '';
+  let query = '';
+  const run = (_args, options) => {
+    ({ query } = JSON.parse(options.input));
+    const bodied = (alias) => aliasText(query, alias).includes('bodyText');
+    const page = (alias, number, branch, issues) => ({ pullRequests: { nodes: [node(number, branch, bodied(alias), issues)] }, parent: null });
+    return JSON.stringify({ data: { r0: page('r0', 1, 'feat/a'), r1: page('r1', 2, 'feat/b'), r2: { pullRequest: node(3, 'feat/n', bodied('r2')) }, r3: page('r3', 9, 'feat/c', [4, 5]), r4: { pullRequest: node(9, 'feat/c', bodied('r4')) } } });
+  };
+  const ref = (fields) => ({ host: 'github.com', path: 'acme/notes', number: null, branch: null, ...fields });
+  const refs = [ref({ branch: 'feat/a' }), ref({ branch: 'feat/b' }), ref({ number: 3 }), ref({ branch: 'feat/c' }), ref({ number: 9 })];
+  const adapter = createGithubForge({ cwd: ROOT, run });
+  const rows = resolveChanges(adapter, refs);
+  assert.deepEqual(['r0', 'r1', 'r2', 'r3', 'r4'].map((alias) => aliasText(query, alias).includes('bodyText')), [true, true, true, false, true], 'the budget skips branch C`s body and reads number 9`s');
+  assert.deepEqual(rows.map((each) => each.number), [1, 2, 3, 9], 'one entry a pull request');
+  assert.deepEqual(rows.find((each) => each.number === 9).closes, ['#4', '#5', 'ABC-12'], 'pull request 9 keeps both rows` references');
+  const shown = shownChanges({ forge: adapter, refs, unsupported: [], cache: resolveSelection(adapter, refs), stale: false });
+  assert.deepEqual(shown.find((each) => each.number === 9).closes, ['#4', '#5', 'ABC-12'], 'the snapshot`s path keeps both rows` references');
 });
 
 // A forge-neutral row with neither of its two optional keys, `closes` and `head`, as a cache an older plugin wrote holds it.

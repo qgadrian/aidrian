@@ -69,13 +69,20 @@ function hasRef(ref, root, git) {
 // A value read from config passes this before it is built into a ref or given to a command.
 const REMOTE_NAME = /^[A-Za-z0-9_.][A-Za-z0-9._/-]*$/u;
 
-// Every value of `git config --get-all <key>` in `root`: the list, `null` when the key is unset, which git answers with
-// exit 1, and `undefined` when git did not answer at all. A key holding several values, as a remote's refspecs do, is
-// read whole rather than by its last.
+// Every value of `git config --get-all -z <key>` in `root`: the list, `null` when the key is unset, which git answers
+// with exit 1, and `undefined` when git did not answer at all. A key holding several values, as a remote's refspecs do,
+// is read whole rather than by its last.
+// The values are NUL-terminated, and every record is kept: a value may hold a newline, and an empty value is a value
+// git counts, so splitting lines and dropping the blank ones would read one value where git has two — which for an
+// upstream is a configuration git itself refuses as ambiguous, while this view would resolve it to the one that is left.
+// `-z` rather than its long form `--null`, since that is the spelling the kept-answer reader knows (lib/git-answers.mjs).
 function configValues(key, root, git) {
-  const read = git(['config', '--get-all', key], root, READ);
+  const read = git(['config', '--get-all', '-z', key], root, READ);
   if (read.status !== 0) return read.status === 1 ? null : undefined;
-  return read.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  const values = read.stdout.split('\0');
+  // Each record ends with its own NUL, so the split leaves one empty tail that is no value of its own.
+  values.pop();
+  return values;
 }
 
 // Whether a remote fetches branches into the tracking namespace of its own name, which is what makes
@@ -188,10 +195,12 @@ function remoteRepository(name, root, git) {
 // remote's. The key is the whole command, never a part of it: the remote a push URL is asked for is the last argument,
 // so a key built from the first few would hold one remote's URL under every remote's read.
 function sharedKey(args) {
-  const [first, second, third] = args;
+  const [first, second] = args;
+  // The key a config read asks for is its last argument, after any flag such as `-z`.
+  const asked = args[args.length - 1];
   const shared = (first === 'remote' && second === 'get-url')
     || (first === 'config' && (second === '--get' || second === '--get-all')
-      && (third === 'push.default' || third === 'remote.pushDefault' || /^remote\..*\.(?:push|fetch)$/u.test(third)));
+      && (asked === 'push.default' || asked === 'remote.pushDefault' || /^remote\..*\.(?:push|fetch)$/u.test(asked)));
   return shared ? args.join('\n') : null;
 }
 

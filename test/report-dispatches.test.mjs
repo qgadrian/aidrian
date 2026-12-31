@@ -469,7 +469,7 @@ test('one reader reads a repository-wide or per-remote setting once, not once a 
   // Every branch still gets the same answer the read gave, so holding one is no reading of its own.
   assert.deepEqual(facts.map((each) => [each.pushed, each.unpushed, each.failed]), [[true, 0, false], [true, 0, false]]);
   const made = (line) => calls.filter((each) => each === line).length;
-  const shared = ['config --get push.default', 'config --get remote.pushDefault', 'config --get remote.origin.push', 'config --get-all remote.origin.fetch', 'remote get-url --push origin'];
+  const shared = ['config --get push.default', 'config --get remote.pushDefault', 'config --get remote.origin.push', 'config --get-all -z remote.origin.fetch', 'remote get-url --push origin'];
   assert.deepEqual(shared.map(made), shared.map(() => 1), calls.join('; '));
   // A branch's own settings are a branch's, and stay one read apiece.
   assert.deepEqual(['fix/one', 'fix/two'].map((branch) => made(`config --get branch.${branch}.pushRemote`)), [1, 1], calls.join('; '));
@@ -795,6 +795,23 @@ test('a stop from a message turn never ends the dispatch that followed it', () =
   assert.deepEqual([closed.ended, closed.ended_at], [true, '2026-12-30T09:40:00.000Z']);
 });
 
+test('a dispatch whose row the hook wrote late takes no stop of the turn after it', () => {
+  // The other side of the same window: with the first turn's own stop at 09:10 and its background row written at 09:11,
+  // passing that stop over must not hand the first turn the second turn's stop — which would report the turn a
+  // dispatcher is waiting on as having no stop row while the turn before it read as ended at 09:30.
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_again', 'First turn, row written late', '2026-12-30T09:11:00.000Z'),
+    stop('ses_again', '2026-12-30T09:10:00.000Z'),
+    dispatch('ses_again', 'Second turn', '2026-12-30T09:20:00.000Z', { resumed: true }),
+    stop('ses_again', '2026-12-30T09:30:00.000Z'),
+  ];
+  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
+  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
+  assert.deepEqual([turns['Second turn'].ended, turns['Second turn'].ended_at], [true, '2026-12-30T09:30:00.000Z']);
+  assert.deepEqual([turns['First turn, row written late'].ended, turns['First turn, row written late'].ended_at], [false, null]);
+});
+
 test('a foreground dispatch keeps the stop of its own place, which its row is written after', () => {
   // The comparison is a background row's alone: a host writes a foreground call's row once the call is over, so that
   // turn's own stop is older than the row by design and reading the two against each other would drop every stop.
@@ -811,7 +828,7 @@ test('a remote with a refspec of its own still says which repository an artifact
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
     'config --get branch.fix/one.pushRemote': says('fork\n'),
     'config --get remote.fork.push': says('refs/heads/*:refs/heads/mirror/*\n'),
-    'config --get-all remote.fork.fetch': UNSET,
+    'config --get-all -z remote.fork.fetch': UNSET,
     'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
   }[line] ?? null));
@@ -846,7 +863,7 @@ const upstreamPush = (merge, mode = 'upstream', tracked = 'origin') => (line) =>
   'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
   'config --get push.default': says(`${mode}\n`),
   'config --get branch.fix/one.remote': tracked === null ? UNSET : says(`${tracked}\n`),
-  'config --get-all branch.fix/one.merge': merge === null ? UNSET : says(`${merge}\n`),
+  'config --get-all -z branch.fix/one.merge': merge === null ? UNSET : says(`${merge}\0`),
   'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
   'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
   'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
@@ -878,7 +895,7 @@ test('a push whose remote is not the branch\'s upstream is unread, however full 
     // which is exactly what reading it would take as "pushed, nothing left".
     'config --get branch.fix/one.pushRemote': says('fork\n'),
     'config --get branch.fix/one.remote': says('origin\n'),
-    'config --get-all branch.fix/one.merge': says('refs/heads/published\n'),
+    'config --get-all -z branch.fix/one.merge': says('refs/heads/published\0'),
     'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
     'rev-parse --verify --quiet refs/remotes/fork/published^{commit}': says('c0ffee'),
     'rev-list --count refs/remotes/fork/published..refs/heads/fix/one': says('0\n'),
@@ -890,23 +907,26 @@ test('a push whose remote is not the branch\'s upstream is unread, however full 
   assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
 });
 
-test('an upstream of several merge values is unread, never the last of them', () => {
-  const { calls, read } = gitReader((line) => ({
-    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
-    'config --get push.default': says('upstream\n'),
-    'config --get branch.fix/one.remote': says('origin\n'),
-    // Two upstream branches: git refuses that push as ambiguous, and `--get` would answer with the last of them —
-    // whose ref is here with the local tip in it, which is exactly what reading it would take as "pushed, nothing left".
-    'config --get-all branch.fix/one.merge': says('refs/heads/published\nrefs/heads/other\n'),
-    'rev-parse --verify --quiet refs/remotes/origin/other^{commit}': says('c0ffee'),
-    'rev-list --count refs/remotes/origin/other..refs/heads/fix/one': says('0\n'),
-    'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
-    'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
-    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
-  }[line] ?? null));
-  const facts = read({ branch: 'fix/one', cwd: null, repo: REPO });
-  assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true]);
-  assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
+test('an upstream of several merge values is unread, never the one that is left', () => {
+  // Git refuses a push with several upstream branches, and an empty value is one of git's own: a line-by-line read
+  // would drop it and resolve such a configuration to the branch that is left, whose ref is here with the local tip
+  // in it — exactly what reading it would take as "pushed, nothing left".
+  for (const merge of ['refs/heads/published\0refs/heads/other\0', '\0refs/heads/published\0', 'refs/heads/published\0\0']) {
+    const { calls, read } = gitReader((line) => ({
+      'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+      'config --get push.default': says('upstream\n'),
+      'config --get branch.fix/one.remote': says('origin\n'),
+      'config --get-all -z branch.fix/one.merge': says(merge),
+      'rev-parse --verify --quiet refs/remotes/origin/other^{commit}': says('c0ffee'),
+      'rev-list --count refs/remotes/origin/other..refs/heads/fix/one': says('0\n'),
+      'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
+      'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
+      'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+    }[line] ?? null));
+    const facts = read({ branch: 'fix/one', cwd: null, repo: REPO });
+    assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true], JSON.stringify(merge));
+    assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
+  }
 });
 
 test('a branch whose merge setting names something git would refuse as a branch is unread', () => {
@@ -919,19 +939,19 @@ test('a remote that fetches branches into another namespace leaves its ref unrea
   // the remote's own name holds nothing, and counting against it reported pushed work as stranded.
   const mapped = (spec) => (line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
-    'config --get-all remote.origin.fetch': spec === null ? UNSET : says(spec),
+    'config --get-all -z remote.origin.fetch': spec === null ? UNSET : says(spec),
     'rev-parse --verify --quiet refs/remotes/origin/fix/one^{commit}': saysNone,
     'rev-list --count ba5e..refs/heads/fix/one': says('1\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
   }[line] ?? null);
-  const elsewhere = gitReader(mapped('+refs/heads/*:refs/remotes/custom/*\n')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  const elsewhere = gitReader(mapped('+refs/heads/*:refs/remotes/custom/*\0')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
   assert.deepEqual([elsewhere.pushed, elsewhere.unpushed, elsewhere.failed, elsewhere.foreign], [null, null, true, false]);
   // Git's own mapping, written out or left unset, keeps the ref this view reads.
-  for (const spec of [null, '+refs/heads/*:refs/remotes/origin/*\n']) {
+  for (const spec of [null, '+refs/heads/*:refs/remotes/origin/*\0']) {
     const own = gitReader(mapped(spec)).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
     assert.deepEqual([own.pushed, own.unpushed, own.failed], [false, 1, false], String(spec));
   }
   // A remote that maps `refs/heads/*` nowhere at all leaves this view no namespace to read.
-  const none = gitReader(mapped('+refs/tags/*:refs/tags/*\n')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  const none = gitReader(mapped('+refs/tags/*:refs/tags/*\0')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
   assert.deepEqual([none.pushed, none.failed], [null, true]);
 });

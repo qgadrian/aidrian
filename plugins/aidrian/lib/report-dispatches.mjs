@@ -81,10 +81,10 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 // passes over it and the turn takes the next stop that could be its own, so a resumed turn that really has ended keeps
 // its own stop rather than losing it with the message turn's.
 //
-// Every stop a background row is given is therefore at or after its launch, which is the one thing the rows always say.
-// What the walk can get wrong is a row the hook wrote late enough for its own stop to precede it: that turn passes its
-// own stop over and reads as ended at the next one, or as still open where there is none — the side a dispatcher reads
-// as "still working" and acts on by asking, not by counting it done.
+// Every stop a background row is given is therefore inside its own window: at or after its launch, and before the next
+// launch of that agent, since one agent runs one turn at a time. Both bounds only ever withhold a stop, so a row the
+// hook wrote late enough for its own stop to precede it reads as a dispatch still open rather than taking a stop that
+// is not its own — the side a dispatcher reads as "still working" and acts on by asking, not by counting it done.
 //
 // A row's place is its own, by identity among the rows this view was given, so two turns dispatched in the same
 // millisecond stay two turns.
@@ -101,13 +101,21 @@ function endTimes(rows) {
   const ended = new Map();
   for (const [key, placed] of turns) {
     const times = stops.get(key) ?? [];
+    const sorted = placed.sort((a, b) => a.at - b.at);
     let next = 0;
-    for (const turn of placed.sort((a, b) => a.at - b.at)) {
+    sorted.forEach((turn, index) => {
+      if (turn.row.background !== true) {
+        ended.set(turn.row, next < times.length ? times[next++] : null);
+        return;
+      }
       // A background row's `ts` is its launch, so a stop older than it ended a turn that was already over: the walk
-      // passes over it, and this turn takes the next stop that could be its own.
-      if (turn.row.background === true) while (next < times.length && times[next] < turn.at) next += 1;
-      ended.set(turn.row, next < times.length ? times[next++] : null);
-    }
+      // passes over it. One agent runs one turn at a time, so a stop at or after the next launch is that turn's, and a
+      // background row left with no stop of its own window takes none rather than the next turn's.
+      while (next < times.length && times[next] < turn.at) next += 1;
+      const until = sorted[index + 1]?.at ?? Infinity;
+      const own = next < times.length && times[next] < until;
+      ended.set(turn.row, own ? times[next++] : null);
+    });
   }
   return (row) => ended.get(row) ?? null;
 }

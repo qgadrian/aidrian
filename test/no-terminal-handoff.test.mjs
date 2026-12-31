@@ -20,6 +20,7 @@ const BREAK_GLASS = new Set([
   'lib/rules/attribution.mjs',
   'lib/rules/dependency-link.mjs',
   'lib/rules/git-amend.mjs',
+  'lib/rules/git-reset-revert.mjs',
   'lib/rules/github/pr-body.mjs',
   'lib/rules/github/public-text.mjs',
   'lib/rules/main-checkout/checkout.mjs',

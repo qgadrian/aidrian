@@ -256,6 +256,7 @@ It receives no custom instructions and runs no blocking `PreCompact` script.
 | --- | --- | --- |
 | Git hook bypass | Skipping or turning off git hooks, and setting `AIDRIAN_ALLOW_MAIN_COMMIT`, the [commit guard](#commit-guard)'s override | none |
 | Git amend | `git commit --amend`; the deny names a follow-up commit, which a squash merge folds in, and `aidrian lint` fails a skill or agent that asks for an amend | `AIDRIAN_ALLOW_GIT_AMEND=1` |
+| Reset revert | `git reset --soft <commit>`, or a mixed reset to one, when `<commit>` is not an ancestor of HEAD, such as `origin/main` after it moved: the index or working tree keeps HEAD's files, so the next commit reverts everything the base gained. A reset to an ancestor, a hard reset, a reset of paths, one git cannot read, and one after a rebase or other HEAD move earlier on the same line all run. Its one process is `git merge-base --is-ancestor`, bounded at 1 s, for a reset it matched | `AIDRIAN_ALLOW_RESET_REVERT=1` |
 | Kill by name | Killing processes by name | `AIDRIAN_ALLOW_PROCESS_KILL_BY_NAME=1` |
 | Command-line listing | Listing the command lines of other processes | `AIDRIAN_ALLOW_PROCESS_ARGS_LISTING=1` |
 | Shell startup file | `aidrian shell-init <shell> --install` or `--uninstall` from any agent, the main session's included, with `--wrap` or without: both write the Human's `~/.zshrc` or `~/.bashrc` ([Replacing the terminal](handoff.md#replacing-the-terminal)). It reads the command in a substitution, `sh -c`, `eval`, a heredoc or pipe fed to a shell, and carried by `xargs`, `find -exec`, `watch`, `script`, `parallel`, `arch`, or a shell the walk does not read, such as `fish -c`. Out of sight: a flag behind a variable, a script file or an interpreter (`python -c`, `node -e`) that runs it, and a shell alias or function that hides it | none: the deny says to hand the Human the command with the `!` prefix |
@@ -767,7 +768,7 @@ written: without git's answer the block could be filed under another project. A 
   The count does not depend on telemetry. A refusal because the guards or the project run rule ran out of their
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
 
-The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `interactive-alias`,
+The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `git-reset-revert`, `dependency-link`, `interactive-alias`,
 `process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `stale-body`, `pr-body`, `public-text`,
 `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,

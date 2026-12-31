@@ -389,6 +389,11 @@ test('a shell fed text refuses a sign-off and runs `signoff-status`, whose hyphe
   assert.equal(check('echo "aidrian pr signoff-status 9" | bash', { cwd }), null);
   // Commas and quotes between the words are a script's data in a shell, not a command, so JSON that lists them runs.
   assert.equal(check(`cat <<'EOF' | bash\njq -n '["pr", "signoff"]'\nEOF`, { cwd }), null);
+  // The shell drops quotes and backslashes from a word, so quoted or split words still name the call, for a subagent too.
+  for (const command of [`echo '"$AIDRIAN" "pr" "signoff" 9' | bash`, `echo '$AIDRIAN "pr" signoff 9' | bash`, `echo "\\$AIDRIAN p'r' sign''off 9" | bash`]) {
+    assert.equal(check(command, { cwd }), REASON, command);
+    assert.equal(check(command, { cwd, input: { agent_id: 'a1' } }), SUBAGENT_REASON, command);
+  }
 });
 
 // A subagent has no answer route: it is told to hand the question to its dispatcher, rather than retry.

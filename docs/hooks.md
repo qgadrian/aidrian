@@ -3428,6 +3428,11 @@ Runs through `xargs` never count, even when `testing.fullSuite` or `testing.chan
 no check-run row, count as no full suite for push first, and supply no quoted or bare pass-claim key.
 Configuration whose first pipeline-connected component contains `xargs` grants no key to its feeder either.
 Only `|` and `|&` connect that component; a separately configured ordinary command remains eligible.
+This scope includes a final substitution-only heredoc step only when every link from the first command is a pipe.
+Thus configuration written as `make smoke; <<EOF` with an expanding `$(xargs printf)` body still names `make smoke`,
+as does the explicit `cat` form after the semicolon. A pipe-connected version does not. Push first still recognizes
+the preserved suite, a later plain run records normally, and its bare and quoted claims still require exact evidence.
+Executing the full disconnected composite does not acquire that plain run's output or status ownership.
 An unrecognized statement is not verified evidence. A later ordinary test command on the same line still records
 its own run; quoted claims still read only the first command that is not a directory change.
 A line containing a top-level normalized `xargs` invocation gives no ordinary row its shared pass or fail counts,
@@ -3439,9 +3444,17 @@ If normalization leaves `!` in command position, as after the shell keyword `tim
 status remains unproven too, with or without xargs. This does not reinterpret group extent or cancel negations;
 an ordinary argument such as `printf "!"` does not veto status.
 An uncounted pass supports no claim of five tests, or any other stated count.
+Executable identity, foreign output, status propagation and configured-component identity are separate facts.
+A recognized nested test runner can print a foreign summary without being a top-level test candidate.
+For example, `npm test || printf "%s" "$(npm test -- xargs)"` records the outer `npm test` as
+`unjudged` with both counts null. The same applies without the nested `xargs` argument or with a configured nested
+runner. With an established successful exit, `npm test && echo "$(npm test -- xargs)"` instead retains
+`passed` with both counts null: the whole-chain status proof establishes the outer success, not ownership of
+the printed summary. Without that trustworthy exit it remains unjudged. A direct uncounted claim can use the
+carried pass, but a counted claim cannot borrow the foreign summary.
 
 The execution record, not inference from prose, is authoritative. A suite occurrence associated with a remaining
-executable/argument `xargs` token in the same original shell segment, inside quoted or escaped literal data, or
+executable/argument `xargs` token or foreign nested output in the same original shell segment, inside quoted or escaped literal data, or
 lacking a reliable source interval remains **unverified**, even if another occurrence of the same suite has a matching successful run.
 Opening parentheses and absolute paths do not hide that association. An unknown prose lead-in does not grant
 credit, and `and` or `but` does not prove that a second command ran. Independent shell segments and separate list
@@ -3468,12 +3481,12 @@ separate hazards. Thus `cat < xargs` inside a substitution contributes no xargs 
 filename formed by `$(xargs printf)` does. Surrounding executable substitutions also withhold credit from both
 quoted and configured bare claims; single-quoted substitution text alone does not.
 Potential association stays unresolved even with only `&&`; external `time` is not normalized as the shell keyword.
-If the span contains actual normalized xargs (including supported wrappers and paths), every link throughout
+If the span contains actual normalized xargs (including supported wrappers and paths) or foreign nested test output, every link throughout
 the span must be `&&`, with complete lexer metadata, and every original invocation must be static, certain and
 nonnegated, including skipped directory changes. No precise group analysis is inferred. Pipes (`|`, `|&`), `||`,
 semicolons, background `&`, and any unknown or detached link retain the
 unresolved hazard, including links before or after the selected command. The safe `&&` case verifies only the
-selected ordinary command, not xargs; it restores no shared-output counts. Unknown hazard-bearing invocation
+selected ordinary command, not xargs or a nested test; it restores no shared-output counts. Unknown hazard-bearing invocation
 normalization is not proof of an ordinary argument. No blanket link restriction applies to spans without hazards.
 Outer tokens, other external code spans and surrounding literal ownership still apply. A code span exports no
 hazard only when one original closed literal contains its entire wrapper-inclusive range and the shared shell lexer
@@ -3531,7 +3544,7 @@ There, a run whose folder is unknown goes nowhere, since no project is known to 
 The line's one count goes to a run only when it is the line's one run: every run any
 config of the line, the defaults included, reads on it counts once, by its command and folder, so a run in no project,
 or one only another project's config reads, withholds the count. Actual or potential executable `xargs` association
-also withholds both pass and fail counts, even when filtering leaves one eligible row: removing its eligibility does
+and foreign nested test output also withhold both pass and fail counts, even when filtering leaves one eligible row: removing its eligibility does
 not transfer its output to another command. Ordinary runner arguments, such as `npm test -- xargs`, retain their
 exact key and owned counts. Configuration cannot turn an unresolved carrier into a test run.
 
@@ -3541,12 +3554,24 @@ and their substitutions stay on the execution-order step the lexer supplies, eve
 A trailing substitution-only step remains whole-command negative provenance, never an invented test run.
 Quoted heredoc delimiters contribute no executable substitution. Nested substitutions use the same normalized
 operand roles; unread children at the lexer's depth bound remain unknown. No nested test becomes a top-level row.
+Inline shell operands use the shared `inlineShellOperand` reader after invocation normalization. It returns the
+selected token itself, as borrowed read-only data, so attribution checks that operand's dynamic metadata before
+parsing its text. A static prefix such as `echo` does not make `"echo $BODY"` a static child command.
+Skipped option values and later positional arguments do not become command operands merely because they expand.
+The existing `inlineShellCommand` text view remains compatible, including dynamic text and empty-string operands.
+Consequently `flock /tmp/lock -c "xargs printf"`, the same command with a lock named `xargs`, and
+`sh -c "xargs printf"` expose the same nested executable hazard; the lock filename grants no exemption.
+An unread or dynamic shell operand remains unknown. No additional shell options or variable-built command strings
+are decoded. The lock filename alone and `cat < xargs` remain data, while executable substitutions in data operands
+contribute separately. Configuration keys are resolved from executable topology before recognizing configured
+nested test output, avoiding a circular classification.
 Each pending body retains its own expansion mode, and false delimiter lines containing spaces remain body data;
 the shared lexer rules above apply to multiple bodies and tab-stripped input as well.
 The two lexer projections must agree on original token structure and sources, segment counts and ordered spans.
 Incomplete provenance grants neither successful status nor aggregate counts, and cannot grant an own-span
 exemption; an identifiable claim remains unresolved. This is not a new shell grammar or a guarantee against
-arbitrary non-xargs programs printing misleading summaries.
+arbitrary programs printing misleading summaries. This bounded analysis detects recognized nested test runners
+and readable shell operands, not universal output authenticity.
 
 Claude Code runs the hook only for a call that exited 0, so there a run passed unless its counts show a failure, when
 the line's status is the run's: complete provenance and `&&` links, no negated, dynamic, uncertain or residual

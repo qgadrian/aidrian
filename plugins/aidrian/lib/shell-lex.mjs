@@ -854,9 +854,9 @@ function wrapperOption({ text, dynamic }, valueFlags) {
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
 const SHELL_VALUE_OPTIONS = new Set(['-o', '+o', '-O', '+O']);
 
-// The command line a `sh -c "<string>"` runs, from readInvocation's { program, args }: the first operand after `-c` and
-// any shell options, or null when the program is not a shell given `-c`.
-export function inlineShellCommand({ program, args }) {
+// The borrowed command operand token, retaining its metadata and identity, or null. Selection follows the same
+// shell options as inlineShellCommand; callers must not mutate this token or the invocation's args.
+export function inlineShellOperand({ program, args }) {
   if (!SHELLS.has(program)) return null;
   const at = args.findIndex((token) => !token.dynamic && /^-[a-zA-Z]*c[a-zA-Z]*$/u.test(token.text));
   if (at === -1) return null;
@@ -871,7 +871,13 @@ export function inlineShellCommand({ program, args }) {
     else if (/^[-+]\S/u.test(text)) i += 1;
     else break;
   }
-  return args[i]?.text ?? null;
+  return args[i] ?? null;
+}
+
+// The command line a `sh -c "<string>"` runs, including dynamic text and the empty string. Metadata-sensitive readers
+// use inlineShellOperand; this compatibility view does not decide whether the text is statically executable.
+export function inlineShellCommand(invocation) {
+  return inlineShellOperand(invocation)?.text ?? null;
 }
 
 // Whether readInvocation's { program, args } is a shell that reads its commands from its input: one given no `-c` and

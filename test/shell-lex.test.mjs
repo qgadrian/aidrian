@@ -3,10 +3,43 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { aidrianArgs, assignsVariable, changesVariable, commandLines, lexCommand, lexInputs, lexPipeline, lexSteps, lexSubstitutions, quotedScalar, readGit, readInvocation, readShortOptions, sourceOf, walkCommands } from '../plugins/aidrian/lib/shell-lex.mjs';
+import * as shellLex from '../plugins/aidrian/lib/shell-lex.mjs';
 
 const texts = (line) => lexCommand(line).map((segment) => segment.map((token) => token.text));
 const programOf = (line) => readInvocation(lexCommand(line)[0]).program;
 const argsOf = (line) => readInvocation(lexCommand(line)[0]).args.map((token) => token.text);
+
+for (const [command, index, text, dynamic] of [
+  ['sh -c "echo $BODY"', 1, 'echo $BODY', true],
+  ['bash -lc "echo $BODY"', 1, 'echo $BODY', true],
+  ['flock /tmp/lock -c "echo $BODY"', 1, 'echo $BODY', true],
+  ["sh -c 'echo $BODY'", 1, 'echo $BODY', false],
+  ["flock /tmp/xargs -c 'echo $BODY'", 1, 'echo $BODY', false],
+  ["sh -c -o 'echo $BODY' \"echo $BODY\" 'echo $BODY'", 3, 'echo $BODY', true],
+  ["sh -c -o \"echo $BODY\" 'echo $BODY' \"echo $BODY\"", 3, 'echo $BODY', false],
+  ["sh -c -- 'echo $BODY' \"$ARG\"", 2, 'echo $BODY', false],
+  ["bash -lc +O extglob -o pipefail -- '' \"$ARG\"", 6, '', false],
+  ['sh -c', null, null, null],
+  ['sh -c -o pipefail', null, null, null],
+  ['echo -c hello', null, null, null],
+]) {
+  test(`inline operand exposes exact normalized token without changing text: ${command}`, () => {
+    const invocation = readInvocation(lexCommand(command)[0]);
+    const before = structuredClone(invocation);
+    const originals = [...invocation.args];
+    const sources = originals.map(sourceOf);
+    assert.equal(shellLex.inlineShellCommand(invocation), text);
+    assert.equal(typeof shellLex.inlineShellOperand, 'function', 'metadata selector is a public API');
+    const operand = shellLex.inlineShellOperand(invocation);
+    assert.equal(operand, index === null ? null : originals[index]);
+    if (operand !== null) {
+      assert.equal(operand.dynamic, dynamic);
+      assert.equal(sourceOf(operand), sources[index]);
+    }
+    assert.deepEqual(invocation, before);
+    invocation.args.forEach((token, i) => assert.equal(token, originals[i]));
+  });
+}
 
 for (const [first, second, substitutions] of [
   ['A', 'B', ['one', 'two']], ["'A'", 'B', ['two']], ['A', "'B'", ['one']],

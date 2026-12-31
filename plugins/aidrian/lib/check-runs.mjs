@@ -30,7 +30,7 @@ import { runGit } from './git.mjs';
 import { SESSION_ID } from './handoff-markers.mjs';
 import { closes, fencedLines, fenceOf, sectionLines, unfencedLines } from './markdown-sections.mjs';
 import { appendSessionFile, readSessionTail, writeSessionFile } from './session-folder.mjs';
-import { aidrianArgs, lexPipeline, lexSteps, lexSubstitutions, readInvocation, shellPlain, sourceOf, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
+import { aidrianArgs, inlineShellOperand, lexPipeline, lexSteps, lexSubstitutions, readInvocation, shellPlain, sourceOf, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
 
 // The record's name in the session folder (lib/session-folder.mjs APPENDED_FILES), and the most it grows: a write that
 // would pass it keeps the newest rows within half of it.
@@ -124,10 +124,13 @@ function fullKey(invocation) {
 // Whether the readInvocation result runs tests: a word list of TEST_PREFIXES, a configured full suite or changed-files
 // command, `node --test`, or `aidrian test changed`.
 export function isTestRun(invocation, testing = {}) {
-  return attributedTest(invocation, testing, invocationAssociation(invocation));
+  return attributedTest(invocation, configuredKeys(testing), invocationAssociation(invocation));
 }
 
-function attributedTest(invocation, testing, association) {
+const configuredKeys = (testing) =>
+  [...(testing.fullSuite ?? []), ...(testing.changedCommand ? [testing.changedCommand] : [])].map(keyOfText).filter(Boolean);
+
+function attributedTest(invocation, configured, association) {
   if (invocation.dynamic) return false;
   const key = fullKey(invocation);
   if (startsWith(key, 'xargs')) return false;
@@ -135,7 +138,6 @@ function attributedTest(invocation, testing, association) {
   if (aidrianArgs(invocation)) return false;
   // Configuration may name a suite, but cannot prove an unknown carrier's arguments inert.
   if (executableAssociation(association)) return false;
-  const configured = [...(testing.fullSuite ?? []), ...(testing.changedCommand ? [testing.changedCommand] : [])].map(keyOfText);
   return configured.some((prefix) => prefix && startsWith(key, prefix));
 }
 
@@ -152,10 +154,11 @@ function builtInRun(invocation) {
 // does not revoke the key: configuration for an ordinary runner remains independent.
 function keyOfText(text) {
   const { segments, separators, invocations, associations, complete, trailingHazard } = commandAttribution(String(text));
-  if (!complete || trailingHazard) return '';
+  if (!complete) return '';
   for (let index = 0; index < segments.length; index += 1) {
     if (executableAssociation(associations[index])) return '';
     if (!['|', '|&'].includes(separators[index])) break;
+    if (index === segments.length - 1 && trailingHazard) return '';
   }
   return invocations[0] ? fullKey(invocations[0]) : '';
 }
@@ -193,14 +196,27 @@ function alignedProjection(text, { segments, separators, spans }, steps) {
   return steps.every((step) => Array.isArray(step.substitutions) && step.substitutions.every((body) => typeof body === 'string'));
 }
 
-// Recursion grants no nested run identity. Unread children at the lexer's existing depth bound are unknown.
-function substitutionHazard(bodies, depth) {
-  if (depth >= SUBSTITUTION_DEPTH_LIMIT) return bodies.length > 0;
-  return bodies.some((body) => commandAttribution(body, depth + 1).shared);
+// Nested execution supplies only negative provenance, never a candidate. Configuration reads executable topology
+// with configured=null; it does not recognize output producers or recurse through configured runner recognition.
+function nestedExecution(bodies, configured, depth) {
+  if (!bodies.length) return { executable: false, foreign: false };
+  if (depth >= SUBSTITUTION_DEPTH_LIMIT) return { executable: true, foreign: true };
+  let executable = false;
+  let foreign = false;
+  for (const body of bodies) {
+    const child = commandAttribution(body, configured, depth + 1);
+    executable ||= !child.complete || child.trailingHazard || child.associations.some(executableAssociation) ||
+      child.invocations.some((invocation) => invocation.dynamic || invocation.uncertain);
+    foreign ||= child.outputShared || (configured !== null && child.invocations.some((invocation, index) =>
+      attributedTest(invocation, configured, child.identities[index])));
+  }
+  return { executable, foreign };
 }
 
+const INLINE_SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
+
 // Preserve original indices and source slices: skipped directory changes still govern status ownership.
-function commandAttribution(text, depth = 0) {
+function commandAttribution(text, configured = null, depth = 0) {
   let parsed = { segments: [], separators: [], spans: [] };
   let steps;
   let complete = false;
@@ -213,12 +229,25 @@ function commandAttribution(text, depth = 0) {
   }
   const invocations = parsed.segments.map((segment) => readInvocation(segment));
   const identities = invocations.map(invocationAssociation);
-  const associations = identities.map((identity, index) =>
-    complete && substitutionHazard(steps[index].substitutions, depth) ? 'potential' : identity);
+  const children = invocations.map((invocation, index) => {
+    const operand = inlineShellOperand(invocation);
+    if (operand?.dynamic) return { executable: true, foreign: true };
+    const bodies = complete ? [...steps[index].substitutions] : [];
+    if (operand !== null) bodies.push(operand.text);
+    const child = nestedExecution(bodies, configured, depth);
+    // An unread shell operand is not ordinary argument data. Do not invent a parser for it.
+    if (operand === null && INLINE_SHELLS.has(invocation.program)) return { executable: true, foreign: true };
+    return child;
+  });
+  const associations = identities.map((identity, index) => children[index].executable ? 'potential' : identity);
   const trailing = complete && steps.length > invocations.length ? steps.at(-1).substitutions : [];
-  const trailingHazard = substitutionHazard(trailing, depth);
-  const shared = !complete || trailingHazard || associations.some(executableAssociation);
-  return { ...parsed, invocations, identities, associations, steps, trailing, trailingHazard, complete, shared };
+  const terminal = nestedExecution(trailing, configured, depth);
+  const trailingHazard = terminal.executable;
+  const foreignOutput = children.map((child) => child.foreign);
+  const outputShared = !complete || trailingHazard || terminal.foreign ||
+    associations.some(executableAssociation) || foreignOutput.some(Boolean);
+  return { ...parsed, invocations, identities, associations, steps, trailing, trailingHazard,
+    trailingOutput: terminal.foreign, foreignOutput, complete, outputShared };
 }
 
 function carriesStatus({ segments, separators, invocations, associations, complete, trailingHazard }) {
@@ -253,10 +282,11 @@ export function isFullSuite(invocation, testing = {}) {
 // A run the lexer marks `uncertain`, which the shell may never run, as behind `repeat 0` or `command -v`, is no run.
 // A run inside a substitution or a nested shell is not read.
 export function testRuns(command, cwd, testing = {}) {
-  return attributedRuns(command, cwd, testing, commandAttribution(command));
+  const configured = configuredKeys(testing);
+  return attributedRuns(command, cwd, configured, commandAttribution(command, configured));
 }
 
-function attributedRuns(command, cwd, testing, parsed) {
+function attributedRuns(command, cwd, configured, parsed) {
   const { segments, invocations } = parsed;
   const carries = carriesStatus(parsed);
   const entries = walkCommands(command, cwd).filter((entry) => entry.line === command);
@@ -268,7 +298,7 @@ function attributedRuns(command, cwd, testing, parsed) {
     if (CHANGES_DIRECTORY.has(invocation.program)) return;
     const entry = entries[next];
     next += 1;
-    if (segment.length === 0 || invocation.uncertain || !attributedTest(invocation, testing, parsed.identities[index])) return;
+    if (segment.length === 0 || invocation.uncertain || !attributedTest(invocation, configured, parsed.identities[index])) return;
     const told = entry !== undefined && entry.folder === entry.chained;
     runs.push({ key: commandKey(invocation), folder: told ? entry.folder ?? null : null, carries });
   });
@@ -459,12 +489,13 @@ export function checkRows({
   command, cwd, output, persisted = null, exitZero, exitNonzero = false, testing = {}, agentId = null, turnId,
   at = new Date().toISOString(), tree = workingTree, keep = () => true, lineRuns = null,
 }) {
-  const parsed = commandAttribution(command);
-  const runs = attributedRuns(command, cwd, testing, parsed);
+  const configured = configuredKeys(testing);
+  const parsed = commandAttribution(command, configured);
+  const runs = attributedRuns(command, cwd, configured, parsed);
   if (!runs.length) return [];
   const text = outputText(output, persisted);
   const counts = runCounts(text);
-  const shared = parsed.shared;
+  const shared = parsed.outputShared;
   const trees = new Map();
   return runs.flatMap(({ key, folder, carries }) => {
     if (!keep(folder, key)) return [];
@@ -717,12 +748,13 @@ export function passClaims(body, { section = 'Tests run', testing = {}, ownOnly 
 
 // The claims of one text, as passClaims reads them.
 function textClaims(body, { section, testing, ownOnly, suites, own }) {
+  const configured = configuredKeys(testing);
   let lines = section === null ? [...unfencedLines(body)] : sectionLines(body, section);
   // A block quote line ends its paragraph, as a blank line does.
   if (ownOnly) lines = lines?.map((line) => (BLOCK_QUOTE.test(line) ? '' : line));
   const claims = [];
   for (const unit of units(lines ?? [])) {
-    const syntax = bareOwnership(unit);
+    const syntax = bareOwnership(unit, configured);
     for (const [start, end] of splitRanges(syntax.projection, /;\s+|\.\s+(?=[A-Z`])/gu)) {
       const written = unit.slice(start, end);
       const retained = ownOnly ? ownClause(written, own) : [[0, written.length]];
@@ -739,9 +771,9 @@ function textClaims(body, { section, testing, ownOnly, suites, own }) {
       for (const match of clause.matchAll(/`([^`\n]+)`/gu)) {
         const source = originalRange(ranges, match.index, match.index + match[0].length);
         const code = syntax.codes.find((span) => span.start === source?.start && span.end === source?.end);
-        const parsed = code ?? claimCode(match[1]);
+        const parsed = code ?? claimCode(match[1], configured);
         const invocation = parsed.invocations[parsed.selected];
-        if (!invocation || !attributedTest(invocation, testing, parsed.identities[parsed.selected])) continue;
+        if (!invocation || !attributedTest(invocation, configured, parsed.identities[parsed.selected])) continue;
         const key = commandKey(invocation);
         const unresolved = code ? bareReason(syntax, source, code) : 'unmapped';
         if (unresolved) claims.push({ clause: clause.trim(), key, counts, commits, unresolved, source });
@@ -795,11 +827,11 @@ function originalRange(ranges, start, end) {
 // One claim-only view retains original UTF-16 coordinates. Code is opaque to outer shell separators; its hazard
 // metadata survives separately. Original closed quotes outrank provisional joins and projected separators.
 // This does not change execution lexing or infer that prose/code ran.
-function bareOwnership(unit) {
+function bareOwnership(unit, configured) {
   const codes = [...unit.matchAll(/`([^`\n]+)`/gu)].map((match) => ({
     start: match.index, end: match.index + match[0].length,
     contentStart: match.index + 1, contentEnd: match.index + match[0].length - 1, content: match[1],
-    ...claimCode(match[1]),
+    ...claimCode(match[1], configured),
   }));
   const chars = unit.split('');
   // Uppercase also preserves the existing sentence split before an opening backtick.
@@ -831,7 +863,7 @@ function bareOwnership(unit) {
     for (let at = start; at < end; at += 1) chars[at] = unit[at];
   }
   const ownershipText = chars.join('');
-  const parsed = commandAttribution(ownershipText);
+  const parsed = commandAttribution(ownershipText, configured);
   const { segments, spans } = parsed;
   const ownership = parsed.complete ? segments.map((tokens, index) => {
     const [start, end] = spans[index];
@@ -849,13 +881,14 @@ function bareOwnership(unit) {
       cursor = at + source.length;
       words.push({ start: at, end: cursor, literal: source !== token.text });
     }
-    const xargs = parsed.associations[index] !== 'none';
+    const xargs = parsed.associations[index] !== 'none' || parsed.foreignOutput[index];
     const codeHazards = codes.filter((code) => code.start < end && code.end > start &&
       !literals.some((literal) => literal.start <= code.start && code.end <= literal.end && literal.substitutionFree) &&
-      (!code.complete || code.trailingHazard || code.associations.some((association) => association !== 'none')));
+      (code.outputShared || code.associations.some((association) => association !== 'none')));
     return { start, end, mapped, words, xargs, codeHazards };
   }) : [];
-  return { projection, codes, ownership, literals, complete: parsed.complete, trailingHazard: parsed.trailingHazard };
+  return { projection, codes, ownership, literals, complete: parsed.complete,
+    trailingHazard: parsed.trailingHazard || parsed.trailingOutput };
 }
 
 // Original quote state, not the prose projection: a code wrapper cannot end an already-open literal.
@@ -888,8 +921,8 @@ function hasXargs(tokens) {
 }
 
 // Preserve segment indices: later invocations inform only negative attribution, never positive selection.
-function claimCode(content) {
-  const parsed = commandAttribution(content);
+function claimCode(content, configured) {
+  const parsed = commandAttribution(content, configured);
   const selected = parsed.invocations.findIndex((invocation) => !CHANGES_DIRECTORY.has(invocation.program));
   return { ...parsed, selected };
 }
@@ -898,7 +931,7 @@ function independentOwnCode(code) {
   const { invocations, selected, associations } = code;
   const ordinary = invocations[selected];
   if (!code.complete || code.trailingHazard || !ordinary || ordinary.negated || ordinary.uncertain || ordinary.dynamic) return false;
-  return !associations.some(executableAssociation) || carriesStatus(code);
+  return (!code.outputShared && !associations.some(executableAssociation)) || carriesStatus(code);
 }
 
 function bareReason(syntax, source, ownCode = null) {

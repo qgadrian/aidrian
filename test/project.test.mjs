@@ -399,14 +399,18 @@ test('review.productFeedback.auto comes only from the main checkout\'s local fil
 
 test('handoff.maxTokens comes only from the main checkout\'s local file: 0 counts, a bad value is an error and reads unset, a tracked copy is ignored', (t) => {
   const dir = tempDir(t);
+  // process-proof: which checkout is the main one, and whether git tracks the local file, are real git's answers to the reader
   const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
+  // process-proof: the repository whose main checkout holds the file the value is read from
   git('init', '-q', '-b', 'main');
   mkdirSync(path.join(dir, '.aidrian'));
   writeFileSync(path.join(dir, '.aidrian/config.json'), '{"version": 1}');
-  writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n');
-  git('add', '.');
+  // process-proof: a worktree is added only from a commit, so the config is staged for one
+  git('add', '.aidrian/config.json');
+  // process-proof: the commit the worktree whose own copy must be ignored starts from
   git('-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
   const worktree = path.join(dir, 'wt/task');
+  // process-proof: a real linked worktree, so the reader finds the main checkout behind its own copy
   git('worktree', 'add', '-q', '-b', 'task', worktree);
   const local = (maxTokens) => JSON.stringify({ handoff: { maxTokens } });
   const main = path.join(dir, '.aidrian.local.json');
@@ -432,7 +436,7 @@ test('handoff.maxTokens comes only from the main checkout\'s local file: 0 count
   }
 
   writeFileSync(main, local(0));
-  writeFileSync(path.join(dir, '.gitignore'), '');
+  // process-proof: git now answers that it tracks the main checkout's file, which must void the value
   git('add', '.aidrian.local.json');
   const tracked = findProject(dir);
   assert.equal(tracked.localHandoffMaxTokens, undefined, 'a tracked copy is ignored');

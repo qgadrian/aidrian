@@ -519,25 +519,20 @@ test('github.titleIssuePrefix: off by default, so pull request titles are plain 
   assert.match(loadConfig(project(t, { version: 1, github: { titleIssuePrefix: 'yes' } })).errors[0], /"github\.titleIssuePrefix" must be true or false$/);
 });
 
-test('this machine\'s handoff.maxTokens goes over the team\'s, 0 included; a worktree\'s copy, unset, and a bad value keep the team\'s', (t) => {
+// Which checkout's file is read, and a tracked copy, are project.test.mjs's; this pins what loadConfig makes of the value.
+test('this machine\'s handoff.maxTokens goes over the team\'s, 0 included; unset and a bad value keep the team\'s', (t) => {
   const team = project(t, { version: 1, session: { handoff: { maxTokens: 150000 } } });
   const dir = team.root;
-  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
-  git('init', '-q', '-b', 'main');
-  git('add', '.aidrian/config.json');
-  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
-  const worktree = path.join(dir, 'wt/task');
-  git('worktree', 'add', '-q', '-b', 'task', worktree);
+  // process-proof: the local value is kept only on real git's answer that the file is untracked, which needs a repository
+  execFileSync('git', ['init', '-q'], { cwd: dir, stdio: 'pipe' });
   const local = (handoff) => writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ handoff }));
   const ceiling = (at) => commandConfig(findProject(at)).session.handoff.maxTokens;
 
   assert.equal(ceiling(dir), 150000, 'no local file: the team\'s');
-  writeFileSync(path.join(worktree, '.aidrian.local.json'), JSON.stringify({ handoff: { maxTokens: 0 } }));
-  assert.equal(ceiling(worktree), 150000, 'a worktree\'s own copy changes nothing');
   local({ maxTokens: 0 });
-  assert.deepEqual([ceiling(dir), ceiling(worktree)], [0, 0], 'the main checkout\'s 0 turns the token reminder off on this machine');
+  assert.equal(ceiling(dir), 0, 'the main checkout\'s 0 turns the token reminder off on this machine');
   local({ maxTokens: 400000 });
-  assert.equal(ceiling(worktree), 400000, 'higher than the team\'s too');
+  assert.equal(ceiling(dir), 400000, 'higher than the team\'s too');
   local({ background: 'off' });
   assert.equal(ceiling(dir), 150000, 'unset follows the team');
   local({ maxTokens: -1 });

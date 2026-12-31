@@ -7,7 +7,7 @@ import { handoffEstimate } from "./handoff-estimate.mjs"
 import { localTarget, memberIds, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
-import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
+import { agentModel, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeReader, meter, meterTones, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from "./meter.mjs"
 import { codexEnabled, countdown, limitRefresh, providerGroups, readingLabel, sessionUsage, subscriptions, usageThresholds, windowLabel } from "./subscriptions.mjs"
 import { resolveProviderOptions, settings } from "./settings.mjs"
 import { cacheTone, cacheWords } from "../aidrian-claude-mod/lib/cache-clock.mjs"
@@ -110,18 +110,19 @@ export default Plugin.define({
       createEffect(() => reader.update(props.id, key(), revision()))
       onCleanup(reader.dispose)
       // The project's own knowledge docs, so the reads this harness asked for are counted apart from
-      // the rest. One owner again: a directory's answer that arrives after the view moved is dropped.
-      type Index = { root?: string, docs: string[], unavailable?: boolean }
-      const [docs, setDocs] = createSignal<Index>({ docs: [] })
+      // the rest. One owner again: a directory's answer that arrives after the view moved is dropped,
+      // and the reader hands the view only the index of the directory that is current. The setter goes
+      // to the reader as it is, so every index the reader shows, an empty one included, is the view's.
+      type Index = { root?: string, docs: string[], unavailable?: boolean, directory?: string }
+      const [index, setIndex] = createSignal<Index>({ docs: [] })
       const directory = createMemo(() => prefs().contextDetail ? session()?.location?.directory : undefined)
       const binary = context.options.binary
-      const docsReader = contextReader(
-        (index: Index | undefined) => setDocs(() => index ?? { docs: [] }),
+      const docsReader = knowledgeReader(
+        setIndex,
         binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),
       )
-      createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))
+      createEffect(() => docsReader.update(directory(), revision()))
       onCleanup(docsReader.dispose)
-      const index = createMemo(() => ({ docs: docs().docs, directory: directory(), root: docs().root }))
       const rows = createMemo(() => contextBreakdown(reading(), index()) ?? [])
       const buckets = createMemo(() => props.detail ? contextBuckets(reading(), index()) : [])
       const names = createMemo(() => Math.max(...buckets().map(row => row.label.length), 0))
@@ -136,7 +137,7 @@ export default Plugin.define({
               <MeterRow label="Context" percent={total()!} width={width()} />
             </Show>
             <For each={rows()}>{row => <MeterRow label={row.label} percent={row.percent} width={width()} />}</For>
-            <Show when={rows().length && docs().unavailable && !props.detail}>
+            <Show when={rows().length && index().unavailable && !props.detail}>
               <text fg={context.theme.text.muted}>Project knowledge unread · counted in Work</text>
             </Show>
             <Show when={usage()}>{value => <>
@@ -155,7 +156,7 @@ export default Plugin.define({
             <Show when={buckets().length}>
               <box flexDirection="column" marginTop={1}>
                 <text fg={context.theme.text.base}><b>Context sources · recorded estimate</b></text>
-                <Show when={docs().unavailable}>
+                <Show when={index().unavailable}>
                   <text fg={context.theme.text.muted}>Project knowledge unread · counted as file reads</text>
                 </Show>
                 <For each={buckets()}>{row => (

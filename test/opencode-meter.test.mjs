@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setImmediate } from 'node:timers/promises';
 import { knowledgeDocs, knowledgePaths } from '../plugins/aidrian-opencode-mod/knowledge.mjs';
-import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
+import { agentModel, CLAUDE_CONTEXT_CAP, contextBreakdown, contextBuckets, contextReader, contextRequestKey, contextUsage, knowledgeIndex, knowledgeReader, matchesContextCap, meter, meterVisible, promptCache, sessionTokenLabel, tokenLabel } from '../plugins/aidrian-opencode-mod/meter.mjs';
 import { cacheTone, cacheWords } from '../plugins/aidrian-claude-mod/lib/cache-clock.mjs';
 
 const model = { providerID: 'provider', id: 'm', limit: { context: 10000 } };
@@ -199,8 +199,24 @@ test('the breakdown groups every part of the reading, in one fixed order, with a
   assert.equal(contextBreakdown(reading).find(row => row.label === 'Work').tokens, 4000,
     'and a reading taken before the index was read counts them as ordinary reads');
 
+  // A project with an index whose session read no doc yet still shows the row, at 0%, so a missing
+  // row never stands for a count of nothing.
+  const unread = contextBreakdown({ parts: [part('chat', 100, 'hello')] }, docs);
+  assert.deepEqual(unread.find(row => row.label === 'Knowledge'), { label: 'Knowledge', tokens: 0, percent: 0 });
+  assert.equal(unread.reduce((total, row) => total + row.percent, 0), 100, 'and the rows still divide the reading whole');
+
+  // A view that moved keeps the last directory's answer until the next arrives. That answer counts
+  // only for the directory it came from, so the destination shows no Knowledge row or unread notice.
+  const answer = { root: '/p', docs: paths, from: '/p' };
+  const chat = { parts: [part('chat', 100, 'hello')] };
+  assert.deepEqual(contextBreakdown(chat, knowledgeIndex(answer, '/p')), unread, 'the answer counts in its own directory');
+  const moved = knowledgeIndex({ ...answer, unavailable: true }, '/q');
+  assert.equal(contextBreakdown(chat, moved).some(row => row.label === 'Knowledge'), false, 'and not in the next one');
+  assert.equal(moved.unavailable, undefined, 'nor does an unread answer say so there');
+
   // What is not a read of this project's doc, each of which leaves its tokens in Work.
-  const only = (parts, index) => contextBreakdown({ parts }, index).find(row => row.label === 'Knowledge')?.tokens;
+  // An indexed project keeps its Knowledge row at 0, so a part left in Work reads as no tokens here.
+  const only = (parts, index) => contextBreakdown({ parts }, index).find(row => row.label === 'Knowledge')?.tokens || undefined;
   const doc = paths[0];
   assert.equal(only([part('files', 10, doc, 'read')], docs), 10, 'the read this is measured against');
   assert.equal(only([part('files', 10, doc, 'edit')], docs), undefined, 'an edit is no read of the doc');
@@ -399,6 +415,84 @@ test('a late reading cannot restore the breakdown the view stopped wanting', asy
   unsupported.update('ses', 'first:1023', 0);
   assert.deepEqual(shown.slice(3), [undefined], 'the view is told there is nothing to show');
   assert.equal(reads.length, started, 'and no read was started without a reading to call');
+});
+
+test('a view that moved shows the destination knowledge index only once its own answer lands', async () => {
+  // The sidebar and the cockpit both draw what this reader shows: the Knowledge row or bucket from
+  // the index, and the unread notice from its `unavailable`. The view hands the reader its signal's
+  // setter as it is (pinned below), so `held` here is exactly what both views read.
+  // This drives knowledgeReader and pins the view's wiring by source, not the mounted ContextMeter:
+  // mounting it needs a Solid JSX build step and the OpenTUI renderer packages, which this repository does not carry.
+  let held = { docs: [] };
+  const owed = [];
+  const reads = [];
+  const view = knowledgeReader(next => { held = next; }, dir => {
+    reads.push(dir);
+    return new Promise(resolve => owed.push(resolve));
+  });
+  const read = title => ({ category: 'files', role: 'tool', ref: { toolName: 'read' }, title, tokens: 50 });
+  const session = { parts: [{ category: 'chat', role: 'user', title: 'hello', tokens: 100 }, read('docs/a.md'), read('notes/b.md')] };
+  // What each mode draws from the held index, as tui.tsx's ContextMeter does.
+  const modes = {
+    sidebar: () => {
+      const rows = contextBreakdown(session, held);
+      return { knowledge: rows.some(row => row.label === 'Knowledge'), unread: Boolean(rows.length && held.unavailable) };
+    },
+    cockpit: () => {
+      const buckets = contextBuckets(session, held);
+      return { knowledge: buckets.some(row => row.id === 'knowledge'), unread: Boolean(buckets.length && held.unavailable) };
+    },
+  };
+  const both = (expected, message) => {
+    for (const [mode, drawn] of Object.entries(modes)) assert.deepEqual(drawn(), expected, `${mode}: ${message}`);
+  };
+  const settle = async (at, answer) => {
+    owed[at](answer);
+    await setImmediate();
+  };
+
+  view.update('/p', 0);
+  await settle(0, { root: '/p', docs: ['docs/a.md'], unavailable: true });
+  both({ knowledge: true, unread: true }, 'the first directory counts its own index and says it went unread');
+
+  // A refresh in the same directory keeps the answer it has until the next lands.
+  view.update('/p', 1);
+  both({ knowledge: true, unread: true }, 'a refresh does not blank the row it is refreshing');
+  await settle(1, { root: '/p', docs: ['docs/a.md'], unavailable: true });
+  both({ knowledge: true, unread: true }, 'the refreshed answer is still unread');
+
+  // The view moves while the destination's answer is still owed, holding an unread answer from /p.
+  // The index it gets has no root, and still replaces the previous directory's.
+  view.update('/q', 1);
+  assert.deepEqual(reads, ['/p', '/p', '/q']);
+  assert.deepEqual([held.directory, held.root], ['/q', undefined], 'the pending index belongs to the destination');
+  both({ knowledge: false, unread: false }, 'no Knowledge attribution or unread notice from the previous directory');
+
+  await settle(2, { root: '/q', docs: ['notes/b.md'], unavailable: true });
+  assert.deepEqual([held.directory, held.root, held.docs], ['/q', '/q', ['notes/b.md']], 'the destination\'s own index once it lands');
+  both({ knowledge: true, unread: true }, 'with its own Knowledge attribution and unread notice');
+
+  // A destination that answers without a root, as a project with no knowledge does, clears the
+  // index both while its answer is owed and once it lands.
+  view.update('/r', 1);
+  both({ knowledge: false, unread: false }, 'a pending move off an indexed directory clears it');
+  await settle(3, { docs: [] });
+  assert.deepEqual([held.directory, held.root, held.docs], ['/r', undefined, []]);
+  both({ knowledge: false, unread: false }, 'a root-less answer leaves it clear');
+
+  // A view with no directory, as with the detail off, counts against no index at all.
+  view.update('/q', 2);
+  await settle(4, { root: '/q', docs: ['notes/b.md'], unavailable: true });
+  both({ knowledge: true, unread: true }, 'back on an indexed directory');
+  view.update(undefined, 2);
+  assert.equal(held.root, undefined);
+  both({ knowledge: false, unread: false }, 'a view with no directory clears it');
+  view.dispose();
+
+  // The view keeps no filter of its own between the reader and the index both modes read.
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  assert.match(source, /knowledgeReader\(\s*setIndex,\s*binary && /, 'the reader receives the bare setter');
+  assert.equal(source.match(/\bsetIndex\b/g).length, 2, 'and nothing else sets the index');
 });
 
 test('the cockpit lists every bucket on its own, largest first, named or as it comes', () => {

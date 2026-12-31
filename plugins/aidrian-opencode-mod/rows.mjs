@@ -180,7 +180,7 @@ export function rows(snapshot, detail = false, settings = {}) {
     const age = worktrees.stale ? ' (stale)' : '';
     result.push([span(`🧹 Merged worktrees: ${worktrees.mergedNotCleaned ?? '?'}`), span(age, 'muted')]);
   }
-  if (settings.decisions !== false && decisions?.provisional) result.push([span(`⚖️ Provisional decisions: ${decisions.provisional}`)]);
+  if (settings.decisions !== false && decisions?.provisional) result.push([span(`📜 Provisional decisions: ${decisions.provisional}`)]);
   if (settings.audits !== false && audits?.untriaged) result.push([span(`🔎 Untriaged findings: ${audits.untriaged}`)]);
   if (settings.progress !== false) result.push(...progressRows(progress, detail, review));
   return result;

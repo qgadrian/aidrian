@@ -1951,7 +1951,8 @@ documents the host loads, the global and project `AGENTS.md` and `CLAUDE.md`; `K
 project's own knowledge docs, below; `Work` is the rest of the file reads, the shell output and the
 code-mode results; `Chat` is messages, thinking and subagent results; `Summary` is a compaction
 checkpoint; and `Other` is the remainder, including a bucket a later OpenCode adds, so the rows
-always account for the whole reading. A group holding nothing in the context has no row.
+always account for the whole reading. A group holding nothing in the context has no row, except
+`Knowledge`: a project with a knowledge index always shows it, at `0%` until the session reads a doc.
 
 `Knowledge` counts the project's knowledge docs this session read, carved out of `Work` rather than
 added to it, so the rows still add up. The cockpit asks `aidrian-knowledge index` for the project's
@@ -1966,7 +1967,9 @@ A directory with no project folder has no row, and a doc added mid-session is co
 refresh. A read that could not answer, such as a missing command or a refused index, leaves the row
 out and says `Project knowledge unread` in both views, rather than passing those reads off as a
 project with no knowledge. After **Aidrian: Move session** the rows classify the whole context by the
-new project's index, since a part carries no location of its own.
+new project's index, since a part carries no location of its own. Until that index answers, the view
+counts against no index: the previous project's answer belongs to its own directory, so the move shows
+neither its `Knowledge` row nor its unread notice.
 
 Only the result of a `read` or a `grep` counts, the part that carries the doc. A result that failed or
 matched nothing is counted with them: nothing in the reading says how a result ended, and only its

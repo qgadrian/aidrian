@@ -146,6 +146,15 @@ function knowledgePaths({ docs = [], directory, root } = {}) {
   return resolved.length ? new Set(resolved) : undefined;
 }
 
+// The index a view counts against: the answer `from` the session's current directory, or no index
+// while that directory's answer is still on its way. A view that moved keeps the last answer until
+// the next arrives, and pairing it with the new directory would show the old project's Knowledge row,
+// and its unread notice, for a directory that may have no index at all.
+export function knowledgeIndex(answer, directory) {
+  if (!answer || answer.from !== directory) return { docs: [], directory };
+  return { docs: answer.docs ?? [], directory, root: answer.root, unavailable: answer.unavailable };
+}
+
 // Every part of the reading, counted once, with each knowledge doc moved out of `files` into its own
 // bucket so the two never double-count. `/context/raw` lists them all; the bucketed reading reports
 // only the largest few items of each bucket, which cannot be matched against anything.
@@ -162,7 +171,7 @@ function bucketTokens(raw, index) {
     tokens.set(id, (tokens.get(id) ?? 0) + part.tokens);
     total += part.tokens;
   }
-  return { total, tokens };
+  return { total, tokens, indexed: docs !== undefined };
 }
 
 // Share of the context in use that each group fills, from the experimental raw context reading. Its
@@ -170,18 +179,20 @@ function bucketTokens(raw, index) {
 // last measured turn of the Context gauge does not match, so a row is a share of that estimate and never
 // of the model window: free space belongs to the window and is on the token line instead. `Other` is
 // the remainder, so the rows always account for the whole estimate. A group with nothing in the
-// context is left out. `index` is { docs, directory, root }: the project's knowledge docs, the
+// context is left out, except Knowledge where the project has an index, which shows 0%. `index` is { docs, directory, root }: the project's knowledge docs, the
 // session's directory and the root the index numbered them from, counted apart from the file reads. Returns undefined when the reading holds no counted part.
 export function contextBreakdown(info, index) {
   const counted = bucketTokens(info, index);
   if (!counted) return;
-  const { total, tokens } = counted;
+  const { total, tokens, indexed } = counted;
   const rows = [];
   let named = 0;
   for (const [label, ids] of detailGroups) {
     const sum = ids.reduce((count, id) => count + (tokens.get(id) ?? 0), 0);
     named += sum;
-    if (sum > 0) rows.push({ label, tokens: sum, percent: sum * 100 / total });
+    // A project with a knowledge index always shows its Knowledge row, at 0% before any doc is read:
+    // a missing row would read as a broken count rather than as a session that read no doc yet.
+    if (sum > 0 || (label === 'Knowledge' && indexed)) rows.push({ label, tokens: sum, percent: sum * 100 / total });
   }
   const other = total - named;
   if (other > 0) rows.push({ label: 'Other', tokens: other, percent: other * 100 / total });
@@ -223,6 +234,28 @@ export function contextReader(show, read) {
     });
   }
   return { update, dispose: () => { newest++; } };
+}
+
+// The knowledge index both views count against, read once per directory and refresh. `read` takes a
+// directory and answers its index; each answer is stamped with that directory, and `show` only ever
+// receives `knowledgeIndex` of the newest answer and the current directory. A view that moved
+// therefore sees an empty, unread-free index until the destination's own answer arrives, and never
+// the previous directory's Knowledge row or unread notice. A refresh in the same directory keeps the
+// answer it has until the next one lands.
+export function knowledgeReader(show, read) {
+  let answer;
+  let current;
+  const view = () => show(knowledgeIndex(answer, current));
+  const reader = contextReader(next => {
+    answer = next;
+    view();
+  }, read && (dir => read(dir).then(index => ({ ...index, from: dir }))));
+  function update(directory, revision) {
+    current = directory;
+    reader.update(directory ?? '', directory ?? null, revision);
+    view();
+  }
+  return { update, dispose: reader.dispose };
 }
 
 // Every bucket the reading names, largest first, for the cockpit panel, which has the room the

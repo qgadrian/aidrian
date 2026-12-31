@@ -87,6 +87,10 @@ test('partial data and stale counts remain visible independently of handoff', ()
   assert.deepEqual(plain(rows(snapshot)), [
     'Unavailable or partial: prs', 'Tickets: #12', '📥 Lessons 3 · P1 1 P2 2 P3 0', '🧹 Merged worktrees: 0 (stale)',
   ]);
+  // A provisional decision opens with an emoji that is always two cells wide. A scale with a
+  // variation selector also measures two cells, but a terminal can draw it as one, so the width
+  // cannot tell them apart and the prefix itself is what this holds.
+  assert.deepEqual(plain(rows({ decisions: { provisional: 2 } })), ['📜 Provisional decisions: 2']);
 });
 
 const counted = (total, complete, rest = {}) => ({ total, complete, inProgress: 0, blocked: 0, pending: total - complete, other: 0, ...rest });
@@ -1348,7 +1352,7 @@ test('one global layer carries every palette command, and one Refresh reaches ev
     'limits.update(providerOptions(), revision(), sessions.get(props.id)?.location, providers())',
     'revision()',
     'createEffect(() => reader.update(props.id, key(), revision()))',
-    'createEffect(() => docsReader.update(directory() ?? "", directory() ?? null, revision()))',
+    'createEffect(() => docsReader.update(directory(), revision()))',
     'binary && ((dir: string) => knowledgeDocs(binary, dir, revision())),',
   ];
   const taken = source.split('\n').map(line => line.trim()).filter(line => line.includes('revision()'));

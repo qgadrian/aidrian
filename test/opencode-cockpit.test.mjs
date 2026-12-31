@@ -1520,6 +1520,14 @@ test('a successor that hands off during the lookup is followed to the session af
   assert.deepEqual(setting.toasts, [{ variant: 'info', message: 'Handed off: now showing Widget work later.' }]);
 });
 
+test('a second answer that leads back to the shown session moves to the first one', async () => {
+  const setting = followSetting();
+  setting.ended();
+  await setting.answer(0, NEW);
+  await setting.answer(1, OLD);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+});
+
 test('an interrupted or failed turn asks too; the session.idle and session.status OpenCode never publishes ask nothing', async () => {
   for (const type of ['session.execution.interrupted', 'session.execution.failed']) {
     const setting = followSetting();

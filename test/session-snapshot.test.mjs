@@ -219,6 +219,9 @@ test('the line names the first whole call count above the break-even, so an exac
   for (const level of ['offer', 'reminded']) assert.equal(line(38, level), '2.3x · handoff worth it if 39+ calls left', level);
   assert.equal(line(null), '2.3x', 'no break-even: the ratio alone');
   // A level from a file is checked as a string: Object.hasOwn would read ["due"] as the key "due".
+  // A null ratio is unbounded only where a firing gives it, due or ceiling; elsewhere it is no ratio, as JSON spells NaN.
+  assert.equal(handoffSegment({ ratio: null, breakEven: 10, level: 'due' }), '∞x · handoff worth it if 11+ calls left');
+  for (const level of ['quiet', 'offer', 'reminded']) assert.equal(handoffSegment({ ratio: null, breakEven: 10, level }), '', `null at ${level}`);
   for (const level of [['due'], { due: 1 }, 'loud']) {
     assert.equal(line(38, level), '', JSON.stringify(level));
     assert.equal(handoffSegment({ ratio: 2.3, breakEven: 38, level }), '', `the formatter: ${JSON.stringify(level)}`);
@@ -484,7 +487,8 @@ test('no marker, none recorded, or a record that fails its checks shows no hando
   for (const bad of [[], 'x', null, { ...good, level: 'loud' }, { ...good, level: ['due'] }, { ...good, level: { due: 1 } }, { ...good, ratio: '2.3' },
     { ...good, breakEven: 'x' }, { ...good, nextRatio: null }, { ...good, context: Infinity }, { ...good, ceiling: '1' }, { ...good, at: undefined },
     { ...good, at: 'yesterday' }, { ...good, resume: undefined }, { ...good, resume: { ...DEFAULT_B, tokens: 0 } },
-    { ...good, resume: { ...DEFAULT_B, source: 'guess' } }, { ...good, resume: { tokens: 9, source: 'config', samples: 3 } }]) {
+    { ...good, resume: { ...DEFAULT_B, source: 'guess' } }, { ...good, resume: { tokens: 9, source: 'config', samples: 3 } },
+    { ...good, ratio: null, level: 'quiet' }, { ...good, ratio: null, level: 'offer' }, { ...good, ratio: null, level: 'reminded' }]) {
     recorded(env, bad);
     none(JSON.stringify(bad));
   }

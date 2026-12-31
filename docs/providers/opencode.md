@@ -1841,11 +1841,10 @@ warning colour once a handoff is due, at the ceiling, or reminded, and muted bel
 [recorded](../handoff.md#the-recorded-figure) in its own file beside the session-length marker at the session's last
 settled idle, which the snapshot returns without a transcript, so it is the last idle's figure,
 not a live one: during a long turn it stands still until the turn ends, and the cockpit's next poll, every
-**Refresh seconds**, picks up the new one. Each figure carries the time its idle's Stop started, and a Stop never
-replaces or removes a figure from a later idle, so an older idle that finishes last leaves the newer figure; only two
-Stops that both read the file before either writes can still land out of order, until the next idle. A Stop still
-running when the session is deleted can leave its figure behind, which the age sweep removes after seven days, on a
-later SessionEnd. The reminder's decisions never read the figure. Neither the cockpit nor the snapshot reads the history for it. It shows
+**Refresh seconds**, picks up the new one. Overlapping idles write the figure last-wins, so the row can briefly show an
+older figure, or none, until the next idle; only the display reads it, and the reminder's decisions never do. A Stop
+still running when the session is deleted can leave its figure behind, which the age sweep removes after seven days, on
+a later SessionEnd. Neither the cockpit nor the snapshot reads the history for it. It shows
 nothing before the first idle, for a sample-priced session whose first call's context is unknown, and with the
 **Handoff estimate** toggle off, which clears the row at once. **Estimate handoff cost**, below, stays for an on-demand
 look with the default assumptions. The row is checked through `rows()` by `test/opencode-cockpit.test.mjs`, not in a

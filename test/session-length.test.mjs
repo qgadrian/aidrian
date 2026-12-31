@@ -1,5 +1,6 @@
 // checks-removed: the recorded figure moved out of the marker into its own file, so the withoutShown cases and the
 // strip-before-decide case went with the step they proved; the race case below shows the decision's marker untouched.
+// The figure's idle ordering, and its case, were removed for last-write-wins: the next idle corrects a stale figure.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -362,6 +363,8 @@ test('shownStatus is handoffStatus`s figure with its time, read against the mark
   const unbounded = shownStatus({ ...usage, first: 0 }, { ...handoff, resumeTokens: 0, maxTokens: 0 }, null, at);
   assert.deepEqual([unbounded.ratio, unbounded.level], [null, 'due']);
   assert.ok(Number.isFinite(unbounded.breakEven));
+  // Zero over that zero baseline is no ratio, NaN: no figure is recorded, rather than one that reads as unbounded.
+  assert.equal(shownStatus({ ...usage, first: 0, last: 0 }, { ...handoff, resumeTokens: 0, maxTokens: 0 }, null, at), null);
   // A sample's one call prices as sampleReminder priced the firing it recorded.
   const sample = { tokens: 210_000, boundary: null, model: OPENCODE_MODEL };
   const fired = sampleReminder(sample, { ...handoff, maxTokens: 0 }, JSON.stringify({ first: 40_000 }));
@@ -402,25 +405,6 @@ test('an OpenCode stop records the figure it priced, a Claude Code stop records 
   assert.deepEqual(kept, due, 'the same send-back');
   assert.deepEqual(failing.counts(), run.counts(), 'and the same decision`s marker');
   assert.equal(failing.shown(), null, 'with no figure');
-});
-
-// An older idle's stop that finishes after a newer one's leaves the newer figure, whether it would write or remove; a
-// figure from an earlier idle is replaced.
-test('a stop never replaces or removes the figure of a later idle', async (t) => {
-  const fields = { opencode: {}, transcript_path: undefined };
-  const run = setup(t, { handoff: { maxTokens: 0 } });
-  const priced = { ...fields, context_sample: { tokens: 200_000, boundary: null, model: OPENCODE_MODEL, first: 40_000 } };
-  await run.stop(priced);
-  const later = `${JSON.stringify({ ...run.shown(), context: 1, at: new Date(Date.now() + 60_000).toISOString() })}\n`;
-  writeFileSync(run.shownFile, later);
-  await run.stop(priced);
-  assert.equal(readFileSync(run.shownFile, 'utf8'), later, 'a write');
-  await run.stop({ ...fields, context_sample: { tokens: 200_000, boundary: null, model: OPENCODE_MODEL } });
-  assert.equal(readFileSync(run.shownFile, 'utf8'), later, 'and a removal: a fresh marker with no first prices nothing');
-  writeFileSync(run.shownFile, `${JSON.stringify({ ...run.shown(), at: new Date(Date.now() - 60_000).toISOString() })}\n`);
-  await run.stop(priced);
-  assert.equal(run.shown().context, 200_000, 'an earlier idle`s figure is replaced');
-  assert.ok(Date.parse(run.shown().at) <= Date.now());
 });
 
 // Two stops of one session can overlap: a quiet one reads the marker, a firing one records a newer decision, then the

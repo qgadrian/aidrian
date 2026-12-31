@@ -19,7 +19,7 @@ import { forgeFor, servedRepository } from './forges/index.mjs';
 import { isDirectory, samePlace } from './fs.mjs';
 import { GIT_TIMEOUT_MS, killingGit, mainRoot } from './git.mjs';
 import { latestBrief, MARKER_CAP, readArmed, readFrom, readOwnFile, SESSION_ID } from './handoff-markers.mjs';
-import { handoffSegment, isLevel } from './handoff-segment.mjs';
+import { handoffSegment, isLevel, unboundedRatio } from './handoff-segment.mjs';
 import { HIDDEN } from './hidden-text.mjs';
 import { findProject, unreadableKinds } from './project.mjs';
 import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
@@ -335,8 +335,7 @@ function recordedFigure(text) {
   if (shown === null || typeof shown !== 'object' || Array.isArray(shown)) return null;
   const { ratio, breakEven, level, nextRatio, context, ceiling, at } = shown;
   const resume = recordedResume(shown.resume);
-  // A null ratio is an unbounded one (session-length.mjs shownStatus).
-  const valid = (ratio === null || (finite(ratio) && ratio >= 0)) && (breakEven === null || finite(breakEven)) && isLevel(level) &&
+  const valid = (unboundedRatio(ratio, level) || (finite(ratio) && ratio >= 0)) && (breakEven === null || finite(breakEven)) && isLevel(level) &&
     finite(nextRatio) && finite(context) && (ceiling === null || finite(ceiling)) && resume !== null &&
     typeof at === 'string' && ISO_TIME.test(at);
   return valid ? { ratio, breakEven, level, nextRatio, context, ceiling, resume, at } : null;

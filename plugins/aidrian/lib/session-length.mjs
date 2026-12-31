@@ -334,12 +334,15 @@ export const sampleUsage = (sample, first) => ({
 // decided with, and the marker's text as this stop left it: handoffStatus's { ratio, breakEven, level, nextRatio,
 // context, ceiling }, and `at`, an ISO time. Null with no call or no first call's context, where no ratio is computable;
 // a first measured at 0 is a value, as savedFirst reads it. A fresh session that costs nothing, a first of 0 with a B of
-// 0, makes the ratio infinite, which JSON cannot hold: it is recorded as null, an unbounded ratio, and the level stays
-// what handoffStatus gave, due. Display data only: it is kept in its own file (shownPath), which no decision reads.
+// 0, under a positive last context makes the ratio positive infinity, which JSON cannot hold: it is recorded as null, an
+// unbounded ratio, at the level handoffStatus gave: due, or ceiling where the token ceiling fires too. Any other ratio
+// that is no finite number, as 0 over a zero baseline gives NaN, has no meaning and records no figure. Display data only: it is kept in its own file (shownPath),
+// which no decision reads.
 export function shownStatus(usage, handoff, markerText, at) {
   if (!(usage?.calls > 0) || !Number.isSafeInteger(usage.first) || usage.first < 0) return null;
   const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, markerText);
-  return { ratio: Number.isFinite(ratio) ? ratio : null, breakEven, level, nextRatio: next, context, ceiling, at };
+  if (!Number.isFinite(ratio) && ratio !== Infinity) return null;
+  return { ratio: ratio === Infinity ? null : ratio, breakEven, level, nextRatio: next, context, ceiling, at };
 }
 
 function reminder(handoff, marker, tokens, cost, continuation) {

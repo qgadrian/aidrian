@@ -117,8 +117,6 @@ const HAND_BACKS = new Set([MERGE_HAND_BACK_LEAD, HAND_BACK_LEAD]);
 // The hook's body, for the payload `input` (lib/hook-io.mjs callHook).
 import { withAttemptWarning } from '../lib/hook-attempt-warning.mjs';
 async function body(input) {
-  // The idle this stop stands for, taken before any read: the recorded figure is ordered by it (recordShown).
-  const idleAt = new Date().toISOString();
   const settled = input.stop_hook_active === false;
   const caused = input.stop_hook_active === true;
   // The result hold goes first, wherever the session's folder is.
@@ -140,13 +138,13 @@ async function body(input) {
     }
   }
   try {
-    return await stopWithTranscript(input, project, config, host, reader, idleAt);
+    return await stopWithTranscript(input, project, config, host, reader);
   } finally {
     reader?.close();
   }
 }
 
-async function stopWithTranscript(input, project, config, host, reader, idleAt) {
+async function stopWithTranscript(input, project, config, host, reader) {
   const { session } = config;
   const settled = input.stop_hook_active === false;
   const caused = input.stop_hook_active === true;
@@ -208,7 +206,7 @@ async function stopWithTranscript(input, project, config, host, reader, idleAt) 
   if (reminder) writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
   // A host that sends samples has no transcript a status line could price, so the figure this decision read is recorded
   // for the snapshot to show (docs/handoff.md#the-snapshot). Claude Code and Codex record nothing.
-  if (samples) recordShown(shownPath(input.session_id), { folded, sample: input.context_sample, handoff, resume: resumeCost, decided: reminder?.marker ?? null, earlier, idleAt });
+  if (samples) recordShown(shownPath(input.session_id), { folded, sample: input.context_sample, handoff, resume: resumeCost, decided: reminder?.marker ?? null, earlier });
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
   if (reminder?.reason) deny(reminder.reason);
 }
@@ -217,17 +215,14 @@ async function stopWithTranscript(input, project, config, host, reader, idleAt) 
 // shownStatus) and `resume`, the B it priced with and where that came from: from the fold it read, else the one call its
 // sample is priced as, with the first call's context the marker saved, else the sample's own. The level reads the
 // marker as this stop left it: `decided`, the decision's marker, else `earlier`, the text the decision read. A figure
-// that cannot be priced removes an earlier one, so none stays. `idleAt`, the time this stop started, is the record's
-// `at`, and the file is written or removed only when the figure it holds is not from a later idle, so an older stop that
-// finishes after a newer one leaves the newer figure. That is one read before the atomic write, not a lock: two stops
-// that both read before either writes can still land out of order (docs/providers/opencode.md#optional-terminal-cockpit).
+// that cannot be priced removes an earlier one, so none stays. The last write wins: overlapping stops are not ordered,
+// so the file can briefly hold an older idle's figure until the next idle writes again; only the display reads it
+// (docs/providers/opencode.md#optional-terminal-cockpit). `at` is when the figure was written, display data alone.
 // The marker is only read here, never written. Any throw is swallowed: the record is display data and never changes the
 // stop.
-function recordShown(file, { folded, sample, handoff, resume, decided, earlier, idleAt }) {
+function recordShown(file, { folded, sample, handoff, resume, decided, earlier }) {
   try {
     if (file === null) return;
-    const kept = Date.parse(markerObject(readOwnText(file, MARKER_CAP))?.at);
-    if (kept > Date.parse(idleAt)) return;
     const text = decided ? JSON.stringify(decided) : earlier;
     let usage = null;
     if (folded) usage = { ...foldedUsage(folded), boundary: folded.boundary };
@@ -235,7 +230,7 @@ function recordShown(file, { folded, sample, handoff, resume, decided, earlier, 
       const boundary = markerObject(text)?.boundary;
       usage = { ...sampleUsage(sample, savedFirst(text) ?? sample.first ?? null), compactions: 0, boundary: typeof boundary === 'string' ? boundary : null };
     }
-    const shown = usage && shownStatus(usage, handoff, text, idleAt);
+    const shown = usage && shownStatus(usage, handoff, text, new Date().toISOString());
     if (shown) writeMarker(file, `${JSON.stringify({ ...shown, resume })}\n`);
     else removeMarker(file);
   } catch {

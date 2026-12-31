@@ -401,6 +401,11 @@ const SOURCED = {
   ...at([`${GREEN}/references/after-merge.md:n#0`], 'SKILL.md', VIEW_NUMBER),
   ...at([`${GREEN}/references/after-merge.md:owner#0`, `${GREEN}/references/after-merge.md:repo#0`,
     `${GREEN}/references/strategy.md:owner#0`, `${GREEN}/references/strategy.md:repo#0`], 'SKILL.md', VIEW_REPO),
+  // The verdict read after the Human names the run that proves an `unchecked` head: the same arguments step 0 and step 1
+  // establish, reused in that reference as the after-merge file reuses them, and named per site.
+  ...at([`${GREEN}/references/project-setup.md:n#0`], 'SKILL.md', VIEW_NUMBER),
+  ...at([`${GREEN}/references/project-setup.md:owner#0`, `${GREEN}/references/project-setup.md:repo#0`], 'SKILL.md', VIEW_REPO),
+  [`${GREEN}/references/project-setup.md:sha#0`]: ['SKILL.md', /step 2 with `<sha>`, the `head` the command printed/u],
   // The sibling skill's own argument, from its Argument section: the invocation, which is a source like any other.
   ...at([`${AUTO}/SKILL.md:n#0`, `${AUTO}/SKILL.md:n#1`], 'SKILL.md',
     /The pull request: a number \(`12` or `#12`\) or a URL\. None: the current branch's\./u),

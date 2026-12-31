@@ -655,8 +655,16 @@ test('an unchecked head reaches the merge only with the run that proves it, and 
   assert.match(setup, /never calls that head green, checked, or verified/u, 'and what the report may not say');
   // Waiting for that answer takes as long as it takes, and a check the forge does report can arrive and fail in the
   // meantime without the head or base moving, which step 2's own reads do not weigh. So the verdict is read again.
-  assert.match(setup, /Step 1 again after that answer, for the same `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 2400));
-  assert.match(setup, /go on only while it is still exit 0; any other verdict ends the run where it stands/u);
+  assert.match(setup, /The verdict again after that answer, for the same `<sha>`/u, setup.slice(setup.indexOf('`github.checks`'), 2400));
+  // As one call with no wait: step 1 computes its deadline once, so a reply that comes after it would end the run on a
+  // pull request whose head never moved.
+  assert.match(setup, /as one call with no wait and no deadline of step 1's/u);
+  assert.match(setup, /Go on only while that call exits 0; any other verdict ends the run where it stands/u);
+  // The command itself, not the sentence around it: with `--wait` back on it the prose would still read as written,
+  // and the run would hang on a deadline this read exists to get past.
+  const refresh = setup.match(/`(aidrian pr checks [^`]*--head <sha>[^`]*)`/u);
+  assert.ok(refresh, `the reference names no pinned verdict read: ${setup.slice(setup.indexOf('The verdict again'), 600)}`);
+  assert.doesNotMatch(refresh[1], /--wait|--timeout-sec|--interval-sec/u, `that read takes no wait: \`${refresh[1]}\``);
   // The judge at the round cap reads the same two verdicts, with the same run bound to the same commit: a brief that
   // made `ready` the only condition would stop at the cap with a passing local run in hand, and one that named the
   // other verdict without the run would land on no evidence at all.

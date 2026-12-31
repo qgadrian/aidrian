@@ -96,8 +96,10 @@ const REVIEW_LOOP_OWED = 'still a draft: config.json github.reviewLoop is "auto"
 // session back to the loop and the ready step at all.
 const OWES_REVIEW = new Set(['ready', 'unproven', 'unchecked']);
 
-// Why the checkout's `github.checks` "none" does not count for this pull request, or null when it does: the branch it
-// merges into must declare it too, read from the forge at `refs/heads/<base>` as that branch stands now.
+// Whether the checkout's `github.checks` "none" counts for this pull request, as `{ declined, at }`: `declined` is why
+// it does not, or null when it does, and `at` is then the commit of the branch the policy was read at, which the caller
+// holds that branch to afterwards (baseMovedFrom). The branch it merges into must declare it too, read from the forge
+// as that branch stands now.
 // Every other value of this command's policy can only hold a head back - a check list a branch edits names more checks
 // to pass, or fewer - and this one alone lifts a refusal: on a head the forge reports no check of, a checkout that
 // declares the key turns exit 3 into exit 0, which no other edit of that policy does, since a head with no row at all
@@ -112,31 +114,34 @@ const OWES_REVIEW = new Set(['ready', 'unproven', 'unchecked']);
 // that has not taken the key yet behaves as it did before, so the pull request that adds the key is judged by the old
 // rule rather than every call of it refusing.
 export function baseDeclinesNoChecks(forge, { url, baseRefName } = {}, { prefix = null, read, tip = (f, repo, branch, options) => f.branchHead(repo, branch, options) } = {}) {
+  const no = (declined) => ({ declined, at: null });
   // The forge's own ref name, never a trimmed one: git allows a ref to end in whitespace a trim would drop, such as a
   // nonbreaking space, and the trimmed name is another ref whose declaration this would borrow.
   const base = typeof baseRefName === 'string' && baseRefName !== '' ? baseRefName : null;
   const pull = /^https?:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/\d+/iu.exec(String(url ?? ''));
-  if (!base || !pull) return 'the pull request named no base branch and repository to read the declaration on';
+  if (!base || !pull) return no('the pull request named no base branch and repository to read the declaration on');
   // The project's folder in the repository, which the reader joins to every path it asks for. A lookup that failed
   // answers null, and taking that for the root would read another project's policy, so it refuses instead.
-  if (typeof prefix !== 'string') return 'the project\'s folder in this repository could not be read, so no branch policy is read';
+  if (typeof prefix !== 'string') return no('the project\'s folder in this repository could not be read, so no branch policy is read');
   // The pull request's own host, github.com included: dropping it lets the forge answer from whichever host the
   // environment names, which in a checkout that uses both can be another repository of the same owner and name.
   const at = { repo: pull[2], host: pull[1] };
   let committed;
+  let commit;
   try {
     // One commit for every file of that policy: the reader asks for the folder pointer and then the config.json it
     // names, and a push to the branch between the two would let the pointer of one commit choose a file read from
-    // another. So the branch is resolved to its commit first, and both reads name that commit.
-    const commit = tip(forge, at.repo, base, { host: at.host });
-    if (!SHA.test(String(commit ?? ''))) return `the ${base} branch of ${pull[2]} names no commit to read its policy at`;
+    // another. So the branch is resolved to its commit first, and both reads name that commit, which the caller then
+    // holds the branch to while it reads the pull request again (baseMovedFrom).
+    commit = tip(forge, at.repo, base, { host: at.host });
+    if (!SHA.test(String(commit ?? ''))) return no(`the ${base} branch of ${pull[2]} names no commit to read its policy at`);
     committed = read(forge, at, base, prefix, commit);
   } catch (error) {
-    return `the ${base} branch of ${pull[2]} could not be read (${String(error?.message ?? error).split('\n')[0]})`;
+    return no(`the ${base} branch of ${pull[2]} could not be read (${String(error?.message ?? error).split('\n')[0]})`);
   }
-  if (committed === null) return `${base} of ${pull[2]} commits no config this plugin reads, so it declares nothing`;
-  if (committed?.github?.checks === NO_CHECKS) return null;
-  return `${base} does not declare github.checks "none", and a branch does not lift this gate by itself`;
+  if (committed === null) return no(`${base} of ${pull[2]} commits no config this plugin reads, so it declares nothing`);
+  if (committed?.github?.checks === NO_CHECKS) return { declined: null, at: commit };
+  return no(`${base} does not declare github.checks "none", and a branch does not lift this gate by itself`);
 }
 
 // baseDeclinesNoChecks bound to the merge gate's own reader and this project's folder, as a run's `confirm`. The reader
@@ -176,6 +181,9 @@ const UNCHECKED = Object.freeze({
   unexpected_skips: [],
   draft_skips: [],
 });
+
+// The confirmation a caller that declares nothing passes: it is never asked, since `declared` guards every call of it.
+const NO_CONFIRM = () => ({ declined: 'nothing confirmed it', at: null });
 
 // The rows that still speak for the head, before any policy: a row from an older run of the same workflow file and event
 // than the newest one listed is from a superseded run, such as the run started while the pull request was a draft, and a
@@ -348,9 +356,23 @@ export function headReader(forge, prNumber, repo) {
 // attempt and a view may be read between the two. `mergeable` UNKNOWN is GitHub still computing that attempt, as it is
 // for the first seconds after a push, so it says nothing either way and this says nothing with it: the caller then
 // reports the read that failed, which is true of a conflict it could not yet see as well.
+// One of these forge enums as a word, or null for a field that is no string: an array holding "CONFLICTING", say,
+// would otherwise stringify into the word itself and read as the state it names.
+export const enumWord = (value) => (typeof value === 'string' && value !== '' ? value.toUpperCase() : null);
+
+// A branch name a read gave, or null for a field that is no name: an empty string names no branch, and a value of
+// another type names nothing at all.
+const refName = (value) => (typeof value === 'string' && value !== '' ? value : null);
+
+// A commit a read gave, lowercased, or null: a one-element array would stringify into the id it holds.
+const commitId = (value) => {
+  const id = typeof value === 'string' ? value.toLowerCase() : '';
+  return SHA.test(id) ? id : null;
+};
+
 export function conflictsWithBase(view) {
-  const mergeable = String(view?.mergeable ?? '').toUpperCase();
-  const status = String(view?.mergeStateStatus ?? '').toUpperCase();
+  const mergeable = enumWord(view?.mergeable);
+  const status = enumWord(view?.mergeStateStatus);
   if (mergeable !== 'CONFLICTING' && status !== 'DIRTY') return null;
   const base = typeof view?.baseRefName === 'string' && view.baseRefName.trim() ? view.baseRefName : 'its base';
   return `the pull request conflicts with ${base}, so GitHub starts no pull_request workflow for this head: `
@@ -394,7 +416,7 @@ export function readFailure(error) {
 // draft state, the freshest there is, for a verdict no draft rule entered. The declaration never reaches the three
 // answers above it: a head that moved is still the move, and a conflict is still the rebase, because a pull request
 // GitHub cannot merge is a condition to clear in any repository.
-const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, declared = false, confirm = () => null }) => {
+const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, declared = false, confirm = NO_CONFIRM }) => {
   if (!SHA.test(String(sha ?? '')) || !Number.isInteger(prNumber)) return { error: fallback };
   let view;
   try {
@@ -407,7 +429,7 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   const conflict = conflictsWithBase(view);
   if (conflict !== null) return { error: failedRead === null ? conflict : `${conflict} (the checks read failed too: ${failedRead})` };
   if (!declared || !Array.isArray(view?.statusCheckRollup) || view.statusCheckRollup.length !== 0) return { error: fallback };
-  const declined = confirm({ url: view.url, baseRefName: view.baseRefName });
+  const { declined, at, branch } = confirm({ url: view.url, baseRefName: view.baseRefName });
   if (declined !== null) return { error: `${fallback} (config.json github.checks is "none" here, and ${declined})` };
   // The branch policy was read over the network, and the pull request can be retargeted or pushed while it is: a
   // retarget keeps this head, so nothing above would see it, and the verdict would rest on the former base's
@@ -416,26 +438,77 @@ const noChecks = (forge, prNumber, repo, { sha, fallback, failedRead = null, dec
   // it is the freshest of the three.
   let again;
   try {
-    again = forge.change(prNumber, 'baseRefName,headRefOid,isDraft,statusCheckRollup,mergeable,mergeStateStatus', { repo });
+    again = forge.change(prNumber, 'baseRefName,baseRefOid,headRefOid,isDraft,statusCheckRollup,mergeable,mergeStateStatus', { repo });
   } catch {
     return { error: `${fallback} (the pull request could not be read again, so no verdict is given for this head)` };
   }
   const now = String(again?.headRefOid ?? '').toLowerCase();
   if (now !== String(sha).toLowerCase()) return SHA.test(now) ? { movedTo: now } : { error: fallback };
-  if (again?.baseRefName !== view.baseRefName) {
-    return { error: `${fallback} (the pull request moved to ${String(again?.baseRefName ?? 'another base')} while its policy was read: run the command again)` };
+  // Both names, each read before it is compared: an empty or absent one on either side names no branch, so it is no
+  // destination to report a move to and no origin to report one from.
+  const wasBase = refName(view.baseRefName);
+  const nowBase = refName(again?.baseRefName);
+  if (nowBase !== null && wasBase !== null && nowBase !== wasBase) {
+    return { error: `${fallback} (the pull request moved to ${nowBase} while its policy was read: run the command again)` };
   }
   // Every state this verdict rests on, read again after the network read it waited on: a deploy app can post a check,
   // and a push to the base can make the pull request unmergeable, each with this head and this base unchanged.
-  if (!Array.isArray(again?.statusCheckRollup) || again.statusCheckRollup.length !== 0) {
+  // A rollup this read did not give is no empty rollup: it is a read that said nothing, which is the error with no
+  // answer, worded apart from the check that really did arrive.
+  if (!Array.isArray(again?.statusCheckRollup)) {
+    return { error: `${fallback} (the read that would have confirmed it gave no checks field, so no verdict is given for this head)` };
+  }
+  if (again.statusCheckRollup.length !== 0) {
     return { error: `${fallback} (a check arrived for this head while the branch policy was read: run the command again)` };
   }
   const conflictNow = conflictsWithBase(again);
   if (conflictNow !== null) return { error: conflictNow };
+  // The branch the declaration came from, held to the commit it was read at, by the base commit of this same read: a
+  // push to that branch while the policy was read would leave this verdict resting on a policy it no longer has, and a
+  // read of its own for that would reopen the very window this read closes - a check posted while that read ran would
+  // go unseen again.
+  // Three states that read alike and are not: a pull request now merging into another branch than the one its policy
+  // was read on, which a `--wait` poll can see where the within-call comparison above cannot; a read that gave no base
+  // commit, which establishes nothing; and that branch having moved since.
+  if (nowBase === null) return { error: `${fallback} (the read gave no base branch for this pull request, so nothing says which branch its declaration is from)` };
+  // A poll whose own view gave no base branch, under a declaration a poll before it read: the comparison above has
+  // nothing to compare, so the base would be taken from the last read alone and the cached policy accepted for a branch
+  // this poll never established.
+  if (branch !== undefined && wasBase === null) {
+    return { error: `${fallback} (this read gave no base branch, and the declaration was read on ${refName(branch) ?? 'a branch this run did not name'}: run the command again)` };
+  }
+  // The branch the cached declaration was read on: a run whose first view gave none is the case above, so what is left
+  // here is a name, and the comparison is between two names or it does not happen.
+  const readOn = refName(branch);
+  if (readOn !== null && readOn !== nowBase) {
+    return { error: `${fallback} (the pull request now merges into ${nowBase}, and its declaration was read on ${readOn}: run the command again)` };
+  }
+  const baseCommit = commitId(again.baseRefOid);
+  if (baseCommit === null) {
+    return { error: `${fallback} (the read gave no commit for ${nowBase}, so nothing says the declaration still comes from the commit it merges into)` };
+  }
+  if (baseCommit !== commitId(at)) {
+    return { error: `${fallback} (${nowBase} moved to ${baseCommit.slice(0, 7)} `
+      + 'while this pull request was read, so the declaration came from a commit it no longer merges into: run the command again)' };
+  }
+  const mergeableNow = enumWord(again.mergeable);
+  // A mergeability GitHub is still computing says nothing either way, and a conflict it has not computed yet is the one
+  // this verdict would be given over. That is a state that has not settled, not a read with no answer, so `UNKNOWN` is
+  // the `pending` verdict: a caller with `--wait` polls it out, and one without retries the call, where an error would
+  // have ended both. It carries the draft state of this read as `unchecked` does, since it is the same verdict waiting.
+  const draftNow = [again.isDraft, view.isDraft].find((each) => typeof each === 'boolean');
+  const waiting = (reason) => ({ result: { ...UNCHECKED, verdict: 'pending', pending: ['the mergeability GitHub has not computed'], reason }, draft: typeof draftNow === 'boolean' ? draftNow : null });
+  if (mergeableNow === 'UNKNOWN') {
+    return waiting('GitHub has not said whether this pull request can merge, and a conflict it has not computed yet is the one this verdict would be given over');
+  }
+  // Any other value is a field this read did not give, or one this plugin does not know: a read with no answer, which
+  // says which field it was rather than consuming a caller's whole wait budget on a poll that cannot settle.
+  if (mergeableNow !== 'MERGEABLE') {
+    return { error: `${fallback} (the read answered ${mergeableNow === null ? 'no mergeable field' : `mergeable ${mergeableNow}`}, which says nothing about whether this pull request can merge)` };
+  }
   // The draft state of the freshest read that gave one: this last read, then the view that found no check, then the
   // head read's, which the caller falls back to. A state read once is never dropped for a later read's silence.
-  const freshest = [again.isDraft, view.isDraft].find((each) => typeof each === 'boolean');
-  return { result: UNCHECKED, draft: typeof freshest === 'boolean' ? freshest : null };
+  return { result: UNCHECKED, draft: typeof draftNow === 'boolean' ? draftNow : null };
 };
 
 // The verdict over the pull request's check rows as `{ result }`, or `{ error }`. `draft` comes from the head read,
@@ -564,13 +637,18 @@ export async function runChecks(
   // in a way this verdict is allowed to act on.
   const declared = config.github.checks === NO_CHECKS;
   const confirmer = baseDeclines ?? (declared ? await forgeConfirmer(forge) : null);
+  // The policy read is remembered for the run: a poll cannot change a branch's policy in a way this verdict acts on,
+  // and the commit it was read at is what the pull request's own base commit is then held to, in the read that gives
+  // every other state this verdict rests on.
   let asked = false;
-  let confirmed = null;
-  const confirm = (pull) => {
-    if (!asked) [confirmed, asked] = [confirmer(pull), true];
-    return confirmed;
-  };
-  const none = { declared, ...(declared ? { confirm } : {}) };
+  let policy = null;
+  const confirm = declared ? (pull) => {
+    // The branch the policy was read on rides with it: a poll after a retarget reads the pull request's new base, and
+    // the commit comparison below would then report that branch as moved, though it never moved at all.
+    if (!asked) [policy, asked] = [{ ...confirmer(pull), branch: pull.baseRefName }, true];
+    return policy;
+  } : null;
+  const none = { declared, ...(confirm ? { confirm } : {}) };
   const deadline = now() + options.timeoutSec * 1000;
   let latest = first;
   for (;;) {

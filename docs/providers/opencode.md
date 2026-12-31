@@ -6285,8 +6285,9 @@ On OpenCode 2.6.7 the skill description run printed
   it. A separate reviewer inspected the uncommitted change and ran the suite. The original
   developer resumed and made the only commit. The main checkout stayed unchanged. A loopback
   provider scripted the decisions. The plugin installs from a local Git snapshot of `HEAD`.
-  The default run ends at the commit. It and all four options, `--plan`, `--issue`, `--delivery`
-  and `--concurrent`, load `knowledge`, `orchestration`, `issue-implement`, its hard rules and
+  The default run ends at the commit. In it the parent loads no skill, and each child loads
+  `knowledge` only. Only the four options, `--plan`, `--issue`, `--delivery` and `--concurrent`,
+  have the parent load `knowledge`, `orchestration`, `issue-implement`, its hard rules and
   shared phase files.
   With `--plan`, the parent also loads `plan-implement` and reads a synthetic ready plan
   under `aidrian state`. The installed `aidrian plan set` marks the slice `in_progress`

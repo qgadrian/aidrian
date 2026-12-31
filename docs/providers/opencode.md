@@ -4760,7 +4760,8 @@ then move its row. The embedded-SDK probes have no row, because the
 version they read is a pinned dependency their own run asserts, not the host of the day.
 
 The `scripts/opencode-implementation-proof.mjs` row covers two of that script's runs only, not its default run or
-its other options. To refresh it, run both of these on the host:
+its other options. Both runs need macOS, because the script starts OpenCode under `/usr/bin/sandbox-exec`.
+To refresh it, run both of these on the host:
 
 ```bash
 node scripts/opencode-implementation-proof.mjs --delivery

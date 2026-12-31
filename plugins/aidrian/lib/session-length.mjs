@@ -262,7 +262,9 @@ export function foldedReminder(fold, handoff, markerText, continuation = {}, rec
 const boundaryID = value => typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\s\p{Cc}]/u.test(value);
 
 // The first call's context a whole history read saved in the marker's text, or null when none is saved or the text is no
-// marker: a positive safe integer only. The bridge reads it to decide whether a sample needs a first-page read.
+// marker: a positive safe integer only. Only sampleReminder and foldedReminder read it. The bridge never reads the
+// marker: it keeps its own first per root in process, so a restarted bridge makes one first-page read even when the
+// marker already holds first, and the saved one still wins here.
 export function savedFirst(markerText) {
   let marker;
   try {

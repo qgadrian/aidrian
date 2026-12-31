@@ -4595,7 +4595,8 @@ same `handoffCost`, `B` and backoff as a complete read, so both give the same ra
   leaves, so it keeps the `W` of each root it learned in its own process, from a complete read or else from one read of
   the history's first page (`readFirstCall`, `readServiceFirst` on the service route), at most once per root per
   process while it succeeds, with the same budget, deadline and row checks; a cursor left is no failure. It sends that
-  `W` as the sample's `first`; the hook prefers the marker's.
+  `W` as the sample's `first`; the hook prefers the marker's. So a restarted bridge makes one first-page read for a
+  root even when the marker already holds its `W`.
 - **Where it cannot.** A first page holding a refused row, an errored reply included, or no call, gives no `W`, and
   that is retried at each such idle. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
   reminded. The latest context still comes only from a finished reply.

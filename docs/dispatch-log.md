@@ -602,10 +602,14 @@ line counts them all.
   name is still here: a branch that pushes elsewhere has its commits unread rather than counted against a ref that
   answers for another repository, and one whose destination could not be read is unread for that reason instead, never
   reported as another repository's; a setting git did not answer for is unread too, and no lower setting stands in for
-  it. A remote that maps its branches to tracking refs by a refspec of its own, `remote.<name>.push`, has its ref left
-  alone, since this view applies no refspec: its repository is read all the same, so such an artifact is still judged
-  foreign or not, and what the branch pushed stays unread. A refspec read that gave no answer is unread for that reason
-  too, which reaches a branch this checkout no longer holds as well, since such a branch never reaches the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+  it. **Which branch the push lands on** is read from the configuration too: the branch's own name under the values of
+  `push.default` that push by name, git's own default among them, and `branch.<name>.merge` under `upstream` and
+  `tracking`, which push to the branch whose changes this one integrates and whose name may differ. A remote that maps
+  its branches by a refspec of its own, `remote.<name>.push`, has its ref left alone, since this view applies no
+  refspec: its repository is read all the same, so such an artifact is still judged foreign or not, and what the branch
+  pushed stays unread. So is a destination branch no configuration resolves, as under `nothing`, and a refspec read
+  that gave no answer — which reaches a branch this checkout no longer holds as well, since such a branch never reaches
+  the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —

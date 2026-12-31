@@ -752,3 +752,35 @@ test('a refspec read git did not answer leaves the branch unread, gone from this
   const facts = gone.read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
   assert.deepEqual([facts.local, facts.failed, facts.foreign], [false, true, false]);
 });
+
+// `push.default=upstream` pushes a branch to the branch whose changes it integrates, which may carry another name.
+const upstreamPush = (merge, mode = 'upstream') => (line) => ({
+  'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+  'config --get push.default': says(`${mode}\n`),
+  'config --get branch.fix/one.merge': merge === null ? UNSET : says(`${merge}\n`),
+  'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
+  'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
+  'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+}[line] ?? null);
+
+test('a branch that pushes to a differently named branch is compared with that one', () => {
+  const { calls, read } = gitReader(upstreamPush('refs/heads/published'));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [true, 0, false]);
+  // The local branch's own name names no ref here: everything was read against the branch the push lands on.
+  assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
+});
+
+test('a push whose destination branch no configuration resolves is unread, never the local name', () => {
+  for (const [merge, mode] of [[null, 'upstream'], ['refs/heads/published', 'nothing'], ['refs/heads/published', 'tomorrow']]) {
+    const { calls, read } = gitReader(upstreamPush(merge, mode));
+    const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+    assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true], `${mode} ${merge}`);
+    assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
+  }
+});
+
+test('a branch whose merge setting names something git would refuse as a branch is unread', () => {
+  const { read } = gitReader(upstreamPush('refs/heads/fix/one\u200b'));
+  assert.equal(read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' }).failed, true);
+});

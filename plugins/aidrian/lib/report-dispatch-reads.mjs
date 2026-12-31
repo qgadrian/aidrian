@@ -106,6 +106,28 @@ function mapsItsOwnRefs(remote, root, git) {
   return value === undefined ? null : value !== null;
 }
 
+// The `push.default` values under which a branch pushes to a branch of its own name on the remote: git's own default,
+// `simple` and `current`, which push the current branch by its name, and `matching`, which pushes every branch to the
+// one named like it. `upstream` and `tracking` push to the branch `branch.<name>.merge` names instead, which may carry
+// another name entirely, and `nothing` pushes nothing without an explicit refspec.
+const SAME_NAME_PUSH = new Set(['simple', 'current', 'matching']);
+
+// The branch a push lands on at its remote, as the configuration states it: the branch's own name under the values of
+// `push.default` that push by name, and `branch.<name>.merge` under `upstream` and `tracking`, which push to the branch
+// whose changes this one integrates and whose name may differ. `null` where no read answered, where `push.default` is
+// a value this view does not resolve, as `nothing` is, and where `upstream` names no `merge` branch, which is a push
+// git itself refuses: the comparison is then unread rather than made against a ref of the local branch's name.
+function pushBranch(branch, root, git) {
+  const mode = configValue('push.default', root, git);
+  if (mode === undefined) return null;
+  if (mode === null || SAME_NAME_PUSH.has(mode)) return branch;
+  if (!['upstream', 'tracking'].includes(mode)) return null;
+  const merge = configValue(`branch.${branch}.merge`, root, git);
+  if (typeof merge !== 'string') return null;
+  const named = merge.replace(/^refs\/heads\//u, '');
+  return readableBranch(named) ? named : null;
+}
+
 // Whether the checkout `cwd` holds uncommitted work: `{ dirty, applies }`. `dirty` is null when git did not answer, and
 // `applies` false when there is no such folder, as a removed worktree leaves. `--no-optional-locks`, because this folder
 // is another agent's live worktree: a plain `git status` may take the index lock to write refreshed stat data, and this
@@ -178,10 +200,12 @@ function pushDestination(branch, root, git) {
   const name = pushRemote(branch, root, git);
   if (name === null) return { ref: null, repo: null, failed: true };
   const mapped = mapsItsOwnRefs(name, root, git);
+  const landing = mapped === false ? pushBranch(branch, root, git) : null;
   const { repo, failed } = remoteRepository(name, root, git);
-  // A refspec read that gave no answer is a failed read of its own, and reaches `failed` rather than `ref` alone: a
-  // branch this checkout no longer holds never reaches the remote reads, so only `failed` carries it there.
-  return { ref: mapped === false ? `refs/remotes/${name}/${branch}` : null, repo, failed: failed || mapped === null };
+  // A refspec read that gave no answer, and a destination branch no configuration resolves, are failed reads of their
+  // own, and reach `failed` rather than `ref` alone: a branch this checkout no longer holds never reaches the remote
+  // reads, so only `failed` carries them there.
+  return { ref: landing === null ? null : `refs/remotes/${name}/${landing}`, repo, failed: failed || mapped === null || (mapped === false && landing === null) };
 }
 
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.

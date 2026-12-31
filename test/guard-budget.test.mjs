@@ -50,7 +50,6 @@ const HANG_STOP = 120_000;
 const SHORT = { ...process.env, AIDRIAN_GUARD_BUDGET_MS: String(GUARD_BUDGET_MS) };
 const FROZEN = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/frozen-performance.mjs')).href;
 const CPU_USED = path.resolve(import.meta.dirname, 'fixtures/cpu-used.mjs');
-const SLOW_START = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/slow-start.mjs')).href;
 const CPU_LOGS = mkdtempSync(path.join(tmpdir(), 'aidrian-budget-cpu-'));
 after(() => rmSync(CPU_LOGS, { recursive: true, force: true }));
 // The environment of a hook whose clock stands `ms` past its start (test/fixtures/frozen-performance.mjs), as a loaded
@@ -154,17 +153,20 @@ test('the guards read a chain of 1900 links in 20 words whole, for work they fin
 });
 
 // The same call as above, with the hook's start delayed past the host's own timeout, as a machine running several
-// sessions and suites at once delays it (test/fixtures/slow-start.mjs). The guards do the same work and spend the same
-// processor time; only the wall clock moves. While a run here was killed at the host's timeout, this case's shape was
-// what failed on a loaded machine and passed idle on the same code, and the kill reported it as a hook that answered too
-// late. The delay is wall time this process spends blocked, not busy, so it loads nothing while the other test files run.
+// sessions and suites at once delays it. The delay is set on the guards' own clock (late), which is all a slow start
+// changes for them: they start that far past their budget, are cut at their first check, and the subagent's call is
+// refused by the deadline, for processor time a slow start does not stretch. It used to be wall time, a real process
+// blocked for HOST_TIMEOUT + 500 ms under the HANG_STOP kill, and that made it the one case here with no wall-clock
+// headroom: a full run killed it at 120 s while it passed twice alone in under 11 s (#1413). Load did not order those
+// outcomes — the run that killed it had a peak one-minute load average of 32.84, and an earlier passing run of the same
+// case 49.21 — so no load figure explains a kill and none bounds one; this case now spends no wall clock to be killed in.
 test('a hook whose start a loaded machine delays past the host timeout still shows the guards\' work bounded', async (t) => {
   const dir = project(t);
   symlinkSync('.', path.join(dir, 'l'));
   const words = Array.from({ length: 20 }, (_, i) => path.join(...Array(1900).fill('l'), `w${i}`));
-  const slow = { ...SHORT, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${SLOW_START}`.trim(), SLOW_START_MS: String(HOST_TIMEOUT + 500) };
-  const result = await run(subagent(dir, 'Bash', `rm ${words.join(' ')}`), slow);
-  assert.ok(result.took > HOST_TIMEOUT, `the start was delayed past the host timeout: ${Math.round(result.took)} ms`);
+  const result = await run(subagent(dir, 'Bash', `rm ${words.join(' ')}`), late(HOST_TIMEOUT + 500));
+  assert.equal(result.status, 2, `the guards started past their budget: ${result.stderr}`);
+  assert.match(result.stderr, /the guards could not finish reading this command in time/u);
   inTime(result, 'a start delayed past the host timeout');
 });
 

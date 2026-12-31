@@ -301,10 +301,9 @@ function feedbackOnMachine(activeIn, cwd) {
 // plugin's lib/ that holds the words' command group, such as `pr.mjs`: with it the group word may be left out, as a
 // script that calls its command table writes them (`commands.pr.run(['signoff'])`). The name and the words may come in
 // either order, as a script may list its words before its import. A word ends where a hyphen does not go on, so
-// `signoff-status` is not `signoff`. The text names for textDenial. `sequence` is the words' pattern alone, which a
-// rule's check of text piped into a shell also reads.
+// `signoff-status` is not `signoff`. The text names for textDenial.
 const WORD_GAP = "[\\s'\"`,]+";
-export const sequence = (words) => new RegExp(`(?<![\\w-])${words.join(WORD_GAP)}(?![\\w-])`, 'u');
+const sequence = (words) => new RegExp(`(?<![\\w-])${words.join(WORD_GAP)}(?![\\w-])`, 'u');
 export const namesCall = (text, words, module = null) => (/\baidrian\b|\bcli\.mjs\b/u.test(text) && sequence(words).test(text)) ||
   (module !== null && new RegExp(`(?<![\\w.-])${module.replace('.', '\\.')}\\b`, 'u').test(text) && (words.length < 2 || sequence(words.slice(1)).test(text)));
 

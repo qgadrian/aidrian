@@ -387,6 +387,8 @@ test('a shell fed text refuses a sign-off and runs `signoff-status`, whose hyphe
   const cwd = project(t);
   assert.equal(check('echo "aidrian pr signoff 9 --last" | bash', { cwd }), REASON);
   assert.equal(check('echo "aidrian pr signoff-status 9" | bash', { cwd }), null);
+  // Commas and quotes between the words are a script's data in a shell, not a command, so JSON that lists them runs.
+  assert.equal(check(`cat <<'EOF' | bash\njq -n '["pr", "signoff"]'\nEOF`, { cwd }), null);
 });
 
 // A subagent has no answer route: it is told to hand the question to its dispatcher, rather than retry.

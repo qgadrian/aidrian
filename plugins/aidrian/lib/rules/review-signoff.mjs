@@ -30,7 +30,7 @@ import { findProject } from '../project.mjs';
 import { givenRepo, namesChange, originRepo, remoteRepos, repoName } from '../remotes.mjs';
 import { droveRun } from '../run-driver.mjs';
 import { readUnattendedMark } from '../unattended-mark.mjs';
-import { namesCall, scriptNames, sequence, textDenial, textReason as sharedTextReason, textRoute, unreadable } from './product-feedback-answer.mjs';
+import { namesCall, scriptNames, textDenial, textReason as sharedTextReason, textRoute, unreadable } from './product-feedback-answer.mjs';
 import { readTranscript, transcriptAnswers } from './review-extend.mjs';
 
 // What every in-session ask route says, as a clause and as a sentence: a Human away from the session, such as on a
@@ -268,8 +268,10 @@ export const textReason = (denied) => sharedTextReason(denied, TEXT_ROUTE, 'reco
 // Whether one command's words name a sign-off call: aidrian, then `pr signoff`, as words or a script's list of them,
 // or `signoff` after the plugin's pr.mjs, whose command table holds it.
 const namesSignoff = (text) => namesCall(text, ['pr', 'signoff'], 'pr.mjs');
-// Built at each call: product-feedback-answer.mjs and this file import each other, so `sequence` is not yet set at load.
-const pipedSignoff = (text) => sequence(['pr', 'signoff']).test(text);
+// Shell words split on whitespace alone: the shared matcher's commas and quotes read a script's word list, and in a
+// shell they are data, as in `jq -n '["pr", "signoff"]'`.
+const PIPED_SIGNOFF = /(?<![\w-])pr\s+signoff(?![\w-])/u;
+const pipedSignoff = (text) => PIPED_SIGNOFF.test(text);
 
 // Whether a walked command's program is a word the shell builds at run time.
 const dynamicProgram = ({ program, args }) => /[$`]/u.test(program) || (program === '' && args.length > 0);

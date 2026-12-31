@@ -12,8 +12,7 @@ Take a project from no aidrian setup to a checked one, or, on a set-up project, 
 It writes no project file itself: `harness-librarian` makes every setup write; in step 6, the fix table's owner.
 It never commits, pushes, opens a pull request, or files an issue.
 It never sets `AIDRIAN_ALLOW_MAIN_WRITE` or adds a `git.mainCheckout.allowWrites` entry. No dispatch passes a model or effort.
-When a librarian dispatch returns `blocked`, such as a config guard denying a config write,
-print the exact config.json or `.aidrian.local.json` lines for the Human, and go on.
+Each local-file entry a librarian returns, and a `blocked` dispatch's config lines, is a pending edit for step 5; go on.
 
 The project root is `git rev-parse --show-toplevel`. The plugin root is this skill's folder plus `../..`, absolute.
 Run `aidrian` and `aidrian-knowledge` from the PATH, else from `<plugin root>/bin/`.
@@ -43,14 +42,14 @@ with their fixes, and say to run this skill again from a task worktree (`aidrian
 ## 2. Ask
 
 Take each answer the request gives as given. Ask only the missing ones, one at a time:
-AskUserQuestion in Claude Code, one question in the reply in Codex and on OpenCode.
+AskUserQuestion in Claude Code, else one question in the reply.
 
 | Question | Holds when | Choices, default | Where the answer goes |
 | --- | --- | --- | --- |
 | Q1 Tracker | `aidrian-knowledge tags` lists `issue_tracker`. Linear: config.json has `tracker` | Linear with its workspace URL, team key, and team name; GitHub Issues with `owner/repo`; or none | Conventions: a doc tagged `issue_tracker`, through `knowledge-update`. Linear also: config.json `tracker`, step 3 brief. None: no doc. |
 | Q2 Review bot | R4 ok | Does the Codex GitHub connector review this repository's pull requests? Default yes | No: `github.reviewer: null`. Yes: nothing written; R4 counts as confirmed. |
 | Q3 Docs folder | R2 ok | A folder of Markdown docs; default `docs` when it holds `.md` files; or none | `aidrian-knowledge init <folder>`. None: new docs go to `docs/knowledge/`. Never a config key. |
-| Q4 Names | config.json or `.aidrian.local.json` sets `names` | Two names and a scope, asked as written below; default `the Human` and the host's name | Team: config.json `names`. One developer: the git-ignored `.aidrian.local.json`. Default: nothing written. |
+| Q4 Names | config.json or `.aidrian.local.json` sets `names` | Two names and a scope; default `the Human` and the host's name | Team: config.json `names`. One developer: the git-ignored `.aidrian.local.json`. Default: nothing written. |
 | Q7 Working style | config.json sets `decisions.maxMode` | As `references/recipes.md` asks it; default none | That file |
 | Q5 Main-checkout guard | config.json has `git.mainCheckout.guard: true`, or Q7 is hands-on (yes) | Turn it on? Default no | `git.mainCheckout.guard: true`, the last write of the run. |
 | Q6 Team install, Claude Code only | `.claude/settings.json` has both keys of the setup block | Commit `.claude/settings.json` so Claude Code offers the plugin to everyone? Default yes | The settings block of `references/setup-files.md`. In Codex, not asked: the report prints that file's Codex install link. |
@@ -94,8 +93,9 @@ In this order, printing each label in backticks as is, at the start of its own l
 5. `git status --porcelain`, and the commit to make:
    `chore(aidrian): set up the project folder and first knowledge docs`. When the guard was written in the main checkout,
    say the Human makes that commit from a terminal before creating any task worktree.
+6. The line `Pending edits:`, then each one's file in the main checkout and exact lines, whatever its status; else `none`.
 
-**Done when** the report has all five parts.
+**Done when** the report has all six parts.
 
 ## 6. Check a set-up project
 

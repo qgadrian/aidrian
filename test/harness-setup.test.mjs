@@ -119,6 +119,10 @@ test('only the Human runs the skill, and its report prints the labels the onboar
   const report = skill.slice(skill.indexOf('## 5. Report onboarding'), skill.indexOf('## 6.'));
   assert.match(report, /never bold, rename, or merge it/u);
   for (const label of ['Docs written:', 'Docs skipped:']) assert.ok(report.toLowerCase().includes(`the line \`${label.toLowerCase()}\``), label);
+  // A subagent may not write the machine's local file, so the names it returns reach the Human through the report.
+  assert.match(report, /The line `Pending edits:`, then each one's file in the main checkout and exact lines, whatever its status/u);
+  assert.match(skill, /Each local-file entry a librarian returns, and a `blocked` dispatch's config lines, is a pending edit for step 5/u);
+  assert.match(read('plugins/aidrian/skills/harness-setup/references/dispatches.md'), /a developer's own names never written but returned in the result as a pending\n\s+edit/u);
   const graders = read('plugins/aidrian/evals/harness-setup-onboard/graders/written.md');
   assert.match(graders, /pattern: 'Docs written:'/u);
 });

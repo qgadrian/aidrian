@@ -141,10 +141,14 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
   if (switches.length === 0 && !erases) return null;
   const { files, names, globs, interpreted = [] } = writeTargets(input);
   const local = project.paths.local;
-  // A file-edit tool is also judged by the file a link on disk leads to; Bash, by the name it spells.
-  const isLocal = (file) => path.basename(file).toLowerCase() === local || (!isBash && !opaque && path.basename(canonical(file)).toLowerCase() === local);
-  const targets = files.filter(isLocal);
   const locals = configFiles(project).filter((file) => path.basename(file) === local).map((file) => [file]);
+  // A file-edit tool is also judged by identity with each local file the project reads: the path its links resolve to,
+  // and, for a file on disk, the same device and inode, so a link to it, the file a link of its name leads to, and a
+  // hard link under another name all count. Bash is judged by the name it spells.
+  const guarded = isBash || opaque ? [] : locals.map(([file]) => [file, foldCase(canonical(file))]);
+  const isLocal = (file) => path.basename(file).toLowerCase() === local
+    || guarded.some(([at, real]) => foldCase(canonical(file)) === real || sameFile(file, at));
+  const targets = files.filter(isLocal);
   const seen = linkWalk(input);
   const linked = (glob) => glob.unsure === false && locals.some(([file]) => globLinksTo(glob, canonical(file), seen));
   // A write that names no key is judged by the folder a glob is spelled in, with no walk of the links on disk, so a

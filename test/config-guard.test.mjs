@@ -891,6 +891,22 @@ test('every file-edit call a subagent or an unattended main session aims at the 
   assert.equal((await run(subagent(dir, 'Bash', { command: `cat ${LOCAL_NAME}` }))).status, 0, 'a Bash cat');
 });
 
+test('a file-edit call is judged by identity with the local file: its backing file behind a link and a hard link count; another file runs', (t) => {
+  const { dir } = project(t, { version: 1 });
+  const L = LOCAL_NAME;
+  const backing = path.join(dir, 'machine-settings.json');
+  writeFileSync(backing, `${JSON.stringify({ handoff: { maxTokens: 0 } })}\n`);
+  symlinkSync(backing, path.join(dir, L));
+  linkSync(backing, path.join(dir, 'hard.json'));
+  writeFileSync(path.join(dir, 'other.json'), '{}\n');
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const ask = (file) => machineSwitchWriteDenial(subagent(dir, 'Write', { file_path: file, content: '{}' }), found, config)?.match ?? null;
+  assert.equal(ask('machine-settings.json'), `changes ${L}`, 'the backing file a link of its name leads to');
+  assert.equal(ask('hard.json'), `changes ${L}`, 'a hard link under another name');
+  assert.equal(ask('other.json'), null, 'an unrelated file');
+});
+
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {
   const { dir } = project(t, { version: 1 });
   const state = stateDir(findProject(dir));

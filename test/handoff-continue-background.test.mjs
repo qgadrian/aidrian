@@ -130,6 +130,9 @@ function fakeRun({ name = 'harness-handoff', own, others = [], start = null, lag
 
 // Why a Claude Code start the gate passed no judged folder starts nothing.
 const NO_JUDGED = 'the gate passed no folder its project check and push preflight judged, so no folder is known to start the new one in';
+// The reasons Claude Code's folder lookup gives when it names no folder, which the fallback carries in place of NO_JUDGED.
+const NO_LISTING = '`claude agents --json` did not answer, so the folder of this session is unknown';
+const UNLISTED = '`claude agents --json` does not list the folder of this session';
 // The folder a direct start is passed, as the gate passes it: the adapter's own startFolder answer through `run`.
 const judgedFolder = (setting, run) => adapterFolder({ session: SESSION, env: setting.env, run });
 
@@ -721,7 +724,7 @@ test('the new session never starts in the brief\'s worktree, whatever config and
   const unplaced = fakeRun({ own: undefined });
   const result = gate(setting, { run: unplaced.run });
   // This session's first start still owns the work, so no clear is armed beside it.
-  assert.deepEqual(result.out.slice(0, 2), ['continue: none', `fallback: no background session started, since ${NO_JUDGED}; ${busyLine()}`]);
+  assert.deepEqual(result.out.slice(0, 2), ['continue: none', `fallback: no background session started, since ${UNLISTED}; ${busyLine()}`]);
   assert.deepEqual(bgCalls(unplaced.calls), []);
   assert.equal(readArmed(setting.store, SESSION), null);
 });
@@ -748,7 +751,7 @@ test('a start that fails goes on by the clear route with the reason and records 
   const missing = gate(setting, { run: fakeRun({ own: setting.dir }).run, env: { ...setting.env, PATH: `relative/bin${path.delimiter}${path.delimiter}.` } });
   assert.deepEqual(missing.out.slice(0, 2), ['continue: clear', 'fallback: no background session started, since `claude` is not on PATH, in an absolute folder; this handoff goes on by the clear route']);
   const unplaced = fakeRun({ own: undefined });
-  assert.deepEqual(gate(setting, { run: unplaced.run }).out.slice(0, 2), ['continue: clear', `fallback: no background session started, since ${NO_JUDGED}; this handoff goes on by the clear route`]);
+  assert.deepEqual(gate(setting, { run: unplaced.run }).out.slice(0, 2), ['continue: clear', `fallback: no background session started, since ${UNLISTED}; this handoff goes on by the clear route`]);
   assert.deepEqual(bgCalls(unplaced.calls), []);
 
   // A start that timed out but did start: the listing shows it, so it is held to its floor and reported.
@@ -2705,12 +2708,54 @@ test('a session whose folder is in another project starts nothing there from thi
   assert.deepEqual(storeFiles(fresh).filter((name) => /^(?:continued|from|started|claim)-/u.test(name)), [], 'no kept copy, floor, record or claim');
 });
 
+// The project is found from the folder's real path: a symlink in this project into a sibling project of the same
+// repository is the sibling's, whose settings never allowed the route, however the path reads.
+test('a session whose folder is a symlink into a sibling project starts nothing from this project\'s settings', (t) => {
+  const setting = setup(t, { mode: 'auto' });
+  const sibling = path.join(setting.dir, 'sibling');
+  mkdirSync(path.join(sibling, '.aidrian'), { recursive: true });
+  mkdirSync(path.join(sibling, 'sub'));
+  writeFileSync(path.join(sibling, '.aidrian/config.json'), JSON.stringify({ version: 1 }));
+  const link = path.join(setting.dir, 'link');
+  symlinkSync(path.join(sibling, 'sub'), link);
+  passCheck(setting);
+  const { run, calls } = fakeRun({ own: link });
+  const result = gate(setting, { run });
+  assert.equal(result.out[0], 'continue: clear', result.out.join('\n'));
+  assert.equal(result.out[1], `fallback: no background session started, since the folder ${link}, where the host starts the new session, is not in this project, whose settings allowed the background route; this handoff goes on by the clear route`);
+  assert.deepEqual(bgCalls(calls), [], 'no start');
+});
+
+// A linked worktree of this project whose own config names another state folder opens another continuation store: the
+// new session would never read the chain floor the gate records, so nothing starts there.
+test('a session whose folder opens another continuation store than the gate\'s starts nothing', (t) => {
+  const setting = setup(t, { mode: 'auto' });
+  const linked = path.join(setting.root, 'linked');
+  // process-proof: the start folder must be a real linked worktree, which the gate's project lookup reads as this project.
+  setting.git('worktree', 'add', '-q', '-b', 'linked', linked);
+  const config = JSON.parse(readFileSync(path.join(linked, '.aidrian/config.json'), 'utf8'));
+  writeFileSync(path.join(linked, '.aidrian/config.json'), JSON.stringify({ ...config, state: { dir: path.join(setting.root, 'other-state') } }));
+  passCheck(setting);
+  const { run, calls } = fakeRun({ own: linked });
+  const result = gate(setting, { run });
+  assert.equal(result.out[0], 'continue: clear', result.out.join('\n'));
+  assert.equal(result.out[1], `fallback: no background session started, since the folder ${linked}, where the host starts the new session, opens another continuation store than this gate's, so the new session would never read the chain floor it records; this handoff goes on by the clear route`);
+  assert.deepEqual(bgCalls(calls), [], 'no start');
+  // The same worktree naming the gate's own store starts there.
+  writeFileSync(path.join(linked, '.aidrian/config.json'), JSON.stringify(config));
+  writeFileSync(setting.file, brief().replace('Ship it.', 'Ship it now.'));
+  passCheck(setting);
+  const same = fakeRun({ own: linked });
+  assert.equal(gate(setting, { run: same.run }).out[0], 'continue: background');
+  assert.equal(bgCalls(same.calls)[0]?.cwd, linked);
+});
+
 // When the host cannot say which folder the new session starts in, the preflight answers unknown: the folder the gate
 // runs in may be another repository than the one the new session pushes from, so it is never judged in its place. The
 // start is then passed no folder, and the adapter never reads one of its own: no folder passed the project check and
 // the preflight, so nothing starts, and the handoff goes on by the clear route.
 test('the push preflight answers unknown when the host cannot name the new session\'s folder, never judges the gate\'s folder instead, and starts nothing', (t) => {
-  for (const [label, first] of [['a listing that fails', { status: 1, stdout: '', stderr: 'boom' }], ['a listing without this session', { status: 0, stdout: '[]', stderr: '' }]]) {
+  for (const [label, first, why] of [['a listing that fails', { status: 1, stdout: '', stderr: 'boom' }, NO_LISTING], ['a listing without this session', { status: 0, stdout: '[]', stderr: '' }, UNLISTED]]) {
     // The gate's folder pushes to a remote the settings refuse.
     const setting = setup(t, { mode: 'auto' });
     const { env } = preflighted(t, setting, { settings: ONLY_OTHER });
@@ -2726,7 +2771,7 @@ test('the push preflight answers unknown when the host cannot name the new sessi
     };
     const result = gate(setting, { run, env });
     assert.equal(result.out[0], 'continue: clear', `${label}: ${result.out.join('\n')}`);
-    assert.equal(result.out[1], `fallback: no background session started, since ${NO_JUDGED}; this handoff goes on by the clear route`, label);
+    assert.equal(result.out[1], `fallback: no background session started, since ${why}; this handoff goes on by the clear route`, `${label}: the fallback names which read failed`);
     assert.deepEqual(bgCalls(calls), [], `${label}: no start`);
     assert.equal(calls.filter((call) => call.args[0] === 'agents').length, 1, `${label}: the start read no listing of its own`);
   }
@@ -3033,6 +3078,8 @@ test('on OpenCode every continue: none after a start whose outcome is unknown sa
     ['a compaction the host did not take', () => {}, { override: 'compact', answers: { compact: { ok: false, reason: 'refused', sent: false } } }, /the host did not compact this session \(refused\)/u],
     ['a confined issue session', (setting) => assert.ok(markUnattended(OC_SESSION, { root: setting.dir, env: openCodeEnv(setting), tags: { project: 'launch', issue: 'ENG-1' } })), {}, /^fallback: a confined issue session starts no continuation/u],
     ['a session another project\'s gate started', (setting) => assert.ok(markUnattended(OC_SESSION, { root: other.dir, env: openCodeEnv(setting) })), {}, /was started by a handoff gate of the project in/u],
+    // The store turned refused after the start, its folder now writable by every user: its kept claim is still read.
+    ['a store refused after the start', (setting) => chmodSync(setting.store.dir, 0o777), {}, /writable by every user/u],
   ];
   for (const [label, change, { override, answers }, pattern] of cases) {
     await t.test(label, (t) => {
@@ -3053,6 +3100,14 @@ test('on OpenCode every continue: none after a start whose outcome is unknown sa
   const none = openCodeGate(plain, { run: serviceRun({ own: plain.dir }).run });
   assert.equal(none.out[0], 'continue: none');
   assert.ok(!none.out[1].endsWith(OWNED_ELSEWHERE), none.out[1]);
+  // A refused store that holds no claim or start record of this session is a plain exit too.
+  const loose = setup(t);
+  passCheck(loose);
+  chmodSync(loose.store.dir, 0o777);
+  const refused = openCodeGate(loose, { run: serviceRun({ own: loose.dir }).run });
+  assert.equal(refused.out[0], 'continue: none', refused.out.join('\n'));
+  assert.match(refused.out[1], /writable by every user/u);
+  assert.ok(!refused.out[1].endsWith(OWNED_ELSEWHERE), refused.out[1]);
 });
 
 test('the start granter issues only a create and prompts, for the one session it first names', () => {
@@ -3077,7 +3132,7 @@ test('on OpenCode a service the gate cannot reach starts nothing, says which rea
   const absent = { ok: false, reason: 'absent', sent: false };
   const { run, calls } = serviceRun({ own: setting.dir, answers: { session: absent, active: absent, create: absent, prompt: absent } });
   const result = openCodeGate(setting, { run });
-  assert.deepEqual(result.out, ['continue: none', 'fallback: no background session started, since the gate passed no folder its push preflight judged, so no folder is known to start the new one in; a person resumes the brief'],
+  assert.deepEqual(result.out, ['continue: none', 'fallback: no background session started, since the service did not answer which folder it records this session in (absent); a person resumes the brief'],
     'no clear route to fall back to on this host');
   assert.ok(!calls.some((call) => ['create', 'prompt'].includes(call.op)), 'nothing was asked to start');
   assert.equal(readStarted(setting.store, OC_SESSION), null, 'no start recorded');

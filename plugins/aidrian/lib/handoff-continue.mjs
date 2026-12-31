@@ -36,7 +36,7 @@
 // that lists a route; the agent gate hook loads it on every host, through lib/handoff-guard.mjs, for baseBranchConfig.
 
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
+import { lstatSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
@@ -284,7 +284,7 @@ export function continueBrief(brief, { override, chainOf, env = process.env, cwd
       return refuse('another session\'s handoff gate is starting a background session, and until the host lists that session\'s id, this one cannot be told apart from it and has no chain floor to hold a brief to; run this again in a few minutes, after the start, or a person resumes the brief');
     }
     const host = detectHost({ env });
-    const settled = (result) => settle(result, { host, store, session: known ? session : null, found, owned });
+    const settled = (result) => settle(result, { host, store, session: known ? session : null, found, owned, env, home });
     // Before any route: an issue's session arms no clear and starts no background session, whatever --route says.
     const confined = confinedIssue(mark);
     if (confined) return settled(none(confined));
@@ -300,16 +300,35 @@ export function continueBrief(brief, { override, chainOf, env = process.env, cwd
 // may own its work, whichever check refused: one that already ends with OWNED_ELSEWHERE stays; any other first reads
 // this session's launch claim and start record (ownedNow), and a claim that holds, a start record that cannot be read,
 // or a live one the hold did not pass as ended (`owned.passed`) turns it into that line, with its reason kept where the
-// line names a record. With no session id, or a store the gate refuses, which keeps no claim or record, there is no
-// such owner to read. Every other answer passes as it is.
-function settle(result, { host, store, session, found, owned }) {
+// line names a record. With no session id there is no such owner to read. A store the gate refuses now may have held a
+// claim or a start record before it was refused, as one whose folder became writable by every user, or whose
+// checkouts git could not list this time: its files are still read, for this answer alone and with no write, and one
+// that cannot be read while the store's folder is there counts as an owner. A store whose folder is not there holds
+// none. Every other answer passes as it is.
+function settle(result, { host, store, session, found, owned, env, home }) {
   if (result?.out?.[0] !== 'continue: none') return result;
   const line = result.out[1] ?? '';
-  if (line.endsWith(OWNED_ELSEWHERE) || !session || store.refused) return result;
+  if (line.endsWith(OWNED_ELSEWHERE) || !session) return result;
+  const view = store.refused ? readView(store) : store;
+  if (!view) return result;
   const why = line.startsWith('fallback: ') ? line.slice('fallback: '.length) : 'no continuation runs';
   const slug = slugOf(found.path);
   const named = SLUG.test(slug) && !hasControl(found.path) ? slug : 'of this handoff';
-  return ownedNow({ handoff: host.capabilities.handoffContinue, store, session, slug: named, why, passed: owned.passed }) ?? result;
+  return ownedNow({ handoff: host.capabilities.handoffContinue, store: view, session, slug: named, why, passed: owned.passed, readOnly: Boolean(store.refused), env, home }) ?? result;
+}
+
+// A refused store as settle reads it: the same store with no refusal, or null when its folder is not there, so no
+// claim or start record can be in it. Only the read-only ownership reads take it (ownedNow's `readOnly`).
+function readView(store) {
+  return lstatOk(store.dir) ? Object.freeze({ ...store, refused: null }) : null;
+}
+
+// Whether the start record `earlier` of `session` owns its work: a live record, unless it is `passed`, the record the
+// hold of this run passed as ended, or one of a project run's issue sessions the session started as the run's current
+// driver (run-driver.mjs drivenRunStart), which never takes the driver's work over. A read that throws owns it.
+function ownsWork(earlier, { session, passed, env, home }) {
+  if (!earlier || isDeepStrictEqual(earlier, passed)) return false;
+  return safely(() => drivenRunStart(session, earlier, { env, home })) !== true;
 }
 
 // The gate's steps 2 to 5 on a brief that resolved, once any earlier marker of `session` is gone. `routed` is
@@ -352,7 +371,7 @@ function decide({ found, store, session, routed, host, chainOf, env, now, run, w
   }
 
   sweep(store, now);
-  const ready = { host, found, slug, chain, hash, store, session, now };
+  const ready = { host, found, slug, chain, hash, store, session, now, env, home };
   if (route === 'background') return startInBackground({ ...ready, maxChain: limit, mode: routed.mode, models: routed.models, env, run, wait, cwd, home, root, mark, owned });
   if (route === 'compact') return compactInPlace({ ...ready, fallback, env, run });
   return armed({ ...ready, route, fallback });
@@ -419,14 +438,14 @@ function compactInPlace({ host, found, slug, hash, session, fallback, env, run }
 
 // Arms `route` for `session` and returns its lines: `continue: <route>`, the `fallback:` line when the handoff asked for
 // another route, and the `say:` line.
-function armed({ host, found, slug, chain, hash, store, session, now, route, fallback, confirmedEnded }) {
+function armed({ host, found, slug, chain, hash, store, session, now, route, fallback, confirmedEnded, env, home }) {
   const publish = () => arm(store, { route, session, brief: found.path, slug, chain, sha256: hash }, { now });
   // Keep the ownership reads and publication together. Host-specific advice is formatted after unlocking.
   const result = route !== 'clear' ? { file: publish() } : withLaunchLock(store, () => {
     const busy = launchBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
     if (busy) return { busy };
     const { earlier, unread } = priorStart(store, session);
-    if (unread || (earlier && !isDeepStrictEqual(earlier, confirmedEnded))) return { earlier, unread };
+    if (unread || ownsWork(earlier, { session, passed: confirmedEnded, env, home })) return { earlier, unread };
     return { file: publish() };
   });
   if (result?.busy || result?.unread || result?.earlier) return refusedLines({ handoff: host.capabilities.handoffContinue, held: result, slug });
@@ -473,7 +492,7 @@ function armed({ host, found, slug, chain, hash, store, session, now, route, fal
 // nothing is armed, and the line says how to find and stop it (`findLine`). Whatever surely did not start goes on by
 // the clear route where the host has it (byClear); where it cannot arm one, the `continue: none` first names a session
 // that may own the work, by a claim that holds or a live start record, as every one does (settle). A start folder outside the project whose
-// settings allowed the route starts nothing (inProject). A session a project run started for an issue starts none: every
+// settings allowed the route, or that opens another continuation store, starts nothing (outsideProject). A session a project run started for an issue starts none: every
 // host's project start is confined, so its continuation would run outside its clone and sandbox; it pushes its work and
 // records its result instead (confinedIssue). No continuation carries an issue's tags.
 function startInBackground(ready) {
@@ -521,11 +540,15 @@ function startInBackground(ready) {
   const place = safely(() => handoff.startFolder?.({ session, env, run }));
   const start = typeof place?.cwd === 'string' && path.isAbsolute(place.cwd) ? place : undefined;
   // The settings that allowed this route are the project's the command ran in; a folder of another project, whose own
-  // settings may refuse it, gets no unattended session from them. Its linked worktrees share its main checkout.
-  if (start && !inProject(start.cwd, root)) {
+  // settings may refuse it, gets no unattended session from them. Its linked worktrees share its main checkout, and must
+  // open this gate's store too.
+  const outside = start ? outsideProject(start.cwd, root, store, env) : null;
+  if (outside) {
     const named = hasControl(start.cwd) ? 'the folder the host starts the new session in' : `the folder ${start.cwd}, where the host starts the new session,`;
-    return fallBack(`no background session started, since ${named} is not in this project, whose settings allowed the background route`);
+    return fallBack(`no background session started, since ${named} ${outside}`);
   }
+  // Why the host could not name the folder, its own read's reason, which the start reports in place of a generic one.
+  const unjudged = !start && typeof place?.problem === 'string' && !hasControl(place.problem) ? place.problem : undefined;
   const push = start ? pushPreflight({ cwd: start.cwd, env, host, session }) : { answer: 'unknown' };
   if (push.answer === 'denied') return fallBack(`no background session started, since ${push.message}`);
   const kept = keepBrief(store, found.bytes, hash);
@@ -540,7 +563,7 @@ function startInBackground(ready) {
     // `authorize`, the grant a host's service write needs: the start's create and prompts for the one session it
     // creates, which only the host names (startGranter), and the stop's for the started session alone (granter).
     // `attempt`, the id of the claim the hold took, new for each attempt, so a host that derives its ids makes new ones.
-    launch: (hold, identify, attempt) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, attempt, run, wait, start, asked, authorize: startGranter(env) }),
+    launch: (hold, identify, attempt) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, attempt, run, wait, start, unjudged, asked, authorize: startGranter(env) }),
     stop: (id) => handoff.stopBackground?.({ id, env, run, authorize: granter(env, id, { fixed: true }) }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
@@ -583,44 +606,83 @@ function startInBackground(ready) {
   if (held.outcome === 'uncertain') return uncertain({ handoff, slug, problem: held.problem });
   if (held.outcome === 'none') {
     // A start that failed before its hold never read the start record: a session it names still owns the work, unless
-    // the hold passed it because the host listed that session as ended.
+    // the hold passed it because the host listed that session as ended, or it is an issue start of the run this session
+    // drives (ownsWork).
     const { earlier: live, unread } = held.ended ? {} : priorStart(store, session);
     if (unread) return unreadStart(unread, slug);
-    if (live) return elsewhere(`no background session started, since ${held.problem}; ${owner(handoff, live, slug)}`);
+    if (ownsWork(live, { session, env, home })) return elsewhere(`no background session started, since ${held.problem}; ${owner(handoff, live, slug)}`);
     return fallBack(`no background session started, since ${held.problem}`);
   }
   return unheld({ handoff, ...held, slug, fallBack });
 }
 
-// Whether the folders `one` and `other` are one, by their real paths in the case the disk folds to.
+// Whether the folders `one` and `other` are one, by filesystem identity (folderIdentity): a case-folded comparison of
+// text would take two folders a case-sensitive volume keeps apart for one.
 function sameFolder(one, other) {
   if (typeof one !== 'string' || typeof other !== 'string') return false;
-  const [a, b] = [one, other].map((dir) => resolvedPath(dir) ?? dir);
-  return foldCase(a) === foldCase(b);
+  const [a, b] = [one, other].map(folderIdentity);
+  return a !== null && a === b;
 }
 
-// Whether `folder` is in the project whose main checkout is `root`: the project found from it, in that checkout or one of
-// its linked worktrees, has the same main checkout. A folder no project can be read from is in none.
-function inProject(folder, root) {
-  const there = safely(() => projectAt(folder));
-  return Boolean(there) && sameFolder(there.checkouts.at(-1), root);
+// The identity of the folder `dir`: the device and inode of its nearest part that exists, through every symlink, and
+// the names below it, exactly as spelled, for a folder not made yet, such as a store before its first write. null for a
+// path through a symlink that leads nowhere, or one the disk cannot read. A disk that reports no inode, as some Windows
+// disks do, gives the real path in the case it folds to.
+function folderIdentity(dir) {
+  const tail = [];
+  for (let current = path.resolve(dir); ; current = path.dirname(current)) {
+    try {
+      const stat = statSync(current, { bigint: true });
+      const here = stat.ino === 0n ? foldCase(realpathSync(current)) : `${stat.dev}:${stat.ino}`;
+      return [here, ...tail].join('/');
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || lstatOk(current) || path.dirname(current) === current) return null;
+      tail.unshift(path.basename(current));
+    }
+  }
+}
+
+function lstatOk(file) {
+  try {
+    lstatSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Why a session started in `folder` gets no unattended start from this gate, or null when it may: `folder` must be in the
+// project whose main checkout is `root`, and a session started there must open `store`, the continuation store whose
+// floors and records this gate writes. The project is found from the folder's real path, never the path as spelled,
+// which a symlink into a sibling project would read as this one, and must have the same main checkout; its own config,
+// under `env`, must name the same store, as two linked worktrees with their own `origin` may not. A folder no project or
+// config can be read from is in none.
+function outsideProject(folder, root, store, env) {
+  const real = resolvedPath(folder);
+  const there = real === null ? null : safely(() => projectAt(real));
+  if (!there || !sameFolder(there.checkouts.at(-1), root)) return 'is not in this project, whose settings allowed the background route';
+  const opens = safely(() => stateDir(there, { config: loadConfig(there).config, env }));
+  if (typeof opens === 'string' && sameFolder(storePath(opens), store.dir)) return null;
+  return 'opens another continuation store than this gate\'s, so the new session would never read the chain floor it records';
 }
 
 // The lines of a fallback where a session other than this one may own the work, or null when none can: a claim on a
 // start that holds, as one an earlier start whose outcome is unknown kept, or a live start record, unless it is
-// `passed`, the record the hold of this run passed as ended. `why` is the fallback's reason, which every line keeps first.
-function ownedNow({ handoff, store, session, slug, why, passed }) {
+// `passed`, the record the hold of this run passed as ended, or a project run's issue start (ownsWork). `why` is the
+// fallback's reason, which every line keeps first. `readOnly` reads the claim without settling a released one, which
+// writes: a released claim then still counts.
+function ownedNow({ handoff, store, session, slug, why, passed, readOnly = false, env, home }) {
   const after = (lines) => ({ ...lines, out: [lines.out[0], `fallback: ${why}; ${lines.out[1].slice('fallback: '.length)}`] });
   let busy;
   try {
-    busy = launchBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
+    busy = (readOnly ? claimBusy(store, session) : launchBusy(store, session)) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
   } catch {
     busy = 'unknown';
   }
   if (busy) return after(refusedLines({ handoff, held: { busy }, slug }));
   const { earlier, unread } = priorStart(store, session);
   if (unread) return after(unreadStart(unread, slug));
-  if (earlier && !isDeepStrictEqual(earlier, passed)) return elsewhere(`${why}; ${owner(handoff, earlier, slug)}`);
+  if (ownsWork(earlier, { session, passed, env, home })) return elsewhere(`${why}; ${owner(handoff, earlier, slug)}`);
   return null;
 }
 

@@ -319,7 +319,9 @@ test('a session the service already holds under the start\'s id in another folde
 
 test('a service the start cannot reach names no folder, and an answer the command line did not give is none', () => {
   const { run, calls } = serviceRun({ session: { ok: false, reason: 'absent', sent: false } });
-  assert.equal(startFolder({ session: OWN, env: {}, run }), null);
+  assert.deepEqual(startFolder({ session: OWN, env: {}, run }), { problem: 'the service did not answer which folder it records this session in (absent)' }, 'which read failed');
+  const relative = serviceRun({ session: { ok: true, id: OWN, directory: 'relative/folder', busy: null, idle: null } });
+  assert.deepEqual(startFolder({ session: OWN, env: {}, run: relative.run }), { problem: 'the service records no absolute folder of plain text for this session' }, 'an answer with no usable folder says so');
   assert.deepEqual(calls.map((call) => call.op), ['session']);
   // A command line that printed nothing it can read is no answer, and may have sent its request.
   assert.deepEqual(serviceCallSync('active', {}, { env: {}, run: () => ({ status: null, stdout: '', error: { code: 'ETIMEDOUT' } }) }), { ok: false, reason: 'no-answer', sent: true });

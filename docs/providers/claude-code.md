@@ -460,7 +460,8 @@ folder's remote; `startBackground` then starts there from that same listing, and
 that listing does not answer or does not list the session's folder, or the folder is not there, the preflight answers
 `unknown`, and the gate never judges its own folder in its place; with no folder from `startFolder`, `startBackground`
 starts nothing and reads no listing of its own, and the handoff goes on by the clear route, since no other folder passed
-the project check and the preflight.
+the project check and the preflight. Its fallback line names which read failed, `startFolder`'s own reason: a listing
+that did not answer, or one that does not list the folder of this session.
 In a folder that is not there, `claude` cannot run (`ENOENT`), so nothing starts, the gate removes its pending mark, and
 the handoff goes on by the clear route:
 

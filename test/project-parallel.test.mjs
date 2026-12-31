@@ -488,6 +488,29 @@ test('a project handoff without machine consent starts no background driver', (t
   assert.equal(fx.rows().some((row) => row.event === 'driver'), false);
 });
 
+// An issue session the driver started is no successor of the driver: an exit before the background hold, whether it
+// prints continue: none or arms a clear, keeps the driver working rather than stop it as owned elsewhere.
+test('a driver whose last start is its own issue\'s session is not told another session owns its work', (t) => {
+  const fx = runFixture(t, parallel(1, { config: { session: { handoff: { continue: 'background' } } } }));
+  assert.equal(fx.cmd(['start', 'launch', 'ENG-1']).exitCode, 0);
+  assert.equal(readStarted(fx.store, DRIVER)?.id, STARTED[0].id, 'the driver\'s last start record is the issue\'s');
+  const brief = path.join(fx.state, 'handoffs', '2026-11-19-project-launch.md');
+  mkdirSync(path.dirname(brief), { recursive: true });
+  writeFileSync(brief, DRIVER_BRIEF);
+  assert.equal(checkBrief(brief, undefined, 0, { store: fx.store }).exitCode, 0);
+  assert.equal(fx.cmd(['handoff', 'launch', brief]).exitCode, 0);
+  const handOn = (override) => continueBrief(brief, { override, chainOf, cwd: fx.dir, env: fx.env, home: fx.home, wait: () => {}, run: fx.claude.run });
+  const none = handOn('none');
+  assert.deepEqual(none.out, ['continue: none'], 'a plain none, on which the driver keeps working');
+  const clear = handOn('clear');
+  assert.equal(clear.out[0], 'continue: clear', clear.out.join('\n'));
+  // A background start that fails before its hold, here a listing that does not answer, goes on by the clear route.
+  const unlisted = (command, args, options) => (args[0] === 'agents' ? { status: 1, stdout: '', stderr: 'boom' } : fx.claude.run(command, args, options));
+  const failed = continueBrief(brief, { chainOf, cwd: fx.dir, env: fx.env, home: fx.home, wait: () => {}, run: unlisted });
+  assert.equal(failed.out[0], 'continue: clear', failed.out.join('\n'));
+  assert.equal(fx.claude.starts().length, 1, 'no session started');
+});
+
 test('only the current driver of a live run passes its issues\' starts: after its handoff, a second handoff and its own next start are held while the continuation runs', (t) => {
   const fx = runFixture(t, { ...parallel(3), config: { session: { handoff: { continue: 'background' } } } });
   for (const key of ['ENG-1', 'ENG-3']) assert.equal(fx.cmd(['start', 'launch', key]).exitCode, 0);

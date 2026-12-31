@@ -561,8 +561,8 @@ export default {
         clear: 'type /clear, then any message',
         background: 'nothing to type, since a new session starts in the background and resumes from the brief by itself',
       },
-      startBackground: ({ session, slug, chain, env, prompt, hold, run, wait, start, asked }) => startBackground({
-        session, slug, chain, env, prompt, hold, run, wait, start, agent: agentName(env), model: asked?.model, effort: asked?.effort, efforts: MODEL_CHOICES.effort,
+      startBackground: ({ session, slug, chain, env, prompt, hold, run, wait, start, unjudged, asked }) => startBackground({
+        session, slug, chain, env, prompt, hold, run, wait, start, unjudged, agent: agentName(env), model: asked?.model, effort: asked?.effort, efforts: MODEL_CHOICES.effort,
       }),
       // The model and effort the start asks for, read once before the first message is built, and passed back as `asked`.
       startChoice: ({ session, env, start, team }) => startChoice({ session, env, start, team, effort: effort(env) }),

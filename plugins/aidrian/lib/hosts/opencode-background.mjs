@@ -34,6 +34,9 @@ const TITLE_CAP = 100;
 const CLAIM = /^[a-f0-9]{32}$/u;
 // A session id of the service's shape, checked on a string alone, since RegExp's test turns any other value into text.
 const isSession = (value) => typeof value === 'string' && SESSION.test(value);
+const NOT_SESSION = 'this session\'s id is not one the service names a session by';
+// A service answer's reason a line may carry: a short word such as `absent` or `no-answer`.
+const PLAIN_REASON = /^[a-z][a-z-]{0,39}$/u;
 const isFolder = (folder) => {
   try {
     return typeof folder === 'string' && path.isAbsolute(folder) && !CONTROL.test(folder) && statSync(folder).isDirectory();
@@ -78,12 +81,14 @@ function startIds(session, prompt, claim) {
 }
 
 // The folder the service records the session `session` in, where the new session starts, and the agent and model it
-// runs, which the new one starts under: { cwd, own: { agent, model } }, or null when the service does not answer or
-// names no absolute folder. The gate's push preflight judges that folder and hands this answer back as `start`.
+// runs, which the new one starts under: { cwd, own: { agent, model } }, or { problem } naming which read failed: the
+// service did not answer, or named no absolute folder of plain text. The gate's push preflight judges that folder and
+// hands this answer back as `start`, or a `problem` as `unjudged`, the reason the start reports.
 export function startFolder({ session, env, run = runCommand }) {
-  if (!isSession(session)) return null;
+  if (!isSession(session)) return { problem: NOT_SESSION };
   const read = serviceCallSync('session', { session }, { env, run });
-  if (!read.ok || typeof read.directory !== 'string' || !path.isAbsolute(read.directory) || CONTROL.test(read.directory)) return null;
+  if (!read.ok) return { problem: `the service did not answer which folder it records this session in${PLAIN_REASON.test(read.reason ?? '') ? ` (${read.reason})` : ''}` };
+  if (typeof read.directory !== 'string' || !path.isAbsolute(read.directory) || CONTROL.test(read.directory)) return { problem: 'the service records no absolute folder of plain text for this session' };
   return { cwd: read.directory, own: { ...(read.agent ? { agent: read.agent } : {}), ...(read.model ? { model: read.model } : {}) } };
 }
 
@@ -97,10 +102,10 @@ export function startFolder({ session, env, run = runCommand }) {
 // whose agent already ran; a message that failed in a way that may still have reached it is sent once more under the
 // same id, and the start is uncertain unless the last try worked or both surely reached nothing. The session is named
 // `<slug> · <chain>`, its slug cut so the name fits the service's 100 characters.
-export function startBackground({ session, slug, chain, env, prompt, hold, attempt, start, run = runCommand, authorize }) {
-  if (!isSession(session)) return { problem: 'this session\'s id is not one the service names a session by' };
+export function startBackground({ session, slug, chain, env, prompt, hold, attempt, start, unjudged, run = runCommand, authorize }) {
+  if (!isSession(session)) return { problem: NOT_SESSION };
   const place = start;
-  if (!place) return { problem: 'the gate passed no folder its push preflight judged, so no folder is known to start the new one in' };
+  if (!place) return { problem: typeof unjudged === 'string' && unjudged !== '' ? unjudged : 'the gate passed no folder its push preflight judged, so no folder is known to start the new one in' };
   // The service creates a session in a folder that is not there, so the start checks it first.
   if (!isFolder(place.cwd)) return { problem: `the folder ${JSON.stringify(place.cwd)} is not a folder on this machine, so no session was started in it` };
   // The gate's slug and chain always fit the title's shape; a caller that passes others starts nothing.

@@ -546,9 +546,14 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
 3. The gate starts a new session through the host adapter, in the handing-off session's own folder as the host lists
    it, a folder the host already trusts, never the brief's worktree, whose own settings could run on start. That folder
    must be in the project the gate ran in, its main checkout or a linked worktree of it, since that project's settings
-   are the ones that allowed the route; a folder of another project starts nothing, and the handoff falls back with
-   that reason, before anything is kept, marked, or granted. A host that cannot name the folder gets none from the gate,
-   and its adapter starts nothing rather than look the folder up again, so no folder that skipped these checks is used.
+   are the ones that allowed the route. The project is found from the folder's real path, never as it is spelled, so a
+   symlink into a sibling project of the same repository is that project's, and folders compare by device and inode,
+   never by case-folded text. The folder's own config must also name the gate's continuation store, as two linked
+   worktrees with their own `origin` may not, or the new session would never read the chain floor the gate records.
+   A folder that fails either starts nothing, and the handoff falls back with that reason, before anything is kept,
+   marked, or granted. A host that cannot name the folder gets none from the gate, and its adapter starts nothing rather
+   than look the folder up again, so no folder that skipped these checks is used; the fallback names the host's own
+   reason, such as a listing that failed or one that does not list this session (`startFolder`'s `problem`).
    An adapter that names the new session itself derives its
    ids from the random id of the launch claim the hold took (`attempt()`), so each attempt names new ones.
    Before the host starts anything, the gate files a pending mark that names the sessions the host lists then, so the
@@ -631,8 +636,13 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    a slug or mark it refuses, a compaction the host did not take, or a fallback that cannot arm a clear, first reads
    this session's launch claim and start record, as arming a clear does (`lib/handoff-continue.mjs settle`): a claim
    that still holds, such as one a start whose outcome is unknown kept, a start record that cannot be read, or a live
-   one the hold did not pass as ended, makes its line one of these, with the refusal's own reason first. With no
-   session id, or a store the gate refuses, which keeps no claim or record, there is none to read.
+   one the hold did not pass as ended, makes its line one of these, with the refusal's own reason first. A start
+   record of an issue session the session started as a project run's current driver owns none of its work, so it
+   never makes the line one of these (`ownsWork`, as the held start passes it). With no session id there is none to
+   read. A store the gate refuses may have become refused after a start, as when its folder turns writable by every
+   user or git cannot list the checkouts, so its claim and start record are still read, with no write, and one that
+   cannot be read while the store's folder is there makes the line one of these; only a store whose folder is not
+   there holds none.
 6. It records the start for this session, which stops the session from starting another until the host lists the
    started one as ended, and prints `continue: background` and a `say:` line that names the new
    session by its id, and by its name when that is plain text no other listed session has, where it started, and the

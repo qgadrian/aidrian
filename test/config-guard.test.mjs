@@ -905,6 +905,11 @@ test('a file-edit call is judged by identity with the local file: its backing fi
   assert.equal(ask('machine-settings.json'), `changes ${L}`, 'the backing file a link of its name leads to');
   assert.equal(ask('hard.json'), `changes ${L}`, 'a hard link under another name');
   assert.equal(ask('other.json'), null, 'an unrelated file');
+  // A link of its name whose file is not made yet: a write there creates the local file, though no inode matches.
+  const { dir: later } = project(t, { version: 1 });
+  symlinkSync(path.join(later, 'not-yet.json'), path.join(later, L));
+  const fresh = findProject(later);
+  assert.equal(machineSwitchWriteDenial(subagent(later, 'Write', { file_path: 'not-yet.json', content: '{}' }), fresh, loadConfig(fresh).config)?.match, `changes ${L}`, 'the file a dangling link of its name leads to');
 });
 
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {

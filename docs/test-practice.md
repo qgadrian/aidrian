@@ -12,7 +12,8 @@ exchange and sent its reading within the same millisecond, so the rule that keep
 write away and the case passed either way.
 
 A check that counts or compares occurrences holds its collector too, with a case built to produce a known count above
-one, and asserts the count the collector reports: one that never saw two cannot tell one from two. A live proof that
+one from records that share the key the collector could merge them on, such as two send-backs with the same text, and
+asserts the count the collector reports: one that never saw two alike cannot tell one from two. A live proof that
 collected its send-backs into a set keyed on their text read two naming the same brief as one, so its clause requiring
 exactly one passed on every run for the wrong reason.
 

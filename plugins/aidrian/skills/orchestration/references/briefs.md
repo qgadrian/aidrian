@@ -30,8 +30,10 @@ to open reported it absent from disk and worked from the prompt instead, which c
 The agent writes its handoff there, then sends a short summary. On Claude Code the stop hook fills only that file when
 the agent does not, and sends the agent back once for a marker whose path is not absolute, such as one that still says
 `<state>`. A role with no write tool and no shell, such as `explorer` or `product-manager`, returns its handoff as its
-final message, and its brief says so instead of `write your handoff to`; when the file is still absent after it returns,
-the dispatcher writes that message there itself with a shell redirect, since a stop hook fills it only on a host and a stop that run one.
+final message, and its brief says so instead of `write your handoff to`; unless the file changed after this dispatch
+began, which is a stop hook filling it, the dispatcher writes the JSON object that message holds there itself, without
+its code fence, replacing any file an earlier dispatch of the same role left, since a stop hook fills it only on a host
+and a stop that run one.
 The file is the record: read it after the agent returns, since a handback can reach another session, or none.
 
 ## Freezes and sibling copies

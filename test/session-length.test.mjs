@@ -281,6 +281,7 @@ test('a sample prices the cost trigger from the saved first, else its own, and w
   for (const first of [undefined, 0, -1, 1.5, '30000', null]) {
     assert.equal(sampleReminder({ ...sample, first }, handoff, null), null, `first ${first}`);
     assert.equal(sampleReminder({ ...sample, first }, handoff, '{"tokens":0}'), null, `first ${first} beside a marker with none`);
+    assert.equal(sampleReminder({ ...sample, first, boundary: 'new' }, handoff, null), null, `first ${first}: not even a new boundary is written`);
   }
   assert.equal(sampleReminder({ ...sample, first: 30_000 }, { ...handoff, mode: 'off' }, null), null);
   // The cost trigger backs off as a complete read's does: twice its last firing in ask mode.
@@ -330,6 +331,10 @@ test('with maxTokens 0 a failed history read still fires the cost trigger from t
   assert.match(due.stderr, /each call costs 2\.4 times .* pays back after about \d+ more model calls/);
   assert.equal(run.counts().first, 40_000, 'the firing keeps the saved first');
   assert.ok(run.counts().lastRatio > 2);
+  // A complete read that fires keeps the first through the hook's second, routed pass too.
+  const lines = setup(t, { handoff: { maxTokens: 0 } });
+  assert.equal((await lines.stop({ ...fields, usage_lines: [projected('w', 40_000), projected('c', 200_000)].join('\n') })).status, 2);
+  assert.equal(lines.counts().first, 40_000);
   // A measured B of 70,000 puts r at 1.82: the sample is priced with the same B a whole read is.
   const measured = setup(t, { handoff: { maxTokens: 0 } });
   const project = findProject(measured.dir);

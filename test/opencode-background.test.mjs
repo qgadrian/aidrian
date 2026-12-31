@@ -190,7 +190,7 @@ function authorizer() {
 const startWith = (run, extra = {}) => {
   const held = [];
   const grants = authorizer();
-  const answer = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: (ask) => { held.push(ask); return true; }, attempt: () => CLAIM, run, authorize: grants.authorize, start: OWN_FOLDER, ...extra });
+  const answer = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: (ask) => { held.push(ask); return true; }, identify: () => true, attempt: () => CLAIM, run, authorize: grants.authorize, start: OWN_FOLDER, ...extra });
   return { answer, held, grants: grants.asked };
 };
 // startFolder's answer for the handing-off session, as the gate passes it on as `start`.

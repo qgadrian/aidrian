@@ -546,9 +546,10 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
 3. The gate starts a new session through the host adapter, in the handing-off session's own folder as the host lists
    it, a folder the host already trusts, never the brief's worktree, whose own settings could run on start. That folder
    must be in the project the gate ran in, its main checkout or a linked worktree of it, since that project's settings
-   are the ones that allowed the route. The project is found from the folder's real path, never as it is spelled, so a
-   symlink into a sibling project of the same repository is that project's, and folders compare by device and inode,
-   never by case-folded text. The folder's own config must also name the gate's continuation store, as two linked
+   are the ones that allowed the route. The project is found from the folder's real path, never as it is spelled, each
+   symlink resolved before any `..` after it, so a symlink into a sibling project of the same repository is that
+   project's, `link/../x` is the `x` beside the link's target, and a folder that cannot be resolved is in no project.
+   Folders compare by device and inode, never by case-folded text. The folder's own config must also name the gate's continuation store, as two linked
    worktrees with their own `origin` may not, or the new session would never read the chain floor the gate records.
    A folder that fails either starts nothing, and the handoff falls back with that reason, before anything is kept,
    marked, or granted. A host that cannot name the folder gets none from the gate, and its adapter starts nothing rather
@@ -590,7 +591,9 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    [full autonomy](config.md#the-continuation-start-floor) lets this session start one.
 5. The gate records the chain floor of the new session, `Chain + 1`, as a clear's delivery does, so the check holds
    its next brief to the count, and with it the progress the hop starts from ([The progress check](#the-progress-check)).
-   It reads the host's listing for the new session's full id for about 5 seconds; when the listing lags, it files the
+   An adapter that names the new session itself, as OpenCode's does, has the floor and the unattended mark below filed
+   under that id before it sends the first message (`identify`), and sends nothing when they cannot be filed.
+   Otherwise it reads the host's listing for the new session's full id for about 5 seconds; when the listing lags, it files the
    floor under the short id the start printed, and every session id that starts with it reads that floor. Under the
    same id it files the session's unattended mark, `$XDG_STATE_HOME/aidrian/unattended/<id>.json`, which names the
    project's main checkout, so the hooks know the session wherever its calls run (Limits, below). A session with

@@ -5039,7 +5039,10 @@ gate allows takes a claim of its own, with a random id the hold hands the adapte
 after the earlier started session ended or after its start record lapsed, names new ones and never gets back the old
 session and its old first message. A create the service answers with another folder, or with a session whose agent
 already ran (`time.busy` set), is refused, never used, and a first message the service answers for another session or
-message id is out of shape. A create that failed starts nothing, since no message reached the session. A first message
+message id is out of shape. A create that failed starts nothing, since no message reached the session. Between the
+create and the first message, the gate files the new session's chain floor and unattended mark under the id the
+create returned (`identify`), so a first message whose answer is lost leaves a session already held to its floor;
+when it cannot file both, no message is sent and nothing started. A first message
 is surely not taken only when the service client says nothing it sent can have been acted on (`sent: false`, as for a
 401 or a 404); a 500, an answer too large, a timeout or a lost answer is sent once more, and when the second try fails
 too, even before it sends, as without a grant, the start is uncertain: its pending mark and launch claim stay, and the

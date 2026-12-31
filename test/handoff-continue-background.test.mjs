@@ -2726,6 +2726,24 @@ test('a session whose folder is a symlink into a sibling project starts nothing 
   assert.deepEqual(bgCalls(calls), [], 'no start');
 });
 
+// A `..` after a symlink is read on the symlink's target, as the host starts there: `<project>/link/../x`, where `link`
+// leads into another project, is that project's `x`, though the path read as text folds to this project's own `x`.
+test('a session whose folder climbs out of a symlink into another project starts nothing from this project\'s settings', (t) => {
+  const setting = setup(t, { mode: 'auto' });
+  const other = setup(t, { local: null });
+  mkdirSync(path.join(other.dir, 'sub'));
+  mkdirSync(path.join(other.dir, 'x'));
+  mkdirSync(path.join(setting.dir, 'x'));
+  symlinkSync(path.join(other.dir, 'sub'), path.join(setting.dir, 'link'));
+  const folder = `${setting.dir}/link/../x`;
+  passCheck(setting);
+  const { run, calls } = fakeRun({ own: folder });
+  const result = gate(setting, { run });
+  assert.equal(result.out[0], 'continue: clear', result.out.join('\n'));
+  assert.match(result.out[1], /is not in this project, whose settings allowed the background route; this handoff goes on by the clear route$/u);
+  assert.deepEqual(bgCalls(calls), [], 'no start');
+});
+
 // A linked worktree of this project whose own config names another state folder opens another continuation store: the
 // new session would never read the chain floor the gate records, so nothing starts there.
 test('a session whose folder opens another continuation store than the gate\'s starts nothing', (t) => {
@@ -2777,19 +2795,21 @@ test('the push preflight answers unknown when the host cannot name the new sessi
   }
 });
 
-// The preflight answers unknown, so the start is tried; spawnSync cannot run `claude` in a folder that is not there.
-test('the push preflight answers unknown for a new session\'s folder that is not there, and the start that fails there goes on by the clear route', (t) => {
+// A folder that is not there has no real path, so it is in no project: nothing is tried, kept or marked there, and the
+// handoff goes on by the clear route.
+test('a new session\'s folder that is not there is in no project, and the handoff goes on by the clear route', (t) => {
   const setting = setup(t, { mode: 'auto' });
   const { env, marks } = preflighted(t, setting, { settings: ONLY_OTHER });
   passCheck(setting);
-  const { run: listing, calls } = fakeRun({ own: path.join(setting.dir, 'worktrees', 'not-yet') });
+  const missing = path.join(setting.dir, 'worktrees', 'not-yet');
+  const { run: listing, calls } = fakeRun({ own: missing });
   const run = (command, args, options) => (options.cwd && !existsSync(options.cwd)
     ? (calls.push({ command, args, cwd: options.cwd }), { status: null, stdout: '', stderr: '', error: Object.assign(new Error('spawnSync'), { code: 'ENOENT' }) })
     : listing(command, args, options));
   const result = gate(setting, { run, env });
-  assert.equal(bgCalls(calls).length, 1, 'the start was tried');
-  assert.deepEqual(result.out.slice(0, 2), ['continue: clear', 'fallback: no background session started, since `claude` could not be run (ENOENT); this handoff goes on by the clear route']);
-  assert.ok(!readdirSync(marks).some((name) => name.startsWith('pending.')), 'the pending mark was released');
+  assert.deepEqual(bgCalls(calls), [], 'no start was tried');
+  assert.deepEqual(result.out.slice(0, 2), ['continue: clear', `fallback: no background session started, since the folder ${missing}, where the host starts the new session, is not in this project, whose settings allowed the background route; this handoff goes on by the clear route`]);
+  assert.ok(!existsSync(marks) || !readdirSync(marks).some((name) => name.startsWith('pending.')), 'no pending mark');
 });
 
 test('a remote the host trusts starts the background session as before (AC3)', (t) => {
@@ -3022,7 +3042,7 @@ test('on OpenCode each attempt derives its ids from the claim the hold took, and
   const ask = (attempt) => {
     const { run, calls } = serviceRun({ own: setting.dir });
     const answer = HOSTS.find((host) => host.id === 'opencode').capabilities.handoffContinue.startBackground({
-      session: OC_SESSION, slug: 'widget', chain: 1, env: {}, prompt: 'p', hold: () => true, attempt, run,
+      session: OC_SESSION, slug: 'widget', chain: 1, env: {}, prompt: 'p', hold: () => true, identify: () => true, attempt, run,
       start: { cwd: setting.dir, own: {} }, authorize: () => ({ token: 'a'.repeat(64), folder: '/grants' }) });
     return { answer, calls, ids: calls.filter((call) => ['create', 'prompt'].includes(call.op)).map((call) => call.request.id ?? call.request.message) };
   };
@@ -3152,6 +3172,11 @@ test('on OpenCode a first message whose answer was lost holds the work, names ho
   const prompts = lost.calls.filter((call) => call.op === 'prompt');
   assert.equal(prompts.length, 2, 'sent once more under the same message id');
   assert.deepEqual(prompts[0].request, prompts[1].request);
+  // The new session was recorded before its first message went out: whatever the service did with it, the session
+  // reads its chain floor and is held as unattended.
+  const id = lost.calls.find((call) => call.op === 'create').request.id;
+  assert.equal(readFrom(setting.store, id)?.slug, 'widget', 'the chain floor of the new session');
+  assert.equal(readUnattendedMark(id, { env: openCodeEnv(setting), home: path.join(setting.root, 'home') })?.root, setting.dir, 'the unattended mark of the new session');
   // The claim is kept while the outcome is unknown, so a rerun starts nothing beside what may run.
   const rerun = serviceRun({ own: setting.dir });
   assert.equal(openCodeGate(setting, { run: rerun.run }).out[0], 'continue: none');

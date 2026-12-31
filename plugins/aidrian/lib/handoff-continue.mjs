@@ -43,7 +43,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { baseBranchTip, commandConfig, committedConfig, handoffModelErrors, loadConfig, machineSwitch, stateDirProblem } from './config.mjs';
 import { CONTINUE_ROUTES } from './config-schema.mjs';
-import { foldCase, resolvedPath } from './fs.mjs';
+import { foldCase } from './fs.mjs';
 import { treeOf } from './git.mjs';
 import { grantFolder, issueGrant } from './write-grant.mjs';
 import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, MAY_HAVE_COMPACTED, launchBusy, OWNED_ELSEWHERE, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
@@ -563,7 +563,9 @@ function startInBackground(ready) {
     // `authorize`, the grant a host's service write needs: the start's create and prompts for the one session it
     // creates, which only the host names (startGranter), and the stop's for the started session alone (granter).
     // `attempt`, the id of the claim the hold took, new for each attempt, so a host that derives its ids makes new ones.
-    launch: (hold, identify, attempt) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, attempt, run, wait, start, unjudged, asked, authorize: startGranter(env) }),
+    // `identify`, which files the new session's chain floor and unattended mark under the id a host knows before it
+    // sends anything, so a first message whose answer is lost leaves a session that is already held.
+    launch: (hold, identify, attempt) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, identify, attempt, run, wait, start, unjudged, asked, authorize: startGranter(env) }),
     stop: (id) => handoff.stopBackground?.({ id, env, run, authorize: granter(env, id, { fixed: true }) }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
@@ -658,8 +660,10 @@ function lstatOk(file) {
 // under `env`, must name the same store, as two linked worktrees with their own `origin` may not. A folder no project or
 // config can be read from is in none.
 function outsideProject(folder, root, store, env) {
-  const real = resolvedPath(folder);
-  const there = real === null ? null : safely(() => projectAt(real));
+  // The real path, through every symlink before any `..` is read, as the host's own start resolves it: a textual fold
+  // of `link/..` would read a folder in another project as this one. A folder that cannot be resolved is in none.
+  const real = safely(() => realpathSync.native(folder));
+  const there = typeof real === 'string' ? safely(() => projectAt(real)) : null;
   if (!there || !sameFolder(there.checkouts.at(-1), root)) return 'is not in this project, whose settings allowed the background route';
   const opens = safely(() => stateDir(there, { config: loadConfig(there).config, env }));
   if (typeof opens === 'string' && sameFolder(storePath(opens), store.dir)) return null;

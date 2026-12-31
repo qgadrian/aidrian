@@ -99,10 +99,11 @@ export function startFolder({ session, env, run = runCommand }) {
 // idle, so nothing runs before its first message. `attempt()`, the gate's, answers after the hold the id of the claim
 // it took, which the ids are derived from; with none, nothing is created. Then the first message, `prompt`, starts its
 // agent. A create that failed starts nothing, as no message reached the session, and so does one that returns a session
-// whose agent already ran; a message that failed in a way that may still have reached it is sent once more under the
-// same id, and the start is uncertain unless the last try worked or both surely reached nothing. The session is named
+// whose agent already ran. Before the first message, `identify({ id, session })`, the gate's, files the new session's
+// chain floor and unattended mark; when it cannot, no message is sent. A message that failed in a way that may still
+// have reached it is sent once more under the same id, and the start is uncertain unless the last try worked or both surely reached nothing. The session is named
 // `<slug> · <chain>`, its slug cut so the name fits the service's 100 characters.
-export function startBackground({ session, slug, chain, env, prompt, hold, attempt, start, unjudged, run = runCommand, authorize }) {
+export function startBackground({ session, slug, chain, env, prompt, hold, identify, attempt, start, unjudged, run = runCommand, authorize }) {
   if (!isSession(session)) return { problem: NOT_SESSION };
   const place = start;
   if (!place) return { problem: typeof unjudged === 'string' && unjudged !== '' ? unjudged : 'the gate passed no folder its push preflight judged, so no folder is known to start the new one in' };
@@ -131,6 +132,11 @@ export function startBackground({ session, slug, chain, env, prompt, hold, attem
   // A session created now is idle and never ran: one whose agent ran is an earlier start's, and a message to it starts nothing new.
   if (created.busy !== null && created.busy !== undefined) {
     return { problem: `the service already holds a session under the id ${id} whose agent already ran, so none was started`, uncertain: false };
+  }
+  // The new session's floor and mark, filed while the pending mark holds it and before its agent can run: a first
+  // message whose answer is lost then leaves a session that reads its chain floor and is held as unattended.
+  if (typeof identify !== 'function' || !identify({ id, session: id })) {
+    return { problem: `the gate could not record the chain floor and unattended mark of the new session ${id}, so no message was sent to it`, uncertain: false };
   }
   const sent = retried(() => serviceCallSync('prompt', { session: id, message, text: prompt }, { env, run, authorize }));
   if (!sent.ok) return { problem: `the service did not take the new session's first message (${sent.reason})`, uncertain: !surelyNot(sent) };

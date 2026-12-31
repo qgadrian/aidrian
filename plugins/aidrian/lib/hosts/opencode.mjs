@@ -436,7 +436,7 @@ export default {
         background: 'nothing to type, since a new session starts on the machine\'s managed OpenCode service and resumes from the brief by itself',
       },
       compact: ({ session, sha256, env, run, authorize }) => compactSession({ session, sha256, env, run, authorize }),
-      startBackground: ({ session, slug, chain, env, prompt, hold, attempt, run, start, unjudged, authorize }) => startBackground({ session, slug, chain, env, prompt, hold, attempt, run, start, unjudged, authorize }),
+      startBackground: ({ session, slug, chain, env, prompt, hold, identify, attempt, run, start, unjudged, authorize }) => startBackground({ session, slug, chain, env, prompt, hold, identify, attempt, run, start, unjudged, authorize }),
       startFolder: ({ session, env, run }) => startFolder({ session, env, run }),
       stopBackground: ({ id, env, run, authorize }) => stopBackground({ id, env, run, authorize }),
       sessionEnded: ({ id, session, env, run }) => sessionEnded({ id, session, env, run }),

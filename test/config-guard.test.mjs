@@ -938,6 +938,8 @@ test('sameLocalFile follows the volume: two names that differ only in case are o
   // Neither made yet: a write in either case creates one file where the volume folds case, and two where it does not.
   assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two paths not made yet, told apart by case' : 'two spellings of one file not made yet');
   assert.equal(sameLocalFile(upper, upper), true, 'the same path not made yet');
+  // A folder not made yet takes the case behaviour of the nearest folder that exists, where a write creates it.
+  assert.equal(sameLocalFile(path.join(dir, 'new/Machine.json'), path.join(dir, 'new/machine.json')), !caseSensitive, 'in a folder not made yet');
   writeFileSync(upper, '{}');
   writeFileSync(lower, '[]');
   // Made: device and inode decide, on either volume.

@@ -203,12 +203,15 @@ export function sameLocalFile(file, at) {
   }
 }
 
-// Whether the folder `dir` is on a volume that folds case: its name in flipped case is the same folder. A name with no
-// letter to flip reads as folding, the answer that refuses; a folder not there reads as not folding.
+// Whether the folder `dir` is on a volume that folds case: the nearest folder of it that exists, a write creating the
+// rest there, is the same folder under its name in flipped case. A name with no letter to flip reads as folding, the
+// answer that refuses.
 function foldsCase(dir) {
-  const name = path.basename(dir);
+  let at = dir;
+  while (!isEntry(at) && path.dirname(at) !== at) at = path.dirname(at);
+  const name = path.basename(at);
   const flipped = [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('');
-  return flipped === name || sameFile(dir, path.join(path.dirname(dir), flipped));
+  return flipped === name || sameFile(at, path.join(path.dirname(at), flipped));
 }
 
 // Whether a Bash call makes a link from a file named `local`, in any case: `ln`, `ln -s`, or `link` with it as an

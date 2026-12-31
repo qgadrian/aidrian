@@ -2712,6 +2712,12 @@ temporary home. The loopback model and its connections close even on failure.
   ledger row for a pull request call, because a trace's `run` line stands for a missing script, a timeout and a failed
   exit as much as for a clean run, and names no session.
   Nothing in the plugin can answer such a call, because the code that would answer it is the folder that is gone.
+  What stays is the bridge itself, loaded in the service's memory: on each model step and compaction request it checks
+  that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
+  [notices](#session-hooks-and-what-reaches-the-model) carry one more, which says only what that check shows: the
+  folder is gone, so this session's own `aidrian` command is unavailable and a bare `aidrian` may run another copy,
+  and the way back below. It offers the vendored copy below on the condition that session guards are off or their
+  scripts are still there. The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With
@@ -3678,7 +3684,8 @@ gets, the plugin's `bin/` first on the service's, so its lines name commands as 
 with a `PATH` of its own in OpenCode is not read. No script runs on a request of a session that started. A session's
 `session.deleted` event drops its kept lines. The bridge registers `context` and `compaction` when it has something
 for them: a `session.deleted` subscription (including for start or Stop alone), a `PreCompact` route
-(compaction only), or a notice, such as the one that says no Node was found.
+(compaction only), or a notice, such as the one that says no Node was found. One notice is read on each request rather
+than at setup: the installed copy's `bin/` folder gone from disk ([Running aidrian](#running-aidrian)).
 Callbacks registered solely for notices read no session, whether the failure occurs during setup or later.
 A routed `PreCompact` still supplies its checklist.
 The native checklist is static text that needs no folder and no session read, so the `compaction` callback registered
@@ -3940,8 +3947,9 @@ attempted, so nothing registered after it can change what it says.
   the [session ledger](../hooks.md#session-ledger) records.
 - `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
   the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
-  ([Running aidrian](#running-aidrian)). Only the files back at that exact path reach the session that is running, and
-  a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
+  ([Running aidrian](#running-aidrian)), which the bridge's notice `aidrian's installed bin/ folder is gone from disk` names.
+  Only the files back at that exact path reach the session that is running,
+  and a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
   copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project
   that `command -v aidrian` names a folder inside the intended package, and that the check the task needs ran there,
   read by its own result rather than by a `run` line, which also stands for a missing script, a timeout and a failed

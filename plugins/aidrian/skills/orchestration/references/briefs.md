@@ -22,15 +22,26 @@ pause, cancellation, pending approval or missing owner. A still-blocked item sta
 ## The handoff file
 
 Every brief names its machine handoff file on its own line:
-`Handoff file: <state>/dispatch/<branch>-<slice>-<agent>.json`, an absolute path, with `<state>` expanded to the folder
-`aidrian state` prints, each `/` in the branch written as `-`, and the agent's name last.
-The line is a destination, never an input: nothing is placed there for the agent, so say `write your handoff to` rather
-than naming the file alone, and put context the agent needs in the brief itself. An agent that read the marker as a file
-to open reported it absent from disk and worked from the prompt instead, which costs a read and a round of doubt.
+``Handoff file: `<state>/dispatch/<branch>-<slice>-<agent>.json` ``, an absolute path in backticks, with `<state>`
+expanded to the folder `aidrian state` prints, each `/` in the branch written as `-`, and the agent's name last.
+The line is a destination, never an input: nothing is placed there for the agent, so the line above it tells the agent
+to write its handoff there; put context the agent needs in the brief itself:
+
+```
+Write your handoff to the file on the next line.
+Handoff file: `/abs/state/dispatch/<branch>-<slice>-<agent>.json`
+```
+
+The marker line holds only the path, because the marker names the first word after `Handoff file:`, or a backtick-quoted
+value there: an instruction written there, as in `Handoff file: write your handoff to <path>`, names the path `write`.
+The backticks keep a state folder with a space in its name whole; unquoted, the path would end at that space.
+The quoted form ends at the first backtick, so keep backticks out of branch and folder names.
+An agent that read the marker as a file to open reported it absent from disk and worked from the prompt instead, which
+costs a read and a round of doubt.
 The agent writes its handoff there, then sends a short summary. On Claude Code the stop hook fills only that file when
 the agent does not, and sends the agent back once for a marker whose path is not absolute, such as one that still says
 `<state>`. A role with no write tool and no shell, such as `explorer` or `product-manager`, returns its handoff as its
-final message, and its brief says so instead of `write your handoff to`; unless the file changed after this dispatch
+final message, and its brief says so in place of the line above the marker; unless the file changed after this dispatch
 began, which is a stop hook filling it, the dispatcher writes the JSON object that message holds there itself, without
 its code fence, replacing any file an earlier dispatch of the same role left, since a stop hook fills it only on a host
 and a stop that run one.

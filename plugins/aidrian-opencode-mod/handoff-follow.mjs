@@ -109,7 +109,7 @@ export function handoffFollow(context, { now = Date.now, timers = { set: setTime
   async function tick(current) {
     if (!live(current)) return;
     try {
-      if (shown(context) !== current.old || late(current)) return stop();
+      if (shown(context) !== current.old) return stop();
       lib ??= {
         ...await importer('../aidrian/lib/handoff-markers.mjs'), ...await importer('../aidrian/lib/handoff-prepare.mjs'),
         ...await importer('../aidrian/lib/project.mjs'),

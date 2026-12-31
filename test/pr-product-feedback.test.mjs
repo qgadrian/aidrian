@@ -630,6 +630,20 @@ test('record --supersede marks the product-manager items a fresh read did not fi
   assert.deepEqual(status(t, r).json.owed.map(({ id }) => id), ['PF1', 'PF4']);
 });
 
+test('a read that gives one product-manager title twice records one item, so a later read of that title supersedes nothing', (t) => {
+  // process-proof: the items and the marks are what record wrote to the one record on disk, and the line it printed.
+  const r = repo(t);
+  const twice = [{ source: 'product-manager', title: 'Who may cancel a booking', kind: 'minor' }, { source: 'product-manager', title: ' Who may cancel a booking ', kind: 'choice' }];
+  assert.equal(run(t, r, ['record', '7', '--items', itemsFile(r, twice)]).code, 0);
+  assert.deepEqual(recordOf(r).items.map(({ id, title, kind }) => [id, title, kind]), [['PF1', 'Who may cancel a booking', 'choice']], 'one item, at the higher kind, as a hand-over keeps it');
+
+  // Two items under one title would let this read match the first and mark the second, which it did return.
+  const again = run(t, r, ['record', '7', '--items', itemsFile(r, [twice[0]], 'again.json'), ...SUPERSEDE]);
+  assert.equal(again.code, 0, again.err.join('\n'));
+  assert.equal(again.out.join('\n'), `recorded 1 item for #7 at ${HEAD.slice(0, 7)}: ${r.file}`, 'this read superseded nothing');
+  assert.ok(recordOf(r).items.every((item) => !('superseded' in item)));
+});
+
 test('--supersede never marks an item that holds a decision, and needs this run\'s own product-manager read', (t) => {
   // process-proof: the answer a supersede must leave alone is the one answer --by human wrote into that record, beside a committed config.
   const r = repo(t);

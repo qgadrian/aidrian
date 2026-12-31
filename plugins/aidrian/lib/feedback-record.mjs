@@ -103,8 +103,9 @@ const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confi
 // with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
 // defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
 // (HANDED) counts only with `product-manager`, so the opt-in off lets no session data answer, and with `handed` (handedStands).
-// `superseded` is a product-manager item a later read of the same pull request did not find again, which `record
-// --supersede` marked with that read (`superseded`, { at, head }): the fresh read stands for it, so it is owed no answer.
+// `superseded` is a product-manager item no input of a later read of the same pull request matched by title, which
+// `record --supersede` marked with that read (`superseded`, { at, head }). It is owed no answer, and the mark says
+// nothing of whether that read weighed it: a reworded finding and a missed one leave the same mark.
 // A decision outranks the mark, on every path: the mark is read only where there is no final decision, so it hides no
 // answer, keeps none from being written, and changes what humanAnswer reads for no item, which needs one to get this far.
 export function itemState(item, entry, { decidedBy = 'human', handed = false } = {}) {

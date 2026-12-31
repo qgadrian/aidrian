@@ -1890,8 +1890,9 @@ A second `record` adds to the items of the earlier one: it is no correction of t
 of a pull request whose branch has meanwhile settled what the first read raised leaves more owed than before, not less.
 `--supersede` is how a run says its product-manager read replaces the earlier one. A `product-manager` item is marked with this
 read, as `superseded`, `{ at, head }`, when the earlier read found it, no input of this run matched that item, and nobody has
-decided it. It is the item that is matched, not the title: where two items carry one title the match takes the first, so a read
-returning that title can leave the first and mark the second.
+decided it. It is the item that is matched, not the title. A run records one item a title: a title its `--items` gives twice is
+one item at the higher kind, as a hand-over keeps it. Only a record written before that can hold two items with one title, and
+there the match takes the first, so a read returning that title can leave the first and mark the second.
 `status` then owes it nothing ([Answers](#answers)).
 The line `record` prints names the items it marked, by id, and they are exactly that run's marks; `items` lists every item that
 stands marked, earlier reads' included, and carries no field tying a mark to the run that made it, so that line is where a

@@ -297,6 +297,23 @@ test('the sweep removes a judge note past its day and leaves a fresh one', (t) =
     ['judge-ses_new.json']);
 });
 
+// The draft note lives a day like the judge note, so the same sweep removes it and a temporary file a write left behind.
+test('the sweep removes a draft note past its day, and its leftover temporary file, beside a judge note', (t) => {
+  const state = base(t, 'aidrian-continuation-draft-sweep-');
+  const draft = [{ kind: 'draft', pr: 42, head: null }];
+  assert.ok(noteDraft(store(state), 'ses_old', draft));
+  assert.ok(noteDraft(store(state), 'ses_new', draft));
+  takeJudge(state, 'ses_old', { kind: 'judge', pr: 42, head: LONG });
+  const leftover = noteFile(state, `.draft-ses_old.json.${process.pid}.${'a'.repeat(12)}.tmp`);
+  writeFileSync(leftover, '{}\n');
+  const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+  for (const name of ['draft-ses_old.json', 'judge-ses_old.json']) utimesSync(noteFile(state, name), old, old);
+  utimesSync(leftover, old, old);
+  sweep(store(state));
+  assert.deepEqual(readdirSync(path.join(state, 'handoffs', '.continue'))
+    .filter((name) => /^\.?(?:draft|judge)-/u.test(name)).sort(), ['draft-ses_new.json']);
+});
+
 // What the hook does when the review-loop check names the dispatches in a send-back. Each call opens the store afresh,
 // as a fresh host process does.
 function tell(state, session, evidence) {

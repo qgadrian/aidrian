@@ -210,7 +210,7 @@ test('the orchestrator names the absolute Handoff file line, and the briefs refe
   const orchestrator = readFileSync(path.join(PLUGIN, 'agents-src/coordination/orchestrator.md'), 'utf8').replace(/\s+/g, ' ');
   assert.match(orchestrator, /each brief names its absolute path on its own `Handoff file: <path>` line/);
   const briefs = readFileSync(path.join(PLUGIN, 'skills/orchestration/references/briefs.md'), 'utf8').replace(/\s+/g, ' ');
-  assert.match(briefs, /`Handoff file: <state>\/dispatch\/<branch>-<slice>-<agent>\.json`, an absolute path, with `<state>` expanded/);
+  assert.match(briefs, /``Handoff file: `<state>\/dispatch\/<branch>-<slice>-<agent>\.json` ``, an absolute path in backticks, with `<state>` expanded/);
   assert.ok(statSync(path.join(CLAUDE_AGENTS, 'orchestrator.md')).size <= MAX_ORCHESTRATOR_BYTES - 100, 'the agent file keeps room under its cap');
 });
 

@@ -22,18 +22,19 @@ pause, cancellation, pending approval or missing owner. A still-blocked item sta
 ## The handoff file
 
 Every brief names its machine handoff file on its own line:
-`Handoff file: <state>/dispatch/<branch>-<slice>-<agent>.json`, an absolute path, with `<state>` expanded to the folder
-`aidrian state` prints, each `/` in the branch written as `-`, and the agent's name last.
+``Handoff file: `<state>/dispatch/<branch>-<slice>-<agent>.json` ``, an absolute path in backticks, with `<state>`
+expanded to the folder `aidrian state` prints, each `/` in the branch written as `-`, and the agent's name last.
 The line is a destination, never an input: nothing is placed there for the agent, so the line above it tells the agent
 to write its handoff there; put context the agent needs in the brief itself:
 
 ```
 Write your handoff to the file on the next line.
-Handoff file: /abs/state/dispatch/<branch>-<slice>-<agent>.json
+Handoff file: `/abs/state/dispatch/<branch>-<slice>-<agent>.json`
 ```
 
 The marker line holds only the path, because the marker names the first word after `Handoff file:`, or a backtick-quoted
 value there: an instruction written there, as in `Handoff file: write your handoff to <path>`, names the path `write`.
+The backticks keep a state folder with a space in its name whole; unquoted, the path would end at that space.
 An agent that read the marker as a file to open reported it absent from disk and worked from the prompt instead, which
 costs a read and a round of doubt.
 The agent writes its handoff there, then sends a short summary. On Claude Code the stop hook fills only that file when

@@ -120,6 +120,23 @@ test('the brief guide`s handoff example parses to its absolute path, with the in
   assert.match(paths[0], /\/dispatch\/[^/]+\.json$/u);
 });
 
+// An author fills the state folder `aidrian state` prints into the template as it stands. Unquoted, a folder with a space
+// ends the marker's value at that space, so the delivery hook rejects it; each template has to survive that substitution.
+test('the brief guide`s handoff templates keep a state folder holding a space whole', () => {
+  const section = readFileSync(new URL('../plugins/aidrian/skills/orchestration/references/briefs.md', import.meta.url), 'utf8')
+    .split('## The handoff file\n')[1].split('\n## ')[0];
+  const state = '/Users/Shared/Team State';
+  const inline = /(?<fence>`+) ?(?<template>Handoff file: .*?) ?\k<fence>(?!`)/u.exec(section);
+  assert.ok(inline?.groups.template.includes('<state>'), 'the prose names the template with a <state> folder');
+  const fencedLine = /^```\n[\s\S]*?^(?<line>Handoff file:.*)$[\s\S]*?^```$/mu.exec(section);
+  assert.ok(fencedLine?.groups.line.includes('/abs/state'), 'the fenced example names the /abs/state folder');
+  for (const filled of [inline.groups.template.replace('<state>', state), fencedLine.groups.line.replace('/abs/state', state)]) {
+    const paths = handoffMarkers(filled);
+    assert.equal(paths.length, 1, filled);
+    assert.ok(paths[0].startsWith(`${state}/dispatch/`) && paths[0].endsWith('.json'), `${filled} parses as ${paths[0]}`);
+  }
+});
+
 // Pins the strict parser: unquoted prose after the marker gives its first word as the path, never skipped to find one.
 test('a handoff marker followed by prose names the first word, not the path after it', () => {
   const paths = handoffMarkers('Handoff file: write your handoff to /x.json');

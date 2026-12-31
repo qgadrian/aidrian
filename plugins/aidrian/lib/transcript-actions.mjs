@@ -118,7 +118,7 @@ function pushes({ segment }) {
 // `&&` alone, perhaps ended by `;` or a newline, with no command substitution, subshell, negation, pipe, background `&`,
 // nested shell, or command the lexer marks `uncertain`, such as `command -v git push` or `flock -n -E 0`, which can
 // succeed without running it. Under `||`, `;`, or a pipe, a later command decides the exit, so a filing or push that failed or never
-// ran can still end in success: such a line credits none (foldActions).
+// ran can still end in success: such a line credits none (callActions).
 const DIRECTORY_CHANGES = new Set(['cd', 'pushd', 'popd']);
 function settlesEach(command, steps) {
   try {
@@ -294,7 +294,7 @@ function actionOf(block) {
   const gates = matching(block.input.command, runsGate).map(aidrianTarget);
   const merges = matching(block.input.command, (walked) => mergeTarget(walked) !== null).map(mergeTarget);
   // Filings, pushes, and gates by where each runs in the line (`at`, its place among the walked commands), so a push
-  // before a gate in one call is read before that gate's verdict (foldActions).
+  // before a gate in one call is read before that gate's verdict (callActions).
   const steps = matching(block.input.command, () => true);
   const filings = steps.flatMap((walked, at) => {
     const kind = filingKind(walked);
@@ -655,24 +655,29 @@ function foldActions(lines) {
         writing = false;
       }
       for (const pr of call.looped) review(pr);
-      // A filing or a push counts only when the call's success shows it ran and succeeded: a call with no error, not
-      // launched in the background, whose line settlesEach reads. Anything less credits none, so the reminder stays.
-      // Each comes in line order with the gate verdicts of the call: a push before a gate is no fix after its refusal.
-      const credited = call.ran && !call.skill && !call.backgrounded && call.settles;
-      const ordered = [
-        ...call.verdicts.map(({ pr, path: file, plain, route, gate }) => ({
-          at: call.gatesAt[gate] ?? -1,
-          action: { kind: 'gate', pr, path: file, ...(plain ? { plain } : {}), ...(route ? { route } : {}) },
-        })),
-        ...(credited ? call.filings.map(({ kind, pr, security, repo, at }) => ({ at, action: { kind: 'filing', filing: kind, pr, security, repo } })) : []),
-        ...(credited ? call.pushedAt.map((at) => ({ at, action: { kind: 'push' } })) : []),
-      ].sort((a, b) => a.at - b.at);
-      for (const { action } of ordered) actions.push(action);
-      for (const pr of call.merged) actions.push({ kind: 'merge', pr });
+      actions.push(...callActions(call));
     }
   }
   if (pending && humanPrompt(first)) actions.push(pending);
   return actions;
+}
+
+// The hand-back actions of one settled call (settleCalls), in the order the merge hand-back check reads them: its gate
+// verdicts, filings, and pushes by where each runs in the line, then a merge per pull request it merged.
+// A filing or a push counts only when the call's success shows it ran and succeeded: a call with no error, not
+// launched in the background, whose line settlesEach reads. Anything less credits none, so the reminder stays.
+// Each comes in line order with the gate verdicts of the call: a push before a gate is no fix after its refusal.
+export function callActions(call) {
+  const credited = call.ran && !call.skill && !call.backgrounded && call.settles;
+  const ordered = [
+    ...call.verdicts.map(({ pr, path: file, plain, route, gate }) => ({
+      at: call.gatesAt[gate] ?? -1,
+      action: { kind: 'gate', pr, path: file, ...(plain ? { plain } : {}), ...(route ? { route } : {}) },
+    })),
+    ...(credited ? call.filings.map(({ kind, pr, security, repo, at }) => ({ at, action: { kind: 'filing', filing: kind, pr, security, repo } })) : []),
+    ...(credited ? call.pushedAt.map((at) => ({ at, action: { kind: 'push' } })) : []),
+  ].sort((a, b) => a.at - b.at);
+  return [...ordered.map(({ action }) => action), ...call.merged.map((pr) => ({ kind: 'merge', pr }))];
 }
 
 function parseLine(line) {

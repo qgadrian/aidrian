@@ -13,7 +13,7 @@ import { signoffProblems } from '../plugins/aidrian/lib/review/merge-trust.mjs';
 import { EXIT } from '../plugins/aidrian/lib/review/run.mjs';
 import { pathsProblem, verdictLines } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { gateVerdicts } from '../plugins/aidrian/lib/pr-auto-merge-verdicts.mjs';
-import { HUMAN_EXITS, REVIEW_OUTPUT_STATUSES, SENT_BACK, sessionActions, turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
+import { HUMAN_EXITS, REVIEW_OUTPUT_STATUSES, SENT_BACK, callActions, sessionActions, turnActions } from '../plugins/aidrian/lib/transcript-actions.mjs';
 import {
   aggregateUsage, estimateCostUsd, filesRead, partOf, subagentTranscripts, sumTokens, launchedTaskIds,
 } from '../plugins/aidrian/lib/transcript.mjs';
@@ -660,6 +660,21 @@ test('turnActions folds a turn of mixed gate, filing, push, background, skill, a
     { kind: 'push' },
     { kind: 'merge', pr: 12 },
   ]);
+});
+
+test('callActions credits a settled call`s filings and pushes only when it ran clean, and keeps its gate verdicts in line order either way', () => {
+  // A settled call as settleCalls leaves it: a push, a refused gate, a filing, and a second push, in line order.
+  const call = {
+    ran: true, skill: null, backgrounded: false, settles: true, merged: [],
+    verdicts: [{ pr: 7, path: 'AGENTS.md', plain: true, gate: 0 }], gatesAt: [1],
+    filings: [{ kind: 'file-residuals', pr: 7, security: true, repo: null, at: 2 }], pushedAt: [0, 3],
+  };
+  const gate = { kind: 'gate', pr: 7, path: 'AGENTS.md', plain: true };
+  assert.deepEqual(callActions(call), [{ kind: 'push' }, gate, { kind: 'filing', filing: 'file-residuals', pr: 7, security: true, repo: null }, { kind: 'push' }]);
+  for (const [name, change] of [['an error result', { ran: false }], ['a skill', { skill: 'aidrian:knowledge' }], ['a background launch', { backgrounded: true }], ['a line whose exit shows nothing', { settles: false }]]) {
+    assert.deepEqual(callActions({ ...call, ...change }), [gate], `${name}: its gate actions only`);
+  }
+  assert.deepEqual(callActions({ ...call, merged: [7, 8] }).slice(-2), [{ kind: 'merge', pr: 7 }, { kind: 'merge', pr: 8 }], 'a merge per pull request merged, after the rest');
 });
 
 // R3-16: another command's output in the same call must not choose the filing a send-back recommends.

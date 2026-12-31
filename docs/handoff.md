@@ -1017,7 +1017,8 @@ main session's too, and says to hand the Human the command with `!`. The session
 On OpenCode, the shell function replaces nothing: the optional cockpit moves its own terminal to the new session
 instead, once the old one goes idle and its start record names the successor, and shows a short toast saying where it
 went ([Follow a background handoff](providers/opencode.md#follow-a-background-handoff)). The old session stays open.
-Only a terminal with the cockpit and its `manualHandoff` option follows, and only one that still shows the old session.
+Only a terminal with the cockpit and its `binary` option, which names each session's state folder, follows, and only
+one that still shows the old session.
 It is unit-tested against OpenCode's terminal plugin context, not yet verified live or inside nvim's terminal.
 
 `--install` writes the block to `~/.zshrc`, `$ZDOTDIR/.zshrc` when `ZDOTDIR` is set, or `~/.bashrc`, creating the file

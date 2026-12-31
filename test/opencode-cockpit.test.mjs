@@ -1455,13 +1455,26 @@ test('the cockpit start graph stays small', () => {
 // context's shape: `data.on` returns an unsubscribe, `router.current()` the route, `router.navigate` and `toast.show`.
 const OLD = 'ses_FollowOld';
 const NEW = 'ses_FollowNew';
-function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentID = null } = {}) {
+// Waits, on the real clock, until `ready()` holds: the CLI the follow starts answers in a child process.
+async function waitFor(ready, ms = 5000) {
+  for (const end = Date.now() + ms; !ready() && Date.now() < end;) await new Promise(done => setTimeout(done, 10));
+  for (let i = 0; i < 20; i++) await setImmediate();
+}
+
+function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentID = null, cli } = {}) {
   const base = mkdtempSync(join(realpathSync(tmpdir()), 'cockpit-follow-'));
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const directory = join(base, 'project');
   const state = join(base, 'state');
   mkdirSync(directory, { mode: 0o700 });
   mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
+  // A CLI that prints the state folder for `state --project <directory>` alone, or one that always fails.
+  const tool = join(base, 'aidrian');
+  const calls = join(base, 'calls');
+  writeFileSync(tool, cli === 'failing'
+    ? `#!/bin/sh\necho "$@" >> '${calls}'\necho 'no project' >&2\nexit 1\n`
+    : `#!/bin/sh\necho "$@" >> '${calls}'\n[ "$1 $2 $3" = 'state --project ${directory}' ] || exit 2\nprintf '%s\\n' '${state}'\n`, { mode: 0o700 });
+  const options = cli ? { binary: tool } : { manualHandoff: { directory, state } };
   const handlers = new Map();
   const navigations = [];
   const toasts = [];
@@ -1472,13 +1485,13 @@ function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentI
   let clock = Date.now() + 1000;
   const view = { route };
   const context = {
-    options: { manualHandoff: { directory, state } },
+    options,
     data: {
       on: (type, handler) => {
         handlers.set(type, [...(handlers.get(type) ?? []), handler]);
         return () => handlers.set(type, handlers.get(type).filter(each => each !== handler));
       },
-      session: { get: id => (id === OLD || id === NEW ? { id, parentID } : undefined) },
+      session: { get: id => (id === OLD || id === NEW ? { id, parentID, location: { directory } } : undefined) },
     },
     ui: {
       router: { current: () => view.route, navigate: to => { navigations.push(to); view.route = to; } },
@@ -1494,6 +1507,7 @@ function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentI
   const settle = async () => { for (let i = 0; i < 20; i++) await setImmediate(); };
   return {
     directory, state, view, navigations, toasts, loads, pending, dispose, handlers,
+    calls: () => { try { return readFileSync(calls, 'utf8').trim().split('\n'); } catch { return []; } },
     emit: async (type = 'session.idle', sessionID = OLD) => {
       const data = type === 'session.status' ? { sessionID, status: { type: 'idle' } } : { sessionID };
       for (const handler of handlers.get(type) ?? []) handler({ type, data });
@@ -1624,9 +1638,57 @@ test('the watch gives up after a minute, and disposal ends it and its subscripti
   assert.equal([...disposed.handlers.values()].flat().length, 0);
 });
 
-test('the follow module imports only load.mjs, and the cockpit disposes it', () => {
+test('with no manualHandoff, the configured CLI names the shown session`s store, and the terminal follows', async t => {
+  const setting = followSetting(t, { cli: 'working' });
+  await setting.emit();
+  await waitFor(() => setting.pending.size);
+  assert.deepEqual(setting.calls(), [`state --project ${setting.directory}`]);
+  assert.equal(setting.pending.size, 1);
+  setting.record();
+  await setting.tick();
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+  assert.equal(setting.calls().length, 1, 'the folder is read once a watch');
+});
+
+test('a CLI that fails switches nothing, shows nothing, and ends the watch', async t => {
+  const setting = followSetting(t, { cli: 'failing' });
+  setting.record();
+  const errors = t.mock.method(console, 'error', () => {});
+  await setting.emit();
+  await waitFor(() => setting.calls().length === 1);
+  await waitFor(() => false, 200);
+  await setting.emit('session.status');
+  await waitFor(() => setting.calls().length === 2);
+  await waitFor(() => false, 200);
+  assert.deepEqual(setting.navigations, []);
+  assert.deepEqual(setting.toasts, []);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(setting.pending.size, 0);
+});
+
+test('without a CLI, manualHandoff serves only the folder it names', async t => {
+  const setting = followSetting(t);
+  setting.record();
+  const session = { id: OLD, parentID: null, location: { directory: join(setting.state, 'elsewhere') } };
+  const context = {
+    options: { manualHandoff: { directory: setting.directory, state: setting.state } },
+    data: { on: () => () => {}, session: { get: () => session } },
+    ui: { router: { current: () => ({ type: 'session', sessionID: OLD }) }, toast: { show: () => {} } },
+  };
+  let idle;
+  context.data.on = (type, handler) => { idle ??= handler; return () => {}; };
+  const navigations = [];
+  context.ui.router.navigate = to => navigations.push(to);
+  handoffFollow(context, { timers: { set: () => 1, clear: () => {} } });
+  idle({ type: 'session.idle', data: { sessionID: OLD } });
+  for (let i = 0; i < 20; i++) await setImmediate();
+  assert.deepEqual(navigations, []);
+});
+
+test('the follow module imports only node built-ins and load.mjs, and the cockpit disposes it', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/handoff-follow.mjs', import.meta.url), 'utf8');
-  assert.deepEqual([...source.matchAll(/^import .* from '([^']+)'/gmu)].map(([, path]) => path), ['./load.mjs']);
+  assert.deepEqual([...source.matchAll(/^import .* from '([^']+)'/gmu)].map(([, path]) => path).filter(path => !path.startsWith('node:')),
+    ['./load.mjs']);
   const tui = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   assert.match(tui, /const follow = handoffFollow\(context\)/u);
   assert.match(tui, /clearInterval\(clock\)\n\s+follow\(\)/u);

@@ -17,9 +17,8 @@ this matrix is covered by adapter and merged-result tests, not a new live-host v
 What a session has before work starts comes from two places. The plugin copy's own readiness, the specialists it ships,
 the skills it ships, and the model pins it can confirm, comes from `aidrian check`
 ([Readiness](../project-folder.md#readiness)) and, for anything it cannot establish, from the session start hook's
-`Readiness:` [start line](../hooks.md#start-lines). Because this host keeps no transcripts for the plugin and lists no
-route that continues in another session, that start line is the only before-work evidence here: nothing else records what a session was told
-before it acted. What the running service offers in a directory, which roles and skills it actually lists, comes from the
+`Readiness:` [start line](../hooks.md#start-lines). Because this host keeps no transcripts for the plugin, that start
+line is the only before-work evidence here: nothing else records what a session was told before it acted. What the running service offers in a directory, which roles and skills it actually lists, comes from the
 script below.
 
 From a built harness checkout with the local OpenCode V2 service running:
@@ -1093,12 +1092,14 @@ with another, and in that directory's own `GET /api/session?directory=<absolute 
 no other; a create naming the same worktree with a `parentID` starts in the parent's directory
 instead, listed only there. So a parentless root reaches a directory nobody is running in,
 a linked worktree included.
-That is a host capability the harness does not use. The adapter declares no `startFolder` or
-`startBackground` ([automatic continuation](#automatic-continuation)), so nothing in the plugin names a
-directory for a new session, and a parentless root is no substitute for a linked child: it
-forfeits the parent relationship the correction above requires, which is what supplies the
-original child to resolve to. The create route also performs none of the registration validation
-the session move performs, so a directory it accepts has been checked for nothing at all.
+The harness uses that capability in one place only: the handoff's [background route](#the-background-route), whose
+`startFolder` reads the folder the service records for the handing-off session and whose `startBackground` creates a
+parentless root there, the folder the gate's project check and push preflight judged, after checking that it is a
+folder on this machine. Nothing else in the plugin names a directory for a new session, and a parentless root is no
+substitute for a linked child: it forfeits the parent relationship the correction above requires, which is what
+supplies the original child to resolve to, so a child still reaches its worktree only by the move. The create route
+also performs none of the registration validation the session move performs, so a directory it accepts has been
+checked for nothing at all; the background route's own checks are the only ones it gets.
 A named directory is not checked. The host keeps a `Session.FolderNotFoundError`, but a
 parentless create naming a path that does not exist is accepted on 2.6.7: the session is filed
 under that path, reads back from it, is listed under it, and the path still does not exist
@@ -1652,8 +1653,9 @@ read is refused before any route runs (the `unknown` refusal in `opencode/bridge
 nobody asked for would lose tools that worked, while native and MCP tools keep working and get checked. Code Mode is no
 longer among them: the outer `execute` wrapper runs no route (`codeModeWrapper` in `lib/hosts/opencode-names.mjs`),
 and each tool call its program makes reaches the hooks itself and is judged as a direct call is
-([the Code Mode probe](#workflow-probes)). And the checks are scoped to attended work in a task worktree, which is neither
-merging nor unattended work. A consumer who never opted in never reads this section, so
+([the Code Mode probe](#workflow-probes)). And the checks are scoped to work in a task worktree, which is not merging;
+a session the handoff's [background route](#the-background-route) starts runs unattended without them, a residual
+stated there. A consumer who never opted in never reads this section, so
 [the recipes](../config-recipes.md#session-guards-on-opencode) carry the same choice where a project is first configured.
 The `harness-setup` skill asks for it there as a question whose default is this one.
 
@@ -1688,8 +1690,10 @@ tools and session moves. The outer Code Mode `execute` wrapper runs, and each to
 as a direct call is, so a guard's refusal of one reaches the program as a thrown error. What a program does without a
 tool call, such as `fetch()`, reaches no hook, and while OpenCode's `codemode_agents` or `full_codemode` flag is on
 the wrapper itself is refused ([Limits](#limits)). Remove the option
-to restore the default. Neither mode authorizes merging or unattended work: independent shells can
-start before plugin setup and later plugins can change a checked call. See [Limits](#limits).
+to restore the default. Neither mode authorizes merging, which stays the auto-merge gate's call, and neither is what
+lets a session run unattended: the handoff's [background route](#the-background-route) starts one in both, held by its
+own switches. In both, independent shells can start before plugin setup and later plugins can change a checked call.
+See [Limits](#limits).
 
 `node scripts/opencode-install-proof.mjs --blocking-candidate` exercises the option on an unmodified
 Git installation. The agent gate runs alongside the Bash or file guard. With `git.mainCheckout.guard`
@@ -3266,9 +3270,9 @@ On macOS with OpenCode 2.6.6, `node scripts/opencode-install-proof.mjs --handoff
 in a fresh Git install with default plugin options. At exactly 10,000 input tokens (1,000 cached),
 root Stop sent the model the exact shared `auto` instruction or `ask` question once, then accepted
 the correction. With `off`, Stop accepted the first reply without a reminder. The probe checks the
-live context sample, not an injected history reader. `auto` changes the reminder, not the
-[continuation route](../handoff.md#the-route-the-host-runs), which these default options leave at `none`: a person
-resumes the brief.
+live context sample, not an injected history reader. It ran before this host listed a
+[continuation route](../handoff.md#the-route-the-host-runs), so `auto` changed the reminder alone, and a person resumed
+the brief.
 
 `node scripts/opencode-install-proof.mjs --handoff-candidate` sets a 10,000-token ceiling in a private
 project with automatic handoff. On OpenCode 2.6.4 the model received the reminder after a scripted
@@ -3751,7 +3755,7 @@ through the `events` seam. None means no OpenCode hook or session read gives the
 | `review_evidence` | `hook-stop.mjs` ([review-loop check](../hooks.md#review-loop-check), `reviewLoopOwed`) | At root idle with `stop_hook_active: false`, busy or not, the bridge takes only `kind` (`dispatch` or `running`), `pr` (pull request number) and `head` (commit SHA) from a qualifying review result in the current `session.context` snapshot. Once the review-loop check's own send-back has told the session, the bridge omits this field on later idles for the same session and user message ID. It is the send-back that commits that answer, not the supply: another Stop check may win the idle, and nothing here re-derives the step from the turn, so a stop sent back by the announce check leaves the step owed and a later idle of the same turn is supplied the same field again. That carrying is this bridge still reading the step from its own snapshot, and no promise that anything names the obligation later: a step only the payload holds returns while this host still supplies it, and no longer. That answer lives in the bridge's own process, and the hook's [continuation object](../hooks.md#the-continuation-object) backs it, not replaces it: the record in the project's continuation store outlives the bridge, so a restarted bridge that supplies the same evidence again adds no second send-back. Both hold, and the record is written only by the send-back that names the obligation. |
 | `dispatch_evidence` | `hook-stop.mjs` ([the dispatch record](../hooks.md#the-dispatch-record), `reviewLoopOwed`) | At root idle with `stop_hook_active: false`, busy or not, the dispatches the bridge saw that root make, oldest first, each as `child`, the child session, and `marker`, the absolute `Handoff file:` path the bridge parsed out of the prompt the dispatcher wrote. A call that resumes a child counts, because replacing a brief means resuming the child that already has one: the root's newest brief is a dispatch of that child beside the one it superseded, while the files the child may write stay the ones its original launch named, which no resume replaces. The prompt itself never travels. The bridge keeps the eight latest a root, deduplicated at each dispatch's last mention, cleared whole at 256 roots and at that root's deletion, and keeps them whether or not `sessionGuards` is on. It supplies every one it holds on every settled root idle, and removes none at an idle, because a root may dispatch twice before one idle and the later brief does not retire the earlier one's work: the record in the project's continuation store, which outlives the bridge, is what keeps the session from hearing the same brief twice. |
 | `background_tasks` | `hook-stop.mjs` (the merge hand-back check; the announce and review-loop checks do not read it, because a busy idle is the turn each of them exists for), `hook-subagent-stop.mjs` (the running-children check) | The idle hook's `background`, which the bridge sends as it came, as `opencode.background`, which the adapter maps. Its entries name a `kind` and no standard `id`, `type`, or `status`: a `shell` entry's id is its `shellID`, a `subagent` entry's its `childSessionID`, a `codemode` entry's its `jobID`, and an `image` or `video` entry has none. The stop checks count only an entry with a string `id`, so the mapping gives an entry of the idle session's own the id its kind names, and a descendant's entry none |
-| `prompt` | `hook-prompt.mjs`, for its handoff lines alone | The prompt hook's `prompt`, read only to cancel an armed clear continuation or name a background session, and OpenCode's one route, `compact`, arms nothing and starts nothing |
+| `prompt` | `hook-prompt.mjs`, for its handoff lines alone | None reaches it: the bridge's `prompt` callback runs the names reminder alone. The two handoff lines it would carry need neither here: OpenCode lists no clear route to cancel, and a session that handed off to [the background route](#the-background-route) is not told at its next prompt which session took the work |
 | `source` | `hook-session-start.mjs`, for a clear alone | None: OpenCode's `session.created` event names no source such as a clear, and the value is read only on a host with the clear route |
 | `reason` | `hook-session-end.mjs`, for a clear and for the session row | None: the `session.deleted` event gives no reason, so no clear is seen there; with no `transcript_path` either, the hook writes no session row |
 | `custom_instructions` | `hook-compact.mjs` | None: the compaction hook takes no instructions of the Human's, and the hook prints its checklist when the field is missing |
@@ -4799,18 +4803,19 @@ that advice is shown nowhere; the probes ask for the refused thing on purpose.
 | Agents | Dispatch records, [manual JSON export](#optional-agent-definitions), [managed global setup](#managed-global-setup) and [project model defaults](#project-model-defaults) | The bridge leaves automatic registration off because registering a missing role can also restore a disabled role. |
 | Coordination | [Optional coordinator and cockpit](#coordinated-sessions-and-personal-settings) with model and effort settings | Starting a coordinated session opens a fresh root after confirmation. It sends no prompt and resumes no work. |
 | Prompt, compaction and stop | Native summary context includes the shared checklist. Root Stop can request another turn at the token ceiling. | Blocking prompt and compaction routes remain disabled. |
-| Handoff | Even in `auto` mode, a reminder to write a brief leaves [resumption](#prepare-a-checked-brief-for-manual-handoff) to a person in a fresh session, unless `session.handoff.continue` is `compact` and the machine's managed service serves the session: then it compacts in place and goes on, [attended as before](#automatic-continuation). A `--standalone` or `--server <url>` session is not compacted. | No delivery of a brief to another session, and no route that starts one. |
+| Handoff | With [the background route](#the-background-route), the default once both of its switches are on, the gate starts a fresh session from the checked brief over the machine's managed service, with no person. With `session.handoff.continue: "compact"`, the session compacts in place and goes on, [attended as before](#automatic-continuation). Otherwise a reminder to write a brief leaves [resumption](#prepare-a-checked-brief-for-manual-handoff) to a person in a fresh session. A `--standalone` or `--server <url>` session is neither compacted nor handed to a started one. | No clear route, so no delivery into a cleared session. With tool gates off, the default, nothing checks a started session's tool calls or reads its unattended mark ([the residuals](#the-background-route)). |
 | History and usage | Default server Stop samples context tokens, without complete history or cost. The [cockpit](#optional-terminal-cockpit) meter sums loaded messages; the explicit handoff estimate reads paginated history. | [Private history probes](#private-history-proof) distinguish offline reads from live usage in an application-owned SDK host. |
-| Background work | OpenCode runs child sessions and background shells. | The harness neither launches nor manages background project or handoff sessions. Host exit does not prove descendants stopped. |
+| Background work | OpenCode runs child sessions and background shells. The background handoff route starts a root session. | The harness lists none of them, starts no project session, and ends no session from inside it, so a session that handed off stays open. Host exit does not prove descendants stopped. |
 
 **OpenCode constraints.** On 2.6.4 an [independent shell](#independent-shell-probe) could run
 before plugins loaded. After startup, its shell event still lacked a session ID. On 2.6.6 the
 active session context could omit earlier turns after compaction, and agent discovery omitted disabled IDs. These observations apply to the
 tested interfaces and versions.
 
-**Harness safeguards.** The harness keeps automatic continuation and project launch disabled on this host, and
-installing a merge skill, loading one of the two the catalog offers, or using `--standalone` enables none of them and
-authorizes no merge: nothing a session loads or passes ever does, because the gate is what permits. On a default
+**Harness safeguards.** The harness keeps project launch disabled on this host. Automatic continuation runs by the
+handoff's own routes: with both of its switches on, the background route starts a fresh session from the checked brief
+with no person ([Automatic continuation](#automatic-continuation)). Installing a merge skill, loading one of the two the
+catalog offers, or using `--standalone` enables neither and authorizes no merge: nothing a session loads or passes ever does, because the gate is what permits. On a default
 install the two the catalog offers are
 delivered as [replaced bodies](#attended-skills) whose command blocks only read, so what a session receives
 describes no merge; an install that asks for this host's guards, and whose setup registered them, is delivered their
@@ -4942,30 +4947,31 @@ sentences are held by tests alone.
 
 ### Automatic continuation
 
-The adapter lists one [continue route](../handoff.md#the-route-the-host-runs), `compact`, and no other:
-`handoffContinue.routes` is `["compact"]`. That route continues the same attended session in place: with
-`session.handoff.continue: "compact"`, the gate asks the running service to compact the session that ran it once its turn
-ends, and that session goes on with a summary of its own conversation ([The compact route](../handoff.md#the-compact-route)).
-The running service is the machine-wide one `service.json` records, so only a session it serves is compacted: a
-session started with `--standalone` or `--server <url>` is served elsewhere
-([the service's message route](#the-running-services-message-route)), the call finds no such session there, and the
-gate prints `continue: none`, with a person resuming the brief.
-It starts no session and arms nothing, which is why the [Limits](#limits) safeguard and the autopilot body's
-"no continuation route" still hold: no route carries work to another session, and no brief resumes by itself.
-The background route stays unlisted, by the decide quorum ruling "Never start one on
-this host" (ledger `<state>/quorum/on-opencode-when-may-the-handoff-s-background-route-start-an-6360bde-6360bde8cd1945078af4ecbe3966b68551d95209.json`):
-a started session is unattended, and no guard mode covers the paths [Limits](#limits) names. So under any other setting,
-the default `mode: "auto"` derives included, `aidrian handoff route` prints `route: none` here and no checkpoint resumes
-by itself. Of the parts automatic continuation to another session is made of, each is judged against that adapter and
-the shared code, and what cannot be reached names the input it waits for, never "unsupported":
+The adapter lists two [continue routes](../handoff.md#the-route-the-host-runs), [the background route](#the-background-route)
+and `compact`, and no clear route: `handoffContinue.routes` is `["compact", "background"]`. Both run over the machine's
+managed service, the one `service.json` records, so only a session it serves is relieved: a session started with
+`--standalone` or `--server <url>` is served elsewhere ([the service's message route](#the-running-services-message-route)),
+the service holds no such session, and the gate prints `continue: none`, with a person resuming the brief.
+
+- **`background`, the default.** `mode: "auto"` with no `continue` key resolves to it, as on every host. With both of
+  its switches on, the base branch's `session.handoff.continue` and this machine's `handoff.background: "on"`,
+  `aidrian handoff route` prints `route: background` here, and the gate starts a fresh session from the checked brief,
+  with no person; with either off, it prints `route: none` with the switch in its `fallback:` line, as there is no clear
+  route to fall back to.
+- **`compact`, the configured alternative.** With `session.handoff.continue: "compact"`, the gate asks the running
+  service to compact the session that ran it once its turn ends, and that session goes on with a summary of its own
+  conversation ([The compact route](../handoff.md#the-compact-route)). It starts no session and arms nothing.
+
+Of the parts automatic continuation is made of, each is judged against that adapter and the shared code, and what cannot
+be reached names the input it waits for, never "unsupported":
 
 | Part | On this host | The input it waits for |
 |---|---|---|
 | A complete installed history reader | Not declared. The adapter declares `transcripts: false` and supplies no `ownTranscript`, `humanPrompt`, `entryTime` or `trustedTranscript`, so the shared readers answer null and `typedSince` can only answer "cannot tell". The rows do reach a process spawned as the hook scripts are, from a home folder alone, while the session lives and after it has ended — but a `user` entry there is **not** a person: a dispatch prompt is one too, so attendance is measured and negative, not pending ([the service's message route](#the-running-services-message-route)). | Not reachability. Every open item that section still carries: something other than the entry type that separates a typed prompt from a dispatched one, a location the host confines, which id a reader would pass, whether a whole history can be paged and at what cost, and whether the Human's prompt text may be read at all. A **completed** turn's last row **is** stored at the idle the bridge routes, measured on 2.7.0, and a failed or interrupted turn has none to store; what vouches for a derived path needs no reading, because the bridge derives no transcript file and the adapter declares none of the fields ([adr/0002](../adr/0002-declare-no-transcript-fields-on-opencode.md)). Until the rest is answered the Stop hook's transcript-dependent checks stay off here, and what a report carries instead is the [continuation object](../hooks.md#the-continuation-object)'s record of the obligations a session was already told about, which outlives the bridge's own process. |
-| Reminder behaviour in each mode | Reachable, and the only part that is. With `continue: "compact"`, `auto` runs the `session-handoff` skill and `ask` asks first, and both carry the route's phrase, which names the managed service as the prerequisite, never a `--standalone` or `--server` session; `auto` ends the turn on `continue: compact`, passes on word for word a `continue: none` whose `fallback:` line says the host may have compacted this session, and on any other `continue: none`, which compacted nothing, keeps working in the same turn. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
-| A trusted fresh destination | Not reachable, and the adapter is the only thing in the way: with no background route there is no `startBackground` or `startFolder`, so no folder is ever named for a new session and the [push preflight](../handoff.md#the-push-preflight) is never asked. The host half is measured and present — a parentless create starts a session in a directory it names, a linked worktree included ([the trial](#named-model-profiles)). | An adapter that names a folder for a new session, and verifies it first, since the host accepts a path that does not exist. |
-| Authorized brief delivery | Not reachable as automatic delivery: with no `clear` route the session-end promotion and the session-start claim never run on this host, and the compact route delivers nothing, since its session keeps its own summary. The brief still travels by hand, checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | A clear route the adapter lists, and a session start that can add context to the session it begins. |
-| Exactly one submission | Reachable, and held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
+| Reminder behaviour in each mode | Reachable. With `continue: "background"`, the default, or `"compact"`, `auto` runs the `session-handoff` skill and `ask` asks first, and both carry the route's phrase, which names the managed service as the prerequisite, never a `--standalone` or `--server` session. On `continue: background` and `continue: compact` the turn ends; a `continue: none` whose `fallback:` line says a background session may have started, or that the host may have compacted this session, is passed on word for word and the work stops there, and so does one that ends on the line that another session may own the work, which every `continue: none` of the gate prints when this session's start record names a live session or its launch claim still holds, as after a start whose outcome is unknown, whichever check refused, the machine's switch turned off included; on any other `continue: none`, which started and compacted nothing, the session keeps working in the same turn. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
+| A trusted fresh destination | Reachable on the background route. `startFolder` names the folder the service records for the handing-off session, which must be in the project whose settings allowed the route, its main checkout or a linked worktree of it, found from its real path, and whose config names the gate's continuation store, or nothing starts and the gate prints `continue: none`; the [push preflight](../handoff.md#the-push-preflight) is asked about it and answers `unknown`, since this host says nothing of a push, and the start checks the folder is one on this machine before the create, since the host accepts a path that does not exist ([the trial](#named-model-profiles)). | None. |
+| Authorized brief delivery | Reachable on the background route: the started session's first message is the gate's, naming the store's checked copy and its sha256, which `aidrian handoff verify` holds the copy to. The compact route delivers nothing, since its session keeps its own summary. With no `clear` route the session-end promotion and the session-start claim never run on this host, and by hand the brief still travels checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | For delivery into a cleared session: a clear route, and a session start that can add context to the session it begins. |
+| Exactly one submission | Reachable. A start names its new session and first message by ids derived from the handing-off session, that message and the random id of the launch claim the gate took for that attempt, which the service returns unchanged when asked again ([the background route](#the-background-route)), and a compaction is named by a message id derived from the session and the brief. A review obligation is held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
 
 A store whose folder cannot be listed is not a store with no continuation: the shared delivery tells the two apart and
 says so (see [the clear route](../handoff.md#the-clear-route)). On this host nothing claims from that store at a start,
@@ -5002,6 +5008,107 @@ There are two such inputs, not one: for a session no Human attends, the checkout
 checkout that session's [unattended mark](../handoff.md#the-background-route) names, so the mark decides *which* file
 counts and the file decides what it says. With tool gates off, both are writable here, and a withdrawal in one checkout
 settles nothing about a mark that names another.
+
+### The background route
+
+The adapter's `handoffContinue` declares the shared [background route](../handoff.md#the-background-route) over the
+running service's session routes, in `lib/hosts/opencode-background.mjs`. The gate, its two switches, its chain cap,
+its progress check, its push preflight and its held start are the shared ones, unchanged; what this host supplies is
+five service calls:
+
+| Call | Route | What the gate uses it for |
+| --- | --- | --- |
+| `session` | `GET /api/session/{id}` | `startFolder`: the folder the service records for the handing-off session, and the agent and model the new session starts under. `sessionEnded`: whether the started session's agent ran and stopped |
+| `active` | `GET /api/session/active` | The sessions whose agent runs now, which the pending mark leaves out, and whether the started session still runs |
+| `create` | `POST /api/session` | The new root session, idle, in that folder, titled `<slug> · <chain>`, the slug cut so the title fits 100 characters |
+| `prompt` | `POST /api/session/{id}/prompt` | The gate's first message, which starts the new session's agent |
+| `interrupt` | `POST /api/session/{id}/interrupt` | `stopBackground`, for a session the gate cannot hold to its chain floor |
+
+The gate is synchronous, so each call runs as `opencode-service.mjs`'s own command line through the gate's `run`, and
+answers with one line of JSON. That process reads `service.json` itself: the credential is service-wide, so it never
+crosses a process boundary, and the arguments carry the call's name and its request alone. The request is checked
+before the record is read, a session id against `^ses`, a message id against `^msg_`, the folder as an absolute path
+with no control character, and nothing of an answer but the fields the call names comes back, so no title, prompt or
+tool output of another session reaches the gate. The transport is the [usage read](#the-usage-read-over-the-service)'s,
+with no proxy and the header set after the request is built. Three writes, four bounds: the session id the create
+names is derived from the gate's own session, its first message and the launch claim its hold took, the folder is the
+one the push preflight judged, in the project whose settings allowed the route, and the start found on this machine,
+with no start at all when the gate passes none, each write takes a grant of the gate's, and the credential reaches no
+argument, log line or error.
+
+The ids are derived from the attempt, so a retry is the same request: a create or a first message whose answer was lost
+is sent once more under the same id, and the service returns the session or message it already holds. Each attempt the
+gate allows takes a claim of its own, with a random id the hold hands the adapter (`attempt()`), so a later attempt,
+after the earlier started session ended or after its start record lapsed, names new ones and never gets back the old
+session and its old first message. A create the service answers with another folder, or with a session whose agent
+already ran (`time.busy` set), is refused, never used, and a first message the service answers for another session or
+message id is out of shape. A create that failed starts nothing, since no message reached the session. Between the
+create and the first message, the gate files the new session's chain floor and unattended mark under the id the
+create returned (`identify`), so a first message whose answer is lost leaves a session already held to its floor;
+when it cannot file both, no message is sent and nothing started. A first message
+is surely not taken only when the service client says nothing it sent can have been acted on (`sent: false`, as for a
+401 or a 404); a 500, an answer too large, a timeout or a lost answer is sent once more, and when the second try fails
+too, even before it sends, as without a grant, the start is uncertain: its pending mark and launch claim stay, it
+keeps no start record, and the chain floor and unattended mark already filed under the session's id outlast the
+pending mark's 5 minutes and hold for their 30 days, so the session stays held and custody fails closed: the adapter
+reads no typed prompt (`humanPrompt`), so attaching with `opencode --session <id>` and typing leaves the hold in place
+until they expire. The gate's line names `opencode session list` and `opencode --session <id>` for finding it.
+
+Read on OpenCode 2.7.0, 2026-12-30, from the service's own `/openapi.json` and one disposable session, created with
+`resume: false` so that no agent ran and then deleted:
+
+- `POST /api/session` with an `id` it already held returned that session unchanged, title and folder included, even
+  when asked for another folder; an `id` not starting with `ses` was refused with 400.
+- `POST /api/session/{id}/prompt` with a message `id` it already held returned the first message and added none.
+- `POST /api/session/{id}/interrupt` on an idle session answered `{"interrupted":false}`; `GET /api/session/active`
+  named only running sessions, as `{ "ses_…": { "type": "running" } }`.
+- A session that never ran carries no `time.busy` or `time.idle`, which `sessionEnded` reads as not ended.
+
+Each write, `create`, `prompt` and `interrupt` here as `compact` on the compact route, runs only with a single-use
+grant the gate issues once its checks passed (`lib/write-grant.mjs`), for the session and the key that write names in
+`lib/hosts/opencode-grants.mjs`: the start's for the create and the prompts of the one session it creates, which
+refuses any other key or session (`startGranter`), the stop's for the started session alone.
+The token travels in the writing process's environment, never as an argument, and the service module takes it before it
+reads the record, so the helper refuses a write the gate did not allow however it is run. The two reads need none.
+How a person opens the started session is `opencode --session <id>`: `opencode --help` on 2.7.0 lists
+`--session, -s` as "Session ID to continue, or to create if it does not exist", and no `attach` subcommand, so the say
+line names that flag and nothing else.
+
+**One live start**, on OpenCode 2.7.0, 2026-12-31, against the machine's running service
+(`<state>/tmp/S4b/live-start.mjs` in this project's state folder): a throwaway Git project committing
+`session.handoff.continue: "background"` with this machine's switch on, a throwaway handing-off session the probe
+created idle, and a checked brief. From that session's environment the branch's own `aidrian handoff route` printed
+`route: background`, and `aidrian handoff continue` printed `continue: background` with the say line naming
+`ses_aidrian36a70cd0c338192bb65fba4b`. The service recorded that session in the project's folder, and its first message,
+read back from `GET /api/session/{id}/message`, was a `user` message under the derived id
+`msg_aidrianfe3edcc6444b8e1bf10d6f13` whose `text` began `Handoff continuation: this session continues the work of the
+handoff brief` and named the brief's path. The probe then interrupted it (`{"interrupted":true}`, so its agent had
+started), deleted both sessions, and read each back as 404. It touched no other session; its aidrian state root was a
+private one, so no mark or grant of it reached the machine's own.
+
+**Residuals**, accepted so that a long session goes on by itself with no person, and stated rather than gated on:
+
+- With session guards off, the default, nothing checks a started session's tool calls or reads its unattended mark:
+  it runs as [`capabilities.unguarded`](#limits) says, unchecked. The two switches, the chain cap, the stall check, the
+  push preflight, the launch claim and the one-start record are what bound a start here, as on Claude Code.
+- A session of the same account can write the machine switch, `.aidrian.local.json`'s `handoff.background`, since no
+  guard refuses the edit while the guards are off.
+- Nothing here ends a session from inside it, so the session that handed off stays open, and a later prompt in it is
+  not told which session took the work: the bridge's `prompt` callback runs the names reminder alone, never
+  `hook-prompt.mjs`, whose line says so on Claude Code.
+- A create that failed after the service made the session leaves it idle and empty, under its title, and
+  `stopBackground` interrupts the agent and keeps the session.
+- `aidrian sessions idle` does not list these sessions on this host, since `backgroundSessions` is unsupported here, so
+  the gate's say line does not say it does; `opencode session list` lists them with the project's others.
+- The gate is a program that reaches the service by itself, which the [other hosts' rules](#rules-for-the-other-hosts-sessions)
+  leave open: a session the route started reaches the service-wide credential through the gate's calls when it hands
+  off in turn, with no shell command of its own naming the store or the port. The calls' checks and grants bound what
+  it can ask for; nothing bounds which root session's folder the service records.
+- The new session's id is not one the service drew, so it may sort apart from the sessions around it in a list.
+
+**Reversal trigger.** A recorded case of a started session on this host doing what the agent gate would have refused —
+writing a machine switch, merging, or a tool call a guard denies — adds a start refusal unless `sessionGuardsOption`
+answers that the install asks for the guards.
 
 ### Supervised plan quorum
 
@@ -5859,12 +5966,14 @@ On OpenCode 2.6.7 the skill description run printed
   reply's input, including cache reads and writes, when that read answers nothing. It writes no transcript-based cost rows.
   In the [SDK experiment](#private-history-proof), the application owns the 2.6.6 host and
   supplies usage at idle. The offline reader runs after shutdown. Neither supplies the default bridge.
-- The [installed reminder probe](#hooks) reached `session-handoff` in `auto` mode. It set no
-  `session.handoff.continue`, so a person starts a fresh session and runs `session-continue`; the optional cockpit only
-  prepares a checked local copy. With that key set to `compact`, the one route this host lists, a session the
-  machine's managed service serves compacts in place instead ([Automatic continuation](#automatic-continuation)).
+- The [installed reminder probe](#hooks) reached `session-handoff` in `auto` mode, before this host listed a route.
+  With both of its switches on, `session.handoff.continue` resolves to `background` here, and the gate starts the fresh
+  session ([the background route](#the-background-route)); set to `compact`, a session the machine's managed service
+  serves compacts in place instead ([Automatic continuation](#automatic-continuation)); with neither, a person starts a
+  fresh session and runs `session-continue`, and the optional cockpit only prepares a checked local copy.
 - The [adapter](adding-a-host.md#the-adapters-fields) reports `backgroundSessions` as unsupported
-  (`byDesign: true` from `backgroundList` and `backgroundHeld`). This says nothing about native
+  (`byDesign: true` from `backgroundList` and `backgroundHeld`), so `aidrian sessions idle` and `prune` list no session
+  here, a continuation the background route started included. This says nothing about native
   children or shell processes. In the [detached SDK trial](#private-history-proof) on macOS
   with 2.6.6, a descendant wrote a receipt after host exit. Retrying could duplicate work.
 - The [OpenCode CLI](https://opencode.ai/docs/cli/) describes `--standalone` as a private server.

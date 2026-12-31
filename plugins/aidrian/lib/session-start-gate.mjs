@@ -14,9 +14,11 @@
 //    stoppingNow) refuses the start, and `intent({ claimId })`, the caller's write-ahead record, runs before the host
 //    starts anything: one that fails starts nothing. The claim, there from before the start until after the start
 //    record, tells that helper a start is under way (docs/handoff.md#ending-the-last-hop).
-// 2. start: `launch(hold, identify)`, the caller's call into its host adapter, which knows the prompt, the name, and
-//    the folder. An adapter that learns the new session's id before it returns, and waits on it further, calls
+// 2. start: `launch(hold, identify, attempt)`, the caller's call into its host adapter, which knows the prompt, the
+//    name, and the folder. An adapter that learns the new session's id before it returns, and waits on it further, calls
 //    `identify({ id, session })`, which files steps 3 and 4 at once, so the hooks hold the session by its own mark.
+//    `attempt()` answers, once the hold passed, the random id of the claim it took, new for every attempt the gate
+//    allows, so an adapter that names the new session itself derives a fresh id from it, and the same one on a retry.
 // 3. floor: the new session's chain floor, `floor`, under its full id or the short one the host printed.
 // 4. mark: its unattended mark, under the same id, with the caller's `tags` (lib/unattended-mark.mjs).
 // 5. record: the start record of `session`, the session that ran the gate: `record` with the started session's fields.
@@ -86,7 +88,7 @@ function held({ session, launch, stop, ended, store, root, floor, record, tags, 
   };
   let started;
   try {
-    started = launch(holdFor({ session, ended, store, root, env, intent }, state), identifyFor({ store, root, floor, tags, driver, env, now }, state));
+    started = launch(holdFor({ session, ended, store, root, env, intent }, state), identifyFor({ store, root, floor, tags, driver, env, now }, state), () => state.claimId);
   } catch (error) {
     // Thrown after the hold, the start may have run.
     started = { problem: `the host's start failed (${error?.code ?? error?.message ?? 'no message'})`, uncertain: true };

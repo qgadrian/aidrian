@@ -15,6 +15,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { bodies, descriptions, install, limits, shownDescription } from '../plugins/aidrian/opencode/install.mjs';
+import { continueRoutes } from '../plugins/aidrian/lib/hosts/index.mjs';
+import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
 import { attended, limited, offeredSkills } from './opencode-skill-catalog-fixture.mjs';
 import { blocks, codeSpans, NAMES_COMMAND, UNSAFE_IN_A_COMMAND } from './opencode-delivered-text.mjs';
 
@@ -144,9 +146,13 @@ const INVARIANTS = {
       'there is no later in which the run decides anything', 'Never approve one',
       'A decision that cannot be undone is never guessed'] },
   // Behaviour, not the name of a setting: `handoffContinue.routes` is a field, and a pinned clause states what happens.
-  'no brief resumes, so the report carries it': { why: 'nothing here picks a brief up, so what a resume reads is the report', in: 'either',
-    phrases: ['No brief written in this session resumes by itself', 'nothing here picks one up and carries the work on',
-      'the\nreport is what a resume reads, and it carries what one needs'] },
+  // The routes it names are the adapter's, which the next case derives from the adapter itself.
+  'a brief goes on only by the handoff route, so the report carries it': { why: 'only the handoff gate carries a brief on, so what a resume reads is the report', in: 'either',
+    phrases: ['A brief written in this session goes on by itself only by the handoff\'s own route',
+      'the handoff gate starts a fresh session from it, which works from the brief with no Human attending',
+      'held by the same merge gate as this one', 'with `continue: compact`, this session compacts in place and goes on',
+      'Otherwise nothing picks one up and carries the work on', 'Either way the report is what a resume reads, and it\ncarries what one needs',
+      'goes on by itself only by the handoff\'s own route, so the report carries what a resume needs'] },
   'judges nothing': { why: 'reaching the stop establishes nothing about readiness, approval or the checks', in: 'body',
     phrases: ['Stopping at the draft says nothing about whether the change is', 'never call the head reviewed, approved, signed off, green or eligible',
       'on the strength of having reached phase 4'] },
@@ -172,10 +178,10 @@ const INVARIANTS = {
       'Nothing this run read\nestablishes that it should be merged'] },
   // The shared skill takes a takeover mode as well as a task, and the first version answered neither: no inputs, no
   // mention, and prose describing a task run only, so a session given that flag would improvise a takeover of work
-  // under way. This host declares no transcript and no continuation route, so the takeover cannot be performed here.
+  // under way. This host declares no transcript, so the takeover cannot be performed here.
   'the takeover mode does not run here': { why: 'the shared skill accepts --continue, and nothing on this host can take over work under way', in: 'either',
     phrases: ['`--continue`', 'does not run here', 'keeps no transcript of the work under way',
-      'and no\ncontinuation route', 'Report that it cannot run here and stop'] },
+      'Report that it cannot run here and stop'] },
   // The push question, answered without a command: this host cannot say whether a push will be allowed, so the body
   // says that and names where the attempt actually happens rather than running a check whose answer is fixed.
   'the push question is named, not checked': { why: 'this host answers unknown unconditionally, so a pre-run check cannot fire; the body says so and names where the push is attempted', in: 'body',
@@ -184,6 +190,18 @@ const INVARIANTS = {
       'a refusal surfaces there, as that skill reports it',
       'Do not run a check here whose answer is fixed'] },
 };
+
+// The checkpoint clause says which routes carry a brief on; the adapter decides it. Each route the adapter lists is
+// named in that clause, and the clause names no route the adapter does not list.
+test('the routes the checkpoint clause names are the ones the adapter lists', () => {
+  const text = body().replace(/\s+/gu, ' ');
+  const clause = text.slice(text.indexOf('A brief written in this session goes on by itself'), text.indexOf('Otherwise nothing picks one up'));
+  assert.ok(clause.length > 0, 'the checkpoint clause is there');
+  const named = { background: clause.includes('the background route'), compact: clause.includes('`continue: compact`') };
+  const listed = continueRoutes(opencode);
+  for (const route of Object.keys(named)) assert.equal(named[route], listed.includes(route), `${route}: the clause and the adapter disagree`);
+  assert.deepEqual(listed.filter((route) => !(route in named)), [], 'a route the clause does not speak to');
+});
 
 test('every trust-boundary invariant is carried by an asserted phrase, in the text that must carry it', async () => {
   const entry = await delivered();
@@ -226,6 +244,11 @@ const CONTRADICTED = [
     wrong: 'With `--continue`, it takes over the work this session has under way.',
     right: 'That **does not run here**',
     pattern: /`--continue`[^.]*\bit takes over\b|\btakes over the work this session has under way\b/iu },
+  { claim: 'this host has no continuation route, so no brief goes on by itself',
+    why: 'OpenCode lists the background and compact routes, so the handoff gate carries a brief on',
+    wrong: 'this host keeps no transcript of the work under way, and no continuation route. No brief written in this session resumes by itself.',
+    right: 'A brief written in this session goes on by itself only by the handoff\'s own route.',
+    pattern: /\bno\s+continuation\s+route\b|\bNo brief written (?:in this session|here) resumes by itself\b/iu },
   { claim: 'this run merges or marks the pull request ready',
     why: 'phase 4 is not in this body: the run stops at the draft and both steps are the Human\'s',
     wrong: 'Stop at sign-off, or at a bound; merge as § 4 allows.',

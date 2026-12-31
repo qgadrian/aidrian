@@ -619,11 +619,11 @@ test('with the compact route, nothing is typed: auto ends the turn only when the
   const auto = handoffReason('auto', { cost, next: ['x'], ...compact });
   assert.ok(auto.startsWith(`${LONG}${watching}`), 'a compaction needs nobody to start anything, so nobody watching is no reason to stay');
   // The route needs the machine's managed service: the reminder carries the host's step, which says so. A `continue: none`
-  // whose fallback says the host may have compacted is passed on word for word, never as a promise of no compaction, and
+  // goes to the skill's continue step, which ends the turn on the gate's stop lines (test/handoff-continue.test.mjs), and
   // any other `continue: none` keeps the session working, since nobody resumes an ended turn.
   const ending = (end, stay) => `When it prints \`continue: compact\`, ${end}: ${how}. ` +
-    'When it prints `continue: none` with a `fallback:` line that begins "the host may have compacted this session", say that line word for word and end this turn. ' +
-    `When it prints \`continue: none\` otherwise, nothing compacts this session and nobody resumes the brief: say so in one line, and ${stay}.`;
+    'When it prints `continue: none`, follow that step: it ends this turn when the session may still compact or another session may own the work. ' +
+    `On any other \`continue: none\`, nothing compacts this session and nobody resumes the brief: say so in one line, and ${stay}.`;
   assert.ok(auto.endsWith(`its continue step prints what to tell the user. Say that in one line. ${ending('end this turn', 'keep working here, in this turn')}`), auto);
   assert.doesNotMatch(auto, /promise no compaction/u);
   assert.match(how, /a session the machine's managed OpenCode service serves, never one started with --standalone or --server, compacts in place/u);

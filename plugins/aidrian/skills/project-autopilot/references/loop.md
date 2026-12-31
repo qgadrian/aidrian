@@ -180,9 +180,9 @@ At the session-length reminder, a usage-limit warning, or the plan offer, hand o
    printed, before any further wait: but first note each `could not be stopped` line it printed, which counts as step 3 says. The ledger holds the rest: name no issue's detail.
 3. Run `aidrian project handoff <run> <brief>` before `aidrian handoff continue <brief>`: custody moves only to a session
    started from a brief the driver recorded this way. Then follow the `session-handoff` skill's continue step.
-4. When `aidrian handoff continue` answers `continue: none` or `continue: clear`, or refuses twice, keep driving in this
-   session: the host compacts it, and the clear route waits on a person. Never end the turn with the run still going and
-   no driver.
+4. When that step ends the turn on a `continue: none` line, as when another session may own the work, end it. On any
+   other `continue: none`, on `continue: clear`, or after a second refusal, keep driving in this session: the host
+   compacts it, and the clear route waits on a person. Never end the turn with the run still going and no driver.
 
 A run left with no driver is taken up by the Human:
 

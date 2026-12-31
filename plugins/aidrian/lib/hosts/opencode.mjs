@@ -11,6 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { foldPath } from '../fs.mjs';
+import { attachCommand, attachLine, findLine, sessionEnded, startBackground, startFolder, stopBackground, stopLine } from './opencode-background.mjs';
 import { mcpToolName, NATIVE_NAMES, RAW_NAMES, standardToolName } from './opencode-names.mjs';
 import { dispatchedChild, dispatchRunning, sessionId } from './opencode-dispatch.mjs';
 import { laterPlugins, mcpServers, sessionGuardsOption, setUp } from './opencode-setup.mjs';
@@ -414,23 +415,38 @@ export default {
     // reading configuration alone, says nothing of whether one of them ran or changed a call.
     laterPlugins,
     // Setup detection cannot confirm which guards run in a session.
-    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes. Independent shells, later plugins and setup failures can bypass checks. Never run unattended', doc: 'docs/providers/opencode.md#limits' },
+    unguarded: { what: 'tool guards are off by default. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes. Independent shells, later plugins and setup failures can bypass checks. Its skills run with a Human attending; a session the handoff\'s background route starts runs with none, under the same gaps', doc: 'docs/providers/opencode.md#limits' },
     // Nothing here says whether OpenCode would let a session push to the remote.
     pushPermission: () => ({ answer: 'unknown' }),
-    // How a session goes on after its handoff (session.handoff.continue): the compact route alone. The gate asks the running
-    // service to compact the session that ran it, in place, once its turn ends (`compact`, compactSession above), and
-    // arms nothing. No background route, by the decision that this host starts no background session: no start, folder,
-    // stop, listing or attach call. No clear route: it needs a person to type the clear command. No start carries a model
-    // or an effort on, and session.handoff.models.opencode is read by nothing.
+    // How a session goes on after its handoff (session.handoff.continue), both over the machine's managed service. The
+    // background route, the default: the gate starts the new session over the service's session routes
+    // (lib/hosts/opencode-background.mjs), in the folder the service records the handing-off session in, `startFolder`,
+    // under that session's agent and model, with the gate's first message; `stopBackground` stops its agent,
+    // `sessionEnded` says whether it runs no more, and `attachLine` and `attachCommand` say how to open it. The compact
+    // route: the gate asks the service to compact the session that ran it, in place, once its turn ends (`compact`,
+    // compactSession above), and arms nothing. Each write runs only with the single-use grant the gate issues once its
+    // checks passed, `authorize` (lib/write-grant.mjs). No clear route: it needs a person to type the clear command. No
+    // `replaceTerminal`: nothing here ends a session from inside it, so the handing-off session stays open. No
+    // `startChoice`: the new session runs the handing-off session's own model, and session.handoff.models.opencode is
+    // read by nothing.
     handoffContinue: {
-      routes: ['compact'],
+      routes: ['compact', 'background'],
       steps: {
         compact: 'nothing to type, since a session the machine\'s managed OpenCode service serves, never one started with --standalone or --server, compacts in place once this turn ends and goes on with a summary of its own conversation',
+        background: 'nothing to type, since a new session starts on the machine\'s managed OpenCode service and resumes from the brief by itself',
       },
       compact: ({ session, sha256, env, run, authorize }) => compactSession({ session, sha256, env, run, authorize }),
+      startBackground: ({ session, slug, chain, env, prompt, hold, identify, attempt, run, start, unjudged, authorize }) => startBackground({ session, slug, chain, env, prompt, hold, identify, attempt, run, start, unjudged, authorize }),
+      startFolder: ({ session, env, run }) => startFolder({ session, env, run }),
+      stopBackground: ({ id, env, run, authorize }) => stopBackground({ id, env, run, authorize }),
+      sessionEnded: ({ id, session, env, run }) => sessionEnded({ id, session, env, run }),
+      stopLine,
+      findLine,
+      attachLine,
+      attachCommand,
     },
-    // The harness starts no session here: the compact route continues the same session, and there is no background
-    // route and no project start. docs/providers/opencode.md#limits.
-    backgroundSessions: { unsupported: 'the harness starts no background session here, so none can stay after its work' },
+    // The handoff's background route starts sessions here, which `aidrian sessions idle` cannot list: one the route
+    // started stays open after its work, and `opencode --session <id>` opens it. No project start. docs/providers/opencode.md#limits.
+    backgroundSessions: { unsupported: 'the handoff\'s background route starts sessions here that the harness cannot list; one stays open after its work, and `opencode --session <id>` opens it' },
   },
 };

@@ -202,14 +202,16 @@ Which host does which route:
 | `background` | Claude Code: on 2.1.326, with `claude --bg`: [The background route](providers/claude-code.md#the-background-route) |
 | `compact` | OpenCode, over the running service: [Automatic continuation](providers/opencode.md#automatic-continuation) |
 | any | Codex: none, so every route falls back to `"none"` |
-| `clear`, `background` | OpenCode: none, so either falls back to `"none"`, the default `mode: "auto"` derives included, and a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff) |
+| `background` | OpenCode: over the running service's session routes, by `node --test` on a stub service and one live start on 2.7.0: [The background route](providers/opencode.md#the-background-route) |
+| `clear` | OpenCode: none, so it falls back to `"none"`, and a person [resumes the brief manually](providers/opencode.md#prepare-a-checked-brief-for-manual-handoff) |
 
 ### The route the host runs
 
 `aidrian handoff route [--route <route>]` prints `route: <route>`, the route a handoff would go on by here, as the gate
 decides it from `--route` or `session.handoff.continue` and the host's routes. A route the host does not run prints
 `route: none` and the `fallback:` line, as with `"compact"` on Claude Code or `"clear"` on Codex or OpenCode.
-A background route either switch keeps off prints `route: clear` and the `fallback:` line that names the switch.
+A background route either switch keeps off prints `route: clear` and the `fallback:` line that names the switch, or
+`route: none` with that line on a host with no clear route, as on OpenCode.
 A session whose unattended mark names a run or an issue of a [project run](config.md#project-run) prints `route: none`
 on every route, whatever `--route` or the config says, with the `fallback:` line `a confined issue session starts no
 continuation; push the work and hand the result over`: every host starts such a session confined, in a clone under its
@@ -460,7 +462,7 @@ Three entry points run it, all through `pushPreflight` in `lib/push-preflight.mj
 
 | Entry point | On `denied` |
 | --- | --- |
-| The [background route](#the-background-route) of the gate, after the progress check and before it keeps the brief, on the folder the host starts the new session in: the handing-off session's own folder as the host lists it (the adapter's `handoffContinue.startFolder`). When the host cannot name that folder, the answer is `unknown`, never that of the folder the gate runs in, which may be another repository | `continue: clear` where the host has the clear route, `fallback: no background session started, since <the line>; this handoff goes on by the clear route`, and the clear route's `say:` line, exit 0. Nothing is kept, no pending mark is filed, no session starts, and no chain floor is written. In a session no Human attends, the chain ends there with the reason. |
+| The [background route](#the-background-route) of the gate, after the progress check and before it keeps the brief, on the folder the host starts the new session in: the handing-off session's own folder as the host lists it (the adapter's `handoffContinue.startFolder`). When the host cannot name that folder, the answer is `unknown`, never that of the folder the gate runs in, which may be another repository, and the start is passed no folder: every host's adapter then starts nothing and the handoff falls back, so the folder a session starts in is always the one this check and the project check judged | `continue: clear` where the host has the clear route, `fallback: no background session started, since <the line>; this handoff goes on by the clear route`, and the clear route's `say:` line, exit 0. Nothing is kept, no pending mark is filed, no session starts, and no chain floor is written. In a session no Human attends, the chain ends there with the reason. |
 | The `autopilot` skill's launch, while the Human is still there, on the folder the run will work in, `--cwd <dir>`: with `--continue`, the folder of the work under way. Before that folder's worktree exists, `aidrian push-preflight` prints `push: unknown` and exits 0, so the run runs it again inside the worktree once made, before any work there | `aidrian push-preflight --cwd <dir>` exits 1: at the launch, the skill tells the Human the line and starts no run unless the Human says to go on; inside a worktree the run made, the run stops and reports the line. |
 | `aidrian project start` of a [project run](#a-project-run), once the attempt's clone is made and its one push URL checked, before the host starts anything, on that clone, the folder the start then passes the host, in the driver session's permission mode, which the issue's session takes (`confinedRoom` in `lib/project-run-gate.mjs`) | The start halts: `halt no session started, since <the line>`, exit 1, recording nothing; no session starts. Once the Human changes the setting, the driver starts the issue again. `aidrian project preflight` does not run it, since no clone is there at turn 1 |
 
@@ -542,7 +544,24 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
 2. The gate keeps the brief's checked bytes in the store, owner-only, as `continued-<sha256>.md`, so an edit to the
    brief after the gate never reaches the new session.
 3. The gate starts a new session through the host adapter, in the handing-off session's own folder as the host lists
-   it, a folder the host already trusts, never the brief's worktree, whose own settings could run on start.
+   it, a folder the host already trusts, never the brief's worktree, whose own settings could run on start. That folder
+   must be in the project the gate ran in, its main checkout or a linked worktree of it, since that project's settings
+   are the ones that allowed the route. The project is found from the folder's real path, never as it is spelled, each
+   symlink resolved before any `..` after it, so a symlink into a sibling project of the same repository is that
+   project's, `link/../x` is the `x` beside the link's target, and a folder that cannot be resolved is in no project.
+   Folders compare by device and inode, never by case-folded text.
+   The check judges the folder's real path, but the push preflight and the start take the folder as the host spells it,
+   so a `..` after a symlink, or a symlink retargeted during the start, is accepted: the folder is the one the host
+   recorded for the handing-off session, and a symlink on it, a tracked one included, changes only through a write in
+   the operator's own folders, such as a pull or checkout one of the operator's sessions runs at that moment.
+   The folder's own config must also name the gate's continuation store, as two linked
+   worktrees with their own `origin` may not, or the new session would never read the chain floor the gate records.
+   A folder that fails either starts nothing, and the handoff falls back with that reason, before anything is kept,
+   marked, or granted. A host that cannot name the folder gets none from the gate, and its adapter starts nothing rather
+   than look the folder up again, so no folder that skipped these checks is used; the fallback names the host's own
+   reason, such as a listing that failed or one that does not list this session (`startFolder`'s `problem`).
+   An adapter that names the new session itself derives its
+   ids from the random id of the launch claim the hold took (`attempt()`), so each attempt names new ones.
    Before the host starts anything, the gate files a pending mark that names the sessions the host lists then, so the
    hooks hold the new session from its first call, in any folder, before the host lists its id (Limits, below); with
    no pending mark, nothing starts. The new
@@ -577,7 +596,9 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    [full autonomy](config.md#the-continuation-start-floor) lets this session start one.
 5. The gate records the chain floor of the new session, `Chain + 1`, as a clear's delivery does, so the check holds
    its next brief to the count, and with it the progress the hop starts from ([The progress check](#the-progress-check)).
-   It reads the host's listing for the new session's full id for about 5 seconds; when the listing lags, it files the
+   An adapter that names the new session itself, as OpenCode's does, has the floor and the unattended mark below filed
+   under that id before it sends the first message (`identify`), and sends nothing when they cannot be filed.
+   Otherwise it reads the host's listing for the new session's full id for about 5 seconds; when the listing lags, it files the
    floor under the short id the start printed, and every session id that starts with it reads that floor. Under the
    same id it files the session's unattended mark, `$XDG_STATE_HOME/aidrian/unattended/<id>.json`, which names the
    project's main checkout, so the hooks know the session wherever its calls run (Limits, below). A session with
@@ -610,11 +631,31 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    or exited 0 with no id that the listing then names, may have started a session the gate cannot name: the gate
    keeps the pending mark until it lapses, arms no clear beside it, and prints `continue: none` and a `fallback:` line
    that says so and how to find and stop it through the host. A session that runs past the pending mark's 5 minutes
-   is no longer held and has no chain floor, so the line asks the Human to stop it before anything resumes the brief.
+   is held by nothing else when no floor or mark was filed under its id before it started, so the line asks the Human to
+   stop it before anything resumes the brief. A session whose adapter names it and files its floor and mark first
+   (`identify`, as OpenCode's does) keeps its chain floor and unattended mark past the pending window when only its
+   first message's answer was lost. Both outlast the pending mark's 5 minutes and hold 30 days: OpenCode reads no
+   typed prompt (`humanPrompt`), so attaching to the successor and typing into it leaves the hold in place until they
+   expire.
    A start whose floor, mark, or start record (step 6) cannot be written is stopped through the host and falls back to
    the clear route; when the stop fails too, the gate prints `continue: none` and a `fallback:` line that names the
    running session and the host's command to stop it, arms no clear beside it, and leaves the pending mark to lapse. The gate never reports a background session it cannot hold to the
    count as the continuation.
+   Each such `fallback:` line, and every one that names a session this one started, which owns the work, ends with
+   `OWNED_ELSEWHERE` (`lib/handoff-markers.mjs`), "Another session may own this work, so this session does not go on
+   with it." The `session-handoff` skill ends the turn on it, at an automatic reminder too, where it keeps working
+   after any other `continue: none`, so a session never works on beside the one that may own its work. Every
+   `continue: none` the gate prints, whichever check refused, such as the machine's switch turned off, the chain cap,
+   a slug or mark it refuses, a compaction the host did not take, or a fallback that cannot arm a clear, first reads
+   this session's launch claim and start record, as arming a clear does (`lib/handoff-continue.mjs settle`): a claim
+   that still holds, such as one a start whose outcome is unknown kept, a start record that cannot be read, or a live
+   one the hold did not pass as ended, makes its line one of these, with the refusal's own reason first. A start
+   record of an issue session the session started as a project run's current driver owns none of its work, so it
+   never makes the line one of these (`ownsWork`, as the held start passes it). With no session id there is none to
+   read. A store the gate refuses may have become refused after a start, as when its folder turns writable by every
+   user or git cannot list the checkouts, so its claim and start record are still read, with no write, and one that
+   cannot be read while the store's folder is there makes the line one of these; only a store whose folder is not
+   there holds none.
 6. It records the start for this session, which stops the session from starting another until the host lists the
    started one as ended, and prints `continue: background` and a `say:` line that names the new
    session by its id, and by its name when that is plain text no other listed session has, where it started, and the
@@ -667,8 +708,10 @@ Limits:
   start as any failed start does, with no second try, so an uncertain one holds the chain until settled. Only the
   background route does this: a [project run](#a-project-run)'s start asks for no model, since its caps count starts and
   hours, and it passes on the driver's effort as before.
-- Which host passes what: Claude Code passes both. Codex and OpenCode list no route, so they pass nothing, and nothing
-  reads their `session.handoff.models` yet. Checked on fixtures with `node --test`; no live start has run with a model.
+- Which host passes what: Claude Code passes both. Codex lists no route, so it passes nothing. OpenCode's start takes
+  the agent and model the service records for the handing-off session and declares no `startChoice`, so nothing reads
+  `session.handoff.models` for either host yet. Checked on fixtures with `node --test`; on OpenCode one live start ran,
+under the agent and model the service gave the session ([the record](providers/opencode.md#the-background-route)).
 - No Human attends the new session, so the [agent gates](hooks.md#agent-gates) hook refuses it the machine's switches
   in `.aidrian.local.json`, as it refuses a subagent: `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`,
   `unattendedSignoff`, `handoff.background`, `autonomy.full`, and `review.productFeedback`. The hook knows such a session by its
@@ -722,7 +765,14 @@ loses the thread.
 
 - **It acts in the gate and arms nothing.** Every reader of an armed marker is the clear route's, so the compact route
   writes no marker, start record, or chain floor, and the store holds after it only what `aidrian handoff check` and
-  the gate's sweep left. `continue: compact` and its `say:` line print only once the host took the compaction; a host
+  the gate's sweep left, and the launch lock's own files.
+- **It compacts nothing beside a session that may own the work.** Before the host's call it makes the reads the clear
+  route makes as it arms: it takes this session's launch claim under the launch lock, which a claim that still holds,
+  as after a start whose outcome is unknown, or a clear that owns the work refuses, then reads the start record, and a
+  live one refuses too. Each refusal is the clear route's `continue: none` line, ending with `OWNED_ELSEWHERE`, and
+  nothing is asked of the host. The claim, held through the host's call, which runs outside the lock, keeps a
+  background start of this session from beginning in between, and is settled once the host answered.
+  `continue: compact` and its `say:` line print only once the host took the compaction; a host
   that did not, or one that lists the route and declares no `compact` or no `steps.compact`, prints `continue: none`
   and a `fallback:` line, and a person resumes the brief. When the host's answer says the request may have reached the
   service (`sent: true`), as a timed-out call or a 500 does, the `fallback:` line says the host may have compacted this
@@ -749,11 +799,11 @@ loses the thread.
   passes the check, gets a real grant and an early compaction of the session, with no credential exposed. The gate has
   no main-session check of its own; the only one is the [agent gates](hooks.md#agent-gates) hook, which reads the text
   of an `aidrian handoff continue` command, and an in-process call has none.
-- **The reminder ends the turn only when the session may compact.** In `auto` mode the reminder and the plan offer
-  end the turn on `continue: compact`, and on a `continue: none` whose `fallback:` line says the host may have
-  compacted this session, which the agent passes on word for word. Any other `continue: none` compacted nothing and
-  starts nothing, so the session keeps working, or builds, in the same turn instead of waiting for a person to resume
-  the brief ([Session length](hooks.md#session-length)).
+- **The reminder defers to the skill's continue step.** In `auto` mode the reminder and the plan offer end the turn
+  on `continue: compact`, and on a `continue: none` send the agent to the `session-handoff` skill's continue step, the
+  one place that says which `fallback:` lines end the turn: one that says the host may have compacted this session, or
+  one ending with `OWNED_ELSEWHERE`. On any other the session keeps working, or builds, in the same turn instead of
+  waiting for a person to resume the brief ([Session length](hooks.md#session-length)).
 - **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
   come back to this same session, and records what still runs under Still running.
 - **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's
@@ -1259,8 +1309,9 @@ It prints `end: once this turn ends (<token>)` and a `say:` line, exit 0. It not
 a `reason:` line, exit 0, for a session that:
 
 - has no session id the host tells the command;
-- runs on a host that cannot end a session from inside it, as Codex and OpenCode, where a background session exits
-  once its turn ends or none is started ([Idle sessions](#idle-sessions));
+- runs on a host that cannot end a session from inside it: Codex, where a background session exits once its turn ends,
+  and OpenCode, where a session the background route started stays open after its work
+  ([Idle sessions](#idle-sessions));
 - a Human attends, as the host tells it;
 - has no transcript the host keeps where the Stop hook can trust it (the adapter's `trustedTranscript`), as on Claude
   Code under a `CLAUDE_CONFIG_DIR` of its own or a `HOME` that is not the account's, so the stop could never confirm
@@ -1324,7 +1375,7 @@ with its usage for any other argument.
 | --- | --- |
 | Claude Code | The background rows of `claude agents --json` with `status` `idle` and `state` `done` or `blocked` ([provider page](providers/claude-code.md#background-sessions)) |
 | Codex | None, by design: a `codex exec` session exits once its turn ends ([provider page](providers/codex.md#background-sessions)) |
-| OpenCode | None, by design: the harness starts no background session there |
+| OpenCode | None, by design: the adapter lists no session, so a continuation the background route started stays open after its work, unlisted; `opencode --session <id>` opens it ([provider page](providers/opencode.md#the-background-route)) |
 
 ### Pruning finished sessions
 
@@ -1359,7 +1410,7 @@ printed; the person who runs the stop line sees the session first with `claude a
 | --- | --- |
 | Claude Code | `claude stop <short id>` ([provider page](providers/claude-code.md#background-sessions)) |
 | Codex | None, by design: a `codex exec` session exits once its turn ends |
-| OpenCode | None, by design: the harness starts no background session there |
+| OpenCode | None, by design: the adapter lists no session, so none is pruned |
 
 ## The snapshot
 

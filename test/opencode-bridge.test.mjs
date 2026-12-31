@@ -1449,7 +1449,9 @@ test('the bridge imports only built-ins, local files, the move translator and th
   assert.deepEqual(specifiersOf(translator).filter((each) => !each.startsWith('node:')), ['./opencode-names.mjs']);
   assert.doesNotMatch(translator, /\brequire\(/u);
   const service = readFileSync(path.join(dir, '../lib/hosts/opencode-service.mjs'), 'utf8');
-  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['../write-grant.mjs', './opencode-transcript.mjs']);
+  assert.deepEqual(specifiersOf(service).filter((each) => !each.startsWith('node:')), ['../write-grant.mjs', './opencode-grants.mjs', './opencode-transcript.mjs']);
+  // The grants' keys, which the service module checks a grant against: no import at all.
+  assert.deepEqual(specifiersOf(readFileSync(path.join(dir, '../lib/hosts/opencode-grants.mjs'), 'utf8')), []);
   assert.doesNotMatch(service, /\brequire\(/u);
   // The compact write's grant, which the service module takes before it reads the record: node: built-ins alone.
   const grant = readFileSync(path.join(dir, '../lib/write-grant.mjs'), 'utf8');
@@ -1510,11 +1512,11 @@ test('every skill OpenCode is not offered names a capability of this host that d
   assert.ok(Object.hasOwn(opencode.capabilities, 'mergeGuard') && !Object.hasOwn(opencode.capabilities, 'projectStart'),
     'the adapter declares one of these and not the other, so the two limbs are told apart');
   // `mergeGuard` is what makes `autopilot` stop at the draft rather than what keeps it out: it is offered, with a body
-  // that keeps the phases needing nothing absent. The reading that once excluded it - `unguarded` ending "Never run
+  // that keeps the phases needing nothing absent. The reading that once excluded it - `unguarded` then ending "Never run
   // unattended" - is retracted, because attendance is the condition every offered skill here already runs under, so it
   // is asserted below as the condition the body runs under and never as a reason to exclude anything.
   assert.equal(opencode.capabilities.mergeGuard, false, 'this host delivers no merge guard, so a body stops before a merge');
-  assert.match(opencode.capabilities.unguarded.what, /Never run unattended/u,
+  assert.match(opencode.capabilities.unguarded.what, /Its skills run with a Human attending;/u,
     'and states the attendance condition every offered skill here runs under');
   for (const id of ['autopilot', 'pr-merge-when-green', 'pr-auto-merge']) {
     assert.ok(offeredSkills.includes(id), `${id} is offered despite that flag, which is why it is not an absence`);

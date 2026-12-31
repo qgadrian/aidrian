@@ -137,7 +137,7 @@ test('each unsupported capability is named from the declaration that makes it un
     'capability background sessions', 'capability confined project start']) {
     assert.ok(live.includes(line), line);
   }
-  // The compact route is declared, so no continuation line; an adapter that lists no route again reports it.
+  // The compact and background routes are declared, so no continuation line; an adapter that lists no route again reports it.
   assert.ok(!live.includes('capability handoff continuation'));
   assert.ok(unsupportedCapabilities({ ...opencode.capabilities, handoffContinue: { routes: [] } }).includes('capability handoff continuation'));
   // Each line answers to one declaration and to no other: granting it drops that line and leaves the rest standing.

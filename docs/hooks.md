@@ -3389,10 +3389,9 @@ Two hooks weigh what continuing the main session costs against a fresh session s
   With `compact`, `auto` does the same and carries the host's own phrase, as `ask` does, and a Human who is not watching
   is no reason to skip it either. On OpenCode that phrase names the prerequisite: the machine's managed service, never a
   session started with `--standalone` or `--server`. `auto` ends the turn only when the continue step prints
-  `continue: compact`. A `continue: none` whose `fallback:` line begins "the host may have compacted this session" is
-  passed on word for word, and the turn ends, since the session may still compact. Any other `continue: none` compacted
-  nothing and starts nothing, so nobody would resume an ended turn: the agent says so in one line and keeps working, or
-  builds, in the same turn.
+  `continue: compact`. On a `continue: none` it sends the agent to the `session-handoff` skill's continue step, which
+  ends the turn when the session may still compact or another session may own the work. On any other nobody would
+  resume an ended turn: the agent says so in one line and keeps working, or builds, in the same turn.
   With `none`, or a route the host does not list, the text is as above.
 - Neither asks for a handoff when the session's chain is at the `maxChain` of every route the gate could take, which
   the gate would continue by no route: they read the gate's own check ([At the chain cap](handoff.md#the-reminder)), and the Stop hook records the

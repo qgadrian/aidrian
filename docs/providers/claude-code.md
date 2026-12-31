@@ -457,12 +457,16 @@ The adapter's `startBackground` (`lib/hosts/claude-code-background.mjs`) runs `c
 the absolute folders of PATH alone, so an empty or relative entry never runs a `claude` the folder holds. Before it,
 the gate's [push preflight](../handoff.md#the-push-preflight) reads the folder through `startFolder`, and judges that
 folder's remote; `startBackground` then starts there from that same listing, and never reads the folder again. When
-that listing does not answer or does not list the session's folder, or the folder is not there, the preflight answers
-`unknown`, and the gate never judges its own folder in its place; with no folder from `startFolder`, step 1 reads its own.
-In a folder that is not there, `claude` cannot run (`ENOENT`), so nothing starts, the gate removes its pending mark, and
-the handoff goes on by the clear route:
+that listing does not answer or does not list the session's folder, the preflight answers
+`unknown`, and the gate never judges its own folder in its place; with no folder from `startFolder`, `startBackground`
+starts nothing and reads no listing of its own, and the handoff goes on by the clear route, since no other folder passed
+the project check and the preflight. Its fallback line names which read failed, `startFolder`'s own reason: a listing
+that did not answer, or one that does not list the folder of this session.
+A folder that is not there has no real path, so the gate's project check finds it in no project: nothing is kept,
+marked, or started, and the handoff goes on by the clear route with that reason. The start runs:
 
-1. `claude agents --json`, for the handing-off session's `name` and `cwd`, by its `sessionId`. That folder, where the
+1. `claude agents --json`, read once by `startFolder` for the gate, for the handing-off session's `name` and `cwd`,
+   by its `sessionId`. That folder, where the
    host already runs a session, is where the new one starts, never the brief's worktree; a session the listing does
    not place starts nothing. The adapter then calls the gate's `hold` with that folder and the `sessionId` of every
    listed session, which files the pending mark that holds every other session until the new one's id is listed;

@@ -371,15 +371,25 @@ function ownFolder(list, session) {
   return typeof own?.cwd === 'string' && path.isAbsolute(own.cwd) && !CONTROL.test(own.cwd) ? own.cwd : null;
 }
 
+// Whether `start` is an answer of startFolder's shape: an absolute folder of plain text and the listing it came from.
+const judged = (start) => typeof start?.cwd === 'string' && path.isAbsolute(start.cwd) && !CONTROL.test(start.cwd) && Array.isArray(start.listing);
+const NO_JUDGED_FOLDER = 'the gate passed no folder its project check and push preflight judged, so no folder is known to start the new one in';
+// Why startFolder named no folder: the listing failed, or it answered without this session's folder.
+const NO_LISTING = '`claude agents --json` did not answer, so the folder of this session is unknown';
+const UNLISTED = '`claude agents --json` does not list the folder of this session';
+
 // The folder startBackground would start the session that resumes the brief of the session `session` in, from one read
-// of `claude agents --json`: { cwd, listing }, or null when `claude` is not found, the listing does not answer, or it
-// lists no such folder. The gate's push preflight judges the remote of `cwd` (docs/handoff.md#the-push-preflight), then
-// passes this answer to startBackground as `start`, which starts there from `listing` and never reads the folder again.
+// of `claude agents --json`: { cwd, listing }, or { problem } naming which read failed: `claude` is not found, the
+// listing does not answer, or it lists no such folder. The gate's push preflight judges the remote of `cwd`
+// (docs/handoff.md#the-push-preflight), then passes this answer to startBackground as `start`, which starts there from
+// `listing` and never reads the folder again; a `problem` it passes as `unjudged`, the reason the start reports.
 export function startFolder({ session, env, run = runCommand, resolve = claudeOnPath }) {
   const claude = resolve(env);
-  const listing = claude ? listed(run, claude, undefined) : null;
+  if (!claude) return { problem: NO_CLAUDE };
+  const listing = listed(run, claude, undefined);
+  if (!listing) return { problem: NO_LISTING };
   const cwd = ownFolder(listing, session);
-  return cwd === null ? null : { cwd, listing };
+  return cwd === null ? { problem: UNLISTED } : { cwd, listing };
 }
 
 // The model and effort startBackground asks for in the new session, per field: the handing-off session's own, the model
@@ -447,7 +457,7 @@ export function startIn({ cwd, prompt, name, mode, agent, effort, efforts = [], 
 // listing entry in the folder `cwd`, its listed folder (ownFolder) unless given. A session whose mode is
 // bypassPermissions, or cannot be read, gives a problem: the host's default may bypass permission checks.
 function ownMode({ session, list, env, readMode, cwd = ownFolder(list, session) }) {
-  if (cwd === null) return { problem: '`claude agents --json` does not list the folder of this session' };
+  if (cwd === null) return { problem: UNLISTED };
   const own = { ...list.find((each) => each.sessionId === session), cwd };
   const read = readMode({ session, cwd, env });
   if (read === BYPASS) return { problem: 'this session runs with permission checks bypassed, and a session no Human attends never starts that way' };
@@ -637,15 +647,17 @@ export function findSessions({ cwd, name, env, run = runCommand, resolve = claud
 // every session the host had not listed, `known` being the ids it had, until the new session's own mark is written; it
 // runs before `claude --bg`, and a start it does not confirm is none. `run` and `wait` are a test's stand-ins, and
 // `resolve` finds `claude` from `env`. `start`, startFolder's answer the gate judged, gives the folder and the listing;
-// without it, the listing is read here. It is the handoff's wrapper of the launch startIn makes. `model`
-// and `effort` are startChoice's, passed on as they are when valid, with no second read; a start whose model the host
-// refuses ends as any start that failed, with no retry.
-export function startBackground({ session, slug, chain, agent, model, effort, efforts, prompt, env, hold, start, run = runCommand, wait = pause, resolve = claudeOnPath, readMode = sessionMode }) {
+// without it nothing starts, since no other folder passed the gate's project check and push preflight: the listing is
+// never read again here, so the folder judged is the folder used; `unjudged`, startFolder's `problem` when it named
+// none, is the reason then reported. It is the handoff's wrapper of the launch startIn
+// makes. `model` and `effort` are startChoice's, passed on as they are when valid, with no second read; a start whose
+// model the host refuses ends as any start that failed, with no retry.
+export function startBackground({ session, slug, chain, agent, model, effort, efforts, prompt, env, hold, start, unjudged, run = runCommand, wait = pause, resolve = claudeOnPath, readMode = sessionMode }) {
   const claude = resolve(env);
   if (!claude) return { problem: NO_CLAUDE };
-  const before = start?.listing ?? listed(run, claude, undefined);
-  if (!before) return { problem: '`claude agents --json` did not answer, so the folder of this session is unknown' };
-  const read = ownMode({ session, list: before, env, readMode, cwd: start?.cwd ?? ownFolder(before, session) });
+  if (!judged(start)) return { problem: typeof unjudged === 'string' && unjudged !== '' ? unjudged : NO_JUDGED_FOLDER, uncertain: false };
+  const before = start.listing;
+  const read = ownMode({ session, list: before, env, readMode, cwd: start.cwd });
   if (read.problem) return { problem: read.problem };
   const { mode, own } = read;
   const name = sessionName(own.name, slug, chain);

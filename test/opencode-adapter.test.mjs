@@ -156,16 +156,18 @@ test('the registry finds its file edits by its tool names', () => {
   assert.equal(fileEditOf({ tool_name: 'write', tool_input: { path: 'a.md', content: 'x' } }).file, 'a.md');
 });
 
-test('its capabilities: no transcripts, the compact handoff route alone, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
+test('its capabilities: no transcripts, the compact and background handoff routes, a push it cannot judge, and optional tracker checks and no merge guarantee', () => {
   const { capabilities } = opencode;
   assert.equal(capabilities.transcripts, false);
   const handoff = capabilities.handoffContinue;
-  assert.deepEqual(handoff.routes, ['compact'], 'no clear route, and no background route: this host starts no background session');
-  assert.deepEqual(Object.keys(handoff.steps), ['compact']);
-  assert.equal(typeof handoff.compact, 'function');
-  // Nothing that starts, stops, lists or opens another session, and nothing a clear needs.
-  for (const member of ['startBackground', 'startFolder', 'stopBackground', 'sessionEnded', 'attachLine', 'attachCommand', 'stopLine',
-    'findLine', 'replaceTerminal', 'startChoice', 'readAsked', 'keepsArmed', 'hookHostPid']) assert.equal(handoff[member], undefined, member);
+  assert.deepEqual(handoff.routes, ['compact', 'background'], 'no clear route: it needs a person to type the clear command');
+  assert.deepEqual(Object.keys(handoff.steps).sort(), ['background', 'compact']);
+  for (const member of ['compact', 'startBackground', 'startFolder', 'stopBackground', 'sessionEnded', 'attachLine', 'attachCommand', 'stopLine', 'findLine']) {
+    assert.equal(typeof handoff[member], 'function', member);
+  }
+  // Nothing here ends a session from inside it, picks a model for the start, or keeps a clear armed.
+  for (const member of ['replaceTerminal', 'startChoice', 'readAsked', 'keepsArmed', 'hookHostPid']) assert.equal(handoff[member], undefined, member);
+  assert.equal(handoff.attachCommand({ id: 'ses_abc123' }), 'opencode --session ses_abc123');
   assert.deepEqual(capabilities.pushPermission(), { answer: 'unknown' });
   assert.equal(capabilities.trackerGuard.verified, 'none');
   assert.equal(capabilities.mergeGuard, false);

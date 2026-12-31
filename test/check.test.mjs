@@ -516,7 +516,7 @@ test('check reports an unreadable project-agent inventory as a warning, and stil
 // Config alone cannot confirm that session guards run. The clause between the shared sentence and the closing advice is
 // what the install itself asks for, read from the plugin entry's options alone (lib/hosts/opencode-setup.mjs
 // sessionGuardsOption), so this pattern matches every state and the assertions below read each state's own clause.
-const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked\. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes\. Independent shells, later plugins and setup failures can bypass checks\. Never run unattended\. [^\n]+\. Work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
+const UNGUARDED = /^warning: OpenCode is set up here, and tool guards are off by default\. The plugin option sessionGuards: true enables agent gates and checks on Bash, files, direct GitHub calls and tracker writes after setup; until it is on, a call through any of those tools passes unchecked\. Root and child Stop run either way, so the subagent delivery check writes the `Handoff file:` a brief named when the agent itself did not and sends the agent back for one it still owes\. Independent shells, later plugins and setup failures can bypass checks\. Its skills run with a Human attending; a session the handoff's background route starts runs with none, under the same gaps\. [^\n]+\. Work there only in a task worktree, and never merge from it \(docs\/providers\/opencode\.md#limits\)$/mu;
 const unguardedCount = (stderr) => stderr.match(new RegExp(UNGUARDED.source, 'gmu'))?.length ?? 0;
 
 // The three install states of this host's optional guards, each checked on its own, since one answer for all three is
@@ -559,8 +559,8 @@ test('check reports the default install, an opted-in install and a setup that re
   }
   // What each state says of itself, from the entry's `options` alone (lib/hosts/opencode-setup.mjs sessionGuardsOption):
   // the two states a config file can tell apart print different clauses, and neither says a callback is live.
-  assert.match(reported.default, /Never run unattended\. This install asks for none of them\. Work there only/u);
-  assert.match(reported.optedIn, /Never run unattended\. This install asks for them, which no config file can show took effect\. Work there only/u);
+  assert.match(reported.default, /under the same gaps\. This install asks for none of them\. Work there only/u);
+  assert.match(reported.optedIn, /under the same gaps\. This install asks for them, which no config file can show took effect\. Work there only/u);
   assert.notEqual(reported.optedIn, reported.default, 'an opted-in install no longer reports as the default one');
   // State 3 keeps no clause of its own, and this is not a gap left unnoticed: whether a registration took effect is in
   // no config file, so an opt-in whose setup registered nothing reports as the opt-in it is written as. The line above

@@ -19,6 +19,7 @@ import {
   MAY_HAVE_COMPACTED,
   noteFrom,
   openStore,
+  OWNED_ELSEWHERE,
   promote,
   readArmed,
   readContainedBrief,
@@ -726,10 +727,11 @@ test('the compact route compacts the gate\'s own session in the gate, prints con
   assert.deepEqual(Object.keys(asked).sort(), ['message', 'session']);
   assert.equal(asked.session, 'ses_gate1');
   assert.match(asked.message, /^msg_aidrian[0-9a-f]{24}$/u);
-  // No marker, start record, or chain floor: the store holds what the check left, and nothing reads a compact marker.
+  // No marker, start record, chain floor, or launch claim: the store holds what the check left, but for the launch
+  // lock's own generations, which taking and settling the claim leaves, and nothing reads a compact marker.
   assert.equal(readArmed(setting.store, 'ses_gate1'), null);
   assert.equal(readFrom(setting.store, 'ses_gate1'), null);
-  assert.deepEqual(readdirSync(setting.store.dir).sort(), before);
+  assert.deepEqual(readdirSync(setting.store.dir).filter((name) => !name.startsWith('.launch-claims.lock.')).sort(), before);
   // A second run on the same bytes asks for the same compaction, under the same message id.
   gate(setting, { env, run });
   assert.equal(calls.length, 2);
@@ -764,26 +766,38 @@ test('a compaction the host did not take is continue: none with the reason, and 
   assert.deepEqual(thrown.out, ['continue: none', 'fallback: the host did not compact this session; a person resumes the brief']);
 });
 
-// What the auto reminder and the plan offer tell the agent to do with each `continue: none` the gate prints, derived
-// from the gate's own lines: a fallback that says the session may still compact is passed on word for word and the turn
-// ends, and any other leaves the session working, since nobody resumes an ended turn.
-test('the compact reminder passes on the gate\'s may-have-compacted line, and keeps working on any other continue: none', async (t) => {
+// What the auto reminder, the plan offer, and the project driver do with a `continue: none`: each defers to the
+// session-handoff skill's continue step, the one source of which lines end the turn, and that step ends it on both of
+// the gate's own stop lines, read from the gate: one that may have compacted, and one another session may own.
+test('the compact reminder and the project driver defer every continue: none to the skill\'s continue step, which ends the turn on the gate\'s stop lines', async (t) => {
   const setting = setup(t, { continue: 'compact' });
   passCheck(setting);
   const env = { ...process.env, ...OPENCODE_GATE };
   const fallbackOf = (answer) => gate(setting, { env, run: compactRun(answer).run }).out[1].slice('fallback: '.length);
   const maybe = fallbackOf({ ok: false, reason: 'unreachable', sent: true });
-  const never = fallbackOf({ ok: false, reason: 'absent', sent: false });
+  // A launch claim that still holds, as an earlier start whose outcome is unknown leaves: the gate's ownership stop.
+  writeFileSync(path.join(setting.store.dir, 'claim-ses_gate1.json'), `${JSON.stringify({ at: Date.now(), kept: true, claimId: 'a'.repeat(32) })}\n`);
+  const owned = fallbackOf(compacted);
+  assert.ok(owned.endsWith(OWNED_ELSEWHERE), owned);
+  const flat = (file) => readFileSync(path.join(import.meta.dirname, '../plugins/aidrian', file), 'utf8').replace(/\s+/gu, ' ');
+  const skill = flat('skills/session-handoff/SKILL.md');
+  const stop = skill.slice(skill.indexOf('- `continue: none`:'), skill.indexOf('tell that line and end the turn;'));
+  assert.ok(stop.length > 0 && maybe.startsWith(MAY_HAVE_COMPACTED) && stop.includes(MAY_HAVE_COMPACTED), `the step ends the turn on: ${maybe}`);
+  const ownedWords = /or (another session may own this work), $/u.exec(stop)?.[1];
+  assert.ok(ownedWords && OWNED_ELSEWHERE.toLowerCase().startsWith(ownedWords), `the step ends the turn on: ${owned}`);
   const opencode = HOSTS.find(host => host.id === 'opencode');
   const routed = await continuation({ mode: 'auto', continue: 'compact' }, opencode, null, null, null);
   for (const text of [stopLike(routed), planApprovedContext({ mode: 'auto', costRatio: 2, maxTokens: 0 }, sessionUsage(LONG_TRANSCRIPT), routed)]) {
     assert.ok(text, 'the reminder fired');
-    const quoted = /a `fallback:` line that begins "([^"]+)", say that line word for word and end this turn\./u.exec(text)?.[1];
-    assert.ok(quoted && maybe.startsWith(quoted), `the reminder names the gate's own line: ${maybe}`);
-    assert.ok(!never.startsWith(quoted), `a request that never left is not one that may have compacted: ${never}`);
-    assert.match(text, /When it prints `continue: none` otherwise, nothing compacts this session and nobody resumes the brief: say so in one line, and (keep working here|start the build here), in this turn\.$/u);
-    assert.doesNotMatch(text, /promise no compaction/u);
+    // The clause on `continue: none` sends the agent to the step it ran, and keeps it working only on any other.
+    const none = text.slice(text.indexOf('When it prints `continue: none`'));
+    assert.match(none, /^When it prints `continue: none`, follow that step: it ends this turn when the session may still compact or another session may own the work\. On any other `continue: none`, nothing compacts this session and nobody resumes the brief: say so in one line, and (keep working here|start the build here), in this turn\.$/u);
+    assert.ok(text.indexOf('run the session-handoff skill') < text.indexOf('When it prints `continue: none`'), 'that step is the skill\'s');
   }
+  // The driver follows the same step and keeps driving only where it does not end the turn.
+  const loop = flat('skills/project-autopilot/references/loop.md');
+  const handOn = loop.slice(loop.indexOf('3. Run `aidrian project handoff <run> <brief>`'), loop.indexOf('Never end the turn with the run still going'));
+  assert.match(handOn, /Then follow the `session-handoff` skill's continue step\. 4\. When that step ends the turn on a `continue: none` line, as when another session may own the work, end it\. On any other `continue: none`, on `continue: clear`, or after a second refusal, keep driving in this session/u);
 });
 const stopLike = (routed) => handoffReason('auto', { tokens: 200_000, next: ['the context reaches 400k tokens'], ...routed });
 

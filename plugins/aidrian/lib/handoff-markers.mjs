@@ -62,6 +62,10 @@ export { readOwnFile, SESSION_ID };
 // How the compact route's `fallback:` line begins when the request may have reached the host, so the session may still
 // compact (handoff-continue.mjs compactInPlace); the session-length reminder names it, so the agent passes that line on.
 export const MAY_HAVE_COMPACTED = 'the host may have compacted this session';
+// The sentence the background route's `fallback:` line ends with when a session other than this one may own the work:
+// one it started, one it may have started, or a start it cannot rule out (handoff-continue.mjs). The session-handoff
+// skill ends the turn on it, so this session never keeps working beside that one.
+export const OWNED_ELSEWHERE = 'Another session may own this work, so this session does not go on with it.';
 // The one slug pattern of every route, held at the gate and on every read.
 export const SLUG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u;
 // The name of a brief the gate takes: `<UTC date>-<slug>.md`.

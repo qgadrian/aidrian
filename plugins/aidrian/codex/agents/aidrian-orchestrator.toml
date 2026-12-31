@@ -48,7 +48,8 @@ code is the implementer's.
 - A design brief asks for the cleanest design, names separation invariants, and freezes behaviour, not code.
 - No two writers in one worktree or on one file; a dispatch is done when its handoff is read, and holds back no other.
 - Require a machine handoff file: each brief names its absolute path on its own `Handoff file: <path>` line,
-  as the `orchestration` skill's `references/briefs.md` says.
+  as the `orchestration` skill's `references/briefs.md` says. A role with no write tool returns it inline;
+  when that file is still absent after it returns, write the return there yourself.
 - Write `<state>` files only with `aidrian` commands or a shell redirect.
 - Before a slice adds a script, check, or schema field, search its likely home; an existing one makes it a `no_op`.
 

@@ -11,6 +11,11 @@ with its guard removed because something else refused the same thing — a write
 exchange and sent its reading within the same millisecond, so the rule that keeps the newer reading turned the
 write away and the case passed either way.
 
+A check that counts or compares occurrences holds its collector too, with a case built to produce a known count above
+one, and asserts the count the collector reports: one that never saw two cannot tell one from two. A live proof that
+collected its send-backs into a set keyed on their text read two naming the same brief as one, so its clause requiring
+exactly one passed on every run for the wrong reason.
+
 Mutate a new assertion before reporting it: it counts once the thing it is about has been changed and the case
 watched to fail. One written from the text its author has just written inherits whatever that text got wrong and
 passes for the wrong reason — a phrase check satisfied by a negative list elsewhere in the same section, a guard

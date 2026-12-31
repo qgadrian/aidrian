@@ -21,7 +21,7 @@ pause, cancellation, pending approval or missing owner. A still-blocked item sta
 
 ## The handoff file
 
-Every brief to an agent with a file tool or a shell names its machine handoff file on its own line:
+Every brief names its machine handoff file on its own line:
 `Handoff file: <state>/dispatch/<branch>-<slice>-<agent>.json`, an absolute path, with `<state>` expanded to the folder
 `aidrian state` prints, each `/` in the branch written as `-`, and the agent's name last.
 The line is a destination, never an input: nothing is placed there for the agent, so say `write your handoff to` rather
@@ -29,7 +29,9 @@ than naming the file alone, and put context the agent needs in the brief itself.
 to open reported it absent from disk and worked from the prompt instead, which costs a read and a round of doubt.
 The agent writes its handoff there, then sends a short summary. On Claude Code the stop hook fills only that file when
 the agent does not, and sends the agent back once for a marker whose path is not absolute, such as one that still says
-`<state>`. An agent with neither a file tool nor a shell, such as `explorer`, returns the handoff as its final message.
+`<state>`. A role with no write tool and no shell, such as `explorer` or `product-manager`, returns its handoff as its
+final message, and its brief says so instead of `write your handoff to`; when the file is still absent after it returns,
+the dispatcher writes that message there itself with a shell redirect, since a stop hook fills it only on a host and a stop that run one.
 The file is the record: read it after the agent returns, since a handback can reach another session, or none.
 
 ## Freezes and sibling copies

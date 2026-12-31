@@ -164,9 +164,11 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
   // The paths and names first: a call they settle reads no folder on disk.
   const aimed = targets.length > 0 || names.some((name) => name.toLowerCase().includes(local)) || globbed();
   const reached = !aimed && opaque && opaqueGlobbedFile(globs, locals, seen, project.checkouts) !== null;
-  if (!aimed && !reached && !(erases && !opaque && erasesOtherwise(input, project, plain, globs))) return null;
+  // A link made from the file is read on every Bash call that spells its name, a switch named or not.
+  const links = isBash && !opaque && plain.toLowerCase().includes(local.slice(1)) && makesLink(command, typeof input.cwd === 'string' ? input.cwd : process.cwd(), local);
+  if (!aimed && !reached && !links && !(erases && !opaque && erasesOtherwise(input, project, plain, globs))) return null;
   // A file-edit call aimed at the file is refused whatever it writes: what it leaves is not read.
-  const hit = opaque || isBash ? switches[0] ?? EVERY_SWITCH : EVERY_SWITCH;
+  const hit = links || !(opaque || isBash) ? EVERY_SWITCH : switches[0] ?? EVERY_SWITCH;
   if (!subagent && !unattended()) return null;
   // A session no Human attends is a main session, so the reason names the Human, not the main session.
   const only = (text) => (subagent ? text : `${text.replace(/^only the main session/u, 'only a main session a Human attends')}, and the background handoff route started this one, with no Human`);
@@ -189,14 +191,39 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
 
 // Whether the path `file` is the local file `at`: for a file on disk, by device and inode (glob-links.mjs sameFile), so
 // two files whose names differ only in case stay two on a volume that tells them apart; for one not made yet, by the
-// exact path its links resolve to, as the file a link to it would create.
+// path its links resolve to, as the file a link to it would create: exactly, or in any case where the folder `at`
+// resolves into is on a volume that folds case (foldsCase), since a write in another case creates that same file there.
 export function sameLocalFile(file, at) {
   try {
     statSync(file);
     return sameFile(file, at);
   } catch {
-    return canonical(file) === canonical(at);
+    const [spelled, real] = [canonical(file), canonical(at)];
+    return spelled === real || (foldCase(spelled) === foldCase(real) && foldsCase(path.dirname(real)));
   }
+}
+
+// Whether the folder `dir` is on a volume that folds case: its name in flipped case is the same folder. A name with no
+// letter to flip reads as folding, the answer that refuses; a folder not there reads as not folding.
+function foldsCase(dir) {
+  const name = path.basename(dir);
+  const flipped = [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('');
+  return flipped === name || sameFile(dir, path.join(path.dirname(dir), flipped));
+}
+
+// Whether a Bash call makes a link from a file named `local`, in any case: `ln`, `ln -s`, or `link` with it as an
+// operand, or `cp` with a link option. A later write through the link changes the file, so this is asked of every Bash
+// call that spells the name, whether or not it names a switch. `cwd` is the call's folder.
+function makesLink(command, cwd, local) {
+  const isLocal = (text) => path.basename(text).toLowerCase() === local;
+  for (const { invocation } of walkCommands(command, cwd)) {
+    checkDeadline();
+    const words = invocation.args.filter((token) => !token.dynamic).map((token) => token.text);
+    const operands = words.filter((text) => !text.startsWith('-'));
+    if ((invocation.program === 'ln' || invocation.program === 'link') && operands.some(isLocal)) return true;
+    if (invocation.program === 'cp' && words.some((text) => LINK_COPY.test(text)) && operands.some(isLocal)) return true;
+  }
+  return false;
 }
 
 // `text` with its quotes, backslashes, and backticks taken out, so a word split by them, as `rm .aid""rian.local.json`
@@ -208,8 +235,8 @@ const WRITERS = new Set(['rm', 'mv', 'cp', 'ln', 'truncate', 'tee', 'touch', 'dd
 // cp's options that make a link instead of a copy, alone or in a cluster.
 const LINK_COPY = /^(?:--link|--symbolic-link|-[A-Za-z]*[ls][A-Za-z]*)$/u;
 
-// Whether a Bash call that names no key changes the local file in a way its write targets do not show: a link made
-// from it (`ln`, `ln -s`, `link`, `cp -l`, `cp -s`), which a later write through the link changes; `git clean` with `-x` or `-X`,
+// Whether a Bash call that names no key changes the local file in a way its write targets do not show, besides a link
+// made from it, which makesLink asks of every Bash call: `git clean` with `-x` or `-X`,
 // or `git stash` with `-a` or `--all`, run in the main checkout or a folder the guard cannot know, which takes the
 // ignored file away; and, when `plain`, the command's unquoted text, names the file, a write to a word built from a
 // variable, or a bracket glob, either of which may spell it. Known limits: a link already on disk under another name,
@@ -219,14 +246,9 @@ function erasesOtherwise(input, project, plain, globs) {
   const names = plain.toLowerCase().includes(local.slice(1));
   const main = foldCase(canonical(project.checkouts.at(-1)));
   const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
-  const isLocal = (text) => path.basename(text).toLowerCase() === local;
   if (names && globs.some((glob) => glob.text.includes('['))) return true;
   for (const { segment, invocation, folder } of walkCommands(input.tool_input.command, cwd)) {
     checkDeadline();
-    const words = invocation.args.filter((token) => !token.dynamic).map((token) => token.text);
-    const operands = words.filter((text) => !text.startsWith('-'));
-    if ((invocation.program === 'ln' || invocation.program === 'link') && operands.some(isLocal)) return true;
-    if (invocation.program === 'cp' && words.some((text) => LINK_COPY.test(text)) && operands.some(isLocal)) return true;
     const git = invocation.program === 'git' ? readGit(segment) : null;
     if (git && wipesIgnored(git)) {
       const at = git.globals.findIndex((token) => token.text === '-C');

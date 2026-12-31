@@ -1629,19 +1629,22 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   The refusal says to return the lines for the Human to add in the main checkout. A file-edit call is refused the same
   way when its target's links resolve to a file named `.aidrian.local.json`, in any case and in any project, and when
   its target is one of this project's local files by identity: for a file on disk, the same device and inode, as a hard
-  link under another name has, or the file a link of that name leads to; for one not made yet, the exact path a link of
-  that name resolves to. Names that differ only in case are two files where the volume tells them apart.
-  A link to the file made by a Bash route the guard does not parse is not seen: the guard refuses `ln`, `link`,
-  `cp -l`, `install -l`, and a literal `rsync --link-dest`, but not a built name, a glob, `find -exec` or `xargs`, or
-  interpreter code that builds the path. A Write, Edit, or patch through a link already on disk is still refused by the
-  identity check at call time, so what remains is a link made by such a route and used before the next call.
+  link under another name has, or the file a link of that name leads to; for one not made yet, the path a link of that
+  name resolves to, exactly, or in any case where that path's folder is on a volume that folds case. Existing files that
+  differ only in case are two files where the volume tells them apart.
+  A link to the file made by a Bash route the guard does not parse is not seen: on every Bash call that spells the
+  file's name, a switch named or not, the guard refuses `ln`, `ln -s`, or `link` with it as an operand and `cp` with a
+  link option such as `-l` or `--link`, but not `install -l`, `rsync --link-dest`, a built name, a glob, `find -exec` or
+  `xargs`, or interpreter code that builds the path. The identity check is for file-edit tools only: a Bash write
+  through a link already on disk under another name is not seen, as the known limits below say.
   Neither may run a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy` and
   writes the file, whether it names the file, a glob that matches it, such as `.aidrian.local.js*`, or a glob that
   passes a link to it already on disk, such as `tee out/alias*`: the [auto-merge](config.md#auto-merge),
   [unattended waiver](config.md#unattended-waiver), review-approvals, and [full autonomy](config.md#full-autonomy)
   switches are the main session's. Any other Bash write, move, remove, truncate, or copy over that file counts as changing every
   switch, since erasing a local `off` lets [`solo`](config.md#solo) turn it on: `rm`, `mv`, `: >`, or `cp` over it is
-  refused too, however its name is quoted. So is a link made from it (`ln`, `ln -s`, `link`, `cp -l`, `cp -s`); `git clean -x`
+  refused too, however its name is quoted. So is a link made from it (`ln`, `ln -s`, `link`, `cp -l`, `cp -s`), whether
+  or not the command names a switch; `git clean -x`
   or `-X`, and `git stash -a` or `--all`, run in the main checkout or a folder the guard cannot know; and a command that
   names the file and writes to a word built from a variable or a bracket glob. A read, such as `cat`, or a plain copy
   from it, runs. Its known limits: a link already on disk under another name, and a program that deletes what it

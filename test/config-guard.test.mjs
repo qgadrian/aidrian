@@ -929,18 +929,25 @@ test('a file-edit call through a link to another project`s local file is refused
   }
 });
 
-test('sameLocalFile tells two files apart by identity, never by a folded name', (t) => {
+test('sameLocalFile follows the volume: two names that differ only in case are one file only where the volume folds case', (t) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'probe'), '');
+  const caseSensitive = !existsSync(path.join(dir, 'PROBE'));
   const [upper, lower] = [path.join(dir, 'Machine.json'), path.join(dir, 'machine.json')];
-  // Neither made yet: the exact path decides, so names that differ only in case are two files.
-  assert.equal(sameLocalFile(upper, lower), false, 'two paths not made yet that differ only in case');
+  // Neither made yet: a write in either case creates one file where the volume folds case, and two where it does not.
+  assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two paths not made yet, told apart by case' : 'two spellings of one file not made yet');
   assert.equal(sameLocalFile(upper, upper), true, 'the same path not made yet');
   writeFileSync(upper, '{}');
   writeFileSync(lower, '[]');
-  // On a volume that tells case apart they are two inodes; on one that does not, one file, which sameFile also says.
-  const caseSensitive = readFileSync(upper, 'utf8') === '{}';
+  // Made: device and inode decide, on either volume.
   assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two inodes whose names differ only in case' : 'one file under two spellings');
+  // Through the guard: a dangling link of the local file's name, and a write to its target in another case.
+  const { dir: later } = project(t, { version: 1 });
+  symlinkSync(path.join(later, 'not-yet.json'), path.join(later, LOCAL_NAME));
+  const found = findProject(later);
+  const denied = machineSwitchWriteDenial(subagent(later, 'Write', { file_path: 'NOT-YET.json', content: '{}' }), found, loadConfig(found).config)?.match ?? null;
+  assert.equal(denied, caseSensitive ? null : `changes ${LOCAL_NAME}`, 'the dangling link\'s target in another case');
 });
 
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {

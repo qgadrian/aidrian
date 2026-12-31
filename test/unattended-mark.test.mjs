@@ -339,7 +339,9 @@ test('a subagent and a marked session may not erase the machine\'s local file by
     `rm ${local}`, 'rm -f .aidrian.local.json', `mv ${local} ${dir}/kept.json`, ': > .aidrian.local.json', `cp /dev/null ${local}`, 'truncate -s 0 .aidrian.local.json', 'rm .aidrian.*',
     // Split by quotes; a link made from it; a clean or stash that takes ignored files; a variable or bracket glob that
     // may spell it.
-    'rm .aid""rian.local.json', 'ln -s .aidrian.local.json alias', 'ln .aidrian.local.json hard', 'link .aidrian.local.json hard', 'cp -l .aidrian.local.json hard', 'cp -s .aidrian.local.json soft',
+    'rm .aid""rian.local.json', 'ln -s .aidrian.local.json alias', 'ln .aidrian.local.json hard', 'link .aidrian.local.json hard', 'cp -l .aidrian.local.json hard',
+    // A link made from it in a call that also names a switch.
+    'echo autoMerge && link .aidrian.local.json hard', 'echo autoMerge && ln .aidrian.local.json hard', 'cp -s .aidrian.local.json soft',
     'git clean -fdx', 'git clean -X -f', 'git stash -a', 'git stash push --all',
     'F=.aidrian.local.json; rm "$F"', 'F=.aidrian.local.json; echo {} > "$F"', 'rm .aidrian.loca[l].json',
   ];

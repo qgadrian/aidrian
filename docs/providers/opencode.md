@@ -2725,7 +2725,7 @@ temporary home. The loopback model and its connections close even on failure.
   same folder, and a blocking route refuses a call whose script is missing (the `run` row under
   [Troubleshooting](#troubleshooting)), so such a session runs no command at all **while those scripts are missing**:
   the files back at that path are enough, and nothing has to be loaded again for the next call to reach the guard.
-  This repository's own install asks for no session guards. The command is also all that such a copy brings back: the
+  This repository's own install asks for session guards, so its sessions are among those. The command is also all that such a copy brings back: the
   bridge still names the evicted scripts, so this session's own hooks go on reporting `missing` — no ledger row, no
   root Stop check — and a command that answers is no evidence that the session's records or checks recovered, which its
   report has to say. A session with no vendored checkout reports that it cannot run the plugin's commands, and reports
@@ -5031,11 +5031,11 @@ service and its shell tool run as one uid — it is a discipline boundary, not a
 contained: the receipt has exactly one reader, this row, and no host declares `capabilities.judgeDispatch` beside a
 receipt, since all three stand-in lifts at the round cap route through the judge's host check and declaring both would
 let one forged record recompose every stand-in at once. This repository's own
-[working agreement](../working-agreement.md) tells its sessions not to merge from this host regardless, which is a rule
-and not a capability.
+[working agreement](../working-agreement.md) adds no rule of its own here: its sessions merge from this host through
+`pr-auto-merge` on the gate's exit 0, as on the other hosts, and report the reviewed head where it refuses.
 
 **Observed once, on a real host.** Before this, every permitting case rested on fixtures, because this repository's own
-install asks for no session guards. One recorded trial on OpenCode 2.6.7 (darwin 25.6.0, plugin 0.179.2, a disposable
+install then asked for no session guards. One recorded trial on OpenCode 2.6.7 (darwin 25.6.0, plugin 0.179.2, a disposable
 home with `env -i`) reached each end of it: with `sessionGuards: true` the bridge traced its setup as registered — not
 seen before — one judged Bash call made the reader answer with the judged call, a plain shell of the same home answered
 with no identifier of its own, a restart with the guards off answered the same way over the very same bytes, and a
@@ -5347,7 +5347,8 @@ one consistent host version throughout each run.
   receipt of the approved commit is no receipt for this one. The approval is scripted, as every verdict here is;
   what this shows is that the head an approval names is the only head it counts for.
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
-  `human_merge` line, and tests cover it without a host. Merging stays disabled here either way.
+  `human_merge` line, and tests cover it without a host. Whether a merge follows is the gate's answer either way, as
+  the next item says.
 - `aidrian pr auto-merge` refuses a detected OpenCode session for its host in every state but one: a guard of the setup
   now running must have judged a call of the session within ten minutes ([the host row](#the-merge-gates-host-row)),
   which needs session guards and a setup that registered. Every other precondition of the gate still decides.
@@ -5434,9 +5435,11 @@ one consistent host version throughout each run.
   Each run writes the observed CLI release and `localprobe/probe` in the `Authored-with:` footer
   and checks the entire returned body against those inputs.
   For attended work, check the target repository and branch first. The real skill can publish a draft
-  and start review. Required product feedback that cannot run leaves the draft open. OpenCode offers both merge
-  skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced read-only
-  body with no merge step in it. The Human handles merging after review and checks pass.
+  and start review. Required product feedback that cannot run leaves the draft open. On a default install OpenCode
+  offers both merge skills by explicit ID, under the bounds in [Attended skills](#attended-skills), each as a replaced
+  read-only body with no merge step in it, and a person merges after review and checks pass. An install that asks for
+  session guards, whose setup registered them, delivers both with their shared steps, and the gate decides each merge
+  ([the host row](#the-merge-gates-host-row)).
 - OpenCode offers the shared `pr-screenshot` instructions for attended use unless a definition already exists.
   A real upload through `gh-image` publishes files irreversibly. Before uploading, get explicit confirmation
   of the files, repository, pull request and destination (named body section or new comment).
@@ -5956,11 +5959,12 @@ On OpenCode 2.6.7 the skill description run printed
   and implementation remain unverified.
 - For attended coordination, install the required specialists first, including the integrator
   for parallel branches. Re-export the coordinator after updating to pick up the completion
-  and manual merge instructions. Missing required feedback leaves a draft open. The Human merges.
+  and merge instructions. Missing required feedback leaves a draft open. On a default install a person merges; with
+  session guards on and a setup that registered them, the gate decides each merge.
   For `issue-implement`, check tracker access first. The skill can update the issue and publish
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
-  Keep both workflows attended. The startup instructions reserve merges for the Human even
-  when a local skill offers merging. These instructions cannot enforce a direct forge call.
+  Keep both workflows attended. On a default install the startup instructions leave every merge to a person even
+  when a local skill offers merging; with the guards on they name the gate as the decider. These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`
@@ -6176,7 +6180,7 @@ On OpenCode 2.6.7 the skill description run printed
 - A real Linear connection was read and written through Code Mode on 2.6.7, from a session of an ordinary install
   whose OpenCode config registers this plugin and one MCP server under the registry name `linear`, which
   `servers.any` of the Linear adapter lists. Every call below was made inside `execute`, so each ran wrapped, and
-  each reached the server: this install asks for no session guards, so no blocking hook was registered (that
+  each reached the server: that install asked for no session guards, so no blocking hook was registered (that
   release of the bridge also refused every code-mode call on a blocking route, a refusal since removed). **No tracker rule judged any of these calls**, for two
   independent reasons: that same missing `sessionGuards: true`, and a project that configures no tracker at all.
   Enforcement over a real connection therefore stays unverified, and verifying it needs `sessionGuards: true` in

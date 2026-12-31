@@ -16,7 +16,7 @@ Wait for every check on a pull request, judge them with `aidrian pr checks`, the
 - Strategy: `squash`, `merge`, or `rebase`, in any case.
 - `--delete-branch` or `--keep-branch`, `--delete-worktree` or `--keep-worktree`: after the merge, delete or keep
   the head branch and its worktree (step 5).
-- `--cap <minutes>`: how long to wait for the checks, 30 by default, 120 at most.
+- `--cap <minutes>`: how long to wait for checks, 30 by default, 120 at most.
 - `--dry-run`: run every step, then print the merge command instead of running it.
 
 ## Hard rules
@@ -40,8 +40,8 @@ when a verdict surprises you or `aidrian pr auto-merge` says off.
 
 ```bash
 gh auth status
-gh repo view --json nameWithOwner -q .nameWithOwner   # when the argument names no repository
-gh pr view --json number -q .number                   # <n>, when the argument names no pull request
+gh repo view --json nameWithOwner -q .nameWithOwner   # unless the argument names one
+gh pr view --json number -q .number                   # <n>, unless the argument names one
 gh pr view <n> --repo <owner>/<repo> --json number,url,title,state,isDraft,mergeable,mergeStateStatus,labels,\
 baseRefName,headRefOid,headRefName,headRepository,headRepositoryOwner,isCrossRepository
 aidrian pr auto-merge <url> --check --json            # <url> from the view: exit 0 on, 1 off, 3 error
@@ -62,8 +62,8 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 - `mergeable` is `CONFLICTING`: the branch needs a rebase first.
 - `isDraft` is true and this is an unattended run. In the Human's run, when config.json `github.markReady` is `"auto"`, the default,
   and a review of the current head signed off with no blocked row, as this session's review loop reported, run
-  `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by
-  `../pr-product-feedback/references/in-a-flow.md` § Before `gh pr ready`. On exit 0, mark it ready with
+  `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then `aidrian pr reviewed-head <n>`,
+  by `../pr-product-feedback/references/in-a-flow.md` § Before `gh pr ready`. On exit 0, mark it ready with
   `gh pr ready <n> --repo <owner>/<repo>` (not under `--dry-run`) before step 1: some checks start only then. Else stop, naming what is owed.
   Otherwise ask whether to mark it ready, never unasked.
 

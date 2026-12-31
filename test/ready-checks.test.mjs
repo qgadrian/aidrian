@@ -190,6 +190,11 @@ test('a draft whose review record covers another head is held, and one it covers
   assert.ok(held.includes('`aidrian pr reviewed-head 7`'), held);
   const mcp = checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 7, draft: false }, { cwd: dir, env: {}, forge: seam({ view, edits: {} }).forge, now: () => NOW });
   assert.equal(mcp, held, 'the MCP form is held the same');
+  // An attempt on the head that reviewed nothing, such as too_large or error, is no coverage: held.
+  for (const status of ['too_large', 'error']) {
+    record(status, HEAD);
+    assert.match(judge(dir, { view, edits: {} }).reason ?? '', new RegExp(`ended \`${status}\`, which is no review of it`, 'u'), status);
+  }
   record('none_needed', HEAD);
   assert.equal(judge(dir, { view, edits: {} }).reason, null, 'none_needed on the head is a covered head');
   record('received', HEAD);

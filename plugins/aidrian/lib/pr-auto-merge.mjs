@@ -851,15 +851,35 @@ function owedProblem(state) {
   const { length } = owed(state);
   return length ? `${length} review ${length === 1 ? 'entry is' : 'entries are'} still owed` : null;
 }
-// Why the review record `state` certifies no review of `head`, or null when its last finished review is of exactly that
-// head, whatever its status, `none_needed` included. Only the head is compared: a reason code such as `review` groups an
-// uncovered head with a `none_needed` one the team keeps for the Human, so it cannot tell a ready step which it is. The
-// ready step reads it (`aidrian pr reviewed-head`, and the ready checks hold), and outcomeProblems starts from it.
+// Why the review record `state` has no last outcome on `head`, or null when its last outcome is of exactly that head,
+// whatever its status. The SHA alone: outcomeProblems starts from it and judges the status itself, and coverageProblem
+// adds the evidence a ready step needs.
 export function headProblem(state, head) {
   if (!state) return NO_RECORD;
   const outcome = state.outcome ?? null;
   if (outcome === null) return 'its review record holds no finished review';
   return outcome.head === head ? null : `the last review covered ${String(outcome.head).slice(0, 7)}, not head ${head.slice(0, 7)}`;
+}
+
+// The outcomes that are a review of the head they name. `round_limit` is one only after a round ran on that head
+// (coverageProblem); every other status, an unknown one included, is an attempt that reviewed nothing, such as
+// `too_large` and `error`, which record the head they tried.
+const COVERING = new Set(['received', 'none_needed']);
+
+// Why the review record `state` does not certify a review of `head`, or null when it does: its last outcome is on `head`
+// (headProblem) and is `received` or `none_needed`, or `round_limit` with a recorded round on `head`. It fails closed:
+// any other status is no coverage. A reason code such as the gate's `review` cannot stand in, since it groups an uncovered
+// head with a `none_needed` one the team keeps for the Human. The ready step reads it: `aidrian pr reviewed-head`, and
+// the ready checks hold.
+export function coverageProblem(state, head) {
+  const problem = headProblem(state, head);
+  if (problem) return problem;
+  const { status } = state.outcome;
+  if (COVERING.has(status)) return null;
+  const rounds = Array.isArray(state.rounds) ? state.rounds : [];
+  if (status === 'round_limit' && rounds.some((round) => round?.head === head)) return null;
+  const why = status === 'round_limit' ? ', with no round recorded on it' : '';
+  return `the last review attempt of head ${head.slice(0, 7)} ended \`${String(status)}\`${why}, which is no review of it`;
 }
 
 // Why the outcome of `state` is no review of `head` that may stand: one sentence, or one for each thing noneNeededProblems

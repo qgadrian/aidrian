@@ -10,15 +10,15 @@
 //      expected, from one `pr view` through the forge facade;
 //   3. a draft opened, or whose body or title changed, less than EDIT_WINDOW_MS ago, with no check started since: one
 //      GraphQL read for the edit times, only when nothing is pending;
-//   4. a draft this machine's review record covers at another head than the one about to be readied (pr-auto-merge.mjs
-//      headProblem, which `aidrian pr reviewed-head` reads too), from the same view and the local record. No record holds
+//   4. a draft whose review record on this machine certifies no review of the head about to be readied (pr-auto-merge.mjs
+//      coverageProblem, which `aidrian pr reviewed-head` reads too), from the same view and the local record. No record holds
 //      nothing: a person's ready in a project that runs no review engine is theirs.
 // It lets the command run when it cannot read the call or the state: what the ready hold cannot read, a view or a read that
 // fails or passes the shared deadline (ready-hold.mjs deadlineForge), a pull request that is not a draft, an edit time
 // ahead of this clock by more than the window. The ready hold's override, `AIDRIAN_ALLOW_UNHELD_READY=1` in the hook's
 // own environment, lifts this hold too. A record it cannot read, or one of another user, lets the command run.
 
-import { headProblem, scopedReview } from '../../pr-auto-merge.mjs';
+import { coverageProblem, scopedReview } from '../../pr-auto-merge.mjs';
 import { findProject } from '../../project.mjs';
 import { repoName } from '../../review-gate.mjs';
 import { recordProblem, withOwnRecords } from '../../review/state.mjs';
@@ -128,8 +128,8 @@ export function holdReason(view, forge, now, { elsewhere = false } = {}) {
   return unseen(edited) ? missingReason(n, edited.what, edited.at, ref) : null;
 }
 
-// The deny reason when the review record of the project at `folder`, or the session's at `cwd`, covers the draft `view`
-// at another head (headProblem), or null: with no record, or one it cannot read.
+// The deny reason when the review record of the project at `folder`, or the session's at `cwd`, certifies no review of
+// the head of the draft `view` (coverageProblem), or null: with no record, or one it cannot read.
 export function reviewReason(view, folder, cwd) {
   const project = findProject(folder) ?? findProject(cwd);
   const repo = repoName(view?.url ?? null);
@@ -138,7 +138,7 @@ export function reviewReason(view, folder, cwd) {
   try {
     if (recordProblem(project, view.number)) return null;
     const [state, refused] = withOwnRecords(() => scopedReview(project, { number: view.number, repo }));
-    const problem = !state || refused ? null : headProblem(state, head);
+    const problem = !state || refused ? null : coverageProblem(state, head);
     return problem && `Blocked: this marks pull request #${view.number} ready at ${head.slice(0, 7)}, and ${problem}. ` +
       'Ready says the review covered the head, which green checks do not show. Run a review round on this head, then ' +
       `\`aidrian pr reviewed-head ${view.number}\` until it exits 0, and mark it ready after that.`;

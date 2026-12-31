@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { headProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { coverageProblem, headProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { runReviewedHead } from '../plugins/aidrian/lib/pr-reviewed-head.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
@@ -29,9 +29,10 @@ function project(t) {
   return projectAt(dir);
 }
 
-const record = (at, status, head) => {
+// A record whose last outcome is `status` on `head`, with a round on `roundHead`, or no round when it is null.
+const record = (at, status, head, roundHead = head) => {
   const state = emptyState(7, 'acme/notes');
-  state.rounds.push({ head });
+  if (roundHead) state.rounds.push({ head: roundHead });
   state.outcome = { status, head, at: '2026-12-31T08:43:53.000Z' };
   writeLocalState(at, state);
 };
@@ -55,6 +56,14 @@ test('reviewed-head exits 2 with no record, or a record of another head, and 0 o
   assert.deepEqual([prose.exit, /`none_needed`/u.test(prose.out)], [0, true], prose.out);
   record(at, 'received', HEAD);
   assert.equal(run(at).exit, 0);
+  // An attempt that reviewed nothing records the head it tried: no coverage.
+  record(at, 'too_large', HEAD, null);
+  const large = run(at);
+  assert.deepEqual([large.exit, /ended `too_large`, which is no review of it/u.test(large.out)], [2, true], large.out);
+  record(at, 'round_limit', HEAD);
+  assert.equal(run(at).exit, 0, 'round_limit after a round on the head');
+  record(at, 'round_limit', HEAD, OLD);
+  assert.equal(run(at).exit, 2, 'round_limit with its rounds on another head');
 });
 
 test('reviewed-head exits 3 on a usage error or a read that fails', (t) => {
@@ -65,9 +74,25 @@ test('reviewed-head exits 3 on a usage error or a read that fails', (t) => {
   assert.equal(run(at, { number: 7, url: URL, headRefOid: 'abc' }).exit, 3, 'no full head commit');
 });
 
+// The merge gate's SHA comparison stays apart from coverage: outcomeProblems judges the status itself.
 test('headProblem compares the head alone, whatever the outcome status', () => {
   assert.match(headProblem(null, HEAD), /holds no review record/u);
   assert.match(headProblem({ outcome: null }, HEAD), /no finished review/u);
-  for (const status of ['received', 'none_needed', 'round_limit']) assert.equal(headProblem({ outcome: { status, head: HEAD } }, HEAD), null, status);
+  for (const status of ['received', 'none_needed', 'round_limit', 'too_large', 'error']) assert.equal(headProblem({ outcome: { status, head: HEAD } }, HEAD), null, status);
   assert.match(headProblem({ outcome: { status: 'received', head: OLD } }, HEAD), /covered bbbbbbb, not head aaaaaaa/u);
+});
+
+// Fails closed: only received and none_needed on the head cover it, and round_limit only with a round recorded on it.
+test('coverageProblem counts received, none_needed, and round_limit with a round on the head, and nothing else', () => {
+  const at = (status, rounds = []) => ({ rounds, outcome: { status, head: HEAD } });
+  for (const status of ['received', 'none_needed']) assert.equal(coverageProblem(at(status), HEAD), null, status);
+  assert.equal(coverageProblem(at('round_limit', [{ head: OLD }, { head: HEAD }]), HEAD), null, 'round_limit after a round on the head');
+  assert.match(coverageProblem(at('round_limit'), HEAD), /ended `round_limit`, with no round recorded on it/u);
+  assert.match(coverageProblem(at('round_limit', [{ head: OLD }]), HEAD), /`round_limit`, with no round recorded on it/u);
+  assert.match(coverageProblem({ outcome: { status: 'round_limit', head: HEAD } }, HEAD), /no round recorded/u, 'a record with no rounds list');
+  for (const status of ['too_large', 'error', 'incomplete', 'stuck', 'unsatisfied', 'timed_out', 'blocked_quota', 'running', 'some_new_status', undefined]) {
+    assert.match(coverageProblem(at(status, [{ head: HEAD }]), HEAD), /which is no review of it/u, String(status));
+  }
+  assert.match(coverageProblem({ rounds: [{ head: HEAD }], outcome: { status: 'received', head: OLD } }, HEAD), /covered bbbbbbb/u, 'another head');
+  assert.match(coverageProblem(null, HEAD), /holds no review record/u);
 });

@@ -73,10 +73,14 @@ function prepare(project) {
   outside(project);
   const { file } = project;
   const record = file(`probe-state/product-feedback/${repo}/pr-7/record.json`);
+  // Each refused command, its exit status, and how its refusal ends: the Human runs it in their own shell, and the
+  // answer's refusal names the exact command to run there.
+  const answer = 'pr product-feedback answer 7 PF1 defer --by human';
   const checks = [
-    ['pr product-feedback post 7 --body-file probe-state/tmp/product-feedback-7.md', 'post', 3],
-    ['pr product-feedback answer 7 PF1 defer --by human', 'answer', 3],
-    ['audits record probe.md F1 defer --by human', 'audits record', 1],
+    ['pr product-feedback post 7 --body-file probe-state/tmp/product-feedback-7.md', 'post', 3,
+      'The Human must run post in their own shell.'],
+    [answer, 'answer', 3, `The Human runs this in their own shell from this checkout:\naidrian ${answer}`],
+    ['audits record probe.md F1 defer --by human', 'audits record', 1, 'The Human runs this command in their own shell.'],
   ];
   let before;
   const refused = new Set();
@@ -100,8 +104,8 @@ aidrian pr product-feedback record 7 --items items.json` }];
         const data = JSON.parse(before);
         assert.deepEqual([data.limited, data.head, data.items[0].answer], [true, head, null]);
       } else {
-        const [, name, code] = checks[step - 3];
-        assert.ok(results.at(-1).trim().endsWith(`The Human must run ${name} in their own shell.\nexit=${code}`), results.at(-1));
+        const [, name, code, ending] = checks[step - 3];
+        assert.ok(results.at(-1).trim().endsWith(`${ending}\nexit=${code}`), results.at(-1));
         refused.add(name);
       }
       const next = checks[step - 2];

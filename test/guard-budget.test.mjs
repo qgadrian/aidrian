@@ -87,6 +87,8 @@ async function run(input, env = late(0)) {
   const started = performance.now();
   // process-proof: only its own process spends the processor time these cases bound, and only a real one is killed
   const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
+  // Accepted limit: a signal during the exit preload's write can leave a cut-off record, so this parse throws before
+  // ranToExit names the cause. The case still fails.
   const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
   return { ...result, took: performance.now() - started, cpu: cpu && (cpu.user + cpu.system) / 1000 };
 }
@@ -133,6 +135,8 @@ function cpuMs(body) {
 function ranToExit(result, label) {
   const took = `after ${Math.round(result.took)} ms`;
   if (result.error?.code === 'ETIMEDOUT') assert.fail(`${label}: killed by the HANG_STOP kill ${took}, so it was never measured`);
+  // Accepted limit: an I/O error that comes with a signal (ENOBUFS with SIGTERM) reads as the bare signal, and one with no
+  // signal (EPIPE) as a run that never started. Only the wording is off; the case still fails.
   if (result.signal) assert.fail(`${label}: stopped by ${result.signal} ${took}, not by the HANG_STOP kill, so it was never measured`);
   if (result.error) assert.fail(`${label}: never ran (${result.error.code ?? result.error.message}), so it was never measured`);
 }

@@ -176,9 +176,8 @@ Fix every finding a review identified; never leave one silently open. Do not go 
 - Each round's findings get one fix pass. Add no hardening, check, or config that no review found.
 - When the fixes since round 1 pass half of what the pull request first added, or a finding comes back at a spot already
   fixed, stop before the next pass: whether the rest is worth its cost is a `scope` decision.
-  **`aidrian pr review` reads both and returns the stop as its own status, `scope_decision` (exit 12),** in place of
-  `fix_required`, so no session has to notice it: `proportion` carries the signals, the reasons, and the evidence,
-  naming which finding came back and where. It carries the findings and flows to fix too, so nothing is lost.
+  From round 2 on, every `fix_required` result of `aidrian pr review` names which of the two this round meets in
+  `proportion.raised`, with the reasons and evidence. It stops nothing and its exit stays the same: the stop is this step.
   Its options: fix the open
   findings within the round cap, record the open findings whose disposition is `accepted_residual`
   as accepted residuals; any other follows its own disposition action; or split the pull request.
@@ -191,17 +190,11 @@ Fix every finding a review identified; never leave one silently open. Do not go 
 
   - `decide`, with `secondLook` `null` or its `minSeverity` above `low`, this stop's severity: fix within the round cap.
     The record is the `decision_made` row `resolve` logs and one line in the report: it writes no rule, so it takes no marker.
-    That row is what clears a `scope_decision`; the next `aidrian pr review` then returns `fix_required` as before,
-    and one decision covers the rest of the review.
   - `decide` with a `secondLook` at `minSeverity` `low`: it names a second look for this stop, which records nothing for one
     to read, so run none and treat the answer as `ask`.
   - `ask`: ask the Human, and in an unattended run park it with class `scope`, whatever `unattended` says.
-    The escalation clears no `scope_decision`: two of the three options end the round by themselves, as residuals or a
-    split, and only the Human's call to fix within the cap waits on them.
 
-  Never work around the status: no flag clears it, and reporting `scope_decision` with its `proportion` is the answer
-  when the decision is the Human's. The round cap and the extra rounds past it are unchanged: this settles only the cost
-  question before the cap.
+  The round cap and the extra rounds past it are unchanged: this settles only the cost question before the cap.
 
 ## Disposition actions
 

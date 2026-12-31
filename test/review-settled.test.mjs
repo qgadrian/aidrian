@@ -1553,18 +1553,15 @@ async function lowRuledOverMedium(t, { extraHead = false, other = false } = {}) 
   return { run, inputs, r };
 }
 
-// `blocks` is the status the medium repeat comes back with: `fix_required`, unless a round in between left its own
-// itemized findings without this one, which § Proportion reads as a finding back at a spot already fixed
-// (lib/review/scope-stop.mjs). The repeat blocks either way; `scope_decision` also asks for the scope decision first.
-for (const [label, options, blocks] of [
-  ['the ruling made on the head before the line', {}, 'fix_required'],
-  ['a head that only carries the ruling', { extraHead: true }, 'fix_required'],
-  ['the low\'s head blocked on another finding', { other: true }, 'scope_decision'],
+for (const [label, options] of [
+  ['the ruling made on the head before the line', {}],
+  ['a head that only carries the ruling', { extraHead: true }],
+  ['the low\'s head blocked on another finding', { other: true }],
 ]) {
   test(`a line on a low the record holds as a ruling stays at low over a medium round entry: ${label}`, async (t) => {
     const { run, inputs } = await lowRuledOverMedium(t, options);
     const repeat = await run([FILE_REPEAT], '1\n2\n3\n4\n5\n6\n');
-    assert.deepEqual([repeat.result.status, repeat.record.open, repeat.record.ruled], [blocks, 1, undefined], 'the medium repeat blocks');
+    assert.deepEqual([repeat.result.status, repeat.record.open, repeat.record.ruled], ['fix_required', 1, undefined], 'the medium repeat blocks');
     assert.deepEqual([...new Set(settledEntries(inputs.at(-1)).filter((each) => each.file).map((each) => each.severity))], ['low'], 'the input offers it at low alone');
     assert.match(repeat.record.dropped.join('\n'), /less severe than it/u);
   });

@@ -81,6 +81,11 @@ crosses them.
 
 ## `fix_required`
 
+- `proportion` (round 2 on): the review rules' § Proportion signals, which stop nothing by themselves.
+  `signals` holds `converging`, `looping`, `drifting`, and `bloating`, each true, false, or null, beside `unknown`,
+  `reasons`, and `evidence`. `raised` names the two § Proportion stops on: `bloating`, and `looping` only for a finding
+  back at a spot an earlier round found fixed, which `evidence.returned` lists with its two rounds, file, and line.
+  When `raised` is not empty, make § Proportion's `scope` decision before the next fix pass.
 - `findings_merged[]` (split reviews): each mistake once, with the passes that reported it in `sources`.
 - `open[]`: passes with findings still open: `findings` lists them for a local model; the bot's are on the pull request.
   A bot entry with `holds_finding`: the bot's status card of the head still holds a finding of its own. Read the bot's
@@ -206,21 +211,6 @@ Never cite an engine post, a finding's, the review summary, or the product feedb
 
 ## Stops
 
-- `scope_decision` (exit 12): a round that would be `fix_required` while the round history says the review is looping
-  or bloating, the review rules' § Proportion stop. It carries everything `fix_required` carries, so the findings and
-  flows to fix are still listed, and `proportion` beside them:
-  - `signals` (`converging`, `looping`, `drifting`, `bloating`, each true, false, or null), `unknown`, `reasons`, and
-    `evidence`. `stopping` names the signals that stopped this round: only `looping` and `bloating` ever do, and
-    `looping` only for a finding back at a spot an earlier round found fixed, which `evidence.returned` lists with its
-    two rounds, file, and line. `converging` and `drifting` are there to be reported, never to stop anything.
-  - Report the stop with those reasons, then settle it by § Proportion: run `proportion.record` exactly as printed,
-    which is `aidrian decisions resolve --domain backlog --class backlog-rank --reversible no,no,no,no`, and follow its
-    answer. Under `decide` it logs the row that clears the stop, and `proportion.then` is the call to make next, which
-    returns `fix_required`; one decision covers the rest of the review. Under `ask` the Human decides, and the stop
-    stands until the option they pick ends the round: the open findings recorded as accepted residuals, or a split.
-  - No flag clears it, and nothing else in the result does. With `proportion.not_enforced` the project's telemetry is
-    off, so no row can be logged and the round went on as `fix_required`; `proportion.decision_unread` says the
-    dispatch log could not be read, and the stop stands.
 - `human_required`: a flow the Human signs off, or with `stage`, a stage the Human chose to review in place of a
   reviewer out of quota. Once `command` with `--check` added exits 0, ask with AskUserQuestion as the sign-off route
   under `fix_required` says, with `<flow>/signoff` or `stage:<name>/signoff` in the option's label, and run `command` on "Approve". The

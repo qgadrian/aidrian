@@ -30,9 +30,8 @@ Act on `status` and repeat until the review stops:
 
 | Status | Do |
 | --- | --- |
-| `dispatch` | run each `dispatch[]` entry as its read-only `agent`, briefed as `references/review-plan.md` says; record each with its `record` |
+| `dispatch` | run each `dispatch[]` entry as its read-only `agent`, briefed with the entry as `references/review-plan.md` says; record each with its `record` command |
 | `fix_required` | triage `open`, `flows`, `tests_removed`, and `checks_failing` in step 3, fix, push |
-| `scope_decision` | settle `proportion` as `references/review-plan.md` says, then fix |
 | `running`, `checks_pending` | run it again. `incomplete`, `timed_out`: as `references/review-plan.md` says |
 | `received`, `none_needed` | copy `residuals` to the body's Accepted residuals; step 2 for comments people or the bot left, then step 7 |
 | any with `human_merge` | also report that line |
@@ -90,7 +89,8 @@ mistake, and fix every copy in one commit. A copy out of scope becomes a follow-
 
 Pick each fix's owner by the `knowledge` skill's agent rule; give it its files and findings.
 A session the Human runs directly may make a fix itself; under the `orchestrator`, every fix goes to an owner.
-One fixing agent per worktree at a time; each finding gets at most 2 fix passes, per the review rules.
+One fixing agent per worktree at a time; each finding gets at most 2 fix passes, per the review rules,
+whose cost stop is a `scope` decision for `aidrian decisions resolve`.
 Fix the root cause, not the comment's wording; nothing unrelated.
 
 ## 5. Verify and commit

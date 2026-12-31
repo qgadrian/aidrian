@@ -28,9 +28,6 @@ and `product_sensitive` docs when a finding touches what users see, money, or da
 - Run the branch preflight of the `orchestration` skill's `references/review-rules.md`, before you read the manifest.
   Its § A ready pull request says when a ready pull request stops after step 3.
   Its other sections define the fix-pass cap and the disposition actions.
-- When the last `aidrian pr review` of this pull request returned `scope_decision` (exit 12), no fix pass starts:
-  that is § Proportion's stop, and its scope decision comes first. Settle it as § Proportion says, or, where the
-  decision is the Human's, stop and report the stop with the result's `proportion`. Nothing here clears it.
 
 ## 2. Source
 

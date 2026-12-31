@@ -5,8 +5,6 @@
 //   running         a split review ran some of its slices: call again for the rest
 //   dispatch        run the listed agent passes, then record each with `aidrian pr attest <PR> --pass <id> ...`
 //   fix_required    fix or disposition the listed findings and unsigned invariants, push, call again
-//   scope_decision  a round that would be fix_required while the round history says the review is looping or bloating
-//                   (lib/review/scope-stop.mjs): make the `scope` decision `proportion.record` names first
 //   human_required  a flow needs the Human's sign-off: `aidrian pr signoff <PR> --flow <id>`
 //   received        every stage passed on this head; none_needed: the plan has nothing to review
 //   unsatisfied     the plan requires a reviewer this machine cannot run; nothing ran
@@ -56,7 +54,7 @@ import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcom
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
-import { proportionOf } from './scope-stop.mjs';
+import { proportionOf } from './proportion.mjs';
 import { capFlows, runStages } from './stages.mjs';
 
 export { DEPENDENCY_DIRS, stderrTail } from './base-worktree.mjs';
@@ -68,7 +66,7 @@ export { MAX_ATTEMPTS } from './stages.mjs';
 export const EXIT = Object.freeze({
   dispatch: 0, running: 0, fix_required: 0, received: 0, none_needed: 0, human_required: 9,
   timed_out: 2, checks_pending: 2, blocked_quota: 3, round_limit: 4, unsatisfied: 6, incomplete: 7, stuck: 8, too_large: 8,
-  extension_check: 10, extension_ask: 11, scope_decision: 12,
+  extension_check: 10, extension_ask: 11,
 });
 
 // The whole step. `deps` replaces the forge, the image upload, the engine check, the reviewers, the bot wait, and the
@@ -383,12 +381,9 @@ function finish(s, status, extra, flows = extra.flows) {
   mergePosted(s);
   answerRequests(s);
   noteFindings(s, extra);
-  // § Proportion's stop (lib/review/scope-stop.mjs), read after noteFindings, so this round's own findings are in the
-  // history: a round that would be `fix_required` while the round history says the review is looping or bloating
-  // becomes `scope_decision` until the scope decision is on record. `converging` and `drifting` ride along on every
-  // round the history can be read for, and stop nothing.
+  // § Proportion's signals (lib/review/proportion.mjs), read after noteFindings, so this round's own findings are in
+  // the history. Every `fix_required` round from round 2 on carries them; they change neither the status nor its exit.
   const proportion = status === 'fix_required' ? proportionOf(s) : null;
-  if (proportion?.stop) status = 'scope_decision';
   // `round_kept`: a quiet push kept the round (lib/review/stages.mjs), the head it moved from and why.
   const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(proportion ? { proportion } : {}), ...(flows ? { flows } : {}) };
   // A security mark this step set itself, after its first sweep (an exec pass's findings, the plan note, the ids given

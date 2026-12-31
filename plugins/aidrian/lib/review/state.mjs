@@ -1138,7 +1138,7 @@ export function summaryBody(state, plan, status, post = {}) {
 const STATUS_EMOJI = new Map([
   ...['received', 'none_needed'].map((status) => [status, '✅']),
   ['fix_required', '🛠️'],
-  ...['dispatch', 'running', 'human_required', 'checks_pending', 'blocked_quota', 'round_limit', 'too_large', 'extension_check', 'extension_ask', 'scope_decision'].map((status) => [status, '⏸️']),
+  ...['dispatch', 'running', 'human_required', 'checks_pending', 'blocked_quota', 'round_limit', 'too_large', 'extension_check', 'extension_ask'].map((status) => [status, '⏸️']),
   ...['error', 'incomplete', 'stuck', 'unsatisfied', 'timed_out'].map((status) => [status, '⚠️']),
 ]);
 

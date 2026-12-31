@@ -449,9 +449,6 @@ function withoutLocal(state) {
   // machine's alone: auto-merge reads them here, never from a posted copy.
   if (isObject(view?.outcome)) delete view.outcome.cap;
   for (const round of Array.isArray(view?.rounds) ? view.rounds : []) if (isObject(round)) delete round.cap;
-  // § Proportion's stop (scope-stop.mjs) is this machine's own note of when the stop was raised and what cleared it:
-  // a machine that continues from a posted copy reads the signals itself and asks for the decision again.
-  delete view.scope;
   for (const entry of Array.isArray(view?.waivers) ? view.waivers : []) {
     if (!isObject(entry)) continue;
     delete entry.judge_id;
@@ -930,10 +927,6 @@ function allowlisted(state, post, counter) {
       at: date,
     })),
     extensions: list(extension),
-    // § Proportion's stop (lib/review/scope-stop.mjs) is this machine's own note of when the stop was raised and
-    // whether a decision cleared it: it posts nothing, and counts as nothing withheld. A machine that continues the
-    // review from the posted record reads the signals itself and asks for the decision again.
-    scope: () => undefined,
   });
 }
 

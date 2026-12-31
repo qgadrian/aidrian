@@ -69,12 +69,11 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 // **A count of rows, and bounds that can only withhold a stop.** A dispatch takes the stop of its own place among its
 // agent's dispatch rows: the oldest dispatch takes the oldest stop, the next the next, and a dispatch past the last
 // stop has none. So an agent with fewer stops the hook did not
-// [send it back](docs/hooks.md#send-back-causes) at than dispatch rows has at least that many turns no stop ended, the
-// newest among them — which is the turn a dispatcher is waiting on. It can be more, and an older turn can be one of
-// them: a stop outside a background turn's own window below is given to no turn at all, so the agent keeps a stop this
-// view hands to nobody. A host writes a foreground call's `dispatch` row once the call is over, so its own stop is
-// older than the row by design and no time here is read against it; how many rows there are is a fact no lateness
-// changes.
+// [send it back](docs/hooks.md#send-back-causes) at than dispatch rows has at least that many turns no stop ended —
+// what a dispatcher is waiting on is among them. Which turns they are is not fixed: a stop at or before a background
+// turn's own launch is passed over and given to no turn, so a newer turn can hold its own stop while an older one reads
+// as open. A host writes a foreground call's `dispatch` row once the call is over, so its own stop is older than the
+// row by design and no time here is read against it; how many rows there are is a fact no lateness changes.
 //
 // An agent resumed by a message writes a `stop` row and no `dispatch` row ([`resumed`](docs/dispatch-log.md)), so an
 // agent can hold more stops than dispatches, and the count alone hands that extra stop to the agent's next dispatch —
@@ -83,10 +82,17 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 // passes over it and the turn takes the next stop that could be its own, so a resumed turn that really has ended keeps
 // its own stop rather than losing it with the message turn's.
 //
-// Every stop a background row is given is therefore inside its own window: after its launch, and before the next launch
-// of that agent, since one agent runs one turn at a time. Both bounds only ever withhold a stop, so a row the hook wrote
-// late enough for its own stop to precede it reads as a dispatch still open rather than taking a stop that is not its
-// own — the side a dispatcher reads as "still working" and acts on by asking, not by counting it done.
+// Every stop a background row is given is therefore inside its own window, and the three regions differ: a stop **at or
+// before** its launch is passed over and belongs to no turn at all; one **after** the launch and before the next row's
+// time is the turn's own; one **at or beyond** that time is left where it is, for the next turn to take. A tie falls to
+// neither turn, being as much the one ending as the one starting. So a row the hook wrote late enough for its own stop
+// to precede it reads as a dispatch still open rather than taking a stop that is not its own — the side a dispatcher
+// reads as "still working" and acts on by asking, not by counting it done.
+//
+// The upper bound is the next row's own time, which is that turn's launch for a background row and the end of its call
+// for a foreground one: where a foreground resume follows, a background row whose own stop was passed over can still
+// take that call's stop, which `ended_at` then names for the wrong turn while both turns really did end
+// (docs/dispatch-log.md).
 //
 // A row's place is its own, by identity among the rows this view was given, so two turns dispatched in the same
 // millisecond stay two turns.
@@ -111,10 +117,8 @@ function endTimes(rows) {
         return;
       }
       // A background row's `ts` is its launch, so a stop at or before it ended a turn that was already over: the walk
-      // passes over it. One agent runs one turn at a time, so a stop at or after the next launch is that turn's, and a
-      // background row left with no stop of its own window takes none rather than the next turn's. Both bounds leave a
-      // stop stamped in the same millisecond as a launch to neither turn: it is as much the one ending as the one
-      // starting, and the rows hold nothing that tells them apart.
+      // passes over it, which is the one place a stop is given to no turn. One agent runs one turn at a time, so a stop
+      // at or beyond the next row's time is left for that turn, and this one takes none rather than the next turn's.
       while (next < times.length && times[next] <= turn.at) next += 1;
       const until = sorted[index + 1]?.at ?? Infinity;
       const own = next < times.length && times[next] < until;

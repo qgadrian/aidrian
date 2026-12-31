@@ -115,8 +115,8 @@ test('a dispatch ends only from a stop of its own place among its agent\'s turns
   // The hook sent it back, so that stop ended nothing and the turn is still the dispatcher's to wait on.
   assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z', { sent_back: true, sent_back_for: ['background'] })), [['One turn', false, null]]);
   // Two turns and one stop: the oldest turn took it, that stop being inside its own window, and the resumed turn has
-  // none of its own. A stop outside every window is given to no turn at all, so a count of the rows is the floor of
-  // how many turns read as unended, never the whole of it.
+  // none of its own. Which turns read as unended is not fixed by the count, since a stop at or before a background
+  // turn's launch is passed over and given to no turn.
   const again = dispatch('ses_one', 'Another turn', '2026-12-30T10:00:00.000Z', { resumed: true });
   assert.deepEqual(endedBy(one, stop('ses_one', '2026-12-30T09:30:00.000Z'), again), [
     ['Another turn', false, null],

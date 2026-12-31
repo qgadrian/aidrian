@@ -542,14 +542,14 @@ own status is read with `--no-optional-locks`, since the folder is another agent
 **What ends a dispatch.** A `stop` row of its own place among its agent's turns, which the hook did not
 [send it back](hooks.md#send-back-causes) at, or a call the host reported as finished, with a `completed` status or a
 wall time. The oldest dispatch of an agent takes its oldest such stop, the next the next, and a dispatch past the last
-stop has none: an agent with fewer stops than `dispatch` rows has at least that many turns no stop ended, the newest
-among them, which is the turn a dispatcher is waiting on. An agent resumed by a message writes a `stop` row and no
-`dispatch` row ([`resumed`](#dispatch-after-each-agent-tool-call)), so an agent can hold more stops than dispatches, and
-a stop outside the window of the **background** row it fell to is passed over, that row taking the next stop inside the
-window instead: such a row is written at the launch, so a stop at or before it ended a turn which was over before this
-one began, and a stop at or after the agent's next launch is that turn's, one agent running one turn at a time. A stop
-passed over this way is given to no turn, so more turns than that count can read as having none, an older turn among
-them.
+stop has none: an agent with fewer stops than `dispatch` rows has at least that many turns no stop ended, and what a
+dispatcher is waiting on is among them. An agent resumed by a message writes a `stop` row and no `dispatch` row
+([`resumed`](#dispatch-after-each-agent-tool-call)), so an agent can hold more stops than dispatches, and a
+**background** row, which a host writes at the launch, takes only a stop inside its own window. The three regions
+differ: a stop at or before that launch ended a turn which was over before this one began, and is passed over and given
+to no turn; one after it and before the agent's next row is this turn's; one at or beyond that row is left where it is,
+for that turn to take, one agent running one turn at a time. Because a passed-over stop goes to nobody, which turns read
+as unended is not fixed: a newer turn can hold its own stop while an older one reads as open.
 
 **It is a count of rows, walked against one time each.** A host writes a foreground call's `dispatch` row once the call
 is over, after its agent's own pushes, so that turn's own stop is older than its row by design and no time there is read
@@ -558,11 +558,16 @@ a **background** one, and a stop stamped before such a row ended a turn that was
 passes over it and gives that row the next stop instead. That closes the case of the other row that writes a stop and no
 dispatch, an agent sent a message, which ends a turn of its own and left a stop the count handed to the agent's next
 dispatch — a resumed turn that then read as ended, at an `ended_at` before it was dispatched, under a line saying every
-dispatch had ended. A background row's stop is bounded on the other side too, by the next launch of that agent, since
-one agent runs one turn at a time: a row the hook wrote late enough for its own stop to precede it takes no stop at all
-rather than the next turn's, and reads as a dispatch still open, which a dispatcher acts on by asking that agent rather
-than by counting it done. A stop stamped in the same millisecond as a launch falls to neither turn, being as much the
-one ending as the one starting. Both bounds only ever withhold a stop; neither moves one onto a turn that is older.
+dispatch had ended. A background row's stop is bounded on the other side too, by the agent's next row, since one agent
+runs one turn at a time: a row the hook wrote late enough for its own stop to precede it takes no stop at all rather than
+the next turn's, and reads as a dispatch still open, which a dispatcher acts on by asking that agent rather than by
+counting it done. A stop stamped in the same millisecond as a launch falls to neither turn, being as much the one ending
+as the one starting. Both bounds only ever withhold a stop; neither moves one onto a turn that is older.
+That upper bound is the next row's own time, which is a launch for a background row and the end of its call for a
+foreground one, and the residual is there: where a foreground resume follows, a background row whose own stop was passed
+over can take that call's stop, so `ended_at` names it for the turn before the one it ended. Both turns did end, and
+which of them is still working — the reading a dispatcher acts on — is unchanged, since a foreground call the host
+reported as finished ends its dispatch by that report alone.
 
 **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
 ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its

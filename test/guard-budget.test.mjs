@@ -144,11 +144,12 @@ function ranToExit(result, label) {
 // The processor time of a run that reached its exit: a process's record read and parsed, or an in-process run's own figure.
 function cpuOf(result, label) {
   if (result.cpuLog === undefined) return result.cpu;
-  if (!existsSync(result.cpuLog)) return null;
   let record;
   try {
     record = readFileSync(result.cpuLog, 'utf8');
   } catch (error) {
+    // Only a record that is not there is a run that wrote none; one this process cannot read is a failed read.
+    if (error.code === 'ENOENT') return null;
     return assert.fail(`${label}: its processor time record could not be read (${error.code ?? error.message}), so the bound was not measured`);
   }
   try {
@@ -180,7 +181,9 @@ test('inTime names a timeout, another signal and a spawn failure apart, each bef
 
 // Through run, with a stand-in for spawnSync that leaves a cut-off record, or a folder no read takes, and its outcome.
 test('inTime names a signal before it reads a cut-off processor time record, and keeps an I/O error in the report', async () => {
-  const cut = (outcome, unreadable = false) => run({ cwd: CPU_LOGS }, process.env, (_file, _args, { env }) => {
+  // A clock frozen for this suite would send run in-process, past the stand-in.
+  const { FROZEN_PERFORMANCE_MS: _frozen, ...unfrozen } = process.env;
+  const cut = (outcome, unreadable = false) => run({ cwd: CPU_LOGS }, unfrozen, (_file, _args, { env }) => {
     if (unreadable) mkdirSync(env.CPU_USED_LOG);
     else writeFileSync(env.CPU_USED_LOG, '{"user":12');
     return { status: null, signal: null, ...outcome };
@@ -189,6 +192,7 @@ test('inTime names a signal before it reads a cut-off processor time record, and
   await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM' }, true), 'case'), { message: /^case: stopped by SIGTERM after \d+ ms/u });
   await assert.rejects(async () => inTime(await cut({ status: 0 }), 'case'), { message: /^case: wrote a processor time record that does not parse/u });
   await assert.rejects(async () => inTime(await cut({ status: 0 }, true), 'case'), { message: /^case: its processor time record could not be read \(EISDIR\)/u });
+  await assert.rejects(async () => inTime(await run({ cwd: CPU_LOGS }, unfrozen, () => ({ status: 0, signal: null })), 'case'), { message: /^case: wrote no processor time/u });
   const io = (code) => Object.assign(new Error(`spawnSync node ${code}`), { code });
   await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM', error: io('ENOBUFS') }), 'case'), { message: /^case: stopped by SIGTERM \(ENOBUFS\) after \d+ ms/u });
   await assert.rejects(async () => inTime(await cut({ status: 0, error: io('EPIPE') }), 'case'), { message: /^case: exited 0 but its I\/O failed \(EPIPE\)/u });

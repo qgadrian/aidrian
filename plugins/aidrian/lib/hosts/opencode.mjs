@@ -261,7 +261,14 @@ export default {
   // with that one as `raw_tool_name`, but rawToolName keeps the standard one, since a name alone cannot be read back.
   nativeToolName: (standard) => NATIVE_NAMES[standard] ?? mcpToolName(standard) ?? standard,
   rawToolName: (standard) => RAW_NAMES[standard] ?? standard,
-  toolResponse: responseObjects,
+  // An MCP call's result, direct or inside Code Mode, is `{ output, content }`: `output` is the server's
+  // structuredContent, which OpenCode sends under no other name, and `content` its blocks, whose text need not be JSON
+  // (OpenCode 2.7.0, test/fixtures/hosts/opencode/tracker-read-structured.json). It reads after the result itself and
+  // before its blocks, as Codex's structuredContent does.
+  toolResponse(response) {
+    const [direct, ...rest] = responseObjects(response);
+    return [direct, ...(isObject(direct?.output) ? [direct.output] : []), ...rest].filter(Boolean);
+  },
   // A shell call's result, `{ output: { output, exitCode }, content, metadata }`: the command's output is the text under
   // `output.output`. The bridge sends only a call that completed, so none is interrupted.
   shellOutput: (response) => ({ output: typeof response?.output?.output === 'string' ? response.output.output : null, interrupted: false }),

@@ -1,0 +1,16 @@
+{
+  "live": true,
+  "provenance": "OpenCode 2.7.0, 2026-12-31, standalone root session, scripted loopback model, sessionGuards true, inert local stdio MCP server with Code Mode on. One execute program called get_current_user, which answered a text block that is not JSON and structuredContent holding the user, then save_issue. `result` is what execute.after handed a plugin for the inner read, which the bridge sends a hook as tool_response unchanged (opencode/bridge.mjs toolPayload). Before the fix the write after that read was refused with: the read returned no user.organization.url (mcp__linear__get_current_user).",
+  "tool": "linear_get_current_user",
+  "codemode": true,
+  "info": { "name": "get_current_user", "namespace": "linear" },
+  "result": {
+    "output": {
+      "user": {
+        "name": "Probe",
+        "organization": { "name": "Probe", "url": "https://linear.app/probe" }
+      }
+    },
+    "content": [{ "type": "text", "text": "User: Probe (probe@example.com)" }]
+  }
+}

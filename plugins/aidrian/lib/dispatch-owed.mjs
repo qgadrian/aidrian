@@ -277,8 +277,8 @@ const settles = (row, session, repo, pr) => mainRowOf(row, 'draft_settled', sess
 // answers by: the newest row still owed that the session has not been told of, as `{ kind: 'draft', pr, head: null }`;
 // none for a row of another session, of a subagent, of another repository, a day old, outside the bounded tail, or
 // with a `draft_settled` row of its repository and pull request after it; and every failed read named, never passed
-// off as "nothing owed". Its own failed read is 'unnumbered': a draft create whose output linked no pull request,
-// with nothing settled after it, answered only where no numbered draft is owed.
+// off as "nothing owed". Its own failed read is 'unnumbered': a draft create whose output linked no pull request, which
+// no settlement clears, answered only where no numbered draft is owed.
 export function draftObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES, seen = () => false,
   window, repo = () => originRepo(project, GIT_READ) } = {}) {
   try {
@@ -298,9 +298,9 @@ export function draftObligation(project, config, session, { now = Date.now(), ta
       if (!mainRowOf(row, 'draft_opened', session) || !fresh(Date.parse(row.ts), now, OWED_WINDOW_MS)) continue;
       if (typeof row.repo !== 'string' || here() === null || repoName(row.repo) !== here()) continue;
       const later = rows.slice(at + 1);
+      // An opening of no known number stays a failed read: no settlement can name it, so none clears it.
       if (row.pr === null) {
-        unnumbered ||= !later.some((each) => mainRowOf(each, 'draft_settled', session)
-          && typeof each.repo === 'string' && repoName(each.repo) === here());
+        unnumbered = true;
         continue;
       }
       const obligation = obligationOf({ kind: 'draft', pr: row.pr, head: null });

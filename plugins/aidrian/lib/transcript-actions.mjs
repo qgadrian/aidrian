@@ -324,7 +324,7 @@ function settleCalls(entry, calls) {
 
 // What one shell call did, for a hook that sees the call and has no transcript to fold it from:
 // `{ draft, opened, pull, reviewed }`, or null for a call that does neither. `draft` is a draft `gh pr create` that is
-// no preview (`--dry-run`) and no help, and ended with no error as far as the host says (unknown reads as none);
+// no preview (`--dry-run`), no help and no browser handoff (`--web`), and ended with no error as far as the host says (unknown reads as none);
 // `opened` whether its output links a pull request, and `pull` that pull request. `reviewed` are the review results an
 // `aidrian pr review` or `aidrian pr await-review` printed, each `{ repo, pr }` as the result itself prints them: a
 // review whose output went elsewhere prints none and settles nothing, and no merge ever settles a draft.
@@ -333,7 +333,7 @@ function settleCalls(entry, calls) {
 const PRINTED_REVIEW = /"status"\s*:\s*"([a-z_]+)"\s*,\s*"pr"\s*:\s*(\d+)\s*,\s*"repo"\s*:\s*"([^"\s]+)"/gu;
 const createsOpening = ({ segment }) => {
   const call = readPrCall(segment);
-  return call?.subcommand === 'create' && call.draft && !call.dryRun && !call.help;
+  return call?.subcommand === 'create' && call.draft && !call.dryRun && !call.help && !call.web;
 };
 export function shellCall(command, output, { error = false } = {}) {
   const creates = matching(command, createsOpening).length;

@@ -364,7 +364,7 @@ mint one. It gates, blocks and grants nothing.
 
 | Row | Fields | Written for |
 | --- | --- | --- |
-| `draft_opened` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | A `gh pr create --draft` call, never one with `--dry-run` or `--help`, that ended with no error the host reports. `pr` is the pull request its output links, or `null` when the output links none or several. `repo` is the linked repository, or else the checkout's origin, as `owner/name`. |
+| `draft_opened` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | A `gh pr create --draft` call, never one with `--dry-run`, `--help` or `--web`, that ended with no error the host reports. `pr` is the pull request its output links, or `null` when the output links none or several. `repo` is the linked repository, or else the checkout's origin, as `owner/name`. |
 | `draft_settled` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | Each review result an `aidrian pr review` or `aidrian pr await-review` call printed, with the `repo` and `pr` that result names itself. A result that names no repository writes none. A merge, and a review whose output went to a file, write none. |
 
 A shell call that holds more than one draft create or printed review writes neither row, because its one output
@@ -382,8 +382,8 @@ checkout's repository. The stop hands it to the check as the turn's one draft. T
 [continuation object](hooks.md#the-continuation-object)'s `draft-<session>.json`, so the check names it once.
 Only the note's entries of drafts still open count against its cap of eight, and an entry of a settled draft is dropped
 at the next write, so drafts already reviewed never hold back the reminder for a new one.
-A `draft_opened` row with no number, and nothing settled after it, makes the reader answer that its read failed
-(`unnumbered`) instead of reporting that no draft is owed. It names no draft either way. The read fails open in the
+A `draft_opened` row with no number makes the reader answer that its read failed (`unnumbered`) instead of reporting
+that no draft is owed, and no `draft_settled` row clears it, since none can name it. It names no draft either way. The read fails open in the
 same cases `dispatch_owed`'s does.
 
 ### `decision_made` and `decision_escalated`: when `resolve` answers

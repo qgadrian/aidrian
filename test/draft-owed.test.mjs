@@ -115,7 +115,9 @@ test('a merge, and a review whose output went to a file, settle nothing, and a p
   const owed = { obligation: { kind: 'draft', pr: 12, head: null }, unread: null };
   await p.shell('ses_preview', 'gh pr create --draft --dry-run --title t --body-file b.md', `Would have created a pull request\n${URL}\n`);
   await p.shell('ses_preview', 'gh pr create --draft --help', `${URL}\n`);
-  assert.equal(existsSync(p.log) && readFileSync(p.log, 'utf8').includes('ses_preview'), false, 'a preview or help opens nothing');
+  await p.shell('ses_preview', 'gh pr create --draft --web', 'Opening https://github.com/acme/widgets/compare/main...feat in your browser.\n');
+  assert.equal(existsSync(p.log) && readFileSync(p.log, 'utf8').includes('ses_preview'), false,
+    'a preview, help or browser handoff opens nothing');
   await p.draft('ses_merged');
   await p.shell('ses_merged', 'gh pr merge 12 --squash', '✓ Squashed and merged pull request acme/widgets#12\n');
   assert.deepEqual(p.read('ses_merged'), owed, 'a merge that succeeded settles nothing');
@@ -150,6 +152,9 @@ test('the reader says which read failed, distinctly from no draft owed, and fail
   assert.deepEqual(p.read('ses_unread'), { obligation: null, unread: 'unnumbered' },
     'a draft create whose response links no pull request is a failed read, not "no draft owed"');
   assert.deepEqual(await p.stop('ses_unread'), QUIET);
+  await p.shell('ses_unread', 'aidrian pr review 13', printed(13));
+  assert.deepEqual(p.read('ses_unread'), { obligation: null, unread: 'unnumbered' },
+    'a review of another pull request clears no opening whose number is unknown');
 
   await p.draft('ses_ok');
   assert.deepEqual(p.read('ses_ok'), { obligation: { kind: 'draft', pr: 12, head: null }, unread: null });

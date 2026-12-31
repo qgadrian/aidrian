@@ -22,7 +22,8 @@ import { folderOf, GLOB_WORD, globLinksTo, globStarts, linkBelow, linkReaches, l
 import { isFileEditTool, opaqueShellCommand } from './hosts/index.mjs';
 import { configFiles } from './project.mjs';
 import { bashWrites, canonical, toolTargets } from './rules/main-checkout.mjs';
-import { commandLines, givenCode, interpreterOf, lexInputs, readGit, readInvocation, shellExecution, shellRedirections, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
+import { optionsOf } from './rules/main-checkout/writers.mjs';
+import { commandLines, givenCode, interpreterOf, isLongOption, lexInputs, readGit, readInvocation, shellExecution, shellRedirections, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
 
 // A quoted text with no quote, backslash, `$`, or backtick in it, such as a path.
 const TEXT = String.raw`(?:'[^'"\\$\x60\n]*'|"[^'"\\$\x60\n]*")`;
@@ -190,28 +191,18 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
 }
 
 // Whether the path `file` is the local file `at`: for a file on disk, by device and inode (glob-links.mjs sameFile), so
-// two files whose names differ only in case stay two on a volume that tells them apart; for one not made yet, by the
-// path its links resolve to, as the file a link to it would create: exactly, or in any case where the folder `at`
-// resolves into is on a volume that folds case (foldsCase), since a write in another case creates that same file there.
+// two files whose names differ only in case stay two on a volume that tells them apart; for one not made yet, by name:
+// its links resolve to a path whose last part is, in any case, the last part of the path `at`'s links resolve to, in
+// any folder. A volume's case rules are not probed, so such a write is refused even where it would make another file;
+// a name a volume folds beyond lower-casing, as another Unicode form, is not matched.
 export function sameLocalFile(file, at) {
   try {
     statSync(file);
     return sameFile(file, at);
   } catch {
     const [spelled, real] = [canonical(file), canonical(at)];
-    return spelled === real || (foldCase(spelled) === foldCase(real) && foldsCase(path.dirname(real)));
+    return path.basename(spelled).toLowerCase() === path.basename(real).toLowerCase();
   }
-}
-
-// Whether the folder `dir` is on a volume that folds case: the nearest folder of it that exists, a write creating the
-// rest there, is the same folder under its name in flipped case. A name with no letter to flip reads as folding, the
-// answer that refuses.
-function foldsCase(dir) {
-  let at = dir;
-  while (!isEntry(at) && path.dirname(at) !== at) at = path.dirname(at);
-  const name = path.basename(at);
-  const flipped = [...name].map((c) => (c === c.toLowerCase() ? c.toUpperCase() : c.toLowerCase())).join('');
-  return flipped === name || sameFile(at, path.join(path.dirname(at), flipped));
 }
 
 // Whether a Bash call makes a link from a file named `local`, in any case: `ln`, `ln -s`, or `link` with it as an
@@ -224,7 +215,10 @@ function makesLink(command, cwd, local) {
     const words = invocation.args.filter((token) => !token.dynamic).map((token) => token.text);
     const operands = words.filter((text) => !text.startsWith('-'));
     if ((invocation.program === 'ln' || invocation.program === 'link') && operands.some(isLocal)) return true;
-    if (invocation.program === 'cp' && words.some((text) => LINK_COPY.test(text)) && operands.some(isLocal)) return true;
+    if (invocation.program !== 'cp') continue;
+    // cp's options as the writer parser reads them, so a word after `--` or an option's value is no link flag.
+    const read = optionsOf('cp', invocation.args.filter((token) => !token.dynamic));
+    if (read.flags.some(linkFlag) && read.operands.some(({ text }) => isLocal(text))) return true;
   }
   return false;
 }
@@ -235,8 +229,8 @@ export const unquoted = (text) => text.replace(/['"`\\]/gu, '');
 
 // The programs whose word built from a variable may be a file they write.
 const WRITERS = new Set(['rm', 'mv', 'cp', 'ln', 'truncate', 'tee', 'touch', 'dd', 'install', 'rsync', 'unlink', 'shred', 'sed', 'perl']);
-// cp's options that make a link instead of a copy, alone or in a cluster.
-const LINK_COPY = /^(?:--link|--symbolic-link|-[A-Za-z]*[ls][A-Za-z]*)$/u;
+// Whether a cp option, as optionsOf reads it, makes a link instead of a copy: -l, -s, or a long one by its prefix.
+const linkFlag = (flag) => flag === '-l' || flag === '-s' || isLongOption(flag, '--link', '--l') || isLongOption(flag, '--symbolic-link', '--sy');
 
 // Whether a Bash call that names no key changes the local file in a way its write targets do not show, besides a link
 // made from it, which makesLink asks of every Bash call: `git clean` with `-x` or `-X`,

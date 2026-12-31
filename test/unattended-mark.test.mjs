@@ -341,7 +341,7 @@ test('a subagent and a marked session may not erase the machine\'s local file by
     // may spell it.
     'rm .aid""rian.local.json', 'ln -s .aidrian.local.json alias', 'ln .aidrian.local.json hard', 'link .aidrian.local.json hard', 'cp -l .aidrian.local.json hard',
     // A link made from it in a call that also names a switch.
-    'echo autoMerge && link .aidrian.local.json hard', 'echo autoMerge && ln .aidrian.local.json hard', 'cp -s .aidrian.local.json soft',
+    'echo autoMerge && link .aidrian.local.json hard', 'echo autoMerge && ln .aidrian.local.json hard', 'cp -l .aidrian.local.json autoMerge.json', 'cp -s .aidrian.local.json soft',
     'git clean -fdx', 'git clean -X -f', 'git stash -a', 'git stash push --all',
     'F=.aidrian.local.json; rm "$F"', 'F=.aidrian.local.json; echo {} > "$F"', 'rm .aidrian.loca[l].json',
   ];
@@ -353,6 +353,10 @@ test('a subagent and a marked session may not erase the machine\'s local file by
     }
     assert.equal((await run(session, `cat ${local}`, options)).status, 0, `${who}: a read`);
     for (const command of [`cp ${local} ${dir}/copy.json`, 'git clean -fd', 'git stash', 'F=notes.txt; rm "$F"']) assert.equal((await run(session, command, options)).status, 0, `${who}: ${command}`);
+    // A copy that names a switch: a word after `--`, and an option's value, are no link flags.
+    for (const command of ['cp -- .aidrian.local.json -autoMergeSettings', 'cp -b -S -local .aidrian.local.json autoMerge.json']) {
+      assert.equal((await run(session, command, options)).status, 0, `${who}: ${command}`);
+    }
     assert.equal((await run(session, 'rm -f notes.txt', options)).status, 0, `${who}: another file`);
   }
   for (const command of refused) assert.equal((await run('plain-session', command)).status, 0, `attended: ${command}`);

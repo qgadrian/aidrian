@@ -929,27 +929,22 @@ test('a file-edit call through a link to another project`s local file is refused
   }
 });
 
-test('sameLocalFile follows the volume: two names that differ only in case are one file only where the volume folds case', (t) => {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(path.join(dir, 'probe'), '');
-  const caseSensitive = !existsSync(path.join(dir, 'PROBE'));
-  const [upper, lower] = [path.join(dir, 'Machine.json'), path.join(dir, 'machine.json')];
-  // Neither made yet: a write in either case creates one file where the volume folds case, and two where it does not.
-  assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two paths not made yet, told apart by case' : 'two spellings of one file not made yet');
-  assert.equal(sameLocalFile(upper, upper), true, 'the same path not made yet');
-  // A folder not made yet takes the case behaviour of the nearest folder that exists, where a write creates it.
-  assert.equal(sameLocalFile(path.join(dir, 'new/Machine.json'), path.join(dir, 'new/machine.json')), !caseSensitive, 'in a folder not made yet');
+test('a file not made yet is the local file by name in any case, with no volume probe; existing files are judged by inode', (t) => {
+  const { dir } = project(t, { version: 1 });
+  symlinkSync(path.join(dir, 'Backing.json'), path.join(dir, LOCAL_NAME));
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const ask = (file) => machineSwitchWriteDenial(subagent(dir, 'Write', { file_path: file, content: '{}' }), found, config)?.match ?? null;
+  assert.equal(ask(path.join(dir, 'backing.JSON')), `changes ${LOCAL_NAME}`, 'the dangling link\'s target in another case, on every volume');
+  assert.equal(ask(path.join(dir, 'other/notes.json')), null, 'an unrelated file not made yet');
+  // Made: device and inode decide, so two files that differ only in case stay two where the volume tells them apart.
+  const cases = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
+  t.after(() => rmSync(cases, { recursive: true, force: true }));
+  const [upper, lower] = [path.join(cases, 'Machine.json'), path.join(cases, 'machine.json')];
   writeFileSync(upper, '{}');
   writeFileSync(lower, '[]');
-  // Made: device and inode decide, on either volume.
+  const caseSensitive = readFileSync(upper, 'utf8') === '{}';
   assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two inodes whose names differ only in case' : 'one file under two spellings');
-  // Through the guard: a dangling link of the local file's name, and a write to its target in another case.
-  const { dir: later } = project(t, { version: 1 });
-  symlinkSync(path.join(later, 'not-yet.json'), path.join(later, LOCAL_NAME));
-  const found = findProject(later);
-  const denied = machineSwitchWriteDenial(subagent(later, 'Write', { file_path: 'NOT-YET.json', content: '{}' }), found, loadConfig(found).config)?.match ?? null;
-  assert.equal(denied, caseSensitive ? null : `changes ${LOCAL_NAME}`, 'the dangling link\'s target in another case');
 });
 
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {

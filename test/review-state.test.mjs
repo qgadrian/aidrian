@@ -1606,7 +1606,7 @@ test('the posted copy with the finding index: no title in the index or in a refu
   recordFindings(state, 'agent:code-reviewer', { head, reviewer: 'code-reviewer', findings: 1, open: 1, verdicts: [], list: [{ title: `${S} refused`, body: `${S} body`, file: 'src/b.js', line: 5, severity: 'medium', state: 'open', disposition: 'fix_now', returned_id: `R9-9 ${S}` }] }, { mint: true, paths: gitPaths(root).at(head), listed: [] });
   const [refused] = state.passes['agent:code-reviewer'].list;
   assert.deepEqual(state.passes['agent:code-reviewer'].dropped, [`${refused.id}: its returned id is not an open finding its input listed, so it was read as no id`]);
-  assert.deepEqual(Object.keys(state.index).sort(), ['R1-1', 'R1-2', 'R1-3', refused.id].sort(), 'every id has its entry');
+  assert.deepEqual(Object.keys(state.index).sort(), ['R1-1', refused.id].sort(), 'every finding has its entry; the rulings that name R1-1 take none of their own');
   Object.assign(state.index['R1-1'], { state: 'not_reported', closed_in: { from: head, to: head } });
   assert.equal(state.index['R1-1'].title, `${S} title`, 'this machine keeps it');
   for (const [label, reading] of NOT_PRIVATE) {

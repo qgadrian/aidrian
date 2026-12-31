@@ -134,7 +134,7 @@ export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, fi
         ids.add(message.id);
         if (!visit(message)) return stop('rejected');
       }
-      if (i === 0 && firstPage) {
+      if (firstPage) {
         try {
           firstPage();
         } catch {

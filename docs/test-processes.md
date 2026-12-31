@@ -160,9 +160,10 @@ A test that does not test the deadline itself gives the code the time the test s
   process for it: a blocked start spent more than ten seconds of wall time under the kill, and a full run killed it
   while it passed alone (#1413).
 - A kill far out is still the clock: a 120 second one killed a hook whose work costs 600 ms on a machine running ten
-  suites at once. A case that bounds the work a command costs the guards runs in this process instead, with the clock
-  held at their start, so no kill and no wall time takes part and the guards read the whole command however loaded the
-  machine is (the chain, delayed-start and glob cases in `test/guard-budget.test.mjs`). Keep a real process for what only a
+  suites at once. A case that bounds the work a command costs the guards runs in this process instead, on the guards' own
+  clock, so no kill and no wall time takes part however loaded the machine is. Held at their start, the guards read the
+  whole command, and the chain and glob cases in `test/guard-budget.test.mjs` bound that read; set past their deadline,
+  they refuse the call at their first check, and the delayed-start case there bounds that refusal. Keep a real process for what only a
   program shows, such as its exit or a kill. On the real clock such a case also stops measuring what it names: under load the
   budget cuts the guards off, the hook refuses the call for the load, and a case that asserts no answer counts that
   refusal as a pass. Assert the answer the case claims, which the held clock makes load-independent.

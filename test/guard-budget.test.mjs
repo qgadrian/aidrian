@@ -127,12 +127,33 @@ function cpuMs(body) {
   return (user + system) / 1000;
 }
 
+// A run that did not reach its own exit fails with its cause, before anything reads its answer or its processor time.
+// spawnSync gives SIGTERM both for its own timeout and for a child that ended itself so; only the timeout carries
+// ETIMEDOUT. A spawn that failed has no signal, only its error.
+function ranToExit(result, label) {
+  const took = `after ${Math.round(result.took)} ms`;
+  if (result.error?.code === 'ETIMEDOUT') assert.fail(`${label}: killed by the HANG_STOP kill ${took}, so it was never measured`);
+  if (result.signal) assert.fail(`${label}: stopped by ${result.signal} ${took}, not by the HANG_STOP kill, so it was never measured`);
+  if (result.error) assert.fail(`${label}: never ran (${result.error.code ?? result.error.message}), so it was never measured`);
+}
+
 function inTime(result, label) {
   // A kill and a missing record are no measurement, so neither may read as a processor time, a zero included.
-  assert.equal(result.signal, null, `${label}: killed by the HANG_STOP kill after ${Math.round(result.took)} ms, so its processor time was never measured`);
+  ranToExit(result, label);
   assert.notEqual(result.cpu, null, `${label}: wrote no processor time, so the bound was not measured`);
   assert.ok(result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
 }
+
+// Results shaped as spawnSync gives them, so each cause shows without a run that waits HANG_STOP for it.
+test('inTime names a timeout, another signal and a spawn failure apart, each before the missing processor time', () => {
+  const unmeasured = { status: null, took: 5, cpu: null };
+  const timedOut = { ...unmeasured, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  assert.throws(() => inTime(timedOut, 'case'), { message: /^case: killed by the HANG_STOP kill after 5 ms/u });
+  assert.throws(() => inTime({ ...unmeasured, signal: 'SIGTERM' }, 'case'), { message: /^case: stopped by SIGTERM after 5 ms, not by the HANG_STOP kill/u });
+  const failed = { ...unmeasured, signal: null, error: Object.assign(new Error('spawnSync node ENOENT'), { code: 'ENOENT' }) };
+  assert.throws(() => inTime(failed, 'case'), { message: /^case: never ran \(ENOENT\)/u });
+  assert.throws(() => inTime({ ...unmeasured, signal: null }, 'case'), { message: /^case: wrote no processor time/u });
+});
 
 // The guards read a chain of 1900 links in each of 20 words whole, and the work costs them processor time they finish
 // well inside the host timeout. The clock stands at their start (late(0)), so their budget never runs out and they read
@@ -273,7 +294,7 @@ test('AIDRIAN_GUARD_BUDGET_MS above the hook\'s own budget cannot raise it: a ca
   const env = late(HELD_BUDGET_MS + 200);
   for (const raised of ['99999', String(HELD_BUDGET_MS + 100)]) {
     const refused = await run(subagent(dir, 'Bash', 'echo x > src/app.js'), { ...env, AIDRIAN_GUARD_BUDGET_MS: raised });
-    assert.equal(refused.signal, null, `${raised}: stopped after ${Math.round(refused.took)} ms`);
+    ranToExit(refused, raised);
     assert.equal(refused.status, 2, `${raised}: ${refused.stderr}`);
     assert.match(refused.stderr, /the guards could not finish reading this command in time/u, raised);
   }

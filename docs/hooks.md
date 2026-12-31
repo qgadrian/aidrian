@@ -3370,10 +3370,41 @@ earlier in the turn, is read there as well.
 - A background task still running holds it, and so does a stop with no final message. The announce and review-loop
   checks are not held that way: this one is about the report the Human reads, which a later stop can still carry.
 - It has no switch and follows no `github.reviewLoop` setting. The transcript is parsed for it only when it holds a
-  refusal as the gate prints it.
+  refusal as the gate prints it, or a `route` of kind `file-residuals` or `file-findings`.
 - A subagent's calls are not read, so a gate an `orchestrator` runs is its own report's to hand over.
 
+<a id="merge-hand-back-route"></a>**A filing route not taken.** The same check sends back, once a pull request, a turn
+whose gate refused under `--json` with a `route` of kind `file-residuals` or `file-findings`, which files what holds the
+merge, when the turn after that refusal neither ran that filing nor pushed. Such a session handed the Human a
+merge it could still clear. The reason names the route's command, built from the route's checked fields alone (its
+kind, the pull request's number, `--security`, an owner/name `--repo`, and a full-SHA `--head`) and never copied from
+the output, since a call's output can hold another command's line. A `--repo` that is no owner/name gives no route.
+The route counts only from a call that runs one command alone, an `aidrian pr auto-merge` with `--check` and `--json`
+whose output goes to no file. Its verdict must be for the pull request that command named; the repository comes from
+the gate's own JSON. Any other call's refusal keeps no route: it leaves an earlier route standing, and its send-back
+recommends no filing.
+It also names the rule it keeps:
+the `orchestration` skill's `references/review-rules.md` § Disposition actions, where fixing and another round, or the
+filing route, come first and the hand-over last.
+
+- **The filing** is `aidrian pr file-residuals` or `aidrian pr file-findings` of the route's kind and pull request, of its
+  class (`--security` or not, for residuals), and in its repository. With no `--repo`, that is a route whose command
+  names none; with one, the gate's `repo`. A `--repo` the shell fills in matches none.
+- **A push** is git's subcommand past its global options that updates a remote. `git log -- push`, `git --version push`,
+  and a push with `--dry-run`, `-n`, or `--help` are none.
+- **Either counts only when the call's success shows it ran and succeeded:** no error, no background launch, and a
+  line of one command or commands joined by `&&`. Under `||`, `;`, a pipe, a subshell, a substitution, or `!`, a later
+  command can decide the exit, so such a line credits nothing and the reminder stays. Nor does a command that can
+  succeed without running, such as `command -v git push` or one behind `flock -n -E 0`. A push before the gate in one call
+  is no fix after that gate's refusal.
+- **Other ends:** a later `--json` answer or pass of the gate with no route, a merge of that pull request, a merge of no
+  known pull request while it is the one route open, and this check's own send-back naming it. A refusal printed plain
+  carries no route, so it leaves the route standing.
+
+A path refusal of the turn is asked for first; once each is handed over or sent back, a route still not taken is asked for.
+
 It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+On Codex and OpenCode, where no transcript is read, the filing route has only the rule text behind it.
 It runs after the review-loop check and before the hand-back check, since its item carries the rating that check asks for;
 the hand-back check still reads the report that adds the item.
 

@@ -342,6 +342,8 @@ Never from a subagent: the `findings-filed` rule refuses it there.
 ## Full autonomy files the residuals
 
 When a later head fixed a finding the gate says an attest releases, first release it over the pass the gate names, then ask the gate again.
+This route is the session's own next step, before any hand-over to the Human: the `orchestration` skill's
+`references/review-rules.md` § Disposition actions makes the merge the Human's only as the last resort.
 Only when the `route` of `aidrian pr auto-merge <n> --check --json` is `file-residuals`: full autonomy is on,
 and the review left findings, medium or lower at their peak, that only the Human or a fresh judge lets merge: residuals
 the table accepted, or, when `route.command` holds `--security`, security findings. At the cap, do this before § At the cap: full autonomy files the findings, which then covers the rest: the

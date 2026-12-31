@@ -6,7 +6,8 @@ import { gateVerdicts } from './pr-auto-merge-verdicts.mjs';
 import { reviewEvidence, reviewPreflight } from './review-dispatch.mjs';
 import { readBodyCall, readPrCall } from './rules/github/pr-body.mjs';
 import { readWords, switchValue } from './rules/github/review-request.mjs';
-import { aidrianArgs, walkCommands } from './shell-lex.mjs';
+import { repoName } from './remotes.mjs';
+import { aidrianArgs, isLongOption, lexPipeline, lexSubstitutions, readGit, readInvocation, readShortOptions, walkCommands } from './shell-lex.mjs';
 import { openTranscript, textLines } from './transcript-lines.mjs';
 import { promptEntry as humanPrompt } from './transcript-prompts.mjs';
 
@@ -53,6 +54,87 @@ function runsGate({ invocation }) {
   return words?.[0]?.text === 'pr' && words[1]?.text === 'auto-merge';
 }
 
+// The gate a call's filing route may come from, { pr }, or null: a call that runs one command alone, an
+// `aidrian pr auto-merge` with `--check` and `--json` whose standard output goes to no file, so that the result's
+// standard output is the gate's and no other command's. `pr` is the pull request it was given, null for none. Any
+// other call's output may hold another command's line, which must not choose the filing a send-back recommends.
+function routeSource(steps) {
+  const [only] = steps;
+  if (steps.length !== 1 || !runsGate(only) || writesStdout(only)) return null;
+  const words = aidrianArgs(only.invocation).map(({ text }) => text);
+  return words.includes('--check') && words.includes('--json') ? { pr: aidrianTarget(only) } : null;
+}
+// Whether a verdict's route counts: from that one gate, and for the pull request it named. A route that does not is
+// dropped, and its refusal kept as one printed plain (unrouted), which leaves a route standing and recommends none.
+const routeHolds = (source, { pr }) => source !== null && source.pr === pr;
+const unrouted = ({ route, ...verdict }) => ({ ...verdict, plain: true });
+
+// The filing a walked command runs, `aidrian pr file-residuals` or `aidrian pr file-findings`, as its kind, or null.
+function filingKind({ invocation }) {
+  const words = aidrianArgs(invocation);
+  return words?.[0]?.text === 'pr' && ['file-residuals', 'file-findings'].includes(words[1]?.text) ? words[1].text : null;
+}
+// The repository and residual class a walked filing command names: `security` for `--security`, and `repo` the value
+// of its last `--repo`, as remotes.mjs repoName writes it, null when it names none, and undefined when this cannot read
+// it, such as a word the shell fills in.
+function filingTarget({ invocation }) {
+  const words = aidrianArgs(invocation).slice(2);
+  let repo = null;
+  for (let at = 0; at < words.length; at += 1) {
+    const { text } = words[at];
+    if (text !== '--repo' && !text.startsWith('--repo=')) continue;
+    const value = text === '--repo' ? words[at + 1] : { ...words[at], text: text.slice('--repo='.length) };
+    if (text === '--repo') at += 1;
+    repo = value && !value.dynamic ? repoName(value.text) ?? undefined : undefined;
+  }
+  return { security: words.some(({ text }) => text === '--security'), repo };
+}
+
+// Whether a walked command is a `git push` that updates a remote: git's subcommand, past its global options, so
+// `git log -- push` is none, and neither is one that only prints, a global such as `git --version push` (EXITING_GLOBALS),
+// or a push run with `--dry-run`, `-n`, or `--help`. PUSH_VALUES are the push options whose value is the next word.
+const EXITING_GLOBALS = new Set(['--version', '-v', '--help', '-h', '--html-path', '--man-path', '--info-path']);
+const PUSH_VALUES = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
+const SHORT_PUSH_VALUES = new Set(['-o']);
+function pushes({ segment }) {
+  const git = readGit(segment);
+  if (git?.subcommand !== 'push' || git.globals.some(({ text }) => EXITING_GLOBALS.has(text))) return false;
+  for (let at = 0; at < git.rest.length; at += 1) {
+    const { text } = git.rest[at];
+    if (text === '--') break;
+    if (text.startsWith('--')) {
+      if (isLongOption(text, '--dry-run', '--dr') || isLongOption(text, '--help', '--h')) return false;
+      if (PUSH_VALUES.has(text)) at += 1;
+    } else if (text.startsWith('-') && text.length > 1) {
+      const { options, value } = readShortOptions(text, SHORT_PUSH_VALUES);
+      if (options.includes('-n') || options.includes('-h')) return false;
+      if (value?.attached === null) at += 1;
+    }
+  }
+  return true;
+}
+
+// Whether a command line's exit shows that each command it runs ran and succeeded: one command, or commands joined by
+// `&&` alone, perhaps ended by `;` or a newline, with no command substitution, subshell, negation, pipe, background `&`,
+// nested shell, or command the lexer marks `uncertain`, such as `command -v git push` or `flock -n -E 0`, which can
+// succeed without running it. Under `||`, `;`, or a pipe, a later command decides the exit, so a filing or push that failed or never
+// ran can still end in success: such a line credits none (foldActions).
+const DIRECTORY_CHANGES = new Set(['cd', 'pushd', 'popd']);
+function settlesEach(command, steps) {
+  try {
+    const { segments, separators } = lexPipeline(command);
+    // The walk leaves directory changes out, and adds what a substitution or nested shell runs: any other count is one.
+    const run = segments.filter((segment) => !DIRECTORY_CHANGES.has(readInvocation(segment).program));
+    if (lexSubstitutions(command).length || steps.length !== run.length) return false;
+    const last = separators.length - 1;
+    return separators.every((separator, at) => separator === '&&' || (at === last && [null, ';', '\n'].includes(separator)))
+      && segments.every((segment) => !segment.some((token) => token.paren))
+      && steps.every(({ invocation }) => !invocation.negated && !invocation.uncertain);
+  } catch {
+    return false;
+  }
+}
+
 // The pull request number a word names, as `12`, `#12`, or a pull request URL; null for any other word.
 const PR_ARGUMENT = /^(?:#?(\d+)|https?:\/\/\S+\/pull\/(\d+)\/?)$/u;
 const prNumber = (text) => {
@@ -63,8 +145,9 @@ const prNumber = (text) => {
 // The pull request an `aidrian pr <subcommand>` command was given: the value of its last `--pr`, as pr-await-review.mjs
 // parseArgs keeps, else its first word after the subcommand that is neither a flag nor the value of one; null when it
 // names none or one this cannot read, such as a dynamic word. VALUE_OPTIONS are the options `aidrian pr review`
-// (review/run.mjs) and `aidrian pr await-review` read a value for, so `--timeout-sec 60 41` names 41.
-const VALUE_OPTIONS = new Set(['--repo', '--reviewer', '--timeout-sec', '--interval-sec', '--max-rounds', '--head', '--quota-fallback']);
+// (review/run.mjs) and `aidrian pr await-review` read a value for, so `--timeout-sec 60 41` names 41, and those of
+// `aidrian pr file-residuals` (review/residual-filed.mjs), so `--issue 12 1450` names 1450.
+const VALUE_OPTIONS = new Set(['--repo', '--reviewer', '--timeout-sec', '--interval-sec', '--max-rounds', '--head', '--quota-fallback', '--issue', '--judge', '--verdict-file']);
 const wordPull = (token) => (token && !token.dynamic ? prNumber(token.text) : null);
 function aidrianTarget({ invocation }) {
   const words = aidrianArgs(invocation).slice(2);
@@ -195,22 +278,37 @@ function actionOf(block) {
   if (block.name === 'Skill' && typeof block.input?.skill === 'string') {
     const skill = block.input.skill.replace(/^\//u, '');
     const loop = baseName(skill) === LOOP_SKILL;
-    return { skill, review: REVIEW_SKILLS.has(baseName(skill)), loop, loopPull: loop ? argsPull(block.input.args) : null, draft: false, edit: false, reviews: [], filed: [], edits: [], gates: [], merges: [] };
+    return {
+      skill, review: REVIEW_SKILLS.has(baseName(skill)), loop, loopPull: loop ? argsPull(block.input.args) : null, draft: false, edit: false,
+      reviews: [], filed: [], edits: [], gates: [], merges: [], filings: [], pushedAt: [], gatesAt: [], settles: false, routeSource: null,
+    };
   }
   if (block.name !== SHELL_TOOL || typeof block.input?.command !== 'string') return null;
   // Quotes or escapes can spell an executable without its contiguous name. Those and aidrianArgs' script form
   // (node, nodejs or bun running cli.mjs) still go through the lexer.
-  if (!/gh|aidrian|cli\.mjs|['"\\]/u.test(block.input.command)) return null;
+  if (!/gh|aidrian|cli\.mjs|push|['"\\]/u.test(block.input.command)) return null;
   const reviews = matching(block.input.command, runsReview).map(aidrianTarget);
   const filed = matching(block.input.command, (walked) => runsReview(walked) && writesStdout(walked)).map(aidrianTarget);
   const draft = runs(block.input.command, createsDraft);
   const edits = matching(block.input.command, editsPr).map(editTarget);
   const gates = matching(block.input.command, runsGate).map(aidrianTarget);
   const merges = matching(block.input.command, (walked) => mergeTarget(walked) !== null).map(mergeTarget);
+  // Filings, pushes, and gates by where each runs in the line (`at`, its place among the walked commands), so a push
+  // before a gate in one call is read before that gate's verdict (foldActions).
+  const steps = matching(block.input.command, () => true);
+  const filings = steps.flatMap((walked, at) => {
+    const kind = filingKind(walked);
+    return kind ? [{ kind, pr: aidrianTarget(walked), ...filingTarget(walked), at }] : [];
+  });
+  const pushedAt = steps.flatMap((walked, at) => (pushes(walked) ? [at] : []));
+  const gatesAt = steps.flatMap((walked, at) => (runsGate(walked) ? [at] : []));
   const review = reviews.length > 0;
   const edit = edits.length > 0;
-  return review || draft || edit || gates.length || merges.length
-    ? { skill: null, review, loop: review, loopPull: null, draft, edit, reviews, filed, edits, gates, merges, command: block.input.command }
+  return review || draft || edit || gates.length || merges.length || filings.length || pushedAt.length
+    ? {
+      skill: null, review, loop: review, loopPull: null, draft, edit, reviews, filed, edits, gates, merges, filings, pushedAt, gatesAt,
+      settles: settlesEach(block.input.command, steps), routeSource: routeSource(steps), command: block.input.command,
+    }
     : null;
 }
 
@@ -306,13 +404,17 @@ function settleCalls(entry, calls) {
     // error whatever the command does after it: it settles no review sent to a file and no merge, as nothing shows how it
     // ended. The structured result's `backgroundTaskId` marks it, as launchedTaskIds reads it, or the host's launch line.
     const backgrounded = idOf(entry.toolUseResult?.backgroundTaskId) !== null || BACKGROUND_LINE.test(output);
+    call.backgrounded ||= backgrounded;
     const filed = call.filed.length && !backgrounded && (block.is_error !== true || HUMAN_EXITS.has(exitOf(output))) ? call.filed : [];
     call.reviewed ||= call.review && (call.skill ? call.ran : printed.length > 0 || filed.length > 0);
     if (call.loop && call.skill && call.ran) call.looped = [call.loopPull];
     else if (call.loop && (printed.length || filed.length)) {
       call.looped = [...new Set([...(printed.length ? loopedPulls(printed, call.reviews) : []), ...filed])];
     }
-    if (call.gates.length) call.verdicts = callVerdicts(gateVerdicts(withoutCommand(output, call.command)), call.gates);
+    if (call.gates.length) {
+      call.verdicts = callVerdicts(gateVerdicts(withoutCommand(output, call.command)), call.gates)
+        .map((verdict) => (verdict.route && !routeHolds(call.routeSource, verdict) ? unrouted(verdict) : verdict));
+    }
     // SHORTCUT: a call whose result is no error counts each merge command in it as run, even one a shell expression
     // skipped, as in `false && gh pr merge 12 || true`. It can only clear a refusal, never raise one, and such a line
     // is contrived; reading which command ran would need its own output, which gh prints only on a terminal.
@@ -348,7 +450,7 @@ function loopedPulls(printed, targets) {
 // and the later one stands where they are read. A verdict no gate is left for is another command's: one for a pull
 // request no gate names is dropped alone; one a gate could have printed leaves which is genuine unknown, so that pull
 // request's verdicts are dropped, and with a gate given none, every verdict is. A path that quotes the command drops
-// its line.
+// its line. Each verdict counted carries `gate`, the index in `gates` of the gate that printed it.
 function callVerdicts(read, gates) {
   const counted = [];
   const extra = [];
@@ -359,7 +461,7 @@ function callVerdicts(read, gates) {
       extra.push(verdict);
       continue;
     }
-    counted.push(verdict);
+    counted.push({ ...verdict, gate: at });
     next = at + 1;
   }
   if (!extra.length) return counted;
@@ -465,7 +567,9 @@ function reviewTracker() {
 }
 
 // What the main session did since the Human's last prompt, in transcript order: { kind: 'draft' | 'review', pr },
-// { kind: 'gate', pr, path }, { kind: 'merge', pr }, { kind: 'reply', text }, and { kind: 'sent-back', text }, or the
+// { kind: 'gate', pr, path, plain?, route? }, { kind: 'merge', pr }, { kind: 'filing', filing, pr, security, repo },
+// { kind: 'push' },
+// { kind: 'reply', text }, and { kind: 'sent-back', text }, or the
 // whole transcript's with no such prompt. A `pr` of null is a pull request the transcript does not name.
 // A draft is a draft create that opened a pull request, the one its URL names, or a `gh pr edit` that ran after a
 // pr-write run (a Skill call that ran, or a typed command), of the pull request its target or its printed URL names,
@@ -551,7 +655,19 @@ function foldActions(lines) {
         writing = false;
       }
       for (const pr of call.looped) review(pr);
-      for (const { pr, path: file } of call.verdicts) actions.push({ kind: 'gate', pr, path: file });
+      // A filing or a push counts only when the call's success shows it ran and succeeded: a call with no error, not
+      // launched in the background, whose line settlesEach reads. Anything less credits none, so the reminder stays.
+      // Each comes in line order with the gate verdicts of the call: a push before a gate is no fix after its refusal.
+      const credited = call.ran && !call.skill && !call.backgrounded && call.settles;
+      const ordered = [
+        ...call.verdicts.map(({ pr, path: file, plain, route, gate }) => ({
+          at: call.gatesAt[gate] ?? -1,
+          action: { kind: 'gate', pr, path: file, ...(plain ? { plain } : {}), ...(route ? { route } : {}) },
+        })),
+        ...(credited ? call.filings.map(({ kind, pr, security, repo, at }) => ({ at, action: { kind: 'filing', filing: kind, pr, security, repo } })) : []),
+        ...(credited ? call.pushedAt.map((at) => ({ at, action: { kind: 'push' } })) : []),
+      ].sort((a, b) => a.at - b.at);
+      for (const { action } of ordered) actions.push(action);
       for (const pr of call.merged) actions.push({ kind: 'merge', pr });
     }
   }

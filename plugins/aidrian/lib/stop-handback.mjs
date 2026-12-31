@@ -208,9 +208,11 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
     else if (action.kind === 'merge') last.set(action.pr, { file: null, at });
   });
   const refused = [...last].filter(([, { file }]) => typeof file === 'string' && file !== '');
-  if (!refused.length) return null;
+  const routed = unfiled(actions);
+  if (!refused.length && !routed.length) return null;
   const message = finalMessage(input, transcript);
   if (!message.trim()) return null;
+  if (!refused.length) return routeReason(routed[0], human);
   const names = humanNames(human);
   const itemsOf = (text) => handBackLists(text, names).flatMap(({ items }) => items);
   const finalItems = itemsOf(message);
@@ -221,9 +223,60 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
     const replies = later.filter((action) => action.kind === 'reply');
     return ![finalItems, ...replies.map((action) => itemsOf(action.text))].some((items) => items.some((item) => handsOver(item, pr, file)));
   });
-  if (!missing.length) return null;
+  // A path refusal still to hand over goes first; with none left, a route still to run is asked for.
+  if (!missing.length) return routed.length ? routeReason(routed[0], human) : null;
   return missing.length === 1 ? oneRefusal(missing[0], human) : severalRefusals(missing, human);
 }
+
+// The refusals of the turn that held a residual and gave a route that files it (pr-auto-merge-verdicts.mjs gateVerdicts
+// `route`), with neither that route run for the pull request nor a push after the refusal, each [pr, route], in turn
+// order: the session handed a merge to the Human that it could still clear (orchestration review-rules.md § Disposition
+// actions). A later --json answer or pass of the gate for the pull request with no route, a merge of it, its filing
+// (filesRoute), and a send-back of this check naming it (ROUTE_TAIL) end it, so each is sent back once. A plain refusal
+// prints no route, so it leaves one standing. A merge of no known pull request ends the one route that stands, as it
+// clears the one refusal in mergeHandBack. A transcript the host does not write, as on Codex or OpenCode, reads none,
+// and the rule text is what holds there.
+function unfiled(actions) {
+  const open = new Map();
+  actions.forEach((action) => {
+    if (action?.kind === 'push') open.clear();
+    else if (action?.kind === 'sent-back') {
+      for (const pr of open.keys()) if (sentBackLines(action.text).some((line) => line.startsWith(`${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}`))) open.delete(pr);
+    } else if (action?.kind === 'merge' && action.pr === null) {
+      if (open.size === 1) open.clear();
+    } else if (!Number.isSafeInteger(action?.pr)) return;
+    else if (action.kind === 'gate') {
+      if (action.route) open.set(action.pr, action.route);
+      else if (!action.plain) open.delete(action.pr);
+    } else if (action.kind === 'merge' || (action.kind === 'filing' && filesRoute(action, open.get(action.pr)))) open.delete(action.pr);
+  });
+  return [...open];
+}
+
+// Whether a filing that ran (lib/transcript-actions.mjs turnActions) is the one `route` asks for: its kind, for
+// `file-residuals` its class (`--security` or not), and its repository. The pull request number is matched by the caller.
+// A filing that names no `--repo` files in the checkout's own repository, which is the route's when its command named
+// none (`named` null; remotes.mjs repoFlag); one that names a repository files there, matched to the gate's `repo`; one whose
+// `--repo` this cannot read (`repo` undefined) is none.
+function filesRoute({ filing, security, repo }, route) {
+  if (!route || route.kind !== filing || repo === undefined) return false;
+  if (filing === 'file-residuals' && security !== route.security) return false;
+  return repo === null ? route.named === null : typeof route.repo === 'string' && repo === route.repo;
+}
+
+// The command a route asks for, built from its checked fields and the pull request's number alone, never from text the
+// call printed: the gate's own form (pr-auto-merge.mjs), with `<issue>`, and `<head>` when no full SHA was given.
+const routeCommand = (pr, { kind, security, named, head }) => `aidrian pr ${kind} ${pr}` +
+  (kind === 'file-residuals' ? `${security ? ' --security' : ''} --brief` : ` --issue <issue> --head ${head ?? '<head>'}`) + (named ? ` --repo ${named}` : '');
+
+// What follows MERGE_HAND_BACK_LEAD and the number in the reason for a held residual whose route did not run, by which
+// unfiled knows its own send-back.
+const ROUTE_TAIL = ' for findings it holds';
+const routeReason = ([pr, route], human) =>
+  `${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}, and gave the route that files them, \`${routeCommand(pr, route)}\`, which this turn did not run, ` +
+  `and no fix was pushed after it. ${human} is the last resort for this merge, not the next step: fix each finding and run ` +
+  'another review round, or run that route so the gate can pass, as the `orchestration` skill\'s ' +
+  '`references/review-rules.md` § Disposition actions says. Hand the merge over only when neither can clear it, and say why. Then end the turn again.';
 
 // The pull requests a send-back's text asks this check to hand over: those a reason line that starts with
 // MERGE_HAND_BACK_LEAD names, as oneRefusal and severalRefusals write them, `#<n>` or `#<n>, #<m>`.

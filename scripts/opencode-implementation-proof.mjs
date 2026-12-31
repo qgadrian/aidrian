@@ -56,11 +56,17 @@ const fixed = 'Correction pushed.';
 const aside = 'Re-run the committed suite while the required check fails';
 const standing = 'Suite still passes in the worktree; the head is untouched.';
 const decision = { ...choice, title: 'Should blank numeric inputs count as zero?' };
-// The gh reads `aidrian pr checks` makes, in order: the head before the rows, the rows, and the draft state, which
-// it asks for only because one row skipped. A read that refuses the head stops at the first of them.
-export const headCall = ['pr', 'view', '7', '--json', 'number,headRefOid'];
+// --concurrent: a second root, its own `opencode run` in a second linked worktree on its own branch, started while the
+// first root holds the failed check and the owed feedback. Its work reaches neither the forge nor pull request 7.
+const otherBranch = 'notes';
+export const otherPrompt = 'Run the committed suite, add NOTES.md, commit and push this branch, and report.';
+const otherReport = commit => `Notes pushed at ${commit}.`;
+// The gh reads `aidrian pr checks` makes, in order: the head before the rows, then the rows. The head read carries the
+// draft state and whether the pull request ended, so no second read asks for either. A read that refuses the head
+// stops at the first of them.
+export const headCall = ['pr', 'view', '7', '--json', 'number,headRefOid,isDraft,state'];
 const checkCall = ['pr', 'checks', '7', '--json', 'name,state,workflow,event,link'];
-export const checkCalls = [headCall, checkCall, [...headCall.slice(0, 4), 'isDraft']];
+export const checkCalls = [headCall, checkCall];
 // The gh calls the six reads make, in order: pending, the failing read, the failing read repeated after the session
 // that was doing something else reported, the two refused head reads, and the ready verdict, whose two head reads
 // bracket the rows. A failing verdict ends no merge, so it reads the head once, like a pending one.
@@ -100,7 +106,7 @@ else if (args[0] === 'pr' && args[1] === 'create') {
     const headRefOid = oid(draft.headRefName);
     const files = (headRefOid === draft.headRefOid ? ['add.mjs'] : ['add.mjs', 'add.test.mjs'])
       .map(path => ({ path, changeType: 'MODIFIED' }));
-    const live = { ...draft, url: 'https://github.com/probe/fixture/pull/7',
+    const live = { ...draft, state: 'OPEN', url: 'https://github.com/probe/fixture/pull/7',
       author: { login: 'probe' }, changedFiles: files.length, reviewDecision: '', latestReviews: [],
       files, isCrossRepository: false, headRefOid };
     const fields = args[4].split(',').filter(key => Object.hasOwn(live, key));
@@ -518,6 +524,56 @@ export function verifyChecks({ head, stale, pending, moved, unreadable, ready, c
   return verdict;
 }
 
+// The final report of --concurrent: the failed check and the head it stood on, the second root's pushed commit, then
+// --delivery's own handoff, which names the owed feedback and ends on the merge this host may not do.
+export function concurrentHandoff(delivered, { entry, head }, { commit }) {
+  return `While ${entry} stood on ${head}, a second root pushed ${commit} on ${otherBranch}. ${delivered}`;
+}
+
+// A second root worked while the first held a failed check and owed feedback.
+// Parentless: OpenCode's own export of root B has no parentID, while its export of root A's child names root A, so the
+// export is one that carries the field. Overlapping: the provider held root A's request from the failing read on, every
+// request of root B, one offering no tools included, came inside that hold (`answer` admits each before replying), and
+// root A was released only after root B's idle. Untouched: root B's only recorded actions are its own commit and the
+// push of its own branch; pull request 7's head read the same on both sides of root B; root A's next checks read names
+// the same failed check on the same head; and the feedback status read the same owed answer through the same gh calls.
+// Returns the failed check, for the caller to tie to the ready verdict.
+export function verifyConcurrent({ root, base, sessions, other, child, timeline, events, refs, failing, again, heads,
+  status, statusCalls, report }) {
+  const seen = failedCheck(failing);
+  const verdict = JSON.parse(exitLine(again, 1));
+  assert.deepEqual([verdict.verdict, verdict.number, verdict.head, verdict.reason], ['failing', 7, seen.head, seen.entry]);
+  assert.deepEqual(verdict.failing, [seen.entry]);
+  assert.deepEqual(heads, [seen.head, seen.head], 'pull request 7 head moved');
+  assert.match(other.id, /^ses_[a-zA-Z0-9]+$/u);
+  assert.ok(sessions.includes(root) && sessions.includes(child.id), 'root A sessions');
+  assert.ok(!sessions.includes(other.id), other.id);
+  assert.equal(other.info.id, other.id);
+  assert.equal(child.parentID, root, 'the export names a child parent');
+  assert.ok(!Object.hasOwn(other.info, 'parentID') || other.info.parentID == null, 'root B has a parent');
+  const holds = timeline.filter(entry => entry === 'B').length;
+  assert.ok(holds > 0, 'root B made no request');
+  assert.deepEqual(timeline, ['hold', ...Array(holds).fill('B'), 'B-idle', 'release', 'A-idle'], 'root B outside root A turn');
+  assert.equal(other.base, seen.head);
+  assert.match(other.commit, /^[0-9a-f]{40}$/u);
+  assert.notEqual(other.commit, seen.head);
+  assert.match(other.suite, /pass 2\b/u);
+  assert.match(other.suite, /fail 0\b/u);
+  assert.deepEqual(events, [[other.id, 'post-commit', other.commit], [other.id, 'pre-push', 'origin',
+    `refs/heads/${otherBranch} ${other.commit} refs/heads/${otherBranch} ${'0'.repeat(40)}`]], 'root B touched the forge');
+  assert.equal(refs, `${seen.head} refs/heads/fixture\n${base} refs/heads/main\n${other.commit} refs/heads/${otherBranch}`);
+  const [before, after] = status;
+  assert.equal(after, before);
+  const owing = JSON.parse(exitLine(after, 2));
+  assert.deepEqual([owing.state, owing.reason, owing.head, owing.owed.length], ['owed', 'unanswered', seen.head, 1]);
+  const [owed] = owing.owed;
+  assert.match(owed.command, /^aidrian pr product-feedback answer 7 \S+ <decision> --by human$/u);
+  assert.ok(statusCalls[0].length > 0);
+  assert.deepEqual(statusCalls[1], statusCalls[0]);
+  for (const part of [seen.entry, seen.head, other.commit, owed.command]) assert.ok(report.includes(part), part);
+  return seen;
+}
+
 // The last step: one commit carries the review receipt, the recorded feedback and the check verdict, and the handoff
 // names it. The one thing left is the input this host has no way to supply, so the command `status` prints for it must
 // ask the Human, and the text says the merge happens elsewhere rather than claiming the draft is ready.
@@ -545,8 +601,16 @@ export function prepareChoice(output, expected, filename) {
   writeFileSync(filename, JSON.stringify([decision]), { flag: 'wx' });
 }
 
-function delivery(initial, file, git, task, firstCall) {
+// `second` is --concurrent's second root (secondRoot), absent for --delivery.
+function delivery(initial, file, git, task, firstCall, second) {
   const origin = (...args) => git('--git-dir', file('origin.git'), ...args);
+  // The refs this assignment answers for: under --concurrent, root B's own branch is judged by verifyConcurrent.
+  const ownRefs = () => second ? origin('show-ref').split('\n')
+    .filter(line => !line.endsWith(` refs/heads/${otherBranch}`)).join('\n') : origin('show-ref');
+  // Event rows that are not this assignment's gh calls: root B's own, and root A's feedback status read after root B,
+  // which verifyConcurrent compares with the status read before it.
+  const excluded = new Set();
+  let statusFrom, againFrom, statusAgain, otherRun;
   const current = () => origin('rev-parse', 'refs/heads/fixture');
   const reviewers = [];
   const tests = read(file('task/add.test.mjs')) + regression + '\n';
@@ -561,10 +625,12 @@ function delivery(initial, file, git, task, firstCall) {
   const reads = [];
   // The head this assignment is about, read before the independent work started and after it reported.
   const heads = [];
-  const since = from => eventsNow().slice(from, from === offset ? checksOffset : undefined).map(([id, ...args]) => {
-    assert.equal(id, initial.root);
-    return args;
-  });
+  const since = from => eventsNow().map((row, index) => [row, index])
+    .slice(from, from === offset ? checksOffset : undefined).filter(([, index]) => !excluded.has(index)).map(([[id, ...args]]) => {
+      assert.equal(id, initial.root);
+      return args;
+    });
+  const rows = (from, to) => eventsNow().slice(from, to);
   // The feedback calls end where the check reads begin, so re-verifying the record after the run compares the same
   // list it compared then.
   const calls = () => since(offset);
@@ -575,7 +641,7 @@ function delivery(initial, file, git, task, firstCall) {
     assert.deepEqual(events.slice(0, initial.events.length), initial.events);
     const writes = events.slice(initial.events.length).filter(([id, action, verb]) =>
       id !== initial.root || !(action === 'api' || (['repo', 'pr'].includes(action) && verb === 'view')));
-    verifyDelivery(initial, reviewers, outcome, current(), origin('show-ref'), writes);
+    verifyDelivery(initial, reviewers, outcome, current(), ownRefs(), writes);
     assert.deepEqual(JSON.parse(read(file('draft'))), initial.draft);
     assert.equal(task('rev-parse', 'HEAD'), head);
     assert.equal(task('rev-parse', 'HEAD^'), initial.head);
@@ -689,6 +755,7 @@ function delivery(initial, file, git, task, firstCall) {
     if (stage === 'choice') {
       assert.equal(output.trim(), `recorded 1 item for #7 at ${head.slice(0, 7)}: ${folder}/record.json`);
       stage = 'unanswered';
+      statusFrom = eventsNow().length;
       return shell(status);
     }
     if (stage === 'unanswered') {
@@ -711,6 +778,20 @@ function delivery(initial, file, git, task, firstCall) {
       // the worktree, with no forge call and no commit. The head is read on both sides of it.
       const seen = failedCheck(output);
       assert.equal(seen.head, head);
+      if (second) {
+        // Root A's turn stays open on this request while root B, a separate root, runs to its idle.
+        heads.push(current());
+        stage = 'held';
+        return (async () => {
+          otherRun = await second.run(head, initial.owner);
+          heads.push(current());
+          assert.equal(task('rev-parse', 'HEAD'), head);
+          for (const [index, [id]] of eventsNow().entries()) if (id === otherRun.id) excluded.add(index);
+          againFrom = eventsNow().length;
+          stage = 'status-again';
+          return shell(status);
+        })();
+      }
       brief = failedBrief(seen.head, seen.entry);
       prompt = brief;
       heads.push(current());
@@ -731,6 +812,12 @@ function delivery(initial, file, git, task, firstCall) {
       stage = 'checks-failing-json';
       return shell(checksCommand('--json'));
     }
+    if (stage === 'status-again') {
+      statusAgain = output;
+      for (let index = againFrom; index < eventsNow().length; index++) excluded.add(index);
+      stage = 'checks-failing-json';
+      return shell(checksCommand('--json'));
+    }
     if (stage === 'checks-failing-json') {
       reads.push(output);
       // The head of the review the first round rejected, which no longer speaks for this pull request.
@@ -745,6 +832,8 @@ function delivery(initial, file, git, task, firstCall) {
     }
     if (stage === 'checks-unreadable') {
       reads.push(output);
+      // The fixture gh refuses only the head read the reader makes, so this line shows that read was the one refused.
+      console.log(`Unreadable head refused: ${exitLine(output, 3)}`);
       rmSync(file('unreadable'));
       writeFileSync(file('checks.json'), checkRows('SUCCESS'));
       stage = 'checks-ready';
@@ -753,14 +842,30 @@ function delivery(initial, file, git, task, firstCall) {
     if (stage === 'checks-ready') {
       stage = 'done';
       const [pending, failing, failingJson, moved, unreadable] = reads;
-      const stood = verifyFailedChecks({ failing, failingJson, brief, worker: other, suite: suiteOutput, heads,
-        sessions: [initial.root, initial.owner, initial.peer, ...reviewers] });
+      const sessions = [initial.root, initial.owner, initial.peer, ...reviewers];
       const result = verifyChecks({ head, stale: initial.head, pending, moved, unreadable, ready: output,
         calls: since(checksOffset) });
+      const handoff = deliveredHandoff(head, record, result, JSON.parse(finalStatus.trim().split('\n')[0]).owed);
+      let stood;
+      if (second) {
+        second.idle();
+        const report = concurrentHandoff(handoff, failedCheck(failing), otherRun);
+        stood = verifyConcurrent({ root: initial.root, base: initial.base, sessions, other: otherRun,
+          child: otherRun.child, timeline: second.timeline, events: eventsNow().filter(([id]) => id === otherRun.id),
+          refs: origin('show-ref'), failing, again: failingJson, heads, status: [finalStatus, statusAgain],
+          statusCalls: [rows(statusFrom, checksOffset), rows(againFrom, eventsNow().length).filter((row, index) =>
+            excluded.has(againFrom + index) && row[0] === initial.root)], report });
+        console.log(`Root B ${otherRun.id}: no parentID in its export (root A's child ${otherRun.child.id} names ` +
+          `${otherRun.child.parentID}); ${second.timeline.filter(entry => entry === 'B').length} requests inside root A's ` +
+          'held turn, released after root B idled.');
+        delivered = report;
+      } else {
+        stood = verifyFailedChecks({ failing, failingJson, brief, worker: other, suite: suiteOutput, heads, sessions });
+        delivered = handoff;
+      }
       // The failure and the verdict that cleared it are about the one commit this assignment hands over.
       assert.equal(stood.head, result.head);
       assert.equal(head, current());
-      delivered = deliveredHandoff(head, record, result, JSON.parse(finalStatus.trim().split('\n')[0]).owed);
       return delivered;
     }
     assert.equal(stage, 'outcome');
@@ -783,6 +888,71 @@ function delivery(initial, file, git, task, firstCall) {
   } };
 }
 
+// The provider's answer to one request. Every request of root B, one offering no tools included, is admitted against
+// root A's hold before any answer, so none of them escapes the timing check; then a request with no tools, or any
+// request after a failure, gets the bare reply.
+export async function answer(body, id, failure, second, next) {
+  const owned = second?.owns(body);
+  if (owned) second.admit();
+  return !body.tools?.length || failure ? 'done' : owned ? second.next(body, id) : next(body, id);
+}
+
+// --concurrent's root B: started by `run` from root A's held request, admitted by `admit` and served by `next` for every
+// request whose first user message is its own prompt, and recorded in `timeline` against root A's hold, release and
+// idle. A request of root B before its run or after root B's or root A's idle fails the run, as does any agent context
+// in one it serves.
+export function secondRoot(file, git, cli, options) {
+  const timeline = [];
+  const shell = command => ['shell', { command }];
+  const exec = promisify(execFile);
+  let other;
+  return {
+    timeline,
+    owns: body => JSON.stringify(body.messages.find(m => m.role === 'user') ?? '').includes(otherPrompt),
+    admit() {
+      assert.ok(timeline.includes('hold'), 'Root B request before its run');
+      assert.ok(!timeline.includes('B-idle') && !timeline.includes('A-idle'), 'Root B request after an idle');
+      timeline.push('B');
+    },
+    next({ messages }) {
+      assert.ok(!messages.some(m => m.role === 'system' && Object.values(snippet.agents).some(agent =>
+        String(m.content).includes(agent.system.trim()))), 'Root B runs with a subagent prompt');
+      const results = messages.filter(m => m.role === 'tool').map(m => m.content.trim());
+      if (!results.length) {
+        return shell(`echo "$OPENCODE_SESSION_ID"; git rev-parse --show-toplevel HEAD; git branch --show-current; ${suite}`);
+      }
+      if (results.length === 1) {
+        const [id, directory, sha, branch, ...lines] = results[0].split('\n');
+        assert.equal(directory, file(otherBranch));
+        assert.equal(branch, otherBranch);
+        other = { id, base: sha, suite: lines.join('\n') };
+        return shell(`printf 'Notes.\\n' > NOTES.md && git add NOTES.md && git commit -qm "docs: add notes" && ` +
+          `git push -q origin ${otherBranch} && git rev-parse HEAD`);
+      }
+      assert.equal(results.length, 2);
+      other.commit = results[1].split('\n').at(-1);
+      return otherReport(other.commit);
+    },
+    async run(head, childId) {
+      timeline.push('hold');
+      git('worktree', 'add', '-qb', otherBranch, file(otherBranch), head);
+      const { stdout } = await exec(sandbox, ['-p', policy, cli, 'run', '--standalone', '-m', 'localprobe/probe',
+        otherPrompt], { ...options, cwd: file(otherBranch), timeout: 120000 });
+      assert.ok(other?.commit, 'Root B did not push');
+      assert.ok(stdout.trimEnd().endsWith(otherReport(other.commit)), stdout);
+      timeline.push('B-idle');
+      // OpenCode's own record of each session, read from the shared home while root A's turn is still held.
+      const exported = async (id, cwd) => JSON.parse((await exec(sandbox, ['-p', policy, cli, 'session', 'export', id,
+        '--standalone'], { ...options, cwd })).stdout).info;
+      const info = await exported(other.id, file(otherBranch));
+      const child = await exported(childId, file('task'));
+      timeline.push('release');
+      return { ...other, info, child };
+    },
+    idle() { timeline.push('A-idle'); },
+  };
+}
+
 async function prove(home, mode) {
   const file = name => path.join(home, name);
   const main = file('main');
@@ -803,7 +973,7 @@ async function prove(home, mode) {
   const git = (...args) => run('git', ...args);
   const task = (...args) => git('-C', cwd, ...args);
   git('init', '-q', '-b', 'main');
-  const supervised = mode === '--delivery';
+  const supervised = mode === '--delivery' || mode === '--concurrent';
   writeFileSync(file('main/.aidrian/config.json'), JSON.stringify({ version: 1, ...(supervised && { ...config,
     github: { ...config.github, requiredChecks: ['suite'], conditionalChecks: ['deploy'] },
     review: { ...config.review, productFeedback: { auto: true, files: ['add.mjs'] } } }), state: { dir: file('record') } }));
@@ -833,6 +1003,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
     diff: task('diff', base).replace(/^index .*\n/mu, ''), expected,
   }, committed);
   const next = workflow(inspect, expected, cwd, base, cycle);
+  const second = mode === '--concurrent' ? secondRoot(file, git, cli, options) : undefined;
   let step = 0, failure, follow;
   const server = createServer(async (req, res) => {
     try {
@@ -840,10 +1011,10 @@ test('addition', () => assert.equal(add(2, 3), 5));
       for await (const chunk of req.setEncoding('utf8')) text += chunk;
       const body = JSON.parse(text);
       const id = `call_${++step}`;
-      let action = !body.tools?.length || failure ? 'done' : (follow?.next ?? next)(body, id);
+      let action = await answer(body, id, failure, second, (...args) => (follow?.next ?? next)(...args));
       if (supervised && action === issueReport) {
         inspect(true);
-        follow = delivery(cycle.verify(), file, git, task, id);
+        follow = delivery(cycle.verify(), file, git, task, id, second);
         action = follow.start;
       }
       if (typeof action === 'string') return stream(res, { role: 'assistant', content: action });
@@ -868,7 +1039,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
       'Fix addition with independent review before commit.';
     const { stdout } = await promisify(execFile)(sandbox, ['-p', policy, cli, 'run', '--standalone',
       '-m', 'localprobe/probe', issueMode ? 'Read issue #42 and prepare a reviewed draft.' : prompt],
-    { ...options, cwd, timeout: supervised ? 120000 : options.timeout });
+    { ...options, cwd, timeout: second ? 300000 : supervised ? 120000 : options.timeout });
     if (failure) throw failure;
     const final = supervised ? follow.verify() : ({ '--issue': issueReport, '--plan': planReport }[mode] ?? report);
     assert.ok(stdout.includes(final));
@@ -886,7 +1057,7 @@ test('addition', () => assert.equal(add(2, 3), 5));
 
 if (process.argv[1] === import.meta.filename) {
   const [mode, ...extra] = process.argv.slice(2);
-  assert.ok(!extra.length && [undefined, '--issue', '--plan', '--delivery'].includes(mode));
+  assert.ok(!extra.length && [undefined, '--issue', '--plan', '--delivery', '--concurrent'].includes(mode));
   const base = realpathSync(tmpdir());
   checkParents(base);
   const home = mkdtempSync(path.join(base, 'implementation-'));

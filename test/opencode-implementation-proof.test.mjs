@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { blockedHandoff, checkCalls, checkSequence, completed, createDraftCommand, deliveredHandoff, failedBrief, headCall, plan, prepareChoice, recorder, verifyChecks, verifyCycle, verifyDelivery, verifyFailedChecks, verifyPlan, verifyReviewDiff, verifyState }
+import { answer, blockedHandoff, checkCalls, checkSequence, completed, concurrentHandoff, createDraftCommand, deliveredHandoff, failedBrief, headCall, otherPrompt, plan, prepareChoice, recorder, secondRoot, verifyChecks, verifyConcurrent, verifyCycle, verifyDelivery, verifyFailedChecks, verifyPlan, verifyReviewDiff, verifyState }
   from '../scripts/opencode-implementation-proof.mjs';
 
 const checked = (head, stale) => ({
@@ -36,9 +36,12 @@ test('the checks step must answer for the reviewed head alone, and keep both hea
     swap('ready', '"skipped":["deploy preview"]', '"skipped":[]'),
     swap('ready', '"unexpected_skips":[]', '"unexpected_skips":["deploy preview"]'),
     swap('ready', '1 pass; skipped: deploy preview', '1 pass'),
-    // The ready verdict reads the head twice, and asks for the draft state because a row skipped.
+    // The ready verdict reads the head twice, and the draft state and whether the pull request ended come from that
+    // same head read: a head read that leaves either out, or a second read that asks for the draft, is another reader.
     { calls: reads.calls.slice(0, -1) }, { calls: [...reads.calls, headCall] },
-    { calls: reads.calls.filter(row => row.at(-1) !== 'isDraft') },
+    ...['number,headRefOid', 'number,headRefOid,isDraft', 'number,headRefOid,state'].map(fields =>
+      ({ calls: reads.calls.map(row => row === headCall ? [...headCall.slice(0, 4), fields] : row) })),
+    { calls: reads.calls.flatMap(row => row === headCall ? [row, [...headCall.slice(0, 4), 'isDraft']] : [row]) },
     { calls: [...checkCalls, headCall, ...checkCalls, headCall] },
     { calls: checkSequence.slice(checkCalls.length) },
     // A second line of output, or none, is no single answer.
@@ -88,6 +91,109 @@ test('a failed check names itself and its head, and work the failure does not re
     { suite: '# pass 1\n# fail 1' }, { suite: '# pass 2\n# fail 1' }, { suite: '' },
     { heads: [head, stale] }, { heads: [stale, head] }, { heads: [head] }, { heads: [head, head, head] },
   ]) assert.throws(() => verifyFailedChecks({ ...reads, ...change }), assert.AssertionError);
+});
+
+// A passing --concurrent record: root B, a root of its own, committed and pushed its own branch inside root A's held
+// turn, while pull request 7 kept its failed check, its head and its owed feedback.
+const concurrent = (head, stale) => {
+  const base = 'a'.repeat(40), commit = 'd'.repeat(40), id = 'ses_other';
+  const { failing, failingJson, sessions } = failed(head, stale);
+  const command = 'aidrian pr product-feedback answer 7 PF1 <decision> --by human';
+  const owing = `${JSON.stringify({ state: 'owed', reason: 'unanswered', head,
+    owed: [{ id: 'PF1', state: 'unanswered', command }] })}\nexit=2`;
+  const statusRows = [['ses_root', 'pr', 'view', '7'], ['ses_root', 'api', 'repos/probe/fixture']];
+  const other = { id, base: head, commit, suite: '# pass 2\n# fail 0', info: { id, title: 'notes' } };
+  return {
+    root: 'ses_root', base, sessions, other, child: { id: 'ses_dev', parentID: 'ses_root' },
+    timeline: ['hold', 'B', 'B', 'B', 'B-idle', 'release', 'A-idle'],
+    events: [[id, 'post-commit', commit], [id, 'pre-push', 'origin', `refs/heads/notes ${commit} refs/heads/notes ${'0'.repeat(40)}`]],
+    refs: `${head} refs/heads/fixture\n${base} refs/heads/main\n${commit} refs/heads/notes`,
+    failing, again: failingJson, heads: [head, head], status: [owing, owing], statusCalls: [statusRows, statusRows],
+    report: `While suite=FAILURE stood on ${head}, a second root pushed ${commit} on notes. Review received on ${head}. ` +
+      `Outstanding decision: x. Handing ${head} once ${command} answers the decision. This host may not merge.`,
+  };
+};
+const rejects = (change, reads) => assert.throws(() => verifyConcurrent({ ...reads, ...change(reads) }), assert.AssertionError);
+
+test('a second root working while the first holds a failed check passes the concurrent verifier', () => {
+  const head = 'c'.repeat(40);
+  const reads = concurrent(head, 'b'.repeat(40));
+  assert.deepEqual(verifyConcurrent(reads), { entry: 'suite=FAILURE', name: 'suite', state: 'FAILURE', head });
+  assert.equal(concurrentHandoff('Handoff.', { entry: 'suite=FAILURE', head }, reads.other),
+    `While suite=FAILURE stood on ${head}, a second root pushed ${reads.other.commit} on notes. Handoff.`);
+});
+
+test('a concurrent root B with a parent is no second root', () => {
+  const reads = concurrent('c'.repeat(40), 'b'.repeat(40));
+  for (const change of [
+    r => ({ other: { ...r.other, info: { ...r.other.info, parentID: 'ses_root' } } }),
+    r => ({ other: { ...r.other, info: { ...r.other.info, parentID: 'ses_dev' } } }),
+    // An export that shows no parent for a child either proves nothing about root B.
+    () => ({ child: { id: 'ses_dev' } }),
+    r => ({ other: { ...r.other, id: 'ses_dev', info: { ...r.other.info, id: 'ses_dev' } } }),
+  ]) rejects(change, reads);
+});
+
+test('a concurrent root B whose first request came after root A idled shows no overlap', () => {
+  const reads = concurrent('c'.repeat(40), 'b'.repeat(40));
+  for (const timeline of [
+    ['hold', 'release', 'A-idle', 'B', 'B', 'B-idle'], ['hold', 'release', 'B', 'B', 'B-idle', 'A-idle'],
+    ['hold', 'B-idle', 'release', 'A-idle', 'B'], ['B', 'hold', 'B', 'B-idle', 'release', 'A-idle'],
+    ['hold', 'B', 'release', 'B-idle', 'A-idle'], ['hold', 'B-idle', 'release', 'A-idle'],
+  ]) rejects(() => ({ timeline }), reads);
+});
+
+// A request offering no tools, such as a title request, gets the bare reply, but only after root B's timing check: a
+// late one fails the run rather than escaping the hold the verifier relies on.
+test('a concurrent root B request offering no tools is held to root A turn', async () => {
+  const body = { messages: [{ role: 'user', content: otherPrompt }] };
+  const unused = () => assert.fail('root A served a root B request');
+  for (const after of ['B-idle', 'A-idle']) {
+    const second = secondRoot();
+    second.timeline.push('hold', 'B', after);
+    await assert.rejects(answer(body, 'call_1', undefined, second, unused), /Root B request after an idle/u);
+  }
+  await assert.rejects(answer(body, 'call_1', undefined, secondRoot(), unused), /Root B request before its run/u);
+  const second = secondRoot();
+  second.timeline.push('hold');
+  assert.equal(await answer(body, 'call_1', undefined, second, unused), 'done');
+  assert.deepEqual(second.timeline, ['hold', 'B']);
+});
+
+test('a concurrent root B that touched pull request 7 is not independent work', () => {
+  const reads = concurrent('c'.repeat(40), 'b'.repeat(40));
+  const { id, commit } = reads.other;
+  for (const change of [
+    r => ({ events: [...r.events, [id, 'pr', 'view', '7', '--json', 'number,headRefOid,isDraft,state']] }),
+    r => ({ events: [[id, 'pr', 'checks', '7'], ...r.events] }),
+    r => ({ events: [r.events[0], [id, 'pre-push', 'origin', `refs/heads/fixture ${commit} refs/heads/fixture ${'c'.repeat(40)}`]] }),
+    r => ({ events: r.events.slice(0, 1) }),
+  ]) rejects(change, reads);
+});
+
+test('a concurrent run whose pull request head moved after root B fails', () => {
+  const head = 'c'.repeat(40), stale = 'b'.repeat(40);
+  const reads = concurrent(head, stale);
+  for (const change of [
+    () => ({ heads: [head, stale] }), () => ({ heads: [stale, head] }), () => ({ heads: [head] }),
+  ]) rejects(change, reads);
+});
+
+test('after a concurrent root B the failure, the feedback and the report stay about the one head', () => {
+  const head = 'c'.repeat(40), stale = 'b'.repeat(40);
+  const reads = concurrent(head, stale);
+  const swap = (key, from, to) => r => ({ [key]: r[key].replaceAll(from, to) });
+  for (const change of [
+    swap('again', head, stale), swap('again', '"verdict":"failing"', '"verdict":"ready"'),
+    r => ({ status: [r.status[0], r.status[0].replace('exit=2', 'exit=0')] }),
+    r => ({ status: [r.status[0].replace('"owed":[{', '"owed":[],"x":[{'), r.status[0].replace('"owed":[{', '"owed":[],"x":[{')] }),
+    r => ({ statusCalls: [r.statusCalls[0], [...r.statusCalls[0], ['ses_root', 'pr', 'checks', '7']]] }),
+    () => ({ statusCalls: [[], []] }),
+    r => ({ refs: r.refs.replace(`${head} refs/heads/fixture`, `${stale} refs/heads/fixture`) }),
+    r => ({ other: { ...r.other, base: stale } }), r => ({ other: { ...r.other, suite: '# pass 1\n# fail 1' } }),
+    swap('report', 'suite=FAILURE', 'a check'), swap('report', reads.other.commit, 'e'.repeat(40)),
+    swap('report', '--by human', '--by agent'),
+  ]) rejects(change, reads);
 });
 
 test('the handoff names one commit the review, the feedback and the checks all answered for', () => {

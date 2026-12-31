@@ -91,18 +91,26 @@ export function firstCallOf(text) {
 // (MAX_PAGES read with a cursor left, whose page was never checked, or a recheck requested on the last page, which
 // no budget is left to start), and `error` for any other throw inside the read.
 // It changes no outcome: a throw or a rejected promise from it is ignored, and the read never waits for it.
-// `firstPage()`, when given, is called once, after every row of the first page passed the visitor, on the first pass
-// alone; a throw from it is ignored as onStop's is.
+// `firstPage()`, when given, is called once, on the first pass alone, after the first page passed every check this
+// read applies to it: its rows, the deadline, and its cursor. A page any of those refuses publishes nothing. A throw or
+// a rejected promise from it is ignored as onStop's is.
 export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, firstPage }, visit, recheck) {
-  const stop = (reason) => {
+  // A listener's failure is not the read's: a returned promise is neither awaited nor left to reject unhandled.
+  const hear = (listener, ...args) => {
     try {
-      // A listener's failure is not the read's: a returned promise is neither awaited nor left to reject unhandled.
-      const heard = onStop?.(reason);
+      const heard = listener?.(...args);
       if (typeof heard?.then === 'function') heard.then(undefined, () => {});
     } catch {
       // Ignored, as above.
     }
+  };
+  const stop = (reason) => {
+    hear(onStop, reason);
     return null;
+  };
+  const publish = () => {
+    hear(firstPage);
+    firstPage = null;
   };
   if (!name(sessionID) || !/^ses_[a-zA-Z0-9]+$/u.test(sessionID)) return stop('session-id');
   const controller = new AbortController();
@@ -134,17 +142,10 @@ export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, fi
         ids.add(message.id);
         if (!visit(message)) return stop('rejected');
       }
-      if (firstPage) {
-        try {
-          firstPage();
-        } catch {
-          // A listener's failure is not the read's.
-        }
-        firstPage = null;
-      }
       if (performance.now() >= deadline) return stop('deadline');
       const cursor = response.cursor?.next;
       if (cursor === null) {
+        publish();
         if (!recheck || !cursors.size) return true;
         visit = recheck();
         if (!visit) return stop('rejected');
@@ -156,6 +157,7 @@ export async function visitMessages({ sessionID, readPage, ms = 1000, onStop, fi
       }
       if (typeof cursor !== 'string' || !cursor) return stop('cursor-missing');
       if (cursors.has(cursor)) return stop('cursor-repeated');
+      publish();
       cursors.add(cursor);
       page = { cursor };
     }

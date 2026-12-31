@@ -4578,8 +4578,9 @@ tokens on the session record, each read in under half a second:
 Pages held 100 entries at 219 KB to 1.4 MB each. **The deadline is not what stops a long read on this machine; the
 budget is**, at about 2,000 entries, and before it, a row the reader refuses. In two of the four sessions an
 assistant entry with `finish: "error"` and no `tokens` ended the read, because the shared projection accepts a reply
-without usage only while it is pending. So one errored reply anywhere in a history makes this read answer nothing for
-that session, at any length.
+without usage only while it is pending. So one finished reply with no usage anywhere in a history, such as an errored
+one with no tokens, makes this read answer nothing for that session, at any length; an errored reply that reports its
+tokens is read like any other.
 
 **What a read that answers nothing leaves unreachable: the spend figure.** It needs the whole history, and the reader
 returns nothing rather than a part of one. The token ceiling, `session.handoff.maxTokens`, still fires from the context
@@ -4597,8 +4598,8 @@ same `handoffCost`, `B` and backoff as a complete read, so both give the same ra
   context to the bridge (`readTranscript`'s `onFirst`), even when a later page then fails. No idle makes a second read,
   so a stalled source delays Stop by one deadline at most. It sends that `W` as the sample's `first`; the hook prefers
   the marker's. A first call measured at 0 is `W` = 0, on this path and the whole read's alike.
-- **Where it cannot.** A read that fails on its first page, or a first page holding a refused row, an errored reply
-  included, or no call, gives no `W`, and the next idle's read tries again. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
+- **Where it cannot.** A read that fails on its first page, or a first page holding a refused row, such as
+  a finished reply with no usage, such as an errored one (finish `"error"`) with no tokens, or no call, gives no `W`, and the next idle's read tries again. With no `W`, only `maxTokens` applies, so with `maxTokens` 0 that session is never
   reminded. The latest context still comes only from a finished reply.
 
 **The reminder's estimate is not the cockpit's dollar figure.** The ratio and the break-even a reminder states are

@@ -25,8 +25,8 @@ is known: the same cost model prices the session as one call from `W` to the sam
 model with 5-minute cache writes, with the same `B` and the same backoff, so `r` and `N` equal a complete read's.
 `W` comes from the session-length marker, where every complete read of the session saves it, else from the `W` the
 bridge sends with the sample: one it learned in its own process from that root's history reads, including the first
-page of a read that failed on a later page, used for that stop and never saved. A first page with an errored reply or
-no call gives none, and no idle reads the history twice, so a stalled source delays Stop once at most. A first call
+page of a read that failed on a later page, used for that stop and never saved. A first page holding a finished reply with no usage, such as an errored one (finish `"error"`) with no tokens, or
+no call, gives none, and no idle reads the history twice, so a stalled source delays Stop once at most. A first call
 measured at 0 is `W` = 0 on both paths; only a missing one is none. The bridge never reads the marker; the marker's `W`
 wins over the bridge's. Without `W` only `maxTokens` applies, so with `maxTokens` at its default of 0
 such a session is never reminded. A sample records no resume sample and gives no spend figure.
@@ -2264,9 +2264,9 @@ other user replace ([Local state](project-folder.md#local-state)). The hooks and
 A read is one small file, so no stop and no snapshot scans transcripts. The samples come
 from Claude Code transcripts only, never from a host's usage lines: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
 host with no transcripts records none. Reading them needs no session history, only the project's state folder; OpenCode
-Stop's cost estimate needs a complete usage history, and with one, Stop can
-price a resume from the eligible samples Claude Code saved for the project, by the order above, so only when
-`resumeTokens` is unset and 5 or more are eligible.
+Stop's cost estimate, from a complete usage history or from a context sample with the first call's context, prices a
+resume with this same project `B`, by the order above: the config value, else the median of the eligible samples
+Claude Code saved for the project, only when `resumeTokens` is unset and 5 or more are eligible, else 44,000.
 `aidrian session snapshot --json` shows the value in use as `handoff.resume`.
 
 ## Config

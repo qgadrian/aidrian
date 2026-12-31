@@ -48,6 +48,7 @@ import server from '../plugins/aidrian/opencode/server.mjs';
 import { createEmbeddedPlugin } from '../plugins/aidrian/opencode/embedded.mjs';
 
 import { stopMarkerPath } from '../plugins/aidrian/lib/session-length.mjs';
+import { readTranscript } from '../plugins/aidrian/lib/hosts/opencode-transcript.mjs';
 import { hookCall } from './hook-call.mjs';
 import { SKIP_REQUIRES } from '../scripts/run-failures.mjs';
 
@@ -3771,16 +3772,48 @@ test('with maxTokens 0, a failed read after a whole one fires from the first tha
   assert.match(context.synthetics[0]?.text ?? '', /each call costs 2\.4 times/u);
 });
 
-test('with maxTokens 0, a first page holding an errored reply or no call gives no first, and nothing fires', { skip: WITHOUT_POSIX }, async () => {
+test('with maxTokens 0, a first page holding an errored reply, no call, or no cursor gives no first, and nothing fires', { skip: WITHOUT_POSIX }, async () => {
   const errored = { id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } };
   const pages = { 'errored reply': [serviceReply('msg_a', 40000), errored], 'no call': [{ id: 'msg_u', type: 'user', time: { created: 0 } }] };
-  for (const [name, data] of Object.entries(pages)) {
-    const { calls, idle, requests, context } = await costFallback(`cost-none-${name.replace(/\W/gu, '-')}`, brokenAfterFirst(data), [costReply('msg_z', 200000)]);
+  // A first page whose rows pass but which names no cursor is refused there, so its call is neither published nor cached.
+  const noCursor = () => ({ data: [serviceReply('msg_a', 40000)], cursor: {} });
+  const cases = [...Object.entries(pages).map(([name, data]) => [name, brokenAfterFirst(data), name === 'errored reply' ? 1 : 2]), ['no cursor', noCursor, 1]];
+  for (const [name, answer, asked] of cases) {
+    const { calls, idle, requests, context } = await costFallback(`cost-none-${name.replace(/\W/gu, '-')}`, answer, [costReply('msg_z', 200000)]);
     await idle();
-    assert.equal(requests.length, name === 'errored reply' ? 1 : 2, `${name}: the read stops at a refused row, else at the lost page, and is not repeated`);
+    assert.equal(requests.length, asked, `${name}: the read stops at a refused row or the missing cursor, else at the lost page, and is not repeated`);
     assert.deepEqual(sent(calls[0]).context_sample, { tokens: 200000, boundary: null, model: 'local/probe' }, `${name}: no first`);
     assert.deepEqual(context.synthetics, [], `${name}: only maxTokens applies, and it is off`);
   }
+});
+
+test('a first page the read then refuses for its deadline or a missing cursor publishes nothing, and a rejecting listener breaks nothing', async () => {
+  const reply = { id: 'msg_a', type: 'assistant', finish: 'stop', model: { providerID: 'local', id: 'probe' }, tokens: { input: 40000, output: 1, cache: { read: 0, write: 0 } } };
+  const read = (readPage, extra = {}) => {
+    const heard = [];
+    const reasons = [];
+    const result = readTranscript({ sessionID: 'ses_first', ms: 20, readPage, onStop: (reason) => reasons.push(reason), onFirst: (first) => heard.push(first), ...extra });
+    return result.then((lines) => ({ lines, heard, reasons }));
+  };
+  // A page that answers in time for the race but past the deadline, measured after its rows.
+  const late = await read(() => { const until = performance.now() + 30; while (performance.now() < until); return { data: [reply], cursor: { next: 'more' } }; });
+  assert.deepEqual([late.lines, late.heard, late.reasons], [null, [], ['deadline']], 'expired deadline on the first page');
+  const missing = await read(() => ({ data: [reply], cursor: {} }));
+  assert.deepEqual([missing.lines, missing.heard, missing.reasons], [null, [], ['cursor-missing']], 'missing cursor field on the first page');
+  const lost = await read(({ cursor }) => { if (cursor) throw new Error('lost'); return { data: [reply], cursor: { next: 'more' } }; });
+  assert.deepEqual([lost.lines, lost.heard, lost.reasons], [null, [40000], ['request-failed']], 'a later page failing still publishes the first');
+  const unhandled = [];
+  const note = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', note);
+  try {
+    const rejecting = await read(() => ({ data: [reply], cursor: { next: null } }), { onFirst: () => Promise.reject(new Error('listener')) });
+    assert.match(rejecting.lines, /"msg_a"/u, 'the read completes as without the listener');
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off('unhandledRejection', note);
+  }
+  assert.deepEqual(unhandled, [], 'the rejection is handled, never left unhandled');
 });
 
 // The running service, as the bridge reads it with no client of its own: a record in a state folder of the case's own,

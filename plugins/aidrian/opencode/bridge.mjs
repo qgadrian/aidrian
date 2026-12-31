@@ -461,8 +461,9 @@ async function serviceLines(runner, sessionID, onFirst) {
 // the root, when this process learned it from a whole read (usageOf), complete or not past its first page. No read of
 // its own, so a stalled source delays Stop once at most. Stop prefers the first a whole read saved in its marker
 // (session-length.mjs sampleReminder); the bridge cannot read that marker, since it loads no module beyond the lib
-// leaves, so it keeps its own per root, dropped with the session. A read that failed on its first page, a refused or
-// errored row on that page, or a page with no call adds no `first`, and Stop then applies the token ceiling alone.
+// leaves, so it keeps its own per root, dropped with the session. A read that failed on its first page, a refused row
+// on that page, such as a finished reply with no usage (an errored one with no tokens), or a page with no call adds no
+// `first`, and Stop then applies the token ceiling alone.
 function pricedSample(runner, sessionID, sample) {
   const first = runner.firsts.get(sessionID);
   return first === undefined ? sample : { ...sample, first };

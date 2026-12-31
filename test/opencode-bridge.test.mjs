@@ -3742,17 +3742,24 @@ async function fixtureService(t, answer, { record = true } = {}) {
     timers.add(timer);
   });
   await new Promise((resolve) => service.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    for (const timer of timers) clearTimeout(timer);
-    for (const response of held) response.destroy();
-    return new Promise((resolve) => service.close(resolve));
-  });
+  // Ends the service once, whoever asks first: a case that fails mid-read, or the test's own end.
+  let closed;
+  const close = () => {
+    closed ??= new Promise((resolve) => {
+      for (const timer of timers) clearTimeout(timer);
+      for (const response of held) response.destroy();
+      service.close(() => resolve());
+      service.closeAllConnections();
+    });
+    return closed;
+  };
+  t.after(close);
   const received = (n) => (asked.length >= n ? Promise.resolve() : new Promise((resolve) => waiters.push({ n, resolve })));
   const state = mkdtempSync(path.join(ROOT, 'bridge-service-'));
   mkdirSync(path.join(state, 'opencode'));
   const file = path.join(state, 'opencode', 'service.json');
   if (record) writeFileSync(file, JSON.stringify({ id: 'svc', version: '2.7.0', url: `http://127.0.0.1:${service.address().port}`, pid: 1, password: SERVICE_PASSWORD }));
-  return { asked, received, holding: () => held.size, state, file, env: { ...HOOK_ENV, XDG_STATE_HOME: state } };
+  return { asked, received, holding: () => held.size, close, state, file, env: { ...HOOK_ENV, XDG_STATE_HOME: state } };
 }
 
 // The service read's own deadline on demand: the reader's one timer of READ_MS is kept as it is set, and `fire()` runs
@@ -3856,11 +3863,14 @@ test('a service read that answers nothing still sends the context sample, and th
     const context = fakeContext({ sessions: { ses_failed: { location: { directory } } }, messages: { ses_failed: [reply] } });
     const { calls, idle } = await stopBridge(`service-failed-${name.replace(/\W/gu, '-')}`, { context, spawn: realStop(scripts), scripts, env: service.env });
     const timer = deadline ? readDeadline() : null;
-    // A read whose deadline the case fires only once the service holds its `n`th request.
+    // A read whose deadline the case fires only once the service holds its `n`th request. A read that ends first, one
+    // that never asked the service or whose request never reached it, fails the case there, so it never waits on a
+    // receipt that cannot come.
     const settled = async (n, read) => {
       const reading = read();
       if (timer) {
-        await service.received(n);
+        const first = await Promise.race([service.received(n).then(() => 'received'), reading.then(() => 'ended', () => 'ended')]);
+        assert.equal(first, 'received', `${name}: the read reached the service before it ended`);
         assert.equal(service.holding(), n, `${name}: the service holds the request unanswered when the deadline fires`);
         timer.fire();
       }
@@ -3878,6 +3888,7 @@ test('a service read that answers nothing still sends the context sample, and th
       }
     } finally {
       timer?.restore();
+      await service.close();
     }
     assert.equal(askedAtIdle, record === false ? 0 : 1, `${name}: the service was asked, unless there is none`);
     assert.equal(sent(calls[0]).usage_lines, undefined, `${name}: a read that answered nothing supplies no lines`);

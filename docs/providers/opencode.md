@@ -4988,7 +4988,7 @@ That process makes one write, `POST /api/session/<id>/compact` with
 `{"id": "msg_…", "delivery": "queue"}`, which the schema describes as delivered once the agent finishes its current
 work, and `compactSession` asks `serviceCall` for no other. `serviceCall` answers `invalid`, before the record is read,
 for a name it does not make or a request out of shape, and `ungranted` for any of its four writes (compact, and the
-[background route](#automatic-continuation)'s create, prompt and interrupt) without the grant for that session and
+[background route](#the-background-route)'s create, prompt and interrupt) without the grant for that session and
 operation key (`lib/hosts/opencode-grants.mjs`); with it, the write proceeds.
 The route, its body and its answer, a `compaction` item naming the session, were read from the service's own
 `/openapi.json` on 2.7.0.

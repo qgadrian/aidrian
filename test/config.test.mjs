@@ -1,6 +1,6 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -517,6 +517,34 @@ test('github.titleIssuePrefix: off by default, so pull request titles are plain 
   const { config, errors } = loadConfig(project(t, { version: 1, github: { titleIssuePrefix: true } }));
   assert.deepEqual([errors, config.github.titleIssuePrefix], [[], true]);
   assert.match(loadConfig(project(t, { version: 1, github: { titleIssuePrefix: 'yes' } })).errors[0], /"github\.titleIssuePrefix" must be true or false$/);
+});
+
+test('this machine\'s handoff.maxTokens goes over the team\'s, 0 included; a worktree\'s copy, unset, and a bad value keep the team\'s', (t) => {
+  const team = project(t, { version: 1, session: { handoff: { maxTokens: 150000 } } });
+  const dir = team.root;
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  git('add', '.aidrian/config.json');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
+  const worktree = path.join(dir, 'wt/task');
+  git('worktree', 'add', '-q', '-b', 'task', worktree);
+  const local = (handoff) => writeFileSync(path.join(dir, '.aidrian.local.json'), JSON.stringify({ handoff }));
+  const ceiling = (at) => commandConfig(findProject(at)).session.handoff.maxTokens;
+
+  assert.equal(ceiling(dir), 150000, 'no local file: the team\'s');
+  writeFileSync(path.join(worktree, '.aidrian.local.json'), JSON.stringify({ handoff: { maxTokens: 0 } }));
+  assert.equal(ceiling(worktree), 150000, 'a worktree\'s own copy changes nothing');
+  local({ maxTokens: 0 });
+  assert.deepEqual([ceiling(dir), ceiling(worktree)], [0, 0], 'the main checkout\'s 0 turns the token reminder off on this machine');
+  local({ maxTokens: 400000 });
+  assert.equal(ceiling(worktree), 400000, 'higher than the team\'s too');
+  local({ background: 'off' });
+  assert.equal(ceiling(dir), 150000, 'unset follows the team');
+  local({ maxTokens: -1 });
+  const bad = loadConfig(findProject(dir));
+  assert.deepEqual([bad.config.session.handoff.maxTokens, bad.errors], [150000, []], 'the team\'s value stands');
+  assert.deepEqual(findProject(dir).errors, ['.aidrian.local.json: "handoff.maxTokens" must be a whole number, 0 or more'], 'and the error is reported');
+  assert.equal(loadConfig(project(t, { version: 1 })).config.session.handoff.maxTokens, 0, 'the default is unchanged');
 });
 
 test('the handoff settings load as a group, and a project sets any of them', (t) => {

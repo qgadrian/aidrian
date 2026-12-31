@@ -397,6 +397,48 @@ test('review.productFeedback.auto comes only from the main checkout\'s local fil
   assert.equal(read(worktree), undefined, 'from a worktree too');
 });
 
+test('handoff.maxTokens comes only from the main checkout\'s local file: 0 counts, a bad value is an error and reads unset, a tracked copy is ignored', (t) => {
+  const dir = tempDir(t);
+  const git = (...args) => execFileSync('git', ['-C', dir, ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'main');
+  mkdirSync(path.join(dir, '.aidrian'));
+  writeFileSync(path.join(dir, '.aidrian/config.json'), '{"version": 1}');
+  writeFileSync(path.join(dir, '.gitignore'), '.aidrian.local.json\n');
+  git('add', '.');
+  git('-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'init');
+  const worktree = path.join(dir, 'wt/task');
+  git('worktree', 'add', '-q', '-b', 'task', worktree);
+  const local = (maxTokens) => JSON.stringify({ handoff: { maxTokens } });
+  const main = path.join(dir, '.aidrian.local.json');
+  const own = path.join(worktree, '.aidrian.local.json');
+  const read = (at) => findProject(at).localHandoffMaxTokens;
+
+  assert.equal(read(dir), undefined, 'no file');
+  writeFileSync(own, local(0));
+  assert.equal(read(worktree), undefined, 'a worktree\'s own copy is not read: the main checkout has no file');
+  for (const value of [0, 90000]) {
+    writeFileSync(main, local(value));
+    assert.equal(read(dir), value);
+    assert.equal(read(worktree), value, 'the main checkout says so, whatever the worktree\'s copy says');
+  }
+  writeFileSync(main, JSON.stringify({ handoff: { background: 'off', maxTokens: 0 } }));
+  const both = findProject(dir);
+  assert.deepEqual([both.errors, both.warnings, both.localHandoffMaxTokens, both.localHandoffBackground], [[], [], 0, 'off'], 'both keys together');
+  for (const bad of [-1, 1.5, '0', null]) {
+    writeFileSync(main, local(bad));
+    const broken = findProject(dir);
+    assert.deepEqual([broken.localHandoffMaxTokens, broken.errors], [undefined, ['.aidrian.local.json: "handoff.maxTokens" must be a whole number, 0 or more']], JSON.stringify(bad));
+    assert.equal(read(worktree), undefined, `a worktree reads the main checkout's value: ${JSON.stringify(bad)}`);
+  }
+
+  writeFileSync(main, local(0));
+  writeFileSync(path.join(dir, '.gitignore'), '');
+  git('add', '.aidrian.local.json');
+  const tracked = findProject(dir);
+  assert.equal(tracked.localHandoffMaxTokens, undefined, 'a tracked copy is ignored');
+  assert.match(tracked.errors.join('\n'), /\.aidrian\.local\.json: git tracks it.*handoff\.maxTokens/u);
+});
+
 test('.aidrian.local.json github.autoMerge "on" where git cannot say it is untracked reads "off" with an error', (t) => {
   // No repository: git ls-files fails, which is no answer "untracked".
   const dir = tempDir(t);
@@ -518,7 +560,7 @@ const localFieldCases = [
   ['github.unattendedWaiver', { github: { unattendedWaiver: { enabled: false, until: 'tomorrow' } } }, 'localUnattendedWaiver', 'off', 'github.unattendedWaiver.until',
     { github: { unattendedWaiver: { until: 'tomorrow' } } }, '"github.unattendedWaiver" must be { "enabled": true } or { "enabled": false }'],
   ['handoff', { handoff: { background: 'off', delay: 5 } }, 'localHandoffBackground', 'off', 'handoff.delay',
-    { handoff: { background: 'yes', delay: 5 } }, '"handoff" must be { "background": "on" } or { "background": "off" }'],
+    { handoff: { background: 'yes', delay: 5 } }, '"handoff" must be an object whose "background" is "on" or "off" and whose "maxTokens" is a whole number, 0 or more'],
 ];
 for (const [name, local, key, value, field, bad, error] of localFieldCases) {
   test(`.aidrian.local.json ${name} warns on a field a newer release adds, and keeps its own`, (t) => {

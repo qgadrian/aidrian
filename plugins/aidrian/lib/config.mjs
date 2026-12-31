@@ -45,6 +45,8 @@ export function loadConfig(project) {
   const values = legacyHandoff(rest, file, errors);
   const config = merge(SCHEMA, DEFAULTS, values, '', file, errors, gateErrors);
   config.session = { ...config.session, handoff: handoffContinueDefault(config.session.handoff, values) };
+  // This machine's own token ceiling, from the main checkout's local file (project.mjs localHandoffMaxTokens), over the team's.
+  if (project.localHandoffMaxTokens !== undefined) config.session.handoff = { ...config.session.handoff, maxTokens: project.localHandoffMaxTokens };
   if (config.github.reviewer === NO_REVIEWER) config.github = { ...config.github, reviewer: null };
   // The two `github` keys about checks that can contradict each other, by the one check every config reader shares.
   const pair = checksPairProblem(config.github, file);

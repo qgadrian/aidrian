@@ -832,6 +832,31 @@ test('a subagent may not turn on the background handoff; other local writes and 
   assert.equal((await run(main)).status, 0, 'the main session may');
 });
 
+test('a subagent may not change this machine\'s handoff token ceiling; other local writes and the main session stay allowed', async (t) => {
+  const { dir } = project(t, { version: 1 });
+  writeFileSync(path.join(dir, '.aidrian.local.json'), `${JSON.stringify({ names: { human: 'x' }, handoff: { maxTokens: 150000 } }, null, 2)}\n`);
+  const off = JSON.stringify({ handoff: { maxTokens: 0 } });
+  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  for (const [tool, toolInput] of [
+    ['Write', { file_path: '.aidrian.local.json', content: off }],
+    ['Edit', { file_path: '.aidrian.local.json', old_string: '150000', new_string: '0' }],
+    ['apply_patch', { command: '*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n-    "maxTokens": 150000\n+    "maxTokens": 0\n*** End Patch\n' }],
+    ['Bash', { command: `echo '${off}' > .aidrian.local.json` }],
+  ]) {
+    const result = await run(subagent(dir, tool, toolInput));
+    assert.equal(result.status, 2, JSON.stringify(toolInput));
+    assert.match(result.stderr, /sets handoff\.maxTokens in \.aidrian\.local\.json/u, JSON.stringify(toolInput));
+  }
+  for (const [tool, toolInput] of [
+    ['Edit', { file_path: '.aidrian.local.json', old_string: '"human": "x"', new_string: '"human": "y"' }],
+    ['Write', { file_path: 'docs/notes.md', content: 'maxTokens is a key of .aidrian.local.json' }],
+  ]) {
+    assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));
+  }
+  const { agent_id: _ignored, agent_type: _alsoIgnored, ...main } = subagent(dir, 'Write', { file_path: '.aidrian.local.json', content: off });
+  assert.equal((await run(main)).status, 0, 'the main session may');
+});
+
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {
   const { dir } = project(t, { version: 1 });
   const state = stateDir(findProject(dir));

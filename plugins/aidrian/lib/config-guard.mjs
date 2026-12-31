@@ -97,6 +97,7 @@ const SWITCHES = Object.freeze([
   Object.freeze({ key: 'unattendedSignoff', valueIn: (parsed) => parsed?.unattendedSignoff, name: 'unattendedSignoff', why: 'only the main session may let a judge\'s ruling close a flow invariant in place of the Human', patched: /^[+-].*unattendedSignoff/mu }),
   Object.freeze({ key: 'autonomy', valueIn: (parsed) => parsed?.autonomy?.full, name: 'autonomy.full', why: 'only the main session may let a recorded agent verdict or a filed issue stand in for the Human', patched: /^[+-].*(?:autonomy|"full"\s*:|"enabled"\s*:)/mu }),
   Object.freeze({ key: 'background', valueIn: (parsed) => parsed?.handoff?.background, name: 'handoff.background', why: 'only the main session may let a handoff start sessions in the background with no Human', patched: /^[+-].*"background"\s*:/mu }),
+  Object.freeze({ key: 'maxTokens', valueIn: (parsed) => parsed?.handoff?.maxTokens, name: 'handoff.maxTokens', why: 'only the main session may change this machine\'s handoff token ceiling', patched: /^[+-].*"maxTokens"\s*:/mu }),
   // In a pretty-printed file the value sits on its own line, under a key the patch does not touch.
   Object.freeze({ key: 'productFeedback', valueIn: (parsed) => parsed?.review?.productFeedback, name: 'review.productFeedback', why: 'only the main session may choose whether this machine owes product feedback', patched: /^[+-].*(?:productFeedback|"auto"\s*:)/mu }),
   // Which keychain entry gives a project run's issue sessions their forge token (lib/project-token.mjs), as the reader

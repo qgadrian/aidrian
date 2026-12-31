@@ -1322,8 +1322,9 @@ selects no flow.
 
 ### A closed pull request
 
-A merged or closed pull request freezes its head: a later push to its branch never becomes its head, gets no check run,
-and reaches no base. So a round, a checks verdict, or a ready wait about it would answer for a commit no one can adopt.
+A merged pull request freezes its head for good, and a closed one while it stays closed: a later push to its branch does
+not become its head, gets no check run, and reaches no base. So a round, a checks verdict, or a ready wait about it would
+answer for a commit it does not adopt.
 `aidrian pr review`, `aidrian pr checks`, and `aidrian pr ready-wait` read the pull request's state with the head they
 already read, and on `MERGED` or `CLOSED` they exit with an error that names the frozen head, and for the review the
 branch's head too, and says what to do next: for a merged one, carry the later commits in a new pull request from the

@@ -249,7 +249,7 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   for (const state of ['MERGED', 'CLOSED']) {
     const ended = await wait(['7'], [{ view: { ...draft(GREEN), isDraft: false, state, headRefOid: 'c'.repeat(40) } }]);
     assert.equal(ended.code, 3, state);
-    assert.match(ended.out.at(-1), /^aidrian pr ready-wait: pull request #7 is (?:merged|closed), and its head is frozen at ccccccccc\. A push to its branch reaches neither it nor its base/u);
+    assert.match(ended.out.at(-1), /^aidrian pr ready-wait: pull request #7 is (?:merged|closed), and its head is frozen(?: while it stays closed)? at ccccccccc\. A push to its branch reaches neither it nor its base/u);
   }
   assert.equal((await wait(['7'], [{ view: null }])).code, 3);
   for (const argv of [[], ['seven'], ['7', '--timeout-sec', '0'], ['7', '-R', '--json']]) assert.equal((await wait(argv, [{}])).code, 3, argv.join(' '));

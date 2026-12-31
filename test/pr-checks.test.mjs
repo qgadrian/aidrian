@@ -876,9 +876,11 @@ test('a merged or closed pull request gets no verdict: its head is frozen, so th
     merged: 'carry commits made after it in a new pull request from the current base.',
     closed: 'reopen it, or carry every commit of its branch the base lacks, its own included, in a new pull request from the current base.',
   };
+  // A closed one's head is frozen only while it stays closed: reopening it is a way on.
+  const frozen = { merged: '', closed: ' while it stays closed' };
   for (const [state, word] of [['MERGED', 'merged'], ['CLOSED', 'closed']]) {
     assert.equal(await runChecks(['7'], config, forge(state)), 3, state);
-    assert.equal(lines.at(-1), `error: pull request #7 is ${word}, and its head is frozen at bbbbbbbbb. `
+    assert.equal(lines.at(-1), `error: pull request #7 is ${word}, and its head is frozen${frozen[word]} at bbbbbbbbb. `
       + `A push to its branch reaches neither it nor its base: ${next[word]}`);
   }
   assert.equal(checksRead, false, 'no check row of the frozen head is read');

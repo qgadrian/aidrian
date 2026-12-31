@@ -1,6 +1,8 @@
 // Opt-in macOS proof. The provider deliberately requests refused operations with session guards off.
 import './test-state.mjs';
 import assert from 'node:assert/strict';
+import { cliVersion } from './opencode-proof-version.mjs';
+import { execFileSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,6 +18,8 @@ const pull = `api --hostname github.com repos/${repo}/pulls/7`;
 const pinnedView = `${view} --repo github.com/${repo}`;
 
 function install({ dir, file, run }) {
+  const binary = execFileSync('/usr/bin/which', ['opencode'], { encoding: 'utf8' }).trim();
+  console.log(`OpenCode ${cliVersion(run(binary, '--version').trim())}`);
   run('git', '-C', path.dirname(import.meta.dirname), 'archive', '-o', file('plugin.tar'), 'HEAD', 'plugins/aidrian');
   run('tar', '-xf', 'plugin.tar');
   run('git', 'add', '-f', 'plugins/aidrian');

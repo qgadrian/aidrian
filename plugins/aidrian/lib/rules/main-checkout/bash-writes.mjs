@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import { checkDeadline } from '../../deadline.mjs';
 import { isDirectory, joinSpelled } from '../../fs.mjs';
-import { inlineShellCommand, isLongOption, lexInputs, lexSteps, readGit, readInvocation, readsShellInput, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
+import { isLongOption, lexInputs, lexSteps, readGit, readInvocation, shellExecution, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
 import { cdChange, directoryChange, subshells } from './directory-change.mjs';
 import { expandHome, WRITERS, written } from './writers.mjs';
 
@@ -71,9 +71,9 @@ export function bashWrites(command, cwd, { followCd = false, shells = false, she
       const own = chdir === null ? place : within(place, chdir);
       if (WRITERS.has(program)) for (const token of written(program, args, WRITERS.get(program), invocation)) targets.push({ token, place: own, program });
       else if (program === 'git') targets.push(...gitWritten(segment, own, restores));
-      const inner = shells && depth < SUBSTITUTION_DEPTH_LIMIT ? inlineShellCommand(invocation) : null;
-      if (inner !== null) visit(inner, own, depth + 1);
-      else if (shellInputs && depth < SUBSTITUTION_DEPTH_LIMIT && readsShellInput(invocation)) {
+      const mode = shellExecution(invocation);
+      if (shells && depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'inline') visit(mode.operand.text, own, depth + 1);
+      else if (shellInputs && depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'stdin') {
         // Inputs belong to the opener's original segment, not the execution-order substitution step.
         // A terminal substitution-only step has no matching input segment.
         for (const body of inputs[index] ?? []) visit(body, own, depth + 1);

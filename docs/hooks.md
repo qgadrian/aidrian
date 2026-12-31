@@ -694,8 +694,27 @@ Pending heredoc bodies are read in declaration order before ordinary commands re
 quoting and input descriptor. An ordinary `<<` delimiter matches its whole line exactly: leading or trailing spaces
 and tabs are body text. `<<-` strips leading tabs, not spaces, from body and delimiter lines. Quoting still decides
 whether the body expands. The same delimiter policy keeps parentheses inside a body from closing a surrounding
-command substitution early. Logical input bodies may have tabs stripped; display spans and token sources keep
-their original coordinates. This is bounded shell reading, not a complete shell syntax validator.
+command substitution early. Expansion discovery reads the logical body after tab stripping, including nested
+heredocs. Each input keeps its original command owner even when a standalone redirection emits no command:
+its quoted data never becomes the next shell's input, while its unquoted substitutions remain executable.
+Display spans and token sources are UTF-16 coordinates and spelling relative to the exact string supplied to
+that lexer call. On the original command they are physical; on a recursively supplied logical body they are
+local to that body, not offsets into the parent command. Equal body text does not establish common ownership.
+Double-quoted expansion metadata is read before escape removal: an escaped dollar or backtick is literal in
+the outer shell, even when the decoded child command may expand it later.
+This is bounded shell reading, not a complete shell syntax validator.
+
+The shared shell-mode reader distinguishes inline code, stdin, a script operand, and an unknown selection.
+Its inline and script operands are the original normalized tokens, retaining identity, empty text and expansion
+metadata. `-s`, including grouped `-es`, selects stdin; `--` and bare `-` terminate option parsing.
+With no selected inline command or explicit `-s`, a following operand is the script, otherwise no operand means
+stdin. Thus `bash -` reads its input, `bash - script.sh` does not execute redirected input as code, and
+`bash -s - script.sh` still reads stdin. Text after option termination cannot reopen `-c` or `-s` selection.
+Dynamic mode selection or a missing required operand leaves execution unknown. The bounded target, agent-gate
+and git-state readers infer no child action from that unknown mode; independent outer writes, substitutions,
+interpreter checks and textual gates still apply. The shared command walk retains an unread marker, which
+readers such as the merge guard judge under their existing unread-text policies. No inferred child action is
+not a proof of safety, and no script file is opened by this reader.
 The process rules also read `sh -c`, `eval`, and `xargs`. The git hook bypass, attribution, pull request body, extra round
 approval, quota fallback, product feedback answer and post, and merge guard rules read `sh -c`, `eval`, and a heredoc or here-string fed
 to a shell; the last four refuse text piped or scripted into a shell that names the command they guard, such as

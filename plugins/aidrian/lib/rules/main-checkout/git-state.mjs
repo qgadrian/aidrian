@@ -3,7 +3,7 @@
 
 import path from 'node:path';
 
-import { GIT_VALUE_GLOBALS, inlineShellCommand, lexInputs, lexSteps, readGit, readInvocation, readsShellInput, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
+import { GIT_VALUE_GLOBALS, lexInputs, lexSteps, readGit, readInvocation, shellExecution, SUBSTITUTION_DEPTH_LIMIT } from '../../shell-lex.mjs';
 import { cdLead, guardedMain, reason } from './checkout.mjs';
 import { cdChange, directoryChange, moveShell, shellAt, subshells } from './directory-change.mjs';
 import { GIT_ASSIGNMENT, gitFolders, JUDGED, knownChange } from './git-calls.mjs';
@@ -123,7 +123,7 @@ function gitStateChanges(command, state, depth = 0, inherited = []) {
       const inside = here;
       const own = assignmentsOf(segment, invocation);
       if (invocation.program === 'export' || (own.length && !invocation.program)) lineEnv.push(...own);
-      const reads = !inside.skipped && inputs[i].length > 0 && readsShellInput(invocation);
+      const reads = !inside.skipped && inputs[i].length > 0 && shellExecution(invocation).kind === 'stdin';
       const inEnv = reads ? [...lineEnv, ...own] : null;
       for (let n = 0; n < closes && outer.length; n += 1) [here, lineEnv.length] = outer.pop();
       if (!reads) return;
@@ -150,7 +150,8 @@ function gitStateChanges(command, state, depth = 0, inherited = []) {
     if (change) now = stateAfterCd(now, change);
     if (now.skipped) continue;
     // `sh -c`, `bash -c`, `flock … -c`, and a heredoc fed to a shell run their command where the invocation runs.
-    const inner = depth < SUBSTITUTION_DEPTH_LIMIT ? inlineShellCommand(invocation) : null;
+    const mode = shellExecution(invocation);
+    const inner = depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'inline' ? mode.operand.text : null;
     const where = inner === null ? null : stateIn(now, invocation.chdir);
     if (where) found.push(...gitStateChanges(inner, where, depth + 1, [...env, ...assignments]));
     // The assignments in force are copied only for a check that resolves a git call's folder.

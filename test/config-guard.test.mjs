@@ -68,6 +68,39 @@ const verdict = (cwd, input) => {
   return configWriteDenial(input, found, loadConfig(found).config)?.reason ?? null;
 };
 
+test('execution mode and logical ownership reach the config guard independently', async t => {
+  const { dir } = project(t);
+  const body = 'printf x > .aidrian/config.json';
+  const interpreter = 'python3 -c "open(\'.aidrian/config.json\', \'w\').write(\'x\')"';
+  for (const [name, command, denied] of [
+    ['bare minus stdin', `bash - <<'EOF'\n${body}\nEOF`, true],
+    ['bare minus script data', `bash - /dev/null <<'EOF'\n${body}\nEOF`, false],
+    ['terminated script data', `bash -- /dev/null <<'EOF'\n${body}\nEOF`, false],
+    ['explicit stdin before minus', `bash -s - /dev/null <<'EOF'\n${body}\nEOF`, true],
+    ['grouped stdin', `bash -es marker <<'EOF'\n${body}\nEOF`, true],
+    ['unknown mode limit', `bash "$MODE" <<'EOF'\n${body}\nEOF`, false],
+    ['unknown retains outer protection', `bash "$MODE" <<'EOF'\necho ok\nEOF\n${body}`, true],
+    ['detached quoted', `<<'EOF'\n${body}\nEOF\nbash </dev/null`, false],
+    ['second pending detached quoted', `cat <<'A'; <<'B'\nfirst\nA\n${body}\nB\nbash </dev/null`, false],
+    ['second pending detached expanding', `cat <<'A'; <<B\nfirst\nA\n$(${body})\nB\nbash </dev/null`, true],
+    ['logical nested expansion', `cat <<-OUTER\n\t$(cat <<INNER\n\tdata\n\tINNER\n\t${body}\n\t)\nOUTER`, true],
+    ['quoted logical nested data', `cat <<-'OUTER'\n\t$(cat <<INNER\n\tdata\n\tINNER\n\t${body}\n\t)\nOUTER`, false],
+    ['unknown retains outer interpreter', `bash "$MODE"; python3 -c "open('.aidrian/config.json', 'w').write('x')"`, true],
+    ['bare minus interpreter input', `bash - <<'EOF'\n${interpreter}\nEOF`, true],
+    ['bare minus interpreter data', `bash - /dev/null <<'EOF'\n${interpreter}\nEOF`, false],
+    ['terminated interpreter data', `bash -- /dev/null <<'EOF'\n${interpreter}\nEOF`, false],
+    ['explicit stdin interpreter input', `bash -s - /dev/null <<'EOF'\n${interpreter}\nEOF`, true],
+    ['grouped stdin interpreter input', `bash -es marker <<'EOF'\n${interpreter}\nEOF`, true],
+    ['unknown interpreter input limit', `bash "$MODE" <<'EOF'\n${interpreter}\nEOF`, false],
+  ]) {
+    await t.test(name, () => {
+      const answer = verdict(dir, subagent(dir, 'Bash', { command }));
+      if (denied) assert.match(answer ?? '', /sets this project's agent gates/u);
+      else assert.equal(answer, null);
+    });
+  }
+});
+
 test('interpreter input retains quoted second bodies and tab-stripped code independently of shell stdin', async (t) => {
   const { dir } = project(t);
   for (const [name, command, denied] of [

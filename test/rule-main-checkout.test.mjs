@@ -44,6 +44,26 @@ function fixture(t, config = { version: 1, git: { mainCheckout: { guard: true } 
 
 const edit = (file, cwd, tool = 'Edit') => checkTool({ tool_name: tool, tool_input: { file_path: file }, cwd }, { env: ENV });
 
+for (const [mode, reads] of [['-', true], ['- /dev/null', false], ['-- /dev/null', false], ['-s - /dev/null', true], ['-es marker', true], ['"$MODE"', false]]) {
+  test(`independent writer mode ${mode}`, () => {
+    const command = `bash ${mode} <<'EOF'\nrm hidden\nEOF\nrm visible`;
+    assert.deepEqual(bashWrites(command, '/project', { shellInputs: true }).flatMap(row => row.files),
+      reads ? ['/project/hidden', '/project/visible'] : ['/project/visible']);
+    assert.deepEqual(bashWrites(command, '/project').flatMap(row => row.files), ['/project/visible']);
+  });
+}
+
+for (const [name, command, files] of [
+  ['detached', "<<'B'\nrm hidden\nB\nbash </dev/null", []],
+  ['second pending detached', "cat <<'A'; <<'B'\nfirst\nA\nrm hidden\nB\nbash </dev/null", []],
+  ['second pending expanding', "cat <<'A'; <<B\nfirst\nA\n$(rm visible)\nB\nbash </dev/null", ['/project/visible']],
+  ['logical nested expansion', 'cat <<-OUTER\n\t$(cat <<INNER\n\tdata\n\tINNER\n\trm visible\n\t)\nOUTER', ['/project/visible']],
+]) {
+  test(`independent writer input owner ${name}`, () => {
+    assert.deepEqual(bashWrites(command, '/project', { shellInputs: true }).flatMap(row => row.files), files);
+  });
+}
+
 test('shell-input writes are explicit opt-in and retain directory target provenance', () => {
   const command = "env -C /project/sub bash <<'EOF'\nrm a\nEOF\nrm parent";
   assert.deepEqual(bashWrites(command, '/project').map(row => row.files), [['/project/parent']]);
@@ -78,6 +98,13 @@ test('main-checkout guards read ordered heredoc expansion and intentional shell 
     ['tab stripped shell input', "bash <<-'EOF'\n\tgit add -A\n\tEOF", true],
     ['ordinary read', 'git status', false],
     ['ordinary write', 'git add -A', true],
+    ['bare minus git input', "bash - <<'EOF'\ngit add -A\nEOF", true],
+    ['bare minus git data', "bash - /dev/null <<'EOF'\ngit add -A\nEOF", false],
+    ['terminated git data', "bash -- /dev/null <<'EOF'\ngit add -A\nEOF", false],
+    ['explicit stdin git input', "bash -s - /dev/null <<'EOF'\ngit add -A\nEOF", true],
+    ['grouped stdin git input', "bash -es marker <<'EOF'\ngit add -A\nEOF", true],
+    ['unknown git input limit', "bash \"$MODE\" <<'EOF'\ngit add -A\nEOF", false],
+    ['unknown retains outer git action', "bash \"$MODE\" <<'EOF'\necho data\nEOF\ngit add -A", true],
   ]) {
     await t.test(name, () => {
       const answer = check(command, { cwd: repo, env: ENV });

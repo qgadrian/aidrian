@@ -9,6 +9,110 @@ const texts = (line) => lexCommand(line).map((segment) => segment.map((token) =>
 const programOf = (line) => readInvocation(lexCommand(line)[0]).program;
 const argsOf = (line) => readInvocation(lexCommand(line)[0]).args.map((token) => token.text);
 
+for (const [command, kind, index, reason] of [
+  ['echo hello', 'none', null], ['bash', 'stdin', null], ['bash -', 'stdin', null],
+  ['bash --', 'stdin', null], ['bash - /dev/null', 'script', 1],
+  ['bash -- /dev/null', 'script', 1], ['bash -s - /dev/null', 'stdin', null],
+  ['bash -es marker', 'stdin', null], ['bash -s marker', 'stdin', null],
+  ['bash -- -c code', 'script', 1], ['bash - -s code', 'script', 1],
+  ['bash script -c code', 'script', 0], ["bash -c -- ''", 'inline', 2],
+  ["bash -c - 'echo ok'", 'inline', 2], ["bash -c 'echo ok' -", 'inline', 1],
+  ["bash -lc +O extglob -o pipefail -- ''", 'inline', 6],
+  ["bash --noprofile --norc -c 'echo ok'", 'inline', 3],
+  ['bash -c "$BODY"', 'inline', 1], ['flock /tmp/lock -c "$BODY"', 'inline', 1],
+  ['bash "$MODE"', 'unknown', 0, 'dynamic-mode'],
+  ['bash -c', 'unknown', null, 'missing-operand'],
+  ['bash -o', 'unknown', null, 'missing-operand'],
+]) {
+  test(`execution mode and borrowed operand: ${command}`, () => {
+    const invocation = readInvocation(lexCommand(command)[0]);
+    const before = structuredClone(invocation);
+    const mode = shellLex.shellExecution(invocation);
+    assert.equal(mode.kind, kind);
+    assert.equal(mode.operand, index === null ? null : invocation.args[index]);
+    assert.equal(mode.reason, reason);
+    assert.equal(shellLex.readsShellInput(invocation), kind === 'stdin');
+    assert.equal(shellLex.inlineShellOperand(invocation), kind === 'inline' ? mode.operand : null);
+    assert.equal(shellLex.inlineShellCommand(invocation), kind === 'inline' ? mode.operand.text : null);
+    assert.deepEqual(invocation, before);
+  });
+}
+
+for (const carrier of ['sh', 'bash', 'flock /tmp/lock']) {
+  for (const [spelling, dynamic] of [
+    ['"echo \\$HOME"', false], ['"echo $HOME"', true],
+    ['"echo \\`date\\`"', false], ['"echo `date`"', true],
+    ['"echo \\\\$HOME"', true], ["'echo $HOME'", false],
+    ['prefix"\\$HOME"', false], ['$ACTIVE"\\$HOME"', true],
+  ]) {
+    test(`escape provenance ${carrier} ${spelling}`, () => {
+      const invocation = readInvocation(lexCommand(`${carrier} -c ${spelling}`)[0]);
+      const token = shellLex.inlineShellOperand(invocation);
+      assert.equal(token, invocation.args[1]);
+      assert.equal(token.dynamic, dynamic);
+      assert.equal(sourceOf(token), spelling);
+    });
+  }
+}
+
+for (const [prefix, inputs] of [['', [[]]], ["cat <<'A'; ", [['first\n'], []]]]) {
+  test(`detached second or sole input retains its owner: ${prefix}`, () => {
+    const first = prefix ? 'first\nA\n' : '';
+    const line = `${prefix}<<'B'\n${first}rm protected\nB\nbash </dev/null`;
+    assert.deepEqual(lexInputs(line).inputs, inputs);
+    assert.deepEqual(walkCommands(line, '/w').find(row => row.invocation.program === 'bash').inputs, []);
+  });
+  test(`detached expanding second or sole input retains execution: ${prefix}`, () => {
+    const first = prefix ? 'first\nA\n' : '';
+    const line = `${prefix}<<B\n${first}$(rm protected)\nB\nbash </dev/null`;
+    assert.deepEqual(lexSubstitutions(line), ['rm protected']);
+    assert.ok(walkCommands(line, '/w').some(row => row.invocation.program === 'rm'));
+  });
+}
+
+test('logical nested heredoc expansion and public coordinates use their own supplied strings', () => {
+  const nested = 'cat <<INNER\ndata\nINNER\nprintf x > protected\n';
+  const logical = `$(cat <<INNER\ndata\nINNER\nprintf x > protected\n)\n`;
+  const physical = logical.replace(/^/gmu, '\t').slice(0, -1);
+  const line = `echo 🧭; cat <<-OUTER\n${physical}OUTER\ncat <<-OUTER\n${physical.replace(/^\t/gmu, '\t\t')}OUTER`;
+  assert.deepEqual(lexSubstitutions(line), [nested, nested]);
+  const bodies = lexInputs(line).inputs.flat();
+  assert.deepEqual(bodies, [logical, logical]);
+  for (const body of bodies) {
+    const projection = lexPipeline(body);
+    assert.equal(projection.spans[0][0], 0);
+    assert.equal(sourceOf(projection.segments[0][0]), body.trimEnd());
+  }
+  const root = lexPipeline(line);
+  assert.equal(sourceOf(root.segments[0][1]), '🧭');
+  assert.equal(line.slice(...root.spans[0]), 'echo 🧭');
+});
+
+test('unknown mode retains unread evidence without fabricated children or losing outer actions', () => {
+  const rows = walkCommands('bash "$MODE" <<\'EOF\'\nrm hidden\nEOF\nrm visible', '/w');
+  assert.ok(rows.find(row => row.invocation.program === 'bash').unread);
+  assert.deepEqual(rows.filter(row => row.invocation.program === 'rm').map(row => row.invocation.args[0].text), ['visible']);
+  assert.ok(walkCommands('bash "$MODE"', '/w')[0].unread);
+});
+
+test('equal nested logical occurrences remain separate through recursive tab stripping', () => {
+  const body = "cat <<-INNER\n$(printf '🧭')\nINNER\n";
+  const outer = `$(${body})\n`;
+  const physical = tabs => outer.replace(/^/gmu, tabs).slice(0, -tabs.length);
+  const command = `cat <<-A\n${physical('\t')}A\ncat <<-B\n${physical('\t\t')}B`;
+  assert.deepEqual(lexSubstitutions(command), [body, body]);
+  const rows = walkCommands(command, '/w');
+  const prints = rows.filter(row => row.invocation.program === 'printf');
+  assert.equal(prints.length, 2);
+  assert.notEqual(prints[0].segment, prints[1].segment);
+  for (const row of prints) {
+    assert.equal(row.line, "printf '🧭'");
+    assert.equal(sourceOf(row.invocation.args[0]), "'🧭'");
+    assert.deepEqual(lexPipeline(row.line).spans, [[0, row.line.length]]);
+  }
+  assert.deepEqual(lexInputs(command).inputs, [[outer], [outer]]);
+});
+
 for (const [command, index, text, dynamic] of [
   ['sh -c "echo $BODY"', 1, 'echo $BODY', true],
   ['bash -lc "echo $BODY"', 1, 'echo $BODY', true],

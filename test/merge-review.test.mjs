@@ -38,6 +38,13 @@ test('merge guard sees pending-body actions but not quoted data', async (t) => {
     ['quoted shell input', "bash <<A <<'B'\nfirst\nA\ngh pr merge 5\nB", true],
     ['exact delimiter', 'cat <<EOF\n EOF\n# $(gh pr merge 5)\nEOF', true],
     ['tab stripped shell input', "bash <<-'EOF'\n\tgh pr merge 5\n\tEOF", true],
+    ['bare minus shell input', "bash - <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['bare minus script data', "bash - /dev/null <<'EOF'\ngh pr merge 5\nEOF", false],
+    ['terminated script data', "bash -- /dev/null <<'EOF'\ngh pr merge 5\nEOF", false],
+    ['explicit stdin before minus', "bash -s - /dev/null <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['grouped stdin', "bash -es marker <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['unknown retains unread named merge', "bash \"$MODE\" <<'EOF'\ngh pr merge 5\nEOF", true],
+    ['unknown retains outer merge', "bash \"$MODE\" <<'EOF'\necho data\nEOF\ngh pr merge 5", true],
   ]) {
     await t.test(name, () => {
       const answer = run(command);

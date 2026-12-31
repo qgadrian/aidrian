@@ -22,7 +22,7 @@ import { folderOf, GLOB_WORD, globLinksTo, globStarts, linkBelow, linkReaches, l
 import { fileEditOf, isFileEditTool, opaqueShellCommand } from './hosts/index.mjs';
 import { configFiles } from './project.mjs';
 import { bashWrites, canonical, toolTargets } from './rules/main-checkout.mjs';
-import { commandLines, givenCode, inlineShellCommand, interpreterOf, lexInputs, readGit, readInvocation, readsShellInput, shellRedirections, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
+import { commandLines, givenCode, interpreterOf, lexInputs, readGit, readInvocation, shellExecution, shellRedirections, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
 
 // A quoted text with no quote, backslash, `$`, or backtick in it, such as a path.
 const TEXT = String.raw`(?:'[^'"\\$\x60\n]*'|"[^'"\\$\x60\n]*")`;
@@ -657,9 +657,9 @@ function interpretedCode(command) {
       for (const [i, segment] of segments.entries()) {
         checkDeadline();
         const invocation = readInvocation(segment);
-        const inner = depth < SUBSTITUTION_DEPTH_LIMIT ? inlineShellCommand(invocation) : null;
-        if (inner !== null) read(inner, depth + 1);
-        else if (depth < SUBSTITUTION_DEPTH_LIMIT && readsShellInput(invocation)) {
+        const mode = shellExecution(invocation);
+        if (depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'inline') read(mode.operand.text, depth + 1);
+        else if (depth < SUBSTITUTION_DEPTH_LIMIT && mode.kind === 'stdin') {
           for (const body of inputs[i]) read(body, depth + 1);
         }
         const interpreter = interpreterOf(invocation.program);

@@ -66,12 +66,16 @@ export function resetTarget({ rest }) {
 const OVERRIDE_LINE = `To override for an explicit, user-confirmed reason, set ${OVERRIDE}=1 in your own shell before starting the session ` +
   "(agents must never set it on the user's behalf).";
 
+// Every command the advice names is shown bare, so each runs where and as the line ran the reset.
+const WHERE_LINE = 'Run every one of these calls in the folder and with the git options the line gave the reset ' +
+  '(a `cd` or `git -C` before it included), never in the session\'s own checkout unless that is where it ran.';
+
 function reason({ mode, commit }) {
   const ref = word(commit);
   return `Blocked: \`git reset ${mode} ${ref}\` moves the branch to a commit that is not an ancestor of HEAD, ` +
     `so the next commit reverts every change ${ref} has that HEAD lacks. ` +
     `To collapse a branch onto a base that moved, rebase onto it first (\`git rebase ${ref}\`), then run the reset to it as its own call; ` +
-    `or start a new branch from ${ref} and cherry-pick the branch's commits. ${OVERRIDE_LINE}`;
+    `or start a new branch from ${ref} and cherry-pick the branch's commits. ${WHERE_LINE} ${OVERRIDE_LINE}`;
 }
 
 function chainedReason({ mode, commit }) {
@@ -79,7 +83,6 @@ function chainedReason({ mode, commit }) {
   return `Blocked: \`git reset ${mode} ${ref}\` runs after another git command on the same line, which can move HEAD or ${ref} ` +
     'after this check read them, and the next commit would then revert every change the reset leaves out. ' +
     'Split the line at the reset, keeping its order and its conditions: run what came before it, then the reset as its ' +
-    'own call, in the folder and with the git options the line gave it (a \`cd\` or \`git -C\` before it included), ' +
-    'which is checked against the refs as they are, then what came after it only as the line\'s own `&&`, `||`, ' +
-    `or \`;\` would have run it, given how the earlier commands and the reset ended. ${OVERRIDE_LINE}`;
+    'own call, which is checked against the refs as they are, then what came after it only as the line\'s own `&&`, `||`, ' +
+    `or \`;\` would have run it, given how the earlier commands and the reset ended. ${WHERE_LINE} ${OVERRIDE_LINE}`;
 }

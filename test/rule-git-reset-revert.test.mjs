@@ -67,8 +67,11 @@ test('any git command earlier on the line refuses a soft or mixed reset, without
     assert.match(split, /keeping its order and its conditions: run what came before it, then the reset as its own call, .*then what came after it only as the line's own `&&`, `\|\|`, or `;` would have run it/u, line);
     assert.doesNotMatch(split, /after the rest|once the reset succeeded/u, line);
   }
-  // The reset shown is the bare command, so the advice says to run it where the line ran it.
-  assert.match(run('cd /work/other && git fetch && git reset --soft old') ?? '', /in the folder and with the git options the line gave it \(a `cd` or `git -C` before it included\)/u);
+  // Every command the advice names is bare, so each of them, the ones after the reset included, runs where the line ran it.
+  const where = /Run every one of these calls in the folder and with the git options the line gave the reset \(a `cd` or `git -C` before it included\)/u;
+  assert.match(run('cd /work/other && git fetch && git reset --soft old && git commit -m squash') ?? '', where);
+  // The standalone refusal suggests a rebase, which must run in that checkout too.
+  assert.match(check('git -C /work/other reset --soft base', { cwd: REPO, env: {}, git: () => ({ status: 1, stdout: '', stderr: '' }) }) ?? '', where);
   assert.deepEqual(calls, [], 'a chained reset is refused before any git runs');
   // A reset that keeps no files, or names no commit, still runs after another git command.
   for (const reset of ['git reset --hard base', 'git reset -- a', 'git reset']) assert.equal(run(`git fetch && ${reset}`), null, reset);

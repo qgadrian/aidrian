@@ -3802,7 +3802,8 @@ test('a settled idle records the figure its decision priced, from the whole read
   assert.deepEqual([shown.ratio, shown.breakEven, shown.level, shown.context, shown.ceiling], [cost.ratio, cost.breakEven, 'reminded', 200000, null]);
   assert.ok(Date.parse(shown.at) <= Date.now());
   assert.deepEqual(shown.resume, { tokens: 44000, source: 'default', samples: 0 }, 'the B it priced with');
-  assert.equal('shown' in JSON.parse(readFileSync(stopMarkerPath(whole.session, { env: HOOK_ENV }), 'utf8')), false, 'the marker holds no figure');
+  assert.deepEqual(JSON.parse(readFileSync(stopMarkerPath(whole.session, { env: HOOK_ENV }), 'utf8')),
+    { lastRatio: cost.ratio, tokens: 0, compactions: 0, first: 40000 }, 'the marker holds the decision`s keys alone');
   const sample = await costFallback('shown-sample', brokenAfterFirst([serviceReply('msg_a', 40000), serviceReply('msg_b', 100000)]), [costReply('msg_z', 200000)]);
   await sample.idle();
   assert.equal(sent(sample.calls[0]).context_sample.first, 40000, 'the sample path');

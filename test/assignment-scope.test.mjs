@@ -139,6 +139,10 @@ test('the brief guide`s handoff templates keep a state folder holding a space wh
     assert.match(handoffMarkers(bare)[0] ?? '', /fix-a`b-<slice>-<agent>\.json$/u, bare);
   }
   assert.match(section, /Leave them out only when the path itself holds a backtick.*unquoted path stops only at whitespace/u);
+  // The case the guide says no form can write: a path with both a space and a backtick, quoted or not.
+  const both = `${state}/dispatch/fix-a\`b.json`;
+  assert.ok(![`Handoff file: \`${both}\``, `Handoff file: ${both}`].some((line) => handoffMarkers(line)[0] === both));
+  assert.match(section, /No marker can hold a path with both, so pick a branch name without a backtick/u);
 });
 
 // Pins the strict parser: unquoted prose after the marker gives its first word as the path, never skipped to find one.

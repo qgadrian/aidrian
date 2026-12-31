@@ -1750,7 +1750,7 @@ test('the refusal names no judge id, whatever the log holds: a dispatch row name
 
 // ---- the config guard and aidrian check (AC12)
 
-test('a subagent may not set the waiver switch in the local file; the main session may', async (t) => {
+test('a subagent may not write the local file that holds the waiver switch; the main session may', async (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-state-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
   const r = repo(t);
@@ -1767,10 +1767,14 @@ test('a subagent may not set the waiver switch in the local file; the main sessi
   ]) {
     const result = await run(subagent(tool, toolInput));
     assert.equal(result.status, 2, JSON.stringify(toolInput));
-    assert.match(result.stderr, /github\.unattendedWaiver/u);
-    assert.match(result.stderr, /only the main session may let a recorded judge verdict waive the merge guard/u);
+    // A file-edit tool aimed at the file is refused as changing every switch; Bash names the switch it writes.
+    if (tool !== 'Bash') assert.match(result.stderr, /removes \.aidrian\.local\.json, or may, which holds the machine's switches, and only the main session may change the machine's switches/u, JSON.stringify(toolInput));
+    else {
+      assert.match(result.stderr, /github\.unattendedWaiver/u);
+      assert.match(result.stderr, /only the main session may let a recorded judge verdict waive the merge guard/u);
+    }
   }
-  // apply_patch is not applied here: a changed line that names the key, or a value on its own line, is the switch.
+  // Every patch of the file is refused as changing every switch, whatever its lines say.
   const patch = (...lines) => `*** Begin Patch\n*** Update File: ${LOCAL}\n@@\n${lines.join('\n')}\n*** End Patch\n`;
   for (const [name, text] of [
     ['the key on the changed line', patch('-    "unattendedWaiver": { "enabled": false }', '+    "unattendedWaiver": { "enabled": true }')],
@@ -1778,11 +1782,13 @@ test('a subagent may not set the waiver switch in the local file; the main sessi
     ['auto-merge\'s value on its own line', patch('     "autoMerge": {', '-      "enabled" : false', '+      "enabled" : true')],
   ]) {
     const input = subagent('apply_patch', { command: text });
-    assert.ok(machineSwitchWriteDenial(input, findProject(r.dir), { names: { human: 'the owner' } }), name);
-    assert.equal((await run(input)).status, 2, name);
+    assert.match(machineSwitchWriteDenial(input, findProject(r.dir), { names: { human: 'the owner' } })?.reason ?? '', /removes \.aidrian\.local\.json, or may, which holds the machine's switches, and only the main session may change the machine's switches/u, name);
+    const hooked = await run(input);
+    assert.equal(hooked.status, 2, name);
+    assert.match(hooked.stderr, /removes \.aidrian\.local\.json, or may, which holds the machine's switches, and only the main session may change the machine's switches/u, name);
   }
-  assert.equal(machineSwitchWriteDenial(subagent('apply_patch', { command: patch('-  "names": {}', '+  "names": { "human": "x" }') }), findProject(r.dir), { names: { human: 'x' } }), null, 'another key');
-  assert.equal((await run(subagent('Write', { file_path: LOCAL, content: JSON.stringify({ names: { human: 'x' } }) }))).status, 0, 'other local writes run');
+  assert.equal(machineSwitchWriteDenial(subagent('apply_patch', { command: patch('-  "names": {}', '+  "names": { "human": "x" }') }), findProject(r.dir), { names: { human: 'x' } })?.match, `changes ${LOCAL}`, 'another key is refused too');
+  assert.equal((await run(subagent('Write', { file_path: LOCAL, content: JSON.stringify({ names: { human: 'x' } }) }))).status, 2, 'any other local write is refused');
   const { agent_id: _id, agent_type: _type, ...main } = subagent('Write', { file_path: LOCAL, content: on });
   assert.equal((await run(main, spawned)).status, 0, 'the main session may');
 });

@@ -91,48 +91,6 @@ function read(text) {
   return { shape: 'patch', text, files: bothReadings(readings, filesOf), operations: bothReadings(readings, operationsOf), targets: [...targets, ...plain] };
 }
 
-// The text `before` after the update operation whose own lines are `text` (operationsOf), or null when its effect is
-// not certain: a line that is no context, removal, or addition; a hunk that removes or keeps no line, which a host
-// places by rules of its own; an `@@` anchor that no line, or more than one, matches trimmed; or a hunk's old lines not
-// in the text exactly, which a host may still match loosely. An operation with no hunk leaves the text as it was.
-// Each hunk is found at the first exact match at or after the end of the one before, as both hosts look first, and the
-// result ends with a newline, as both write it.
-export function appliedUpdate(before, text) {
-  const body = text.split('\n').slice(1).map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line))
-    .filter((line) => !line.startsWith(MOVE) && trimmed(line) !== '*** End of File');
-  while (body.at(-1) === '') body.pop();
-  const lines = before.split('\n');
-  if (before.endsWith('\n')) lines.pop();
-  const hunks = [];
-  for (const line of body) {
-    if (line.startsWith('@@')) hunks.push({ anchor: trimmed(line.slice(2)), old: [], new: [] });
-    else {
-      if (hunks.length === 0) hunks.push({ anchor: '', old: [], new: [] });
-      const [mark, rest] = [line[0] ?? ' ', line.slice(1)];
-      if (mark === ' ' || mark === '-') hunks.at(-1).old.push(rest);
-      if (mark === ' ' || mark === '+') hunks.at(-1).new.push(rest);
-      if (!' -+'.includes(mark)) return null;
-    }
-  }
-  let cursor = 0;
-  for (const hunk of hunks) {
-    if (hunk.anchor) {
-      // Only one line may match, since the hosts match an anchor exactly first and trimmed after.
-      const found = lines.map((line, i) => (i >= cursor && trimmed(line) === hunk.anchor ? i : -1)).filter((i) => i !== -1);
-      if (found.length !== 1) return null;
-      cursor = found[0] + 1;
-    }
-    if (hunk.old.length === 0) return null;
-    let at = cursor;
-    while (at + hunk.old.length <= lines.length && hunk.old.some((line, i) => lines[at + i] !== line)) at += 1;
-    if (at + hunk.old.length > lines.length) return null;
-    lines.splice(at, hunk.old.length, ...hunk.new);
-    cursor = at + hunk.new.length;
-  }
-  // An operation with no hunk, such as a bare move, keeps the text as it was.
-  return hunks.length ? `${lines.join('\n')}\n` : before;
-}
-
 // A patch's file edit in the shape lib/hosts/index.mjs fileEditOf reads: { shape: 'patch', text, files, operations,
 // targets }, with `targets` every path a section header or a move names, deleted files among them. Every guard of a call
 // asks it, so the last patch is read once; nothing changes what it returns.

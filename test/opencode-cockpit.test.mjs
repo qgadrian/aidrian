@@ -1457,7 +1457,7 @@ const NEW = 'ses_FollowNew';
 const LATER = 'ses_FollowLater';
 // The terminal's own launch folder, the local boundary the snapshot keeps too (atLaunchDirectory).
 const FOLDER = process.cwd();
-function followSetting({ route = { type: 'session', sessionID: OLD }, parentID = null, binary = '/opt/aidrian/bin/aidrian', where = { directory: FOLDER } } = {}) {
+function followSetting({ route = { type: 'session', sessionID: OLD }, parentID = null, binary = '/opt/aidrian/bin/aidrian', where = { directory: FOLDER }, lateRoute = false } = {}) {
   const handlers = new Map();
   const navigations = [];
   const toasts = [];
@@ -1477,7 +1477,7 @@ function followSetting({ route = { type: 'session', sessionID: OLD }, parentID =
       },
     },
     ui: {
-      router: { current: () => view.route, navigate: to => { navigations.push(to); route_(to); } },
+      router: { current: () => view.route, navigate: to => { navigations.push(to); if (lateRoute) view.route = to; else route_(to); } },
       toast: { show: value => toasts.push(value) },
     },
   };
@@ -1527,6 +1527,17 @@ test('a successor that handed off before the screen arrived is followed to the s
   await setting.answer(1, LATER);
   assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }, { type: 'session', sessionID: LATER }]);
   assert.equal(setting.toasts.at(-1).message, 'Handed off: now showing Widget work later.');
+});
+
+test('the route watch hearing of the follow`s own move later cancels nothing', async () => {
+  // The view's route effect may run only after the move, once the lookup for the new session is out.
+  const setting = followSetting({ lateRoute: true });
+  setting.ended();
+  await setting.answer(0, NEW);
+  assert.equal(setting.asks.length, 2);
+  setting.dispose.routed(setting.view.route);
+  await setting.answer(1, LATER);
+  assert.deepEqual(setting.navigations.at(-1), { type: 'session', sessionID: LATER });
 });
 
 test('a session outside this terminal`s launch folder, or in a workspace, is never looked up', () => {

@@ -120,8 +120,8 @@ test('the folder a session calls the command from is named as a cache folder tha
     'the section offers the vendored command without saying that the hooks of that session stay missing');
   assert.match(running, /\.\/plugins\/aidrian\/bin\/aidrian/u,
     'the section names no copy a checkout that vendors the plugin can run instead');
-  assert.match(running, /session guards\]\(#optional-session-guards\) on, not even that runs/u,
-    'the section offers the vendored copy without saying that a guarded session cannot launch it');
+  assert.match(running, /session guards\]\(#optional-session-guards\) on and a blocking route that registered, not even that runs/u,
+    'the section offers the vendored copy without saying that a guarded session cannot launch it, or claims it of a route that never registered');
   // A reader meets the symptom, not the mechanism, so the symptom has to reach the same account: in its own bullet,
   // since the section holds other bullets that link #running-aidrian for other reasons.
   const entry = section('## Troubleshooting').split(/^- /mu).map((text) => text.replaceAll(/\s+/gu, ' '))

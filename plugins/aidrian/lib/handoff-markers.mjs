@@ -60,7 +60,8 @@ import { withLocks } from './jsonl.mjs';
 export { readOwnFile, SESSION_ID };
 
 // How the compact route's `fallback:` line begins when the request may have reached the host, so the session may still
-// compact (handoff-continue.mjs compactInPlace); the session-length reminder names it, so the agent passes that line on.
+// compact (handoff-continue.mjs compactLines); the session-handoff skill's continue step ends the turn on it, and the
+// session-length reminder defers to that step.
 export const MAY_HAVE_COMPACTED = 'the host may have compacted this session';
 // The sentence the background route's `fallback:` line ends with when a session other than this one may own the work:
 // one it started, one it may have started, or a start it cannot rule out (handoff-continue.mjs). The session-handoff

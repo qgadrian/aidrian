@@ -25,6 +25,7 @@ import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import opencode from '../plugins/aidrian/lib/hosts/opencode.mjs';
+import { MAX_BYTES as SERVICE_MAX_BYTES, READ_MS as SERVICE_READ_MS, readServiceUsage } from '../plugins/aidrian/lib/hosts/opencode-service.mjs';
 import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugins/aidrian/lib/hosts/opencode-names.mjs';
 import { HELD_BUDGET_MS } from '../plugins/aidrian/lib/deadline.mjs';
 import { sectionLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
@@ -3741,6 +3742,23 @@ async function fixtureService(t, answer, { record = true } = {}) {
   return { asked, state, file, env: { ...HOOK_ENV, XDG_STATE_HOME: state } };
 }
 
+// The address of a loopback port that was listened on and closed, so nothing answers there: a stopped service.
+async function closedPort() {
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  await new Promise((resolve) => server.close(resolve));
+  return `http://127.0.0.1:${port}`;
+}
+
+// Shortens the service read's own deadline, the one timer of READ_MS the usage reader starts, to 50 ms, and returns
+// what puts it back. Every other timer keeps its own length, the request's own bound included.
+function shortReadDeadline() {
+  const original = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) => original(fn, ms === SERVICE_READ_MS ? 50 : ms, ...rest);
+  return () => { globalThis.setTimeout = original; };
+}
+
 // A finished reply as the service's message route lists it, with its usage and a body the projection must drop.
 const serviceReply = (id, input) => ({ id, type: 'assistant', finish: 'stop', time: { created: 1 },
   model: { providerID: 'local', id: 'probe' }, content: [{ type: 'text', text: 'private-body' }],
@@ -3789,28 +3807,44 @@ test('the service read keeps the route`s ten-second deadline, not the in-process
 // The trigger that works today survives every way the service read answers nothing. Driven through the idle call and
 // the real Stop hook, for the reason the declared-client case above gives. The errored, tokenless reply is the accepted
 // residual of docs/providers/opencode.md: the reader refuses it, so the read answers nothing and only the ceiling fires.
+// The stopped service is a record naming a port nothing listens on. The deadline case shortens only the reader's own
+// ten-second timer, the one setTimeout of READ_MS the read starts, so it runs in milliseconds against a page the
+// service holds; the byte budget is a page one byte past MAX_BYTES. Each `reason` is checked at the reader itself after
+// the idle, so the case fails if its fixture stopped producing the failure it names.
 test('a service read that answers nothing still sends the context sample, and the real ceiling fires on it', { skip: WITHOUT_POSIX }, async (t) => {
+  const tooLarge = { data: [serviceReply('msg_a', 10000)], cursor: { next: null }, pad: 'x'.repeat(SERVICE_MAX_BYTES) };
   const failures = {
     unauthorized: { record: { password: 'not-the-service-password' } },
     'not-found': { answer: () => 404 },
     refused: { answer: () => 500 },
     'errored reply': { answer: () => ({ data: [{ id: 'msg_err', type: 'assistant', finish: 'error', time: { created: 0 } }, serviceReply('msg_a', 10000)], cursor: { next: null } }) },
     'no record': { record: false },
+    stopped: { record: { url: await closedPort() }, asked: 0, reason: 'unreachable' },
+    'past the deadline': { answer: () => ({ page: { data: [serviceReply('msg_a', 10000)], cursor: { next: null } }, delay: 5000 }), deadline: true, reason: 'deadline' },
+    'past the byte budget': { answer: () => tooLarge, reason: 'too-large' },
   };
   const scripts = path.join(PLUGIN, 'scripts');
-  for (const [name, { answer = () => assert.fail('no request'), record = true }] of Object.entries(failures)) {
+  for (const [name, { answer = () => assert.fail('no request'), record = true, asked, deadline = false, reason }] of Object.entries(failures)) {
     const directory = guardedCheckout(`service-failed-${name.replace(/\W/gu, '-')}`);
     writeFileSync(path.join(directory, '.aidrian/config.json'), JSON.stringify({ version: 1, session: { handoff: { maxTokens: 10000 } } }));
     const service = await fixtureService(t, answer, { record: record !== false });
     if (typeof record === 'object') {
       const written = JSON.parse(readFileSync(service.file, 'utf8'));
-      writeFileSync(service.file, JSON.stringify({ ...written, ...record.password && { password: record.password } }));
+      writeFileSync(service.file, JSON.stringify({ ...written, ...record.password && { password: record.password }, ...record.url && { url: record.url } }));
     }
     const reply = { type: 'assistant', id: 'msg_a', finish: 'stop', tokens: { input: 9000, cache: { read: 1000, write: 0 } } };
     const context = fakeContext({ sessions: { ses_failed: { location: { directory } } }, messages: { ses_failed: [reply] } });
     const { calls, idle } = await stopBridge(`service-failed-${name.replace(/\W/gu, '-')}`, { context, spawn: realStop(scripts), scripts, env: service.env });
-    await idle('ses_failed');
-    assert.equal(service.asked.length, record === false ? 0 : 1, `${name}: the service was asked, unless there is none`);
+    const restore = deadline ? shortReadDeadline() : () => {};
+    let askedAtIdle;
+    try {
+      await idle('ses_failed');
+      askedAtIdle = service.asked.length;
+      if (reason) assert.equal((await readServiceUsage('ses_failed', { env: service.env })).reason, reason, `${name}: the fixture fails the read as ${reason}`);
+    } finally {
+      restore();
+    }
+    assert.equal(askedAtIdle, asked ?? (record === false ? 0 : 1), `${name}: the service was asked, unless there is none`);
     assert.equal(sent(calls[0]).usage_lines, undefined, `${name}: a read that answered nothing supplies no lines`);
     assert.deepEqual(sent(calls[0]).context_sample, { tokens: 10000, boundary: null }, `${name}: the sample survives the failed read`);
     assert.match(context.synthetics[0]?.text ?? '', /session-handoff/u, `${name}: and session.handoff.maxTokens fires on it`);

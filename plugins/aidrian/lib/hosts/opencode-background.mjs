@@ -139,7 +139,10 @@ export function startBackground({ session, slug, chain, env, prompt, hold, ident
     return { problem: `the gate could not record the chain floor and unattended mark of the new session ${id}, so no message was sent to it`, uncertain: false };
   }
   const sent = retried(() => serviceCallSync('prompt', { session: id, message, text: prompt }, { env, run, authorize }));
-  // Residual (PR #1450): uncertain keeps no start record; the floor and mark are already filed under id, so the successor stays held, and custody fails closed until both expire at 30 days: no humanPrompt reader lifts them when someone types into it.
+  // Residual (PR #1450): uncertain keeps no start record, so custody, which needs the parent's start record naming the
+  // session (project-run-guard.mjs custody), never moves to it. The floor and mark already filed under id hold the
+  // session for their 30 days each, since no humanPrompt reader lifts the mark when someone types into it, and the kept
+  // launch claim never expires: the Human removes it by hand (docs/handoff.md, Recovering an unresolved start).
   if (!sent.ok) return { problem: `the service did not take the new session's first message (${sent.reason})`, uncertain: !surelyNot(sent) };
   return { id, session: id, name, cwd: place.cwd };
 }

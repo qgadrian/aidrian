@@ -623,8 +623,9 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    ([Claude Code](providers/claude-code.md#prompts-the-human-typed)). A mark that names a project run's issue, one that
    tracks a sandbox proof, and a mark that cannot be read stay, whoever types; so does a pending hold, one that cannot be
    read included, which also holds a session already attended, and keeps one from being recorded attended while it
-   lasts, a hold filed while the hook reads the transcript included. A host whose adapter has no `humanPrompt` keeps the mark for the session's life
-   (`lib/unattended-mark.mjs liftAttended`, `isAttended`).
+   lasts, a hold filed while the hook reads the transcript included. A host whose adapter has no `humanPrompt` never records the session attended, so the
+   mark holds until it expires after 30 days, as every mark does (`MARK_AGE` in `lib/unattended-mark.mjs`,
+   `liftAttended`, `isAttended`).
    A start that surely made nothing, one whose host command never ran or refused the start in a way the host adapter
    knows, such as an untrusted folder, while the listing shows no new session, falls back to the clear route. A start
    whose outcome is unknown, such as one that exited non-zero for any other reason, timed out, was stopped by a signal,

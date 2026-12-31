@@ -50,7 +50,8 @@ Record each verdict with the item's command and `--by product-manager`, never `-
    title with its command and what its `decisions` or `outcomes` list, the same end as an open product choice.
    A fix re-checked `reopened` is owed a re-check again, so another re-check is the way on only while the fix is still
    coming: a finding that is real and deliberately not being fixed in this pull request is accepted unfixed instead,
-   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`.
+   with the item's `accepted` command as `status` prints it, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, the whole `'<why>'` replaced by the
+   reason, shell-quoted as one argument.
    That reason is the record of it, and the comment prints it. Never `confirmed`, which would say a fix holds that
    nobody made. Where the acceptance is the Human's, report it as a decision for them, with that command, and leave
    the draft: no session records it for them.

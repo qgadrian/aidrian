@@ -1647,7 +1647,7 @@ A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, 
 Each of the two is null on every other item.
 A fix waiting for its re-check also gives `accepted`, the one answer that ends it without a fix:
 `answer <PR URL> <item> defer --by <human or product-manager> --reason '<why>'`, null on every other item. It names the
-pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason is filled in.
+pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason, shell-quoted as one argument, takes the place of the whole `'<why>'`.
 It names `--by human` where the team lets the Human alone decide, and wherever the fix-now it would replace is the Human's
 own, which only the Human changes; `--by product-manager` only where the team delegates and the fix-now is not the Human's.
 It records the Human's or a dispatched product manager's ruling, never a blocked session's own, and its words say so.

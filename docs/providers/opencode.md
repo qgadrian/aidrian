@@ -2660,8 +2660,8 @@ temporary home. The loopback model and its connections close even on failure.
   that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
   [notices](#session-hooks-and-what-reaches-the-model) carry one more, which names the folder, the cause, that the
   command, hooks and every skill's `references/` and `steps/` files fail, and the way back below, so the session gets
-  one diagnosis in place of each read failing on its own. With the blocking tool hook registered, it offers the
-  vendored copy below as no way back and says why instead. The notice goes once the folder is back at that path.
+  one diagnosis in place of each read failing on its own. It offers the vendored copy below on the condition that
+  session guards are off or their scripts are still there. The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
   `./plugins/aidrian/bin/aidrian`**, whose wrapper resolves `../lib/cli.mjs` next to its own file and so needs no
   install (`test/bin-wrapper.test.mjs` removes a timestamped folder and asks both copies). With

@@ -79,6 +79,7 @@ function chainedReason({ mode, commit }) {
   return `Blocked: \`git reset ${mode} ${ref}\` runs after another git command on the same line, which can move HEAD or ${ref} ` +
     'after this check read them, and the next commit would then revert every change the reset leaves out. ' +
     'Split the line at the reset, keeping its order and its conditions: run what came before it, then the reset as its ' +
-    'own call, which is checked against the refs as they are, then what came after it only as the line\'s own `&&`, `||`, ' +
+    'own call, in the folder and with the git options the line gave it (a \`cd\` or \`git -C\` before it included), ' +
+    'which is checked against the refs as they are, then what came after it only as the line\'s own `&&`, `||`, ' +
     `or \`;\` would have run it, given how the earlier commands and the reset ended. ${OVERRIDE_LINE}`;
 }

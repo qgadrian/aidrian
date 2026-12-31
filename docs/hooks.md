@@ -3450,11 +3450,16 @@ A path refusal of the turn is asked for first; once each is handed over or sent 
 On Claude Code it folds the turn from the transcript (`lib/transcript-actions.mjs` `turnActions`).
 On a host whose adapter declares no transcript, today Codex and OpenCode, it reads the dispatch log's
 [`call_actions`](dispatch-log.md#call_actions-what-a-shell-call-did-for-the-merge-hand-back-check) rows instead: the
-Bash hook writes one for each shell call of the main session, with the same actions the fold would give that call, and
-both the path refusal and the filing route are read from them. The turn there is every row since the last settled stop
-that ran this check, which writes a watermark, so each refusal is judged once, whether the report handed it over or the
-stop sent it back; a row a stop never judged, because an earlier check sent it back first, a hook caused it, or a
-background task held it, is judged at the next settled stop. OpenCode is verified live on 2.7.0 with a scripted model
+Bash hook writes one for each shell call of the main session, in the project of the call's folder, with the same
+actions the fold would give that call, and both the path refusal and the filing route are read from them. The turn
+there is every row since the last settled stop that ran this check, which writes a watermark, so each batch is judged
+once, whether the report handed it over or the stop sent it back; a row a stop never judged, because an earlier check
+sent it back first, a hook caused it, or a background task held it, is judged at the next settled stop.
+The limits this accepts: the check reports one item and retires the whole batch, so a second route, or a route beside
+a path refusal, is dropped unreported, as is a batch whose final message is blank; a continuation a hook caused can
+finish unchecked, its refusal waiting for a later settled stop of the day; a shell `workdir` in another project files the
+row in that project's log, which this session's stop never reads; and a merge is credited by the whole call's exit, so
+`gh pr merge 12 || echo failed` clears its refusal. OpenCode is verified live on 2.7.0 with a scripted model
 (`scripts/opencode-stop-proof.mjs --handback`). Codex is reached by the same row, by payload fixture only, not live.
 Codex reports no exit for a shell call, so there a merge, a filing or a push is never credited: none clears a refusal or
 a route, and only a later gate answer does. With telemetry off the row is never written, and the check is silent there.

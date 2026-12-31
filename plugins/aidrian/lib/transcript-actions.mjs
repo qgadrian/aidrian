@@ -462,6 +462,8 @@ export function shellActions(command, output, { error = true } = {}) {
     { type: 'tool_use', id: SHELL_CALL_ID, name: SHELL_TOOL, input: { command } },
     { type: 'tool_result', tool_use_id: SHELL_CALL_ID, content: output ?? '', is_error: error === true },
   ] } };
+  // Accepted residual: the merge credit is the whole call's exit, by settleCalls' SHORTCUT, so a fallback that succeeds,
+  // as in `gh pr merge 12 || echo failed`, clears a refusal the failed merge left; it can only clear, never raise, one.
   const [call] = settleCalls(entry, new Map());
   return call ? callActions(call) : [];
 }

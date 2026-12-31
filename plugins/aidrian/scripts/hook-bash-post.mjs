@@ -129,6 +129,8 @@ async function recordShellRows(input, command, project) {
     }
   }
   // No repository and no git call: the merge hand-back check matches gates by pull request alone, as the fold does.
+  // Accepted residual: `project` follows OpenCode's shell `workdir`, while Stop reads the session folder's log, so a
+  // check run in another project's folder is filed there and its refusal is never sent back, one send-back at most.
   if (actions.length) appendEvent(project, config, callActionsRow({ ...base, actions }));
 }
 

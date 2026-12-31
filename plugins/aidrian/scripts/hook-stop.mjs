@@ -287,6 +287,8 @@ async function sharedReads(project, config, input, host) {
   const settled = input.stop_hook_active === false;
   const reviewDue = settled && config.github.reviewLoop === 'auto';
   const judgeDue = settled && judgeBriefDue(config, host);
+  // Accepted residual: a continuation a hook caused can finish unchecked, so its refusal shows only at a later settled
+  // stop of the day's window: a late send-back, or none when no such stop comes.
   const handBackDue = settled && host.capabilities.transcripts !== true;
   if (!reviewDue && !judgeDue && !handBackDue) return null;
   const { projectStore } = await import('../lib/handoff-continue.mjs');
@@ -554,6 +556,8 @@ function checkReason(input, transcript, config, host, review = { announced: null
       const reason = mergeHandBack(input, null, actions, { human: names.human, unread });
       // Judged once: this stop retires the rows it judged, whatever the check answered. A stop a background task holds
       // judged none (mergeHandBack waits for its wake), so it leaves them to that wake's stop.
+      // Accepted residual: the whole batch retires, so a second route, or a route beside a path refusal, that the check
+      // did not report is dropped, as are rows a blank final message left unsent; at most one missed send-back per batch.
       if (handBack && actions === handBack.actions && !backgroundRunning(input)) handBack.retire();
       return reason;
     }],

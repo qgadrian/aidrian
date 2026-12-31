@@ -403,9 +403,10 @@ The row names no repository, as the transcript path filters gates by none, so wr
 that holds several of these, such as `gh pr merge 12 && gh pr merge 13`, writes them all in one row.
 
 **Which exit credits what.** Gate verdicts are what the output printed, whatever the exit. A filing, a push and a
-merge count only when the host reports the call's exit as zero (the adapter's `shellRun` `exitZero`), and, as on the
-transcript path, only from a line whose exit shows the command ran. On OpenCode that is the real exit, so a call that
-exited nonzero, or that OpenCode saw not complete, credits none. Codex reports no exit, so there no filing, push or
+merge count only when the host reports the call's exit as zero (the adapter's `shellRun` `exitZero`). As on the
+transcript path, that is the whole call's exit, not each command's, so a fallback that succeeds, as in
+`gh pr merge 12 || echo failed`, credits the failed merge and clears its refusal. On OpenCode that is the real exit, so
+a call that exited nonzero, or that OpenCode saw not complete, credits none. Codex reports no exit, so there no filing, push or
 merge is ever credited: a refusal or a route stays open until a later gate answer clears it, and can draw one
 send-back the transcript path would not.
 
@@ -415,9 +416,15 @@ later than the session's watermark, and drops a row whole when any action has a 
 command the send-back recommends, so each is held to the grammar the gate's reader gives it. The stop hands the actions
 to the check in log order. The settled stop that runs the check then writes its own time as the watermark, in the
 [continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the check answered, so a
-row is judged once whether its report handed the refusal over or the stop sent it back. A stop an earlier check sent
-back first, a stop a hook caused, and a stop a background task holds judge nothing and leave the rows to the next
-settled stop. An unreadable watermark reads as none, which judges the day's rows again once.
+row is judged once whether its report handed the refusal over or the stop sent it back. The check reports one item, and
+the watermark retires the whole batch, so a second route, or a route beside a path refusal, is dropped unreported, and a
+blank final message retires the rows unsent. A stop an earlier check sent back first, a stop a hook caused, and a stop
+a background task holds judge nothing and leave the rows to the next settled stop, so a continuation a hook caused can
+finish unchecked, and its refusal shows only at a later settled stop, if one comes within the day. An unreadable
+watermark reads as none, which judges the day's rows again once.
+
+A row is filed in the project of the shell call's folder, which an OpenCode shell `workdir` can set to another
+project's, while the stop reads the session folder's log, so a check run in another project is never sent back.
 
 **It fails open.** Every failed read gives no actions and no send-back, and the reader names which failed:
 `telemetry`, `not-a-file`, `unparsable` or `threw`. With `telemetry.enabled` off the row is never written, so on Codex

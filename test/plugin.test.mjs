@@ -2865,7 +2865,7 @@ test('issue-implement\'s In Progress step follows a refused write\'s named read 
   const end = steps.indexOf('## Phase 2', start);
   assert.ok(start >= 0 && end > start, 'the In Progress step, up to Phase 2');
   const step = steps.slice(start, end);
-  assert.match(step, /refuses the write and names a read, call that read once, then write again, by `references\/tracker\.md` in the `knowledge` skill/);
-  assert.match(step, /Never resend the same write unchanged\./);
+  assert.match(step, /refuses the write and names a read, call that read once, then send the write again, by `references\/tracker\.md` in the `knowledge` skill/);
+  assert.match(step, /Never resend the refused write without first making that read\./);
   assert.ok(flat('plugins/aidrian/skills/knowledge/references/tracker.md').includes('call the read tool the refusal names, then write again.'), 'the rule the step points to');
 });

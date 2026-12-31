@@ -431,16 +431,19 @@ export function resolveSelection(forge, refs) {
 }
 
 // `rows` less the nulls, and one entry for rows of the same change request, by the repository and number the forge
-// answered: the first, the newest ref's.
+// answered: the first, the newest ref's, with the `closes` of every row of it, first's first, MAX_CLOSES at most. A
+// forge may read a body under one ref and not another (the GitHub adapter's body budget), so a later row can hold keys
+// the first lacks.
 function distinctRows(rows) {
-  const seen = new Set();
-  return rows.filter((row) => {
-    if (row === null) return false;
+  const kept = new Map();
+  for (const row of rows) {
+    if (row === null) continue;
     const key = JSON.stringify([row.host, row.repo, row.number]);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+    const first = kept.get(key);
+    if (!first) kept.set(key, row);
+    else if (Array.isArray(row.closes)) kept.set(key, { ...first, closes: [...new Set([...(first.closes ?? []), ...row.closes])].slice(0, MAX_CLOSES) });
+  }
+  return [...kept.values()];
 }
 
 // The change requests `refs` resolve to, one entry each (distinctRows), each with the `inherited` of the ref it

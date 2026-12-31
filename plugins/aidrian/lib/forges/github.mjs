@@ -85,8 +85,9 @@ const HEAD_CHANGES = 5;
 // a body is up to MAX_BODY characters, and the 250 a call of 25 branches would ask for could pass gh's stdout ceiling.
 // Refs in order, newest first, each costs the pull requests it asks for, 1 for a number and 2 * HEAD_CHANGES for a
 // branch, and reads bodies while its cost still fits: so every ref of 25 numbers, or the first 3 branches. A ref past it
-// gives the forge's closing references and no body key; the tickets take at most 3 keys a pull request and 10 in all,
-// so the newest refs give them first anyway.
+// gives the forge's closing references and no body key. A branch costs its 10 whether or not it has a pull request, so
+// three branches spend the budget and a fourth ref's ticket is not read; a number ref of the same pull request read
+// under the budget still gives its keys, since shared code merges the `closes` of rows of one pull request.
 // SHORTCUT: a branch's body read covers every pull request of its pages, the pick's and the others', since picking
 // first and reading the pick's body after would need a second call, which the snapshot's one batched read rules out.
 export const MAX_BODY_NODES = 30;

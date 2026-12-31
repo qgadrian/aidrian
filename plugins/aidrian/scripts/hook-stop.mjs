@@ -6,7 +6,7 @@
 // - The announce check (lib/stop-announce.mjs): the turn's last message announces work the AI is about to start, such
 //   as "Starting now unless the Human says otherwise", and stops without starting it. The agent is sent back to do it,
 //   or to ask the Human with the question tool, named as the host's model calls it. It goes second: the Human is waiting
-//   on that work now, and the session-length reminder writes its marker only when it fires, so it fires at the next stop.
+//   on that work now, and the session-length reminder records a firing only when it fires, so it fires at the next stop.
 // - The review-loop check (lib/stop-review-loop.mjs): under config.json `github.reviewLoop` "auto", the turn opened or
 //   updated a draft pull request and ran no review after it, as lib/transcript-actions.mjs turnActions reads the turn since the
 //   Human's last prompt. The agent is sent back to run the `pr-review-loop` skill. It comes third: work the run still
@@ -65,7 +65,10 @@
 //   that session's sample once, whatever the mode (recordResume). The marker's path
 //   is stopMarkerPath's, which `aidrian session snapshot` reads too; it is read no-follow, capped, and only when this user
 //   owns it (fs.mjs readOwnText), and written, only in a counts folder this user owns (ownFolderSync), as a new temporary
-//   file, mode 0600, renamed over it, so no write follows a symlink there.
+//   file, mode 0600, renamed over it, so no write follows a symlink there. On a host that sends samples, each settled
+//   stop that reaches the reminder also records the figure it priced, for the snapshot, in a file of its own beside the
+//   marker (recordShown, lib/session-length.mjs shownPath), written the same way; the marker itself is never rewritten
+//   for it, so no display write can undo a decision another stop recorded.
 // Each check sends a turn back at most once (checkReason), and the merge hand-back check once per refusal.
 // `stop_hook_active` is true on every stop after a turn's first send-back, so on such a stop the checks run only when the
 // turn's last send-back is one of theirs, as the transcript shows it (lib/transcript-actions.mjs SENT_BACK), and only those that
@@ -93,8 +96,8 @@ import { deny, isMain, runHook } from '../lib/hook-io.mjs';
 import { detectHost, humanPrompts } from '../lib/hosts/index.mjs';
 import { findProject } from '../lib/project.mjs';
 import { resultHoldReason } from '../lib/project-run-guard.mjs';
-import { recordResumeSample, resolvedHandoff, resumeState } from '../lib/resume-tokens.mjs';
-import { continuation, foldedReminder, foldUsage, newUsageFold, sampleReminder, stopMarkerPath, stopReminder } from '../lib/session-length.mjs';
+import { recordResumeSample, resumeState, resumeTokens } from '../lib/resume-tokens.mjs';
+import { continuation, foldedReminder, foldedUsage, foldUsage, newUsageFold, sampleReminder, sampleUsage, savedFirst, shownPath, shownStatus, stopMarkerPath } from '../lib/session-length.mjs';
 import { ANNOUNCE_LEAD, announcedWork, QUESTION_TOOL } from '../lib/stop-announce.mjs';
 import { HAND_BACK_LEAD, handBack, INBOX, inboxOwed, MERGE_HAND_BACK_LEAD, mergeHandBack } from '../lib/stop-handback.mjs';
 import { JUDGE_BRIEF_LEAD, judgeBriefDue, judgeBriefOwed } from '../lib/stop-judge-brief.mjs';
@@ -188,18 +191,66 @@ async function stopWithTranscript(input, project, config, host, reader) {
   }
   if (resume) recordResumeSample(state, input.session_id, resume.result);
   if (session.handoff.mode === 'off') return;
-  const handoff = resolvedHandoff(session.handoff, state);
+  // B as resolvedHandoff resolves it, with where it came from, which the recorded figure keeps (recordShown).
+  const resumeCost = resumeTokens(session.handoff, state);
+  const handoff = { ...session.handoff, resumeTokens: resumeCost.tokens };
   const earlier = readOwnText(marker, MARKER_CAP);
-  const decide = fold ? foldedReminder : history ? stopReminder : sampleReminder;
-  const source = fold ?? (history ? usage : input.context_sample);
+  // Usage lines are folded once here, as stopReminder would fold them, so the record below reads the decision's usage.
+  const folded = fold ?? (history ? foldUsage(newUsageFold(), usage) : null);
+  const decide = folded ? foldedReminder : sampleReminder;
+  const source = folded ?? input.context_sample;
   // The route is read only on a stop that fires: on the background route it asks git for the base branch's config.
   const samples = host.capabilities.contextSample === true;
   let reminder = decide(source, handoff, earlier, {}, samples);
-  if (!reminder) return;
-  if (reminder.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id), samples);
-  writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
+  if (reminder?.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id), samples);
+  if (reminder) writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
+  // A host that sends samples has no transcript a status line could price, so the figure this decision read is recorded
+  // for the snapshot to show (docs/handoff.md#the-snapshot). Claude Code and Codex record nothing.
+  if (samples) recordShown(shownPath(input.session_id), { folded, sample: input.context_sample, handoff, resume: resumeCost, decided: reminder?.marker ?? null, earlier });
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
-  if (reminder.reason) deny(reminder.reason);
+  if (reminder?.reason) deny(reminder.reason);
+}
+
+// Records in `file`, beside the marker (shownPath), the figure this stop's decision priced (session-length.mjs
+// shownStatus) and `resume`, the B it priced with and where that came from: from the fold it read, else the one call its
+// sample is priced as, with the first call's context the marker saved, else the sample's own. The level reads the
+// marker as this stop left it: `decided`, the decision's marker, else `earlier`, the text the decision read. A figure
+// that cannot be priced removes an earlier one, so none stays. The last write wins: overlapping stops are not ordered,
+// so the file can briefly hold an older idle's figure until the next idle writes again; only the display reads it
+// (docs/providers/opencode.md#optional-terminal-cockpit). `at` is when the figure was written, display data alone.
+// The marker is only read here, never written. Any throw is swallowed: the record is display data and never changes the
+// stop.
+function recordShown(file, { folded, sample, handoff, resume, decided, earlier }) {
+  try {
+    if (file === null) return;
+    const text = decided ? JSON.stringify(decided) : earlier;
+    let usage = null;
+    if (folded) usage = { ...foldedUsage(folded), boundary: folded.boundary };
+    else if (Number.isSafeInteger(sample?.tokens) && sample.tokens > 0) {
+      const boundary = markerObject(text)?.boundary;
+      usage = { ...sampleUsage(sample, savedFirst(text) ?? sample.first ?? null), compactions: 0, boundary: typeof boundary === 'string' ? boundary : null };
+    }
+    const shown = usage && shownStatus(usage, handoff, text, new Date().toISOString());
+    if (shown) writeMarker(file, `${JSON.stringify({ ...shown, resume })}\n`);
+    else removeMarker(file);
+  } catch {
+    // The decision and its marker stand as written.
+  }
+}
+
+// Removes `file`, only in a folder this user owns alone, as writeMarker writes it.
+function removeMarker(file) {
+  if (ownFolderSync(path.dirname(file))) rmSync(file, { force: true });
+}
+
+// The JSON object a marker's text holds, or null.
+function markerObject(text) {
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 // Only descriptor-reading stages run here, never a check, its effects, or deny/HookExit.

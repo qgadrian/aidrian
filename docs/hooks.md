@@ -2911,8 +2911,8 @@ Its residual is the action named with no actor and no tense of its own, such as 
 the quorum rules": a wait on a dispatched background result reads the same as a wait on one never dispatched, and only
 the turn itself knows which, so what covers that shape is the rule in
 [the working agreement](working-agreement.md#rules-for-every-change), not this check.
-It runs before the session-length reminder, which writes its marker only when it fires, so a reminder due on the same
-stop comes at the next one. A payload without `stop_hook_active` does nothing. `lib/stop-announce.mjs` holds the phrases.
+It runs before the session-length reminder, which records a firing in its marker only when it fires, so a reminder due
+on the same stop comes at the next one. A payload without `stop_hook_active` does nothing. `lib/stop-announce.mjs` holds the phrases.
 
 It runs from the same `hooks.json` entry. Claude Code and OpenCode are verified live. On Codex, the Stop input's
 `stop_hook_active` and `last_assistant_message`, and exit 2 with stderr as the continuation prompt, come from the

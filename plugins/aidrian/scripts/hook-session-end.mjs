@@ -20,7 +20,7 @@ import { readOwnText } from '../lib/fs.mjs';
 import { forgetDenials, sweepHookCounts } from '../lib/lesson-signals.mjs';
 import { findProject } from '../lib/project.mjs';
 import { dropIssueReads } from '../lib/project-issue-text.mjs';
-import { stopMarkerPath } from '../lib/session-length.mjs';
+import { shownPath, stopMarkerPath } from '../lib/session-length.mjs';
 import { NO_READ_LANDED, refusalMarker } from '../lib/tracker-guard.mjs';
 
 const WORKER = path.join(import.meta.dirname, 'session-row.mjs');
@@ -103,14 +103,16 @@ function forgetTrackerRecord(sessionId) {
   }
 }
 
-// Deletes the session-length reminder's marker, at stopMarkerPath's path. A removal that fails, such as of a folder in
-// its place, is ignored, so the hook goes on to the continuation and the session row.
+// Deletes the session-length reminder's marker, at stopMarkerPath's path, and the figure recorded beside it, at
+// shownPath's. A removal that fails, such as of a folder in its place, is ignored, so the hook goes on to the
+// continuation and the session row.
 function removeStopMarker(sessionId) {
-  const marker = stopMarkerPath(sessionId);
-  if (marker === null) return;
-  try {
-    rmSync(marker, { force: true });
-  } catch {
-    // Left for the system to clear: the marker holds display counts only.
+  for (const file of [stopMarkerPath(sessionId), shownPath(sessionId)]) {
+    if (file === null) continue;
+    try {
+      rmSync(file, { force: true });
+    } catch {
+      // Left for the system to clear: the marker holds display counts only, and the figure is display data.
+    }
   }
 }

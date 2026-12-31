@@ -41,6 +41,15 @@ export function stopMarkerPath(sessionId, { env = process.env } = {}) {
 // The same path under the name the project-run guards use.
 export const sessionLengthMarker = stopMarkerPath;
 
+// The file beside the marker that holds the figure the Stop hook last priced, for a display alone (shownStatus):
+// `aidrian-session-length-<session id>.shown`, or null where stopMarkerPath gives none. hook-stop.mjs writes it on a host
+// that sends samples and never rewrites the marker for it, so a display write cannot undo a decision another Stop
+// recorded; `aidrian session snapshot` reads it, and hook-session-end.mjs removes it with the marker.
+export function shownPath(sessionId, options) {
+  const marker = stopMarkerPath(sessionId, options);
+  return marker === null ? null : `${marker}.shown`;
+}
+
 // The fold sessionUsage reads a transcript with, and the usage cache (lib/session-usage-cache.mjs) keeps between reads:
 // { requests, compactions }. `requests` is aggregateUsage's Map of each request's { model, usage } in first-seen order,
 // keyed by its id, or by a Symbol for a line with no id; `compactions` counts the compact_boundary entries.
@@ -305,15 +314,36 @@ export function sampleReminder(sample, handoff, markerText, continuation = {}) {
   // A confirmed change invalidates both the old count and its cost backoff, never the first call's context.
   const marker = reset ? { boundary, tokens: fired, ...(saved === null ? {} : { first: saved }) } : { ...previous, boundary, tokens: fired };
   const lastRatio = !reset && Number.isFinite(previous?.lastRatio) && previous.lastRatio > 0 ? previous.lastRatio : 0;
-  const model = typeof sample.model === 'string' ? sample.model : null;
-  const cost = first === null ? null
-    : handoffCost({ calls: 1, first, last: sample.tokens, model, oneHourCache: false }, { resumeTokens: handoff.resumeTokens });
+  const cost = first === null ? null : handoffCost(sampleUsage(sample, first), { resumeTokens: handoff.resumeTokens });
   const byCost = cost !== null && cost.breakEven !== null && cost.ratio >= nextRatio(handoff.costRatio, lastRatio, handoff.mode);
   const byTokens = ceilingOn && sample.tokens >= tokenCeiling(handoff.maxTokens, fired);
   if (!byCost && !byTokens) return boundary !== known ? { marker, reason: null } : null;
   if (byTokens) marker.tokens = tokensPassed(sample.tokens, handoff.maxTokens, fired);
   if (byCost) marker.lastRatio = cost.ratio;
   return reminder(handoff, marker, byTokens ? sample.tokens : null, byCost ? cost : null, continuation);
+}
+
+// The usage a context sample is priced as: one call from the first call's context `first` to the sample's `tokens`, on
+// the reply's `model` and the 5-minute cache. sampleReminder prices the cost trigger from it, and the Stop hook the
+// figure it records (shownStatus), so both read one shape.
+export const sampleUsage = (sample, first) => ({
+  calls: 1, first, last: sample.tokens, model: typeof sample.model === 'string' ? sample.model : null, oneHourCache: false,
+});
+
+// The figure the Stop hook records for a display after a settled idle, from the usage its decision read, the handoff it
+// decided with, and the marker's text as this stop left it: handoffStatus's { ratio, breakEven, level, nextRatio,
+// context, ceiling }, and `at`, an ISO time. Null with no call or no first call's context, where no ratio is computable;
+// a first measured at 0 is a value, as savedFirst reads it. A fresh session that costs nothing, a first of 0 with a B of
+// 0, under a positive last context makes the ratio positive infinity, which JSON cannot hold: it is recorded as null, an
+// unbounded ratio, at the level handoffStatus gave. The Stop hook passes the marker its firing just wrote, with the
+// ceiling raised past the context, so that level is due even where the token ceiling fired too. Any other ratio
+// that is no finite number, as 0 over a zero baseline gives NaN, has no meaning and records no figure. Display data only: it is kept in its own file (shownPath),
+// which no decision reads.
+export function shownStatus(usage, handoff, markerText, at) {
+  if (!(usage?.calls > 0) || !Number.isSafeInteger(usage.first) || usage.first < 0) return null;
+  const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, markerText);
+  if (!Number.isFinite(ratio) && ratio !== Infinity) return null;
+  return { ratio: ratio === Infinity ? null : ratio, breakEven, level, nextRatio: next, context, ceiling, at };
 }
 
 function reminder(handoff, marker, tokens, cost, continuation) {

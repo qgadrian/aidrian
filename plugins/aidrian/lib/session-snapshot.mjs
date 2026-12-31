@@ -19,6 +19,7 @@ import { forgeFor, servedRepository } from './forges/index.mjs';
 import { isDirectory, samePlace } from './fs.mjs';
 import { GIT_TIMEOUT_MS, killingGit, mainRoot } from './git.mjs';
 import { latestBrief, MARKER_CAP, readArmed, readFrom, readOwnFile, SESSION_ID } from './handoff-markers.mjs';
+import { handoffSegment, isLevel, unboundedRatio } from './handoff-segment.mjs';
 import { HIDDEN } from './hidden-text.mjs';
 import { findProject, unreadableKinds } from './project.mjs';
 import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
@@ -29,7 +30,7 @@ import { isPlanRow, MAX_MEMBERS, PLANS, PLANS_MAX_BYTES } from './session-plan-m
 import { changesSummary, headBranchOf, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
-import { handoffStatus, stopMarkerPath } from './session-length.mjs';
+import { handoffStatus, shownPath, stopMarkerPath } from './session-length.mjs';
 import { cachedSessionUsage } from './session-usage-cache.mjs';
 import { usageLines } from './usage.mjs';
 import { listWorktrees, mergedHeads } from './worktree.mjs';
@@ -165,7 +166,7 @@ function snapshotOf({ cwd, session = null, transcript = null, members = [], tick
   // What the handoff, prs, and tickets sections share: one store listing, one read of each session file and of the
   // remotes, and one of the change requests, for the prs section before the worktrees section spends the budget.
   const links = validId ? sessionLinks({ state, checkouts, maxChain: ctx.config.session.handoff.maxChain, folder, session, cwd, files: ROW_FILES, checks: ROW_CHECKS, unscoped: ROW_UNSCOPED, forge: forgeFor(cwd), git: KILL, io }) : null;
-  if (validId && transcript !== null) section('handoff', () => handoffSection(ctx, links, session, transcript));
+  if (validId) section('handoff', () => (transcript === null ? recordedSection(ctx, links, session) : handoffSection(ctx, links, session, transcript)));
   const forge = forgeBudget(budgetMs);
   const changes = validId ? once(() => sessionChanges(ctx, links, cwd, forge, io)) : null;
   if (changes) section('prs', () => changes().map(shownChange));
@@ -290,12 +291,65 @@ function handoffSection({ config, folder, state, checkouts }, links, session, tr
   };
 }
 
-// The marker's text, or null when there is none. One that is there but no regular file this user owns, under its cap,
-// such as a FIFO or a symlink, throws: the section cannot tell what the hook recorded.
-function stopMarkerText(session) {
-  const file = needed(stopMarkerPath(session));
-  if (!lstatSync(file, { throwIfNoEntry: false })) return null;
-  return needed(readOwnFile(file, { cap: MARKER_CAP })).text;
+// Without a transcript, the figure the Stop hook recorded at the session's last settled idle, on a host that sends
+// context samples, in its own file beside the marker (scripts/hook-stop.mjs recordShown, session-length.mjs shownPath):
+// the same keys as handoffSection's, `resume` the B the figure was priced with as the record keeps it, and `recordedAt`,
+// its time. No file, or a record that fails its checks, is null and no error: nothing recorded yet is no failed read. A
+// file that is no regular file this user owns throws, as the marker's read does. The continuation store is read only
+// once a record is there, so a session with none pays for no read beyond the file's.
+function recordedSection({ config }, links, session) {
+  const shown = recordedFigure(ownText(shownPath(session)));
+  if (shown === null) return null;
+  const handoff = config.session.handoff;
+  const { at, ...numbers } = shown;
+  return {
+    ...numbers, level: handoff.mode === 'off' ? 'quiet' : shown.level, recordedAt: at,
+    ...continuationOf(links, session, handoff.maxChain),
+  };
+}
+
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
+const RESUME_SOURCES = new Set(['config', 'measured', 'default']);
+
+// A recorded B as resumeTokens gives it, { tokens, source, samples }, checked, or null. A measured B may be 0, the
+// median of samples that each measured 0; a configured or default one is positive, as resumeTokens gives them.
+function recordedResume(resume) {
+  if (resume === null || typeof resume !== 'object' || Array.isArray(resume)) return null;
+  const { tokens, source, samples } = resume;
+  const valid = Number.isSafeInteger(tokens) && (tokens > 0 || (tokens === 0 && source === 'measured')) && typeof source === 'string' && RESUME_SOURCES.has(source) &&
+    (source === 'config' ? samples === null : count(samples));
+  return valid ? { tokens, source, samples } : null;
+}
+
+// The record in its documented keys and order, each checked, or null: { ratio, breakEven, level, nextRatio, context,
+// ceiling, resume, at }.
+function recordedFigure(text) {
+  let shown;
+  try {
+    shown = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (shown === null || typeof shown !== 'object' || Array.isArray(shown)) return null;
+  const { ratio, breakEven, level, nextRatio, context, ceiling, at } = shown;
+  const resume = recordedResume(shown.resume);
+  const valid = (unboundedRatio(ratio, level) || (finite(ratio) && ratio >= 0)) && (breakEven === null || finite(breakEven)) && isLevel(level) &&
+    finite(nextRatio) && finite(context) && (ceiling === null || finite(ceiling)) && resume !== null &&
+    typeof at === 'string' && ISO_TIME.test(at);
+  return valid ? { ratio, breakEven, level, nextRatio, context, ceiling, resume, at } : null;
+}
+
+// The marker's text, or null when there is none (ownText).
+const stopMarkerText = (session) => ownText(stopMarkerPath(session));
+
+// The text of the hook's file `file`, or null when there is none. One that is there but no regular file this user owns,
+// under the marker's cap, such as a FIFO or a symlink, throws: the section cannot tell what the hook recorded.
+function ownText(file) {
+  const at = needed(file);
+  if (!lstatSync(at, { throwIfNoEntry: false })) return null;
+  return needed(readOwnFile(at, { cap: MARKER_CAP })).text;
 }
 
 // The continuation store's part, through its read-only readers: { chain, maxChain, continueArmed, lastBrief }. A store
@@ -442,16 +496,6 @@ function forgeBudget(ms) {
   };
 }
 
-// What each handoff level shows: the ratio, then, with a break-even, the fewest whole calls the work left must take
-// for a handoff to be worth it: the first above the break-even. Offer, due, and reminded share their words; the mod's color tells offer from the other two.
-const LEVEL_WORDS = {
-  quiet: (ratio) => ratio,
-  offer: (ratio, worth) => (worth ? `${ratio} · handoff ${worth}` : ratio),
-  ceiling: () => 'handoff now',
-};
-LEVEL_WORDS.due = LEVEL_WORDS.offer;
-LEVEL_WORDS.reminded = LEVEL_WORDS.offer;
-
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
@@ -533,11 +577,8 @@ export function snapshotLine({ handoff, prs, lessons: inbox, decisions, worktree
   const segments = [];
   const unavailable = unavailableSegment(errors);
   if (unavailable) segments.push(unavailable);
-  if (handoff?.ratio > 0) {
-    const worth = handoff.breakEven === null ? '' : `worth it if ${Math.floor(handoff.breakEven) + 1}+ calls left`;
-    const armed = handoff.continueArmed ? ` · armed ${handoff.chain}/${handoff.maxChain}` : '';
-    segments.push(`${LEVEL_WORDS[handoff.level](`${handoff.ratio.toFixed(1)}x`, worth)}${armed}`);
-  }
+  const shown = handoffSegment(handoff);
+  if (shown) segments.push(shown);
   const changes = Array.isArray(prs) ? changesSummary(prs) : '';
   if (changes) segments.push(changes);
   const harness = [

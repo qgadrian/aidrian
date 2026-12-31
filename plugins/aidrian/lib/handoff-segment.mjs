@@ -19,8 +19,9 @@ export const isLevel = (level) => typeof level === 'string' && Object.hasOwn(LEV
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 
 // Whether a null `ratio` is the unbounded one session-length.mjs shownStatus records for a fresh session that costs
-// nothing: positive infinity reaches only the two levels a firing gives, due and ceiling. At any other level a null
-// ratio is no ratio, as JSON spells NaN.
+// nothing, saved at due: an infinite ratio always fires the cost trigger, and a ceiling that fires on the same stop is
+// raised past the context before the level is saved. Ceiling is accepted too, as the other level a firing gives,
+// though the Stop hook saves none there. At any other level a null ratio is no ratio, as JSON spells NaN.
 export const unboundedRatio = (ratio, level) => ratio === null && (level === 'due' || level === 'ceiling');
 
 // The snapshot's `handoff` as one segment, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, or '' with no ratio

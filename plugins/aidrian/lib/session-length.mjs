@@ -335,7 +335,8 @@ export const sampleUsage = (sample, first) => ({
 // context, ceiling }, and `at`, an ISO time. Null with no call or no first call's context, where no ratio is computable;
 // a first measured at 0 is a value, as savedFirst reads it. A fresh session that costs nothing, a first of 0 with a B of
 // 0, under a positive last context makes the ratio positive infinity, which JSON cannot hold: it is recorded as null, an
-// unbounded ratio, at the level handoffStatus gave: due, or ceiling where the token ceiling fires too. Any other ratio
+// unbounded ratio, at the level handoffStatus gave. The Stop hook passes the marker its firing just wrote, with the
+// ceiling raised past the context, so that level is due even where the token ceiling fired too. Any other ratio
 // that is no finite number, as 0 over a zero baseline gives NaN, has no meaning and records no figure. Display data only: it is kept in its own file (shownPath),
 // which no decision reads.
 export function shownStatus(usage, handoff, markerText, at) {

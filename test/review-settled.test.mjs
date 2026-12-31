@@ -1021,6 +1021,9 @@ test(`a ruling on a finding the table accepted above low is weighed again on eac
   assert.ok(!settledEntries(offered).some((each) => each.residual), 'head 3: the line anchors on no finding the table accepted');
   const h5 = await run([], '1\n2\n3\n4\n5\n6\n7\n');
   assert.deepEqual([h5.result.status, held(), gate()], ['received', [], null], 'head 5: nothing holds the merge');
+  // After the hold ended, the line still only describes: the pass input offers it as no bare residual a low repeat may name.
+  const after = inputs.at(-1);
+  assert.deepEqual([after.acceptedResiduals, settledEntries(after).filter((each) => each.residual)], [[], []], 'head 5: the line is no accepted residual and anchors nothing');
   r.setBody(body([]));
   const h6 = await run([], '1\n2\n3\n4\n5\n6\n7\n8\n');
   assert.deepEqual([h6.result.status, held(), gate()], ['received', [], null], 'head 6: the body dropped the line, and nothing holds the merge');

@@ -389,18 +389,22 @@ function anchoredResiduals(state, listed, residuals) {
   })));
 }
 
-// The body's residuals that may waive a repeat: `residuals` without each line that names a raised finding (namedBy over
-// raisedOf) the finding index holds, by title and file, as accepted by the table above low (tableHeld). Such a line only
-// describes that residual, which is weighed again on each later head (#836): it anchors nothing and is no bare residual
-// either, so no waiver of any severity takes the hold's place. Null stays null: an agent pass reads no residuals.
+// The body's residuals that may waive a repeat: `residuals` without each line that names a finding the finding index
+// holds, by title and file, as accepted by the table above low (tableHeld), read among the raised findings (namedBy over
+// raisedOf, those index entries added), so a line stays filtered after a covering pass ends the hold and the pass record
+// drops the finding. Such a line only describes that residual, which is weighed again on each later head (#836): it
+// anchors nothing and is no bare residual either, so no waiver of any severity takes the hold's place. Null stays null:
+// an agent pass reads no residuals.
 export function waivingResiduals(state, residuals) {
   if (!Array.isArray(residuals)) return residuals;
-  const reweighed = new Set(Object.values(isObject(state?.index) ? state.index : {}).filter((entry) => isObject(entry) && tableHeld(entry)).map(where));
+  const held = Object.values(isObject(state?.index) ? state.index : {}).filter((entry) => isObject(entry) && tableHeld(entry) && trim(entry.title) && trim(entry.file));
+  const reweighed = new Set(held.map(where));
   if (!reweighed.size) return residuals;
-  const raised = raisedOf(state);
-  // Known limits, accepted in the pull request: once a covering pass ends the hold, its line can pass as a bare residual
-  // and waive a low repeat; and an above-low body waiver an earlier version recorded in place of a table hold is not
-  // released here, but stays an ended waiver while its line remains.
+  const known = raisedOf(state);
+  const seen = new Set(known.map(where));
+  const raised = [...known, ...held.filter((entry) => !seen.has(where(entry)) && Boolean(seen.add(where(entry))))];
+  // Known limit, accepted in the pull request: an above-low body waiver an earlier version recorded in place of a table
+  // hold is not released here, but stays an ended waiver while its line remains.
   return residuals.filter((text) => !namedBy(text, raised).some((each) => reweighed.has(where(each))));
 }
 

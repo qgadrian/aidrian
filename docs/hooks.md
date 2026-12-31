@@ -3297,9 +3297,9 @@ merge it could still clear. The reason names the route's command, built from the
 kind, the pull request's number, `--security`, an owner/name `--repo`, and a full-SHA `--head`) and never copied from
 the output, since a call's output can hold another command's line. A `--repo` that is no owner/name gives no route.
 The route counts only from a call that runs one command alone, an `aidrian pr auto-merge` with `--check` and `--json`
-whose output goes to no file. Its verdict must be for the pull request that command named, and in the repository of its
-`--repo` when it names one. Any other call's refusal keeps no route: it leaves an earlier route standing, and its
-send-back recommends no filing.
+whose output goes to no file. Its verdict must be for the pull request that command named; the repository comes from
+the gate's own JSON. Any other call's refusal keeps no route: it leaves an earlier route standing, and its send-back
+recommends no filing.
 It also names the rule it keeps:
 the `orchestration` skill's `references/review-rules.md` § Disposition actions, where fixing and another round, or the
 filing route, come first and the hand-over last.

@@ -54,22 +54,19 @@ function runsGate({ invocation }) {
   return words?.[0]?.text === 'pr' && words[1]?.text === 'auto-merge';
 }
 
-// The gate a call's filing route may come from, { pr, repo }, or null: a call that runs one command alone, an
+// The gate a call's filing route may come from, { pr }, or null: a call that runs one command alone, an
 // `aidrian pr auto-merge` with `--check` and `--json` whose standard output goes to no file, so that the result's
-// standard output is the gate's and no other command's. `pr` is the pull request it was given, null for none; `repo` its
-// `--repo` as filingTarget reads it. Any other call's output may hold another command's line, which must not choose
-// the filing a send-back recommends.
+// standard output is the gate's and no other command's. `pr` is the pull request it was given, null for none. Any
+// other call's output may hold another command's line, which must not choose the filing a send-back recommends.
 function routeSource(steps) {
   const [only] = steps;
   if (steps.length !== 1 || !runsGate(only) || writesStdout(only)) return null;
   const words = aidrianArgs(only.invocation).map(({ text }) => text);
-  return words.includes('--check') && words.includes('--json') ? { pr: aidrianTarget(only), repo: filingTarget(only).repo } : null;
+  return words.includes('--check') && words.includes('--json') ? { pr: aidrianTarget(only) } : null;
 }
-// Whether a verdict's route counts: from that one gate, for the pull request it named, and in the repository its
-// `--repo` named, when it named one. A route that does not is dropped, and its refusal kept as one printed plain
-// (unrouted), which leaves a route standing and recommends none.
-const routeHolds = (source, { pr, route }) => source !== null && source.pr === pr && source.repo !== undefined
-  && (source.repo === null || source.repo === route.repo);
+// Whether a verdict's route counts: from that one gate, and for the pull request it named. A route that does not is
+// dropped, and its refusal kept as one printed plain (unrouted), which leaves a route standing and recommends none.
+const routeHolds = (source, { pr }) => source !== null && source.pr === pr;
 const unrouted = ({ route, ...verdict }) => ({ ...verdict, plain: true });
 
 // The filing a walked command runs, `aidrian pr file-residuals` or `aidrian pr file-findings`, as its kind, or null.

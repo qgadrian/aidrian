@@ -24,6 +24,7 @@ import { summaryContext } from '../lib/summary-context.mjs';
 // It imports node: built-ins and its own folder, so it loads in OpenCode's Bun and under `node --test` alike.
 
 import { Buffer } from 'node:buffer';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
 import { idleContext, lastAssistantText, markOf, modelIdentity, READ_MS, readsOf, sessionCall, skipped } from './call.mjs';
@@ -84,9 +85,15 @@ async function start(runner, event, { root, agent, cwd }) {
   return verdict.context;
 }
 
-function noticeParts({ notices }) {
-  return notices.length ? [systemPart(notices.join('\n'), 'notice')] : [];
+// The bridge's notices, and one more while the installed copy's bin/ folder is gone from disk. This module stays in
+// memory when a cache cleaner removes OpenCode's package cache under a running session, so it is the one part of the
+// plugin left to name that cause; without it each `aidrian` call and each skill reference read fails on its own.
+function noticeParts({ notices, bin }) {
+  const all = typeof bin === 'string' && path.isAbsolute(bin) && !existsSync(bin) ? [...notices, goneNotice(bin)] : notices;
+  return all.length ? [systemPart(all.join('\n'), 'notice')] : [];
 }
+
+const goneNotice = (bin) => `aidrian's installed copy is gone from disk (${path.dirname(bin)}), as a cache cleaner removes OpenCode's package cache, so in this session the aidrian command, its hooks, and every skill's references/ and steps/ files fail to run or read. Only those files back at that exact path reach this session; after opencode service restart a fresh session loads the plugin anew. A checkout that vendors the plugin runs ./plugins/aidrian/bin/aidrian for the command alone. Until then, report whatever needed the plugin's files as unverified.`;
 
 export function noticeHook(runner) {
   return settle((event) => addParts(event, noticeParts(runner)));

@@ -614,6 +614,27 @@ test('with no Node found, setup registers no route hook, traces off once, and gi
   assert.deepEqual(context.reads, [], 'no start, so no session read');
 });
 
+test('once the installed copy`s bin/ folder is removed under a running setup, every request carries one notice naming the cause and the way back, until it is restored', async () => {
+  const bin = path.join(ROOT, 'evicted-copy', 'bin');
+  mkdirSync(bin, { recursive: true });
+  const context = fakeContext();
+  await setup(context, { spawn: fakeSpawn().spawn, env: ENV, node: null, bin });
+  const systemOf = async (hook) => {
+    const request = { sessionID: 'ses_main', system: [{ type: 'text', text: 'OpenCode' }], messages: [] };
+    await context.hooks[hook](request);
+    return request.system.slice(1).map((part) => part.text).join('\n');
+  };
+  assert.doesNotMatch(await systemOf('context'), /gone from disk/u, 'no such notice while the folder is there');
+  rmSync(path.dirname(bin), { recursive: true });
+  for (const hook of ['context', 'compaction']) {
+    const text = await systemOf(hook);
+    assert.ok(text.includes(`gone from disk (${path.dirname(bin)})`), hook);
+    assert.match(text, /installed copy is gone from disk .*cache cleaner.*references\/ and steps\/.*exact path.*opencode service restart/su);
+  }
+  mkdirSync(bin, { recursive: true });
+  assert.doesNotMatch(await systemOf('context'), /gone from disk/u, 'restored at the same path, the notice goes');
+});
+
 test('the payload holds no turn_id, and its opencode mark is an object: app.version when a string, and the info the leaf read', async () => {
   const cases = [[APP, { version: '2.4.0', info: {} }], [undefined, { info: {} }], [{ ...APP, version: 24 }, { info: {} }], [{ name: 'opencode' }, { info: {} }], [null, { info: {} }]];
   for (const [app, mark] of cases) {

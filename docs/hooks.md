@@ -3002,7 +3002,9 @@ and the send-back names it by number. The record differs from the fold in four w
 - It is not turn-relative. A row lives a day, and the [continuation object](#the-continuation-object) bounds it to one
   send-back, in a note of its own, `draft-<session>.json`, so the draft is named once and not at every later stop.
 - What closes it is a review command (`aidrian pr review` or `aidrian pr await-review`) of that pull request, or of no
-  pull request named, or a merge of it, after the row. A dispatch never closes it. A `pr-review-loop` skill run counts
+  pull request named, or a merge of it, after the row, in the same repository: one the command names by `--repo`, `-R`
+  or a pull request URL, else the checkout's origin. A dispatch never closes it. A shell call holding more than one
+  draft create, edit, review or merge records nothing, so it neither opens nor closes a draft. A `pr-review-loop` skill run counts
   through the review command it runs, because no shell call shows the skill.
   Where the host reports no exit status, as Codex does not, a merge closes nothing, and neither does a review that
   wrote its output to a file: only a review's printed JSON does.

@@ -366,18 +366,23 @@ mint one. It gates, blocks and grants nothing.
 | Row | Fields | Written for |
 | --- | --- | --- |
 | `draft_opened` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | A `gh pr create --draft` call that ended with no error the host reports. `pr` is the pull request its output links, or `null` when the output links none or several. `repo` is the linked repository, or else the checkout's origin, as `owner/name`. |
-| `draft_settled` | `ts`, `session_id`, `main_thread`, `how`, `pr` | `how: "review"` for an `aidrian pr review` or `aidrian pr await-review` call that printed its JSON, and `how: "merge"` for a `gh pr merge` that merged. `pr` is the pull request, or `null` for one the call does not name. |
+| `draft_settled` | `ts`, `session_id`, `main_thread`, `how`, `repo`, `pr` | `how: "review"` for an `aidrian pr review` or `aidrian pr await-review` call that printed its JSON, and `how: "merge"` for a `gh pr merge` that merged. `repo` is the repository the command names by `--repo`, `-R` or a pull request URL, or else the checkout's origin, as `owner/name`. `pr` is the pull request, or `null` for one the call does not name. |
+
+A shell call that holds more than one draft create, edit, review or merge writes neither row, because its one output
+cannot say which command did what.
 
 `main_thread` is `false` when the host named an agent for the call. Such a row names nothing.
 
-**What closes it.** A `draft_settled` row of the same session's main thread, later in the log, of the same pull request
-or of none named. A `dispatch` row never closes it: a draft owes a review of that pull request, and a dispatch of
+**What closes it.** A `draft_settled` row of the same session's main thread, later in the log, of the same repository,
+and of the same pull request or of none named. A `dispatch` row never closes it: a draft owes a review of that pull request, and a dispatch of
 anything else proves none.
 
 **How the stop reads it.** `lib/dispatch-owed.mjs` `draftObligation` reads it over the same bounded window the
 `dispatch_owed` reader uses, by the same rules: the newest open row of the session not yet told, a day at most, of this
 checkout's repository. The stop hands it to the check as the turn's one draft. The send-back records it in the
 [continuation object](hooks.md#the-continuation-object)'s `draft-<session>.json`, so the check names it once.
+Only the note's entries of drafts still open count against its cap of eight, and an entry of a settled draft is dropped
+at the next write, so drafts already reviewed never hold back the reminder for a new one.
 A `draft_opened` row with no number, and nothing settled after it, makes the reader answer that its read failed
 (`unnumbered`) instead of reporting that no draft is owed. It names no draft either way. The read fails open in the
 same cases `dispatch_owed`'s does.

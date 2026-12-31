@@ -1,6 +1,6 @@
 // The draft half of the review-loop check on a host that reads no transcript (docs/hooks.md#review-loop-check): the
-// Bash rule that sees a draft `gh pr create` records a `draft_opened` row in the dispatch log, a review command or a
-// merge of that pull request records a `draft_settled` row, and the Stop hook reads the open row where no transcript is
+// Bash rule that sees a draft `gh pr create` records a `draft_opened` row in the dispatch log, a printed review result
+// of that pull request records a `draft_settled` row, and the Stop hook reads the open row where no transcript is
 // folded. The stall is reproduced through both real hooks on OpenCode and Codex payloads, which carry no transcript.
 
 import '../scripts/test-state.mjs';
@@ -21,6 +21,8 @@ const STOP = path.join(PLUGIN, 'hook-stop.mjs');
 const POST = path.join(PLUGIN, 'hook-bash-post.mjs');
 const URL = 'https://github.com/acme/widgets/pull/12';
 const QUIET = { status: 0, stdout: '', stderr: '' };
+// A review result as `aidrian pr review` prints it (lib/review/run.mjs finish): its status, pull request and repository.
+const printed = (pr, repo = 'acme/widgets') => JSON.stringify({ status: 'none_needed', pr, repo }, null, 2);
 
 // A project checkout whose origin is acme/widgets, with its state folder and the dispatch log in it.
 function project(t, { telemetry } = {}) {
@@ -68,7 +70,7 @@ test('a draft opened on a host with no transcript, and no review after it, is se
 test('a review command of that pull request closes it, and an unrelated dispatch does not', async (t) => {
   const p = project(t);
   await p.draft('ses_reviewed');
-  await p.shell('ses_reviewed', 'aidrian pr review 12', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
+  await p.shell('ses_reviewed', 'aidrian pr review 12', printed(12));
   assert.deepEqual(await p.stop('ses_reviewed'), QUIET, 'a review of #12 after the draft');
 
   await p.draft('ses_dispatched');
@@ -77,37 +79,48 @@ test('a review command of that pull request closes it, and an unrelated dispatch
   assert.equal((await p.stop('ses_dispatched')).status, 2, 'a dispatch is no review of the draft');
 
   await p.draft('ses_elsewhere');
-  await p.shell('ses_elsewhere', 'aidrian pr review 13', JSON.stringify({ status: 'none_needed', pr: 13 }, null, 2));
+  await p.shell('ses_elsewhere', 'aidrian pr review 13', printed(13));
   assert.equal((await p.stop('ses_elsewhere')).status, 2, 'a review of another pull request');
 
-  await p.shell('ses_before', 'aidrian pr review 12', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
+  await p.shell('ses_before', 'aidrian pr review 12', printed(12));
   await p.draft('ses_before');
   assert.equal((await p.stop('ses_before')).status, 2, 'a review before the draft');
 });
 
-test('a review or a merge of the same number in another repository settles no draft here', async (t) => {
+test('a printed review of the same number in another repository settles no draft here', async (t) => {
   const p = project(t);
   const owedHere = { obligation: { kind: 'draft', pr: 12, head: null }, unread: null };
   await p.draft('ses_repos');
-  await p.shell('ses_repos', 'aidrian pr review 12 --repo acme/other', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
-  assert.deepEqual(p.read('ses_repos'), owedHere, 'a review of acme/other#12');
-  await p.shell('ses_repos', 'gh pr merge 12 -R acme/other --squash', '');
-  assert.deepEqual(p.read('ses_repos'), owedHere, 'a merge of acme/other#12 by -R');
-  await p.shell('ses_repos', 'gh pr merge https://github.com/acme/other/pull/12 --squash', '');
-  assert.deepEqual(p.read('ses_repos'), owedHere, 'a merge of acme/other#12 by its URL');
-  await p.shell('ses_repos', 'aidrian pr review 12 --repo acme/widgets', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
+  await p.shell('ses_repos', 'aidrian pr review 12 --repo acme/other', printed(12, 'acme/other'));
+  assert.deepEqual(p.read('ses_repos'), owedHere, 'a review result of acme/other#12');
+  await p.shell('ses_repos', 'aidrian pr review 12', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
+  assert.deepEqual(p.read('ses_repos'), owedHere, 'a result that prints no repository settles nothing');
+  await p.shell('ses_repos', 'aidrian pr review 12 --repo acme/widgets', printed(12));
   assert.deepEqual(p.read('ses_repos'), { obligation: null, unread: null }, 'a review of acme/widgets#12 settles it');
 });
 
-test('a shell call holding more than one draft create, edit, review or merge records nothing', async (t) => {
+test('a shell call holding more than one draft create or printed review records nothing', async (t) => {
   const p = project(t);
   await p.shell('ses_compound', 'aidrian pr review 12 && gh pr create --draft --title t --body-file b.md',
-    `${JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2)}\n${URL}\n`);
+    `${printed(12)}\n${URL}\n`);
   assert.equal(existsSync(p.log) && readFileSync(p.log, 'utf8').includes('ses_compound'), false, 'no row at all');
   await p.draft('ses_compound');
-  await p.shell('ses_compound', 'gh pr edit 13 --title t && aidrian pr review 12', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
+  await p.shell('ses_compound', 'aidrian pr review 12 && aidrian pr review 13', `${printed(12)}\n${printed(13)}`);
   assert.deepEqual(p.read('ses_compound'), { obligation: { kind: 'draft', pr: 12, head: null }, unread: null },
-    'a review inside a compound call settles nothing either');
+    'two printed reviews in one call settle nothing either');
+});
+
+test('a merge, and a review whose output went to a file, settle nothing, and a preview or help opens nothing', async (t) => {
+  const p = project(t);
+  const owed = { obligation: { kind: 'draft', pr: 12, head: null }, unread: null };
+  await p.shell('ses_preview', 'gh pr create --draft --dry-run --title t --body-file b.md', `Would have created a pull request\n${URL}\n`);
+  await p.shell('ses_preview', 'gh pr create --draft --help', `${URL}\n`);
+  assert.equal(existsSync(p.log) && readFileSync(p.log, 'utf8').includes('ses_preview'), false, 'a preview or help opens nothing');
+  await p.draft('ses_merged');
+  await p.shell('ses_merged', 'gh pr merge 12 --squash', '✓ Squashed and merged pull request acme/widgets#12\n');
+  assert.deepEqual(p.read('ses_merged'), owed, 'a merge that succeeded settles nothing');
+  await p.shell('ses_merged', 'aidrian pr review 12 > r.json', '');
+  assert.deepEqual(p.read('ses_merged'), owed, 'a review whose output went to a file settles nothing');
 });
 
 test('drafts told of and then settled never use up the note: a ninth draft after eight is still sent back', async (t) => {
@@ -116,7 +129,7 @@ test('drafts told of and then settled never use up the note: a ninth draft after
     await p.draft('ses_batch', `https://github.com/acme/widgets/pull/${pr}\n`);
     const told = await p.stop('ses_batch');
     assert.match(told.stderr, new RegExp(`The draft owed a review: #${pr}\\.`, 'u'));
-    await p.shell('ses_batch', `aidrian pr review ${pr}`, JSON.stringify({ status: 'none_needed', pr }, null, 2));
+    await p.shell('ses_batch', `aidrian pr review ${pr}`, printed(pr));
   }
   await p.draft('ses_batch', 'https://github.com/acme/widgets/pull/9\n');
   const ninth = await p.stop('ses_batch');
@@ -162,7 +175,7 @@ test('a subagent\'s draft names nothing at its root session\'s stop, and a creat
   assert.equal(readFileSync(p.log, 'utf8').includes('ses_failed'), false);
 });
 
-test('on Codex, whose output is one string with no exit code, a failed merge settles nothing and a printed review does', async (t) => {
+test('on Codex, whose output is one string with no exit code, a draft is sent back once and a printed review settles it', async (t) => {
   const p = project(t);
   const codex = { CLAUDECODE: '', OPENCODE: '' };
   const session = '01a1f000-0000-7000-8000-00000000c0de';
@@ -174,15 +187,12 @@ test('on Codex, whose output is one string with no exit code, a failed merge set
     model: 'gpt-5.5', permission_mode: 'default', cwd: p.dir, hook_event_name: 'Stop', stop_hook_active: false,
     last_assistant_message: 'Done.' }) });
   await shell('gh pr create --draft --title t --body-file b.md', `Creating draft pull request\n\n${URL}\n`);
-  await shell('gh pr merge 12 --squash', 'X Pull request acme/widgets#12 is not mergeable: the base branch policy prohibits the merge.\n');
-  await shell('aidrian pr review 12 > r.json', '');
-  assert.deepEqual(p.read(session), { obligation: { kind: 'draft', pr: 12, head: null }, unread: null },
-    'a merge or a review to a file whose exit Codex does not report settles nothing');
+  assert.deepEqual(p.read(session), { obligation: { kind: 'draft', pr: 12, head: null }, unread: null });
   const first = await stop();
   assert.equal(first.status, 2);
   assert.match(first.stderr, /The draft owed a review: #12\./u);
   assert.deepEqual(await stop(), QUIET, 'told once');
-  await shell('aidrian pr review 12', JSON.stringify({ status: 'none_needed', pr: 12 }, null, 2));
+  await shell('aidrian pr review 12', printed(12));
   assert.deepEqual(p.read(session), { obligation: null, unread: null }, 'a printed review settles it');
 });
 

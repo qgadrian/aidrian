@@ -358,24 +358,23 @@ read could not read.
 
 The [PostToolUse hook for Bash](hooks.md#session-ledger) writes these two rows, only on a host whose adapter declares
 `transcripts: false`, today Codex and OpenCode. They are the draft half of the [review-loop check](hooks.md#review-loop-check)
-there, since no transcript can be folded for it. It reads each call by the transcript fold's own rules
-(`lib/transcript-actions.mjs` `shellCall`), so the two agree on what counts as a draft and what counts as a review.
+there, since no transcript can be folded for it. It reads each call with `lib/transcript-actions.mjs` `shellCall`.
 Like `dispatch_owed`, a row's one effect is one Stop send-back, and any session that can write the state folder can
 mint one. It gates, blocks and grants nothing.
 
 | Row | Fields | Written for |
 | --- | --- | --- |
-| `draft_opened` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | A `gh pr create --draft` call that ended with no error the host reports. `pr` is the pull request its output links, or `null` when the output links none or several. `repo` is the linked repository, or else the checkout's origin, as `owner/name`. |
-| `draft_settled` | `ts`, `session_id`, `main_thread`, `how`, `repo`, `pr` | `how: "review"` for an `aidrian pr review` or `aidrian pr await-review` call that printed its JSON, and `how: "merge"` for a `gh pr merge` that merged. `repo` is the repository the command names by `--repo`, `-R` or a pull request URL, or else the checkout's origin, as `owner/name`. `pr` is the pull request, or `null` for one the call does not name. |
+| `draft_opened` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | A `gh pr create --draft` call, never one with `--dry-run` or `--help`, that ended with no error the host reports. `pr` is the pull request its output links, or `null` when the output links none or several. `repo` is the linked repository, or else the checkout's origin, as `owner/name`. |
+| `draft_settled` | `ts`, `session_id`, `main_thread`, `repo`, `pr` | Each review result an `aidrian pr review` or `aidrian pr await-review` call printed, with the `repo` and `pr` that result names itself. A result that names no repository writes none. A merge, and a review whose output went to a file, write none. |
 
-A shell call that holds more than one draft create, edit, review or merge writes neither row, because its one output
+A shell call that holds more than one draft create or printed review writes neither row, because its one output
 cannot say which command did what.
 
 `main_thread` is `false` when the host named an agent for the call. Such a row names nothing.
 
-**What closes it.** A `draft_settled` row of the same session's main thread, later in the log, of the same repository,
-and of the same pull request or of none named. A `dispatch` row never closes it: a draft owes a review of that pull request, and a dispatch of
-anything else proves none.
+**What closes it.** A `draft_settled` row of the same session's main thread, later in the log, of the same repository
+and pull request. Neither a merge nor a `dispatch` row closes it: a draft owes a review of that pull request, so a
+merged draft costs at most one extra reminder.
 
 **How the stop reads it.** `lib/dispatch-owed.mjs` `draftObligation` reads it over the same bounded window the
 `dispatch_owed` reader uses, by the same rules: the newest open row of the session not yet told, a day at most, of this

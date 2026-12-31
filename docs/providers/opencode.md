@@ -6038,8 +6038,8 @@ On OpenCode 2.6.7 the skill description run printed
   cannot start it. Only the step kind (`dispatch` or `running`), pull request number
   and commit cross into the hook for this check.
   Merge hand-back still requires a turn transcript ([payload fields](#payload-fields)).
-  The draft half reads the `draft_opened` row that the Bash hook writes for a draft `gh pr create`, and a review command
-  of that pull request closes it ([review-loop check](../hooks.md#review-loop-check)).
+  The draft half reads the `draft_opened` row that the Bash hook writes for a draft `gh pr create`, and a printed review
+  result of that pull request closes it ([review-loop check](../hooks.md#review-loop-check)).
   This is verified by fixture through both hooks and has no live reading. Child task ownership and report-only handoff checks have
   [live coverage](#hooks) with optional session guards.
 - With optional session guards, a Bash rule that needs an answer the Human gave through the question tool, such as the

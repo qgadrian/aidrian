@@ -2992,24 +2992,23 @@ hand-back check on the report ([Send-backs per turn](#send-backs-per-turn)).
 
 On Claude Code the draft check folds the transcript (`lib/transcript-actions.mjs` `turnActions`), as above.
 On a host whose adapter declares `transcripts: false`, today Codex and OpenCode, nothing folds a turn, so the draft
-comes from a record instead: the [PostToolUse hook for Bash](#session-ledger) reads each shell call by the fold's own
-rules (`shellCall`) and appends a
+comes from a record instead: the [PostToolUse hook for Bash](#session-ledger) reads each shell call
+(`lib/transcript-actions.mjs` `shellCall`) and appends a
 [`draft_opened`](dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft) row for a
-draft `gh pr create`, and a `draft_settled` row for a review command or a merge of a pull request. A settled stop reads
+draft `gh pr create`, and a `draft_settled` row for each review result a review command printed. A settled stop reads
 the newest open `draft_opened` row of the session (`lib/dispatch-owed.mjs` `draftObligation`) as the turn's one draft,
 and the send-back names it by number. The record differs from the fold in four ways:
 
 - It is not turn-relative. A row lives a day, and the [continuation object](#the-continuation-object) bounds it to one
   send-back, in a note of its own, `draft-<session>.json`, so the draft is named once and not at every later stop.
-- What closes it is a review command (`aidrian pr review` or `aidrian pr await-review`) of that pull request, or of no
-  pull request named, or a merge of it, after the row, in the same repository: one the command names by `--repo`, `-R`
-  or a pull request URL, else the checkout's origin. A dispatch never closes it. A shell call holding more than one
-  draft create, edit, review or merge records nothing, so it neither opens nor closes a draft. A `pr-review-loop` skill run counts
-  through the review command it runs, because no shell call shows the skill.
-  Where the host reports no exit status, as Codex does not, a merge closes nothing, and neither does a review that
-  wrote its output to a file: only a review's printed JSON does.
-- Only a `gh pr create --draft` is a draft. A `gh pr edit` after a `pr-write` run is none here, because the skill run
-  that makes it one is no shell call.
+- Only a printed review result closes it: the JSON an `aidrian pr review` or `aidrian pr await-review` printed after
+  the row, matched by the repository and pull request number that result names itself. A merge never closes it, nor
+  does a review whose output went to a file, nor a dispatch, so a merged draft costs at most one extra reminder.
+  A `pr-review-loop` skill run counts through the review command it runs, because no shell call shows the skill.
+  A shell call holding more than one draft create or printed review records nothing, so it neither opens nor closes a
+  draft.
+- Only a `gh pr create --draft` is a draft, and never one with `--dry-run` or `--help`. A `gh pr edit` after a
+  `pr-write` run is none here, because the skill run that makes it one is no shell call.
 - A draft create whose output links no pull request writes a row with no number. The reader then answers that its read
   failed (`unnumbered`) and names no draft, rather than reporting that no draft is owed. The same holds when telemetry
   is off, when the log is no regular file, when the window does not parse, and when the read throws. A row a day old,

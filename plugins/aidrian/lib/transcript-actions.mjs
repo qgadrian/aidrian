@@ -322,39 +322,28 @@ function settleCalls(entry, calls) {
   return settled;
 }
 
-// What one shell call did, for a hook that sees the call and has no transcript to fold it from, by the very rules
-// settleCalls reads a transcript's call by: `{ draft, opened, pull, looped, merged }`, or null for a call none of them
-// counts. `draft` is a draft create that ended with no error, `opened` one whose output links a pull request, `pull`
-// that pull request, `looped` the pull requests its review commands reviewed, and `merged` those its merges merged.
-// `error` is whether the call ended in an error, as far as the host says: unknown reads as none.
-// A call holding more than one such command (a draft create, an edit, a review or a merge) is null too: its one output
-// cannot say which command did what, and a missed reminder costs less than a wrong one. `repo` is the repository the
-// one command names itself, by `--repo`/`-R` or a pull request URL, as written; null where it names none, and
-// undefined where the shell fills it in.
-const DRAFT_RELEVANT = (walked) => createsDraft(walked) || editsPr(walked) || runsReview(walked) || mergeTarget(walked) !== null;
+// What one shell call did, for a hook that sees the call and has no transcript to fold it from:
+// `{ draft, opened, pull, reviewed }`, or null for a call that does neither. `draft` is a draft `gh pr create` that is
+// no preview (`--dry-run`) and no help, and ended with no error as far as the host says (unknown reads as none);
+// `opened` whether its output links a pull request, and `pull` that pull request. `reviewed` are the review results an
+// `aidrian pr review` or `aidrian pr await-review` printed, each `{ repo, pr }` as the result itself prints them: a
+// review whose output went elsewhere prints none and settles nothing, and no merge ever settles a draft.
+// A call holding a create beside a printed review, or more than one of either, is null: its one output cannot say which
+// command did what, and a missed reminder costs less than a wrong one.
+const PRINTED_REVIEW = /"status"\s*:\s*"([a-z_]+)"\s*,\s*"pr"\s*:\s*(\d+)\s*,\s*"repo"\s*:\s*"([^"\s]+)"/gu;
+const createsOpening = ({ segment }) => {
+  const call = readPrCall(segment);
+  return call?.subcommand === 'create' && call.draft && !call.dryRun && !call.help;
+};
 export function shellCall(command, output, { error = false } = {}) {
-  const relevant = matching(command, DRAFT_RELEVANT);
-  if (relevant.length > 1) return null;
-  const calls = new Map();
-  settleCalls({ message: { content: [{ type: 'tool_use', id: 'call', name: SHELL_TOOL, input: { command } }] } }, calls);
-  const [call] = settleCalls({ message: { content: [{ type: 'tool_result', tool_use_id: 'call', content: output, is_error: error }] } }, calls);
-  return call ? { draft: call.draft && call.ran, opened: call.opened, pull: call.pull, looped: call.looped, merged: call.merged,
-    repo: relevant.length ? namedRepo(relevant[0]) : null } : null;
-}
-
-// The repository a walked command names itself, as shellCall's `repo`: the last `--repo`, `-R` or `--repo=` value, else
-// a pull request URL among its words.
-function namedRepo({ invocation }) {
-  const gh = invocation.program === 'gh';
-  const words = gh ? invocation.args ?? [] : aidrianArgs(invocation) ?? [];
-  let repo = null;
-  for (let at = 0; at < words.length; at += 1) {
-    const { text, dynamic } = words[at];
-    const value = text === '--repo' || (gh && text === '-R') ? words[(at += 1)] : text.startsWith('--repo=') ? { text: text.slice(7), dynamic } : null;
-    if (value) repo = value;
-    else if (repo === null && /^https?:\/\/\S+\/pull\/\d+\/?$/u.test(text)) repo = { text, dynamic };
-  }
-  return repo === null ? null : repo.dynamic ? undefined : repo.text;
+  const creates = matching(command, createsOpening).length;
+  const reviewing = matching(command, runsReview).length;
+  const reviewed = reviewing ? [...withoutCommand(output ?? '', command).matchAll(PRINTED_REVIEW)]
+    .filter((match) => REVIEW_STATUS_SET.has(match[1])).map((match) => ({ repo: match[3], pr: Number(match[2]) })) : [];
+  const relevant = creates + (reviewed.length ? reviewing : 0);
+  if (relevant !== 1) return null;
+  const opened = creates === 1 && !error && PR_URL.test(output ?? '');
+  return { draft: creates === 1 && !error, opened, pull: opened ? onePull(urlPulls(output)) : null, reviewed };
 }
 
 // The exits of a review that stopped on a question only the Human answers: human_required (9) and extension_ask (11)

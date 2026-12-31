@@ -46,8 +46,8 @@ test('the hosts whose draft check reads its own record are exactly the hosts tha
   assert.deepEqual(named[1].split(/, | and /u).sort(), [...recorded].sort());
   assert.match(scope, /appends a \[`draft_opened`\]/u);
   // What the record does not cover, which a session on those hosts must not read as covered.
-  assert.match(scope, /A dispatch never closes it\./u);
-  assert.match(scope, /Only a `gh pr create --draft` is a draft\. A `gh pr edit` after a `pr-write` run is none here/u);
+  assert.match(scope, /A merge never closes it, nor does a review whose output went to a file, nor a dispatch/u);
+  assert.match(scope, /Only a `gh pr create --draft` is a draft, and never one with `--dry-run` or `--help`\. A `gh pr edit` after a `pr-write` run is none here/u);
   // And what carries the obligation beyond the record: the project's rule, and the one command every host runs.
   assert.match(scope, /What obliges the session beyond that is the project's own rule and the line \[`aidrian pr checks`\]/u);
 });

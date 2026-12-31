@@ -259,24 +259,24 @@ export function judgeBriefObligation(project, config, session, { now = Date.now(
 // The two rows of the draft half of the review-loop check, for a host that reads no transcript
 // (docs/dispatch-log.md#draft_opened-and-draft_settled-when-a-shell-call-opens-or-settles-a-draft). The Bash rule that
 // sees a draft `gh pr create` appends `draft_opened`, with the pull request its output links, or `pr: null` where the
-// output links none, which is a failed read and never "no draft". `draft_settled` is a review command of a pull request,
-// or a merge of it, by the same rule, with `pr: null` for one it cannot name. No dispatch closes a draft: what a draft
-// owes is a review of that pull request, and a dispatch of anything else proves none (issue #1426's ruling).
+// output links none, which is a failed read and never "no draft". `draft_settled` is a review result an `aidrian pr
+// review` or `aidrian pr await-review` printed, with the repository and pull request the result itself names. Neither a
+// merge nor a dispatch closes a draft: what a draft owes is a review of that pull request (issue #1426's ruling).
 // `main_thread` is whether the host named no agent for the call, as owedRow's is.
 export const draftOpenedRow = ({ ts, session, mainThread, repo, pr }) =>
   ({ event: 'draft_opened', ts, session_id: session, main_thread: mainThread, repo, pr });
-export const draftSettledRow = ({ ts, session, mainThread, how, repo, pr }) =>
-  ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, how, repo, pr });
+export const draftSettledRow = ({ ts, session, mainThread, repo, pr }) =>
+  ({ event: 'draft_settled', ts, session_id: session, main_thread: mainThread, repo, pr });
 
 const mainRowOf = (row, event, session) => row?.event === event && row.session_id === session && row.main_thread === true;
-// A settle of the draft's own repository, as `owner/name`, and of its pull request or of none named.
+// A printed review of the draft's own repository, as `owner/name`, and pull request.
 const settles = (row, session, repo, pr) => mainRowOf(row, 'draft_settled', session)
-  && typeof row.repo === 'string' && repoName(row.repo) === repo && (row.pr === null || row.pr === pr);
+  && typeof row.repo === 'string' && repoName(row.repo) === repo && row.pr === pr;
 
 // The draft an open `draft_opened` row of `session` names, as `{ obligation, unread }`, by the rules owedObligation
 // answers by: the newest row still owed that the session has not been told of, as `{ kind: 'draft', pr, head: null }`;
 // none for a row of another session, of a subagent, of another repository, a day old, outside the bounded tail, or
-// with a `draft_settled` row of its pull request, or of none named, after it; and every failed read named, never passed
+// with a `draft_settled` row of its repository and pull request after it; and every failed read named, never passed
 // off as "nothing owed". Its own failed read is 'unnumbered': a draft create whose output linked no pull request,
 // with nothing settled after it, answered only where no numbered draft is owed.
 export function draftObligation(project, config, session, { now = Date.now(), tail = TAIL_BYTES, seen = () => false,

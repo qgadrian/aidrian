@@ -85,9 +85,8 @@ if (isMain(import.meta.url)) await runHook(handle);
 
 // The draft rows of the call, on a host whose transcript the Stop hook does not read, where they are the only record of
 // a draft a turn opened (lib/dispatch-owed.mjs draftObligation, docs/hooks.md#review-loop-check): a host that reads its
-// transcript folds the turn instead, and gets none. The call is read by the transcript fold's own rules
-// (lib/transcript-actions.mjs shellCall), so the two cannot disagree on what a draft or a review is. The repository is
-// the one a link names, else the project's origin; the Stop hook drops a row of any other repository.
+// transcript folds the turn instead, and gets none. The call is read by lib/transcript-actions.mjs shellCall. An
+// opening's repository is the one its link names, else the project's origin; the Stop hook drops a row of any other.
 async function recordDrafts(input, command, project) {
   const host = detectHost({ input });
   if (host.capabilities?.transcripts === true) return;
@@ -95,12 +94,7 @@ async function recordDrafts(input, command, project) {
   const output = host.shellOutput?.(input.tool_response)?.output ?? '';
   const { shellCall } = await import('../lib/transcript-actions.mjs');
   const call = shellCall(command, output, { error: run?.exitNonzero === true });
-  // What settles a draft is read as a failed call wherever the host cannot say the call exited 0, as Codex cannot: a
-  // merge then settles nothing, nor does a review that wrote its output to a file, and only a review's printed JSON
-  // still counts. A settle the record cannot stand behind would silence the one reminder this row exists for.
-  const known = run?.exitZero === true || run?.exitNonzero === true;
-  const settled = known ? call : shellCall(command, output, { error: true });
-  if (!call || (!call.draft && !settled.looped.length && !settled.merged.length)) return;
+  if (!call) return;
   const [{ loadConfig }, { appendEvent, stamp }, { draftOpenedRow, draftSettledRow }, { GIT_TIMEOUT_MS }, { originRepo, repoName }] = await Promise.all([
     import('../lib/config.mjs'), import('../lib/dispatch-log.mjs'), import('../lib/dispatch-owed.mjs'),
     import('../lib/git.mjs'), import('../lib/remotes.mjs'),
@@ -113,12 +107,12 @@ async function recordDrafts(input, command, project) {
     return (url ? repoName(url) : null) ?? originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' });
   };
   if (call.draft) appendEvent(project, config, draftOpenedRow({ ...base, repo: linked(), pr: call.opened ? call.pull : null }));
-  // A settle carries the repository its command names, else the checkout's origin, so a review or a merge of another
-  // repository's pull request of the same number settles no draft here. One the shell fills in settles nothing.
-  if (settled.repo === undefined) return;
-  const settles = () => (settled.repo ? repoName(settled.repo) : originRepo(project, { timeout: GIT_TIMEOUT_MS, killSignal: 'SIGKILL' }));
-  for (const pr of settled.looped) appendEvent(project, config, draftSettledRow({ ...base, how: 'review', repo: settles(), pr }));
-  for (const pr of settled.merged) appendEvent(project, config, draftSettledRow({ ...base, how: 'merge', repo: settles(), pr }));
+  // A settle is the repository and pull request a printed review result names itself, so nothing is inferred from the
+  // command's words, and a result that names neither settles nothing.
+  for (const { repo, pr } of call.reviewed) {
+    const name = repoName(repo);
+    if (name) appendEvent(project, config, draftSettledRow({ ...base, repo: name, pr }));
+  }
 }
 
 // The check-run rows of a finished call, appended to the session's record: all of them in the project of the call's

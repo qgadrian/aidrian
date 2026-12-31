@@ -1499,11 +1499,12 @@ record holds a finding above `low` the table accepted, as its listing or as a re
 `aidrian pr auto-merge` refuses and the merge waits for the Human, as it would for that finding open at the cap, and no
 judge's waiver at the round cap stands ([config.md](config.md#when-it-is-on)). A `low` one lets it through.
 A review step that runs the pass again and returns nothing of it ends the hold of a listing. A ruling on it is weighed
-again on each later head by a pass whose files include the finding's, or that has no file list, rather than carried:
+again on each later head by a pass whose files include the finding's, or a full pass with no file list (a delta pass
+with none covers only the files its range changed, and none when git cannot read that range), rather than carried:
 the pass input gives it among `priorFindings` as a context copy with nothing that settles, as it gives an ended waiver,
 so a review that no longer reports it ends the hold, and a report of it is a new finding the table rules on afresh,
 which holds again when the table accepts it above `low`. A pass over other files only, such as a delta that merged the
-base branch, cannot weigh it, so it carries the ruling as before and its silence ends nothing. This holds whether or not
+base branch or a push that changed only other files, cannot weigh it, so it carries the ruling as before and its silence ends nothing. This holds whether or not
 the body lists the residual: its line settles no repeat of the finding at any severity ([Reviewers](#reviewers)), so no
 waiver takes the hold's place. A ruling marked security is carried as before, so only a security pass's
 release ends its hold.

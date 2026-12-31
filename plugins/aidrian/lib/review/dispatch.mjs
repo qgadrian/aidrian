@@ -262,6 +262,9 @@ export function passInput(s, pass, stage) {
   } : {};
   const visualChecklist = visual?.checklist ? { path: visual.checklist, text: fileAt(root, baseTip, visual.checklist.split('#')[0]) } : null;
   const residuals = waivingResiduals(state, passResiduals(s, pass));
+  // The files whose findings this pass can weigh again (recordSettled): its file list, else every file on a full pass,
+  // else those a delta's range changed, or none when git cannot read that range, so its silence ends no hold.
+  const covered = files ?? (from === base ? null : (s.delta?.(from) ?? []).map((change) => change.file));
   return {
     ...split,
     // A merge's resolutions are the whole review: a pass of every changed file reads only the resolved ones. A bounded
@@ -278,9 +281,7 @@ export function passInput(s, pass, stage) {
     botComments: s.botComments ?? null,
     ...(merged ? { baseMerged: { base: merged.base, from, earlierBase: merged.earlierBase, merges: merged.merges, rolledBack: (merged.rolledBack ?? []).filter((file) => files.includes(file)) } } : {}),
     // Only the ids listed to this pass show: the only ones a finding it returns may take.
-    // Known limit, accepted in the pull request: a delta pass with no file list counts as covering every file, so a push
-    // to another file can end a medium hold while the problem remains.
-    priorFindings: residuals ? [...contextFindings(earlier, listed), ...recordSettled(state, prior, residuals, files)] : earlier.map((finding) => idCopy(finding, listed)),
+    priorFindings: residuals ? [...contextFindings(earlier, listed), ...recordSettled(state, prior, residuals, covered)] : earlier.map((finding) => idCopy(finding, listed)),
     ...(residuals ? { acceptedResiduals: residuals } : {}),
     ...(scope ? { remerge: head } : {}),
     // An invariant is a claim about the whole change, so a delta pass still judges its flows from the merge base:

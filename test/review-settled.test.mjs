@@ -1030,6 +1030,26 @@ test(`a ruling on a finding the table accepted above low is weighed again on eac
 });
 }
 
+test('a delta review with no file list weighs a table-accepted ruling again only when its range changed the finding\'s file (#836)', async (t) => {
+  // process-proof: coverage comes from the real range git reads between the pushed heads
+  const r = repo(t, body([]), { maxReviewRounds: 9 });
+  const { run, inputs } = scripted(t, r);
+  const { held } = holder(r);
+  const repeat = { ...TABLED, title: 'Same key twice', already_ruled: TABLED.title };
+  const [{ id }] = (await run([{ ...TABLED, already_ruled: '' }], '1\n2\n3\n')).record.list;
+  assert.deepEqual([(await run([repeat], '1\n2\n3\n4\n')).record.ruled.map((each) => each.ruled_id), held()], [[id], [id]], 'head 2: repeated, the ruling holds');
+  // Head 3 changes only src/b.js: the delta pass reviews that file alone, so its silence says nothing of src/a.js.
+  r.add('src/b.js', 'b\n');
+  const h3 = await run([]);
+  const delta = inputs.at(-1);
+  assert.deepEqual([delta.context, delta.files], ['delta', null], 'head 3: a delta pass with no file list');
+  assert.deepEqual([h3.result.status, held()], ['received', [id]], 'head 3: a range that left src/a.js alone keeps the hold');
+  assert.deepEqual(offeredCarried(delta).map((each) => [each.already_ruled, each.accepted_by]), [[TABLED.title, 'table']], 'head 3: the ruling is carried as settled');
+  // Head 4 changes src/a.js: the delta covers the file, and a review that no longer reports it ends the hold.
+  const h4 = await run([], '1\n2\n3\n4\n5\n');
+  assert.deepEqual([inputs.at(-1).context, h4.result.status, held()], ['delta', 'received', []], 'head 4: a range over src/a.js weighs it again and ends the hold');
+});
+
 test('recordSettled offers a ruling the table accepted above low as context to weigh again, and keeps every other ruling settled (#836)', () => {
   const ruling = { title: 'Same key twice', file: 'src/a.js', line: 3, severity: 'medium', already_ruled: TABLED.title, from: 'prior', settled_severity: 'medium', accepted_by: 'table', ruled_id: 'R1-1' };
   const offered = (each) => {

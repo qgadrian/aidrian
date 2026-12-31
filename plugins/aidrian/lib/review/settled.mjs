@@ -443,7 +443,8 @@ export function raisedOf(state, listed = listedOf(state)) {
 // absent: while any pass lists a finding of that title in that file, in any state, that finding governs (accepted at its
 // severity now, or not at all). A finding ruled on a residual is not carried: the residual settles it again while the
 // body lists it, and stops when the body drops it. Nor is a ruling that holds the merge because the table accepted its
-// finding above low (tableHeld), on a pass whose `files` cover its file or that has no file list: it is weighed again
+// finding above low (tableHeld), on a pass whose `files` cover its file or that has no file list (passInput gives a
+// delta pass the files its range changed): it is weighed again
 // instead. At most MAX_SETTLED, each title, file, and severity once, an
 // anchored residual apart (anchoredResiduals, after them): the cut takes only the accepted and carried entries, never an
 // anchor. After them, outside the cap, the waivers above low no longer offered and those rulings, as context copies

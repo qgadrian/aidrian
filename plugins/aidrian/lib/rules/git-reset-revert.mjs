@@ -78,5 +78,6 @@ function chainedReason({ mode, commit }) {
   const ref = word(commit);
   return `Blocked: \`git reset ${mode} ${ref}\` runs after another git command on the same line, which can move HEAD or ${ref} ` +
     'after this check read them, and the next commit would then revert every change the reset leaves out. ' +
-    `Run the reset as its own call, after the rest, so it is checked against the refs as they are. ${OVERRIDE_LINE}`;
+    'Keep the order: run the commands before the reset first, then the reset as its own call, which is checked against ' +
+    `the refs as they are, then any commands after it, once the reset succeeded. ${OVERRIDE_LINE}`;
 }

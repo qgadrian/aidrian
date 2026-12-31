@@ -129,6 +129,38 @@ test('an append to an existing write-only file still lands', { skip: (process.pl
   assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"id":2}\n');
 });
 
+// The write-only retry keeps the first open's discipline: a named pipe whose read-write open is refused is opened
+// write-only without waiting, and refused as no regular file. A reader holds the pipe open, so a retry that lost
+// O_NONBLOCK fails on its flags here rather than hanging the suite, and the write lands nowhere.
+test('an append whose read-write open is refused retries write-only, without waiting, and still refuses a named pipe', { skip: process.platform === 'win32' && `${SKIP_REQUIRES}named pipes` }, (t) => {
+  const file = tempFile(t);
+  mkdirSync(path.dirname(file), { recursive: true });
+  // process-proof: only a real FIFO in the filesystem shows the retry's open and its descriptor's type.
+  const made = spawnSync('mkfifo', [file], { encoding: 'utf8' });
+  assert.equal(made.status, 0, made.stderr);
+  const reader = fs.openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
+  const asked = [];
+  const { openSync } = fs;
+  t.mock.method(fs, 'openSync', function open(...args) {
+    if (args[0] !== file) return openSync.apply(this, args);
+    asked.push(args[1]);
+    if ((args[1] & constants.O_RDWR) !== 0) throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+    return openSync.apply(this, args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    fs.closeSync(reader);
+  });
+  assert.throws(() => appendRow(file, { id: 1 }), (error) => error.code === 'ENOTREG');
+  assert.equal(asked.length, 2, JSON.stringify(asked));
+  const retry = asked[1];
+  assert.ok((retry & constants.O_WRONLY) !== 0 && (retry & constants.O_RDWR) === 0, `retry flags ${retry}`);
+  assert.ok((retry & constants.O_NONBLOCK) !== 0, `the write-only retry opens without O_NONBLOCK: flags ${retry}`);
+  assert.equal(fs.readSync(reader, Buffer.alloc(16)), 0, 'nothing was written to the pipe');
+});
+
 test('appends from concurrent processes all land, one per line', async (t) => {
   const file = tempFile(t);
   const jsonl = pathToFileURL(path.resolve(import.meta.dirname, '../plugins/aidrian/lib/jsonl.mjs')).href;

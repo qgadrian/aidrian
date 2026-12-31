@@ -41,6 +41,15 @@ export function stopMarkerPath(sessionId, { env = process.env } = {}) {
 // The same path under the name the project-run guards use.
 export const sessionLengthMarker = stopMarkerPath;
 
+// The file beside the marker that holds the figure the Stop hook last priced, for a display alone (shownStatus):
+// `aidrian-session-length-<session id>.shown`, or null where stopMarkerPath gives none. hook-stop.mjs writes it on a host
+// that sends samples and never rewrites the marker for it, so a display write cannot undo a decision another Stop
+// recorded; `aidrian session snapshot` reads it, and hook-session-end.mjs removes it with the marker.
+export function shownPath(sessionId, options) {
+  const marker = stopMarkerPath(sessionId, options);
+  return marker === null ? null : `${marker}.shown`;
+}
+
 // The fold sessionUsage reads a transcript with, and the usage cache (lib/session-usage-cache.mjs) keeps between reads:
 // { requests, compactions }. `requests` is aggregateUsage's Map of each request's { model, usage } in first-seen order,
 // keyed by its id, or by a Symbol for a line with no id; `compactions` counts the compact_boundary entries.
@@ -324,27 +333,12 @@ export const sampleUsage = (sample, first) => ({
 // The figure the Stop hook records for a display after a settled idle, from the usage its decision read, the handoff it
 // decided with, and the marker's text as this stop left it: handoffStatus's { ratio, breakEven, level, nextRatio,
 // context, ceiling }, and `at`, an ISO time. Null with no call or no first call's context, where no ratio is computable;
-// a first measured at 0 is a value, as savedFirst reads it. Display data only: no decision reads it (withoutShown).
+// a first measured at 0 is a value, as savedFirst reads it. Display data only: it is kept in its own file (shownPath),
+// which no decision reads.
 export function shownStatus(usage, handoff, markerText, at) {
   if (!(usage?.calls > 0) || !Number.isSafeInteger(usage.first) || usage.first < 0) return null;
   const { ratio, breakEven, level, nextRatio: next, context, ceiling } = handoffStatus(usage, handoff, markerText);
   return { ratio, breakEven, level, nextRatio: next, context, ceiling, at };
-}
-
-// The marker's text `text` as the decisions read it, without the `shown` record: unchanged when it is no JSON object or
-// holds no `shown`, null when `shown` was its only key, else the object written again without it. A marker holding only
-// `shown` must read as no marker, since foldedReminder reconciles on a marker's mere presence.
-export function withoutShown(text) {
-  let marker;
-  try {
-    marker = JSON.parse(text);
-  } catch {
-    return text;
-  }
-  if (marker === null || typeof marker !== 'object' || Array.isArray(marker) || !Object.hasOwn(marker, 'shown')) return text;
-  const rest = { ...marker };
-  delete rest.shown;
-  return Object.keys(rest).length === 0 ? null : `${JSON.stringify(rest)}\n`;
 }
 
 function reminder(handoff, marker, tokens, cost, continuation) {

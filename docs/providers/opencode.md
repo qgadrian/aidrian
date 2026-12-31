@@ -1836,9 +1836,10 @@ return from one redrawn as the few cells that changed. Each clause of the criter
 | A fresh coordinator starts without submitting a prompt | This trial, which expects zero model requests through shutdown and empty histories in both roots, and `test/opencode-settings.test.mjs`, where every write and send the cockpit could reach a session with fails the start path by name. |
 
 **Handoff estimate** is the sidebar's first row after the unavailable one: `⏳` and the words Claude Code's status line
-shows, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, in the warning colour once a handoff is due, at the
-ceiling, or reminded, and muted below that. It is the figure the Stop hook [recorded](../handoff.md#the-recorded-figure)
-at the session's last settled idle, which the snapshot returns without a transcript, so it is the last idle's figure,
+shows, `2.3x · handoff worth it if 38+ calls left · armed 1/3`, or `armed 1` under an unlimited `maxChain`, in the
+warning colour once a handoff is due, at the ceiling, or reminded, and muted below that. It is the figure the Stop hook
+[recorded](../handoff.md#the-recorded-figure) in its own file beside the session-length marker at the session's last
+settled idle, which the snapshot returns without a transcript, so it is the last idle's figure,
 not a live one: during a long turn it stands still until the turn ends, and the cockpit's next poll, every
 **Refresh seconds**, picks up the new one. Neither the cockpit nor the snapshot reads the history for it. It shows
 nothing before the first idle, for a sample-priced session whose first call's context is unknown, and with the

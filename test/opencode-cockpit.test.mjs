@@ -105,7 +105,8 @@ test('the handoff row comes first after the errors row, in the status line`s wor
   for (const level of ['due', 'ceiling', 'reminded']) assert.deepEqual(tone(level), [['warning']], level);
   for (const level of ['offer', 'quiet']) assert.deepEqual(tone(level), [['muted']], level);
   assert.deepEqual(plain(rows({ handoff: { ...handoff, level: 'quiet' } }, true)), ['⏳ 2.3x · armed 1/3'], 'the detail panel draws the same row');
-  for (const none of [null, undefined, { ...handoff, ratio: 0 }, { ...handoff, level: 'loud' }]) {
+  assert.deepEqual(plain(rows({ handoff: { ...handoff, maxChain: 'unlimited' } })), ['⏳ 2.3x · handoff worth it if 38+ calls left · armed 1'], 'an unlimited chain is no fraction');
+  for (const none of [null, undefined, { ...handoff, ratio: 0 }, { ...handoff, level: 'loud' }, { ...handoff, level: ['due'] }, { ...handoff, level: { due: 1 } }]) {
     assert.deepEqual(plain(rows({ ...others, handoff: none })), ['Unavailable or partial: prs', 'Tickets: #12'], JSON.stringify(none));
   }
   assert.deepEqual(plain(rows({ ...others, handoff }, false, { handoff: false })), ['Unavailable or partial: prs', 'Tickets: #12'], 'the toggle hides it');

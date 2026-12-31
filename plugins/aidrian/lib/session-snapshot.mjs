@@ -19,7 +19,7 @@ import { forgeFor, servedRepository } from './forges/index.mjs';
 import { isDirectory, samePlace } from './fs.mjs';
 import { GIT_TIMEOUT_MS, killingGit, mainRoot } from './git.mjs';
 import { latestBrief, MARKER_CAP, readArmed, readFrom, readOwnFile, SESSION_ID } from './handoff-markers.mjs';
-import { handoffSegment, LEVEL_WORDS } from './handoff-segment.mjs';
+import { handoffSegment, isLevel } from './handoff-segment.mjs';
 import { HIDDEN } from './hidden-text.mjs';
 import { findProject, unreadableKinds } from './project.mjs';
 import { resumeTokens, samplesFolder } from './resume-tokens.mjs';
@@ -30,7 +30,7 @@ import { isPlanRow, MAX_MEMBERS, PLANS, PLANS_MAX_BYTES } from './session-plan-m
 import { changesSummary, headBranchOf, isChangeCache, LEDGER, LEDGER_MAX_BYTES, resolveSelection, sessionRefs, shownChanges } from './session-prs.mjs';
 import { reviewSection } from './session-snapshot-review.mjs';
 import { auditsSection, KILL, lessonsSection, originOf, ownState, progressSection, snapshotContext } from './session-snapshot-state.mjs';
-import { handoffStatus, stopMarkerPath } from './session-length.mjs';
+import { handoffStatus, shownPath, stopMarkerPath } from './session-length.mjs';
 import { cachedSessionUsage } from './session-usage-cache.mjs';
 import { usageLines } from './usage.mjs';
 import { listWorktrees, mergedHeads } from './worktree.mjs';
@@ -291,48 +291,64 @@ function handoffSection({ config, folder, state, checkouts }, links, session, tr
   };
 }
 
-// Without a transcript, the figure the Stop hook recorded at the session's last settled idle under the marker's `shown`
-// key, on a host that sends context samples (scripts/hook-stop.mjs recordShown), with `recordedAt`, its time: the same
-// keys as handoffSection's. No marker, none recorded, or a record that fails its checks is null and no error: nothing
-// recorded yet is no failed read. A marker that is no regular file this user owns throws, as handoffSection's read does.
-// The rest is read only once a record is there, so a session with none pays for no read beyond the marker's.
-function recordedSection({ config, state, checkouts }, links, session) {
-  const shown = recordedFigure(stopMarkerText(session));
+// Without a transcript, the figure the Stop hook recorded at the session's last settled idle, on a host that sends
+// context samples, in its own file beside the marker (scripts/hook-stop.mjs recordShown, session-length.mjs shownPath):
+// the same keys as handoffSection's, `resume` the B the figure was priced with as the record keeps it, and `recordedAt`,
+// its time. No file, or a record that fails its checks, is null and no error: nothing recorded yet is no failed read. A
+// file that is no regular file this user owns throws, as the marker's read does. The continuation store is read only
+// once a record is there, so a session with none pays for no read beyond the file's.
+function recordedSection({ config }, links, session) {
+  const shown = recordedFigure(ownText(shownPath(session)));
   if (shown === null) return null;
   const handoff = config.session.handoff;
   const { at, ...numbers } = shown;
   return {
-    ...numbers, level: handoff.mode === 'off' ? 'quiet' : shown.level,
-    resume: resumeTokens(handoff, samplesFolder(state, checkouts)), recordedAt: at,
+    ...numbers, level: handoff.mode === 'off' ? 'quiet' : shown.level, recordedAt: at,
     ...continuationOf(links, session, handoff.maxChain),
   };
 }
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
+const RESUME_SOURCES = new Set(['config', 'measured', 'default']);
 
-// The marker's `shown` record in its documented keys and order, each checked, or null: { ratio, breakEven, level,
-// nextRatio, context, ceiling, at }.
+// A recorded B as resumeTokens gives it, { tokens, source, samples }, checked, or null.
+function recordedResume(resume) {
+  if (resume === null || typeof resume !== 'object' || Array.isArray(resume)) return null;
+  const { tokens, source, samples } = resume;
+  const valid = Number.isSafeInteger(tokens) && tokens > 0 && typeof source === 'string' && RESUME_SOURCES.has(source) &&
+    (source === 'config' ? samples === null : count(samples));
+  return valid ? { tokens, source, samples } : null;
+}
+
+// The record in its documented keys and order, each checked, or null: { ratio, breakEven, level, nextRatio, context,
+// ceiling, resume, at }.
 function recordedFigure(text) {
   let shown;
   try {
-    shown = JSON.parse(text)?.shown;
+    shown = JSON.parse(text);
   } catch {
     return null;
   }
   if (shown === null || typeof shown !== 'object' || Array.isArray(shown)) return null;
   const { ratio, breakEven, level, nextRatio, context, ceiling, at } = shown;
-  const valid = finite(ratio) && ratio >= 0 && (breakEven === null || finite(breakEven)) && Object.hasOwn(LEVEL_WORDS, level) &&
-    finite(nextRatio) && finite(context) && (ceiling === null || finite(ceiling)) && typeof at === 'string' && ISO_TIME.test(at);
-  return valid ? { ratio, breakEven, level, nextRatio, context, ceiling, at } : null;
+  const resume = recordedResume(shown.resume);
+  const valid = finite(ratio) && ratio >= 0 && (breakEven === null || finite(breakEven)) && isLevel(level) &&
+    finite(nextRatio) && finite(context) && (ceiling === null || finite(ceiling)) && resume !== null &&
+    typeof at === 'string' && ISO_TIME.test(at);
+  return valid ? { ratio, breakEven, level, nextRatio, context, ceiling, resume, at } : null;
 }
 
-// The marker's text, or null when there is none. One that is there but no regular file this user owns, under its cap,
-// such as a FIFO or a symlink, throws: the section cannot tell what the hook recorded.
-function stopMarkerText(session) {
-  const file = needed(stopMarkerPath(session));
-  if (!lstatSync(file, { throwIfNoEntry: false })) return null;
-  return needed(readOwnFile(file, { cap: MARKER_CAP })).text;
+// The marker's text, or null when there is none (ownText).
+const stopMarkerText = (session) => ownText(stopMarkerPath(session));
+
+// The text of the hook's file `file`, or null when there is none. One that is there but no regular file this user owns,
+// under the marker's cap, such as a FIFO or a symlink, throws: the section cannot tell what the hook recorded.
+function ownText(file) {
+  const at = needed(file);
+  if (!lstatSync(at, { throwIfNoEntry: false })) return null;
+  return needed(readOwnFile(at, { cap: MARKER_CAP })).text;
 }
 
 // The continuation store's part, through its read-only readers: { chain, maxChain, continueArmed, lastBrief }. A store

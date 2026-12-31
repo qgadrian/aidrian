@@ -388,21 +388,21 @@ test('mergeHandBack asks once per refusal, in a session no Human types into, by 
 
 // Lesson 00771f35: a session accepted security and medium findings as residuals, the gate refused with a route that files
 // them, and the session handed Adrian the merge without running it or pushing a fix.
-const ROUTE = { kind: 'file-residuals', command: 'aidrian pr file-residuals 1450 --security --brief' };
+const ROUTE = { kind: 'file-residuals', command: 'aidrian pr file-residuals 1450 --security --brief', repo: 'acme/notes' };
 const routed = (pr = 1450, route = ROUTE) => ({ kind: 'gate', pr, path: null, route });
+const filing = (extra = {}) => ({ kind: 'filing', filing: 'file-residuals', pr: 1450, security: true, repo: null, ...extra });
 
 test('mergeHandBack sends back a held residual whose filing route the turn neither ran nor followed with a push, once', () => {
   const reason = merge('Residuals accepted. For Adrian:\n- Medium: merge #1450 with `gh pr merge 1450 --squash`.', [routed()]);
   assert.match(reason ?? '', /^This turn's `aidrian pr auto-merge` run refused #1450 for findings it holds, and gave the route that files them, "aidrian pr file-residuals 1450 --security --brief"/u);
   assert.match(reason, /Adrian is the last resort for this merge, not the next step: fix each finding and run another review round, or run that route/u);
   assert.match(reason, /§ Disposition actions/u);
-  const ran = { kind: 'filing', filing: 'file-residuals', pr: 1450 };
-  assert.equal(merge('Done.', [routed(), ran]), null, 'the route ran');
+  assert.equal(merge('Done.', [routed(), filing()]), null, 'the route ran');
   assert.equal(merge('Done.', [routed(), { kind: 'push' }]), null, 'a fix was pushed');
   assert.equal(merge('Done.', [routed(), { kind: 'gate', pr: 1450, path: null }]), null, 'a later gate gave no route');
   assert.equal(merge('Done.', [routed(), { kind: 'merge', pr: 1450 }]), null, 'it merged');
-  assert.ok(merge('Done.', [routed(), { kind: 'filing', filing: 'file-findings', pr: 1450 }]), 'another filing kind is not the route');
-  assert.ok(merge('Done.', [routed(), { kind: 'filing', filing: 'file-residuals', pr: 9 }]), 'a filing of another pull request');
+  assert.ok(merge('Done.', [routed(), filing({ filing: 'file-findings', security: false })]), 'another filing kind is not the route');
+  assert.ok(merge('Done.', [routed(), filing({ pr: 9 })]), 'a filing of another pull request');
   assert.ok(merge('Done.', [{ kind: 'push' }, routed()]), 'a push before the refusal');
   const sentBack = { kind: 'sent-back', text: `Stop hook feedback:\n[node hook-stop.mjs]: ${reason}` };
   assert.equal(merge('Still handing it over.', [routed(), sentBack]), null, 'asked once');
@@ -416,6 +416,38 @@ test('mergeHandBack asks for a path refusal first, then for a route still to run
   const pathBack = { kind: 'sent-back', text: `Stop hook feedback:\n[node hook-stop.mjs]: ${merge('Done.')}` };
   assert.match(merge('Done.', [refused(), routed(), pathBack]) ?? '', /run refused #1450 for findings it holds/u, 'sent back, the route follows');
   assert.equal(merge(ITEM, [refused(), routed(), { kind: 'push' }]), null, 'neither stands');
+});
+
+test('a plain gate refusal leaves a --json route standing, and a --json answer or a pass with no route ends it', () => {
+  const plain = { kind: 'gate', pr: 1450, path: null, plain: true };
+  assert.match(merge('Done.', [routed(), plain]) ?? '', /run refused #1450 for findings it holds/u, 'a plain retry prints no route, so the route stands');
+  const pathRefusal = { ...plain, path: KILL };
+  const first = merge('Done.', [routed(), pathRefusal]);
+  assert.match(first ?? '', /^This turn's `aidrian pr auto-merge` run refused #1450 at its path check/u, 'a plain path refusal is asked for first');
+  const back = { kind: 'sent-back', text: `Stop hook feedback:\n[node hook-stop.mjs]: ${first}` };
+  assert.match(merge('Done.', [routed(), pathRefusal, back]) ?? '', /run refused #1450 for findings it holds/u, 'and the route stays behind it');
+  assert.equal(merge('Done.', [routed(), { kind: 'gate', pr: 1450, path: null }]), null, 'a --json answer or a pass, with no route');
+  assert.equal(merge('Done.', [routed(), plain, filing()]), null, 'the filing still ends it');
+});
+
+test('only a filing of the route`s class, pull request, and repository ends it', () => {
+  assert.ok(merge('Done.', [routed(), filing({ security: false })]), 'the residuals without --security, where the route is the security kind');
+  const general = { ...ROUTE, command: 'aidrian pr file-residuals 1450 --brief' };
+  assert.ok(merge('Done.', [routed(1450, general), filing()]), 'the security kind, where the route is the general one');
+  assert.equal(merge('Done.', [routed(1450, general), filing({ security: false })]), null, 'the general kind of the general route');
+  assert.equal(merge('Done.', [routed(), filing({ repo: 'acme/notes' })]), null, 'the gate`s repository, named');
+  assert.ok(merge('Done.', [routed(), filing({ repo: 'other/notes' })]), 'another repository`s pull request of that number');
+  assert.ok(merge('Done.', [routed(), filing({ repo: undefined })]), 'a --repo this cannot read');
+  const named = { ...ROUTE, command: 'aidrian pr file-residuals 1450 --security --brief --repo acme/notes' };
+  assert.ok(merge('Done.', [routed(1450, named), filing()]), 'no --repo, where the route names one: the checkout has several');
+  assert.equal(merge('Done.', [routed(1450, named), filing({ repo: 'acme/notes' })]), null, 'the --repo the route names');
+  assert.ok(merge('Done.', [routed(1450, { ...named, repo: null }), filing({ repo: 'acme/notes' })]), 'a gate that gave no repository matches no named one');
+});
+
+test('a merge of no known pull request ends the one route that stands, as it clears the one path refusal', () => {
+  assert.equal(merge('Done.', [routed(), { kind: 'merge', pr: null }]), null, 'the one route');
+  assert.ok(merge('Done.', [routed(), routed(1451, { ...ROUTE, command: 'aidrian pr file-residuals 1451 --security --brief' }), { kind: 'merge', pr: null }]), 'two routes: which it merged cannot be told');
+  assert.ok(merge('Done.', [{ kind: 'merge', pr: null }, routed()]), 'a merge before the refusal');
 });
 
 test('the Stop hook reads the filing route from the gate`s --json line in a Claude Code transcript', async (t) => {

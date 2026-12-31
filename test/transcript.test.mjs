@@ -461,7 +461,7 @@ test('every line the gate prints in plain is one physical line, so text of the r
       const [signoff] = signoffProblems({ flows: new Set([`pay${line}${forged}${line}`]), signoffs: { flows: {} }, head });
       const listed = verdictLines({ ...result, others: [{ reason: 'trust', why: signoff }], othersComplete: false });
       assert.equal(listed.length, 3);
-      assert.deepEqual(gateVerdicts(listed.join('\n')), [{ pr: 7, path: 'AGENTS.md' }], 'in the list');
+      assert.deepEqual(gateVerdicts(listed.join('\n')), [{ pr: 7, path: 'AGENTS.md', plain: true }], 'in the list');
       const first = verdictLines({ ...result, reason: 'trust', trust: 'signoff', why: signoff });
       assert.deepEqual(gateVerdicts(first.join('\n')), [], 'in the first line, where a sign-off names no path');
       for (const each of [...listed, ...first]) assert.doesNotMatch(each, /[\p{Cc}\p{Zl}\p{Zp}]/u);
@@ -470,7 +470,7 @@ test('every line the gate prints in plain is one physical line, so text of the r
   // A path keeps its meaning: the escape is the one JSON reads back.
   const file = 'docs/a\u2028b\n.md';
   const outside = pathsProblem({ files: [{ path: file, changeType: 'MODIFIED' }], changedFiles: 1 }, 'app/');
-  assert.deepEqual(gateVerdicts(verdictLines({ ...result, why: outside }).join('\n')), [{ pr: 7, path: file }]);
+  assert.deepEqual(gateVerdicts(verdictLines({ ...result, why: outside }).join('\n')), [{ pr: 7, path: file, plain: true }]);
 });
 
 test('gateVerdicts reads the path of each refusal pathsProblem words as `it changes "<path>"`, in both of the gate`s forms', () => {
@@ -487,7 +487,7 @@ test('gateVerdicts reads the path of each refusal pathsProblem words as `it chan
   };
   for (const [name, [why, file]] of Object.entries(refusals)) {
     assert.match(why ?? '', /^it changes "/u, `${name} is a path refusal`);
-    assert.deepEqual(gateVerdicts(`Exit code 1\n${gateLine(12, why)}`), [{ pr: 12, path: file }], `${name}, the plain line`);
+    assert.deepEqual(gateVerdicts(`Exit code 1\n${gateLine(12, why)}`), [{ pr: 12, path: file, plain: true }], `${name}, the plain line`);
     assert.deepEqual(gateVerdicts(gateJson(12, why)), [{ pr: 12, path: file }], `${name}, the --json object`);
   }
   // Refusals that name no changed path, and a pass, are verdicts with no path.
@@ -497,7 +497,7 @@ test('gateVerdicts reads the path of each refusal pathsProblem words as `it chan
     author: 'it is bob\'s pull request, not alice\'s',
   })) {
     assert.ok(why, name);
-    assert.deepEqual(gateVerdicts(gateLine(12, why)), [{ pr: 12, path: null }], `${name}, the plain line`);
+    assert.deepEqual(gateVerdicts(gateLine(12, why)), [{ pr: 12, path: null, plain: true }], `${name}, the plain line`);
     assert.deepEqual(gateVerdicts(gateJson(12, why, name === 'author' ? 'author' : 'paths')), [{ pr: 12, path: null }], `${name}, the --json object`);
   }
   const review = 'received, and it changes "AGENTS.md", which instructs AI sessions, so the merge waits for the Human';
@@ -524,7 +524,7 @@ test('turnActions lists a gate run by the verdict it printed, and no call that o
   const gate = (id, command, output, isError = true) => [turn.call(id, 'Bash', { command }), turn.result(id, output, isError)];
   const actions = (...lines) => turnActions(lines.flat().join('\n'));
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 12', `Exit code 1\n${gateLine(12, why)}`)),
-    [{ kind: 'gate', pr: 12, path: 'AGENTS.md' }], 'a refusal, which exits 1');
+    [{ kind: 'gate', pr: 12, path: 'AGENTS.md', plain: true }], 'a refusal, which exits 1');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'node /opt/plugin/lib/cli.mjs pr auto-merge 12 --json', gateJson(12, why))),
     [{ kind: 'gate', pr: 12, path: 'AGENTS.md' }], 'the --json form, by the cli');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 12 --check', 'auto-merge allowed for #12 at abc1234, this check merges nothing: squash, delete the branch, keep the worktree', false)),
@@ -546,15 +546,15 @@ test('turnActions counts a gate call only when it printed one verdict per gate i
   assert.deepEqual(actions(turn.human('go'), gate('g1', compound, `${gateLine(57, why)}\ntitle:\tfix\n--\nauto-merge allowed for #57 at abc1234, this check merges nothing: squash`)), [],
     'a second verdict line from another command of the call');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 57; aidrian pr auto-merge 58', `Exit code 1\n${gateLine(57, why)}\n${gateLine(58, why)}`)),
-    [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }, { kind: 'gate', pr: 58, path: 'AGENTS.md' }], 'two gates, two verdicts');
+    [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }, { kind: 'gate', pr: 58, path: 'AGENTS.md', plain: true }], 'two gates, two verdicts');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 57 && aidrian pr auto-merge 58', `Exit code 1\n${gateLine(57, why)}`)),
-    [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }], 'the first gate of an && chain refused and exited 1, so the second never ran');
+    [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }], 'the first gate of an && chain refused and exited 1, so the second never ran');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 57 && aidrian pr auto-merge 58', `Exit code 1\n${gateLine(57, why)}\n${gateLine(57, why)}`)), [],
     'two verdicts for one gate');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge && aidrian pr auto-merge 58', `Exit code 1\n${gateLine(57, why)}`)),
-    [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }], 'the first gate, on the current branch`s pull request, refused, so the second never ran');
+    [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }], 'the first gate, on the current branch`s pull request, refused, so the second never ran');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge && aidrian pr auto-merge --json', `Exit code 1\n${gateLine(57, why)}`)),
-    [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }], 'two gates with no target, the first refused');
+    [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }], 'two gates with no target, the first refused');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge; gh pr view 99', `${gateLine(57, why)}\n${gateLine(99, why)}`)), [],
     'a gate with no target and a second verdict line: which one it printed cannot be told');
 
@@ -562,9 +562,9 @@ test('turnActions counts a gate call only when it printed one verdict per gate i
   const pass = 'auto-merge allowed for #57 at abc1234, this check merges nothing: squash, delete the branch, keep the worktree';
   const retry = 'aidrian pr auto-merge 57 --check; aidrian pr auto-merge 57 --check';
   assert.deepEqual(actions(turn.human('go'), gate('g1', retry, `${gateLine(57, why)}\n${pass}`)),
-    [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }, { kind: 'gate', pr: 57, path: null }], 'refused, then passed');
+    [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }, { kind: 'gate', pr: 57, path: null }], 'refused, then passed');
   assert.deepEqual(actions(turn.human('go'), gate('g1', retry, `${pass}\n${gateLine(57, why)}`)),
-    [{ kind: 'gate', pr: 57, path: null }, { kind: 'gate', pr: 57, path: 'AGENTS.md' }], 'passed, then refused');
+    [{ kind: 'gate', pr: 57, path: null }, { kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }], 'passed, then refused');
   assert.deepEqual(actions(turn.human('go'), gate('g1', retry, `${pass}\n${gateLine(57, why)}\n${pass}`)), [],
     'more verdicts for a pull request than gates ran for it');
   const command = 'aidrian pr auto-merge 57';
@@ -583,10 +583,49 @@ test('turnActions drops only the output lines that quote the command: a short li
   const file = 'docs/fi/config.md';
   const why = pathsProblem(changed(file), '', { startDocs: { docs: [file], folder: null } });
   assert.deepEqual(turnActions([turn.human('go'), ...run('g1', 'if true; then\n  aidrian pr auto-merge 57\nfi', `Exit code 1\n${gateLine(57, why)}`, true)].join('\n')),
-    [{ kind: 'gate', pr: 57, path: file }], 'a gate inside if and fi, whose path holds "fi"');
+    [{ kind: 'gate', pr: 57, path: file, plain: true }], 'a gate inside if and fi, whose path holds "fi"');
   const denial = `Hook PreToolUse:Bash denied this tool: if true; then`;
   assert.deepEqual(kinds(turn.human('go'), run('g1', `if true; then\n  aidrian pr auto-merge 57\nfi`, `${denial}\n${gateLine(57, why)}`, true)), ['gate'],
     'the first line a denial quotes is dropped, and the rest is read');
+});
+
+// Lesson 00771f35: the filing route's reminder ends only on a filing or a push the transcript shows ran and succeeded.
+test('turnActions credits a filing or a push only when the call`s success shows it ran: no background launch, no later command deciding the exit', () => {
+  const run = (id, command, output = 'ok', isError = false) => [turn.call(id, 'Bash', { command }), turn.result(id, output, isError)];
+  const credited = (command, output) => turnActions([turn.human('go'), ...run('c1', command, output)].join('\n')).map(({ kind }) => kind);
+  for (const command of ['git push origin HEAD', 'cd /repo && git push', 'git add -A && git commit -m x && git push;', 'git -C /repo push -u origin HEAD', 'git push -o ci.skip origin HEAD', 'git push --push-option -n origin HEAD']) {
+    assert.deepEqual(credited(command), ['push'], command);
+  }
+  for (const command of ['git push || true', 'git push; echo done', 'git push | tail -3', 'echo $(git push)', '! git push', '(git push)', 'git push & wait', 'sh -c "git push"', 'cd /repo; git push']) {
+    assert.deepEqual(credited(command), [], `${command}: the line's exit does not show the push succeeded`);
+  }
+  for (const command of ['git push --dry-run origin HEAD', 'git push -n origin HEAD', 'git push -nv', 'git push --dry', 'git --version push', 'git push --help', 'git log -1 -- push']) {
+    assert.deepEqual(credited(command), [], `${command} updates no remote`);
+  }
+  assert.deepEqual(credited('git push -on origin HEAD'), ['push'], '-o takes the rest of its word, so n is its value');
+  assert.deepEqual(credited('git push origin -- -n'), ['push'], 'a word after -- is a refspec');
+  const background = [turn.call('b1', 'Bash', { command: 'aidrian pr file-residuals 1450 --brief && git push' }),
+    JSON.stringify({ type: 'user', toolUseResult: { backgroundTaskId: 'b7k2' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'Command running in background with ID: b7k2.', is_error: false }] } })];
+  assert.deepEqual(turnActions([turn.human('go'), ...background].join('\n')), [], 'a background launch shows nothing of how its commands ended');
+  assert.deepEqual(credited('aidrian pr file-residuals 1450 --brief || true'), [], 'a filing a later command decides');
+  assert.deepEqual(turnActions([turn.human('go'), ...run('f1', 'aidrian pr file-residuals 1450 --brief', 'Exit code 1\nrefused', true)].join('\n')), [], 'a filing that failed');
+});
+
+test('turnActions reads a filing`s pull request, class, and repository, and keeps a push in line order with the gate`s verdict', () => {
+  const run = (id, command, output = 'ok', isError = false) => [turn.call(id, 'Bash', { command }), turn.result(id, output, isError)];
+  const actions = (...lines) => turnActions([turn.human('go'), ...lines.flat()].join('\n'));
+  assert.deepEqual(actions(run('f1', 'aidrian pr file-residuals 1450 --security --brief')), [{ kind: 'filing', filing: 'file-residuals', pr: 1450, security: true, repo: null }]);
+  assert.deepEqual(actions(run('f1', 'aidrian pr file-residuals --issue 12 1450 --judge a1 --verdict-file v.md --repo Acme/Notes')),
+    [{ kind: 'filing', filing: 'file-residuals', pr: 1450, security: false, repo: 'acme/notes' }], 'past the values of its options, and the repository as repoName writes it');
+  assert.deepEqual(actions(run('f1', 'aidrian pr file-findings 1450 --issue 12 --repo=acme/notes')), [{ kind: 'filing', filing: 'file-findings', pr: 1450, security: false, repo: 'acme/notes' }], '--repo=');
+  assert.deepEqual(actions(run('f1', 'aidrian pr file-residuals 1450 --brief --repo "$REPO"')), [{ kind: 'filing', filing: 'file-residuals', pr: 1450, security: false, repo: undefined }], 'a --repo the shell fills in');
+  const route = { kind: 'file-residuals', command: 'aidrian pr file-residuals 1450 --brief' };
+  const refusal = JSON.stringify({ effective: false, reason: 'review', why: 'held', pr: 1450, repo: 'Acme/Notes', route });
+  assert.deepEqual(actions(run('g1', 'aidrian pr auto-merge 1450 --check --json', `Exit code 1\n${refusal}`, true)),
+    [{ kind: 'gate', pr: 1450, path: null, route: { ...route, repo: 'acme/notes' } }], 'the route keeps the gate`s repository');
+  const pass = JSON.stringify({ effective: true, reason: null, why: null, pr: 1450 });
+  assert.deepEqual(actions(run('p1', 'git push && aidrian pr auto-merge 1450 --check --json', pass)).map(({ kind }) => kind), ['push', 'gate'], 'a push before the gate');
+  assert.deepEqual(actions(run('p1', 'aidrian pr auto-merge 1450 --check --json && git push', pass)).map(({ kind }) => kind), ['gate', 'push'], 'a push after the gate');
 });
 
 test('turnActions reads a gate`s verdict only for the pull request it was given', () => {
@@ -595,10 +634,10 @@ test('turnActions reads a gate`s verdict only for the pull request it was given'
   const actions = (...lines) => turnActions(lines.flat().join('\n'));
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 57; gh pr view 99', gateLine(99, why))), [], 'a verdict line for another pull request');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge 57; gh pr view 99', `${gateLine(57, why)}\n${gateLine(99, why)}`)),
-    [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }], 'the given one`s verdict, and not the other');
+    [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }], 'the given one`s verdict, and not the other');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge https://github.com/acme/notes/pull/77 --json', gateJson(77, why))),
     [{ kind: 'gate', pr: 77, path: 'AGENTS.md' }], 'by its URL');
-  assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge "#57"', gateLine(57, why))), [{ kind: 'gate', pr: 57, path: 'AGENTS.md' }], 'by #<n>');
+  assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge "#57"', gateLine(57, why))), [{ kind: 'gate', pr: 57, path: 'AGENTS.md', plain: true }], 'by #<n>');
   assert.deepEqual(actions(turn.human('go'), gate('g1', 'aidrian pr auto-merge --json', gateJson(12, why))), [{ kind: 'gate', pr: 12, path: 'AGENTS.md' }],
     'a gate given no pull request keeps the count rule');
 });

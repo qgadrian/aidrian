@@ -231,25 +231,38 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
 // The refusals of the turn that held a residual and gave a route that files it (pr-auto-merge-verdicts.mjs gateVerdicts
 // `route`), with neither that route run for the pull request nor a push after the refusal, each [pr, route], in turn
 // order: the session handed a merge to the Human that it could still clear (orchestration review-rules.md § Disposition
-// actions). A later gate of the pull request with no route, a merge of it, and a send-back of this check naming it
-// (ROUTE_TAIL) end it, so each is sent back once. A transcript the host does not write, as on Codex or OpenCode, reads
-// none, and the rule text is what holds there.
+// actions). A later --json answer or pass of the gate for the pull request with no route, a merge of it, its filing
+// (filesRoute), and a send-back of this check naming it (ROUTE_TAIL) end it, so each is sent back once. A plain refusal
+// prints no route, so it leaves one standing. A merge of no known pull request ends the one route that stands, as it
+// clears the one refusal in mergeHandBack. A transcript the host does not write, as on Codex or OpenCode, reads none,
+// and the rule text is what holds there.
 function unfiled(actions) {
   const open = new Map();
   actions.forEach((action) => {
     if (action?.kind === 'push') open.clear();
     else if (action?.kind === 'sent-back') {
       for (const pr of open.keys()) if (sentBackLines(action.text).some((line) => line.startsWith(`${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}`))) open.delete(pr);
+    } else if (action?.kind === 'merge' && action.pr === null) {
+      if (open.size === 1) open.clear();
     } else if (!Number.isSafeInteger(action?.pr)) return;
     else if (action.kind === 'gate') {
       if (action.route) open.set(action.pr, action.route);
-      // Accepted residual "A plain-text gate retry erases a still-open filing route": a gate run without --json reads no route.
-      else open.delete(action.pr);
-      // Accepted residual "A filing of a different residual class, or of another repo's PR with the same number, clears the
-      // route": a filing is matched by its kind and number alone.
-    } else if (action.kind === 'merge' || (action.kind === 'filing' && open.get(action.pr)?.kind === action.filing)) open.delete(action.pr);
+      else if (!action.plain) open.delete(action.pr);
+    } else if (action.kind === 'merge' || (action.kind === 'filing' && filesRoute(action, open.get(action.pr)))) open.delete(action.pr);
   });
   return [...open];
+}
+
+// Whether a filing that ran (lib/transcript-actions.mjs turnActions) is the one `route` asks for: its kind, for
+// `file-residuals` its class (`--security` or not), and its repository. The pull request number is matched by the caller.
+// A filing that names no `--repo` files in the checkout's own repository, which is the route's when its command names
+// none (remotes.mjs repoFlag); one that names a repository files there, matched to the gate's `repo`; one whose
+// `--repo` this cannot read (`repo` undefined) is none.
+const ROUTE_REPO = / --repo (\S+)/u;
+function filesRoute({ filing, security, repo }, route) {
+  if (!route || route.kind !== filing || repo === undefined) return false;
+  if (filing === 'file-residuals' && security !== / --security(?: |$)/u.test(route.command)) return false;
+  return repo === null ? !ROUTE_REPO.test(route.command) : typeof route.repo === 'string' && repo === route.repo;
 }
 
 // What follows MERGE_HAND_BACK_LEAD and the number in the reason for a held residual whose route did not run, by which

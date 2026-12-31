@@ -1468,11 +1468,11 @@ function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentI
   const state = join(base, 'state');
   mkdirSync(directory, { mode: 0o700 });
   mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
-  // A CLI that prints the state folder for `state --project <directory>` alone, or one that always fails.
+  // A CLI that prints the state folder for `state --project <directory>` alone, or one that prints it and fails.
   const tool = join(base, 'aidrian');
   const calls = join(base, 'calls');
   writeFileSync(tool, cli === 'failing'
-    ? `#!/bin/sh\necho "$@" >> '${calls}'\necho 'no project' >&2\nexit 1\n`
+    ? `#!/bin/sh\necho "$@" >> '${calls}'\nprintf '%s\\n' '${state}'\nexit 1\n`
     : `#!/bin/sh\necho "$@" >> '${calls}'\n[ "$1 $2 $3" = 'state --project ${directory}' ] || exit 2\nprintf '%s\\n' '${state}'\n`, { mode: 0o700 });
   const options = cli ? { binary: tool } : { manualHandoff: { directory, state } };
   const handlers = new Map();

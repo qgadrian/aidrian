@@ -549,7 +549,10 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    are the ones that allowed the route. The project is found from the folder's real path, never as it is spelled, each
    symlink resolved before any `..` after it, so a symlink into a sibling project of the same repository is that
    project's, `link/../x` is the `x` beside the link's target, and a folder that cannot be resolved is in no project.
-   Folders compare by device and inode, never by case-folded text. The folder's own config must also name the gate's continuation store, as two linked
+   Folders compare by device and inode, never by case-folded text.
+   The check judges the folder's real path, but the push preflight and the start take the folder as the host spells it,
+   so a `..` after a symlink, or a symlink retargeted during the start, is accepted: only the operator writes that path.
+   The folder's own config must also name the gate's continuation store, as two linked
    worktrees with their own `origin` may not, or the new session would never read the chain floor the gate records.
    A folder that fails either starts nothing, and the handoff falls back with that reason, before anything is kept,
    marked, or granted. A host that cannot name the folder gets none from the gate, and its adapter starts nothing rather
@@ -626,7 +629,10 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    or exited 0 with no id that the listing then names, may have started a session the gate cannot name: the gate
    keeps the pending mark until it lapses, arms no clear beside it, and prints `continue: none` and a `fallback:` line
    that says so and how to find and stop it through the host. A session that runs past the pending mark's 5 minutes
-   is no longer held and has no chain floor, so the line asks the Human to stop it before anything resumes the brief.
+   is held by nothing else when no floor or mark was filed under its id before it started, so the line asks the Human to
+   stop it before anything resumes the brief. A session whose adapter names it and files its floor and mark first
+   (`identify`, as OpenCode's does) keeps its chain floor and unattended mark past the pending window when only its
+   first message's answer was lost, so it stays held until a person resumes.
    A start whose floor, mark, or start record (step 6) cannot be written is stopped through the host and falls back to
    the clear route; when the stop fails too, the gate prints `continue: none` and a `fallback:` line that names the
    running session and the host's command to stop it, arms no clear beside it, and leaves the pending mark to lapse. The gate never reports a background session it cannot hold to the

@@ -423,15 +423,21 @@ function compactInPlace({ host, found, slug, hash, store, session, fallback, env
   if (typeof how !== 'string' || typeof handoff.compact !== 'function') {
     return none('this host lists the compact route but declares no compaction, so nothing was compacted; a person resumes the brief');
   }
+  // Residual (PR #1450): this claim is taken in the store the command's current config and env select, while the background
+  // route checks against the committed config and default state location, so a `state.dir` or `XDG_STATE_HOME` changed between them can miss a live successor.
   const claim = safely(() => claimStart(store, session)) ?? { busy: 'unknown' };
   if (!claim.claimed) return refusedLines({ handoff, held: { busy: claim.busy }, slug });
   let result;
   try {
     const { earlier, unread } = priorStart(store, session);
+    // Residual (PR #1450): every unexpired start record counts as an owner and `sessionEnded` is not asked, so a parent
+    // resumed after its successor ended can be refused compaction for up to 24 hours.
     result = unread || ownsWork(earlier, { session, env, home })
       ? refusedLines({ handoff, held: { earlier, unread }, slug })
       : compactLines({ answer: safely(() => handoff.compact({ session, sha256: hash, env, run, authorize: granter(env, session, { fixed: true }) })), how, found, slug, fallback });
   } finally {
+    // Residual (PR #1450): the claim is released once OpenCode acknowledges the queued compaction, or on an uncertain
+    // reply, before the host runs it, so a background attempt in that interval can start a successor.
     const cleanup = safely(() => settleClaim(store, session, claim.claimId));
     if (cleanup && result) result = { ...result, err: [...result.err, `note claim: ${cleanup}`] };
   }
@@ -682,6 +688,7 @@ function lstatOk(file) {
 function outsideProject(folder, root, store, env) {
   // The real path, through every symlink before any `..` is read, as the host's own start resolves it: a textual fold
   // of `link/..` would read a folder in another project as this one. A folder that cannot be resolved is in none.
+  // Residual (PR #1450): preflight and launch take the host's spelling, judged here by its real path; a `..` after a symlink or a symlink retargeted mid-start is accepted, since only the operator writes that path.
   const real = safely(() => realpathSync.native(folder));
   const there = typeof real === 'string' ? safely(() => projectAt(real)) : null;
   if (!there || !sameFolder(there.checkouts.at(-1), root)) return 'is not in this project, whose settings allowed the background route';

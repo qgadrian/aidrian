@@ -628,8 +628,9 @@ test('once the installed copy`s bin/ folder is removed under a running setup, ev
   rmSync(path.dirname(bin), { recursive: true });
   for (const hook of ['context', 'compaction']) {
     const text = await systemOf(hook);
-    assert.ok(text.includes(`gone from disk (${path.dirname(bin)})`), hook);
-    assert.match(text, /installed copy is gone from disk .*cache cleaner.*references\/ and steps\/.*exact path.*opencode service restart/su);
+    assert.ok(text.includes(`installed bin/ folder is gone from disk (${bin})`), hook);
+    assert.match(text, /the aidrian command fails, and its hooks and every skill's references\/ and steps\/ files fail too if they went with it\./u, `${hook}: only the command is said to fail for certain`);
+    assert.match(text, /cache cleaner.*exact path.*opencode service restart/su);
     assert.match(text, /vendors the plugin runs \.\/plugins\/aidrian\/bin\/aidrian for the command alone, unless session guards are on and their scripts are gone too, which then refuse it\./u,
       `${hook}: the vendored copy is offered with the one condition that refuses it`);
   }

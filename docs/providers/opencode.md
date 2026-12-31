@@ -2659,7 +2659,7 @@ temporary home. The loopback model and its connections close even on failure.
   What stays is the bridge itself, loaded in the service's memory: on each model step and compaction request it checks
   that the `bin/` folder it put on the `PATH` is still on disk, and while it is not, the bridge's
   [notices](#session-hooks-and-what-reaches-the-model) carry one more, which names the folder, the cause, that the
-  command, hooks and every skill's `references/` and `steps/` files fail, and the way back below, so the session gets
+  command fails, and the hooks and every skill's `references/` and `steps/` files too if they went with it, and the way back below, so the session gets
   one diagnosis in place of each read failing on its own. It offers the vendored copy below on the condition that
   session guards are off or their scripts are still there. The notice goes once the folder is back at that path.
   What is left is where else a copy of the package is: **a checkout that vendors the plugin runs its own copy,
@@ -3891,7 +3891,7 @@ attempted, so nothing registered after it can change what it says.
   the [session ledger](../hooks.md#session-ledger) records.
 - `aidrian: command not found` in a session that ran the command earlier, and the full path from its start line failing
   the same way: the installed copy's folder was removed under the running session, as a cache cleaner removes it
-  ([Running aidrian](#running-aidrian)), which the bridge's notice `aidrian's installed copy is gone from disk` names.
+  ([Running aidrian](#running-aidrian)), which the bridge's notice `aidrian's installed bin/ folder is gone from disk` names.
   Only the files back at that exact path reach the session that is running,
   and a session started in the same service reuses the copy that service loaded, so `opencode service restart` drops the
   copy and the next session or plugin-loading command loads the plugin again; confirm in a fresh session of the project

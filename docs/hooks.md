@@ -1631,7 +1631,10 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   [full autonomy](config.md#full-autonomy) switches
   are the main session's. An Edit of that file whose old text is not in it as written, or whose result is too large to
   replay, is refused too. A patch that deletes that file, or moves it elsewhere, counts as changing every switch.
-  A patch that adds that file is judged as a Write of it. Any other Bash write, move, remove, truncate, or copy over that file counts as changing every
+  A patch that adds that file is judged by the file its added lines make.
+  A patch that updates it, or moves a file into it, is replayed on the file on disk and judged by the switch values the
+  result parses to, however its lines spell them. A patch the replay cannot place exactly, or a result or file on disk
+  that does not parse, is refused. Any other Bash write, move, remove, truncate, or copy over that file counts as changing every
   switch, since erasing a local `off` lets [`solo`](config.md#solo) turn it on: `rm`, `mv`, `: >`, or `cp` over it is
   refused too, however its name is quoted. So is a link made from it (`ln`, `ln -s`, `cp -l`, `cp -s`); `git clean -x`
   or `-X`, and `git stash -a` or `--all`, run in the main checkout or a folder the guard cannot know; and a command that

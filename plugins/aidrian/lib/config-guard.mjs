@@ -21,6 +21,7 @@ import { checkDeadline, GUARDS_PAST_BUDGET } from './deadline.mjs';
 import { foldCase, globParts, isEntry, isWithin, joinSpelled } from './fs.mjs';
 import { folderOf, GLOB_WORD, globLinksTo, globStarts, linkBelow, linkReaches, linkWalk, partMatches, reachesFile, realOf, sameFile } from './glob-links.mjs';
 import { fileEditOf, isFileEditTool, opaqueShellCommand } from './hosts/index.mjs';
+import { appliedUpdate } from './hosts/patch.mjs';
 import { configFiles } from './project.mjs';
 import { bashWrites, canonical, toolTargets } from './rules/main-checkout.mjs';
 import { commandLines, givenCode, interpreterOf, lexInputs, readGit, readInvocation, shellExecution, shellRedirections, SUBSTITUTION_DEPTH_LIMIT, walkCommands } from './shell-lex.mjs';
@@ -89,34 +90,22 @@ export function configWriteDenial(input, project, { names: { human } }, { also =
 }
 
 // The machine's switches in the local file, read from what it parses to: the key a write of one names, where it sits,
-// the name the denial gives it, what a subagent may not do, and the shape of a patch line that changes it.
+// the name the denial gives it, and what a subagent may not do.
 const SWITCHES = Object.freeze([
-  Object.freeze({ key: 'autoMerge', valueIn: (parsed) => parsed?.github?.autoMerge, name: 'github.autoMerge', why: 'only the main session may turn merging without a Human on or off', patched: /^[+-].*(?:autoMerge|"enabled"\s*:)/mu }),
-  Object.freeze({ key: 'unattendedWaiver', valueIn: (parsed) => parsed?.github?.unattendedWaiver, name: 'github.unattendedWaiver', why: 'only the main session may let a recorded judge verdict waive the merge guard', patched: /^[+-].*(?:unattendedWaiver|"enabled"\s*:)/mu }),
-  Object.freeze({ key: 'reviewApprovals', valueIn: (parsed) => parsed?.reviewApprovals, name: 'reviewApprovals', why: 'only the main session may let a named approver\'s review close a flow invariant, or stop it', patched: /^[+-].*reviewApprovals/mu }),
-  Object.freeze({ key: 'unattendedSignoff', valueIn: (parsed) => parsed?.unattendedSignoff, name: 'unattendedSignoff', why: 'only the main session may let a judge\'s ruling close a flow invariant in place of the Human', patched: /^[+-].*unattendedSignoff/mu }),
-  Object.freeze({ key: 'autonomy', valueIn: (parsed) => parsed?.autonomy?.full, name: 'autonomy.full', why: 'only the main session may let a recorded agent verdict or a filed issue stand in for the Human', patched: /^[+-].*(?:autonomy|"full"\s*:|"enabled"\s*:)/mu }),
-  // A JSON value may sit on a line of its own, below its key, so while the file sets the switch any changed line may change it.
-  Object.freeze({ key: 'background', valueIn: (parsed) => parsed?.handoff?.background, name: 'handoff.background', why: 'only the main session may let a handoff start sessions in the background with no Human', patched: whileSet(/^[+-].*"background"/mu, (parsed) => parsed?.handoff?.background) }),
-  Object.freeze({ key: 'maxTokens', valueIn: (parsed) => parsed?.handoff?.maxTokens, name: 'handoff.maxTokens', why: 'only the main session may change this machine\'s handoff token ceiling', patched: whileSet(/^[+-].*"maxTokens"/mu, (parsed) => parsed?.handoff?.maxTokens) }),
-  // In a pretty-printed file the value sits on its own line, under a key the patch does not touch.
-  Object.freeze({ key: 'productFeedback', valueIn: (parsed) => parsed?.review?.productFeedback, name: 'review.productFeedback', why: 'only the main session may choose whether this machine owes product feedback', patched: /^[+-].*(?:productFeedback|"auto"\s*:)/mu }),
+  Object.freeze({ key: 'autoMerge', valueIn: (parsed) => parsed?.github?.autoMerge, name: 'github.autoMerge', why: 'only the main session may turn merging without a Human on or off' }),
+  Object.freeze({ key: 'unattendedWaiver', valueIn: (parsed) => parsed?.github?.unattendedWaiver, name: 'github.unattendedWaiver', why: 'only the main session may let a recorded judge verdict waive the merge guard' }),
+  Object.freeze({ key: 'reviewApprovals', valueIn: (parsed) => parsed?.reviewApprovals, name: 'reviewApprovals', why: 'only the main session may let a named approver\'s review close a flow invariant, or stop it' }),
+  Object.freeze({ key: 'unattendedSignoff', valueIn: (parsed) => parsed?.unattendedSignoff, name: 'unattendedSignoff', why: 'only the main session may let a judge\'s ruling close a flow invariant in place of the Human' }),
+  Object.freeze({ key: 'autonomy', valueIn: (parsed) => parsed?.autonomy?.full, name: 'autonomy.full', why: 'only the main session may let a recorded agent verdict or a filed issue stand in for the Human' }),
+  Object.freeze({ key: 'background', valueIn: (parsed) => parsed?.handoff?.background, name: 'handoff.background', why: 'only the main session may let a handoff start sessions in the background with no Human' }),
+  Object.freeze({ key: 'maxTokens', valueIn: (parsed) => parsed?.handoff?.maxTokens, name: 'handoff.maxTokens', why: 'only the main session may change this machine\'s handoff token ceiling' }),
+  Object.freeze({ key: 'productFeedback', valueIn: (parsed) => parsed?.review?.productFeedback, name: 'review.productFeedback', why: 'only the main session may choose whether this machine owes product feedback' }),
   // Which keychain entry gives a project run's issue sessions their forge token (lib/project-token.mjs), as the reader
-  // takes it, so a change that voids the whole setting changes it too; a sibling field the reader ignores changes nothing. A patch, which is not applied here, changes
-  // it when a line names projectRun or its keys, or, while the file selects an entry, when it adds or removes any line,
-  // or deletes or moves a file, which no added or removed line shows.
+  // takes it, so a change that voids the whole setting changes it too; a sibling field the reader ignores changes nothing.
   Object.freeze({
     key: 'forgeTokenKeychain', valueIn: (parsed) => localForgeTokenKeychain(parsed, []) ?? undefined, name: 'projectRun.forgeTokenKeychain', why: 'only the main session may choose which keychain entry gives a project run\'s sessions their forge token',
-    patched: whileSet(/^[+-].*(?:projectRun|forgeTokenKeychain|"service"\s*:|"account"\s*:)/mu, (parsed) => localForgeTokenKeychain(parsed, []) ?? undefined),
   }),
 ]);
-
-// A switch's `patched` test for a value a patch, which is not applied here, may change unseen: a patch changes it when
-// a line it adds or removes has the `shape`, or, while the file on disk `before` sets it (`valueIn`), when it adds or
-// removes any line, or deletes or moves a file, which no added or removed line shows.
-function whileSet(shape, valueIn) {
-  return (text, before) => shape.test(text) || (switchIn(before, valueIn) !== undefined && /^(?:[+-](?![+-])|\*\*\* (?:Delete File|Move to):)/mu.test(text));
-}
 
 // What a Bash write to the local file that names no key, or a patch that deletes or moves it, changes: every switch in
 // it, a local "off" among them.
@@ -124,6 +113,9 @@ const EVERY_SWITCH = Object.freeze({ name: 'every machine switch', why: 'only th
 
 // What an edit of the local file the guard cannot replay may change (unreplayable).
 const UNREPLAYED = Object.freeze({ name: 'a machine switch' });
+
+// What a patch of the local file whose effect the guard cannot tell may change (unplacedPatch).
+const UNPATCHED = Object.freeze({ name: 'a machine switch' });
 
 // Why the subagent call in `input` may not set one of the machine's switches, the auto-merge switch, the unattended waiver, review approvals, full autonomy, the forge token's keychain entry,
 // the background handoff, or the product feedback choice, or null: { match, reason }. It targets the project's local file and either changes the
@@ -176,10 +168,14 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
   if (!aimed && !reached && !(erases && !opaque && erasesOtherwise(input, project, plain, globs))) return null;
   const whole = () => (patchErases(input, local) ? EVERY_SWITCH : null);
   const unread = () => (unreplayable(input, targets[0]) ? UNREPLAYED : null);
+  const isPatch = fileEditOf(input)?.shape === 'patch';
+  const unplaced = () => (unplacedPatch(input, local) ? UNPATCHED : null);
   // The switches the call names by key first, so a change matched by a shape several share, such as `"enabled":`, is named for its own.
   const said = JSON.stringify(input.tool_input ?? {});
   const ordered = [...switches.filter(({ key }) => said.includes(key)), ...switches.filter(({ key }) => !said.includes(key))];
-  const hit = opaque || isBash ? switches[0] ?? EVERY_SWITCH : ordered.find((each) => changesSwitch(input, targets[0], each, local)) ?? whole() ?? unread();
+  const changes = () => ordered.find((each) => changesSwitch(input, targets[0], each, local));
+  // A patch that takes the file away changes every switch, and one whose effect is not certain may change any.
+  const hit = opaque || isBash ? switches[0] ?? EVERY_SWITCH : isPatch ? whole() ?? unplaced() ?? changes() : changes() ?? whole() ?? unread();
   if (!hit || (!subagent && !unattended())) return null;
   // A session no Human attends is a main session, so the reason names the Human, not the main session.
   const only = (text) => (subagent ? text : `${text.replace(/^only the main session/u, 'only a main session a Human attends')}, and the background handoff route started this one, with no Human`);
@@ -196,6 +192,10 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
   if (hit === UNREPLAYED) {
     const why = `it edits ${local}, and its old text is not in the file as written, or its result is too large to read, so it may change one of the machine's switches there, which ${only('only the main session may set')}`;
     return { match: `may set a switch in ${local}`, reason: projectRuleReason(input, `${why}; read the file, and give the old text exactly`, human) };
+  }
+  if (hit === UNPATCHED) {
+    const why = `it patches ${local}, and the patch does not apply to the file as written, or the file before or after it is not JSON, so the guard cannot tell what it does to the machine's switches there, which ${only('only the main session may set')}`;
+    return { match: `may set a switch in ${local}`, reason: projectRuleReason(input, `${why}; read the file, and give its lines exactly`, human) };
   }
   if (hit === EVERY_SWITCH) {
     return { match: `changes ${local}`, reason: projectRuleReason(input, `it writes, moves, links, or removes ${local}, or may, which holds the machine's switches, and ${only(hit.why)}; to read the file, use Read${edit}`, human) };
@@ -259,31 +259,18 @@ export const bashCall = (input) => input.tool_name === 'Bash';
 // Whether a Write, Edit, or apply_patch of the local `file` changes the switch. A Write or Edit changes it when its text
 // names the key, or when the file it leaves parses to another value than the file on disk, which covers
 // `"off"` to `"on"`, a JSON escape, a removed key, and a file left unparsable; an Edit it cannot replay, unreplayable
-// tells apart. A patch changes it when a line it adds or
-// removes names the key, or the switch's own `patched` shape: a patch is not applied here, so a value on a line of its own
-// that names neither, or a key spelled with a JSON escape, is not seen, except for a switch whose `patched` is whileSet's,
-// where any changed line counts while the file sets it. Each operation of a patch whose file is the
-// local file named `local` is judged alone, against that file as it is on disk, from the call's folder `cwd`; one that
-// adds the file, also as a Write of the lines it adds; one that moves a file into it, by the moved file and its update
-// lines, as the new local file.
-function changesSwitch(input, file, { key, valueIn, patched }, local = path.basename(file ?? '')) {
+// tells apart. A patch that adds the local file named `local` is judged as a Write of it. Any other patch is judged by
+// its effect alone (patchStates): it changes the switch when the file it leaves parses to another value than the one
+// on disk. A patch whose effect is not certain never reaches here (unplacedPatch).
+function changesSwitch(input, file, { key, valueIn }, local = path.basename(file ?? '')) {
   const { cwd } = input;
   const edit = fileEditOf(input);
   const writes = (content, before) => content.includes(key) || switchIn(before, valueIn) !== switchIn(content, valueIn);
   if (edit?.shape === 'patch') {
     const from = (each) => path.resolve(typeof cwd === 'string' ? cwd : process.cwd(), each);
-    const isLocal = (each) => named(each, local);
-    const judged = (text, before) => (typeof patched === 'function' ? patched(text, before) : patched.test(text));
     const content = (text) => text.split('\n').filter((line) => line.startsWith('+')).map((line) => `${line.slice(1)}\n`).join('');
-    return edit.operations.some(({ kind, file, move, text }) => {
-      checkDeadline();
-      if (isLocal(file) && judged(text, readText(from(file)))) return true;
-      if (isLocal(file) && kind === 'add' && writes(content(text), readText(from(file)))) return true;
-      if (!isLocal(move)) return false;
-      // A move into the local file leaves the moved file, with this operation's update lines, as the new local file.
-      const moved = readText(from(file));
-      return switchIn(moved, valueIn) !== switchIn(readText(from(move)), valueIn) || judged(text, moved);
-    });
+    const added = edit.operations.some(({ kind, file: each, text }) => kind === 'add' && named(each, local) && writes(content(text), readText(from(each))));
+    return added || patchStates(input, local).some(([was, is]) => switchIn(was, valueIn) !== switchIn(is, valueIn));
   }
   if (edit?.shape !== 'write' && edit?.shape !== 'edit') return false;
   const before = readText(file);
@@ -296,6 +283,38 @@ function changesSwitch(input, file, { key, valueIn, patched }, local = path.base
     const after = replayed(before, list);
     return after !== null && changed(after);
   });
+}
+
+// The local file named `local` before and after each update operation of the patch in `input` that leaves it, as
+// [before, after]: an update of it in place, replayed on it as it is on disk (hosts/patch.mjs appliedUpdate), and a move
+// of another file into it, that file with the operation's lines replayed, against the local file there now. `after` is
+// null where the replay cannot place the patch. A delete or a move of the file elsewhere is patchErases'.
+function patchStates(input, local) {
+  const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
+  const from = (each) => path.resolve(cwd, each);
+  const update = (text, onto) => (onto.length > REPLAY_CAP ? null : appliedUpdate(onto, text));
+  return (fileEditOf(input)?.operations ?? []).flatMap(({ kind, file, move, text }) => {
+    checkDeadline();
+    if (kind !== 'update') return [];
+    if (named(move, local)) return [[readText(from(move)), update(text, readText(from(file)))]];
+    if (move !== null || !named(file, local)) return [];
+    const before = readText(from(file));
+    return [[before, update(text, before)]];
+  });
+}
+
+// Whether a patch in `input` leaves the local file named `local` with an effect the guard cannot tell: the replay
+// cannot place it, or the file before or after it is not JSON. An empty text, a file that is not there, is none.
+function unplacedPatch(input, local) {
+  const parses = (text) => {
+    if (text === null) return false;
+    try {
+      return text.trim() === '' || (JSON.parse(text), true);
+    } catch {
+      return false;
+    }
+  };
+  return patchStates(input, local).some(([was, is]) => !parses(was) || !parses(is));
 }
 
 // Whether the path `file` has the base name `name`, in any case.

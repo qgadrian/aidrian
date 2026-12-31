@@ -696,13 +696,17 @@ test('a subagent may not set the auto-merge switch, with or without gates; other
       ['Bash', { command: `echo '${on}' > .aidrian.local.json` }],
       ['Bash', { command: `cd "$d" && echo '${on}' > .aidrian.local.json` }],
       ['Bash', { command: `python3 -c "open('.aidrian.local.json','w').write('autoMerge')"` }],
-      // A patch is not applied here: the value on a line of its own, under a key on an unchanged context line.
-      ['apply_patch', { command: '*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n     "autoMerge": {\n-      "enabled": false\n+      "enabled": true\n*** End Patch\n' }],
     ]) {
       const result = await run(subagent(dir, tool, toolInput));
       assert.equal(result.status, 2, JSON.stringify(toolInput));
       assert.match(result.stderr, /github\.autoMerge/u);
     }
+    // A patch is replayed on the file: the value on a line of its own, under a key on an unchanged context line.
+    writeFileSync(path.join(dir, '.aidrian.local.json'), `${JSON.stringify({ github: { autoMerge: { enabled: false } } }, null, 2)}\n`);
+    const patched = await run(subagent(dir, 'apply_patch', { command: '*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n     "autoMerge": {\n-      "enabled": false\n+      "enabled": true\n*** End Patch\n' }));
+    assert.equal(patched.status, 2, patched.stderr);
+    assert.match(patched.stderr, /github\.autoMerge/u);
+    rmSync(path.join(dir, '.aidrian.local.json'));
     for (const [tool, toolInput] of [
       ['Write', { file_path: '.aidrian.local.json', content: JSON.stringify({ names: { human: 'x' } }) }],
       ['Edit', { file_path: '.aidrian.local.json', old_string: 'a', new_string: 'b' }],
@@ -857,18 +861,27 @@ test('a subagent may not change this machine\'s handoff token ceiling; other loc
   assert.equal((await run(main)).status, 0, 'the main session may');
 });
 
-test('a subagent\'s patch may not change a handoff switch whose value sits on a line below its key; one to a file that sets neither runs', async (t) => {
+test('a subagent\'s patch of the local file is judged by the switch values it leaves, however its lines spell them', async (t) => {
   const { dir } = project(t, { version: 1 });
+  const file = path.join(dir, '.aidrian.local.json');
   const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
-  const patch = (from, to) => ['apply_patch', { command: `*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n-${from}\n+${to}\n*** End Patch\n` }];
-  for (const [key, value, from, to] of [['maxTokens', '150000', '      150000', '      0'], ['background', '"off"', '      "off"', '      "on"']]) {
-    writeFileSync(path.join(dir, '.aidrian.local.json'), `{\n  "names": { "human": "x" },\n  "handoff": {\n    "${key}":\n      ${value}\n  }\n}\n`);
-    const result = await run(subagent(dir, ...patch(from, to)));
-    assert.equal(result.status, 2, key);
-    assert.match(result.stderr, new RegExp(`sets handoff\\.${key} in \\.aidrian\\.local\\.json`, 'u'), key);
+  const patch = (lines) => ['apply_patch', { command: `*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n${lines}\n*** End Patch\n` }];
+  const refused = async (lines, name, why) => {
+    const result = await run(subagent(dir, ...patch(lines)));
+    assert.equal(result.status, 2, why);
+    assert.match(result.stderr, name ? new RegExp(`sets ${name.replace('.', '\\.')} in \\.aidrian\\.local\\.json`, 'u') : /it patches \.aidrian\.local\.json, and the patch does not apply/u, why);
+  };
+  for (const [key, value, to] of [['maxTokens', '150000', '0'], ['background', '"off"', '"on"']]) {
+    writeFileSync(file, `{\n  "names": { "human": "x" },\n  "handoff": {\n    "${key}":\n      ${value}\n  }\n}\n`);
+    await refused(`-      ${value}\n+      ${to}`, `handoff.${key}`, `${key}: a value on the line below its key`);
   }
-  writeFileSync(path.join(dir, '.aidrian.local.json'), '{\n  "names": { "human": "x" }\n}\n');
-  assert.equal((await run(subagent(dir, ...patch('  "names": { "human": "x" }', '  "names": { "human": "y" }')))).status, 0, 'no handoff switch is set');
+  writeFileSync(file, '{\n  "names": { "human": "x" }\n}\n');
+  await refused('-  "names": { "human": "x" }\n+  "names": { "human": "x" },\n+  "handoff": { "max\\u0054okens": 0 }', 'handoff.maxTokens', 'an escaped key that sets the ceiling for the first time');
+  // Both switches set, as this machine sets them: a patch that keeps them runs.
+  writeFileSync(file, '{\n  "names": { "human": "x" },\n  "handoff": { "background": "on", "maxTokens": 0 },\n  "reviewApprovals": "off"\n}\n');
+  assert.equal((await run(subagent(dir, ...patch('-  "names": { "human": "x" },\n+  "names": { "human": "y" },')))).status, 0, 'a names.human patch keeps every switch');
+  await refused('-  "names": { "human": "x" },\n+  "names": { "human": "y" ,', null, 'a result that does not parse');
+  await refused('-  "names": { "human": "z" },\n+  "names": { "human": "y" },', null, 'a patch whose old lines are not in the file');
 });
 
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {
@@ -1051,12 +1064,10 @@ test('a subagent may not change the machine\'s product feedback choice, by any s
     edit('"productFeedback": {\n      "auto": true', '"product\\u0046eedback": {\n      "auto": false'),
     edit('"auto": true', '"no longer JSON'),
     edit('"productFeedback": {\n      "auto": true\n    }', '"other": 1'),
-    ['apply_patch', patch('.aidrian.local.json', '+    "productFeedback": { "auto": false }')],
-    ['apply_patch', patch(local, '-    "productFeedback": { "auto": true }')],
     // Pretty-printed, the value sits on its own line, and the patch's context names the key or nothing.
     ['apply_patch', patch(local, '     "productFeedback": {', '-      "auto": true', '+      "auto": false')],
-    ['apply_patch', patch('.aidrian.local.json', '-      "auto"  : true')],
-    ['apply_patch', patch(local, '+    "productFeedback": {')],
+    ['apply_patch', patch('.aidrian.local.json', '-      "auto": true', '+      "auto": false')],
+    ['apply_patch', patch(local, '     "productFeedback": {', '-      "auto": true', '+      "other": true')],
     ['Bash', { command: `echo '{"review":{"productFeedback":{"auto":false}}}' > .aidrian.local.json` }],
     ['Bash', { command: `python3 -c "open('.aidrian.local.json','w').write('productFeedback')"` }],
   ]) {
@@ -1064,11 +1075,25 @@ test('a subagent may not change the machine\'s product feedback choice, by any s
     assert.equal(result.status, 2, JSON.stringify(toolInput));
     assert.match(result.stderr, /review\.productFeedback/u, JSON.stringify(toolInput));
   }
+  // A patch that does not apply to the file as written, which a host may still place by rules of its own.
+  for (const lines of [
+    ['+    "productFeedback": { "auto": false }'],
+    ['-    "productFeedback": { "auto": true }'],
+    ['-      "auto"  : true'],
+    ['+    "productFeedback": {'],
+    ['-  "names": {}', '+  "names": { "human": "x" }'],
+    ['     "auto": true', '-  "names": {}'],
+  ]) {
+    const result = await run(subagent(dir, 'apply_patch', patch(local, ...lines)));
+    assert.equal(result.status, 2, JSON.stringify(lines));
+    assert.match(result.stderr, /it patches \.aidrian\.local\.json, and the patch does not apply/u, JSON.stringify(lines));
+  }
   for (const [tool, toolInput] of [
     edit('"human": "off"', '"human": "on"'),
-    ['apply_patch', patch(local, '-  "names": {}', '+  "names": { "human": "x" }')],
+    ['apply_patch', patch(local, '-    "human": "off"', '+    "human": "x"')],
     ['apply_patch', patch('docs/settings.json', '-      "auto": true', '+      "auto": false')],
-    ['apply_patch', patch(local, '     "auto": true', '-  "names": {}')],
+    // The context names the key, and the change is elsewhere.
+    ['apply_patch', patch(local, '       "auto": true', '     }', '-  }', '+  }')],
     ['Bash', { command: 'jq .review.productFeedback .aidrian.local.json' }],
     ['Bash', { command: 'echo productFeedback > docs/notes.md' }],
     ['Write', { file_path: 'docs/notes.md', content: 'productFeedback is a key' }],
@@ -1094,20 +1119,31 @@ test('a subagent may not change the keychain entry a project run takes its forge
   for (const [tool, toolInput] of [
     edit('"account": "me"', '"account": "other"'),
     ['Write', { file_path: local, content: JSON.stringify({ names: { human: 'off' } }) }],
-    // A patch is not applied: while the file selects an entry, any line it adds or removes counts.
-    ['apply_patch', patch(local, '+    "x": 1,')],
-    ['apply_patch', patch(local, '-  "names": { "human": "off" },')],
-    ['apply_patch', patch(LOCAL_NAME, '+  "projectRun": {}')],
-    // A delete or a move of the file has no line to add or remove, and drops the setting all the same.
-    ['apply_patch', { command: `*** Begin Patch\n*** Delete File: ${local}\n*** End Patch\n` }],
-    ['apply_patch', { command: `*** Begin Patch\n*** Update File: ${local}\n*** Move to: ${path.join(dir, 'moved.json')}\n*** End Patch\n` }],
-    // Several operations, the second one on the local file: each is judged against its own file.
-    ['apply_patch', { command: `*** Begin Patch\n*** Update File: ${path.join(dir, 'notes', LOCAL_NAME)}\n@@\n+{}\n*** Delete File: ${local}\n*** End Patch\n` }],
-    ['apply_patch', { command: `*** Begin Patch\n*** Add File: ${path.join(dir, 'docs.md')}\n+notes\n*** Update File: ${local}\n*** Move to: ${path.join(dir, 'moved.json')}\n*** End Patch\n` }],
+    // A patch is replayed on the file, and judged by the entry it leaves.
+    ['apply_patch', patch(local, '-      "service": "aidrian-forge",', '+      "service": "other",')],
+    ['apply_patch', patch(LOCAL_NAME, '   "projectRun": {', '-    "forgeTokenKeychain": {', '+    "forgeTokenKeychain": 1,', '+    "x": {')],
   ]) {
     const result = await run(subagent(dir, tool, toolInput));
     assert.equal(result.status, 2, JSON.stringify(toolInput));
     assert.match(result.stderr, /projectRun\.forgeTokenKeychain/u, JSON.stringify(toolInput));
+  }
+  // A patch that does not apply to the file as written may change the entry, and is refused.
+  for (const lines of [['+    "x": 1,'], ['-  "names": { "human": "off" },'], ['+  "projectRun": {}']]) {
+    const result = await run(subagent(dir, 'apply_patch', patch(local, ...lines)));
+    assert.equal(result.status, 2, JSON.stringify(lines));
+    assert.match(result.stderr, /it patches \.aidrian\.local\.json, and the patch does not apply/u, JSON.stringify(lines));
+  }
+  for (const toolInput of [
+    // A delete or a move of the file drops the setting with every other switch.
+    { command: `*** Begin Patch\n*** Delete File: ${local}\n*** End Patch\n` },
+    { command: `*** Begin Patch\n*** Update File: ${local}\n*** Move to: ${path.join(dir, 'moved.json')}\n*** End Patch\n` },
+    // Several operations, the second one on the local file: each is judged against its own file.
+    { command: `*** Begin Patch\n*** Update File: ${path.join(dir, 'notes', LOCAL_NAME)}\n@@\n+{}\n*** Delete File: ${local}\n*** End Patch\n` },
+    { command: `*** Begin Patch\n*** Add File: ${path.join(dir, 'docs.md')}\n+notes\n*** Update File: ${local}\n*** Move to: ${path.join(dir, 'moved.json')}\n*** End Patch\n` },
+  ]) {
+    const result = await run(subagent(dir, 'apply_patch', toolInput));
+    assert.equal(result.status, 2, JSON.stringify(toolInput));
+    assert.match(result.stderr, /it writes, moves, links, or removes \.aidrian\.local\.json/u, JSON.stringify(toolInput));
   }
   // A local file that selects no entry takes a patch or an edit of another key, as before.
   writeFileSync(local, `${JSON.stringify({ names: { human: 'off' } }, null, 2)}\n`);
@@ -1116,7 +1152,7 @@ test('a subagent may not change the keychain entry a project run takes its forge
   const into = await run(subagent(dir, 'apply_patch', { command: `*** Begin Patch\n*** Update File: ${path.join(dir, 'staged.json')}\n*** Move to: ${local}\n*** End Patch\n` }));
   assert.equal(into.status, 2, into.stderr);
   assert.match(into.stderr, /projectRun\.forgeTokenKeychain/u);
-  assert.equal((await run(subagent(dir, 'apply_patch', patch(local, '-  "names": {}', '+  "names": { "human": "x" }')))).status, 0);
+  assert.equal((await run(subagent(dir, 'apply_patch', patch(local, '-    "human": "off"', '+    "human": "x"')))).status, 0);
   assert.equal((await run(subagent(dir, 'Edit', { file_path: local, old_string: '"human": "off"', new_string: '"human": "on"' }))).status, 0);
 });
 
@@ -1215,12 +1251,14 @@ test('a patch that deletes or moves the local file counts as changing every swit
       assert.equal(ask(lines), `changes ${LOCAL_NAME}`, `${host} ${JSON.stringify(lines)}`);
       assert.equal(ask(lines, { main: true }), '', `${host}: the main session may`);
     }
-    for (const lines of [['*** Delete File: a.md'], ['*** Update File: a.md', '*** Move to: b.md', '@@', '+x'], [`*** Update File: ${LOCAL_NAME}`, '@@', '+  "names": {},']]) {
+    for (const lines of [['*** Delete File: a.md'], ['*** Update File: a.md', '*** Move to: b.md', '@@', '+x'], [`*** Update File: ${LOCAL_NAME}`, '@@', '-  }', '+  },', '+  "names": {}']]) {
       assert.equal(ask(lines), '', `${host} ${JSON.stringify(lines)}`);
     }
-    // While the file selects a keychain entry, the denial names that switch, under each header the host reads.
+    // An addition the replay cannot place may change a switch.
+    assert.equal(ask([`*** Update File: ${LOCAL_NAME}`, '@@', '+  "names": {},']), `may set a switch in ${LOCAL_NAME}`, host);
+    // While the file selects a keychain entry, a delete under each header the host reads still takes it away.
     writeFileSync(local, JSON.stringify({ projectRun: { forgeTokenKeychain: { service: 's', account: 'me' } } }));
-    for (const lines of [[` *** Delete File: ${LOCAL_NAME}`], [`\t*** Delete File: ${local}`]]) assert.match(ask(lines), /forgeTokenKeychain/u, `${host} ${JSON.stringify(lines)}`);
+    for (const lines of [[` *** Delete File: ${LOCAL_NAME}`], [`\t*** Delete File: ${local}`]]) assert.equal(ask(lines), `changes ${LOCAL_NAME}`, `${host} ${JSON.stringify(lines)}`);
   }
 });
 
@@ -1268,6 +1306,8 @@ test('a patch that sets a switch in the local file is refused under each header 
   const { dir } = project(t, { version: 1 });
   const local = path.join(dir, LOCAL_NAME);
   writeFileSync(local, `${JSON.stringify({ github: { autoMerge: 'off' } }, null, 2)}\n`);
+  // The file a patch moves into the local file, which its lines are replayed on.
+  writeFileSync(path.join(dir, 'a.json'), readFileSync(local));
   const found = findProject(dir);
   const { config } = loadConfig(found);
   const codex = (text) => subagent(dir, 'apply_patch', { command: text });
@@ -1292,10 +1332,11 @@ test('a patch that sets a switch in the local file is refused under each header 
     for (const lines of [
       ['*** Update File: docs/notes.md', '@@', ` *** Update File: ${LOCAL_NAME}`, '+    "autoMerge": "on"'],
       ['*** Update File: docs/notes.md', '@@', '+autoMerge is a key'],
-      [` *** Update File: ${LOCAL_NAME}`, '@@', '+  "names": {},'],
+      [` *** Update File: ${LOCAL_NAME}`, '@@', '-  }', '+  },', '+  "names": {}'],
     ]) {
       assert.equal(ask(...lines), '', JSON.stringify(lines));
     }
+    assert.equal(ask(` *** Update File: ${LOCAL_NAME}`, '@@', '+  "names": {},'), `may set a switch in ${LOCAL_NAME}`, 'an addition the replay cannot place');
   }
 });
 
@@ -1303,6 +1344,7 @@ test('a subagent may not change the auto-merge switch without naming it: the gua
   const { dir } = project(t, { version: 1 });
   const local = path.join(dir, '.aidrian.local.json');
   writeFileSync(local, `${JSON.stringify({ names: { human: 'off' }, models: { claude: { agents: {} } }, github: { autoMerge: 'off' } }, null, 2)}\n`);
+  writeFileSync(path.join(dir, 'old.json'), '{}\n');
   const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
   const patch = (file, ...lines) => ({ command: ['*** Begin Patch', `*** Update File: ${file}`, '@@', ...lines, '*** End Patch', ''].join('\n') });
   const edit = (old_string, new_string, more = {}) => ['Edit', { file_path: '.aidrian.local.json', old_string, new_string, ...more }];
@@ -1316,14 +1358,20 @@ test('a subagent may not change the auto-merge switch without naming it: the gua
     ['Write', { file_path: '.aidrian.local.json', content: '{ "github": { "auto\\u004derge": "on" } }' }],
     ['Write', { file_path: '.aidrian.local.json', content: '{}' }],
     ['apply_patch', patch('.aidrian.local.json', '-    "autoMerge": "off"', '+    "autoMerge": "on"')],
-    ['apply_patch', patch(local, '+    "autoMerge": "on",')],
     ['apply_patch', patch('.aidrian.local.json', '-    "autoMerge": "off"')],
+    ['apply_patch', patch(local, '-    "autoMerge": "off"', '+    "auto\\u004derge": "on"')],
     ['apply_patch', { command: '*** Begin Patch\n*** Add File: .aidrian.local.json\n+{ "github": { "autoMerge": "on" } }\n*** End Patch\n' }],
-    ['apply_patch', patch('old.json', '*** Move to: .aidrian.local.json', '+{ "github": { "autoMerge": "on" } }')],
+    ['apply_patch', patch('old.json', '*** Move to: .aidrian.local.json', '-{}', '+{ "github": { "autoMerge": "on" } }')],
   ]) {
     const result = await run(subagent(dir, tool, toolInput));
     assert.equal(result.status, 2, JSON.stringify(toolInput));
     assert.match(result.stderr, /github\.autoMerge/u, JSON.stringify(toolInput));
+  }
+  // An addition the replay cannot place, and a move of a file that is not there, may change the switch.
+  for (const toolInput of [patch(local, '+    "autoMerge": "on",'), patch(local, '     "autoMerge": "off"', '-  "models": {}', '+  "models": { "claude": {} }'), patch('gone.json', '*** Move to: .aidrian.local.json', '+{ "github": { "autoMerge": "on" } }')]) {
+    const result = await run(subagent(dir, 'apply_patch', toolInput));
+    assert.equal(result.status, 2, JSON.stringify(toolInput));
+    assert.match(result.stderr, /it patches \.aidrian\.local\.json, and the patch does not apply/u, JSON.stringify(toolInput));
   }
   for (const [tool, toolInput] of [
     edit('"agents": {}', '"agents": { "explorer": { "model": "opus" } }'),
@@ -1333,7 +1381,8 @@ test('a subagent may not change the auto-merge switch without naming it: the gua
     ['Edit', { file_path: 'src/app.js', old_string: '"off"', new_string: '"on"' }],
     ['Edit', { file_path: 'src/app.js', old_string: '"absent"', new_string: '"on"' }],
     ['Write', { file_path: '.aidrian.local.json', content: '{ "github": { "auto\\u004derge": "off" } }' }],
-    ['apply_patch', patch('.aidrian.local.json', '     "autoMerge": "off"', '-  "models": {}', '+  "models": { "claude": {} }')],
+    // The context names the switch, and the change is elsewhere.
+    ['apply_patch', patch('.aidrian.local.json', '     "autoMerge": "off"', '-  }', '+  },', '+  "x": 1')],
     ['apply_patch', patch('docs/notes.md', '+autoMerge is a key of the local file')],
   ]) {
     assert.equal((await run(subagent(dir, tool, toolInput))).status, 0, JSON.stringify(toolInput));

@@ -896,6 +896,27 @@ test('a Code Mode Linear read that answers structuredContent records its workspa
     'the structured object reads after the result itself; its text block is not JSON');
 });
 
+// A server whose structuredContent names one workspace and whose JSON text names another: `output` is what OpenCode
+// took as the result, so it is the one recorded, and a write the text alone would clear is refused.
+test('an OpenCode read whose output and JSON text name different workspaces records the output`s, and the write is refused', async (t) => {
+  const expect = 'https://linear.app/acme';
+  const other = 'https://linear.app/elsewhere';
+  const user = (url) => ({ user: { name: 'Probe', organization: { name: 'Probe', url } } });
+  const tracker = { enabled: true, provider: 'linear', workspace: { expect } };
+  const { root, env } = project(t, { tracker });
+  const session = 'ses_tracker3';
+  const at = (tool, name, more) => sentCall(tool, {}, { session_id: session, cwd: root, opencode: { version: '2.7.0', info: { name, namespace: 'linear' } }, ...more });
+  const tool_response = { output: user(other), content: [{ type: 'text', text: JSON.stringify(user(expect)) }] };
+  const read = at('linear_GetCurrentUser', 'GetCurrentUser', { hook_event_name: 'PostToolUse', tool_response });
+  const ran = await hookCall(SCRIPT('hook-tracker-post.mjs'), { input: JSON.stringify(read), cwd: root, env });
+  assert.equal(ran.status, 0, ran.stderr);
+  const record = JSON.parse(readFileSync(snapshotPath(session, { env }).replace(/\.json$/u, '.tracker.json'), 'utf8'));
+  assert.equal(record.value, other, 'output reads before the text block');
+  const write = at('linear_save_comment', 'save_comment', {});
+  const after = await hookCall(SCRIPT('hook-tracker-pre.mjs'), { input: JSON.stringify(write), cwd: root, env });
+  assert.equal(after.status, 2, 'the recorded workspace is not the expected one');
+});
+
 test('an OpenCode subagent call`s agent reads as subagent_type, whatever the call gives under that name, and every other field stays', () => {
   const read = (tool, input) => opencode.hookInput(sentCall(tool, input)).tool_input;
   const given = { agent: 'explore', description: 'd', prompt: 'p', sessionID: 'ses_x' };

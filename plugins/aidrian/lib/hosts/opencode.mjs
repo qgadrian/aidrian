@@ -261,10 +261,13 @@ export default {
   // with that one as `raw_tool_name`, but rawToolName keeps the standard one, since a name alone cannot be read back.
   nativeToolName: (standard) => NATIVE_NAMES[standard] ?? mcpToolName(standard) ?? standard,
   rawToolName: (standard) => RAW_NAMES[standard] ?? standard,
-  // An MCP call's result, direct or inside Code Mode, is `{ output, content }`: `output` is the server's
-  // structuredContent, which OpenCode sends under no other name, and `content` its blocks, whose text need not be JSON
-  // (OpenCode 2.7.0, test/fixtures/hosts/opencode/tracker-read-structured.json). It reads after the result itself and
-  // before its blocks, as Codex's structuredContent does.
+  // An MCP call's result, direct or inside Code Mode, is `{ output, content }` (OpenCode 2.7.0). `output` is the
+  // server's structuredContent when it sent one, which OpenCode passes under no other name. Without it, `output` is the
+  // text blocks joined by newlines, null when there are none, and parsed as JSON when the tool declares no output
+  // schema and that text starts with `{` or `[`, so an object `output` alone does not show the server sent
+  // structuredContent. `content` is the blocks, whose text need not be JSON
+  // (test/fixtures/hosts/opencode/tracker-read-structured.json). `output` reads after the result itself and before
+  // the blocks, as Codex's structuredContent does, so it wins when it and a block disagree.
   toolResponse(response) {
     const [direct, ...rest] = responseObjects(response);
     return [direct, ...(isObject(direct?.output) ? [direct.output] : []), ...rest].filter(Boolean);

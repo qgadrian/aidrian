@@ -486,8 +486,9 @@ function enter(index, finding, group, at) {
 }
 
 // Whether a ruling repeats a finding the index holds open or accepted, by the id it names (`ruled_id`): that entry is
-// the finding, so the ruling takes no entry of its own, and the index lists each finding once.
-const repeatsEntry = (index, finding) => Boolean(trimmed(finding.already_ruled)) && isFindingId(finding.ruled_id)
+// the finding, so the ruling takes no entry of its own, and the index lists each finding once. Only a ruling holds a
+// `ruled_id`, and that id is what marks it: a private copy can withhold its `already_ruled` text and keep the id.
+const repeatsEntry = (index, finding) => isFindingId(finding.ruled_id)
   && finding.ruled_id !== finding.id && isObject(index[finding.ruled_id]) && !isClosed(index[finding.ruled_id]);
 
 // The pass's stage and reviewer as the record notes them: the plan note's word, else the dispatch note's stage and the

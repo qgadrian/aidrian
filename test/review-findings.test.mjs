@@ -490,6 +490,13 @@ test('recordFindings: a ruling on a finding the index holds takes no index entry
   const titles = Object.values(state.index).map((entry) => entry.title);
   assert.deepEqual(titles.sort(), [raised.title, 'Other'].sort(), 'each finding once in the index, the ruling\'s copy none');
   assert.deepEqual([state.index[raised.id].state, state.index[raised.id].cost, state.index[raised.id].accepted_by], ['accepted', 'structural', TABLE_ACCEPTED], 'the raised entry keeps its cost and its acceptance');
+  // A private copy can withhold a ruling's `already_ruled` text and keep its `ruled_id`: a machine that rebuilds the
+  // index from that copy still files the ruling under the finding it names.
+  const copy = structuredClone(state);
+  for (const result of Object.values(copy.passes)) for (const group of ['ruled', 'carried']) for (const ruling of result[group] ?? []) delete ruling.already_ruled;
+  for (const id of Object.keys(copy.index)) if (id !== raised.id) delete copy.index[id];
+  recordFindings(copy, null, null);
+  assert.deepEqual(Object.values(copy.index).map((entry) => entry.title).sort(), [raised.title, 'Other'].sort(), 'a ruling whose text a copy withheld takes no entry either');
   // A ruling that names no finding the index holds open or accepted still gets its entry.
   const alone = recordFindings(state, 'q', { head: 'h2', list: [], ruled: [exec({ title: 'Never raised', already_ruled: 'Some residual text' })] }, { mint: true, paths: places() }).ruled[0];
   assert.ok(state.index[alone.id], 'a ruling with no raised finding to name keeps its own entry');

@@ -995,6 +995,7 @@ test('a hold kept as a ruling on the finding outlives an attest of its title and
 const TABLED_LINE = `${TABLED.title}: contrived for users; marked in src/a.js`;
 for (const [label, line] of [['with no body line', null], ['with its line in the body\'s Accepted residuals', TABLED_LINE]]) {
 test(`a ruling on a finding the table accepted above low is weighed again on each later head: a review that no longer reports it ends the hold, one that still does keeps it, ${label} (#836)`, async (t) => {
+  // process-proof: the hold ends only through real review steps over pushed heads, whose record and gate read the repository
   const r = repo(t, body([]), { maxReviewRounds: 9 });
   const { run, inputs } = scripted(t, r);
   const { held, gate } = holder(r);

@@ -128,15 +128,24 @@ const addParts = (event, parts) => {
   if (parts.length > 0 && Array.isArray(event?.system)) event.system.push(...parts);
 };
 
+// The plugin context's `app.version` when it is version-shaped: at most 32 letters, digits, `.`, `-` and `+`. Anything
+// else, a newline or a space included, is no version, so no other text reaches the request's system parts.
+const hostVersion = (context) => {
+  const version = context?.app?.version;
+  return typeof version === 'string' && /^[A-Za-z0-9.+-]{1,32}$/u.test(version) ? version : null;
+};
+
 // The `context` callback: the session's start, then its system parts on the request. It never rejects.
 export function contextHook(runner) {
   return settle(async (event) => {
     await started(runner, event?.sessionID);
     const parts = await systemParts(runner, event?.sessionID);
-    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER)/u.test(part.text))) {
+    if (parts.some((part) => /CURRENT_(?:MODEL|PROVIDER|VERSION)/u.test(part.text))) {
       const { provider, model } = modelIdentity(event.model);
       const instruction = (key, value) => value ? `replace ${key} with ${value}` : `${key} is unavailable`;
-      parts.push(systemPart(`Attribution: ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
+      const version = hostVersion(runner.context);
+      const host = version ? `the host version is ${version}: replace CURRENT_VERSION with it` : 'CURRENT_VERSION is unavailable';
+      parts.push(systemPart(`Attribution: ${host}; ${instruction('CURRENT_PROVIDER', provider)}; ${instruction('CURRENT_MODEL', model)}.`, 'attribution'));
     }
     addParts(event, parts);
   });

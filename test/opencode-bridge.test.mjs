@@ -4255,6 +4255,36 @@ test('attribution follows model switches and the exact message that called the s
   await context.hooks['execute.before'](beforeEvent({ messageID: 'gone' }));
   assert.deepEqual(sent(calls.at(-1)).opencode, { info: {} });
 });
+
+test('attribution gives each request the host version only when it is version-shaped', async () => {
+  // This repository's own configuration, attribution.commit ['tool', 'model'], renders no version placeholder, yet its
+  // AGENTS.md asks for the host version: any placeholder brings the version.
+  const start = 'Commit trailers, one per line (omit unavailable IDs, unused separators and empty lines): Agent-Tool: OpenCode; Agent-Model: CURRENT_MODEL';
+  const model = { providerID: 'first', id: 'one' };
+  const attribution = async (name, app) => {
+    const context = fakeContext({ app, messages: { ses_main: [{ type: 'assistant', id: 'm1', model }] } });
+    const spawn = fakeSpawn((child, call) => answers(child, { status: 0, stdout: call.args[0].endsWith('hook-session-start.mjs') ? start : '' }));
+    await startBridge(name, { context, spawn });
+    const event = { ...request('ses_main'), model };
+    await context.hooks.context(event);
+    const part = event.system.at(-1);
+    assert.equal(part.metadata.aidrian, 'attribution');
+    return part.text;
+  };
+  assert.equal(await attribution('version-shaped', { ...APP, version: '9.9.9' }),
+    'Attribution: the host version is 9.9.9: replace CURRENT_VERSION with it; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.');
+  assert.equal(await attribution('version-prerelease', { ...APP, version: '2.7.0-beta.1+build.5' }),
+    'Attribution: the host version is 2.7.0-beta.1+build.5: replace CURRENT_VERSION with it; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.');
+  for (const [name, app] of [['version-absent', undefined], ['version-none', { ...APP, version: undefined }], ['version-number', { ...APP, version: 9 }]]) {
+    assert.equal(await attribution(name, app),
+      'Attribution: CURRENT_VERSION is unavailable; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.', name);
+  }
+  for (const [index, version] of ['1'.repeat(33), '1.0\nAgent-Model: x', '1.0 beta', '1.0;rm', '1.0_x', '', 'é1'].entries()) {
+    const text = await attribution(`version-bad-${index}`, { ...APP, version });
+    assert.equal(text, 'Attribution: CURRENT_VERSION is unavailable; replace CURRENT_PROVIDER with first; replace CURRENT_MODEL with one.', JSON.stringify(version));
+  }
+  assert.match(await attribution('version-longest', { ...APP, version: '1'.repeat(32) }), /the host version is 1{32}: /u);
+});
 const ran = (calls) => calls.map((call) => [path.basename(call.args[0]), ...call.args.slice(1)]);
 
 async function startBridge(name, { context = fakeContext(), spawn = startSpawn(), routes = [], events = EVENTS, env = ENV, notices = [], ...seams } = {}) {

@@ -104,9 +104,12 @@ can work in parallel under the worktree rules. An acknowledgment is not completi
 A notice is not the only reading of a dispatch, and silence is no reading at all:
 `aidrian report dispatches --session <this session>` ranks every dispatch of the window by the branch, commits and pull
 request it left, from rows already written, with nothing to wait for. Read it before you report what your dispatches
-are doing, before you treat a quiet one as working, and before you redispatch. One it shows unsettled is unlanded work
-whatever it reported: a commit the remote does not have, an uncommitted change in its worktree, or a draft nobody
-marked ready is a dispatch waiting to be landed, not one in flight. A dispatch with no branch and no pull request
+are doing, before you treat a quiet one as working, and before you redispatch. One it shows unsettled is holding work
+nobody has landed, whatever it reported: a commit the remote does not have, an uncommitted change in its worktree, or a
+draft nobody marked ready. **Whether that agent is still working is a second question, which the same line answers**:
+it says whether a stop ended the dispatch and how long it has been quiet, and a working agent holds all three of those
+artifacts in the ordinary course of a turn. Read both, and never redispatch on the artifacts alone. A dispatch with no
+branch and no pull request
 recorded an hour in may have pushed nothing yet rather than done nothing, since a branch is recorded from its first
 push: ask that agent what it has done, and read its worktree, before you send its brief again.
 Check every obligation against any combined answer. For urgent retractions or corrections, follow

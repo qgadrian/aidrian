@@ -479,7 +479,7 @@ test('a commit count or a worktree status git did not answer is a failed read, n
   const broken = {
     'rev-list --count refs/remotes/origin/fix/one..refs/heads/fix/one': 'unpushed',
     'rev-list --count refs/heads/fix/one..ba5e': 'behind',
-    '--no-optional-locks status --porcelain': 'dirty',
+    '--no-optional-locks status --porcelain --untracked-files=normal': 'dirty',
   };
   for (const [line, field] of Object.entries(broken)) {
     const { read } = gitReader((asked) => (asked === line ? { status: 128, stdout: '', stderr: 'fatal' } : refsOf('fix/one')(asked) ?? says('0\n')));
@@ -489,12 +489,14 @@ test('a commit count or a worktree status git did not answer is a failed read, n
   }
 });
 
-test('the worktree status takes no optional lock, since the folder is another agent\'s live worktree', () => {
+test('the worktree status takes no optional lock and asks for untracked files by name', () => {
   const here = new URL('.', import.meta.url).pathname;
   const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
   read({ branch: 'fix/one', cwd: here });
-  assert.ok(calls.includes('--no-optional-locks status --porcelain'), calls.join('; '));
-  assert.ok(!calls.includes('status --porcelain'), calls.join('; '));
+  // No optional lock, because the folder is another agent's live worktree; untracked files by name, because
+  // `status.showUntrackedFiles=no` in any config would otherwise call a checkout of just-written files clean.
+  assert.ok(calls.includes('--no-optional-locks status --porcelain --untracked-files=normal'), calls.join('; '));
+  assert.ok(!calls.some((line) => /^(--no-optional-locks )?status --porcelain$/u.test(line)), calls.join('; '));
 });
 
 // What the orchestration skill's briefs reference promises a dispatcher, derived from the view rather than from the
@@ -506,6 +508,12 @@ test('the briefs reference names this view, and every shape it promises comes ba
   assert.match(paragraph, /`aidrian report dispatches --session <this session>`/u);
   assert.match(paragraph, /a commit the remote does not have, an uncommitted change in its worktree, or a draft nobody marked ready/u);
   assert.match(paragraph, /A dispatch with no branch and no pull request recorded an hour in may have pushed nothing yet/u);
+  // The paragraph's second question, and the fields of the view that answer it: a working agent holds these artifacts
+  // too, so the guidance must not read them as proof that the agent stopped.
+  assert.match(paragraph, /Whether that agent is still working is a second question, which the same line answers/u);
+  const working = summaryOf({ branch: () => pushed({ unpushed: 1, dirty: true }) }).dispatches[0];
+  assert.equal(working.ended, false, 'the view keeps whether a stop ended it apart from what it left');
+  assert.ok(Number.isFinite(working.quiet_ms), 'and how long it has been quiet');
   const shapes = {
     'a commit the remote does not have': { branch: () => pushed({ unpushed: 1 }) },
     'an uncommitted change in its worktree': { branch: () => pushed({ dirty: true }) },

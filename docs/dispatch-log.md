@@ -550,6 +550,10 @@ each dispatch then has one of its own.
 **It is a count of rows, never a comparison of their times.** A host writes a foreground call's `dispatch` row once the
 call is over, after its agent's own pushes, and a background one's at its launch, which a fast child can finish before,
 so every reading built on those times is a guess — and how many rows the hooks wrote is a fact no lateness changes.
+Its residual is the other row that writes a stop and no dispatch: an agent sent a message, which ends a turn of its own,
+leaves a stop that this count hands to the agent's next dispatch, so a resumed turn after a message can read as ended.
+Telling that stop from a dispatched turn's needs a field no row carries, and every reading of the times was unsound,
+so the count stands and the case is named here.
 
 **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
 ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
@@ -629,7 +633,7 @@ newline. The ledger carries only what its own writer could record
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
 `unpushed` until it is cleaned up; its pull request line says `merged` beside it.
-Three residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
+Five residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
 same `null` a branch with no pull request gives, so such a branch's draft state reads as none rather than unread;
 telling the two apart is the adapter's to do, in the call that keeps the partial answer. A branch checked out in two
 places at once, which git takes only with a forced checkout, is read in one of them, so work in the other is not read.

@@ -110,9 +110,12 @@ function mapsItsOwnRefs(remote, root, git) {
 // `applies` false when there is no such folder, as a removed worktree leaves. `--no-optional-locks`, because this folder
 // is another agent's live worktree: a plain `git status` may take the index lock to write refreshed stat data, and this
 // report writes nothing (`lib/main-commits.mjs` reads the shared main checkout the same way).
+// `--untracked-files=normal` is given rather than left to the default: `status.showUntrackedFiles=no` in any config
+// would otherwise answer "clean" for a checkout whose only work is the files an agent has just written, which is the
+// one kind of unlanded work this view exists to find.
 function dirtyTree(cwd, git) {
   if (typeof cwd !== 'string' || !existsSync(cwd)) return { dirty: null, applies: false };
-  const read = git(['--no-optional-locks', 'status', '--porcelain'], cwd, READ);
+  const read = git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], cwd, READ);
   return { dirty: read.status === 0 ? read.stdout.trim() !== '' : null, applies: true };
 }
 

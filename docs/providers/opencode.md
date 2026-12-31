@@ -1914,6 +1914,29 @@ session creation and delivery to the operator. On macOS, `node scripts/opencode-
 loads the cockpit in a disposable standalone terminal, exercises the confirmation with
 scripted keys, verifies the saved copy and checks for zero loopback model requests.
 
+### Follow a background handoff
+
+With `manualHandoff` set, the cockpit also moves its terminal to the session a
+[background handoff](../handoff.md#the-background-route) started, as a Claude Code terminal follows one
+([Replacing the terminal](../handoff.md#replacing-the-terminal)). Once the root session this terminal shows goes idle,
+the cockpit reads that session's start record, `started-<session>.json`, from the continuation store of the configured
+`state`, opened as the manual handoff opens it. The gate writes that record in the Stop hook the idle runs, so it may
+land after the idle: the cockpit reads again every 2 seconds, for one minute at most. It switches only when the record
+was made no earlier than a minute before the idle, names the new session by a full `ses_` id other than the old one,
+its folder is the configured `directory`, and this terminal still shows the old session. Then it opens the new session,
+`router.navigate({ type: 'session', sessionID })`, and shows the toast `Handed off: now showing <name or id>.` The next
+hop follows the same way, since the terminal then shows the new session.
+
+A terminal showing another session never moves, and the cockpit never calls `tui.session.select`, which would move
+every terminal in the folder. A route that changes, a record from another folder or with a short id, a store that
+cannot be read, or a minute without a record ends the wait with nothing moved; one record moves the terminal once, so
+returning to the old session stays there. Closing the cockpit ends every wait and timer. The store's modules load on
+the first idle, not when the terminal starts. A terminal without the cockpit, or without `manualHandoff`, does not
+follow. `test/opencode-cockpit.test.mjs` checks this against a fake of the v2.7.0 TUI context
+([`context.ts`](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/plugin/src/tui/context.ts):
+`data.on`, `ui.router`, `ui.toast`), listening to both `session.idle` and an idle `session.status`. It is not yet
+verified live, nor inside nvim's terminal.
+
 ### Context meter and provider usage
 
 For a coloured Context meter, set `"contextMeter": true` alongside `binary` and add

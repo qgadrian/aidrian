@@ -15,6 +15,9 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isWorktreeRow } from '../plugins/aidrian/lib/session-links-writer.mjs';
 import { cliCall } from './cli-call.mjs';
+import { FOLLOW_EVERY, FOLLOW_FOR, handoffFollow } from '../plugins/aidrian-opencode-mod/handoff-follow.mjs';
+import { load } from '../plugins/aidrian-opencode-mod/load.mjs';
+import { noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1307,7 +1310,7 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
   // Nothing re-reads the account between polls, so only this clock can age a reading on screen.
   assert.match(source, /const clock = setInterval\(\(\) => setNow\(Date\.now\(\)\), 5000\)/u);
-  assert.match(source, /return \(\) => clearInterval\(clock\)/u);
+  assert.match(source, /return \(\) => \{\n\s+clearInterval\(clock\)/u);
 });
 
 test('gauges apply utilization tones to filled cells and labels independently of freshness', () => {
@@ -1446,4 +1449,179 @@ test('the cockpit start graph stays small', () => {
   walk(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url));
   assert.ok(seen.size > 10, 'the walk follows imports');
   assert.ok(seen.size <= 25, `${seen.size} files:\n${[...seen].join('\n')}`);
+});
+
+// A background handoff of the shown session moves this terminal to the new one. The fake context is the v2.7.0 TUI
+// context's shape: `data.on` returns an unsubscribe, `router.current()` the route, `router.navigate` and `toast.show`.
+const OLD = 'ses_FollowOld';
+const NEW = 'ses_FollowNew';
+function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentID = null } = {}) {
+  const base = mkdtempSync(join(realpathSync(tmpdir()), 'cockpit-follow-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const directory = join(base, 'project');
+  const state = join(base, 'state');
+  mkdirSync(directory, { mode: 0o700 });
+  mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
+  const handlers = new Map();
+  const navigations = [];
+  const toasts = [];
+  const loads = [];
+  const pending = new Map();
+  let next = 0;
+  // A second ahead of the disk, so a file written during the test is never dated after the clock that reads it.
+  let clock = Date.now() + 1000;
+  const view = { route };
+  const context = {
+    options: { manualHandoff: { directory, state } },
+    data: {
+      on: (type, handler) => {
+        handlers.set(type, [...(handlers.get(type) ?? []), handler]);
+        return () => handlers.set(type, handlers.get(type).filter(each => each !== handler));
+      },
+      session: { get: id => (id === OLD || id === NEW ? { id, parentID } : undefined) },
+    },
+    ui: {
+      router: { current: () => view.route, navigate: to => { navigations.push(to); view.route = to; } },
+      toast: { show: value => toasts.push(value) },
+    },
+  };
+  const timers = {
+    set: (run, ms) => { assert.equal(ms, FOLLOW_EVERY); pending.set(++next, run); return next; },
+    clear: id => pending.delete(id),
+  };
+  const importer = path => { loads.push(path); return load(path); };
+  const dispose = handoffFollow(context, { now: () => clock, timers, importer });
+  const settle = async () => { for (let i = 0; i < 20; i++) await setImmediate(); };
+  return {
+    directory, state, view, navigations, toasts, loads, pending, dispose, handlers,
+    emit: async (type = 'session.idle', sessionID = OLD) => {
+      const data = type === 'session.status' ? { sessionID, status: { type: 'idle' } } : { sessionID };
+      for (const handler of handlers.get(type) ?? []) handler({ type, data });
+      await settle();
+    },
+    // Two seconds pass and every timer due by then runs.
+    tick: async () => {
+      clock += FOLLOW_EVERY;
+      const due = [...pending.values()];
+      pending.clear();
+      for (const run of due) run();
+      await settle();
+    },
+    record: (over = {}, at = clock) => noteStarted(openStore(state, { checkouts: [directory] }), OLD, {
+      sha256: 'a'.repeat(64), slug: 'widget', brief: join(state, 'handoffs', '2026-12-31-widget.md'), chain: 1,
+      id: 'abcd1234', session: NEW, name: null, cwd: directory, ...over,
+    }, { now: at }),
+  };
+}
+
+test('an idle of the shown session follows a start record that lands after it, once, with one toast', async t => {
+  const setting = followSetting(t);
+  assert.deepEqual(setting.loads, [], 'the handoff modules wait for the first idle');
+  await setting.emit();
+  await setting.emit('session.status');
+  assert.ok(setting.loads.includes('../aidrian/lib/handoff-markers.mjs'));
+  assert.equal(setting.pending.size, 1, 'one watch for the two idle events');
+  assert.deepEqual(setting.navigations, []);
+  assert.ok(setting.record({ name: 'Widget work' }));
+  await setting.tick();
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+  assert.equal(setting.toasts.length, 1);
+  assert.match(setting.toasts[0].message, /^Handed off: now showing Widget work\.$/u);
+  assert.equal(setting.pending.size, 0);
+  // The terminal now shows the new session; the old session's record moves nothing again.
+  setting.view.route = { type: 'session', sessionID: OLD };
+  await setting.emit();
+  await setting.tick();
+  assert.equal(setting.navigations.length, 1, 'one record switches once');
+  assert.equal(setting.toasts.length, 1);
+});
+
+test('the toast names the new session by its id when the record holds no name', async t => {
+  const setting = followSetting(t);
+  setting.record();
+  await setting.emit();
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+  assert.equal(setting.toasts[0].message, `Handed off: now showing ${NEW}.`);
+});
+
+test('a terminal showing another session, or a child, never follows', async t => {
+  const other = followSetting(t, { route: { type: 'session', sessionID: NEW } });
+  other.record();
+  await other.emit();
+  assert.deepEqual(other.navigations, []);
+  assert.equal(other.pending.size, 0);
+  assert.deepEqual(other.loads, []);
+  const child = followSetting(t, { parentID: 'ses_Parent' });
+  child.record();
+  await child.emit();
+  assert.deepEqual(child.navigations, []);
+});
+
+test('a route that moves before the record lands stops the watch and switches nothing', async t => {
+  const setting = followSetting(t);
+  await setting.emit();
+  assert.equal(setting.pending.size, 1);
+  setting.view.route = { type: 'home' };
+  setting.record();
+  await setting.tick();
+  assert.deepEqual(setting.navigations, []);
+  assert.equal(setting.pending.size, 0, 'no timer outlives the route');
+});
+
+test('a record from an earlier handoff, another folder, or a short id switches nothing', async t => {
+  const stale = followSetting(t);
+  stale.record({}, Date.now() - 2 * 60 * 60 * 1000);
+  await stale.emit();
+  assert.equal(stale.pending.size, 1, 'an old record may still be replaced by this idle`s gate');
+  for (let i = 0; i < 40 && stale.pending.size; i++) await stale.tick();
+  assert.deepEqual(stale.navigations, []);
+  const elsewhere = followSetting(t);
+  elsewhere.record({ cwd: join(elsewhere.state, 'other') });
+  await elsewhere.emit();
+  assert.deepEqual(elsewhere.navigations, []);
+  assert.equal(elsewhere.pending.size, 0);
+  const short = followSetting(t);
+  short.record({ session: null });
+  await short.emit();
+  assert.deepEqual(short.navigations, []);
+  assert.equal(short.pending.size, 0);
+});
+
+test('an unreadable store stops the watch', async t => {
+  const setting = followSetting(t);
+  const store = join(setting.state, 'handoffs', '.continue');
+  mkdirSync(store, { recursive: true, mode: 0o700 });
+  writeFileSync(join(store, `started-${OLD}.json`), 'not json');
+  await setting.emit();
+  assert.deepEqual(setting.navigations, []);
+  assert.equal(setting.pending.size, 0);
+});
+
+test('the watch gives up after a minute, and disposal ends it and its subscriptions', async t => {
+  const setting = followSetting(t);
+  await setting.emit();
+  let ticks = 0;
+  while (setting.pending.size) {
+    await setting.tick();
+    ticks++;
+    assert.ok(ticks <= FOLLOW_FOR / FOLLOW_EVERY, `still waiting after ${ticks} ticks`);
+  }
+  assert.equal(ticks, FOLLOW_FOR / FOLLOW_EVERY);
+  setting.record();
+  await setting.tick();
+  assert.deepEqual(setting.navigations, []);
+  const disposed = followSetting(t);
+  await disposed.emit();
+  assert.equal(disposed.pending.size, 1);
+  disposed.dispose();
+  assert.equal(disposed.pending.size, 0);
+  assert.equal([...disposed.handlers.values()].flat().length, 0);
+});
+
+test('the follow module imports only load.mjs, and the cockpit disposes it', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/handoff-follow.mjs', import.meta.url), 'utf8');
+  assert.deepEqual([...source.matchAll(/^import .* from '([^']+)'/gmu)].map(([, path]) => path), ['./load.mjs']);
+  const tui = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  assert.match(tui, /const follow = handoffFollow\(context\)/u);
+  assert.match(tui, /clearInterval\(clock\)\n\s+follow\(\)/u);
 });

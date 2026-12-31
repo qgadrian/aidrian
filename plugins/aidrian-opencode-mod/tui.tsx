@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack }
 import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
+import { handoffFollow } from "./handoff-follow.mjs"
 import { localTarget, memberIds, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
@@ -458,6 +459,11 @@ export default Plugin.define({
         return null
       },
     })
-    return () => clearInterval(clock)
+    // A background handoff of the session this terminal shows moves the terminal to the new session.
+    const follow = handoffFollow(context)
+    return () => {
+      clearInterval(clock)
+      follow()
+    }
   },
 })

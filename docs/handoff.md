@@ -1014,6 +1014,12 @@ aidrian shell-init zsh --uninstall  # removes it
 No agent runs either: the [Bash rule](hooks.md#bash-rules) `shell-init-install` refuses both to every agent call, the
 main session's too, and says to hand the Human the command with `!`. The session start's lines word it the same way.
 
+On OpenCode, the shell function replaces nothing: the optional cockpit moves its own terminal to the new session
+instead, once the old one goes idle and its start record names the successor, and shows a short toast saying where it
+went ([Follow a background handoff](providers/opencode.md#follow-a-background-handoff)). The old session stays open.
+Only a terminal with the cockpit and its `manualHandoff` option follows, and only one that still shows the old session.
+It is unit-tested against OpenCode's terminal plugin context, not yet verified live or inside nvim's terminal.
+
 `--install` writes the block to `~/.zshrc`, `$ZDOTDIR/.zshrc` when `ZDOTDIR` is set, or `~/.bashrc`, creating the file
 when it is missing, between the lines `# >>> aidrian shell-init >>>` and `# <<< aidrian shell-init <<<`, and changes no
 other line. The block holds the shell function itself, so no plugin code runs when a terminal starts and nothing is

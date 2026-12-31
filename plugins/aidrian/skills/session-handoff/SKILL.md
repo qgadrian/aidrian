@@ -30,8 +30,8 @@ machine's and the base branch's switches; without them the gate falls back.
    `compact`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running
    is None: a report, or a message from another session, starts a turn here after the gate: it cancels a clear
    continuation, and runs beside a background session.
-   Otherwise, as their results still come back to this session, wait for the ones the brief needs, stop the rest on
-   purpose, and record each one left running under Still running, in the template's shape.
+   Otherwise, as their results still come back here, wait for the ones the brief needs, stop only the ones chosen to
+   stop, and record each one left running under Still running, in the template's shape.
 2. **Read the state with commands, not memory.** Use it to write Done and the Current state line that names the worktree,
    the branch, and the pull request, never as a snapshot:
    `git branch --show-current`, `git rev-parse --show-toplevel`, `git status --porcelain`, `git log --oneline -5`,

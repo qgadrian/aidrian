@@ -66,8 +66,8 @@ hand off. From the second firing, read from the marker, which already records a 
 reminder drops that case on every route and says a running job is no reason to wait any more, and that the
 `session-handoff` skill's first step settles it. That step goes by the route `aidrian handoff route` prints: before
 `clear` and `background` it waits for or stops every job, so Still running is None; on `none` and `compact`, where
-results still come back to this session, it waits for the ones the brief needs, stops the rest on purpose, and lists
-each one left running under Still running. The other cases stay.
+results still come back to this session, it waits for the ones the brief needs, stops only the ones it chooses to
+stop, and records each one it leaves running under Still running. The other cases stay.
 
 In `auto` the Human has already decided, so the session never asks whether to hand off or keep going, at a reminder
 or on its own: it judges by itself, and runs the `session-handoff` skill when a handoff is worth it. The
@@ -244,8 +244,11 @@ whether it works an issue of a project run cannot be told; it starts no continua
 A session with no mark is unchanged.
 It reads the config, the machine's local file, and the base branch's config, writes nothing, and exits 2 on an
 unknown `--route` or a config with errors.
-The `session-handoff` skill runs it in its first step, so it settles every running agent only when a continuation can
-follow. The gate may still fall back for what only the brief or the store tells, such as the brief's chain.
+The `session-handoff` skill runs it in its first step, so it settles every running agent only before `clear` and
+`background`.
+On `none` and `compact`, where results still come back to this session, it waits for the ones the brief needs, stops
+only the ones it chooses to stop, and records each one it leaves running under Still running.
+The gate may still fall back for what only the brief or the store tells, such as the brief's chain.
 It does not run the [push preflight](#the-push-preflight), which reads host settings: only the gate does, so a push
 the host would refuse can still send a background route to the clear route there.
 

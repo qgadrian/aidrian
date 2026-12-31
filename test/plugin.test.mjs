@@ -1453,7 +1453,9 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   for (const words of ['When the session hands off now (step 7), run the read-only `aidrian handoff route`, with `--route <route>` when `--continue` gave one: it prints the route this host runs',
     'Unless that is `route: none` or `compact`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running is None',
     'starts a turn here after the gate: it cancels a clear continuation, and runs beside a background session',
-    'Otherwise, as their results still come back to this session, wait for the ones the brief needs, stop the rest on purpose, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
+    'Otherwise, as their results still come back here, wait for the ones the brief needs, stop only the ones chosen to stop, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
+  // On none and compact, independent work whose result still returns here is left running, never stopped wholesale.
+  assert.doesNotMatch(step(handoff, 1), /stop the rest/u, 'step 1 never tells the session to stop every job the brief does not need');
   assert.ok(step(handoff, 8).includes('Print the resume instructions** below when step 7 did not run.'));
   const instructions = handoff.split('## Resume instructions')[1].split('## Rules')[0];
   for (const words of ['default first message on its own line', '/aidrian:session-continue <slug>',

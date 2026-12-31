@@ -629,6 +629,30 @@ test('turnActions reads a filing`s pull request, class, and repository, and keep
   assert.deepEqual(actions(run('p1', 'aidrian pr auto-merge 1450 --check --json && git push', pass)).map(({ kind }) => kind), ['gate', 'push'], 'a push after the gate');
 });
 
+// R3-16: another command's output in the same call must not choose the filing a send-back recommends.
+test('turnActions keeps a gate`s route only from a call that runs that one --check --json gate, for its pull request and repository', () => {
+  const run = (id, command, output) => [turn.call(id, 'Bash', { command }), turn.result(id, output, true)];
+  const gate = (command, repo = 'acme/notes', pr = 1450) => turnActions([turn.human('go'), ...run('g1', command,
+    `Exit code 1\n${JSON.stringify({ effective: false, reason: 'review', why: 'held', pr, repo, route: { kind: 'file-residuals', command: `aidrian pr file-residuals ${pr} --brief` } })}`)].join('\n'));
+  const routed = [{ kind: 'gate', pr: 1450, path: null, route: { kind: 'file-residuals', security: false, repo: 'acme/notes', named: null, head: null } }];
+  const unrouted = [{ kind: 'gate', pr: 1450, path: null, plain: true }];
+  assert.deepEqual(gate('aidrian pr auto-merge 1450 --check --json'), routed, 'one clean gate call');
+  assert.deepEqual(gate('cd /repo && aidrian pr auto-merge 1450 --check --json --repo Acme/Notes'), routed, 'its --repo, the gate`s repository');
+  for (const command of [
+    'aidrian pr auto-merge 1450 --check --json; cat notes.txt',
+    'cat notes.txt; aidrian pr auto-merge 1450 --check --json',
+    'aidrian pr auto-merge 1450 --check --json | tee gate.json',
+    'aidrian pr auto-merge 1450 --check --json > gate.json',
+    'aidrian pr auto-merge 1450 --check --json >> gate.json',
+    'aidrian pr auto-merge $(echo 1450) --check --json',
+    'aidrian pr auto-merge 1450 --json',
+    'aidrian pr auto-merge 1450 --check',
+    'aidrian pr auto-merge --check --json',
+    'aidrian pr auto-merge 1450 --check --json --repo other/notes',
+    'aidrian pr auto-merge 1450 --check --json --repo "$REPO"',
+  ]) assert.deepEqual(gate(command), unrouted, `${command}: no route`);
+});
+
 test('turnActions reads a gate`s verdict only for the pull request it was given', () => {
   const why = pathsProblem(changed('AGENTS.md'));
   const gate = (id, command, output) => [turn.call(id, 'Bash', { command }), turn.result(id, output, true)];

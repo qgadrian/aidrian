@@ -54,6 +54,24 @@ function runsGate({ invocation }) {
   return words?.[0]?.text === 'pr' && words[1]?.text === 'auto-merge';
 }
 
+// The gate a call's filing route may come from, { pr, repo }, or null: a call that runs one command alone, an
+// `aidrian pr auto-merge` with `--check` and `--json` whose standard output goes to no file, so that the result's
+// standard output is the gate's and no other command's. `pr` is the pull request it was given, null for none; `repo` its
+// `--repo` as filingTarget reads it. Any other call's output may hold another command's line, which must not choose
+// the filing a send-back recommends.
+function routeSource(steps) {
+  const [only] = steps;
+  if (steps.length !== 1 || !runsGate(only) || writesStdout(only)) return null;
+  const words = aidrianArgs(only.invocation).map(({ text }) => text);
+  return words.includes('--check') && words.includes('--json') ? { pr: aidrianTarget(only), repo: filingTarget(only).repo } : null;
+}
+// Whether a verdict's route counts: from that one gate, for the pull request it named, and in the repository its
+// `--repo` named, when it named one. A route that does not is dropped, and its refusal kept as one printed plain
+// (unrouted), which leaves a route standing and recommends none.
+const routeHolds = (source, { pr, route }) => source !== null && source.pr === pr && source.repo !== undefined
+  && (source.repo === null || source.repo === route.repo);
+const unrouted = ({ route, ...verdict }) => ({ ...verdict, plain: true });
+
 // The filing a walked command runs, `aidrian pr file-residuals` or `aidrian pr file-findings`, as its kind, or null.
 function filingKind({ invocation }) {
   const words = aidrianArgs(invocation);
@@ -263,7 +281,7 @@ function actionOf(block) {
     const loop = baseName(skill) === LOOP_SKILL;
     return {
       skill, review: REVIEW_SKILLS.has(baseName(skill)), loop, loopPull: loop ? argsPull(block.input.args) : null, draft: false, edit: false,
-      reviews: [], filed: [], edits: [], gates: [], merges: [], filings: [], pushedAt: [], gatesAt: [], settles: false,
+      reviews: [], filed: [], edits: [], gates: [], merges: [], filings: [], pushedAt: [], gatesAt: [], settles: false, routeSource: null,
     };
   }
   if (block.name !== SHELL_TOOL || typeof block.input?.command !== 'string') return null;
@@ -290,7 +308,7 @@ function actionOf(block) {
   return review || draft || edit || gates.length || merges.length || filings.length || pushedAt.length
     ? {
       skill: null, review, loop: review, loopPull: null, draft, edit, reviews, filed, edits, gates, merges, filings, pushedAt, gatesAt,
-      settles: settlesEach(block.input.command, steps), command: block.input.command,
+      settles: settlesEach(block.input.command, steps), routeSource: routeSource(steps), command: block.input.command,
     }
     : null;
 }
@@ -394,7 +412,10 @@ function settleCalls(entry, calls) {
     else if (call.loop && (printed.length || filed.length)) {
       call.looped = [...new Set([...(printed.length ? loopedPulls(printed, call.reviews) : []), ...filed])];
     }
-    if (call.gates.length) call.verdicts = callVerdicts(gateVerdicts(withoutCommand(output, call.command)), call.gates);
+    if (call.gates.length) {
+      call.verdicts = callVerdicts(gateVerdicts(withoutCommand(output, call.command)), call.gates)
+        .map((verdict) => (verdict.route && !routeHolds(call.routeSource, verdict) ? unrouted(verdict) : verdict));
+    }
     // SHORTCUT: a call whose result is no error counts each merge command in it as run, even one a shell expression
     // skipped, as in `false && gh pr merge 12 || true`. It can only clear a refusal, never raise one, and such a line
     // is contrived; reading which command ran would need its own output, which gh prints only on a terminal.

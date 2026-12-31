@@ -897,11 +897,14 @@ export function shellExecution({ program, args }) {
       break;
     }
     if (/^[-+][a-zA-Z]+$/u.test(text)) {
-      inline ||= text.startsWith('-') && text.includes('c');
-      stdin ||= text.startsWith('-') && text.includes('s');
-      if (text.includes('o') || (program === 'bash' && text.includes('O'))) {
-        if (!args[i + 1]) return { kind: 'unknown', operand: null, reason: 'missing-operand' };
-        i += 1;
+      for (let at = 1; at < text.length; at += 1) {
+        const flag = text[at];
+        inline ||= text[0] === '-' && flag === 'c';
+        stdin ||= text[0] === '-' && flag === 's';
+        if (flag !== 'o' && !(flag === 'O' && (program === 'bash' || program === 'sh'))) continue;
+        // Zsh/Ksh attach the name; Bash/sh/Dash consume one argument per value letter.
+        if ((program === 'zsh' || program === 'ksh') && at + 1 < text.length) break;
+        if (args[i + 1]) i += 1; // No name left is the option-display form, followed by stdin.
       }
     } else if (/^[-+]\S/u.test(text)) continue;
     else break;

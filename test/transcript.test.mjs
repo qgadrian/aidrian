@@ -596,7 +596,8 @@ test('turnActions credits a filing or a push only when the call`s success shows 
   for (const command of ['git push origin HEAD', 'cd /repo && git push', 'git add -A && git commit -m x && git push;', 'git -C /repo push -u origin HEAD', 'git push -o ci.skip origin HEAD', 'git push --push-option -n origin HEAD']) {
     assert.deepEqual(credited(command), ['push'], command);
   }
-  for (const command of ['git push || true', 'git push; echo done', 'git push | tail -3', 'echo $(git push)', '! git push', '(git push)', 'git push & wait', 'sh -c "git push"', 'cd /repo; git push']) {
+  for (const command of ['git push || true', 'git push; echo done', 'git push | tail -3', 'echo $(git push)', '! git push', '(git push)', 'git push & wait', 'sh -c "git push"', 'cd /repo; git push',
+    'command -v git push', 'flock -n -E 0 /tmp/lock git push', 'command -v aidrian pr file-residuals 1450 --brief']) {
     assert.deepEqual(credited(command), [], `${command}: the line's exit does not show the push succeeded`);
   }
   for (const command of ['git push --dry-run origin HEAD', 'git push -n origin HEAD', 'git push -nv', 'git push --dry', 'git --version push', 'git push --help', 'git log -1 -- push']) {

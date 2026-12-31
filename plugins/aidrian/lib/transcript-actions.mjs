@@ -116,7 +116,8 @@ function pushes({ segment }) {
 
 // Whether a command line's exit shows that each command it runs ran and succeeded: one command, or commands joined by
 // `&&` alone, perhaps ended by `;` or a newline, with no command substitution, subshell, negation, pipe, background `&`,
-// or nested shell. Under `||`, `;`, or a pipe, a later command decides the exit, so a filing or push that failed or never
+// nested shell, or command the lexer marks `uncertain`, such as `command -v git push` or `flock -n -E 0`, which can
+// succeed without running it. Under `||`, `;`, or a pipe, a later command decides the exit, so a filing or push that failed or never
 // ran can still end in success: such a line credits none (foldActions).
 const DIRECTORY_CHANGES = new Set(['cd', 'pushd', 'popd']);
 function settlesEach(command, steps) {
@@ -127,7 +128,8 @@ function settlesEach(command, steps) {
     if (lexSubstitutions(command).length || steps.length !== run.length) return false;
     const last = separators.length - 1;
     return separators.every((separator, at) => separator === '&&' || (at === last && [null, ';', '\n'].includes(separator)))
-      && segments.every((segment) => !segment.some((token) => token.paren)) && steps.every(({ invocation }) => !invocation.negated);
+      && segments.every((segment) => !segment.some((token) => token.paren))
+      && steps.every(({ invocation }) => !invocation.negated && !invocation.uncertain);
   } catch {
     return false;
   }

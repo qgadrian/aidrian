@@ -3311,7 +3311,8 @@ filing route, come first and the hand-over last.
   and a push with `--dry-run`, `-n`, or `--help` are none.
 - **Either counts only when the call's success shows it ran and succeeded:** no error, no background launch, and a
   line of one command or commands joined by `&&`. Under `||`, `;`, a pipe, a subshell, a substitution, or `!`, a later
-  command can decide the exit, so such a line credits nothing and the reminder stays. A push before the gate in one call
+  command can decide the exit, so such a line credits nothing and the reminder stays. Nor does a command that can
+  succeed without running, such as `command -v git push` or one behind `flock -n -E 0`. A push before the gate in one call
   is no fix after that gate's refusal.
 - **Other ends:** a later `--json` answer or pass of the gate with no route, a merge of that pull request, a merge of no
   known pull request while it is the one route open, and this check's own send-back naming it. A refusal printed plain

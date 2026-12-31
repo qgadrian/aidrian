@@ -451,7 +451,9 @@ function armed({ host, found, slug, chain, hash, store, session, now, route, fal
 // command to stop it (`stopLine`). A launch whose outcome the adapter cannot know, such as a start that timed out, or
 // exited 0 with no id the listing then names, may have started a session the gate cannot name, so it ends the same way:
 // nothing is armed, and the line says how to find and stop it (`findLine`). Whatever surely did not start goes on by
-// the clear route where the host has it (byClear). A session a project run started for an issue starts none: every
+// the clear route where the host has it (byClear); where it cannot arm one, the fallback first names a session that may
+// own the work, by a claim that holds or a live start record (ownedNow). A start folder outside the project whose
+// settings allowed the route starts nothing (inProject). A session a project run started for an issue starts none: every
 // host's project start is confined, so its continuation would run outside its clone and sandbox; it pushes its work and
 // records its result instead (confinedIssue). No continuation carries an issue's tags.
 function startInBackground(ready) {
@@ -481,11 +483,15 @@ function startInBackground(ready) {
     return none(`this session holds a project run's driver mark that cannot be read whole, so its continuation could not be held as the run's driver; it starts no background session, and a person resumes the brief ${slug}`);
   }
   let confirmedEnded;
-  let passedEarlier = null;
+  // The start record the hold passed as ended, by the host's listing or as a project run's own start: no owner of the work.
+  let passedRecord;
+  // A clear, when the host has one, checks the claim and the start record itself as it arms (armed). Any other fallback
+  // first names a session that may own the work, so the skill stops rather than keep working beside it (ownedNow).
   const fallBack = (why) => {
     const routed = byClear(host, why);
-    if (routed.route !== 'clear') return none(routed.fallback);
-    return chain < store.maxChain ? armed({ ...ready, ...routed, confirmedEnded }) : none(`${why}; a person resumes the brief`);
+    if (routed.route === 'clear' && chain < store.maxChain) return armed({ ...ready, ...routed, confirmedEnded });
+    return ownedNow({ handoff, store, session, slug, why, passed: passedRecord })
+      ?? none(routed.route === 'clear' ? `${why}; a person resumes the brief` : routed.fallback);
   };
   const progress = progressOf({ store, session, now, cwd, text: found.bytes.toString('utf8') });
   if (progress.stalls >= STALL_HOPS) return fallBack(`stuck: no new commits or finished steps over the last ${STALL_HOPS} handoffs`);
@@ -495,6 +501,12 @@ function startInBackground(ready) {
   // when the host cannot say which folder that is, the answer is unknown, never that of the folder the gate runs in.
   const place = safely(() => handoff.startFolder?.({ session, env, run }));
   const start = typeof place?.cwd === 'string' && path.isAbsolute(place.cwd) ? place : undefined;
+  // The settings that allowed this route are the project's the command ran in; a folder of another project, whose own
+  // settings may refuse it, gets no unattended session from them. Its linked worktrees share its main checkout.
+  if (start && !inProject(start.cwd, root)) {
+    const named = hasControl(start.cwd) ? 'the folder the host starts the new session in' : `the folder ${start.cwd}, where the host starts the new session,`;
+    return fallBack(`no background session started, since ${named} is not in this project, whose settings allowed the background route`);
+  }
   const push = start ? pushPreflight({ cwd: start.cwd, env, host, session }) : { answer: 'unknown' };
   if (push.answer === 'denied') return fallBack(`no background session started, since ${push.message}`);
   const kept = keepBrief(store, found.bytes, hash);
@@ -508,17 +520,22 @@ function startInBackground(ready) {
     // `start`, the folder the push preflight judged, so the host starts there and never looks it up again.
     // `authorize`, the grant a host's service write needs: the start's create and prompts for the one session it
     // creates, which only the host names (startGranter), and the stop's for the started session alone (granter).
-    // `passed`, the id of the earlier start the hold passed as ended, so a host that derives its ids makes new ones.
-    launch: (hold) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, passed: () => passedEarlier, run, wait, start, asked, authorize: startGranter(env) }),
+    // `attempt`, the id of the claim the hold took, new for each attempt, so a host that derives its ids makes new ones.
+    launch: (hold, identify, attempt) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, attempt, run, wait, start, asked, authorize: startGranter(env) }),
     stop: (id) => handoff.stopBackground?.({ id, env, run, authorize: granter(env, id, { fixed: true }) }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
     ended: (earlier) => {
-      passedEarlier = typeof earlier?.id === 'string' ? earlier.id : null;
-      if (driver && drivenRunStart(session, earlier, { env, home })) return true;
+      if (driver && drivenRunStart(session, earlier, { env, home })) {
+        passedRecord = earlier;
+        return true;
+      }
       const answer = handoff.sessionEnded?.({ id: earlier.id, session: earlier.session, env, run });
       // Only this record was confirmed done. Another launch can publish before clear is armed.
-      if (answer === true) confirmedEnded = earlier;
+      if (answer === true) {
+        confirmedEnded = earlier;
+        passedRecord = earlier;
+      }
       return answer;
     },
     store,
@@ -561,6 +578,30 @@ function sameFolder(one, other) {
   if (typeof one !== 'string' || typeof other !== 'string') return false;
   const [a, b] = [one, other].map((dir) => resolvedPath(dir) ?? dir);
   return foldCase(a) === foldCase(b);
+}
+
+// Whether `folder` is in the project whose main checkout is `root`: the project found from it, in that checkout or one of
+// its linked worktrees, has the same main checkout. A folder no project can be read from is in none.
+function inProject(folder, root) {
+  const there = safely(() => projectAt(folder));
+  return Boolean(there) && sameFolder(there.checkouts.at(-1), root);
+}
+
+// The lines of a fallback where a session other than this one may own the work, or null when none can: a claim on a
+// start that holds, as one an earlier start whose outcome is unknown kept, or a live start record, unless it is
+// `passed`, the record the hold of this run passed as ended. `why` is the fallback's reason.
+function ownedNow({ handoff, store, session, slug, why, passed }) {
+  let busy;
+  try {
+    busy = launchBusy(store, session) ?? (clearOwns(store, session, Date.now()) ? 'clear' : null);
+  } catch {
+    busy = 'unknown';
+  }
+  if (busy) return refusedLines({ handoff, held: { busy }, slug });
+  const { earlier, unread } = priorStart(store, session);
+  if (unread) return unreadStart(unread, slug);
+  if (earlier && !isDeepStrictEqual(earlier, passed)) return elsewhere(`${why}; ${owner(handoff, earlier, slug)}`);
+  return null;
 }
 
 function unreadStart(reason, slug) {

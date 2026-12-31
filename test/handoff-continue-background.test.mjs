@@ -2635,19 +2635,22 @@ test('a host that would refuse the push stops the background start before work: 
 // The new session works in the folder the host lists for the handing-off session, which may be another repository than
 // the folder the gate runs in: the preflight judges that folder's remote.
 test('the push preflight judges the remote of the folder the new session starts in, not of the folder the gate runs in', (t) => {
-  // A second repository, with `origin` at `url`.
-  const elsewhere = (url) => {
-    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-elsewhere-')));
-    t.after(() => rmSync(dir, { recursive: true, force: true }));
-    execFileSync('git', ['-C', dir, 'init', '-q', '-b', 'main']);
-    execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', url]);
-    return dir;
+  // The project's main checkout pushes to `own`, and a linked worktree of it to `linked`: each worktree's own `origin`
+  // (extensions.worktreeConfig), so the two folders of one project push to different remotes.
+  const split = (setting, own, linked) => {
+    const dir = path.join(setting.root, 'linked');
+    setting.git('worktree', 'add', '-q', '-b', 'linked', dir);
+    setting.git('config', 'extensions.worktreeConfig', 'true');
+    setting.git('config', '--worktree', 'remote.origin.url', own);
+    setting.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    execFileSync('git', ['-C', dir, 'config', '--worktree', 'remote.origin.url', linked]);
+    return realpathSync(dir);
   };
   // The gate's folder pushes to a trusted remote, the session's folder to one the settings do not trust: denied.
   const refused = setup(t, { mode: 'auto' });
-  const { env } = preflighted(t, refused, { url: 'git@github.com:acme/widget.git', settings: TRUSTED });
+  const { env } = preflighted(t, refused, { url: null, settings: TRUSTED });
   passCheck(refused);
-  const untrusted = elsewhere('git@github.com:acme/elsewhere.git');
+  const untrusted = split(refused, 'git@github.com:acme/widget.git', 'git@github.com:acme/elsewhere.git');
   const first = fakeRun({ own: untrusted });
   const result = gate(refused, { run: first.run, env });
   assert.equal(result.out[0], 'continue: clear', result.out.join('\n'));
@@ -2655,13 +2658,35 @@ test('the push preflight judges the remote of the folder the new session starts 
   assert.deepEqual(bgCalls(first.calls), [], 'no start');
   // The gate's folder pushes to an untrusted remote, the session's folder to a trusted one: the session starts there.
   const started = setup(t, { mode: 'auto' });
-  const other = preflighted(t, started, { url: 'git@github.com:acme/elsewhere.git', settings: TRUSTED });
+  const other = preflighted(t, started, { url: null, settings: TRUSTED });
   passCheck(started);
-  const trusted = elsewhere('https://github.com/acme/widget.git');
+  const trusted = split(started, 'git@github.com:acme/elsewhere.git', 'https://github.com/acme/widget.git');
   const second = fakeRun({ own: trusted });
   const ok = gate(started, { run: second.run, env: other.env });
   assert.equal(ok.out[0], 'continue: background', ok.out.join('\n'));
   assert.equal(bgCalls(second.calls)[0]?.cwd, trusted, 'started in the folder judged');
+});
+
+test('a session whose folder is in another project starts nothing there from this project\'s settings', (t) => {
+  // Project B: a repository of its own whose settings never turned the background route on.
+  const setting = setup(t, { mode: 'auto' });
+  const other = setup(t, { local: null });
+  passCheck(setting);
+  // Claude Code: the session's folder is B's; the gate in A arms a clear of this session instead.
+  const claude = fakeRun({ own: other.dir });
+  const result = gate(setting, { run: claude.run });
+  assert.equal(result.out[0], 'continue: clear', result.out.join('\n'));
+  assert.equal(result.out[1], `fallback: no background session started, since the folder ${other.dir}, where the host starts the new session, is not in this project, whose settings allowed the background route; this handoff goes on by the clear route`);
+  assert.deepEqual(bgCalls(claude.calls), [], 'no start');
+  // OpenCode: the service records the session in B; no write is asked for, and nothing is kept, held or recorded.
+  const fresh = setup(t);
+  passCheck(fresh);
+  const { run, calls } = serviceRun({ own: other.dir });
+  const opencode = openCodeGate(fresh, { run });
+  assert.equal(opencode.out[0], 'continue: none', opencode.out.join('\n'));
+  assert.match(opencode.out[1], /is not in this project, whose settings allowed the background route/u);
+  assert.deepEqual(calls.map((call) => call.op), ['session'], 'only the folder read: no hold, no create, no message');
+  assert.deepEqual(storeFiles(fresh).filter((name) => /^(?:continued|from|started|claim)-/u.test(name)), [], 'no kept copy, floor, record or claim');
 });
 
 // When the host cannot say which folder the new session starts in, the preflight answers unknown: the folder the gate
@@ -2914,34 +2939,58 @@ test('on OpenCode a second start after the first started session ended names a n
   const first = serviceRun({ own: setting.dir, answers });
   assert.equal(openCodeGate(setting, { run: first.run }).out[0], 'continue: background');
   const old = first.calls.find((call) => call.op === 'create').request.id;
+  const oldMessage = first.calls.find((call) => call.op === 'prompt').request.message;
   // The started session ran and went idle, and its start record is gone, as the sweep removes one a day old: the same
-  // brief hands off again, so the first message is the same one and its ids name the old session.
+  // brief hands off again, with the same first message, and the gate's new claim names a new session and message.
   rmSync(path.join(setting.store.dir, `started-${OC_SESSION}.json`));
   const second = serviceRun({ own: setting.dir, answers });
   const again = openCodeGate(setting, { run: second.run });
-  assert.ok(second.calls.some((call) => call.op === 'create'), again.out.join('\n'));
-  assert.notEqual(again.out[0], 'continue: background', again.out.join('\n'));
-  assert.match(again.out[1], /whose agent already ran, so none was started/u);
-  assert.ok(!second.calls.some((call) => call.op === 'prompt'), 'no message to the old session');
-  assert.equal(readStarted(setting.store, OC_SESSION), null, 'the old session is not recorded as started again');
+  assert.equal(again.out[0], 'continue: background', again.out.join('\n'));
+  const fresh = second.calls.find((call) => call.op === 'create').request.id;
+  assert.notEqual(fresh, old, 'a session of its own, not the old one');
+  assert.notEqual(second.calls.find((call) => call.op === 'prompt').request.message, oldMessage);
+  assert.equal(readStarted(setting.store, OC_SESSION).id, fresh, 'the new session is recorded as started');
+  assert.ok(!second.calls.some((call) => call.op === 'prompt' && call.request.session === old), 'no message to the old session');
 });
 
-test('on OpenCode a start after an earlier one the hold passed as ended derives new ids from that start', (t) => {
+test('on OpenCode each attempt derives its ids from the claim the hold took, and one without a claim creates nothing', (t) => {
   const setting = setup(t);
   passCheck(setting);
-  const ask = (passed) => {
+  const ask = (attempt) => {
     const { run, calls } = serviceRun({ own: setting.dir });
     const answer = HOSTS.find((host) => host.id === 'opencode').capabilities.handoffContinue.startBackground({
-      session: OC_SESSION, slug: 'widget', chain: 1, env: {}, prompt: 'p', hold: () => true, passed, run,
+      session: OC_SESSION, slug: 'widget', chain: 1, env: {}, prompt: 'p', hold: () => true, attempt, run,
       start: { cwd: setting.dir, own: {} }, authorize: () => ({ token: 'a'.repeat(64), folder: '/grants' }) });
-    return { answer, ids: calls.filter((call) => ['create', 'prompt'].includes(call.op)).map((call) => call.request.id ?? call.request.message) };
+    return { answer, calls, ids: calls.filter((call) => ['create', 'prompt'].includes(call.op)).map((call) => call.request.id ?? call.request.message) };
   };
-  const none = ask(() => null);
-  assert.deepEqual(ask(() => null).ids, none.ids, 'a retry of one attempt names the same ids');
-  const after = ask(() => 'ses_aidrianearlier1');
-  assert.ok(after.answer.id);
-  assert.notDeepEqual(after.ids, none.ids);
-  assert.ok(!after.ids.some((id) => none.ids.includes(id)), 'neither the session nor the message is the first attempt\'s');
+  const one = ask(() => 'a'.repeat(32));
+  assert.deepEqual(ask(() => 'a'.repeat(32)).ids, one.ids, 'a retry of one attempt names the same ids');
+  const next = ask(() => 'b'.repeat(32));
+  assert.ok(next.answer.id);
+  assert.ok(!next.ids.some((id) => one.ids.includes(id)), 'neither the session nor the message is the other attempt\'s');
+  for (const attempt of [undefined, () => null, () => 'not-a-claim']) {
+    const none = ask(attempt);
+    assert.equal(none.answer.uncertain, false);
+    assert.match(none.answer.problem, /no claim of this attempt/u);
+    assert.ok(!none.calls.some((call) => ['create', 'prompt'].includes(call.op)), 'nothing created');
+  }
+});
+
+test('on OpenCode a fallback after a start whose outcome is unknown says the work may be owned elsewhere', (t) => {
+  const setting = setup(t);
+  passCheck(setting);
+  // The first message gave no answer twice: the start may have run, so the gate keeps its claim.
+  const lost = serviceRun({ own: setting.dir, answers: { prompt: { ok: false, reason: 'no-answer', sent: true } } });
+  const first = openCodeGate(setting, { run: lost.run });
+  assert.ok(first.out[1].endsWith(OWNED_ELSEWHERE), first.out.join('\n'));
+  // The next run fails before its hold, in a folder of this project that is not there: no start record names an owner,
+  // but the kept claim does, so the skill stops rather than keep working beside what may run.
+  const gone = serviceRun({ own: path.join(setting.dir, 'gone') });
+  const again = openCodeGate(setting, { run: gone.run });
+  assert.equal(again.out[0], 'continue: none', again.out.join('\n'));
+  assert.ok(again.out[1].endsWith(OWNED_ELSEWHERE), again.out[1]);
+  assert.match(again.out[1], /an earlier start from this session is unresolved/u);
+  assert.ok(!gone.calls.some((call) => ['create', 'prompt'].includes(call.op)), 'nothing started');
 });
 
 test('the start granter issues only a create and prompts, for the one session it first names', () => {

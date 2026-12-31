@@ -190,11 +190,13 @@ function authorizer() {
 const startWith = (run, extra = {}) => {
   const held = [];
   const grants = authorizer();
-  const answer = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: (ask) => { held.push(ask); return true; }, run, authorize: grants.authorize, start: OWN_FOLDER, ...extra });
+  const answer = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: (ask) => { held.push(ask); return true; }, attempt: () => CLAIM, run, authorize: grants.authorize, start: OWN_FOLDER, ...extra });
   return { answer, held, grants: grants.asked };
 };
 // startFolder's answer for the handing-off session, as the gate passes it on as `start`.
 const OWN_FOLDER = { cwd: FOLDER, own: { agent: 'build' } };
+// The id of the claim the gate's hold took for an attempt, as startHeld's `attempt()` answers it.
+const CLAIM = '0123456789abcdef0123456789abcdef';
 
 test('the start creates the session idle in the folder the gate judged, after the hold, and only then sends the brief', () => {
   const { run, calls } = serviceRun();
@@ -216,9 +218,9 @@ test('the start creates the session idle in the folder the gate judged, after th
   const other = serviceRun();
   startWith(other.run, { prompt: `${PROMPT}4` });
   assert.notEqual(other.calls[1].request.id, create.request.id);
-  // Another attempt, after the hold passed an earlier start as ended, names new ones for both, from that start's id.
+  // Another attempt, under the new claim the gate's hold took for it, names new ones for both.
   const later = serviceRun();
-  startWith(later.run, { passed: () => 'ses_aidrianearlier1' });
+  startWith(later.run, { attempt: () => 'f'.repeat(32) });
   assert.notEqual(later.calls[1].request.id, create.request.id);
   assert.notEqual(later.calls[2].request.message, prompt.request.message);
 });
@@ -276,10 +278,35 @@ test('a write whose answer leaves it open is sent once more under the same ids, 
   const prompts = lost.calls.filter((call) => call.op === 'prompt');
   assert.equal(prompts.length, 2);
   assert.deepEqual(prompts[0].request, prompts[1].request);
-  // A first message the service refused did not reach it, and is not sent again.
-  const refused = serviceRun({ prompt: { ok: false, reason: 'refused', sent: true } });
-  assert.equal(startWith(refused.run).answer.uncertain, false);
-  assert.equal(refused.calls.filter((call) => call.op === 'prompt').length, 1);
+  // A 500 or an answer too large may follow a message the service took: sent once more, and still uncertain.
+  for (const reason of ['refused', 'too-large']) {
+    const taken = serviceRun({ prompt: { ok: false, reason, sent: true } });
+    assert.equal(startWith(taken.run).answer.uncertain, true, reason);
+    assert.equal(taken.calls.filter((call) => call.op === 'prompt').length, 2, reason);
+  }
+  // A first message the service surely did not take, as a 404 says, is not sent again, and started nothing.
+  const missing = serviceRun({ prompt: { ok: false, reason: 'not-found', sent: false } });
+  assert.equal(startWith(missing.run).answer.uncertain, false);
+  assert.equal(missing.calls.filter((call) => call.op === 'prompt').length, 1);
+  // A first try that may have reached the service keeps its doubt when the second surely sent nothing, here for want of a
+  // grant, so the start stays uncertain.
+  const mixed = serviceRun({ prompt: { ok: false, reason: 'no-answer', sent: true } });
+  let grants = 0;
+  const once = (message, session) => (message.startsWith('prompt:') && (grants += 1) > 1 ? null : { token: 'a'.repeat(64), folder: `/grants/${session}` });
+  const doubt = startWith(mixed.run, { authorize: once }).answer;
+  assert.deepEqual(doubt, { problem: 'the service did not take the new session\'s first message (ungranted)', uncertain: true });
+  assert.equal(mixed.calls.filter((call) => call.op === 'prompt').length, 1, 'the second try ran nothing');
+});
+
+test('a slug at the gate\'s full length is cut in the session\'s name alone, so the start still runs', () => {
+  const slug = `a${'b'.repeat(99)}`;
+  const { run, calls } = serviceRun();
+  const { answer } = startWith(run, { slug, chain: 12 });
+  const title = calls.find((call) => call.op === 'create')?.request.title;
+  assert.equal(title, `${slug.slice(0, 95)} · 12`);
+  assert.equal(title.length, 100);
+  assert.equal(answer.name, title);
+  assert.ok(answer.id, JSON.stringify(answer));
 });
 
 test('a session the service already holds under the start\'s id in another folder is refused, never sent the brief', () => {
@@ -329,7 +356,7 @@ test('each write asks the gate for a grant of its own and carries it in the envi
   assert.equal(calls[0].options.env[GRANT_ENV], undefined, `${calls[0].op} carries no grant`);
   // A gate that gives no grant: the read runs, and no write does.
   const none = serviceRun();
-  const refused = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: () => true, run: none.run, authorize: () => null, start: OWN_FOLDER });
+  const refused = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: () => true, attempt: () => CLAIM, run: none.run, authorize: () => null, start: OWN_FOLDER });
   assert.deepEqual(refused, { problem: 'the service did not create the new session (ungranted)', uncertain: false });
   assert.deepEqual(none.calls.map((call) => call.op), ['active']);
   const unauthorized = serviceRun();

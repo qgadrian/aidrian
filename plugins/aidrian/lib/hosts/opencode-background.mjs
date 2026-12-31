@@ -6,10 +6,11 @@
 // travels here is the call's name, its checked request and the fields serviceCall keeps of the answer.
 //
 // The new session's id and its first message's id are derived from the handing-off session, the first message the
-// gate wrote, which holds the brief's sha256, and the earlier start the gate's hold passed as ended, so a retry of
-// either call within one attempt names the same ones, and the service, which returns an existing session or message
-// unchanged, makes no second session and sends no second message, while each attempt the gate allows names new ones. A
-// session the service already holds under that id in another folder, or whose agent already ran, is refused, never used.
+// gate wrote, which holds the brief's sha256, and the claim the gate's hold took for this attempt, which is random and
+// new for each, so a retry of either call within one attempt names the same ones, and the service, which returns an
+// existing session or message unchanged, makes no second session and sends no second message, while each attempt the
+// gate allows names new ones. A session the service already holds under that id in another folder, or whose agent
+// already ran, is refused, never used.
 
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -26,6 +27,11 @@ const CALL_TIMEOUT = 20_000;
 const CONTROL = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u;
 const SESSION = /^ses[\w-]{1,125}$/u;
 const TITLE = /^[\w .@:\u00b7-]{1,100}$/u;
+// The longest title the service is given: the name's slug is cut to fit beside its chain, and the slug itself is kept
+// whole wherever else the gate records it.
+const TITLE_CAP = 100;
+// A claim's id, as the gate's hold takes it (handoff-markers.mjs isStartClaimId).
+const CLAIM = /^[a-f0-9]{32}$/u;
 // A session id of the service's shape, checked on a string alone, since RegExp's test turns any other value into text.
 const isSession = (value) => typeof value === 'string' && SESSION.test(value);
 const isFolder = (folder) => {
@@ -35,10 +41,6 @@ const isFolder = (folder) => {
     return false;
   }
 };
-// The answers that say nothing reached the service, or that it refused the request: a write that ended so surely did
-// not happen. Any other failure, a timeout, a lost connection or an answer out of shape, may have happened.
-const REFUSALS = new Set(['unauthorized', 'not-found', 'refused', 'too-large']);
-
 // One service call, `op` with `request`, in a process of its own: serviceCall's answer, or `{ ok: false, reason:
 // 'no-answer', sent: true }` when the process gave none, since it may have sent the request before it ended. A write
 // (opencode-grants.mjs) first asks the gate's `authorize(message, session)` for a single-use grant under the key that
@@ -63,13 +65,15 @@ export function serviceCallSync(op, request, { env, run = runCommand, authorize 
   return { ok: false, reason: 'no-answer', sent: true };
 }
 
-// Whether a failed write surely did not happen: nothing was sent, or the service refused it.
-const surelyNot = (answer) => answer.sent === false || REFUSALS.has(answer.reason);
+// Whether a failed write surely did not happen: the service client says nothing it sent can have been acted on, as for
+// a 401 or a 404 (opencode-service.mjs serviceCall). Any other failure, a 500, an answer too large, a timeout, a lost
+// connection or an answer out of shape, may follow a write the service took.
+const surelyNot = (answer) => answer.sent === false;
 
 // The ids the start uses for the new session and its first message, from the handing-off session, the first message,
-// and `passed`, the id of the earlier start the hold passed as ended, or null when there was none.
-function startIds(session, prompt, passed) {
-  const digest = createHash('sha256').update(`aidrian background start\u0000${session}\u0000${prompt}\u0000${passed ?? ''}`).digest('hex');
+// and `claim`, the id of the claim the gate's hold took for this attempt.
+function startIds(session, prompt, claim) {
+  const digest = createHash('sha256').update(`aidrian background start\u0000${session}\u0000${prompt}\u0000${claim}`).digest('hex');
   return { id: `ses_aidrian${digest.slice(0, 24)}`, message: `msg_aidrian${digest.slice(24, 48)}` };
 }
 
@@ -87,27 +91,32 @@ export function startFolder({ session, env, run = runCommand }) {
 // `start` is startFolder's answer, which the gate judged; without it nothing starts, since no other folder was judged.
 // `hold({ cwd, known })`, the gate's, files the pending mark that holds every session the service did not list as
 // running, `known`, until the new session's own mark is written: the session is created only after it, and created
-// idle, so nothing runs before its first message. `passed()`, the gate's, answers after the hold the id of the earlier
-// start it passed as ended, which the ids are derived from. Then the first message, `prompt`, starts its agent. A
-// create that failed starts nothing, as no message reached the session, and so does one that returns a session whose
-// agent already ran; a message that failed in a way that may still have reached it is sent once more under the same
-// id, and when that too gives no clear answer the start is uncertain. The session is named `<slug> · <chain>`.
-export function startBackground({ session, slug, chain, env, prompt, hold, passed, start, run = runCommand, authorize }) {
+// idle, so nothing runs before its first message. `attempt()`, the gate's, answers after the hold the id of the claim
+// it took, which the ids are derived from; with none, nothing is created. Then the first message, `prompt`, starts its
+// agent. A create that failed starts nothing, as no message reached the session, and so does one that returns a session
+// whose agent already ran; a message that failed in a way that may still have reached it is sent once more under the
+// same id, and the start is uncertain unless the last try worked or both surely reached nothing. The session is named
+// `<slug> · <chain>`, its slug cut so the name fits the service's 100 characters.
+export function startBackground({ session, slug, chain, env, prompt, hold, attempt, start, run = runCommand, authorize }) {
   if (!isSession(session)) return { problem: 'this session\'s id is not one the service names a session by' };
   const place = start;
   if (!place) return { problem: 'the gate passed no folder its push preflight judged, so no folder is known to start the new one in' };
   // The service creates a session in a folder that is not there, so the start checks it first.
   if (!isFolder(place.cwd)) return { problem: `the folder ${JSON.stringify(place.cwd)} is not a folder on this machine, so no session was started in it` };
   // The gate's slug and chain always fit the title's shape; a caller that passes others starts nothing.
-  const name = `${slug} · ${chain}`;
+  const suffix = ` · ${chain}`;
+  const name = `${String(slug).slice(0, Math.max(0, TITLE_CAP - suffix.length))}${suffix}`;
   if (!TITLE.test(name)) return { problem: `the session name ${JSON.stringify(name)} is not one the service is given` };
   const active = serviceCallSync('active', {}, { env, run });
   const known = active.ok ? active.ids : undefined;
   if (typeof hold !== 'function' || !hold({ cwd: place.cwd, known })) {
     return { problem: 'the gate could not record the pending mark that holds the new session as unattended until its own mark is written' };
   }
-  const earlier = typeof passed === 'function' ? passed() : null;
-  const { id, message } = startIds(session, prompt, typeof earlier === 'string' ? earlier : null);
+  const claim = typeof attempt === 'function' ? attempt() : null;
+  if (typeof claim !== 'string' || !CLAIM.test(claim)) {
+    return { problem: 'the gate named no claim of this attempt to derive the new session\'s id from, so none was created', uncertain: false };
+  }
+  const { id, message } = startIds(session, prompt, claim);
   const ask = { id, directory: place.cwd, title: name, ...(place.own ?? {}) };
   const created = retried(() => serviceCallSync('create', ask, { env, run, authorize }));
   if (!created.ok) return { problem: `the service did not create the new session (${created.reason})`, uncertain: false };
@@ -123,10 +132,13 @@ export function startBackground({ session, slug, chain, env, prompt, hold, passe
   return { id, session: id, name, cwd: place.cwd };
 }
 
-// A write, and the same write once more when its answer leaves open whether it happened: both name the same ids.
+// A write, and the same write once more when its answer leaves open whether it happened: both name the same ids. A
+// second try that fails keeps the first's doubt, even when it surely sent nothing itself, as when no grant was issued.
 function retried(write) {
   const first = write();
-  return first.ok || surelyNot(first) ? first : write();
+  if (first.ok || surelyNot(first)) return first;
+  const second = write();
+  return second.ok ? second : { ...second, sent: true };
 }
 
 // Stops the agent of the started session `id`: whether the service answered, whether or not anything ran.

@@ -394,6 +394,11 @@ test('a shell fed text refuses a sign-off and runs `signoff-status`, whose hyphe
     assert.equal(check(command, { cwd }), REASON, command);
     assert.equal(check(command, { cwd, input: { agent_id: 'a1' } }), SUBAGENT_REASON, command);
   }
+  // The shell drops a line continuation, backslash and newline both, before it splits words.
+  for (const command of [`cat <<'EOF' | bash\n$AIDRIAN pr \\\nsignoff 9\nEOF`, `cat <<'EOF' | bash\n$AIDRIAN pr sign\\\noff 9\nEOF`]) {
+    assert.equal(check(command, { cwd }), REASON, command);
+  }
+  assert.equal(check(`cat <<'EOF' | bash\n$AIDRIAN pr \\\nsignoff-status 9\nEOF`, { cwd }), null);
 });
 
 // A subagent has no answer route: it is told to hand the question to its dispatcher, rather than retry.

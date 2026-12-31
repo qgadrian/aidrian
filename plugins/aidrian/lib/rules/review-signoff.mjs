@@ -25,7 +25,7 @@
 // The repository is approvalTarget's: `--repo <owner>/<name>` when the command names one of this checkout's remotes, else
 // the one repository the checkout's remotes name. A checkout whose remotes name several needs the `--repo`.
 
-import { aidrianArgs, walkCommands } from '../shell-lex.mjs';
+import { aidrianArgs, shellPlain, walkCommands } from '../shell-lex.mjs';
 import { findProject } from '../project.mjs';
 import { givenRepo, namesChange, originRepo, remoteRepos, repoName } from '../remotes.mjs';
 import { droveRun } from '../run-driver.mjs';
@@ -269,10 +269,11 @@ export const textReason = (denied) => sharedTextReason(denied, TEXT_ROUTE, 'reco
 // or `signoff` after the plugin's pr.mjs, whose command table holds it.
 const namesSignoff = (text) => namesCall(text, ['pr', 'signoff'], 'pr.mjs');
 // Shell words split on whitespace alone: the shared matcher's commas and quotes read a script's word list, and in a
-// shell they are data, as in `jq -n '["pr", "signoff"]'`. Quote and backslash characters go first, since the shell
-// drops them from a word: `"pr" "signoff"` and `p'r' sign''off` are the same call.
+// shell they are data, as in `jq -n '["pr", "signoff"]'`. The text is read as the shell reads its words first
+// (shell-lex shellPlain): a line continuation goes, backslash and newline both, then quote and backslash characters,
+// so `"pr" "signoff"`, `p'r' sign''off`, and `sign\<newline>off` are the same call.
 const PIPED_SIGNOFF = /(?<![\w-])pr\s+signoff(?![\w-])/u;
-const pipedSignoff = (text) => PIPED_SIGNOFF.test(text.replace(/["'\\]/gu, ''));
+const pipedSignoff = (text) => PIPED_SIGNOFF.test(shellPlain(text));
 
 // Whether a walked command's program is a word the shell builds at run time.
 const dynamicProgram = ({ program, args }) => /[$`]/u.test(program) || (program === '' && args.length > 0);

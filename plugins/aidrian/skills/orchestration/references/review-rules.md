@@ -175,7 +175,10 @@ Fix every finding a review identified; never leave one silently open. Do not go 
   unless a body line accepts it (§ Disposition actions).
 - Each round's findings get one fix pass. Add no hardening, check, or config that no review found.
 - When the fixes since round 1 pass half of what the pull request first added, or a finding comes back at a spot already
-  fixed, stop before the next pass: whether the rest is worth its cost is a `scope` decision. Its options: fix the open
+  fixed, stop before the next pass: whether the rest is worth its cost is a `scope` decision.
+  From round 2 on, every `fix_required` result of `aidrian pr review` names which of the two this round meets in
+  `proportion.raised`, with the reasons and evidence. It stops nothing and its exit stays the same: the stop is this step.
+  Its options: fix the open
   findings within the round cap, record the open findings whose disposition is `accepted_residual`
   as accepted residuals; any other follows its own disposition action; or split the pull request.
   Its class is `backlog-rank`: the question is which findings get fixed now and which become residuals or follow-ups.

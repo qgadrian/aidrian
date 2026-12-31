@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isWorktreeRow } from '../plugins/aidrian/lib/session-links-writer.mjs';
 import { cliCall } from './cli-call.mjs';
+import { handoffFollow, ownerOf, routeWatch } from '../plugins/aidrian-opencode-mod/handoff-follow.mjs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1307,7 +1308,7 @@ test('limit refresh tracks provider visibility rather than the whole settings ob
   assert.match(source, /<For each=\{visibleGroups\(\)\}>[\s\S]*<Gauge percent=\{item\.percent\}/u);
   // Nothing re-reads the account between polls, so only this clock can age a reading on screen.
   assert.match(source, /const clock = setInterval\(\(\) => setNow\(Date\.now\(\)\), 5000\)/u);
-  assert.match(source, /return \(\) => clearInterval\(clock\)/u);
+  assert.match(source, /return \(\) => \{\n\s+clearInterval\(clock\)/u);
 });
 
 test('gauges apply utilization tones to filled cells and labels independently of freshness', () => {
@@ -1446,4 +1447,270 @@ test('the cockpit start graph stays small', () => {
   walk(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url));
   assert.ok(seen.size > 10, 'the walk follows imports');
   assert.ok(seen.size <= 25, `${seen.size} files:\n${[...seen].join('\n')}`);
+});
+
+// A background handoff of the shown session moves this terminal to the session that owns the work now. The fake context
+// is the v2.7.0 TUI context's shape: `data.on` returns an unsubscribe, and events arrive as OpenCode publishes them,
+// `session.execution.*` with `data.sessionID`. `ask` stands in for the CLI: each call waits until the test answers it.
+const OLD = 'ses_FollowOld';
+const NEW = 'ses_FollowNew';
+const LATER = 'ses_FollowLater';
+// The terminal's own launch folder, the local boundary the snapshot keeps too (atLaunchDirectory).
+const FOLDER = process.cwd();
+function followSetting({ route = { type: 'session', sessionID: OLD }, parentID = null, binary = '/opt/aidrian/bin/aidrian', where = { directory: FOLDER }, lateRoute = false } = {}) {
+  const handlers = new Map();
+  const navigations = [];
+  const toasts = [];
+  const asks = [];
+  const view = { route };
+  const titles = { [NEW]: 'Widget work', [LATER]: 'Widget work later' };
+  const context = {
+    options: binary === null ? {} : { binary },
+    data: {
+      on: (type, handler) => {
+        handlers.set(type, [...(handlers.get(type) ?? []), handler]);
+        return () => handlers.set(type, handlers.get(type).filter(each => each !== handler));
+      },
+      session: {
+        get: id => (id === OLD ? { id, parentID, location: where }
+          : titles[id] ? { id, parentID: null, title: titles[id], location: { directory: FOLDER } } : undefined),
+      },
+    },
+    ui: {
+      router: { current: () => view.route, navigate: to => { navigations.push(to); if (lateRoute) view.route = to; else route_(to); } },
+      toast: { show: value => toasts.push(value) },
+    },
+  };
+  const ask = (...args) => new Promise((resolve, reject) => asks.push({ args, resolve, reject }));
+  const dispose = handoffFollow(context, { ask });
+  // What the view's route effect does: the route changes and the follow hears of it.
+  function route_(to) { view.route = to; dispose.routed(to); }
+  const emit = (type, sessionID) => { for (const handler of handlers.get(type) ?? []) handler({ type, data: { sessionID } }); };
+  const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
+  return {
+    view, navigations, toasts, asks, dispose, handlers, go: route_,
+    ended: (sessionID = OLD, type = 'session.execution.succeeded') => emit(type, sessionID),
+    started: (sessionID = OLD) => emit('session.execution.started', sessionID),
+    answer: async (at, id = NEW) => { asks[at].resolve(id); await settle(); },
+    refuse: async at => { asks[at].reject(new Error('no owner')); await settle(); },
+  };
+}
+
+test('the end of a turn of the shown root asks once who owns its work and moves, with one toast', async () => {
+  const setting = followSetting();
+  setting.ended();
+  assert.equal(setting.asks.length, 1);
+  assert.deepEqual(setting.asks[0].args.slice(0, 3), ['/opt/aidrian/bin/aidrian', FOLDER, OLD]);
+  await setting.answer(0, NEW);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+  assert.deepEqual(setting.toasts, [{ variant: 'info', message: 'Handed off: now showing Widget work.' }]);
+});
+
+test('once moved, one lookup for the new session runs by the shown-root path, and a failure leaves the screen there', async () => {
+  const setting = followSetting();
+  setting.ended();
+  await setting.answer(0, NEW);
+  assert.equal(setting.asks.length, 2, 'the new session may have ended before the screen arrived');
+  assert.deepEqual(setting.asks[1].args.slice(0, 3), ['/opt/aidrian/bin/aidrian', FOLDER, NEW]);
+  await setting.refuse(1);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+  assert.equal(setting.toasts.length, 1);
+});
+
+test('a successor that handed off before the screen arrived is followed to the session after it', async () => {
+  const setting = followSetting();
+  setting.ended();
+  // The successor ends while the screen still shows the old session, so that end asks nothing.
+  setting.ended(NEW);
+  assert.equal(setting.asks.length, 1);
+  await setting.answer(0, NEW);
+  await setting.answer(1, LATER);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }, { type: 'session', sessionID: LATER }]);
+  assert.equal(setting.toasts.at(-1).message, 'Handed off: now showing Widget work later.');
+});
+
+test('the route watch hearing of the follow`s own move later cancels nothing', async () => {
+  // The view's route effect may run only after the move, once the lookup for the new session is out.
+  const setting = followSetting({ lateRoute: true });
+  setting.ended();
+  await setting.answer(0, NEW);
+  assert.equal(setting.asks.length, 2);
+  setting.dispose.routed(setting.view.route);
+  await setting.answer(1, LATER);
+  assert.deepEqual(setting.navigations.at(-1), { type: 'session', sessionID: LATER });
+});
+
+test('a session outside this terminal`s launch folder, or in a workspace, is never looked up', () => {
+  const elsewhere = followSetting({ where: { directory: join(FOLDER, 'elsewhere') } });
+  elsewhere.ended();
+  assert.equal(elsewhere.asks.length, 0);
+  const workspace = followSetting({ where: { directory: FOLDER, workspaceID: 'wrk_remote' } });
+  workspace.ended();
+  assert.equal(workspace.asks.length, 0);
+});
+
+test('an interrupted or failed turn asks too; the session.idle and session.status OpenCode never publishes ask nothing', async () => {
+  for (const type of ['session.execution.interrupted', 'session.execution.failed']) {
+    const setting = followSetting();
+    setting.ended(OLD, type);
+    assert.equal(setting.asks.length, 1, type);
+  }
+  const setting = followSetting();
+  assert.equal(setting.handlers.has('session.idle'), false);
+  assert.equal(setting.handlers.has('session.status'), false);
+});
+
+test('a second end while one ask is out asks nothing more', async () => {
+  const setting = followSetting();
+  setting.ended();
+  setting.ended();
+  assert.equal(setting.asks.length, 1);
+});
+
+test('an end of another session, or of a child, asks nothing', () => {
+  const other = followSetting({ route: { type: 'session', sessionID: NEW } });
+  other.ended();
+  assert.equal(other.asks.length, 0);
+  const child = followSetting({ parentID: 'ses_Parent' });
+  child.ended();
+  assert.equal(child.asks.length, 0);
+});
+
+test('a new turn before the answer moves nothing, and the next end asks again and moves', async () => {
+  const setting = followSetting();
+  setting.ended();
+  setting.started();
+  await setting.answer(0);
+  assert.equal(setting.asks.length, 1, 'an answer the new turn cancelled starts no lookup of its own');
+  assert.deepEqual(setting.navigations, []);
+  setting.ended();
+  await setting.answer(1);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+});
+
+test('a route away before the answer moves nothing', async () => {
+  const setting = followSetting();
+  setting.ended();
+  setting.go({ type: 'home' });
+  await setting.answer(0);
+  assert.deepEqual(setting.navigations, []);
+  assert.deepEqual(setting.toasts, []);
+});
+
+test('a route away and back while the ask is out moves nothing, and the next end still follows', async () => {
+  const setting = followSetting();
+  setting.ended();
+  setting.go({ type: 'home' });
+  setting.go({ type: 'session', sessionID: OLD });
+  await setting.answer(0);
+  assert.equal(setting.asks.length, 1);
+  assert.deepEqual(setting.navigations, []);
+  setting.ended();
+  await setting.answer(1);
+  assert.equal(setting.navigations.length, 1);
+});
+
+test('a refused ask moves nothing and shows nothing, and the next end still follows', async () => {
+  const setting = followSetting();
+  setting.ended();
+  await setting.refuse(0);
+  assert.equal(setting.asks.length, 1);
+  assert.deepEqual(setting.navigations, []);
+  assert.deepEqual(setting.toasts, []);
+  setting.ended();
+  assert.equal(setting.asks.length, 2);
+  await setting.answer(1);
+  assert.equal(setting.navigations.length, 1);
+});
+
+test('an answer that names the shown session itself moves nothing', async () => {
+  const setting = followSetting();
+  setting.ended();
+  await setting.answer(0, OLD);
+  assert.equal(setting.asks.length, 1);
+  assert.deepEqual(setting.navigations, []);
+  assert.deepEqual(setting.toasts, []);
+});
+
+test('returning to an old session and prompting it follows to the latest owner again', async () => {
+  const setting = followSetting();
+  setting.ended();
+  await setting.answer(0);
+  await setting.refuse(1);
+  setting.go({ type: 'session', sessionID: OLD });
+  setting.started();
+  setting.ended();
+  assert.equal(setting.asks.length, 3);
+  await setting.answer(2);
+  assert.equal(setting.navigations.length, 2);
+});
+
+test('disposal aborts the pending ask and stops listening; no binary, no subscription', async () => {
+  const setting = followSetting();
+  setting.ended();
+  const signal = setting.asks[0].args[3];
+  assert.equal(signal.aborted, false);
+  setting.dispose();
+  assert.equal(signal.aborted, true);
+  assert.equal([...setting.handlers.values()].flat().length, 0);
+  await setting.answer(0);
+  assert.deepEqual(setting.navigations, []);
+  for (const binary of [null, 'aidrian']) {
+    const none = followSetting({ binary });
+    assert.equal(none.handlers.size, 0);
+  }
+});
+
+// A stand-in for Solid's ownership: an effect made inside a root dies with that root; one made outside any root, as
+// under the host's plugin setup, which runs under no owner, lives on.
+function fakeSolid() {
+  const effects = [];
+  let owner = null;
+  return {
+    createRoot: (fn) => {
+      const root = { dead: false };
+      const before = owner;
+      owner = root;
+      try { return fn(() => { root.dead = true; }); } finally { owner = before; }
+    },
+    createEffect: (fn) => { effects.push({ fn, root: owner }); fn(); },
+    rerun: () => { for (const effect of effects) if (!effect.root?.dead) effect.fn(); },
+  };
+}
+
+test('the route watch tells the follow of each route change, and stops once disposed', () => {
+  const solid = fakeSolid();
+  const view = { route: { type: 'session', sessionID: OLD } };
+  const seen = [];
+  const unwatch = routeWatch({ ui: { router: { current: () => view.route } } }, { routed: route => seen.push(route) }, solid);
+  view.route = { type: 'home' };
+  solid.rerun();
+  assert.deepEqual(seen, [{ type: 'session', sessionID: OLD }, { type: 'home' }]);
+  unwatch();
+  view.route = { type: 'session', sessionID: NEW };
+  solid.rerun();
+  assert.equal(seen.length, 2, 'a disposed watch reads no route');
+});
+
+test('ownerOf runs `handoff owner --from` in the session folder and takes only a full ses_ owner line', async t => {
+  const base = mkdtempSync(join(realpathSync(tmpdir()), 'cockpit-owner-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const tool = join(base, 'aidrian');
+  writeFileSync(tool, `#!/bin/sh\n[ "$*" = 'handoff owner --from ${OLD}' ] && [ "$(pwd -P)" = '${base}' ] || exit 2\n` +
+    `printf 'owner: ${NEW}\\nsay: The background session ${NEW} owns the work\\n'\n`, { mode: 0o700 });
+  // process-proof: ownerOf's whole job is the child process it starts, its arguments, its folder and its stdout.
+  assert.equal(await ownerOf(tool, base, OLD), NEW);
+  await assert.rejects(ownerOf(tool, base, 'ses_Other'));
+  const short = join(base, 'short');
+  writeFileSync(short, '#!/bin/sh\necho "owner: abcd1234"\n', { mode: 0o700 });
+  await assert.rejects(ownerOf(short, base, OLD));
+});
+
+test('the follow module imports only node built-ins and snapshot.mjs, and the cockpit disposes it', () => {
+  const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/handoff-follow.mjs', import.meta.url), 'utf8');
+  assert.deepEqual([...source.matchAll(/^import .* from '([^']+)'/gmu)].map(([, path]) => path).filter(path => !path.startsWith('node:')), ['./snapshot.mjs']);
+  const tui = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
+  assert.match(tui, /const follow = handoffFollow\(context\)/u);
+  assert.match(tui, /const unwatch = routeWatch\(context, follow, \{ createRoot, createEffect \}\)/u);
+  assert.match(tui, /clearInterval\(clock\)\n\s+unwatch\(\)\n\s+follow\(\)/u);
 });

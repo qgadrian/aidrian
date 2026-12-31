@@ -4,7 +4,7 @@
 // loads nothing more.
 
 // The options `aidrian handoff` takes, as parseArgs reads them: each takes a value.
-export const HANDOFF_OPTIONS = Object.freeze({ prior: { type: 'string' }, route: { type: 'string' } });
+export const HANDOFF_OPTIONS = Object.freeze({ from: { type: 'string' }, prior: { type: 'string' }, route: { type: 'string' } });
 // The words that take the next word as their value.
 const HANDOFF_VALUES = new Set(Object.keys(HANDOFF_OPTIONS).map((name) => `--${name}`));
 

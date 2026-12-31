@@ -544,16 +544,20 @@ own status is read with `--no-optional-locks`, since the folder is another agent
 wall time. The oldest dispatch of an agent takes its oldest such stop, the next the next, and a dispatch past the last
 stop has none: an agent with fewer stops than `dispatch` rows has exactly that many turns no stop ended, and they are
 its newest, which is the turn a dispatcher is waiting on. An agent resumed by a message writes a `stop` row and no
-`dispatch` row ([`resumed`](#dispatch-after-each-agent-tool-call)), so an agent can hold more stops than dispatches;
-each dispatch then has one of its own.
+`dispatch` row ([`resumed`](#dispatch-after-each-agent-tool-call)), so an agent can hold more stops than dispatches, and
+a stop older than the **background** row it fell to is withheld: such a row is written at the launch, so that stop
+ended a turn which was over before this one began.
 
-**It is a count of rows, never a comparison of their times.** A host writes a foreground call's `dispatch` row once the
-call is over, after its agent's own pushes, and a background one's at its launch, which a fast child can finish before,
-so every reading built on those times is a guess — and how many rows the hooks wrote is a fact no lateness changes.
-Its residual is the other row that writes a stop and no dispatch: an agent sent a message, which ends a turn of its own,
-leaves a stop that this count hands to the agent's next dispatch, so a resumed turn after a message can read as ended.
-Telling that stop from a dispatched turn's needs a field no row carries, and every reading of the times was unsound,
-so the count stands and the case is named here.
+**It is a count of rows, and one comparison that can only withhold a stop.** A host writes a foreground call's
+`dispatch` row once the call is over, after its agent's own pushes, so that turn's own stop is older than its row by
+design and no time there is read against it — and how many rows the hooks wrote is a fact no lateness changes. The one
+row a host writes at the launch is a **background** one, and a stop stamped before such a row ended a turn that was
+over before this one began: it is withheld. That closes the case of the other row that writes a stop and no dispatch,
+an agent sent a message, which ends a turn of its own and left a stop this count handed to the agent's next dispatch —
+a resumed turn that then read as ended, at an `ended_at` before it was dispatched, under a line saying every dispatch
+had ended. The comparison moves no stop onto another turn, it only drops one, so its own residual is the safe side of
+the same reading: a background row written late enough for its own stop to precede it reads as a dispatch still open,
+which a dispatcher acts on by asking that agent rather than by counting it done.
 
 **An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
 ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
@@ -604,14 +608,19 @@ line counts them all.
   reported as another repository's; a setting git did not answer for is unread too, and no lower setting stands in for
   it. **Which branch the push lands on** is read from the configuration too: the branch's own name under the values of
   `push.default` that push by name, git's own default among them, and `branch.<name>.merge` under `upstream` and
-  `tracking`, which push to the branch whose changes this one integrates and whose name may differ. A remote that maps
+  `tracking`, which push to the branch whose changes this one integrates and whose name may differ. Under those two the
+  upstream is that branch at `branch.<name>.remote`, never at the push remote, and git refuses a push to any other
+  remote outright, so where the two differ nothing is pushed at all and the ref of that name under the push remote —
+  which may hold everything — answers for another branch: the landing branch is left unread. A remote that maps
   its branches by a refspec of its own, `remote.<name>.push`, has its ref left alone, since this view applies no
-  refspec: its repository is read all the same, so such an artifact is still judged foreign or not, and what the branch
-  pushed stays unread, while its repository is read all the same, so the artifact is still judged foreign or not. So is
+  refspec, while its repository is read all the same, so the artifact is still judged foreign or not. So is
   a remote whose `remote.<name>.fetch` maps `refs/heads/*` outside the tracking namespace of its own name, or nowhere,
   since that mapping is what decides which ref a push shows up in; a destination branch no configuration resolves, as
   under `nothing`; and a read of any of those that gave no answer — which reaches a branch this checkout no longer
-  holds as well, since such a branch never reaches the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+  holds as well, since such a branch never reaches the remote reads.
+  A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+  Each of these settings that is the repository's own, `push.default` and `remote.pushDefault`, or one remote's, its
+  push refspec, its fetch mapping and its push URL, is read once for the whole report rather than once a branch.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —

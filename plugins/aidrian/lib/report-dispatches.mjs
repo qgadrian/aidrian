@@ -66,15 +66,21 @@ const agentKey = (row) => `${row.session_id}\n${row.agent_id}`;
 
 // When each dispatch ended, or null when no stop of its agent was its own.
 //
-// **A count of rows, never a comparison of their times.** A dispatch takes the stop of its own place among its agent's
-// dispatch rows: the oldest dispatch takes the oldest stop, the next the next, and a dispatch past the last stop has
-// none. So an agent with fewer stops the hook did not [send it back](docs/hooks.md#send-back-causes) at than dispatch
-// rows has exactly that many turns no stop ended, and they are its newest — which is the turn a dispatcher is waiting
-// on. Nothing here reads a row's time against another's: a host writes a foreground call's `dispatch` row once the
-// call is over and a background one's at its launch, so every reading built on those times was a guess, and how many
-// rows there are is a fact no lateness changes. An agent resumed by a message writes a `stop` row and no `dispatch`
-// row ([`resumed`](docs/dispatch-log.md)), so an agent can hold more stops than dispatches; each dispatch then has one
-// of its own, which is what those rows say.
+// **A count of rows, and one comparison that can only withhold a stop.** A dispatch takes the stop of its own place
+// among its agent's dispatch rows: the oldest dispatch takes the oldest stop, the next the next, and a dispatch past
+// the last stop has none. So an agent with fewer stops the hook did not
+// [send it back](docs/hooks.md#send-back-causes) at than dispatch rows has exactly that many turns no stop ended, and
+// they are its newest — which is the turn a dispatcher is waiting on. A host writes a foreground call's `dispatch` row
+// once the call is over, so its own stop is older than the row by design and no time here is read against it; how many
+// rows there are is a fact no lateness changes.
+//
+// An agent resumed by a message writes a `stop` row and no `dispatch` row ([`resumed`](docs/dispatch-log.md)), so an
+// agent can hold more stops than dispatches, and the count alone hands that extra stop to the agent's next dispatch —
+// which then reads as ended at a time before it was dispatched. A **background** row is the one row a host writes at
+// the launch, so a stop stamped before that row's own `ts` ended a turn that was over before this one began and is
+// never this turn's: it is withheld. The comparison moves no stop onto another turn, it only drops one, so the single
+// reading it can get wrong is a dispatch whose row was written late enough for its own stop to precede it, reported as
+// still open — the side a dispatcher reads as "still working" and acts on by asking, not by redispatching.
 //
 // A row's place is its own, by identity among the rows this view was given, so two turns dispatched in the same
 // millisecond stay two turns.
@@ -90,9 +96,12 @@ function endTimes(rows) {
   for (const [key, times] of stops) stops.set(key, times.sort((a, b) => a - b));
   for (const [key, placed] of turns) turns.set(key, placed.sort((a, b) => a.at - b.at));
   return (row) => {
-    const place = (turns.get(agentKey(row)) ?? []).findIndex((turn) => turn.row === row);
+    const placed = turns.get(agentKey(row)) ?? [];
+    const place = placed.findIndex((turn) => turn.row === row);
     const ended = stops.get(agentKey(row)) ?? [];
-    return place >= 0 && place < ended.length ? ended[place] : null;
+    const at = place >= 0 && place < ended.length ? ended[place] : null;
+    // A background row's `ts` is its launch, so a stop older than it belongs to a turn that was already over.
+    return at !== null && row.background === true && at < placed[place].at ? null : at;
   };
 }
 

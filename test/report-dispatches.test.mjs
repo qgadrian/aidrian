@@ -1,3 +1,6 @@
+// checks-removed: the submodule-argument case read what the full status command above it already pins, so it is gone
+// and that one check answers for both arguments.
+
 import '../scripts/test-state.mjs';
 
 import assert from 'node:assert/strict';
@@ -454,6 +457,24 @@ test('a branch with no push setting of its own is compared with origin', () => {
   assert.ok(calls.includes('config --get remote.pushDefault'), calls.join('; '));
 });
 
+test('one reader reads a repository-wide or per-remote setting once, not once a branch', () => {
+  // `push.default` is the repository's and a remote's refspecs, fetch mapping and push URL are that remote's, yet each
+  // is read while a branch's destination is resolved: at MAX_DISPATCHES that was five `git config` spawns a branch for
+  // answers that cannot differ, on the command a dispatcher runs before every redispatch.
+  const { calls, read } = gitReader((line) => {
+    if (/refs\/(?:heads|remotes\/origin)\/fix\/(?:one|two)\^\{commit\}$/u.test(line)) return says('c0ffee');
+    return line.startsWith('rev-list --count') ? says('0\n') : null;
+  });
+  const facts = ['fix/one', 'fix/two'].map((branch) => read({ branch, cwd: null, repo: REPO }));
+  // Every branch still gets the same answer the read gave, so holding one is no reading of its own.
+  assert.deepEqual(facts.map((each) => [each.pushed, each.unpushed, each.failed]), [[true, 0, false], [true, 0, false]]);
+  const made = (line) => calls.filter((each) => each === line).length;
+  const shared = ['config --get push.default', 'config --get remote.pushDefault', 'config --get remote.origin.push', 'config --get-all remote.origin.fetch', 'remote get-url --push origin'];
+  assert.deepEqual(shared.map(made), shared.map(() => 1), calls.join('; '));
+  // A branch's own settings are a branch's, and stay one read apiece.
+  assert.deepEqual(['fix/one', 'fix/two'].map((branch) => made(`config --get branch.${branch}.pushRemote`)), [1, 1], calls.join('; '));
+});
+
 test('a branch that tracks a remote with no push setting pushes there', () => {
   const { read } = gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
@@ -494,12 +515,13 @@ test('the worktree status takes no optional lock and asks for every change a set
   const here = new URL('.', import.meta.url).pathname;
   const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
   read({ branch: 'fix/one', cwd: here });
-  // No optional lock, because the folder is another agent's live worktree; untracked files by name, because
-  // `status.showUntrackedFiles=no` in any config would otherwise call a checkout of just-written files clean.
-  // No optional lock, untracked files by name, and submodules by name: `status.showUntrackedFiles=no` and
-  // `submodule.<name>.ignore=all` are presentation settings that would otherwise call a checkout of unlanded work clean.
+  // No optional lock, because the folder is another agent's live worktree; untracked files by name and submodules by
+  // name, because `status.showUntrackedFiles=no` and `submodule.<name>.ignore=all` are presentation settings that would
+  // otherwise call a checkout of just-written files or a changed submodule clean.
   assert.ok(calls.includes('--no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none'), calls.join('; '));
-  assert.ok(!calls.some((line) => /^(--no-optional-locks )?status --porcelain( --untracked-files=normal)?$/u.test(line)), calls.join('; '));
+  // Any status call short of either argument is the reading those settings can hide, whichever one it dropped.
+  const short = (line) => line.includes('status --porcelain') && !(line.includes('--untracked-files=normal') && line.includes('--ignore-submodules=none'));
+  assert.ok(!calls.some(short), calls.join('; '));
 });
 
 // What the orchestration skill's briefs reference promises a dispatcher, derived from the view rather than from the
@@ -724,6 +746,42 @@ test('a resumed dispatch with no stop of its own is never counted as settled', (
   assert.doesNotMatch(text, /Every dispatch ended/u);
 });
 
+test('a stop from a message turn never ends the dispatch that followed it', () => {
+  // R10-39: an agent sent a message ends a turn of its own, which writes a stop and no dispatch row, so the count alone
+  // handed that stop to the next dispatch — which then reported an `ended_at` before it was even dispatched, and the
+  // view's own line read "Every dispatch ended and left nothing hanging". A background row is written at the launch,
+  // so a stop older than the row is not that turn's.
+  const { read } = incident();
+  const rows = [
+    dispatch('ses_again', 'First turn', '2026-12-30T09:00:00.000Z'),
+    stop('ses_again', '2026-12-30T09:10:00.000Z'),
+    stop('ses_again', '2026-12-30T09:20:00.000Z'),
+    dispatch('ses_again', 'Resumed after a message', '2026-12-30T09:30:00.000Z', { resumed: true }),
+  ];
+  const summary = summarizeDispatches(rows, { sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] } });
+  const turns = Object.fromEntries(summary.dispatches.map((run) => [run.description, run]));
+  const resumed = turns['Resumed after a message'];
+  assert.deepEqual([resumed.ended, resumed.ended_at], [false, null]);
+  assert.ok(!(Date.parse(resumed.ended_at) < Date.parse(resumed.at)), 'no dispatch ends before it was dispatched');
+  assert.equal(settled(resumed), false);
+  // The turn the first stop really ended keeps it: withholding a stop moves none onto another turn.
+  assert.deepEqual([turns['First turn'].ended, turns['First turn'].ended_at], [true, '2026-12-30T09:10:00.000Z']);
+  const text = textOf(summary);
+  assert.match(text, /"Resumed after a message".*no stop row/u);
+  assert.doesNotMatch(text, /Every dispatch ended/u);
+});
+
+test('a foreground dispatch keeps the stop of its own place, which its row is written after', () => {
+  // The comparison is a background row's alone: a host writes a foreground call's row once the call is over, so that
+  // turn's own stop is older than the row by design and reading the two against each other would drop every stop.
+  const { read } = incident();
+  const rows = [dispatch('ses_fore', 'A foreground slice', '2026-12-30T12:30:00.000Z', { background: false, status: null, duration_ms: null })];
+  const summary = summarizeDispatches([...rows, stop('ses_fore', '2026-12-30T12:29:00.000Z')], {
+    sinceMs: 0, session: SESSION, now: NOW, read: { ...read, ledger: () => [] },
+  });
+  assert.deepEqual([find(summary, 'ses_fore').ended, find(summary, 'ses_fore').ended_at], [true, '2026-12-30T12:29:00.000Z']);
+});
+
 test('a remote with a refspec of its own still says which repository an artifact belongs to', () => {
   const { read } = gitReader((line) => ({
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
@@ -757,10 +815,13 @@ test('a refspec read git did not answer leaves the branch unread, gone from this
   assert.deepEqual([facts.local, facts.failed, facts.foreign], [false, true, false]);
 });
 
-// `push.default=upstream` pushes a branch to the branch whose changes it integrates, which may carry another name.
-const upstreamPush = (merge, mode = 'upstream') => (line) => ({
+// `push.default=upstream` pushes a branch to the branch whose changes it integrates, which may carry another name. The
+// upstream is that branch at `branch.<name>.remote`, so a fixture of this mode sets the remote too: with none, git has
+// no upstream to push to at all.
+const upstreamPush = (merge, mode = 'upstream', tracked = 'origin') => (line) => ({
   'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
   'config --get push.default': says(`${mode}\n`),
+  'config --get branch.fix/one.remote': tracked === null ? UNSET : says(`${tracked}\n`),
   'config --get branch.fix/one.merge': merge === null ? UNSET : says(`${merge}\n`),
   'rev-parse --verify --quiet refs/remotes/origin/published^{commit}': says('c0ffee'),
   'rev-list --count refs/remotes/origin/published..refs/heads/fix/one': says('0\n'),
@@ -782,6 +843,27 @@ test('a push whose destination branch no configuration resolves is unread, never
     assert.deepEqual([facts.pushed, facts.unpushed, facts.failed], [null, null, true], `${mode} ${merge}`);
     assert.ok(!calls.some((line) => line.includes('refs/remotes/origin/fix/one')), calls.join('; '));
   }
+});
+
+test('a push whose remote is not the branch\'s upstream is unread, however full that remote\'s ref is', () => {
+  const { calls, read } = gitReader((line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    'config --get push.default': says('upstream\n'),
+    // The branch pushes to `fork` while its upstream is `origin/published`: git refuses such a push outright
+    // (`setup_push_upstream`), so nothing of this branch is at `fork` — and `fork`'s own ref of that name is full,
+    // which is exactly what reading it would take as "pushed, nothing left".
+    'config --get branch.fix/one.pushRemote': says('fork\n'),
+    'config --get branch.fix/one.remote': says('origin\n'),
+    'config --get branch.fix/one.merge': says('refs/heads/published\n'),
+    'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
+    'rev-parse --verify --quiet refs/remotes/fork/published^{commit}': says('c0ffee'),
+    'rev-list --count refs/remotes/fork/published..refs/heads/fix/one': says('0\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null));
+  const facts = read({ branch: 'fix/one', cwd: null, repo: 'github.com/someone/fork' });
+  // The repository was read, so the artifact is judged as that fork's; only what the branch pushed is unread.
+  assert.deepEqual([facts.foreign, facts.pushed, facts.unpushed, facts.failed], [false, null, null, true]);
+  assert.ok(!calls.some((line) => line.includes('rev-list --count refs/remotes')), calls.join('; '));
 });
 
 test('a branch whose merge setting names something git would refuse as a branch is unread', () => {
@@ -811,9 +893,3 @@ test('a remote that fetches branches into another namespace leaves its ref unrea
   assert.deepEqual([none.pushed, none.failed], [null, true]);
 });
 
-test('a status setting cannot hide a submodule an agent changed', () => {
-  const here = new URL('.', import.meta.url).pathname;
-  const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
-  read({ branch: 'fix/one', cwd: here });
-  assert.ok(calls.some((line) => line.includes('--ignore-submodules=none')), calls.join('; '));
-});

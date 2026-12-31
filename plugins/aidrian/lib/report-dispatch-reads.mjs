@@ -133,16 +133,23 @@ function mapsItsOwnRefs(remote, root, git) {
 // another name entirely, and `nothing` pushes nothing without an explicit refspec.
 const SAME_NAME_PUSH = new Set(['simple', 'current', 'matching']);
 
-// The branch a push lands on at its remote, as the configuration states it: the branch's own name under the values of
+// The branch a push lands on at `remote`, as the configuration states it: the branch's own name under the values of
 // `push.default` that push by name, and `branch.<name>.merge` under `upstream` and `tracking`, which push to the branch
 // whose changes this one integrates and whose name may differ. `null` where no read answered, where `push.default` is
 // a value this view does not resolve, as `nothing` is, and where `upstream` names no `merge` branch, which is a push
 // git itself refuses: the comparison is then unread rather than made against a ref of the local branch's name.
-function pushBranch(branch, root, git) {
+// Under those two values the upstream is `branch.<name>.merge` **at `branch.<name>.remote`**, never at the push remote,
+// and git refuses a push to any other remote outright (`setup_push_upstream`: "You are pushing to remote '<name>',
+// which is not the upstream of your current branch"). So where the two remotes differ nothing is pushed at all, while
+// the ref of the merge branch under the push remote may hold everything: that ref answers for another branch's work,
+// and the landing branch is left unread.
+function pushBranch(branch, remote, root, git) {
   const mode = configValue('push.default', root, git);
   if (mode === undefined) return null;
   if (mode === null || SAME_NAME_PUSH.has(mode)) return branch;
   if (!['upstream', 'tracking'].includes(mode)) return null;
+  const tracked = configValue(`branch.${branch}.remote`, root, git);
+  if (typeof tracked !== 'string' || tracked !== remote) return null;
   const merge = configValue(`branch.${branch}.merge`, root, git);
   if (typeof merge !== 'string') return null;
   const named = merge.replace(/^refs\/heads\//u, '');
@@ -174,6 +181,33 @@ function remoteRepository(name, root, git) {
   return { repo: repo === null ? null : `${repo.host}/${repo.path}`, failed: false };
 }
 
+// Which reads are the repository's own or one remote's, rather than one branch's: `push.default` and
+// `remote.pushDefault` are repository-wide, and a remote's push refspec, its fetch mapping and its push URL are that
+// remote's. The key one is held under, or null for a read whose answer is a branch's and is never shared.
+function sharedKey([first, second, third]) {
+  if (first === 'remote' && second === 'get-url') return `remote get-url ${third}`;
+  if (first !== 'config' || (second !== '--get' && second !== '--get-all')) return null;
+  const shared = third === 'push.default' || third === 'remote.pushDefault' || /^remote\..*\.(?:push|fetch)$/u.test(third);
+  return shared ? `${second} ${third}` : null;
+}
+
+// `git`, with every read sharedKey names answered once for the whole reader. Each of those settings is read while a
+// branch's destination is resolved, so a view that reconciles MAX_DISPATCHES dispatches spawned one `git config` per
+// branch for answers that cannot differ between them — on the command a dispatcher runs before every redispatch. A run
+// writes no configuration, and a reader lives for one view, so an answer held here is the answer every branch of that
+// view gets, a read that failed included: an unread repository setting is unread for the run rather than retried per
+// branch, which is the same conservative reading each branch would have had on its own.
+function sharedReads(git) {
+  const held = new Map();
+  return (args, root, options) => {
+    const key = sharedKey(args);
+    if (key === null) return git(args, root, options);
+    const at = `${root}\n${key}`;
+    if (!held.has(at)) held.set(at, git(args, root, options));
+    return held.get(at);
+  };
+}
+
 // `({ branch, cwd, repo }) => facts | null`: what became of one branch a dispatch pushed, read in the project's own
 // checkout, since every checkout of a repository shares its refs. `local` says this checkout still has a branch of that
 // name, as a merged and cleaned-up one no longer does, `pushed` says its remote has one, `unpushed` how many commits of
@@ -185,8 +219,9 @@ function remoteRepository(name, root, git) {
 // includes every branch while that destination cannot be named: what it pushed is then unread rather than read from a
 // ref of some other remote, and the view never settles such a dispatch.
 // Null for a branch git would refuse, so no ledger row reaches git as an argument.
-export function branchReader(project, { git = runGit, base } = {}) {
+export function branchReader(project, { git: asked = runGit, base } = {}) {
   const root = project.root;
+  const git = sharedReads(asked);
   // The base branch as a commit, from names a working copy cannot set (lib/config-committed.mjs); null when git could
   // not read one, which leaves `behind` unread rather than counted against this checkout's own `main`.
   base ??= baseBranchTip(root, () => READ);
@@ -225,11 +260,11 @@ function pushDestination(branch, root, git) {
   if (name === null) return { ref: null, repo: null, failed: true };
   const mapped = mapsItsOwnRefs(name, root, git);
   const fetched = mapped === false ? fetchesIntoItsOwn(name, root, git) : null;
-  const landing = fetched === true ? pushBranch(branch, root, git) : null;
+  const landing = fetched === true ? pushBranch(branch, name, root, git) : null;
   const { repo, failed } = remoteRepository(name, root, git);
-  // A refspec read that gave no answer, and a destination branch no configuration resolves, are failed reads of their
-  // own, and reach `failed` rather than `ref` alone: a branch this checkout no longer holds never reaches the remote
-  // reads, so only `failed` carries them there.
+  // A refspec read that gave no answer, and a destination branch no configuration resolves, leave the ref unsettled
+  // and reach `refUnread`, never `ref` alone: the repository was still read, so such an artifact is judged foreign or
+  // not while what it pushed stays unread. `failed` is the repository's own read, which `remoteRepository` gives.
   return { ref: landing === null ? null : `refs/remotes/${name}/${landing}`, repo, failed, refUnread: destinationUnread({ mapped, fetched, landing }) };
 }
 

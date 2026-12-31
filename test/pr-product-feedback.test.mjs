@@ -1140,8 +1140,8 @@ test('a fix whose finding still shows is accepted unfixed by its own answer, wit
   // The loop itself: the two outcomes lead back to this state, and `status` names the way out beside them.
   assert.deepEqual(owed.json.owed.map(({ outcomes }) => outcomes), [['confirmed', 'reopened'], ['confirmed', 'reopened']]);
   assert.deepEqual(owed.json.owed.map(({ accepted }) => accepted), [
-    "aidrian pr product-feedback answer 7 PF1 defer --by human --reason '<why it is accepted unfixed>'",
-    "aidrian pr product-feedback answer 7 PF2 defer --by human --reason '<why it is accepted unfixed>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF1 defer --by human --reason '<why>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF2 defer --by human --reason '<why>'",
   ]);
   // The escape cannot be taken without its reason, on either store, and a refused answer records nothing.
   for (const id of ['PF1', 'PF2']) {
@@ -1151,6 +1151,13 @@ test('a fix whose finding still shows is accepted unfixed by its own answer, wit
   }
   assert.equal(readTriage(r.audits).reports[REPORT].F1.decision, 'fix-now', 'the persona item keeps its fix-now');
   assert.equal(recordOf(r).items[1].answer.decision, 'fix-now');
+  // The printed command pasted before its reason is filled in is refused too: its placeholder is no reason.
+  for (const { id, accepted } of owed.json.owed) {
+    const pasted = accepted.replace('aidrian pr product-feedback ', '').split(' ').map((word) => word.replace(/^'(.*)'$/u, '$1'));
+    const unfilled = run(t, r, pasted, later);
+    assert.equal(unfilled.code, 3, id);
+    assert.match(unfilled.err.join('\n'), /is a placeholder/u);
+  }
   assert.equal(status(t, r, later).code, 2, 'nothing was accepted, so it is still owed');
   // With the reason, each reaches a terminal state, and `status` exits 0 with no re-check ever confirmed.
   const why = 'a quorum ruled the work out of this pull request\'s mandate';
@@ -1161,6 +1168,8 @@ test('a fix whose finding still shows is accepted unfixed by its own answer, wit
   assert.deepEqual(recordOf(r).items.map(({ rechecked }) => rechecked.status), ['reopened', 'reopened']);
   assert.deepEqual([readTriage(r.audits).reports[REPORT].F1.decision, readTriage(r.audits).reports[REPORT].F1.reason], ['defer', why]);
   assert.deepEqual([recordOf(r).items[1].answer.decision, recordOf(r).items[1].answer.reason], ['defer', why]);
+  // `items --json` carries that reason on both stores, so the comment can print it.
+  assert.deepEqual(JSON.parse(run(t, r, ['items', '7', '--json'], later).out.join('\n')).items.map(({ decision, reason }) => [decision, reason]), [['defer', why], ['defer', why]]);
   // And no confirmed re-check was needed or written for either: `confirmed` would have said the fix holds.
   assert.ok(recordOf(r).items.every(({ rechecked }) => rechecked.status !== 'confirmed'));
 });
@@ -1821,12 +1830,12 @@ test('items lists every item and where it stands, whatever auto says, and no rec
   assert.ok(owedText.includes("  <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer (--reason '<why>'), documented (--doc '<path#section>')"), owedText.join('\n'));
   assert.ok(owedText.includes('  <outcome>: confirmed, reopened'), owedText.join('\n'));
   // Beside the two outcomes, the way on for a finding that keeps showing and is not going to be built here.
-  assert.ok(owedText.includes("  or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: aidrian pr product-feedback answer 7 PF1 defer --by human --reason '<why it is accepted unfixed>'"), owedText.join('\n'));
+  assert.ok(owedText.includes("  or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF1 defer --by human --reason '<why>'"), owedText.join('\n'));
   // The ready hold's deny names the same values beside each command, so a session that relays it asks for a decision's value.
   const fake = fakeGh({ view: { headRefOid: LATER } });
   const forge = (cwd, options) => createGithubForge({ ...options, cwd, run: (args) => fake.gh(args) });
   const denied = readyCheck('gh pr ready 7', { cwd: r.dir, env: {}, now: () => 0, forge, unattendedMark: () => null }) ?? '';
-  assert.ok(denied.includes('"Something is broken": `aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened, or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: aidrian pr product-feedback answer 7 PF1 defer --by human --reason \'<why it is accepted unfixed>\''), denied);
+  assert.ok(denied.includes('"Something is broken": `aidrian pr product-feedback recheck 7 PF1 <outcome>`, with <outcome>: confirmed, reopened, or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: aidrian pr product-feedback answer \'https://github.com/acme/notes/pull/7\' PF1 defer --by human --reason \'<why>\''), denied);
   assert.ok(denied.includes("\"A rule to decide\": `aidrian pr product-feedback answer 7 PF2 <decision> --by human`, with <decision>: issue (--issue <key> or --url <url>), fix-now, duplicate (--issue <key> or --url <url>), drop (--reason '<why>'), defer (--reason '<why>'), documented (--doc '<path#section>')"), denied);
   // The text output names each item by its title, for a person.
   const text = run(t, r, ['items', '7'], later);
@@ -2372,13 +2381,13 @@ test('a choice re-checked reopened has the accepted way out too, and the Human\'
   for (const id of ['PF1', 'PF2', 'PF3']) assert.equal(run(t, r, ['recheck', '7', id, 'reopened'], later).code, 0);
   const owed = status(t, r, later);
   assert.deepEqual(owed.json.owed.map(({ accepted }) => accepted), [
-    "aidrian pr product-feedback answer 7 PF1 defer --by human --reason '<why it is accepted unfixed>'",
-    "aidrian pr product-feedback answer 7 PF2 defer --by human --reason '<why it is accepted unfixed>'",
-    "aidrian pr product-feedback answer 7 PF3 defer --by product-manager --reason '<why it is accepted unfixed>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF1 defer --by human --reason '<why>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF2 defer --by human --reason '<why>'",
+    "aidrian pr product-feedback answer 'https://github.com/acme/notes/pull/7' PF3 defer --by product-manager --reason '<why>'",
   ]);
   for (const { id, accepted } of owed.json.owed) {
-    const words = accepted.replace('aidrian pr product-feedback ', '').replace("'<why it is accepted unfixed>'", 'PLACEHOLDER').split(' ');
-    const ran = run(t, r, words.map((word) => (word === 'PLACEHOLDER' ? 'out of this mandate' : word)), later);
+    const words = accepted.replace('aidrian pr product-feedback ', '').replace("'<why>'", 'PLACEHOLDER').split(' ');
+    const ran = run(t, r, words.map((word) => (word === 'PLACEHOLDER' ? 'out of this mandate' : word.replace(/^'(.*)'$/u, '$1'))), later);
     assert.equal(ran.code, 0, `${id}: ${ran.err.join('\n')}`);
   }
   assert.deepEqual([status(t, r, later).code, status(t, r, later).json.reason], [0, 'nothing_open']);

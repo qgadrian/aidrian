@@ -353,7 +353,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   if (record.read_via === HANDED && !handed) return say(2, 'owed', 'stale_read', staleRead(record, pr));
   const triage = record.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
   const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry, { decidedBy, handed }) })).filter((each) => !['answered', 'superseded'].includes(each.state))
-    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, source: each.item.source, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry, decidedBy) }));
+    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, source: each.item.source, state: each.state, ...answerFor(pr, each.item, each.state, each.entry, decidedBy) }));
   if (!owed.length) return clear('nothing_open');
   const reason = owed.some((each) => each.state === 'unanswered') ? 'unanswered' : 'not_rechecked';
   const count = `${owed.length} item${owed.length === 1 ? '' : 's'}`;
@@ -464,15 +464,18 @@ export const acceptedValues = ({ accepted }) => (accepted
 // accepts the finding unfixed, `defer` with its reason. A re-check records what was observed, so a finding that still
 // shows is `reopened` and stays `reopened`; without this command the two outcomes would only ever lead back to each
 // other, and a draft whose finding is real and deliberately not built could leave draft by no truthful word at all.
+// It names the pull request by its URL, as askFor's commands do, so it records on this pull request whatever remote is
+// the default, and its `<why>` is a placeholder decisionProblem refuses until it is filled in.
 // It is the item's own decision again, so it goes to whoever decides it (`decidedBy`), not to the session, and to the
 // Human whenever the fix-now it replaces is the Human's own, which only the Human changes (replacedProblem).
-function answerFor(number, item, state, entry, decidedBy = 'human') {
+function answerFor(pr, item, state, entry, decidedBy = 'human') {
+  const { number } = pr;
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
   const only = (command) => ({ command, decisions: null, outcomes: null, accepted: null });
   const decider = decidedBy === PRODUCT_MANAGER && !humanAnswer(item, entry) ? PRODUCT_MANAGER : 'human';
   if (state === 'not_rechecked') {
-    const accepted = `${base} answer ${number} ${id} defer --by ${decider} --reason '<why it is accepted unfixed>'`;
+    const accepted = `${base} answer ${shellQuote(`https://${pr.host}/${pr.repo}/pull/${number}`)} ${id} defer --by ${decider} --reason '<why>'`;
     return { ...only(`${base} recheck ${number} ${id} <outcome>`), outcomes: [...RECHECKS], accepted };
   }
   if (heldFor(item, entry)) return only(`${base} answer ${number} ${id} decided --by human --reason '<the decision>'`);
@@ -1194,8 +1197,8 @@ function items({ argv: [value], values, project, forge, remotes, env }) {
     const where = itemState(item, entry, { decidedBy, handed });
     return {
       id: item.id, title: item.title, kind: item.kind, source: item.source, audit_key: item.audit_key ?? null, owner: item.owner ?? null, found_at: item.head ?? null, state: where,
-      decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, rechecked: item.rechecked ?? null, superseded: item.superseded ?? null,
-      ...(['answered', 'superseded'].includes(where) ? { command: null, decisions: null, outcomes: null, accepted: null } : answerFor(pr.number, item, where, entry, decidedBy)),
+      decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, reason: entry?.decision ? entry.reason ?? null : null, rechecked: item.rechecked ?? null, superseded: item.superseded ?? null,
+      ...(['answered', 'superseded'].includes(where) ? { command: null, decisions: null, outcomes: null, accepted: null } : answerFor(pr, item, where, entry, decidedBy)),
       ask: where === 'unanswered' ? askFor(pr, item, entry) : null,
     };
   });

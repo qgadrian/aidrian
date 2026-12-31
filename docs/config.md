@@ -1636,7 +1636,7 @@ differ. Review the updated file and run the reported `post` command in an indepe
 An item stands as `status` counts it: once the record holds one, `items` reads [`decidedBy`](#who-decides) from GitHub too, and exits 3 when it cannot.
 `--json` gives `head`, gh's head now; `recorded_head`, the head the record was written at, which the comment names; `stale_read`,
 whether `status` owes the read again, as its `stale_read` row says; `limited`; `human_answer`, as above; and each
-item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision, re-check with its own head, the read that `superseded` it
+item's id, title, kind, source, `audit_key`, `found_at` head, `state`, decision with its `reason`, re-check with its own head, the read that `superseded` it
 or null, and the command that answers it.
 A `superseded` item takes no command and no `ask`: the mark records that a later read retired it, and says nothing
 of whether that read weighed it, since a reworded finding and a missed one leave the same mark ([`--supersede`](#the-record)).
@@ -1646,7 +1646,8 @@ A choice's command holds the placeholder `<decision>`, and its `decisions` lists
 A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, and its `outcomes` lists `confirmed` and `reopened`.
 Each of the two is null on every other item.
 A fix waiting for its re-check also gives `accepted`, the one answer that ends it without a fix:
-`answer <PR> <item> defer --by <human or product-manager> --reason '<why it is accepted unfixed>'`, null on every other item.
+`answer <PR URL> <item> defer --by <human or product-manager> --reason '<why>'`, null on every other item. It names the
+pull request by its URL, as `ask`'s commands do, and its `<why>` is a placeholder `answer` refuses until the reason is filled in.
 It names `--by human` where the team lets the Human alone decide, and wherever the fix-now it would replace is the Human's
 own, which only the Human changes; `--by product-manager` only where the team delegates and the fix-now is not the Human's.
 It records the Human's or a dispatched product manager's ruling, never a blocked session's own, and its words say so.
@@ -2045,8 +2046,8 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 
 | Kind | What counts | Extra rule |
 | --- | --- | --- |
-| `defect` | `fix-now` from anyone; any other final decision only with `by: human`; a `defer` only with a reason, from anyone | `fix-now` counts only once re-checked as confirmed at a different head |
-| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed; a `defer` only with a reason, from anyone | `fix-now` counts only once re-checked as confirmed at a different head |
+| `defect` | `fix-now` from anyone; any other final decision only with `by: human`; a `defer`, from whoever may decide it, only with a reason | `fix-now` counts only once re-checked as confirmed at a different head |
+| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed; a `defer`, from whoever may decide it, only with a reason | `fix-now` counts only once re-checked as confirmed at a different head |
 | `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
 
 An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this

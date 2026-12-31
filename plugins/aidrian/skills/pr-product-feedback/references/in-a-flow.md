@@ -40,7 +40,8 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 
 ## Before `gh pr ready`
 
-1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: go to step 5.
+1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: go to step 5, after a re-check run (step 2) when an
+   item was accepted unfixed since the comment was last posted, so the comment says so.
 2. Exit 2 with `reason` `not_rechecked`, so only fixes not re-checked are owed: run the `pr-product-feedback` skill on
    `<n>` with no `--full`. That is its re-check run: it walks only the fixed items and records each as confirmed or
    reopened. Then run `status` again, and go to step 5 only on exit 0.
@@ -109,7 +110,7 @@ This step never ends the issue `environment` or `failed`.
    each item a kind as that step says: `choice`, `minor`, or `defect`. With `decided_by` `product-manager`, the brief
    also says: "For each item, give your verdict, judged against the project's definition docs: a defect `fix-now`; a
    minor item `defer`, with a reason; a choice the decision you recommend, with what it needs: `issue` or `duplicate`
-   with an issue key or URL, `drop` with a reason, `documented` with a doc and section, or `fix-now` or `defer`."
+   with an issue key or URL, `drop` with a reason, `documented` with a doc and section, `fix-now`, or `defer` with a reason."
    With a fix already pushed for an item whose `source` is `product-manager` and `decision` is `fix-now` in `items <n> --json`,
    one an earlier read confirmed included, since each read replaces every re-check of the one before,
    the brief also lists its id and title, and says: "For each of these, say whether the fix holds in this diff,

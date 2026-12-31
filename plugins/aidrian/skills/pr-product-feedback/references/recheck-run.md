@@ -29,9 +29,9 @@ nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; s
 4. A finding recorded `reopened` is owed a re-check again, so re-checking it is the way on only while the fix is still
    coming. When the finding is real and the work is deliberately not being done in this pull request, after the
    `reopened` is recorded, whoever decides the item accepts it unfixed with the item's `accepted` command from
-   `items --json` as printed, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, whose reason says why,
+   `items --json`, `answer <PR URL> <id> defer --by <human or product-manager> --reason '<why>'`, with `<why>` replaced by the reason,
    in the Human's own words or the ruling's. Never `confirmed`: the finding still shows, and `confirmed` would say a fix
-   holds that nobody made. Where the acceptance is the Human's, hand them that command, for their own shell, with `<why>` to replace by their reason:
+   holds that nobody made. Where the acceptance is the Human's, hand them that command, for their own shell:
    `items --json` gives such an item no `ask`, so no question this run asks is one the answer rule reads.
    The reason reaches the comment, as [comment-format.md](comment-format.md) words it.
 5. Start from the last posted body at `<state>/tmp/product-feedback-<number>.md`, and change only the lines of items

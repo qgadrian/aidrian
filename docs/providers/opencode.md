@@ -3990,8 +3990,10 @@ the Git entry `plugin add` wrote, with `--standalone` on every call but those th
 These rules hold Claude Code and Codex sessions, the hosts whose hooks run the guards. A session no Human attends on
 either is refused a write of OpenCode's host files in the places below, and the OpenCode commands below; a subagent
 and a session the background handoff route started are also refused a start of an OpenCode session. They do not
-cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode itself has no supported
-unattended execution mode in this plugin.
+cover every place an OpenCode session loads from ([Limits](#limits)). OpenCode cannot start a project run
+(`aidrian project init`; it declares no `capabilities.projectStart`). Its one unattended route is the handoff's
+[background route](#the-background-route): with both of its switches on, it starts a session no person attends, even
+with session guards off, the default.
 
 **Host files at a checkout's root.** `.opencode` and `.agents`, folders refused with all they hold, and
 `opencode.json` and `opencode.jsonc`, files, also met through a hard link: `.opencode/plugins/` loads code into the
@@ -5351,10 +5353,12 @@ one consistent host version throughout each run.
   receipt of the approved commit is no receipt for this one. The approval is scripted, as every verdict here is;
   what this shows is that the head an approval names is the only head it counts for.
 - Not checked: a review loop from an OpenCode session that reaches a [settled bot answer](../review.md#rounds). The shared CLI prints its
-  `human_merge` line, and tests cover it without a host. The gate refuses such a head with `trust: bot`
-  (`lib/pr-auto-merge.mjs`), whatever its host row says, so a settled bot answer that counts for the current head
-  leaves the merge to a person: a guard receipt does not clear it, and a session reports that head rather than
-  asking the gate again in the hope it will.
+  `human_merge` line, and tests cover it without a host. A settled bot answer that counts for the current head
+  leaves the merge to a person whatever the host row says (`lib/pr-auto-merge.mjs`): a guard receipt does not clear
+  it, and a session reports that head rather than asking the gate again in the hope it will. The gate names it as
+  the primary refusal, `trust: bot`, only when nothing else refused first; a missing receipt can open the answer with
+  `reason: host` and leave the settled answer among the other refusals listed. A different primary refusal is no
+  evidence that `human_merge` stopped applying.
 - `aidrian pr auto-merge` refuses a detected OpenCode session for its host in every state but one: a guard of the setup
   now running must have judged a call of the session within ten minutes ([the host row](#the-merge-gates-host-row)),
   which needs session guards and a setup that registered. Every other precondition of the gate still decides.
@@ -5483,8 +5487,10 @@ one consistent host version throughout each run.
   `aidrian-harness-librarian` for setup writes. Skip Claude Code team installation.
   Review decisions only in the main session, with a person's answer for each change and
   `aidrian-doc-updater` for revised wording. Child tool guards require session guards.
-  Stop if a required role or private file delivery is unavailable. On a default install, merge and unattended runs
-  stay disabled; on one whose guards registered, the gate decides each merge, and unattended runs stay disabled.
+  Stop if a required role or private file delivery is unavailable. On a default install no merge runs; on one whose
+  guards registered, the gate decides each merge. On either, a project run (`aidrian project init`) cannot start, while
+  the handoff's [background route](#the-background-route) still starts an unattended session once both of its
+  switches are on.
 
 #### Attended skills
 
@@ -5978,8 +5984,11 @@ On OpenCode 2.6.7 the skill description run printed
   a draft. `plan-implement` uses the same implementation steps without tracker calls.
   Keep both workflows attended. On a default install the startup instructions leave every merge to a person even
   when a local skill offers merging; with the guards on and a setup that registered them, they name the gate as the
-  decider. Guards asked for whose registration failed leave the default wording, since the running setup supplied no
-  identifier (`mergeGuardDelivery` in `lib/guard-receipt.mjs` answers `none`). These instructions cannot enforce a direct forge call.
+  decider. Guards asked for whose registration failed select the default wording, since the running setup supplied no
+  identifier (`mergeGuardDelivery` in `lib/guard-receipt.mjs` answers `none`). That answer picks the text; it does not
+  deliver it. The wording reaches the session only through the startup `context` hook, so a failure that refused that
+  hook itself leaves the setup unregistered with no startup instructions at all
+  (`test/guard-receipt-bridge.test.mjs`, the refused start hook). These instructions cannot enforce a direct forge call.
 - For attended `pr-product-feedback`, [export](#optional-agent-definitions) the read-only `aidrian-product-manager`
   first. The plugin supplies `knowledge` and `persona-audit`. A missing required role stops the run.
   OpenCode cannot verify answers, even with session guards. Review a limited comment and run its `post`

@@ -565,6 +565,8 @@ function foldActions(lines) {
       for (const { pr, path: file, route } of call.verdicts) actions.push({ kind: 'gate', pr, path: file, ...(route ? { route } : {}) });
       for (const pr of call.merged) actions.push({ kind: 'merge', pr });
       // A filing or a push counts once it ran: a refused one changed nothing the gate reads.
+      // Accepted residual "Bash success credits a background or skipped filing or push, and push ordering relative to the
+      // verdict": `ran` is the call's success, not proof that the filing or push itself took effect.
       if (call.ran && !call.skill) {
         for (const { kind, pr } of call.filings) actions.push({ kind: 'filing', filing: kind, pr });
         if (call.pushed) actions.push({ kind: 'push' });

@@ -243,7 +243,10 @@ function unfiled(actions) {
     } else if (!Number.isSafeInteger(action?.pr)) return;
     else if (action.kind === 'gate') {
       if (action.route) open.set(action.pr, action.route);
+      // Accepted residual "A plain-text gate retry erases a still-open filing route": a gate run without --json reads no route.
       else open.delete(action.pr);
+      // Accepted residual "A filing of a different residual class, or of another repo's PR with the same number, clears the
+      // route": a filing is matched by its kind and number alone.
     } else if (action.kind === 'merge' || (action.kind === 'filing' && open.get(action.pr)?.kind === action.filing)) open.delete(action.pr);
   });
   return [...open];

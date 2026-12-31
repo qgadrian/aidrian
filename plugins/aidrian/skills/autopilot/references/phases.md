@@ -122,8 +122,8 @@ Then:
    the default, or the Human asked for that at launch, the loop ended at sign-off, on a judge's `land`, or on a filing
    `aidrian pr file-findings` recorded for the current head, and `aidrian pr checks <n>` exits 0, or 4 on a draft whose
    checks a workflow holds back for being a draft, by that file's § A head's checks as evidence.
-   Then run `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by that file's
-   § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`.
+   Then run `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then
+   `aidrian pr reviewed-head <n>`, by that file's § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`.
    Pending, failing, or any other exit: leave it a draft and say why. After a ready marked on a 4, judge the checks
    again on the pull request that is no longer a draft, and report no head that verdict covers as checked. The report lists each owed item with its command
    and what its `decisions` or `outcomes` list, and each open product choice as a Decision for the Human.

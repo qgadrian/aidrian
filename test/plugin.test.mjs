@@ -1453,7 +1453,9 @@ test('the handoff skills run the continue gate after the check, carry the chain,
   for (const words of ['When the session hands off now (step 7), run the read-only `aidrian handoff route`, with `--route <route>` when `--continue` gave one: it prints the route this host runs',
     'Unless that is `route: none` or `compact`, wait for or stop every agent, background job, and scheduled or loop run before writing, so Still running is None',
     'starts a turn here after the gate: it cancels a clear continuation, and runs beside a background session',
-    'Otherwise, as their results still come back to this session, wait for the ones the brief needs, stop the rest on purpose, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
+    'Otherwise, as their results still come back here, wait for the ones the brief needs, stop only the ones chosen to stop, and record each one left running under Still running']) assert.ok(step(handoff, 1).includes(words), `step 1: ${words}`);
+  // On none and compact, independent work whose result still returns here is left running, never stopped wholesale.
+  assert.doesNotMatch(step(handoff, 1), /stop the rest/u, 'step 1 never tells the session to stop every job the brief does not need');
   assert.ok(step(handoff, 8).includes('Print the resume instructions** below when step 7 did not run.'));
   const instructions = handoff.split('## Resume instructions')[1].split('## Rules')[0];
   for (const words of ['default first message on its own line', '/aidrian:session-continue <slug>',
@@ -2362,6 +2364,9 @@ test('each flow runs product feedback after its draft opens, and status and its 
     const recheck = step.indexOf('re-check when only that is owed');
     assert.ok(status !== -1 && status < ready, `${name} runs status before gh pr ready`);
     assert.ok(recheck > status && recheck < ready, `${name} names the re-check, then marks ready`);
+    // The coverage check runs last: a fix the feedback steps pushed moves the head after any earlier read.
+    const covered = step.indexOf('aidrian pr reviewed-head <n>');
+    assert.ok(covered > recheck && covered < ready, `${name} runs the coverage check after the feedback, then marks ready`);
     assert.match(step, /§ Before `gh pr ready`/u, `${name} follows the flow reference`);
     assert.match(step, /On exit 0, mark it ready|on exit 0, mark it ready/u, `${name} marks ready only on exit 0`);
   }
@@ -2399,6 +2404,14 @@ test('each flow runs product feedback after its draft opens, and status and its 
   assert.ok(order.every((at, i) => at !== -1 && (i === 0 || at > order[i - 1])), `the ready step's order: ${order}`);
   assert.match(before, /In an unattended run, ask nothing: the draft stays a draft, and the report lists each question/u);
   assert.match(before, /`opted_out`/u);
+  // Both ready lists end on the coverage check, after the feedback clears, and none marks ready on status alone.
+  for (const [list, cleared] of [[between(flow, '## Before `gh pr ready`', 'A product choice is the Human'), 'leave the draft'],
+    [between(flow, '### Before marking it ready', '`answer`, `recheck`, and `post` exit 3'), 'Exit 3: leave the draft']]) {
+    const coverage = list.indexOf('run `aidrian pr reviewed-head <n>`');
+    assert.ok(coverage !== -1 && coverage > list.indexOf('Then run `status` again') && coverage > list.indexOf(cleared), list);
+    assert.doesNotMatch(list.slice(0, coverage), /Exit 0: mark it ready/u, 'status exit 0 goes on to the coverage check');
+    assert.match(list.slice(coverage), /Exit 2: [^.]*run [^.]*review round on (?:it|this head), then this section again from step 1/u);
+  }
   assert.match(skill('pr-product-feedback/SKILL.md'), /\[references\/in-a-flow\.md\]\(references\/in-a-flow\.md\)/u);
   assert.match(skill('autopilot/SKILL.md'), /each open product choice of the pull request's product feedback, with its command, and that this machine opted out/u);
 });
@@ -2825,4 +2838,36 @@ test('the compaction checklist keeps a question still unanswered, in its Keep li
   assert.match(asked[0], /to the user or another person/u);
   assert.doesNotMatch(discard, /\bunanswered\b/u);
   assert.equal(summaryContext('keep only the test output'), null);
+});
+
+// pr-review coordinates local agents and never asks the repository's review bot, so a round could read as the whole
+// review with the bot's pass missing (lesson 2290f031). The plan and the round's report name the bot and its owner, the
+// same line in both, and unset github.reviewer means the default bot, which must stay a real login for that to hold.
+test('pr-review names the configured review bot and the skill that owns its pass, in the plan and the report', () => {
+  assert.ok(DEFAULTS.github.reviewer, 'github.reviewer defaults to a bot, so an unset key still names one');
+  const line = 'Review bot: <login>, not in this round; the pr-review-loop skill with --await-codex owns its pass';
+  const skill = readFileSync(path.join(PLUGIN, 'skills/pr-review/SKILL.md'), 'utf8').replace(/\s+/gu, ' ');
+  const report = readFileSync(path.join(PLUGIN, 'skills/pr-review/steps/reconcile-and-publish.md'), 'utf8');
+  const plan = skill.slice(skill.indexOf('## 4. Review plan'), skill.indexOf('## 5. Gates'));
+  assert.ok(plan.includes('`github.reviewer` is not `null` or `"none"`, unset meaning the default bot'), 'step 4 reads github.reviewer');
+  assert.ok(plan.includes(line), 'step 4 prints the bot line in the plan');
+  assert.ok(plan.includes("every round's report, one step 2 reuses included"), 'a round step 2 reuses for the same head carries the line too');
+  // The line is fixed words plus the default branch's login: it takes nothing from the branch's own config, which is
+  // pull request data, so a branch that changes github.reviewer is outside what it states.
+  assert.doesNotMatch(plan, /this branch changes|<value>/u, "step 4's line takes nothing from the branch's config");
+  assert.ok(report.includes(line), "the round's report carries the same line");
+  assert.match(report.replace(/\s+/gu, ' '), /a round SKILL\.md step 2 reports or reuses for the same head included/u, 'the report rule covers a reused round');
+  const loop = readFileSync(path.join(PLUGIN, 'skills/pr-review-loop/SKILL.md'), 'utf8');
+  assert.ok(loop.includes('With `--await-codex`, run `aidrian pr review <n> --with-bot`'), 'the owner the line names runs the bot');
+});
+
+test('issue-implement\'s In Progress step follows a refused write\'s named read once and resends the write only after that read', () => {
+  const steps = flat('plugins/aidrian/skills/issue-implement/steps/phases-1-4-implement.md');
+  const start = steps.indexOf('**Move the issue to In Progress**');
+  const end = steps.indexOf('## Phase 2', start);
+  assert.ok(start >= 0 && end > start, 'the In Progress step, up to Phase 2');
+  const step = steps.slice(start, end);
+  assert.match(step, /refuses the write and names a read, call that read once, then send the write again, by `references\/tracker\.md` in the `knowledge` skill/);
+  assert.match(step, /Never resend the refused write without first making that read\./);
+  assert.ok(flat('plugins/aidrian/skills/knowledge/references/tracker.md').includes('call the read tool the refusal names, then write again.'), 'the rule the step points to');
 });

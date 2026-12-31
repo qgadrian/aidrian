@@ -100,7 +100,7 @@ items (title and what was seen, one line each), recommends one decision with one
 | `fix-now` | One small, clear change | Route it to the owner the finding names, with `other_owners` |
 | `documented` | It works as a doc says; prefer it to `drop` | Record `--doc <path#section>` |
 | `drop` | Not worth its cost, or not a problem | Record the reason |
-| `defer` | Decided later | Record it |
+| `defer` | Decided later | Record the reason |
 | `covered` | A `proposed: covered` line, once its group is decided | Record the reason |
 | `decided` | A product decision an issue needs first; not final | Record `--reason '<decision>' --by <who>`; `--by human` releases a `held` item |
 

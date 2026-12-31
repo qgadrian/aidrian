@@ -14,6 +14,8 @@ import test from 'node:test';
 import { runGh } from '../plugins/aidrian/lib/forges/github-cli.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { runReadyWait } from '../plugins/aidrian/lib/pr-ready-wait.mjs';
+import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check, checkMcp, EDIT_WINDOW_MS, SAME_COMMAND_REASON } from '../plugins/aidrian/lib/rules/github/ready-checks.mjs';
 import { OVERRIDE } from '../plugins/aidrian/lib/rules/github/ready-hold.mjs';
 import { answer, URL7 } from './fixtures/ready-checks/gh.mjs';
@@ -164,6 +166,42 @@ test('the hold lets the command run when it cannot read the checks, with no draf
   assert.equal(late.calls.length, 0);
 });
 
+// Lesson a6361b08: a lane marked a draft ready on green checks three commits past the head its review record covered.
+test('a draft whose review record covers another head is held, and one it covers, none_needed included, or with no record runs', (t) => {
+  // No git: the record is keyed by the repository the view's URL names, and the project is found by its config alone.
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-ready-checks-head-')));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = path.join(root, 'repo');
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, state: { dir: '../state' } }));
+  const HEAD = 'a'.repeat(40);
+  const OLD = 'b'.repeat(40);
+  const record = (status, head) => {
+    const state = emptyState(7, 'acme/notes');
+    state.rounds.push({ head });
+    state.outcome = { status, head, at: '2026-11-11T11:00:00.000Z' };
+    writeLocalState(projectAt(dir), state);
+  };
+  const view = draft(GREEN, { headRefOid: HEAD });
+  assert.equal(judge(dir, { view, edits: {} }).reason, null, 'no record: a person\'s ready is theirs');
+  record('extension_check', OLD);
+  const held = judge(dir, { view, edits: {} }).reason;
+  assert.match(held ?? '', /^Blocked: this marks pull request #7 ready at aaaaaaa, and the last review covered bbbbbbb, not head aaaaaaa/u);
+  assert.ok(held.includes('`aidrian pr reviewed-head 7`'), held);
+  const mcp = checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 7, draft: false }, { cwd: dir, env: {}, forge: seam({ view, edits: {} }).forge, now: () => NOW });
+  assert.equal(mcp, held, 'the MCP form is held the same');
+  // An attempt on the head that reviewed nothing, such as too_large or error, is no coverage: held.
+  for (const status of ['too_large', 'error']) {
+    record(status, HEAD);
+    assert.match(judge(dir, { view, edits: {} }).reason ?? '', new RegExp(`ended \`${status}\`, which is no review of it`, 'u'), status);
+  }
+  record('none_needed', HEAD);
+  assert.equal(judge(dir, { view, edits: {} }).reason, null, 'none_needed on the head is a covered head');
+  record('received', HEAD);
+  assert.equal(judge(dir, { view, edits: {} }).reason, null);
+  assert.equal(judge(dir, { view: { ...view, isDraft: false }, edits: {} }).reason, null, 'not a draft');
+});
+
 test('the MCP form holds draft false while a check is pending, and refuses a body edit in the same call', (t) => {
   const dir = repo(t);
   const given = { owner: 'acme', repo: 'notes', pullNumber: 7 };
@@ -211,7 +249,7 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
         },
       };
     };
-    const code = await runReadyWait(argv, { forgeAt, now: () => clock, sleep, log: (line) => out.push(line), error: (line) => out.push(line) });
+    const code = await runReadyWait(argv, { forgeAt, now: () => clock, sleep, cwd: dir, log: (line) => out.push(line), error: (line) => out.push(line) });
     return { code, out, calls, budgets, polls: step + 1 };
   };
   const edits = { lastEditedAt: at(-2_000) };
@@ -224,7 +262,10 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   ]);
   assert.equal(shown.code, 0, shown.out.join('\n'));
   assert.equal(shown.polls, 4);
-  assert.match(shown.out.at(-1), /^clear: .*`gh pr ready 7`/u);
+  // No review record, as for a pull request reviewed by hand: the hook's review hold lets ready run, so the clear line
+  // names no reviewed-head, which exits 2 on no record and would send the session round a loop.
+  assert.match(shown.out.at(-1), /^clear: .*: mark it ready with `gh pr ready 7`$/u);
+  assert.ok(!shown.out.at(-1).includes('reviewed-head'), shown.out.at(-1));
   // Still held when the timeout ends: exit 2, naming the hold. The last sleep is cut short, so the last poll reads with
   // two seconds left, and a check that clears before the timeout is seen.
   const held = await wait(['7', '--timeout-sec', '10'], [{ view: draft([run('CI', at(-1_000), 'IN_PROGRESS')]), edits }]);
@@ -243,8 +284,33 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   const linked = await wait([enterprise, '--timeout-sec', '1'], [{ view: draft([run('CI', at(-1_000), 'IN_PROGRESS')], { url: enterprise }), edits }]);
   assert.ok(linked.out.at(-1).includes(`\`gh pr checks ${enterprise} --watch\``) && linked.out.at(-1).includes(`\`aidrian pr ready-wait ${enterprise}\` again`), linked.out.at(-1));
   assert.equal((await wait(['7', '-R', 'github.example/acme/notes'], [{ view: draft(GREEN), edits: {} }])).code, 0, 'a host in -R');
+  // A review record of another head: clear of CI, and the line names a review round and reviewed-head before the ready,
+  // with the repository as the call named it, its Enterprise host kept, by a URL and by -R alike.
+  const HEAD = 'a'.repeat(40);
+  const state = emptyState(7, 'acme/notes');
+  state.rounds.push({ head: 'b'.repeat(40) });
+  state.outcome = { status: 'received', head: 'b'.repeat(40), at: '2026-11-11T11:00:00.000Z' };
+  writeLocalState(projectAt(dir), state);
+  const stale = await wait(['7'], [{ view: draft(GREEN, { headRefOid: HEAD }), edits: {} }]);
+  assert.equal(stale.code, 0);
+  assert.match(stale.out.at(-1), /^clear of CI: .*does not cover its head aaaaaaa\. Run a review round on this head, then `aidrian pr reviewed-head 7` until it exits 0, then mark it ready with `gh pr ready 7`$/u);
+  const reviewedBy = async (argv, url) => (await wait(argv, [{ view: draft(GREEN, { headRefOid: HEAD, url }), edits: {} }])).out.at(-1);
+  for (const argv of [[enterprise], ['7', '-R', 'github.example/acme/notes']]) {
+    const line = await reviewedBy(argv, enterprise);
+    assert.ok(line.includes('`aidrian pr reviewed-head 7 --repo github.example/acme/notes`') && line.endsWith(`\`gh pr ready ${enterprise}\``), line);
+  }
+  assert.ok((await reviewedBy(['7', '-R', 'acme/notes'], URL7)).includes('`aidrian pr reviewed-head 7 --repo acme/notes`'), 'github.com needs no host');
+  state.outcome = { status: 'received', head: HEAD, at: '2026-11-11T12:00:00.000Z' };
+  writeLocalState(projectAt(dir), state);
+  assert.match(await reviewedBy(['7'], URL7), /^clear: .*: mark it ready with `gh pr ready 7`$/u, 'a record of the head names no review step');
   // Not a draft: clear at once. A view gh cannot read, or a bad argument: exit 3.
   assert.equal((await wait(['7'], [{ view: { ...draft(GREEN), isDraft: false } }])).code, 0);
+  // Merged, or closed: no draft either, but no clear, since its head is frozen and nothing pushed after counts.
+  for (const state of ['MERGED', 'CLOSED']) {
+    const ended = await wait(['7'], [{ view: { ...draft(GREEN), isDraft: false, state, headRefOid: 'c'.repeat(40) } }]);
+    assert.equal(ended.code, 3, state);
+    assert.match(ended.out.at(-1), /^aidrian pr ready-wait: pull request #7 is (?:merged|closed), and its head is frozen(?: while it stays closed)? at ccccccccc\. A push to its branch reaches neither it nor its base/u);
+  }
   assert.equal((await wait(['7'], [{ view: null }])).code, 3);
   for (const argv of [[], ['seven'], ['7', '--timeout-sec', '0'], ['7', '-R', '--json']]) assert.equal((await wait(argv, [{}])).code, 3, argv.join(' '));
 });

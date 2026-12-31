@@ -33,7 +33,7 @@ export const bodies = {
     shared: '479ef999794b0733fb022692c599ab0794f9782a4fe5c0d61b00f4bf59371e7d',
     delivered: '18c23d9059263e13da17f59f8f494fe8cc3c4517e4b2ad1dc2359a42b93278d3' },
   'pr-merge-when-green': { url: new URL('./skill-bodies/pr-merge-when-green.md', import.meta.url),
-    shared: '87e0c1cf82c331f3d95043ffc5f8c2e92f251c234df58876f780e57e658679b1',
+    shared: '2bd22f614ffea0f7e036d956d443424e021df4adef55754863800681a1b758fb',
     delivered: 'f6f374a330002b14db0816f53eae4cc4b5a44f7a057d2ee6a3f9911b988bb25f' },
   'lesson-triage': { url: new URL('./skill-bodies/lesson-triage.md', import.meta.url),
     shared: 'f2f1e763a97c5727e11194e634028c45e189e39d58899bac06517f59a8267b21',

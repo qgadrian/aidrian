@@ -2467,8 +2467,9 @@ test('a refusal keeps its first line, and lists every other one known with no fu
   const asJson = json(run(t, r, ['7', '--json'], { view }));
   assert.deepEqual([asJson.reason, asJson.why, asJson.othersComplete], ['paths', guardedWhy('AGENTS.md'), false]);
   assert.deepEqual(asJson.others.map(({ reason }) => reason), ['paths', 'paths', 'local', 'review', 'review', 'review']);
-  // Both forms are one verdict, of one path, to the Stop hook's reader.
-  for (const output of [plain.out.join('\n'), JSON.stringify(asJson)]) assert.deepEqual(gateVerdicts(output), [{ pr: 7, path: 'AGENTS.md' }]);
+  // Both forms are one verdict, of one path, to the Stop hook's reader; the plain one is marked so, as it prints no route.
+  assert.deepEqual(gateVerdicts(plain.out.join('\n')), [{ pr: 7, path: 'AGENTS.md', plain: true }]);
+  assert.deepEqual(gateVerdicts(JSON.stringify(asJson)), [{ pr: 7, path: 'AGENTS.md' }]);
   for (const output of [plain.out.join('\n'), JSON.stringify(asJson)]) {
     assert.equal(isGateRefusal(output), true, 'actual gate output is a candidate');
     assert.equal(isGateRefusal(JSON.stringify({ content: output })), true, 'the transcript-escaped output is a candidate');

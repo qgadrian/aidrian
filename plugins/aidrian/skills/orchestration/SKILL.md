@@ -56,8 +56,8 @@ Read `references/briefs.md` before independent session exchanges, the first brie
 2. Open a draft with the `pr-write` skill, unless the implementing skill already opened it: its integration review was step 3.
    Name each `decided_provisional` the run's agents returned, with its reason, revisit trigger, and how it reverts, so `pr-write` can check its marker.
    Before the first bot round run `aidrian pr product-feedback status <n> --json`. Continue on clear.
-   Otherwise follow the `pr-product-feedback` skill's `references/in-a-flow.md` § After the draft opens
-   (`../pr-product-feedback/references/in-a-flow.md`). If required feedback cannot run, leave the draft open and report why.
+   Otherwise follow the `pr-product-feedback` skill's `references/in-a-flow.md` § After the draft opens.
+   If required feedback cannot run, leave the draft open and report why.
    Its `fix-now` items go to their owners by § 4.
 3. With more than one slice, run the `pr-review` skill on the assembled branch: it rechecks earlier slices' stubs and
    defaults against the later slices. Its findings go through the `pr-review-fix` skill and § 4.
@@ -74,8 +74,8 @@ Read `references/briefs.md` before independent session exchanges, the first brie
    `references/review-rules.md` § A review round says. At the cap, report the open `fix_now` findings and ask the Human.
 7. **Ready.** Stopped by a clean round, not the cap, when config.json `github.markReady` is `"auto"`, the default, or the
    Human asked for that, and `aidrian pr checks <n>` exits 0 or 4 (§ A head's checks as evidence): run
-   `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by that file's § Before
-   `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`; then push nothing more.
+   `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then `aidrian pr reviewed-head <n>`,
+   by that file's § Before `gh pr ready`. On exit 0, mark it ready with `gh pr ready <n>`; then push nothing more.
    Otherwise it stays a draft, and the report names what is owed.
 8. **Merge.** Once step 7 marked it ready in this run, if the host forbids merging or lacks `pr-auto-merge`,
    report the reviewed head and leave the merge to the Human. Otherwise run the `pr-auto-merge` skill and report any stop.

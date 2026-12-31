@@ -263,6 +263,7 @@ It receives no custom instructions and runs no blocking `PreCompact` script.
 | --- | --- | --- |
 | Git hook bypass | Skipping or turning off git hooks, and setting `AIDRIAN_ALLOW_MAIN_COMMIT`, the [commit guard](#commit-guard)'s override | none |
 | Git amend | `git commit --amend`; the deny names a follow-up commit, which a squash merge folds in, and `aidrian lint` fails a skill or agent that asks for an amend | `AIDRIAN_ALLOW_GIT_AMEND=1` |
+| Reset revert | `git reset --soft <commit>`, or a mixed reset to one, when `<commit>` is not an ancestor of HEAD, such as `origin/main` after it moved: the index or working tree keeps HEAD's files, so the next commit reverts everything the base gained. A reset to an ancestor, a hard reset, a reset of paths (`--`, `-p`, `--patch`, `--pathspec-from-file`), and one git cannot read all run. A soft or mixed reset with any git command before it on the same line, in any checkout, is refused without reading ancestry: a fetch, pull, remote update, commit, or rebase run first can move HEAD or the commit after the check read them, so the refusal says to run the reset as its own call, which is checked against the refs as they are. That splits the rebase-then-reset route into two calls: `git rebase <base>`, then `git reset --soft <base>`. The refusal quotes a ref the shell would read. Its one process is `git merge-base --is-ancestor`, bounded at 1 s, for a reset it matched | `AIDRIAN_ALLOW_RESET_REVERT=1` |
 | Kill by name | Killing processes by name | `AIDRIAN_ALLOW_PROCESS_KILL_BY_NAME=1` |
 | Command-line listing | Listing the command lines of other processes | `AIDRIAN_ALLOW_PROCESS_ARGS_LISTING=1` |
 | Shell startup file | `aidrian shell-init <shell> --install` or `--uninstall` from any agent, the main session's included, with `--wrap` or without: both write the Human's `~/.zshrc` or `~/.bashrc` ([Replacing the terminal](handoff.md#replacing-the-terminal)). It reads the command in a substitution, `sh -c`, `eval`, a heredoc or pipe fed to a shell, and carried by `xargs`, `find -exec`, `watch`, `script`, `parallel`, `arch`, or a shell the walk does not read, such as `fish -c`. Out of sight: a flag behind a variable, a script file or an interpreter (`python -c`, `node -e`) that runs it, and a shell alias or function that hides it | none: the deny says to hand the Human the command with the `!` prefix |
@@ -799,7 +800,7 @@ written: without git's answer the block could be filed under another project. A 
   The count does not depend on telemetry. A refusal because the guards or the project run rule ran out of their
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
 
-The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `interactive-alias`,
+The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `git-reset-revert`, `dependency-link`, `interactive-alias`,
 `process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `stale-body`, `pr-body`, `public-text`,
 `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
@@ -1383,6 +1384,21 @@ hook. It reads the ready calls the ready hold reads, and decides in this order:
    and the draft was not just opened. The times are GitHub's; only the 30 seconds is read against this machine's clock, and
    an edit time ahead of it by more than that runs. A check that started after the change lifts the hold, and so does the
    end of the 30 seconds, for a project with no check that runs on an edit; the deny says when.
+5. With nothing else holding it, a draft is held when its review record on this machine certifies no review of the head
+   gh gives: ready says the review covered the head, and green checks do not show that. The record certifies the head
+   only when its last outcome is on that head and is `received` or `none_needed`, or `round_limit` with a completed
+   pass on that head (`coverageProblem` in `lib/pr-auto-merge.mjs`): a result an attest or a finished stage recorded
+   there, with its count of findings. A round entry alone is not one, since a round opens before its passes run and
+   stays when a dispatched agent never attests. Every other status, an unknown one included, is held: `too_large` and
+   `error` record the head they tried and review nothing. The test is the outcome itself, never
+   the gate's reason `review`, which also holds a `none_needed` review the team keeps for the Human. The merge gate's
+   own comparison, `headProblem`, stays the head alone, and the gate judges the status apart. No record, one it cannot
+   read, or one of another user runs: a person's ready in a project that runs no review engine is theirs. The deny names
+   `aidrian pr reviewed-head <n>`, the same test as a command, which exits 0 when the record certifies the head, 2 for
+   any other outcome, one of another head, or no record, and 3 when a read fails. It is the last step of each ready list
+   in the `pr-product-feedback` skill's `references/in-a-flow.md`, § Before `gh pr ready` and the project run's
+   § Before marking it ready, after the product feedback clears, so a fix that feedback pushed is covered too. The ready
+   step reads it wherever this rule does not run.
 
 Every deny names the route: wait until every check reports, then mark it ready with `gh pr ready <n>` in a separate call.
 For a pending check the wait is `gh pr checks <n> --watch`. For a change no check has started since, and for an edit and a
@@ -1391,10 +1407,15 @@ before and returns at once, and sessions sent `gh pr ready` again after it, refu
 A check that finished and failed does not hold the draft; the review reads it.
 
 `aidrian pr ready-wait <PR> [-R [HOST/]OWNER/REPO] [--timeout-sec N] [--interval-sec N]` reads the view this rule reads every
-5 seconds, by default, until the rule would hold nothing: no check pending, and a check started since the last change or
-the 30 seconds past. It marks nothing ready. It exits 0 when the draft may be marked ready, or is not a draft; 2 when it is
-still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error or a
-view gh cannot read. A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
+5 seconds, by default, until items 3 and 4 would hold nothing: no check pending, and a check started since the last change
+or the 30 seconds past. It marks nothing ready, and it does not wait on the review record of item 5: its exit 0 is
+clear of CI only. Once CI is clear, it asks item 5 once, with no network call. When this machine's review record does not
+cover the head, its clear line says so, and names a review round, then `aidrian pr reviewed-head <n>` until it exits 0,
+then `gh pr ready <n>`. For another repository, the line adds `--repo`, with the host kept for one not on github.com. With
+no record, as for a pull request reviewed by hand, item 5 lets the ready run, so the line names only `gh pr ready <n>`:
+`reviewed-head` exits 2 on no record. It exits 0 when CI no longer holds the draft, or it is not a draft; 2 when it is
+still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error, a
+view gh cannot read, or a pull request that is merged or closed ([A closed pull request](review.md#a-closed-pull-request)). A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
 time left of the one deadline, and the last sleep is cut short so the last poll reads with 2 seconds left: a run ends by
 its timeout, and a check that clears before it is seen.
 A call that names another repository, by `-R` or a pull request URL, gets the pull request's URL, as gh gives it, in each
@@ -3373,10 +3394,41 @@ earlier in the turn, is read there as well.
 - A background task still running holds it, and so does a stop with no final message. The announce and review-loop
   checks are not held that way: this one is about the report the Human reads, which a later stop can still carry.
 - It has no switch and follows no `github.reviewLoop` setting. The transcript is parsed for it only when it holds a
-  refusal as the gate prints it.
+  refusal as the gate prints it, or a `route` of kind `file-residuals` or `file-findings`.
 - A subagent's calls are not read, so a gate an `orchestrator` runs is its own report's to hand over.
 
+<a id="merge-hand-back-route"></a>**A filing route not taken.** The same check sends back, once a pull request, a turn
+whose gate refused under `--json` with a `route` of kind `file-residuals` or `file-findings`, which files what holds the
+merge, when the turn after that refusal neither ran that filing nor pushed. Such a session handed the Human a
+merge it could still clear. The reason names the route's command, built from the route's checked fields alone (its
+kind, the pull request's number, `--security`, an owner/name `--repo`, and a full-SHA `--head`) and never copied from
+the output, since a call's output can hold another command's line. A `--repo` that is no owner/name gives no route.
+The route counts only from a call that runs one command alone, an `aidrian pr auto-merge` with `--check` and `--json`
+whose output goes to no file. Its verdict must be for the pull request that command named; the repository comes from
+the gate's own JSON. Any other call's refusal keeps no route: it leaves an earlier route standing, and its send-back
+recommends no filing.
+It also names the rule it keeps:
+the `orchestration` skill's `references/review-rules.md` § Disposition actions, where fixing and another round, or the
+filing route, come first and the hand-over last.
+
+- **The filing** is `aidrian pr file-residuals` or `aidrian pr file-findings` of the route's kind and pull request, of its
+  class (`--security` or not, for residuals), and in its repository. With no `--repo`, that is a route whose command
+  names none; with one, the gate's `repo`. A `--repo` the shell fills in matches none.
+- **A push** is git's subcommand past its global options that updates a remote. `git log -- push`, `git --version push`,
+  and a push with `--dry-run`, `-n`, or `--help` are none.
+- **Either counts only when the call's success shows it ran and succeeded:** no error, no background launch, and a
+  line of one command or commands joined by `&&`. Under `||`, `;`, a pipe, a subshell, a substitution, or `!`, a later
+  command can decide the exit, so such a line credits nothing and the reminder stays. Nor does a command that can
+  succeed without running, such as `command -v git push` or one behind `flock -n -E 0`. A push before the gate in one call
+  is no fix after that gate's refusal.
+- **Other ends:** a later `--json` answer or pass of the gate with no route, a merge of that pull request, a merge of no
+  known pull request while it is the one route open, and this check's own send-back naming it. A refusal printed plain
+  carries no route, so it leaves the route standing.
+
+A path refusal of the turn is asked for first; once each is handed over or sent back, a route still not taken is asked for.
+
 It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+On Codex and OpenCode, where no transcript is read, the filing route has only the rule text behind it.
 It runs after the review-loop check and before the hand-back check, since its item carries the rating that check asks for;
 the hand-back check still reads the report that adds the item.
 

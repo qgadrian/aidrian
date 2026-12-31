@@ -46,7 +46,8 @@
 //   reminder can starve the other at the continuation record's cap (lib/continuation.mjs).
 // - The merge hand-back check (lib/stop-handback.mjs mergeHandBack): an `aidrian pr auto-merge` run in the same turn
 //   refused a pull request because it changes a path the gate never merges, no merge of it ran after, and no report of
-//   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It comes fifth: before the hand-back
+//   the turn hands it to the Human, rated, for review and merge. The agent is sent back to add the item. It also sends
+//   back, once, a refusal whose `--json` route files what holds the merge, when the turn neither ran it nor pushed. It comes fifth: before the hand-back
 //   check, whose rating it asks for too, so one send-back settles the item. It reads Claude Code transcripts only.
 // - The hand-back check (lib/stop-handback.mjs): the last message lists items for the Human, under a label such as
 //   "For Adrian", and an item says nothing of how critical it is. The agent is sent back to try each item, keep only

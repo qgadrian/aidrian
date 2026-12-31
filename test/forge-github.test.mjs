@@ -1790,12 +1790,14 @@ test('changesState: closes is bounded', () => {
     `${'fixes '.repeat(10_922)}fix`, `Fixes ${'A1'.repeat(32_000)}`, 'a'.repeat(65_536), 'a'.repeat(70_000), `Fixes ${'a'.repeat(65_530)}`, `Fixes${' '.repeat(65_531)}`,
     `Fixes:${'\t'.repeat(65_530)}`, `Fixes A-${'1'.repeat(65_528)}`, `Fixes ${'a'.repeat(32_000)}-${'1'.repeat(32_000)}`, 'a-'.repeat(32_768), 'fix a'.repeat(13_107),
   ];
-  // Timed by the work: 10 µs a character, far above a linear scan's cost under any load, and far below a scan that
-  // backtracks over the body, which costs on the order of the body's length for each character.
+  // Bounded in processor time, never the wall clock, so a suspended or loaded runner does not count against it: 10 µs
+  // a character, far above a linear scan's cost, and far below a scan that backtracks over the body, which costs on the
+  // order of the body's length for each character.
   const characters = bodies.reduce((sum, body) => sum + body.length, 0);
-  const started = process.hrtime.bigint();
+  const started = process.cpuUsage();
   for (const bodyText of bodies) keyed({ bodyText });
-  assert.ok(Number(process.hrtime.bigint() - started) / 1e3 < characters * 10, 'the scan stays linear on a body built to backtrack');
+  const used = process.cpuUsage(started);
+  assert.ok(used.user + used.system < characters * 10, 'the scan stays linear on a body built to backtrack');
 });
 
 test('changesState: no hidden character of a body reaches closes', () => {

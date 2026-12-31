@@ -25,7 +25,7 @@ other item. Put the recommended option first; only ` (Recommended)` may follow a
 note go in an option's description, never in the question or a label. Record the answer with the picked option's `command`,
 `aidrian pr product-feedback answer '<pr>' <id> <decision> --by human`, where `<decision>` is
 `issue` with `--issue <key> or --url <url>`, `fix-now`, `duplicate` with `--issue <key> or --url <url>`,
-`drop` with `--reason '<why>'`, `defer`, or `documented` with `--doc '<path#section>'`.
+`drop` with `--reason '<why>'`, `defer` with `--reason '<why>'`, or `documented` with `--doc '<path#section>'`.
 Run one command for each item, with the URL, the id, and the decision written out: the hook refuses one it cannot read, such
 as a shell variable or a loop's word. Ask the Human for the value a decision needs too, put it in place of the command's
 `<...>` placeholder, and add `--reason` with the Human's words to any other decision.

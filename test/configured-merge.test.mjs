@@ -376,7 +376,7 @@ const at = (keys, file, pattern) => Object.fromEntries(keys.map((key) => [key, [
 const VIEW_NUMBER = /gh pr view --json number -q \.number {19}# `?<n>`?, when the argument names no pull request/u;
 const VIEW_REPO = /gh repo view --json nameWithOwner -q \.nameWithOwner {3,}# when the argument names no repository/u;
 const SOURCED = {
-  ...at([`${GREEN}/SKILL.md:n#0`, `${GREEN}/SKILL.md:n#1`, `${GREEN}/SKILL.md:n#2`, `${GREEN}/SKILL.md:n#3`, `${GREEN}/SKILL.md:n#4`], 'SKILL.md', VIEW_NUMBER),
+  ...at([`${GREEN}/SKILL.md:n#0`, `${GREEN}/SKILL.md:n#1`, `${GREEN}/SKILL.md:n#2`, `${GREEN}/SKILL.md:n#3`, `${GREEN}/SKILL.md:n#4`, `${GREEN}/SKILL.md:n#5`], 'SKILL.md', VIEW_NUMBER),
   ...at([`${GREEN}/SKILL.md:owner#0`, `${GREEN}/SKILL.md:owner#1`, `${GREEN}/SKILL.md:owner#2`,
     `${GREEN}/SKILL.md:repo#0`, `${GREEN}/SKILL.md:repo#1`, `${GREEN}/SKILL.md:repo#2`], 'SKILL.md', VIEW_REPO),
   // The preflight's own uses cite the comment on the preflight line; the merge command's cite the comment on the merge

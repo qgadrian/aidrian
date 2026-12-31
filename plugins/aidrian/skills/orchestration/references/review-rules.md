@@ -215,7 +215,13 @@ The line records who ruled, such as the Human or `product-manager`, and passes `
 The next `aidrian pr review` reads the body, and the finding blocks again once the line goes.
 This holds only for a `medium` or `low` finding from a pull request inside the team.
 A `high`, `critical`, or security finding, or the twin of one, is fixed: no line clears it.
-While a `medium` one stands on its line, `aidrian pr auto-merge` refuses, and the merge waits for the Human.
+A `medium` one on its line, or a finding above low or marked security left open, can make `aidrian pr auto-merge` refuse,
+unless a stand-in filed for it holds. When the gate refuses for such findings, the session owns the refusal: fix each finding
+and run another review round, or take the `route` the gate's `--check --json` gives, as `pr-review-loop`'s
+`references/review-plan.md` says: `file-residuals` by § Full autonomy files the residuals, `file-findings` by
+§ At the cap: full autonomy files the findings, and `await-bot` by running `route.command`,
+which asks the review bot when no request covers the head and waits for it, then asking the gate again.
+Hand the merge to the Human only as the last resort, when none of these can clear it, and say why.
 
 ## The bot is out
 

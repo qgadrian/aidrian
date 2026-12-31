@@ -12,7 +12,7 @@ Wait for every check on a pull request, judge them with `aidrian pr checks`, the
 ## Arguments
 
 - None: the current branch's pull request. A number (`12` or `#12`), a URL, or `<owner>/<repo>#<n>` names one.
-  If the branch has more than one pull request, take the open one; if still unclear, ask.
+  If the branch has several, take the open one; if still unclear, ask.
 - Strategy: `squash`, `merge`, or `rebase`, in any case.
 - `--delete-branch` or `--keep-branch`, `--delete-worktree` or `--keep-worktree`: after the merge, delete or keep
   the head branch and its worktree (step 5).
@@ -61,9 +61,9 @@ Pass `<owner>/<repo>` on every later call, or `gh` may read `<n>` of another rep
 - a label says not to merge: `do-not-merge`, `WIP`, `blocked`, or the project's own.
 - `mergeable` is `CONFLICTING`: the branch needs a rebase first.
 - `isDraft` is true and this is an unattended run. In the Human's run, when config.json `github.markReady` is `"auto"`, the default,
-  and a review of the current head signed off with no blocked row, as this session's review loop reported, run
-  `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, by
-  `../pr-product-feedback/references/in-a-flow.md` § Before `gh pr ready`. On exit 0, mark it ready with
+  and a review of the current head signed off with no blocked row, as this session's review loop said, run
+  `aidrian pr product-feedback status <n>`, and the re-check when only that is owed, then `aidrian pr reviewed-head <n>`,
+  by `../pr-product-feedback/references/in-a-flow.md` § Before `gh pr ready`. On exit 0, mark it ready with
   `gh pr ready <n> --repo <owner>/<repo>` (not under `--dry-run`) before step 1: some checks start only then. Else stop, naming what is owed.
   Otherwise ask whether to mark it ready, never unasked.
 

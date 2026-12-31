@@ -1358,6 +1358,21 @@ The limit: the plan reads the merge-base diff, so a file whose conflict a merge 
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path
 selects no flow.
 
+### A closed pull request
+
+A merged pull request freezes its head for good, and a closed one while it stays closed: a later push to its branch does
+not become its head, gets no check run, and reaches no base. So a round, a checks verdict, or a ready wait about it would
+answer for a commit it does not adopt.
+`aidrian pr review`, `aidrian pr checks`, and `aidrian pr ready-wait` read the pull request's state with the head they
+already read, and on `MERGED` or `CLOSED` they exit with an error that names the frozen head, and for the review the
+branch's head too when the checkout is on a branch tracking the pull request's branch and that branch's known upstream
+tip descends from the frozen head (run from another branch, or after a rebase and force-push, the review names only the
+frozen head), and says what to do next: for a merged one, carry the later commits in a new pull request from the
+current base; for one closed unmerged, reopen it, or carry every commit its branch has that the base lacks, its own
+included, since none of them reached the base. The review stops
+before it runs a reviewer or writes a record. It matters most for a loop the Human merged mid-round: the loop's next
+command tells it at once that its pushes stopped counting.
+
 ### The Proportion signals
 
 Nine rounds of fixes cost more than the findings they answer. The review rules' § Proportion says to stop and price the
@@ -2576,7 +2591,11 @@ request: each finding's title, place, and axes, its outcome ([Findings one by on
 stage, and reviewer that recorded it, `placed`, the head that recorded its file and line, in any state, where every
 later write checks them again, `seen`, the head that last recorded it open or accepted, where a closing range starts,
 its security mark, which never clears, and, once closed, `closed_in`.
-A record an earlier release wrote gets an entry for each id it holds on its first write.
+A ruling whose `ruled_id` names an entry that is open or accepted, by its id or an alias a fresh id left, takes no
+entry of its own, with or without its `already_ruled` text, which a private copy can withhold.
+That entry is the finding, so the index, the findings table, and its count hold each finding once.
+A ruling that names nothing, or only a closed entry, gets its own.
+A record an earlier release wrote gets an entry for each id it holds on its first write, rulings after every listing.
 A pass's list still holds each of its findings in full; a re-recorded list and a pruned pass delete no entry.
 
 - *Listing.* Each open entry is listed to one pass of the head's plan: the pass that recorded it, while that pass is in
@@ -2800,7 +2819,10 @@ shows of the findings ([config](config.md#keys)):
 - `.aidrian.local.json` may set only `summary: "counts"` and `inline: false`, which post less. Any other key or value
   there, `publicSecurity: "full"` included, is a config error, and the team's value stays.
 - The `pr-review` skill posts no comment of its own, so this summary comment is the one a reader looks at on the pull
-  request. The skill's finding text stays in its manifest and its report in chat.
+  request. The skill's finding text stays in its manifest and its report in chat. It never asks the review bot: while
+  the default branch's `github.reviewer` names one, its plan and each round's report, a reused one included, say in one
+  line that the `pr-review-loop` skill with `--await-codex` owns the bot's pass, so a round of local agents never reads
+  as the whole review.
 
 **How the posts look.** Every post shows a severity as one badge, an emoji and a priority from one table
 (`lib/review/findings.mjs` `severityBadge`): `🔴 P0` critical, `🟠 P1` high, `🟡 P2` medium, `🟢 P3` low, and `⚪`

@@ -252,7 +252,8 @@ const listedFixed = (fixed, each) => (isFindingId(each.ruled_id)
 // reads it (#623 stayed held after its fix): a finding the body no longer accepts, by `accepts(entry, raised)`
 // (bodyAccepts), no longer holds, on any record, once the pass that raised it ran on exactly `head` over the finding's
 // file and carries it as ended. The raiser is the pass the finding index names for the finding the ruling names
-// (`ruled_id`), never for the copy's own id, which the index files under whichever pass carried the copy; a waiver with
+// (`ruled_id`), never for the copy's own id, which an index an earlier release wrote files under whichever pass carried
+// the copy (findings.mjs repeatsEntry); a waiver with
 // no ruling id has no raiser, and holds. That pass was given the finding to weigh again with
 // nothing that settles it (endedContext), and the gate reads it only under a finished review of that head with nothing
 // owed. Another pass, such as a slice over other files or one of another lens, proves nothing of it, and nor does a slice

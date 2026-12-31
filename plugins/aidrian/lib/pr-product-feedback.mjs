@@ -84,19 +84,25 @@ export function deriveKind({ owner, severity, label }) {
 // Why this decision may not be given for this kind by this answerer, or null: the table of itemState, at the door.
 // `--by product-manager` may give what the Human gives but `decided`, and on a defect only fix-now or defer with a
 // reason; it counts as the Human's only where the team's review.productFeedback.decidedBy says `product-manager`
-// (itemState), and the answer rule holds `--by human` alone.
+// (itemState), and the answer rule holds `--by human` alone. A `defer` takes its reason from everyone, the Human
+// included: on a defect it is what accepts a real finding unfixed, and the record would otherwise say only "deferred".
 function tableProblem({ kind }, { decision, by, reason }) {
   const human = by === 'human';
   const decider = human || by === PRODUCT_MANAGER;
   const ask = `it counts only as the Human's, with --by human, or as the product manager's verdict where review.productFeedback.decidedBy says "${PRODUCT_MANAGER}", with --by ${PRODUCT_MANAGER}`;
   if (decision === 'decided') return human ? null : 'decided is the Human\'s product decision: it counts only as the Human\'s, with --by human';
-  if (kind === 'choice') return decider ? null : `this item is a product choice: ${ask}`;
+  // A defer puts an item off, so it says why, whatever its kind and whoever defers it, the Human included. On a defect
+  // it accepts a real finding unfixed, and the reason is the one record of that, which the feedback comment prints.
+  const deferProblem = decision === 'defer' && !reason?.trim()
+    ? `defer on a ${kind === 'minor' ? 'minor item' : kind} needs --reason${kind === 'defect' ? ': it accepts a real finding unfixed, and the reason is what the record and the feedback comment then say about it' : ''}`
+    : null;
+  if (kind === 'choice') return decider ? deferProblem : `this item is a product choice: ${ask}`;
   if (kind === 'minor') {
-    if (decision === 'defer') return reason?.trim() ? null : 'defer on a minor item needs --reason';
+    if (decision === 'defer') return deferProblem;
     return decider ? null : `a minor item takes defer with a reason from a session; ${decision} ${ask}`;
   }
+  if (decider && decision === 'defer') return deferProblem;
   if (decision === 'fix-now' || human) return null;
-  if (by === PRODUCT_MANAGER && decision === 'defer') return reason?.trim() ? null : 'defer on a defect needs --reason';
   return `this item is a defect, which takes fix-now from a session, and fix-now or defer with a reason as the product manager's verdict where review.productFeedback.decidedBy says "${PRODUCT_MANAGER}"; ${decision} counts only as the Human's, with --by human`;
 }
 
@@ -347,7 +353,7 @@ export function feedbackStatus(value, project, { forge, remotes = () => checkout
   if (record.read_via === HANDED && !handed) return say(2, 'owed', 'stale_read', staleRead(record, pr));
   const triage = record.items.some((item) => item.source === PERSONA) ? readTriage(path.join(state, 'audits')) : null;
   const owed = record.items.map((item) => ({ item, entry: decisionOf(item, triage) })).map((each) => ({ ...each, state: itemState(each.item, each.entry, { decidedBy, handed }) })).filter((each) => !['answered', 'superseded'].includes(each.state))
-    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, source: each.item.source, state: each.state, ...answerFor(pr.number, each.item, each.state, each.entry, decidedBy) }));
+    .map((each) => ({ id: each.item.id, title: each.item.title, kind: each.item.kind, source: each.item.source, state: each.state, ...answerFor(pr, each.item, each.state, each.entry, decidedBy) }));
   if (!owed.length) return clear('nothing_open');
   const reason = owed.some((each) => each.state === 'unanswered') ? 'unanswered' : 'not_rechecked';
   const count = `${owed.length} item${owed.length === 1 ? '' : 's'}`;
@@ -398,6 +404,8 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
       console.log(`- ${JSON.stringify(each.title)}: ${each.command}`);
       const values = placeholderValues(each);
       if (values) console.log(`  ${values}`);
+      const accepted = acceptedValues(each);
+      if (accepted) console.log(`  ${accepted}`);
     }
     if (route === 'own-shell') console.log(OWN_SHELL_LINE);
   }
@@ -407,8 +415,12 @@ function status({ argv: [value], values, project, forge, remotes, env }) {
 // The final decisions a product choice takes from the Human: FINAL, without `covered`, which no finding takes (openProblem).
 export const CHOICE_DECISIONS = FINAL.filter((decision) => decision !== 'covered');
 
-// Each decision of CHOICE_DECISIONS with what it needs beside it (DECISION_NEEDS), or null.
-export const choiceDecisions = () => CHOICE_DECISIONS.map((decision) => ({ decision, needs: DECISION_NEEDS[decision] ?? null }));
+// What a decision needs beside it here, or null: DECISION_NEEDS, and a reason for every `defer`, which this command's
+// table takes on every kind (tableProblem), the audits store having no such rule of its own.
+const needsFor = (decision) => DECISION_NEEDS[decision] ?? (decision === 'defer' ? DECISION_NEEDS.drop : null);
+
+// Each decision of CHOICE_DECISIONS with what it needs beside it (needsFor), or null.
+export const choiceDecisions = () => CHOICE_DECISIONS.map((decision) => ({ decision, needs: needsFor(decision) }));
 
 // Each decision, with what it needs in parentheses.
 export const decisionsText = (decisions) => decisions.map(({ decision, needs }) => (needs ? `${decision} (${needs})` : decision)).join(', ');
@@ -435,17 +447,37 @@ export const placeholderValues = ({ decisions, outcomes }) => {
   return outcomes ? `<outcome>: ${outcomes.join(', ')}` : null;
 };
 
-// What answers an owed item, for what it counts to be given: { command, decisions, outcomes }. A held item takes the
+// The words `status` and the ready hold's deny put beside an item's `accepted` command, or null where it has none: the
+// one way on for a fix that keeps showing and is not going to be built. Never a re-check: `reopened` stays the record.
+// The words say whose ruling it records, so a blocked session reads it as a decision to relay, never one to take.
+export const acceptedValues = ({ accepted }) => (accepted
+  ? `or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: ${accepted}`
+  : null);
+
+// What answers an owed item, for what it counts to be given: { command, decisions, outcomes, accepted }. A held item takes the
 // Human's decision first, whoever decides the rest. A choice is the Human's, `--by human`, unless `decidedBy`, the
 // team's review.productFeedback.decidedBy, lets the product manager decide: then it is the product manager's verdict,
 // `--by product-manager`. A command never joins the values it takes with `|`, which a shell would run as a pipeline: a
 // choice's holds the placeholder `<decision>`, and `decisions` lists them (choiceDecisions); a fix to re-check holds
 // `<outcome>`, and `outcomes` lists RECHECKS. Each is null on any other item.
-function answerFor(number, item, state, entry, decidedBy = 'human') {
+// `accepted` is the second command a fix waiting for its re-check takes, and null on every other item: the answer that
+// accepts the finding unfixed, `defer` with its reason. A re-check records what was observed, so a finding that still
+// shows is `reopened` and stays `reopened`; without this command the two outcomes would only ever lead back to each
+// other, and a draft whose finding is real and deliberately not built could leave draft by no truthful word at all.
+// It names the pull request by its URL, as askFor's commands do, so it records on this pull request whatever remote is
+// the default, and its `<why>` is a placeholder decisionProblem refuses until it is filled in.
+// It is the item's own decision again, so it goes to whoever decides it (`decidedBy`), not to the session, and to the
+// Human whenever the fix-now it replaces is the Human's own, which only the Human changes (replacedProblem).
+function answerFor(pr, item, state, entry, decidedBy = 'human') {
+  const { number } = pr;
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
-  const only = (command) => ({ command, decisions: null, outcomes: null });
-  if (state === 'not_rechecked') return { ...only(`${base} recheck ${number} ${id} <outcome>`), outcomes: [...RECHECKS] };
+  const only = (command) => ({ command, decisions: null, outcomes: null, accepted: null });
+  const decider = decidedBy === PRODUCT_MANAGER && !humanAnswer(item, entry) ? PRODUCT_MANAGER : 'human';
+  if (state === 'not_rechecked') {
+    const accepted = `${base} answer ${shellQuote(`https://${pr.host}/${pr.repo}/pull/${number}`)} ${id} defer --by ${decider} --reason '<why>'`;
+    return { ...only(`${base} recheck ${number} ${id} <outcome>`), outcomes: [...RECHECKS], accepted };
+  }
   if (heldFor(item, entry)) return only(`${base} answer ${number} ${id} decided --by human --reason '<the decision>'`);
   const by = decidedBy === PRODUCT_MANAGER ? PRODUCT_MANAGER : 'human';
   if (kind === 'choice') return { ...only(`${base} answer ${number} ${id} <decision> --by ${by}`), decisions: choiceDecisions() };
@@ -457,14 +489,14 @@ function answerFor(number, item, state, entry, decidedBy = 'human') {
 // needs, command }. The answer rule takes an answer to that question whose label is one of these, alone or with
 // " (Recommended)" after it. `decided` is offered only where it releases a held verdict (notFinalProblem). A command
 // names the pull request by its URL and holds no word the shell or the rule cannot read; the value a decision needs is a
-// quoted placeholder, in the first of the ways `needs` names. A minor item's `defer` needs a reason too (tableProblem).
+// quoted placeholder, in the first of the ways `needs` names. A `defer` needs a reason on every kind too (tableProblem).
 function askFor(pr, item, entry) {
   const url = shellQuote(`https://${pr.host}/${pr.repo}/pull/${pr.number}`);
   const open = openDecisions(item, entry).filter((decision) => decision !== 'covered' && (decision !== 'decided' || heldFor(item, entry)));
   return {
     question: askQuestion({ pr: pr.number, id: item.id, title: item.title }),
     options: open.map((decision) => {
-      const needs = DECISION_NEEDS[decision] ?? (decision === 'defer' && item.kind === 'minor' ? DECISION_NEEDS.drop : null);
+      const needs = needsFor(decision);
       const value = needs ? ` ${needs.split(' or ')[0].replace(/ (<[^>]+>)$/u, " '$1'")}` : '';
       return { label: labelOf(decision), decision, needs, command: `aidrian pr product-feedback answer ${url} ${item.id} ${decision} --by human${value}` };
     }),
@@ -1145,6 +1177,7 @@ function post({ argv: [value], values, project, forge, remotes, env, access }) {
   return 0;
 }
 
+// `accepted`, the answer that accepts a fix's finding unfixed, is answerFor's: null on every item but one owed a re-check.
 // `items`: every item of the record and where it stands, whatever `auto` says, for the skill that runs the feedback on
 // demand: which run it is, what to re-check, and what the comment says. `head` is gh's head now, and `recorded_head` the
 // head the record was written at, which the comment names. No record prints `recorded: false`, exit 0. Once it holds an
@@ -1164,8 +1197,8 @@ function items({ argv: [value], values, project, forge, remotes, env }) {
     const where = itemState(item, entry, { decidedBy, handed });
     return {
       id: item.id, title: item.title, kind: item.kind, source: item.source, audit_key: item.audit_key ?? null, owner: item.owner ?? null, found_at: item.head ?? null, state: where,
-      decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, rechecked: item.rechecked ?? null, superseded: item.superseded ?? null,
-      ...(['answered', 'superseded'].includes(where) ? { command: null, decisions: null, outcomes: null } : answerFor(pr.number, item, where, entry, decidedBy)),
+      decision: entry?.decision ?? null, by: entry?.decision ? entry.by ?? null : null, reason: entry?.decision ? entry.reason ?? null : null, rechecked: item.rechecked ?? null, superseded: item.superseded ?? null,
+      ...(['answered', 'superseded'].includes(where) ? { command: null, decisions: null, outcomes: null, accepted: null } : answerFor(pr, item, where, entry, decidedBy)),
       ask: where === 'unanswered' ? askFor(pr, item, entry) : null,
     };
   });

@@ -100,14 +100,18 @@ export const expandHome = (token) => (isHomeWord(token) ? `${homedir()}${token.t
 
 // The flags and operands of a call of `program` with `args`, its options read as `written` reads them: none after `--`,
 // and a value option's value, the rest of its word or the next word, is neither, so `cp -S -local a b` has the flags
-// `-S` and two operands. The config guard reads `cp`'s link options with it.
+// `-S` and two operands. A word built from an expansion keeps its place as one opaque word: it is never `--` and never
+// split into letters, and one that starts with `-` is an unknown option that takes no value and gives no flag. The
+// config guard reads `cp`'s link options with it.
 export function optionsOf(program, args, valueFlags = WRITERS.get(program) ?? new Set()) {
   const flags = [];
   const operands = [];
   let ended = false;
   for (let i = 0; i < args.length; i += 1) {
-    const { text } = args[i];
-    if (!ended && text === '--') ended = true;
+    const { text, dynamic } = args[i];
+    if (dynamic) {
+      if (ended || !text.startsWith('-')) operands.push(args[i]);
+    } else if (!ended && text === '--') ended = true;
     else if (!ended && text.startsWith('--')) {
       flags.push(text);
       if (valueFlags.has(text) || (/^--[^=]+$/u.test(text) && [...valueFlags].some((option) => option.startsWith(text)))) i += 1;

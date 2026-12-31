@@ -1636,9 +1636,13 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   A link to the file made by a Bash route the guard does not parse is not seen: on every Bash call that spells the
   file's name, a switch named or not, the guard refuses `ln`, `ln -s`, or `link` with it as an operand and `cp` with a
   link option such as `-l` or `--link`, read as the writer parser reads `cp`'s options over every word in its place, a
-  variable's too, so a word after `--` or an option's value is no link flag; but not `install -l`, `rsync --link-dest`,
-  a built name, a glob, `find -exec` or `xargs`, or interpreter code that builds the path. The identity check is for file-edit tools only: a Bash write
-  through a link already on disk under another name is not seen, as the known limits below say.
+  variable's too, so a word after `--` or an option's value is no link flag.
+  A word built from a variable is one opaque word: never `--`, never split into option letters, and, when it starts
+  with `-`, an option that takes no value and gives no flag, so `cp -"$flags"` is no link.
+  The guard does not see `install -l`, `rsync --link-dest`, a built name, a glob, `find -exec` or `xargs`, or
+  interpreter code that builds the path.
+  The identity check is for file-edit tools only: a Bash write through a link already on disk under another name is
+  not seen, as the known limits below say.
   Neither may run a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy` and
   writes the file, whether it names the file, a glob that matches it, such as `.aidrian.local.js*`, or a glob that
   passes a link to it already on disk, such as `tee out/alias*`: the [auto-merge](config.md#auto-merge),

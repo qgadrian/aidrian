@@ -257,7 +257,8 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   ]);
   assert.equal(shown.code, 0, shown.out.join('\n'));
   assert.equal(shown.polls, 4);
-  assert.match(shown.out.at(-1), /^clear: .*`gh pr ready 7`/u);
+  // Clear of CI only: the review record is a separate hold of the same hook, so the clear line names its check first.
+  assert.match(shown.out.at(-1), /^clear of CI: .*run `aidrian pr reviewed-head 7` until it exits 0, then mark it ready with `gh pr ready 7`$/u);
   // Still held when the timeout ends: exit 2, naming the hold. The last sleep is cut short, so the last poll reads with
   // two seconds left, and a check that clears before the timeout is seen.
   const held = await wait(['7', '--timeout-sec', '10'], [{ view: draft([run('CI', at(-1_000), 'IN_PROGRESS')]), edits }]);
@@ -272,6 +273,7 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   // A call that names another repository, by `-R` or by a URL, an Enterprise one included, is named by the URL gh gave.
   const other = await wait(['7', '-R', 'acme/notes'], [{ view: draft(GREEN), edits: {} }]);
   assert.ok(other.out.at(-1).endsWith(`\`gh pr ready ${URL7}\``), other.out.at(-1));
+  assert.ok(other.out.at(-1).includes('`aidrian pr reviewed-head 7 --repo acme/notes`'), other.out.at(-1));
   const enterprise = 'https://github.example/acme/notes/pull/7';
   const linked = await wait([enterprise, '--timeout-sec', '1'], [{ view: draft([run('CI', at(-1_000), 'IN_PROGRESS')], { url: enterprise }), edits }]);
   assert.ok(linked.out.at(-1).includes(`\`gh pr checks ${enterprise} --watch\``) && linked.out.at(-1).includes(`\`aidrian pr ready-wait ${enterprise}\` again`), linked.out.at(-1));

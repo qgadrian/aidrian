@@ -1,12 +1,15 @@
 // `aidrian pr ready-wait PR [-R [HOST/]OWNER/REPO] [--timeout-sec N] [--interval-sec N]`: wait until the ready checks hold
 // (rules/github/ready-checks.mjs holdReason) would let `gh pr ready PR` run, then say so. It marks nothing ready: the
 // ready stays a `gh pr ready` call, which the ready hold and the ready checks hold judge.
+// Clear means clear of CI only. The same hook also holds a draft whose review record covers another head, which this
+// command does not read: its clear line names `aidrian pr reviewed-head`, the separate check, before `gh pr ready`.
 // Right after an edit, `gh pr checks --watch` reads the run from before and returns at once, so it is no wait for the
 // re-queued run to show; this command polls the same view the hold reads until it holds nothing. docs/hooks.md#ready-checks.
 // Exit 0 clear (or not a draft), 2 still held when the timeout ends (run it again), 3 a usage error or a view gh cannot read.
 // The default timeout is 840 s: a foreground Claude Code Bash call stops at 900 s.
 
 import { forgeFor } from './forges/index.mjs';
+import { repoName } from './review-gate.mjs';
 import { holdReason, pullRef, VIEW } from './rules/github/ready-checks.mjs';
 
 export const DEFAULTS = Object.freeze({ timeoutSec: 840, intervalSec: 5 });
@@ -75,7 +78,10 @@ export async function runReadyWait(argv, {
     }
     const reason = holdReason(view, forge, now, { elsewhere });
     if (reason === null) {
-      log(`clear: no check on pull request #${n} is pending, and the run its last change re-queues has shown: mark it ready with \`gh pr ready ${ref}\``);
+      const named = elsewhere && repoName(view?.url ?? null);
+      const reviewed = `aidrian pr reviewed-head ${n}${named ? ` --repo ${named}` : ''}`;
+      log(`clear of CI: no check on pull request #${n} is pending, and the run its last change re-queues has shown. ` +
+        `The review is a separate check: run \`${reviewed}\` until it exits 0, then mark it ready with \`gh pr ready ${ref}\``);
       return 0;
     }
     // The last sleep is cut short, so the last poll still has READ_MS to read in before the timeout.

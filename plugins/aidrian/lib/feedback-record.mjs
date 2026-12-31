@@ -86,7 +86,7 @@ export function openDecisions(item, entry) {
 // The answer the Human gave on this item, which only the Human replaces, or null: the Human's own decision
 // (humanDecision) where it answers this item, by the table of itemState. So it is never one the item does not count,
 // such as a decision the record found under the item's key and did not copy there (`unasked_decision`), or a `defer`
-// on a minor item with no reason: an item still owed is still open for whoever the team lets decide it.
+// with no reason, of any kind: an item still owed is still open for whoever the team lets decide it.
 // Both write paths read it before they write: `answer` refuses any other answerer over it (replacedProblem), and a
 // hand-over's verdicts leave it alone (applyVerdicts). Delegating who decides an open item never delegates the Human's.
 export const humanAnswer = (item, entry) => (humanDecision(entry) && itemState(item, entry) !== 'unanswered' ? entry : null);

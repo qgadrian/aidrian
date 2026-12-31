@@ -449,7 +449,10 @@ export const placeholderValues = ({ decisions, outcomes }) => {
 
 // The words `status` and the ready hold's deny put beside an item's `accepted` command, or null where it has none: the
 // one way on for a fix that keeps showing and is not going to be built. Never a re-check: `reopened` stays the record.
-export const acceptedValues = ({ accepted }) => (accepted ? `or, when it still shows and is deliberately not fixed here: ${accepted}` : null);
+// The words say whose ruling it records, so a blocked session reads it as a decision to relay, never one to take.
+export const acceptedValues = ({ accepted }) => (accepted
+  ? `or, when it still shows and the Human or a dispatched product manager rules it deliberately not fixed here, never the session on its own: ${accepted}`
+  : null);
 
 // What answers an owed item, for what it counts to be given: { command, decisions, outcomes, accepted }. A held item takes the
 // Human's decision first, whoever decides the rest. A choice is the Human's, `--by human`, unless `decidedBy`, the
@@ -461,14 +464,15 @@ export const acceptedValues = ({ accepted }) => (accepted ? `or, when it still s
 // accepts the finding unfixed, `defer` with its reason. A re-check records what was observed, so a finding that still
 // shows is `reopened` and stays `reopened`; without this command the two outcomes would only ever lead back to each
 // other, and a draft whose finding is real and deliberately not built could leave draft by no truthful word at all.
-// It is the item's own decision again, so it goes to whoever decides it (`decidedBy`), not to the session.
+// It is the item's own decision again, so it goes to whoever decides it (`decidedBy`), not to the session, and to the
+// Human whenever the fix-now it replaces is the Human's own, which only the Human changes (replacedProblem).
 function answerFor(number, item, state, entry, decidedBy = 'human') {
   const { id, kind } = item;
   const base = 'aidrian pr product-feedback';
   const only = (command) => ({ command, decisions: null, outcomes: null, accepted: null });
-  const decider = decidedBy === PRODUCT_MANAGER ? PRODUCT_MANAGER : 'human';
+  const decider = decidedBy === PRODUCT_MANAGER && !humanAnswer(item, entry) ? PRODUCT_MANAGER : 'human';
   if (state === 'not_rechecked') {
-    const accepted = kind === 'defect' ? `${base} answer ${number} ${id} defer --by ${decider} --reason '<why it is accepted unfixed>'` : null;
+    const accepted = `${base} answer ${number} ${id} defer --by ${decider} --reason '<why it is accepted unfixed>'`;
     return { ...only(`${base} recheck ${number} ${id} <outcome>`), outcomes: [...RECHECKS], accepted };
   }
   if (heldFor(item, entry)) return only(`${base} answer ${number} ${id} decided --by human --reason '<the decision>'`);

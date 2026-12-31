@@ -1647,6 +1647,9 @@ A fix waiting for its re-check has the command `recheck <PR> <item> <outcome>`, 
 Each of the two is null on every other item.
 A fix waiting for its re-check also gives `accepted`, the one answer that ends it without a fix:
 `answer <PR> <item> defer --by <human or product-manager> --reason '<why it is accepted unfixed>'`, null on every other item.
+It names `--by human` where the team lets the Human alone decide, and wherever the fix-now it would replace is the Human's
+own, which only the Human changes; `--by product-manager` only where the team delegates and the fix-now is not the Human's.
+It records the Human's or a dispatched product manager's ruling, never a blocked session's own, and its words say so.
 A re-check records what was observed, so a finding that still shows is `reopened`, and `reopened` leaves the item owed a
 re-check again: re-checking alone therefore leads from `reopened` to `reopened` for a finding nobody is going to fix, and
 `confirmed` would say a fix holds that nobody made. The way on is the item's own decision again, from whoever decides it:
@@ -2042,8 +2045,8 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 
 | Kind | What counts | Extra rule |
 | --- | --- | --- |
-| `defect` | `fix-now` from anyone; any other final decision only with `by: human` | `fix-now` counts only once re-checked as confirmed at a different head |
-| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed | `fix-now` counts only once re-checked as confirmed at a different head |
+| `defect` | `fix-now` from anyone; any other final decision only with `by: human`; a `defer` only with a reason, from anyone | `fix-now` counts only once re-checked as confirmed at a different head |
+| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed; a `defer` only with a reason, from anyone | `fix-now` counts only once re-checked as confirmed at a different head |
 | `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
 
 An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this

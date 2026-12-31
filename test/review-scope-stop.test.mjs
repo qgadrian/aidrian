@@ -5,7 +5,6 @@ import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { commands as decisionCommands } from '../plugins/aidrian/lib/decisions-cli.mjs';
 import { EXIT } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState, stateFromComment } from '../plugins/aidrian/lib/review/state.mjs';
@@ -54,6 +53,7 @@ const resolve = (r) => {
 };
 
 test('a finding back at a spot already fixed stops the round as scope_decision, and only a recorded decision clears it', async (t) => {
+  // process-proof: looping is read from three pushed round heads, and the stop clears on a row resolve logs in the project.
   const r = repo(t, { baseConfig: base(), change: changed });
   const { out: [first, second, third], seen } = await looped(r);
   assert.deepEqual([first.status, first.round, first.proportion], ['fix_required', 1, undefined], 'one round is nothing to judge');
@@ -69,6 +69,9 @@ test('a finding back at a spot already fixed stops the round as scope_decision, 
   assert.equal(third.proportion.then, 'aidrian pr review 7');
   assert.ok(Array.isArray(third.open) && third.open.length, 'the findings to fix are still named');
   assert.equal(readLocalState(r.project, 7).scope.at, third.proportion.at, 'the stop is on the record, so the decision is matched to it');
+  // The stop is this machine's note: the posted copy carries none of it.
+  assert.equal(stateFromComment(summaryOf(r), 7).scope, undefined);
+  assert.match(summaryOf(r), /### ⏸️ Review: scope_decision/u);
 
   const again = await r.step({ exec: seen.exec });
   assert.equal(again.status, 'scope_decision', 'calling again does not clear the stop');
@@ -82,6 +85,7 @@ test('a finding back at a spot already fixed stops the round as scope_decision, 
 });
 
 test('a finding no round found fixed is reported as looping and stops nothing', async (t) => {
+  // process-proof: two pushed heads where the same finding never leaves, so the signal fires and no spot reads as fixed.
   const r = repo(t, { baseConfig: base(), change: changed });
   const seen = scripted(found(finding), found(finding), found(finding));
   await r.step({ exec: seen.exec });
@@ -103,6 +107,7 @@ test('returnedLoops needs an itemized round in between that found the spot fixed
 });
 
 test('a cleared stop stays cleared for the pull request: a later returning round goes on as fix_required', async (t) => {
+  // process-proof: a fourth pushed head after the clear must read the kept decision from this pull request's record.
   const r = repo(t, { baseConfig: base(), change: changed });
   const { seen } = await looped(r);
   assert.equal(resolve(r), 0);
@@ -115,6 +120,7 @@ test('a cleared stop stays cleared for the pull request: a later returning round
 });
 
 test('fixes that outgrow the change stop the round too, and drifting and converging only report', async (t) => {
+  // process-proof: bloating compares the lines a fix commit added with the lines the change first added, from git.
   const r = repo(t, { baseConfig: base(), change: changed });
   const later = { file: 'src/app.js', line: 50, title: 'the loop never ends', body: 'x', severity: 'high' };
   const seen = scripted(found(finding), found(later));
@@ -128,6 +134,7 @@ test('fixes that outgrow the change stop the round too, and drifting and converg
 });
 
 test('a finding outside the files the pull request first changed is reported, never a stop', async (t) => {
+  // process-proof: drifting reads which files the pull request first changed from its base commit.
   const r = repo(t, { baseConfig: base(), change: changed });
   const outside = { file: 'docs/flows/booking.md', line: 1, title: 'the doc says nothing', body: 'x', severity: 'high' };
   const seen = scripted(found(finding), found(outside));
@@ -141,6 +148,7 @@ test('a finding outside the files the pull request first changed is reported, ne
 });
 
 test('with telemetry off no row can clear the stop, so the round goes on and says why', async (t) => {
+  // process-proof: the same three-head loop under telemetry off must go on and leave no stop on the record.
   const r = repo(t, { baseConfig: base({ telemetry: { enabled: false } }), change: changed });
   const { out } = await looped(r);
   const third = out.at(-1);
@@ -149,26 +157,21 @@ test('with telemetry off no row can clear the stop, so the round goes on and say
   assert.equal(readLocalState(r.project, 7).scope, undefined, 'and no stop is raised to clear');
 });
 
-test('the stop is this machine\'s note: the posted copy carries none of it', async (t) => {
-  const r = repo(t, { baseConfig: base(), change: changed });
-  const { out } = await looped(r);
-  assert.equal(out.at(-1).status, 'scope_decision');
-  const posted = stateFromComment(summaryOf(r), 7);
-  assert.equal(posted.scope, undefined);
-  assert.match(summaryOf(r), /### ⏸️ Review: scope_decision/u);
-});
+// scopeDecision reads the log only through `log`, so these cases need no project on disk.
+const project = '/nonexistent/project';
+const config = base();
 
-test('a dispatch log that cannot be read keeps the stop, and says which read failed', async (t) => {
-  const r = repo(t, { baseConfig: base(), change: changed });
-  const config = loadConfig(r.project).config;
+test('a dispatch log that cannot be read keeps the stop, and says which read failed', () => {
   const broken = () => {
     throw new Error('EACCES: dispatch-log.jsonl');
   };
-  assert.deepEqual(scopeDecision(r.project, config, '2026-01-01T00:00:00.000Z', { log: broken }).made, null);
-  assert.match(scopeDecision(r.project, config, '2026-01-01T00:00:00.000Z', { log: broken }).unread, /dispatch log could not be read/u);
+  const read = scopeDecision(project, config, '2026-01-01T00:00:00.000Z', { log: broken });
+  assert.equal(read.made, null);
+  assert.match(read.unread, /dispatch log could not be read/u);
 });
 
 test('under the default decisions mode the question escalates, and the escalation leaves the stop standing', async (t) => {
+  // process-proof: resolve under the default mode must log only an escalation in the project, which the next round reads.
   const r = repo(t, { baseConfig: { version: 1, github }, change: changed });
   const { out, seen } = await looped(r);
   assert.equal(out.at(-1).status, 'scope_decision');
@@ -177,15 +180,13 @@ test('under the default decisions mode the question escalates, and the escalatio
   assert.deepEqual([after.status, after.proportion.cleared], ['scope_decision', undefined], 'the Human decides; no row made the decision');
 });
 
-test('only a decision_made row of this question, logged after the stop, counts', async (t) => {
-  const r = repo(t, { baseConfig: base(), change: changed });
-  const config = loadConfig(r.project).config;
+test('only a decision_made row of this question, logged after the stop, counts', () => {
   const at = '2026-01-02T00:00:00.000Z';
   const rows = (...each) => ({ rows: each });
   const row = (over = {}) => ({ event: 'decision_made', domain: 'backlog', class: 'backlog-rank', ts: at, session_id: 's1', key: 'k', ...over });
-  assert.equal(scopeDecision(r.project, config, at, { log: () => rows(row()) }).made.ts, at, 'the same instant counts');
-  assert.equal(scopeDecision(r.project, config, at, { log: () => rows(row({ ts: '2026-01-01T00:00:00.000Z' })) }).made, null, 'a decision before the stop does not');
-  assert.equal(scopeDecision(r.project, config, at, { log: () => rows(row({ event: 'decision_escalated' })) }).made, null, 'an escalation is no decision');
-  assert.equal(scopeDecision(r.project, config, at, { log: () => rows(row({ class: 'copy' })) }).made, null, 'another question is not this one');
-  assert.equal(scopeDecision(r.project, config, at, { log: () => rows(row({ domain: 'ux' })) }).made, null, 'nor another domain');
+  assert.equal(scopeDecision(project, config, at, { log: () => rows(row()) }).made.ts, at, 'the same instant counts');
+  assert.equal(scopeDecision(project, config, at, { log: () => rows(row({ ts: '2026-01-01T00:00:00.000Z' })) }).made, null, 'a decision before the stop does not');
+  assert.equal(scopeDecision(project, config, at, { log: () => rows(row({ event: 'decision_escalated' })) }).made, null, 'an escalation is no decision');
+  assert.equal(scopeDecision(project, config, at, { log: () => rows(row({ class: 'copy' })) }).made, null, 'another question is not this one');
+  assert.equal(scopeDecision(project, config, at, { log: () => rows(row({ domain: 'ux' })) }).made, null, 'nor another domain');
 });

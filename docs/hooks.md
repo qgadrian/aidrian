@@ -263,6 +263,7 @@ It receives no custom instructions and runs no blocking `PreCompact` script.
 | --- | --- | --- |
 | Git hook bypass | Skipping or turning off git hooks, and setting `AIDRIAN_ALLOW_MAIN_COMMIT`, the [commit guard](#commit-guard)'s override | none |
 | Git amend | `git commit --amend`; the deny names a follow-up commit, which a squash merge folds in, and `aidrian lint` fails a skill or agent that asks for an amend | `AIDRIAN_ALLOW_GIT_AMEND=1` |
+| Reset revert | `git reset --soft <commit>`, or a mixed reset to one, when `<commit>` is not an ancestor of HEAD, such as `origin/main` after it moved: the index or working tree keeps HEAD's files, so the next commit reverts everything the base gained. A reset to an ancestor, a hard reset, a reset of paths (`--`, `-p`, `--patch`, `--pathspec-from-file`), and one git cannot read all run. A soft or mixed reset with any git command before it on the same line, in any checkout, is refused without reading ancestry: a fetch, pull, remote update, commit, or rebase run first can move HEAD or the commit after the check read them, so the refusal says to run the reset as its own call, which is checked against the refs as they are. That splits the rebase-then-reset route into two calls: `git rebase <base>`, then `git reset --soft <base>`. The refusal quotes a ref the shell would read. Its one process is `git merge-base --is-ancestor`, bounded at 1 s, for a reset it matched | `AIDRIAN_ALLOW_RESET_REVERT=1` |
 | Kill by name | Killing processes by name | `AIDRIAN_ALLOW_PROCESS_KILL_BY_NAME=1` |
 | Command-line listing | Listing the command lines of other processes | `AIDRIAN_ALLOW_PROCESS_ARGS_LISTING=1` |
 | Shell startup file | `aidrian shell-init <shell> --install` or `--uninstall` from any agent, the main session's included, with `--wrap` or without: both write the Human's `~/.zshrc` or `~/.bashrc` ([Replacing the terminal](handoff.md#replacing-the-terminal)). It reads the command in a substitution, `sh -c`, `eval`, a heredoc or pipe fed to a shell, and carried by `xargs`, `find -exec`, `watch`, `script`, `parallel`, `arch`, or a shell the walk does not read, such as `fish -c`. Out of sight: a flag behind a variable, a script file or an interpreter (`python -c`, `node -e`) that runs it, and a shell alias or function that hides it | none: the deny says to hand the Human the command with the `!` prefix |
@@ -799,7 +800,7 @@ written: without git's answer the block could be filed under another project. A 
   The count does not depend on telemetry. A refusal because the guards or the project run rule ran out of their
   [time budget](#agent-gates) never counts: it is the machine's load, and its message already gives the retry steps.
 
-The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `dependency-link`, `interactive-alias`,
+The rules are named in the rows and lessons as `git-hook-bypass`, `git-amend`, `git-reset-revert`, `dependency-link`, `interactive-alias`,
 `process-kill` (both the kill and the listing rule), `shell-init-install`, `grep-exit-chain`, `stale-body`, `pr-body`, `public-text`,
 `review-gate` (the Bash rule and the MCP hook), `review-rounds` (the Bash rule and the MCP hook), `review-signoff`,
 `decisions-set`, `project-init`, `review-extend`, `review-delegate`, `findings-filed`, `review-fallback`, `merge-review` (the Bash rule and the MCP hook), `main-checkout`, `review-disposition`, `terms`, `agent-gates`,
@@ -1413,8 +1414,8 @@ cover the head, its clear line says so, and names a review round, then `aidrian 
 then `gh pr ready <n>`. For another repository, the line adds `--repo`, with the host kept for one not on github.com. With
 no record, as for a pull request reviewed by hand, item 5 lets the ready run, so the line names only `gh pr ready <n>`:
 `reviewed-head` exits 2 on no record. It exits 0 when CI no longer holds the draft, or it is not a draft; 2 when it is
-still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error or a
-view gh cannot read. A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
+still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error, a
+view gh cannot read, or a pull request that is merged or closed ([A closed pull request](review.md#a-closed-pull-request)). A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
 time left of the one deadline, and the last sleep is cut short so the last poll reads with 2 seconds left: a run ends by
 its timeout, and a check that clears before it is seen.
 A call that names another repository, by `-R` or a pull request URL, gets the pull request's URL, as gh gives it, in each

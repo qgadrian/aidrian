@@ -7,9 +7,11 @@
 // neither: reviewed-head exits 2 on no record, and sending the session to it would loop.
 // Right after an edit, `gh pr checks --watch` reads the run from before and returns at once, so it is no wait for the
 // re-queued run to show; this command polls the same view the hold reads until it holds nothing. docs/hooks.md#ready-checks.
-// Exit 0 clear (or not a draft), 2 still held when the timeout ends (run it again), 3 a usage error or a view gh cannot read.
+// Exit 0 clear (or not a draft), 2 still held when the timeout ends (run it again), 3 a usage error, a view gh cannot read,
+// or a pull request merged or closed (change-ended.mjs).
 // The default timeout is 840 s: a foreground Claude Code Bash call stops at 900 s.
 
+import { endedProblem } from './change-ended.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { hostOf, repoName } from './remotes.mjs';
 import { holdReason, pullRef, reviewReason, VIEW } from './rules/github/ready-checks.mjs';
@@ -39,6 +41,9 @@ export function parseReadyWaitArgs(argv) {
   }
   return options.target === null ? { usage: 'needs the pull request: a number or its URL' } : options;
 }
+
+// The hold's view, and the state and head that say whether the pull request is still open.
+const FIELDS = `${VIEW},state,headRefOid`;
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The time the last poll keeps to read in.
@@ -76,13 +81,19 @@ export async function runReadyWait(argv, {
   for (;;) {
     let view;
     try {
-      view = forge.change(target, VIEW, { repo });
+      view = forge.change(target, FIELDS, { repo });
     } catch (failure) {
       error(`aidrian pr ready-wait: could not read pull request ${target} with gh (${String(failure?.message ?? failure).split('\n')[0]})`);
       return 3;
     }
     const n = Number.isInteger(view?.number) ? view.number : target;
     const ref = pullRef(view, elsewhere);
+    // A merged or closed pull request is no draft either, and marking it ready is no question at all (change-ended.mjs).
+    const ended = endedProblem(view);
+    if (ended) {
+      error(`aidrian pr ready-wait: ${ended}`);
+      return 3;
+    }
     if (view?.isDraft !== true) {
       log(`clear: pull request #${n} is not a draft, so marking it ready changes nothing`);
       return 0;

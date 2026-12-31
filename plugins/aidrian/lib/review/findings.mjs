@@ -485,26 +485,44 @@ function enter(index, finding, group, at) {
   index[finding.id] = entry;
 }
 
+// Whether a ruling repeats a finding the index holds open or accepted, by the id it names (`ruled_id`): that entry is
+// the finding, so the ruling takes no entry of its own, and the index lists each finding once. Only a ruling holds a
+// `ruled_id`, and that id is what marks it: a private copy can withhold its `already_ruled` text and keep the id.
+// A finding a fresh id moved (freshId) is found by the old id too, as it lists that id in its `aliases`.
+const repeatsEntry = (index, finding) => {
+  if (!isFindingId(finding.ruled_id) || finding.ruled_id === finding.id) return false;
+  const named = isObject(index[finding.ruled_id]) ? index[finding.ruled_id]
+    : Object.values(index).find((entry) => isObject(entry) && listOf(entry.aliases).includes(finding.ruled_id));
+  return isObject(named) && named.id !== finding.id && !isClosed(named);
+};
+
 // The pass's stage and reviewer as the record notes them: the plan note's word, else the dispatch note's stage and the
 // result's reviewer.
 const stageOf = (state, passId) => state.planNote?.passes?.[passId]?.stage ?? state.dispatched?.[passId]?.stage ?? null;
 const reviewerOf = (state, passId, result) => state.planNote?.passes?.[passId]?.reviewer ?? result?.reviewer ?? null;
 
 // Gives an index entry to each id the record holds that has none, as on the first write over a record an earlier
-// release wrote (A3): each pass's findings, then each round's.
+// release wrote (A3): each pass's listings, then each round's findings, then each pass's rulings, so a ruling meets the
+// entry of the finding it repeats and takes none (repeatsEntry).
 function indexHeld(state, range) {
   const index = indexOf(state);
-  for (const [passId, result] of Object.entries(isObject(state.passes) ? state.passes : {})) {
-    if (!isObject(result)) continue;
-    const at = { pass: passId, stage: stageOf(state, passId), reviewer: reviewerOf(state, passId, result), head: result.head, range };
-    for (const group of GROUPS) for (const finding of listOf(result[group])) if (isObject(finding) && isFindingId(finding.id) && !index[finding.id]) enter(index, finding, group, at);
-  }
+  const passes = Object.entries(isObject(state.passes) ? state.passes : {}).filter(([, result]) => isObject(result));
+  const fromPasses = (groups) => {
+    for (const [passId, result] of passes) {
+      const at = { pass: passId, stage: stageOf(state, passId), reviewer: reviewerOf(state, passId, result), head: result.head, range };
+      for (const group of groups) {
+        for (const finding of listOf(result[group])) if (isObject(finding) && isFindingId(finding.id) && !index[finding.id] && !repeatsEntry(index, finding)) enter(index, finding, group, at);
+      }
+    }
+  };
+  fromPasses(['list']);
   for (const round of listOf(state.rounds).filter(isObject)) {
     for (const finding of listOf(round.findings)) {
       if (!isObject(finding) || !isFindingId(finding.id) || index[finding.id]) continue;
       enter(index, finding, 'list', { pass: finding.pass ?? null, stage: stageOf(state, finding.pass), reviewer: reviewerOf(state, finding.pass, null), head: round.head, range });
     }
   }
+  fromPasses(['ruled', 'carried']);
 }
 
 // Whether a pass with `files` (null: every file) holds `file`.
@@ -755,7 +773,9 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
     // A security pass marks what it reports, its list and its rulings, never a carried ruling: that is a copy of an
     // earlier ruling the step offered it, which keeps only its own mark.
     const marked = flagged(security) || match?.security === true || securitySeverity(finding.severity) || (securityPass && group !== 'carried');
-    const out = { ...(identity ?? {}), ...finding, ...(marked ? { security: true } : {}) };
+    // A saved ruling read again keeps the id it names when a private copy withheld the text that would name it again.
+    const keptTarget = kept && ruling === false && isFindingId(kept.ruled_id) && kept.ruled_id === _named ? { ruled_id: kept.ruled_id } : {};
+    const out = { ...(identity ?? {}), ...finding, ...keptTarget, ...(marked ? { security: true } : {}) };
     const name = identity?.id ?? 'a finding with no id';
     if (asked && !named && idLike(returned)) dropped.push(`${name}: its returned id is not an open finding its input listed, so it was read as no id`);
     if (checked) return out;
@@ -803,7 +823,7 @@ function recordResult(state, passId, result, { mint = false, securityPass = fals
   const at = { pass: passId, stage: stage ?? stageOf(state, passId), reviewer: reviewer ?? reviewerOf(state, passId, result), head: result.head, range };
   for (const group of GROUPS) for (const finding of listOf(groups[group])) {
     // A hold an attest kept never takes the entry of a finding the same result lists: one that blocks reads open.
-    if (isFindingId(finding.id) && !(finding.attested && lists(recorded, finding.id))) enter(index, finding, group, at);
+    if (isFindingId(finding.id) && !(finding.attested && lists(recorded, finding.id)) && !repeatsEntry(index, finding)) enter(index, finding, group, at);
   }
   return recorded;
 }

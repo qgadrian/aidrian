@@ -13,6 +13,7 @@ import * as findingsFiled from '../lib/rules/findings-filed.mjs';
 import * as dependencyLink from '../lib/rules/dependency-link.mjs';
 import * as gitAmend from '../lib/rules/git-amend.mjs';
 import * as gitHookBypass from '../lib/rules/git-hook-bypass.mjs';
+import * as gitResetRevert from '../lib/rules/git-reset-revert.mjs';
 import * as interactiveAlias from '../lib/rules/interactive-alias.mjs';
 import * as mergeReview from '../lib/rules/github/merge-review.mjs';
 import * as prBody from '../lib/rules/github/pr-body.mjs';
@@ -48,7 +49,8 @@ import * as shellInitInstall from '../lib/rules/shell-init-install.mjs';
 // commits that copy lacks; ready-hold, git for the committed config and then, when the
 // project may run product feedback, gh under one deadline for all its calls, which ends 4 s after this process started
 // at the latest; ready-checks, for a ready it can read, gh under the same kind of deadline, a view and at most one GraphQL
-// read; review-delegate, for an `aidrian pr delegate` call, git for this checkout's remotes, then it reads the transcript
+// read; git-reset-revert, for a `git reset` to a commit that keeps HEAD's files, one git merge-base, bounded at 1 s;
+// review-delegate, for an `aidrian pr delegate` call, git for this checkout's remotes, then it reads the transcript
 // and this machine's review record; and main-checkout, git, which runs last. ready-hold runs after merge-review, so a command that marks a
 // pull request ready and merges it leaves the merge guard its own 3 s: the guard refuses a merge it cannot read, and the
 // hold lets the command run when its time is gone. interactive-alias starts none, and reads one host file, the shell
@@ -57,6 +59,7 @@ import * as shellInitInstall from '../lib/rules/shell-init-install.mjs';
 const RULES = [
   ['git-hook-bypass', gitHookBypass],
   ['git-amend', gitAmend],
+  ['git-reset-revert', gitResetRevert],
   ['process-kill', processKill],
   ['shell-init-install', shellInitInstall],
   ['grep-exit-chain', grepExitChain],

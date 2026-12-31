@@ -75,20 +75,21 @@ function project(t, config = GATED) {
 const subagent = (cwd, tool, command) => ({ tool_name: tool, tool_input: { command }, agent_type: 'aidrian:explorer', agent_id: 'a5f0c1', cwd });
 const main = ({ agent_id: _id, agent_type: _type, ...input }) => input;
 
-// One hook run: `took` its wall time, `cpuRecord` the processor time its own process spent (test/fixtures/cpu-used.mjs),
-// null when it wrote none, as when a kill stopped it; cpuOf reads it. The kill is HANG_STOP, which stops a hook that never ends and no case
+// One hook run: `took` its wall time, `cpuLog` the file of the processor time its own process spent (test/fixtures/cpu-used.mjs),
+// absent when it wrote none, as when a kill stopped it; cpuOf reads it. The kill is HANG_STOP, which stops a hook that never ends and no case
 // here asserts; the wall time it allows races no deadline, and "in time" is the processor time (inTime).
 // A run on a frozen clock tests no deadline of the host, so it runs in this process (frozenRun); one on the real clock is a
 // process.
-async function run(input, env = late(0)) {
+// `spawn` stands in for spawnSync in a case that shapes the outcome itself.
+let runs = 0;
+async function run(input, env = late(0), spawn = spawnSync) {
   if (env.FROZEN_PERFORMANCE_MS !== undefined) return frozenRun(input, env);
-  const cpuLog = path.join(CPU_LOGS, 'cpu-used.json');
-  rmSync(cpuLog, { force: true });
+  const cpuLog = path.join(CPU_LOGS, `cpu-used-${runs++}.json`);
   const started = performance.now();
   // process-proof: only its own process spends the processor time these cases bound, and only a real one is killed
-  const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
-  // The record stays text until ranToExit has named any cause: a signal during the exit preload's write can cut it off.
-  return { ...result, took: performance.now() - started, cpuRecord: existsSync(cpuLog) ? readFileSync(cpuLog, 'utf8') : null };
+  const result = spawn(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
+  // The record is read only once ranToExit has named any cause: a signal during the exit preload's write can cut it off.
+  return { ...result, took: performance.now() - started, cpuLog };
 }
 
 // The hook called in this process, its call starting at 0 on a clock that then stands at FROZEN_PERFORMANCE_MS, as the
@@ -140,12 +141,18 @@ function ranToExit(result, label) {
   if (result.error) assert.fail(`${label}: exited ${result.status} but its I/O failed${io}, so it was never measured`);
 }
 
-// The processor time of a run that reached its exit: a process's record parsed, or an in-process run's own figure.
+// The processor time of a run that reached its exit: a process's record read and parsed, or an in-process run's own figure.
 function cpuOf(result, label) {
-  if (result.cpuRecord === undefined) return result.cpu;
-  if (result.cpuRecord === null) return null;
+  if (result.cpuLog === undefined) return result.cpu;
+  if (!existsSync(result.cpuLog)) return null;
+  let record;
   try {
-    const { user, system } = JSON.parse(result.cpuRecord);
+    record = readFileSync(result.cpuLog, 'utf8');
+  } catch (error) {
+    return assert.fail(`${label}: its processor time record could not be read (${error.code ?? error.message}), so the bound was not measured`);
+  }
+  try {
+    const { user, system } = JSON.parse(record);
     return (user + system) / 1000;
   } catch (error) {
     return assert.fail(`${label}: wrote a processor time record that does not parse (${error.message}), so the bound was not measured`);
@@ -171,13 +178,20 @@ test('inTime names a timeout, another signal and a spawn failure apart, each bef
   assert.throws(() => inTime({ ...unmeasured, signal: null }, 'case'), { message: /^case: wrote no processor time/u });
 });
 
-test('inTime names a signal before it reads a cut-off processor time record, and keeps an I/O error in the report', () => {
-  const cut = { status: null, took: 5, cpuRecord: '{"user":12' };
-  assert.throws(() => inTime({ ...cut, signal: 'SIGTERM' }, 'case'), { message: /^case: stopped by SIGTERM after 5 ms/u });
-  assert.throws(() => inTime({ ...cut, status: 0, signal: null }, 'case'), { message: /^case: wrote a processor time record that does not parse/u });
+// Through run, with a stand-in for spawnSync that leaves a cut-off record, or a folder no read takes, and its outcome.
+test('inTime names a signal before it reads a cut-off processor time record, and keeps an I/O error in the report', async () => {
+  const cut = (outcome, unreadable = false) => run({ cwd: CPU_LOGS }, process.env, (_file, _args, { env }) => {
+    if (unreadable) mkdirSync(env.CPU_USED_LOG);
+    else writeFileSync(env.CPU_USED_LOG, '{"user":12');
+    return { status: null, signal: null, ...outcome };
+  });
+  await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM' }), 'case'), { message: /^case: stopped by SIGTERM after \d+ ms/u });
+  await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM' }, true), 'case'), { message: /^case: stopped by SIGTERM after \d+ ms/u });
+  await assert.rejects(async () => inTime(await cut({ status: 0 }), 'case'), { message: /^case: wrote a processor time record that does not parse/u });
+  await assert.rejects(async () => inTime(await cut({ status: 0 }, true), 'case'), { message: /^case: its processor time record could not be read \(EISDIR\)/u });
   const io = (code) => Object.assign(new Error(`spawnSync node ${code}`), { code });
-  assert.throws(() => inTime({ ...cut, signal: 'SIGTERM', error: io('ENOBUFS') }, 'case'), { message: /^case: stopped by SIGTERM \(ENOBUFS\) after 5 ms/u });
-  assert.throws(() => inTime({ ...cut, status: 0, signal: null, error: io('EPIPE') }, 'case'), { message: /^case: exited 0 but its I\/O failed \(EPIPE\)/u });
+  await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM', error: io('ENOBUFS') }), 'case'), { message: /^case: stopped by SIGTERM \(ENOBUFS\) after \d+ ms/u });
+  await assert.rejects(async () => inTime(await cut({ status: 0, error: io('EPIPE') }), 'case'), { message: /^case: exited 0 but its I\/O failed \(EPIPE\)/u });
 });
 
 // The guards read a chain of 1900 links in each of 20 words whole, and the work costs them processor time they finish

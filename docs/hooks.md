@@ -1362,8 +1362,8 @@ A check that finished and failed does not hold the draft; the review reads it.
 `aidrian pr ready-wait <PR> [-R [HOST/]OWNER/REPO] [--timeout-sec N] [--interval-sec N]` reads the view this rule reads every
 5 seconds, by default, until the rule would hold nothing: no check pending, and a check started since the last change or
 the 30 seconds past. It marks nothing ready. It exits 0 when the draft may be marked ready, or is not a draft; 2 when it is
-still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error or a
-view gh cannot read. A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
+still held at the timeout, 840 seconds by default, naming the hold, so the session runs it again; and 3 on a usage error, a
+view gh cannot read, or a pull request that is merged or closed ([A closed pull request](review.md#a-closed-pull-request)). A failed edit-time read lets it end, as it lets the rule's command run. Each gh call stops at the
 time left of the one deadline, and the last sleep is cut short so the last poll reads with 2 seconds left: a run ends by
 its timeout, and a check that clears before it is seen.
 A call that names another repository, by `-R` or a pull request URL, gets the pull request's URL, as gh gives it, in each

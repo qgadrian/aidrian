@@ -59,6 +59,7 @@
 //     merge still names the rebase in a repository that declares none (noChecks). No flow reads the verdict as a head
 //     the forge proved: it is the word for a head the forge says nothing about.
 
+import { endedProblem } from './change-ended.mjs';
 import { namesCheck } from './check-names.mjs';
 import { forgeFor, remoteIdentity, repoIdentity } from './forges/index.mjs';
 import { knownPrefix, runGit } from './git.mjs';
@@ -329,11 +330,13 @@ export function parseCliArgs(argv) {
 // (docs/review.md#merge-trust), so nothing downstream may read an empty value as an answer. The draft state comes from
 // this same read, never a second one: it decides a skip and whether a head with nothing failing is proven at all, so a
 // verdict is never given with it unknown, and a read that did not give it is an error like a head that is missing.
+// A merged or closed pull request is `{ error, ended: true }`: its head is frozen, so no verdict about it answers for
+// the branch's next push (change-ended.mjs).
 export function headReader(forge, prNumber, repo) {
   return () => {
     let view;
     try {
-      view = forge.change(prNumber ?? undefined, 'number,headRefOid,isDraft', { repo });
+      view = forge.change(prNumber ?? undefined, 'number,headRefOid,isDraft,state', { repo });
     } catch (error) {
       return { error: String(error?.message ?? error).split('\n')[0] };
     }
@@ -341,6 +344,8 @@ export function headReader(forge, prNumber, repo) {
     if (!SHA.test(sha)) return { error: 'gh gave no 40-character commit SHA' };
     if (!Number.isInteger(view?.number)) return { error: 'gh gave no pull request number' };
     if (typeof view?.isDraft !== 'boolean') return { error: 'gh gave no draft state' };
+    const ended = endedProblem(view);
+    if (ended) return { error: ended, ended: true };
     return { number: view.number, sha, draft: view.isDraft };
   };
 }
@@ -625,7 +630,7 @@ export async function runChecks(
   const problem = argumentProblem(options, remotes);
   if (problem) return fail(problem);
   const first = headReader(forge, prNumber, repo)();
-  if (first.error) return fail(`the head could not be read (${first.error})`);
+  if (first.error) return fail(first.ended ? first.error : `the head could not be read (${first.error})`);
   if (options.head && options.head !== first.sha) return moved(options.head, first.sha);
   // Every read after that first one asks for the pull request by the number it gave, never for the branch again: a
   // branch may come to name another pull request between two reads, and two pull requests may share a head, so a
@@ -663,7 +668,7 @@ export async function runChecks(
       // The head read again: a draft marked ready, or a head pushed, during the wait would leave the next poll judging
       // this head's rows by the state it had when the wait began.
       latest = head();
-      if (latest.error) return fail(`the head could not be read (${latest.error})`);
+      if (latest.error) return fail(latest.ended ? latest.error : `the head could not be read (${latest.error})`);
       if (latest.sha !== first.sha) return moved(first.sha, latest.sha);
       continue;
     }
@@ -671,7 +676,7 @@ export async function runChecks(
     // after the branch policy it waited on, and gives the verdict only for the same head and the same base (noChecks).
     if (result.verdict === 'ready') {
       const again = head();
-      if (again.error) return fail(`the head could not be read (${again.error})`);
+      if (again.error) return fail(again.ended ? again.error : `the head could not be read (${again.error})`);
       if (again.sha !== first.sha) return moved(first.sha, again.sha);
     }
     // `latest.draft`, the state this verdict was computed with, not the first read's: with `--wait` a pull request can

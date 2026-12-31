@@ -1320,6 +1320,16 @@ The limit: the plan reads the merge-base diff, so a file whose conflict a merge 
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path
 selects no flow.
 
+### A closed pull request
+
+A merged or closed pull request freezes its head: a later push to its branch never becomes its head, gets no check run,
+and reaches no base. So a round, a checks verdict, or a ready wait about it would answer for a commit no one can adopt.
+`aidrian pr review`, `aidrian pr checks`, and `aidrian pr ready-wait` read the pull request's state with the head they
+already read, and on `MERGED` or `CLOSED` they exit with an error that names the frozen head, and for the review the
+branch's head too, and says to carry the later commits in a new pull request from the current base. The review stops
+before it runs a reviewer or writes a record. It matters most for a loop the Human merged mid-round: the loop's next
+command tells it at once that its pushes stopped counting.
+
 ### The Proportion signals
 
 Nine rounds of fixes cost more than the findings they answer. The review rules' § Proportion says to stop and price the

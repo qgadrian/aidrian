@@ -371,6 +371,10 @@ function ownFolder(list, session) {
   return typeof own?.cwd === 'string' && path.isAbsolute(own.cwd) && !CONTROL.test(own.cwd) ? own.cwd : null;
 }
 
+// Whether `start` is an answer of startFolder's shape: an absolute folder of plain text and the listing it came from.
+const judged = (start) => typeof start?.cwd === 'string' && path.isAbsolute(start.cwd) && !CONTROL.test(start.cwd) && Array.isArray(start.listing);
+const NO_JUDGED_FOLDER = 'the gate passed no folder its project check and push preflight judged, so no folder is known to start the new one in';
+
 // The folder startBackground would start the session that resumes the brief of the session `session` in, from one read
 // of `claude agents --json`: { cwd, listing }, or null when `claude` is not found, the listing does not answer, or it
 // lists no such folder. The gate's push preflight judges the remote of `cwd` (docs/handoff.md#the-push-preflight), then
@@ -637,15 +641,16 @@ export function findSessions({ cwd, name, env, run = runCommand, resolve = claud
 // every session the host had not listed, `known` being the ids it had, until the new session's own mark is written; it
 // runs before `claude --bg`, and a start it does not confirm is none. `run` and `wait` are a test's stand-ins, and
 // `resolve` finds `claude` from `env`. `start`, startFolder's answer the gate judged, gives the folder and the listing;
-// without it, the listing is read here. It is the handoff's wrapper of the launch startIn makes. `model`
-// and `effort` are startChoice's, passed on as they are when valid, with no second read; a start whose model the host
-// refuses ends as any start that failed, with no retry.
+// without it nothing starts, since no other folder passed the gate's project check and push preflight: the listing is
+// never read again here, so the folder judged is the folder used. It is the handoff's wrapper of the launch startIn
+// makes. `model` and `effort` are startChoice's, passed on as they are when valid, with no second read; a start whose
+// model the host refuses ends as any start that failed, with no retry.
 export function startBackground({ session, slug, chain, agent, model, effort, efforts, prompt, env, hold, start, run = runCommand, wait = pause, resolve = claudeOnPath, readMode = sessionMode }) {
   const claude = resolve(env);
   if (!claude) return { problem: NO_CLAUDE };
-  const before = start?.listing ?? listed(run, claude, undefined);
-  if (!before) return { problem: '`claude agents --json` did not answer, so the folder of this session is unknown' };
-  const read = ownMode({ session, list: before, env, readMode, cwd: start?.cwd ?? ownFolder(before, session) });
+  if (!judged(start)) return { problem: NO_JUDGED_FOLDER, uncertain: false };
+  const before = start.listing;
+  const read = ownMode({ session, list: before, env, readMode, cwd: start.cwd });
   if (read.problem) return { problem: read.problem };
   const { mode, own } = read;
   const name = sessionName(own.name, slug, chain);

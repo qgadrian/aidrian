@@ -22,7 +22,7 @@ import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, del
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { CHAIN_CEILING, chainOwner, CLAIM_AGE, MAY_HAVE_COMPACTED, OWNED_ELSEWHERE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
-import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
+import { claudeOnPath, readAsked, sessionEnded, sessionMode, sessionModel, startBackground, startChoice, startFolder as adapterFolder, startIn } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { HOSTS } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { findProject, stateDir } from '../plugins/aidrian/lib/project.mjs';
 import { startHeld } from '../plugins/aidrian/lib/session-start-gate.mjs';
@@ -127,6 +127,11 @@ function fakeRun({ name = 'harness-handoff', own, others = [], start = null, lag
   };
   return { run, calls };
 }
+
+// Why a Claude Code start the gate passed no judged folder starts nothing.
+const NO_JUDGED = 'the gate passed no folder its project check and push preflight judged, so no folder is known to start the new one in';
+// The folder a direct start is passed, as the gate passes it: the adapter's own startFolder answer through `run`.
+const judgedFolder = (setting, run) => adapterFolder({ session: SESSION, env: setting.env, run });
 
 const gate = (setting, args = {}) => continueBrief(setting.file, { chainOf, cwd: setting.dir, env: setting.env, wait: noWait, home: TEST_HOME, ...args });
 const bgCalls = (calls) => calls.filter((call) => call.args[0] === '--bg');
@@ -687,12 +692,14 @@ test('a name a shell would read is passed as one argument and never printed: the
   assert.match(result.out[1], /new background session abcd1234, started in .* `claude attach abcd1234` opens it, and `claude agents` lists it\./u);
   assert.doesNotMatch(result.out[1], /touch|rm -rf/u);
   // A long name is cut to fit the count within 100 characters.
-  const long = startBackground({ session: SESSION, slug: 'widget', chain: 2, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: fakeRun({ name: 'n'.repeat(99), own: setting.dir }).run });
+  const longRun = fakeRun({ name: 'n'.repeat(99), own: setting.dir }).run;
+  const long = startBackground({ session: SESSION, slug: 'widget', chain: 2, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: longRun, start: judgedFolder(setting, longRun) });
   assert.equal(long.name, `${'n'.repeat(96)} · 2`);
   // A name another listed session has is not printed either.
   const twin = fakeRun({ name: 'twin', own: setting.dir });
   const listing = (args) => (args[0] === 'agents' ? { status: 0, stdout: JSON.stringify([...JSON.parse(twin.run('claude', args, {}).stdout), { sessionId: 'other', name: 'twin · 1', kind: 'background', cwd: '/elsewhere' }]), stderr: '' } : twin.run('claude', args, {}));
-  assert.equal(startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: (command, args) => listing(args) }).name, null);
+  const twinRun = (command, args) => listing(args);
+  assert.equal(startBackground({ session: SESSION, slug: 'widget', chain: 1, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: twinRun, start: judgedFolder(setting, twinRun) }).name, null);
 });
 
 test('the new session never starts in the brief\'s worktree, whatever config and settings it carries', (t) => {
@@ -714,7 +721,7 @@ test('the new session never starts in the brief\'s worktree, whatever config and
   const unplaced = fakeRun({ own: undefined });
   const result = gate(setting, { run: unplaced.run });
   // This session's first start still owns the work, so no clear is armed beside it.
-  assert.deepEqual(result.out.slice(0, 2), ['continue: none', `fallback: no background session started, since \`claude agents --json\` does not list the folder of this session; ${busyLine()}`]);
+  assert.deepEqual(result.out.slice(0, 2), ['continue: none', `fallback: no background session started, since ${NO_JUDGED}; ${busyLine()}`]);
   assert.deepEqual(bgCalls(unplaced.calls), []);
   assert.equal(readArmed(setting.store, SESSION), null);
 });
@@ -734,13 +741,14 @@ test('a start that fails goes on by the clear route with the reason and records 
     assert.match(result.out[1], pattern);
   }
   assert.deepEqual(readdirSync(setting.store.dir).filter((name) => name.startsWith('from-') || name.startsWith('started-')), [], 'no floor and no start');
-  // With no start of this session on record, each goes on by the clear route.
+  // With no start of this session on record, each goes on by the clear route. A listing that throws names no folder,
+  // so no start reads one of its own.
   const thrown = gate(setting, { run: () => { throw new Error('boom'); } });
-  assert.deepEqual(thrown.out.slice(0, 2), ['continue: clear', 'fallback: no background session started, since the host\'s start failed (boom); this handoff goes on by the clear route']);
+  assert.deepEqual(thrown.out.slice(0, 2), ['continue: clear', `fallback: no background session started, since ${NO_JUDGED}; this handoff goes on by the clear route`]);
   const missing = gate(setting, { run: fakeRun({ own: setting.dir }).run, env: { ...setting.env, PATH: `relative/bin${path.delimiter}${path.delimiter}.` } });
   assert.deepEqual(missing.out.slice(0, 2), ['continue: clear', 'fallback: no background session started, since `claude` is not on PATH, in an absolute folder; this handoff goes on by the clear route']);
   const unplaced = fakeRun({ own: undefined });
-  assert.deepEqual(gate(setting, { run: unplaced.run }).out.slice(0, 2), ['continue: clear', 'fallback: no background session started, since `claude agents --json` does not list the folder of this session; this handoff goes on by the clear route']);
+  assert.deepEqual(gate(setting, { run: unplaced.run }).out.slice(0, 2), ['continue: clear', `fallback: no background session started, since ${NO_JUDGED}; this handoff goes on by the clear route`]);
   assert.deepEqual(bgCalls(unplaced.calls), []);
 
   // A start that timed out but did start: the listing shows it, so it is held to its floor and reported.
@@ -1868,7 +1876,7 @@ test('the choice is answered once, before the prompt, and the start reads nothin
   assert.equal(args.at(-1).split('\n').at(-1), line);
   // The adapter takes its effort from the answer too, never from the variable again.
   const direct = fakeRun({ own: setting.dir });
-  handoff.startBackground({ session: SESSION, slug: 'widget', chain: 1, env: { ...setting.env, CLAUDE_EFFORT: 'max' }, prompt: 'p', hold: () => true, run: direct.run, wait: noWait, asked: { model: 'opus', effort: 'low' } });
+  handoff.startBackground({ session: SESSION, slug: 'widget', chain: 1, env: { ...setting.env, CLAUDE_EFFORT: 'max' }, prompt: 'p', hold: () => true, run: direct.run, wait: noWait, asked: { model: 'opus', effort: 'low' }, start: judgedFolder(setting, direct.run) });
   assert.deepEqual(bgCalls(direct.calls)[0].args.slice(3, 7), ['--effort', 'low', '--model', 'opus']);
 });
 
@@ -2306,7 +2314,10 @@ for (const [file, what] of [['from-session-1.json', 'its own id'], ['from-sess.j
 
 test('a session a hop started and named is named again by its base name and the new count, never a second count', (t) => {
   const setting = setup(t);
-  const named = (own, chain) => startBackground({ session: SESSION, slug: 'widget', chain, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run: fakeRun({ name: own, own: setting.dir }).run }).name;
+  const named = (own, chain) => {
+    const { run } = fakeRun({ name: own, own: setting.dir });
+    return startBackground({ session: SESSION, slug: 'widget', chain, efforts: [], prompt: 'p', env: setting.env, hold: () => true, wait: noWait, run, start: judgedFolder(setting, run) }).name;
+  };
   assert.equal(named('widget-work · 1', 2), 'widget-work · 2');
   assert.equal(named('widget-work · 1 · 2', 3), 'widget-work · 3');
   assert.equal(named('widget-work ·  4', 5), 'widget-work · 5');
@@ -2695,8 +2706,10 @@ test('a session whose folder is in another project starts nothing there from thi
 });
 
 // When the host cannot say which folder the new session starts in, the preflight answers unknown: the folder the gate
-// runs in may be another repository than the one the new session pushes from, so it is never judged in its place.
-test('the push preflight answers unknown when the host cannot name the new session\'s folder, and never judges the gate\'s folder instead', (t) => {
+// runs in may be another repository than the one the new session pushes from, so it is never judged in its place. The
+// start is then passed no folder, and the adapter never reads one of its own: no folder passed the project check and
+// the preflight, so nothing starts, and the handoff goes on by the clear route.
+test('the push preflight answers unknown when the host cannot name the new session\'s folder, never judges the gate\'s folder instead, and starts nothing', (t) => {
   for (const [label, first] of [['a listing that fails', { status: 1, stdout: '', stderr: 'boom' }], ['a listing without this session', { status: 0, stdout: '[]', stderr: '' }]]) {
     // The gate's folder pushes to a remote the settings refuse.
     const setting = setup(t, { mode: 'auto' });
@@ -2704,7 +2717,7 @@ test('the push preflight answers unknown when the host cannot name the new sessi
     passCheck(setting);
     const { run: listing, calls } = fakeRun({ own: setting.dir });
     let looked = false;
-    // Only the first listing, the preflight's, fails; the start reads its own.
+    // Only the first listing, the preflight's, fails; a second would name the folder, and no start may read it.
     const run = (command, args, options) => {
       if (args[0] !== 'agents' || looked) return listing(command, args, options);
       looked = true;
@@ -2712,10 +2725,10 @@ test('the push preflight answers unknown when the host cannot name the new sessi
       return first;
     };
     const result = gate(setting, { run, env });
-    assert.equal(result.out[0], 'continue: background', `${label}: ${result.out.join('\n')}`);
-    assert.ok(!result.out.some((line) => line.startsWith('fallback:')), label);
-    assert.equal(bgCalls(calls).length, 1, label);
-    assert.deepEqual(calls.slice(0, 3).map((call) => call.args[0]), ['agents', 'agents', '--bg'], `${label}: the start read the listing itself`);
+    assert.equal(result.out[0], 'continue: clear', `${label}: ${result.out.join('\n')}`);
+    assert.equal(result.out[1], `fallback: no background session started, since ${NO_JUDGED}; this handoff goes on by the clear route`, label);
+    assert.deepEqual(bgCalls(calls), [], `${label}: no start`);
+    assert.equal(calls.filter((call) => call.args[0] === 'agents').length, 1, `${label}: the start read no listing of its own`);
   }
 });
 
@@ -2996,6 +3009,50 @@ test('on OpenCode a fallback after a start whose outcome is unknown says the wor
   assert.ok(again.out[1].endsWith(OWNED_ELSEWHERE), again.out[1]);
   assert.match(again.out[1], /an earlier start from this session is unresolved/u);
   assert.ok(!gone.calls.some((call) => ['create', 'prompt'].includes(call.op)), 'nothing started');
+});
+
+// Every `continue: none` the gate prints passes settle, whichever check refused: after a start whose outcome is unknown
+// kept this session's claim, none may let the skill keep working beside what may run, one exit class per case.
+test('on OpenCode every continue: none after a start whose outcome is unknown says the work may be owned elsewhere', async (t) => {
+  const keptClaim = (t) => {
+    const setting = setup(t);
+    passCheck(setting);
+    const lost = serviceRun({ own: setting.dir, answers: { prompt: { ok: false, reason: 'no-answer', sent: true } } });
+    assert.ok(openCodeGate(setting, { run: lost.run }).out[1].endsWith(OWNED_ELSEWHERE), 'the first start kept its claim');
+    return setting;
+  };
+  const other = setup(t);
+  const cases = [
+    ['the machine\'s switch turned off', (setting) => writeFileSync(path.join(setting.dir, '.aidrian.local.json'), '{}'), {}, /this machine has not turned the background route on/u],
+    ['the chain cap', (setting) => writeFileSync(setting.file, brief(3)), {}, /allows 3 continuations in a row/u],
+    ['a slug the gate refuses', (setting) => {
+      const bad = path.join(path.dirname(setting.file), '2026-11-15-_widget.md');
+      writeFileSync(bad, brief());
+      setting.file = bad;
+    }, {}, /the slug "_widget" is not letters/u],
+    ['a compaction the host did not take', () => {}, { override: 'compact', answers: { compact: { ok: false, reason: 'refused', sent: false } } }, /the host did not compact this session \(refused\)/u],
+    ['a confined issue session', (setting) => assert.ok(markUnattended(OC_SESSION, { root: setting.dir, env: openCodeEnv(setting), tags: { project: 'launch', issue: 'ENG-1' } })), {}, /^fallback: a confined issue session starts no continuation/u],
+    ['a session another project\'s gate started', (setting) => assert.ok(markUnattended(OC_SESSION, { root: other.dir, env: openCodeEnv(setting) })), {}, /was started by a handoff gate of the project in/u],
+  ];
+  for (const [label, change, { override, answers }, pattern] of cases) {
+    await t.test(label, (t) => {
+      const setting = keptClaim(t);
+      change(setting);
+      const { run, calls } = serviceRun({ own: setting.dir, answers });
+      const result = openCodeGate(setting, { run, override });
+      assert.equal(result.out[0], 'continue: none', result.out.join('\n'));
+      assert.ok(result.out[1].endsWith(OWNED_ELSEWHERE), result.out[1]);
+      assert.match(result.out[1], pattern, 'the reason stays');
+      assert.match(result.out[1], /an earlier start from this session is unresolved/u);
+      assert.ok(!calls.some((call) => ['create', 'prompt'].includes(call.op)), 'nothing started');
+    });
+  }
+  // With no claim or start record, the same exit is a plain one, on which the skill keeps working.
+  const plain = setup(t, { local: null });
+  passCheck(plain);
+  const none = openCodeGate(plain, { run: serviceRun({ own: plain.dir }).run });
+  assert.equal(none.out[0], 'continue: none');
+  assert.ok(!none.out[1].endsWith(OWNED_ELSEWHERE), none.out[1]);
 });
 
 test('the start granter issues only a create and prompts, for the one session it first names', () => {

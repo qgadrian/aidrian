@@ -18,7 +18,7 @@ import test from 'node:test';
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
 import { forgeDomains, forgeTokenVars } from '../plugins/aidrian/lib/forges/index.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
-import { BEACON_WAIT, IDENTIFY_CAP, startBackground, startProject } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
+import { BEACON_WAIT, IDENTIFY_CAP, startBackground, startFolder, startProject } from '../plugins/aidrian/lib/hosts/claude-code-background.mjs';
 import { accessProblem, BROWSER_PROFILES, cloneProblem, configFolder, confineReads, CREDENTIAL_PATHS, limitContinueProblem, mcpConfig, nestedProtected, npmGlobalConfigs, PLACEHOLDERS, PROTECTED_PATHS, sandboxSettings, secretVars, userSettingsProblem, writeEnvFile } from '../plugins/aidrian/lib/hosts/claude-code-sandbox.mjs';
 import { nestedProtected as anyHostNested, credentialStores, nestedGlobs, protectedPaths } from '../plugins/aidrian/lib/hosts/index.mjs';
 import { GIT_PLACEHOLDERS } from '../plugins/aidrian/lib/attempt-clone.mjs';
@@ -390,7 +390,8 @@ test('a project start passes no model: neither the driver\'s transcript, nor the
 test('the handoff\'s background start passes no sandbox, setting sources, or MCP flags', (t) => {
   const fx = runFixture(t, { init: false });
   const claude = fakeClaude({ dir: fx.dir });
-  const started = startBackground({ session: DRIVER, slug: 'brief', chain: 1, efforts: [], prompt: 'Resume the brief.', env: fx.env, hold: () => true, run: claude.run, wait: () => {}, resolve: () => '/bin/claude', readMode: () => 'acceptEdits' });
+  const start = startFolder({ session: DRIVER, env: fx.env, run: claude.run, resolve: () => '/bin/claude' });
+  const started = startBackground({ session: DRIVER, slug: 'brief', chain: 1, efforts: [], prompt: 'Resume the brief.', env: fx.env, hold: () => true, run: claude.run, wait: () => {}, resolve: () => '/bin/claude', readMode: () => 'acceptEdits', start });
   assert.equal(started.problem, undefined);
   const [args] = claude.starts().map((call) => call.args);
   for (const flag of ['--setting-sources', '--settings', '--strict-mcp-config', '--mcp-config']) assert.ok(!args.includes(flag), flag);

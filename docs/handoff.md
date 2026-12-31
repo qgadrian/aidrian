@@ -462,7 +462,7 @@ Three entry points run it, all through `pushPreflight` in `lib/push-preflight.mj
 
 | Entry point | On `denied` |
 | --- | --- |
-| The [background route](#the-background-route) of the gate, after the progress check and before it keeps the brief, on the folder the host starts the new session in: the handing-off session's own folder as the host lists it (the adapter's `handoffContinue.startFolder`). When the host cannot name that folder, the answer is `unknown`, never that of the folder the gate runs in, which may be another repository | `continue: clear` where the host has the clear route, `fallback: no background session started, since <the line>; this handoff goes on by the clear route`, and the clear route's `say:` line, exit 0. Nothing is kept, no pending mark is filed, no session starts, and no chain floor is written. In a session no Human attends, the chain ends there with the reason. |
+| The [background route](#the-background-route) of the gate, after the progress check and before it keeps the brief, on the folder the host starts the new session in: the handing-off session's own folder as the host lists it (the adapter's `handoffContinue.startFolder`). When the host cannot name that folder, the answer is `unknown`, never that of the folder the gate runs in, which may be another repository, and the start is passed no folder: every host's adapter then starts nothing and the handoff falls back, so the folder a session starts in is always the one this check and the project check judged | `continue: clear` where the host has the clear route, `fallback: no background session started, since <the line>; this handoff goes on by the clear route`, and the clear route's `say:` line, exit 0. Nothing is kept, no pending mark is filed, no session starts, and no chain floor is written. In a session no Human attends, the chain ends there with the reason. |
 | The `autopilot` skill's launch, while the Human is still there, on the folder the run will work in, `--cwd <dir>`: with `--continue`, the folder of the work under way. Before that folder's worktree exists, `aidrian push-preflight` prints `push: unknown` and exits 0, so the run runs it again inside the worktree once made, before any work there | `aidrian push-preflight --cwd <dir>` exits 1: at the launch, the skill tells the Human the line and starts no run unless the Human says to go on; inside a worktree the run made, the run stops and reports the line. |
 | `aidrian project start` of a [project run](#a-project-run), once the attempt's clone is made and its one push URL checked, before the host starts anything, on that clone, the folder the start then passes the host, in the driver session's permission mode, which the issue's session takes (`confinedRoom` in `lib/project-run-gate.mjs`) | The start halts: `halt no session started, since <the line>`, exit 1, recording nothing; no session starts. Once the Human changes the setting, the driver starts the issue again. `aidrian project preflight` does not run it, since no clone is there at turn 1 |
 
@@ -547,7 +547,9 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    it, a folder the host already trusts, never the brief's worktree, whose own settings could run on start. That folder
    must be in the project the gate ran in, its main checkout or a linked worktree of it, since that project's settings
    are the ones that allowed the route; a folder of another project starts nothing, and the handoff falls back with
-   that reason, before anything is kept, marked, or granted. An adapter that names the new session itself derives its
+   that reason, before anything is kept, marked, or granted. A host that cannot name the folder gets none from the gate,
+   and its adapter starts nothing rather than look the folder up again, so no folder that skipped these checks is used.
+   An adapter that names the new session itself derives its
    ids from the random id of the launch claim the hold took (`attempt()`), so each attempt names new ones.
    Before the host starts anything, the gate files a pending mark that names the sessions the host lists then, so the
    hooks hold the new session from its first call, in any folder, before the host lists its id (Limits, below); with
@@ -624,10 +626,13 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    Each such `fallback:` line, and every one that names a session this one started, which owns the work, ends with
    `OWNED_ELSEWHERE` (`lib/handoff-markers.mjs`), "Another session may own this work, so this session does not go on
    with it." The `session-handoff` skill ends the turn on it, at an automatic reminder too, where it keeps working
-   after any other `continue: none`, so a session never works on beside the one that may own its work. A fallback that
-   cannot arm a clear, on a host with no clear route or at the chain's cap, first reads this session's launch claim and
-   start record, as arming a clear does: a claim that still holds, such as one a start whose outcome is unknown kept,
-   or a live start record the hold did not pass as ended, makes its line one of these.
+   after any other `continue: none`, so a session never works on beside the one that may own its work. Every
+   `continue: none` the gate prints, whichever check refused, such as the machine's switch turned off, the chain cap,
+   a slug or mark it refuses, a compaction the host did not take, or a fallback that cannot arm a clear, first reads
+   this session's launch claim and start record, as arming a clear does (`lib/handoff-continue.mjs settle`): a claim
+   that still holds, such as one a start whose outcome is unknown kept, a start record that cannot be read, or a live
+   one the hold did not pass as ended, makes its line one of these, with the refusal's own reason first. With no
+   session id, or a store the gate refuses, which keeps no claim or record, there is none to read.
 6. It records the start for this session, which stops the session from starting another until the host lists the
    started one as ended, and prints `continue: background` and a `say:` line that names the new
    session by its id, and by its name when that is plain text no other listed session has, where it started, and the

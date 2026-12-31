@@ -968,9 +968,11 @@ test('a clone denied the main checkout reads the machine switches and feedback o
       chmodSync(fx.dir, 0o755);
     }
   };
-  // The team allows the waiver on both branches, as the forge would answer.
+  // The team allows the waiver on both branches, as the forge would answer, with the reads branchPolicies keeps: no
+  // pointer file, so the default folder's config.json is the team's.
   const allowed = { github: { unattendedWaiver: { allow: true } }, solo: false };
-  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed } });
+  const kept = [{ branch: 'main', file: '.aidrian.json', text: null }, { branch: 'main', file: '.aidrian/config.json', text: '{}' }];
+  const waiver = (project) => waiverGate({ project, forge: null, repo: 'acme/widgets', host: 'github.com', base: 'main', prefix: '', policies: { main: 'main', policy: allowed, basePolicy: allowed, texts: kept } });
   const inside = denied(() => projectAt(work));
   assert.equal(inside.localFeedbackAuto, false, 'the session keeps the machine`s opt-out');
   assert.deepEqual([inside.localUnattendedWaiver, inside.localUnattendedSignoff, inside.localReviewApprovals, inside.localFullAutonomy, inside.localHandoffBackground], ['on', 'on', 'on', 'on', 'off']);

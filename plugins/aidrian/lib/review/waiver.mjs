@@ -576,7 +576,9 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   }
   if (memo) memo.trail = { key: trailKey(home, host, pr, prefix), value: trail };
   const gate = waiverGate({ project, forge: reads, repo: home, host, base, prefix, localSolo, memo, policies });
-  if (gate.reason === 'unread') return unread;
+  // With the policies read, the only `unread` left is a pointer file that does not read strictly, whose refusal names
+  // its branch: the denial carries it, whether the machine's switch is on or follows solo.
+  if (gate.reason === 'unread') return gate.why ? { ...none, route: ` A judge's verdict cannot stand for this head: ${gate.why}.` } : unread;
   if (!gate.on) return none;
   // A session no Human attends merges only a pull request it names with its host and repository, so a verdict stands
   // only for that one: gh resolves a bare owner/name on whichever host it is signed in to, and the reads above may have

@@ -249,6 +249,19 @@ test('a pointer file that does not read strictly, on the default branch or the b
   // process-proof: git must report the local file untracked for the waiver's machine switch to read on.
   const on = repo(t, { local: { github: { unattendedWaiver: { enabled: true } } } }).project();
   assert.equal(on.localUnattendedWaiver, 'on');
+  // The merge guard's entry point, for a recorded waive on HEAD at the cap whose judge each machine's dispatch log shows:
+  // with no pointer file it stands, so only the pointer can refuse it.
+  const state = {
+    ...emptyState(5, 'acme/notes'), outcome: { status: 'round_limit', head: HEAD, at: T0, cap: { head: HEAD, reviewed: HEAD, items: [], counted: 0, itemized: true, unrun: [], unsigned: [], flows: [], tests_removed: [], checks_failing: 0, bot: false, human: [] } },
+    signoffable: { head: HEAD, flows: [] },
+    waivers: [{ head: HEAD, kind: 'round_cap', verdict: 'waive', reason: 'nits', judge: 'judge', judge_id: 'judge-1', session: 'sess-judge', at: '2026-11-03T15:00:00.000Z' }],
+  };
+  for (const project of [unset, on]) {
+    const log = logPath(project, loadConfig(project).config);
+    mkdirSync(path.dirname(log), { recursive: true });
+    writeFileSync(log, `${JSON.stringify({ event: 'dispatch', ts: '2026-11-03T14:30:00.000Z', session_id: 'sess-judge', dispatcher: 'main', agent_id: 'judge-1', agent_type: 'aidrian:code-reviewer' })}\n`);
+  }
+  const guard = (project, forge) => guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge, startedAt: Date.now() });
   const forgeOf = (branch, pointer) => (branch === 'main'
     ? fakeForge({ main: SOLO }, pointer === null ? {} : { pointers: { main: pointer } })
     : fakeForge({ main: SOLO, release: SOLO }, { base: 'release', ...(pointer === null ? {} : { pointers: { release: pointer } }) }));
@@ -263,21 +276,25 @@ test('a pointer file that does not read strictly, on the default branch or the b
       signoff: settleSwitch(BASE_REVIEW, unset, () => soloOf(unset, { forge, ...where, base: branch })).on,
       waiverSolo: waiverGate({ project: unset, forge, ...where, base: branch, prefix: '' }).on,
       waiver: waiverGate({ project: on, forge, ...where, base: branch, prefix: '' }),
-      guard: waiverGate({ project: on, forge, ...where, base: branch, prefix: '', policies: trail }),
+      guardSolo: guard(unset, forge),
+      guard: guard(on, forge),
     };
   };
   for (const branch of ['main', 'release']) {
     // With no pointer file the same stale folder is the project's, and turns each switch on.
     const plain = read(branch, null);
-    assert.deepEqual([plain.solo, plain.soloOn, plain.signoff, plain.waiverSolo, plain.waiver.on, plain.guard.on], [true, true, true, true, true, true], `${branch}: no pointer`);
+    assert.deepEqual([plain.solo, plain.soloOn, plain.signoff, plain.waiverSolo, plain.waiver.on, plain.guardSolo.allow, plain.guard.allow], [true, true, true, true, true, true, true], `${branch}: no pointer`);
     for (const [kind, pointer] of [['invalid JSON', '{ "dir": '], ['no folder', '{}'], ['a folder outside the project', JSON.stringify({ dir: '../elsewhere' })], ['an unknown key', JSON.stringify({ dir: '.aidrian', extra: true })]]) {
       const name = `${kind} on ${branch}`;
       const got = read(branch, pointer);
       assert.deepEqual([got.solo, got.soloOn, got.signoff, got.waiverSolo], [false, false, false, false], `${name}: solo and what it fills`);
-      for (const [reader, gate] of [['waiver', got.waiver], ['guard', got.guard]]) {
-        assert.equal(gate.on, false, `${name}: ${reader}`);
-        assert.equal(gate.reason, 'unread', `${name}: ${reader}`);
-        assert.match(gate.why, new RegExp(`^the team's github\\.unattendedWaiver could not be read \\(\\.aidrian\\.json: .*, on ${branch}\\)$`, 'u'), `${name}: ${reader}`);
+      const why = `the team's github\\.unattendedWaiver could not be read \\(\\.aidrian\\.json: .*, on ${branch}\\)`;
+      assert.deepEqual([got.waiver.on, got.waiver.reason], [false, 'unread'], `${name}: waiver`);
+      assert.match(got.waiver.why, new RegExp(`^${why}$`, 'u'), `${name}: waiver`);
+      // What the merge guard's denial says, with the machine's switch on and with it following solo.
+      for (const [reader, denial] of [['guard', got.guard], ['guard under solo', got.guardSolo]]) {
+        assert.deepEqual([denial.allow, denial.note], [false, ''], `${name}: ${reader}`);
+        assert.match(denial.route, new RegExp(`^ A judge's verdict cannot stand for this head: ${why}\\.$`, 'u'), `${name}: ${reader}`);
       }
     }
   }

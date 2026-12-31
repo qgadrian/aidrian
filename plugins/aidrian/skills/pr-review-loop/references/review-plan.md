@@ -81,6 +81,11 @@ crosses them.
 
 ## `fix_required`
 
+- `proportion` (round 2 on): the review rules' § Proportion signals, which stop nothing by themselves.
+  `signals` holds `converging`, `looping`, `drifting`, and `bloating`, each true, false, or null, beside `unknown`,
+  `reasons`, and `evidence`. `raised` names the two § Proportion stops on: `bloating`, and `looping` only for a finding
+  back at a spot an earlier round found fixed, which `evidence.returned` lists with its two rounds, file, and line.
+  When `raised` is not empty, make § Proportion's `scope` decision before the next fix pass.
 - `findings_merged[]` (split reviews): each mistake once, with the passes that reported it in `sources`.
 - `open[]`: passes with findings still open: `findings` lists them for a local model; the bot's are on the pull request.
   A bot entry with `holds_finding`: the bot's status card of the head still holds a finding of its own. Read the bot's

@@ -54,6 +54,7 @@ import { answerPending, CAPPED, emptyState, mergeIndex, mergePending, noteOutcom
 import * as quota from './quota.mjs';
 import { ghImage } from './visual.mjs';
 import { prepareStep } from './step.mjs';
+import { proportionOf } from './proportion.mjs';
 import { capFlows, runStages } from './stages.mjs';
 
 export { DEPENDENCY_DIRS, stderrTail } from './base-worktree.mjs';
@@ -380,8 +381,11 @@ function finish(s, status, extra, flows = extra.flows) {
   mergePosted(s);
   answerRequests(s);
   noteFindings(s, extra);
+  // § Proportion's signals (lib/review/proportion.mjs), read after noteFindings, so this round's own findings are in
+  // the history. Every `fix_required` round from round 2 on carries them; they change neither the status nor its exit.
+  const proportion = status === 'fix_required' ? proportionOf(s) : null;
   // `round_kept`: a quiet push kept the round (lib/review/stages.mjs), the head it moved from and why.
-  const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(flows ? { flows } : {}) };
+  const result = { status, pr: n, repo, head, base, depth: plan.depth, round: state.rounds.length, ...(s.roundKept ? { round_kept: s.roundKept } : {}), max_rounds: maxRounds, engine: plan.engine, ...extra, ...(proportion ? { proportion } : {}), ...(flows ? { flows } : {}) };
   // A security mark this step set itself, after its first sweep (an exec pass's findings, the plan note, the ids given
   // late, each through the twin rule), is deleted for in this same step, before anything posts or the record is written:
   // the same sweep, over the step's final record, skipping every comment the first one dealt with.

@@ -1320,6 +1320,37 @@ The limit: the plan reads the merge-base diff, so a file whose conflict a merge 
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path
 selects no flow.
 
+### The Proportion signals
+
+Nine rounds of fixes cost more than the findings they answer. The review rules' § Proportion says to stop and price the
+rest when the fixes outgrow the change or a finding comes back at a spot already fixed. `aidrian pr review` puts the
+evidence for both in front of the session on every round, so it need not work them out while it dispatches fixes.
+
+Every `fix_required` round from round 2 on reads the same mechanical signals the [extra-round](#extra-rounds) check
+reads (`converging`, `looping`, `drifting`, `bloating`), from the same round history, and carries them in the result as
+`proportion`: `signals`, `unknown`, `reasons`, `evidence`, and `raised`. Round 1 reads none: no finding can have come
+back, and the only fix measured would be the change under review. `raised` names which of § Proportion's two
+conditions the round meets:
+
+- **`bloating`**, the fixes since round 1 past half of the lines of code the pull request first added, § Proportion's
+  threshold and no other. `signals.bloating` is the extra-round check's reading, which also needs `BLOAT_MIN_LINES`, so
+  on a small change it can stay false while `raised` names `bloating`: the session follows `raised`.
+  `evidence.bloating.limit` is the extra-round threshold, and `evidence.bloating.scope_limit` the one `raised` reads.
+  A round whose fix history has a head it cannot read measures only the fixes it can: the total is a lower bound.
+- **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
+  itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
+  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in
+  between whose findings are not itemized, such as one that passed, cannot say either way, so it raises nothing.
+  `proportion.evidence.returned` lists the loops that count, each with its two rounds, file, and line.
+
+`converging` and `drifting` are reported and never raised.
+
+**What it does not do.** The signals stop nothing: the status stays `fix_required` and its exit 0, the record keeps no
+note of them, and the [merge guard](hooks.md#merge-guard) reads the head as it always did. Acting on them is the
+session's: § Proportion's `scope` decision, made with `aidrian decisions resolve` as the review rules say, before the
+next fix pass. A session that ignores a raised signal can keep fixing until the round cap, which, with its extra rounds,
+is unchanged.
+
 ### Earlier heads of the branch
 
 A pass on a head after the first one reviewed, by a command or an agent, is told that no earlier head of the branch was

@@ -6272,15 +6272,16 @@ On OpenCode 2.6.7 the skill description run printed
   it. A separate reviewer inspected the uncommitted change and ran the suite. The original
   developer resumed and made the only commit. The main checkout stayed unchanged. A loopback
   provider scripted the decisions. The plugin installs from a local Git snapshot of `HEAD`.
-  The default run ends at the commit. All three options load `knowledge`, `orchestration`,
-  `issue-implement`, its hard rules and shared phase files.
+  The default run ends at the commit. It and all four options, `--plan`, `--issue`, `--delivery`
+  and `--concurrent`, load `knowledge`, `orchestration`, `issue-implement`, its hard rules and
+  shared phase files.
   With `--plan`, the parent also loads `plan-implement` and reads a synthetic ready plan
   under `aidrian state`. The installed `aidrian plan set` marks the slice `in_progress`
   before implementation and `complete` after approval, before the owner commits. The proof
   checks both readbacks and the final file. The recorder sees no tracker calls.
   With `--issue`, the parent reads a simulated issue and the developer pushes to a local
   bare repository. The parent verifies the remote head, loads `pr-write`, then creates
-  and reads back a simulated draft. Both `--issue` and `--delivery` require the exact draft
+  and reads back a simulated draft. `--issue`, `--delivery` and `--concurrent` all require the exact draft
   body, including the observed OpenCode release and `localprobe/probe` in the final footer.
   Autonomous implementation, hosted publication and
   real tracker updates remain unverified.
@@ -6310,10 +6311,21 @@ On OpenCode 2.6.7 the skill description run printed
   is none of the five the assignment used: in the worktree it re-runs the committed suite, which passes, and
   makes no forge call and no commit, so the head read before and after that work is the same commit the
   failing verdict named. The failure is still `failing: suite=FAILURE` on that head when the parent reads it
-  again. That is one session continuing work the failure has no hold over, read from one process tree; two
-  concurrent assignments, or a second root session working while this one holds the failure, are not shown.
-  The ready read asks gh for the head, the rows, the draft state — only because a row skipped — and the
-  head again. The final report names that one commit three times: the round-two review receipt, the recorded
+  again. That is one session continuing work the failure has no hold over, read from one process tree.
+  `--concurrent` runs the same sequence to that first failing read and replaces the sixth session with a
+  second root: a separate `opencode run` on the same home, in a second linked worktree on its own branch,
+  which runs the committed suite, commits one unrelated file and pushes only its own branch. The scripted
+  provider holds root A's next request from the failing read on, so root A still holds the failed check
+  and the owed feedback; every request of root B arrives inside that hold, and root A is released only
+  after root B idles. OpenCode's own session export, read during the hold, gives root B no `parentID` and
+  names root A as the parent of root A's child. Pull request 7's head reads the same on both sides of
+  root B, and root A then reads the same owed feedback through the same gh calls and the same failed
+  check on the same head before the ready read and handoff below; its final report also names root B's
+  commit. That shows two roots in their own processes overlapping, with the overlap enforced at the
+  provider, not two unscripted assignments.
+  Each checks read first asks gh, in one call, for the head, the draft state and whether the pull request ended.
+  A read that refuses the head stops there; the others then read the rows, and only the ready read reads the head a second time.
+  The final report names that one commit three times: the round-two review receipt, the recorded
   feedback item and the check verdict all answered for it, and it is the commit origin's `fixture` ref holds.
   Nothing merges, and nothing clears the one input this host cannot supply: the recorded product choice stays
   `owed`, and `status` prints the `--by human` answer command the report hands to the Human beside the commit.

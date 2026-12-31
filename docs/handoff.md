@@ -17,11 +17,19 @@ Each host runs a different part of this, and only ever for the main session; a s
 | Host | Stop reminder | Plan offer |
 | --- | --- | --- |
 | Claude Code | Reads the transcript: the cost ratio and the `maxTokens` ceiling | Yes, at `ExitPlanMode` |
-| OpenCode | At a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the [running service's history](providers/opencode.md#the-usage-read-over-the-service), or an embedded host's own reader, when that history's final projected row (the reader omits user messages and pending replies) is that reply: the cost ratio and the `maxTokens` ceiling. When that read answers nothing, or a compaction boundary or another call follows that reply, from a [context sample](providers/opencode.md#hooks) of that reply, so only `maxTokens` applies. An idle ending any other way, such as on a compaction or an errored reply, gets neither | No: no plan-approval event |
+| OpenCode | At a root idle that ends on a reply finished with `stop` or at its output limit, with its tokens, from the [running service's history](providers/opencode.md#the-usage-read-over-the-service), or an embedded host's own reader, when that history's final projected row (the reader omits user messages and pending replies) is that reply: the cost ratio and the `maxTokens` ceiling. When that read answers nothing, or a compaction boundary or another call follows that reply, from a [context sample](providers/opencode.md#hooks) of that reply: `maxTokens`, and the cost ratio when the first call's context is known (below). An idle ending any other way, such as on a compaction or an errored reply, gets neither | No: no plan-approval event |
 | Codex | Nothing: its rollout is not read and it supplies no context sample | No |
 
-Wherever only a context sample is available, only `maxTokens` applies: no cost ratio, no `N`, and no resume sample,
-so with `maxTokens` at its default of 0 such a session is never reminded.
+Where only a context sample is available, OpenCode's, the cost trigger still fires when the first call's context `W`
+is known: the same cost model prices the session as one call from `W` to the sample's context `C`, on the reply's
+model with 5-minute cache writes, with the same `B` and the same backoff, so `r` and `N` equal a complete read's.
+`W` comes from the session-length marker, where every complete read of the session saves it, else from the `W` the
+bridge sends with the sample: one it learned in its own process from that root's history reads, including the first
+page of a read that failed on a later page, used for that stop and never saved. A first page holding a finished reply with no usage, such as an errored one (finish `"error"`) with no tokens, or
+no call, gives none, and no idle reads the history twice, so a stalled source delays Stop once at most. A first call
+measured at 0 is `W` = 0 on both paths; only a missing one is none. The bridge never reads the marker; the marker's `W`
+wins over the bridge's. Only without `W` from either, the marker's or the bridge's, does `maxTokens` alone apply, so with `maxTokens` at its default of 0
+such a session is never reminded. A sample records no resume sample and gives no spend figure.
 OpenCode samples only at root idle, never mid-turn: a turn whose tool calls cross the host's own compaction threshold
 can compact and reach idle below `maxTokens`, and then the token trigger does not fire.
 [hooks.md](hooks.md#session-length) lists them with the other hooks.
@@ -32,7 +40,8 @@ On a stop where the [announce check](hooks.md#announced-work) sends the agent ba
 When the main session ends a turn on a host that supplies its usage history, as Claude Code's transcript does, the
 Stop hook reads that history and computes the cost ratio `r`: how many times more each call costs here than it would
 in a fresh session. On a host that supplies only a context sample, as OpenCode does when its usage read answers
-nothing, there is no `r`, and only the token ceiling below can fire.
+nothing, `r` is computed from the sample and the first call's context, and only the token ceiling below can fire when
+that context is unknown.
 Once `r` reaches `costRatio`, and again each time it doubles since the last firing in `ask` mode, or climbs a step
 of `max(costRatio − 1, 1)` in `auto`, the hook sends the agent back for one more turn, with `r` and an estimate of `N`,
 the calls the work left must take before a handoff pays back, such as:
@@ -130,7 +139,8 @@ The `SessionEnd` hook deletes the marker; a new session starts fresh.
 **Compaction.** On Claude Code a compaction writes a `compact_boundary` entry into the same transcript, under the same
 session id. When the transcript holds more of them than the marker's `compactions`, both triggers reset first,
 so a compacted session is reminded again once `r` climbs back to `costRatio`. From a context sample, a changed
-completed compaction id resets the ceiling instead, and a missing one keeps the last known.
+completed compaction id resets both too, the ceiling's count and the cost trigger's backoff, and keeps the saved first
+call's context `W`; a missing id keeps the last known.
 
 ## The plan offer
 
@@ -2254,9 +2264,9 @@ other user replace ([Local state](project-folder.md#local-state)). The hooks and
 A read is one small file, so no stop and no snapshot scans transcripts. The samples come
 from Claude Code transcripts only, never from a host's usage lines: the host adapter's `capabilities.workTools` names the edit and dispatch tools, and a
 host with no transcripts records none. Reading them needs no session history, only the project's state folder; OpenCode
-Stop's cost estimate needs a complete usage history, and with one, Stop can
-price a resume from the eligible samples Claude Code saved for the project, by the order above, so only when
-`resumeTokens` is unset and 5 or more are eligible.
+Stop's cost estimate, from a complete usage history or from a context sample with the first call's context, prices a
+resume with this same project `B`, by the order above: the config value, else the median of the eligible samples
+Claude Code saved for the project, only when `resumeTokens` is unset and 5 or more are eligible, else 44,000.
 `aidrian session snapshot --json` shows the value in use as `handoff.resume`.
 
 ## Config

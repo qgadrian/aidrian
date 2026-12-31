@@ -273,7 +273,7 @@ test('a checks read with no row names the conflict that left the head without on
   asked.length = 0;
   assert.equal(await runChecks([], config, forge([], conflicted)), 3);
   assert.equal(lines.at(-1), `error: ${named}`);
-  assert.deepEqual(asked, [[undefined, 'number,headRefOid,isDraft'], [7, 'checks'], [7, mergeability]]);
+  assert.deepEqual(asked, [[undefined, 'number,headRefOid,isDraft,state'], [7, 'checks'], [7, mergeability]]);
 });
 
 test('a repository that declares it runs no check on the forge reads apart from one whose checks could not be read', async (t) => {
@@ -846,7 +846,7 @@ test('the draft state comes from the head read, costs no call of its own, and a 
   const skipped = [row('E2E', 'SKIPPED')];
   // A draft whose required check is one of the jobs it holds back: unproven, the ready step's cue, not a pass.
   assert.equal(await runChecks(['7', '-R', 'acme/notes'], config, forge(skipped, true), () => [identity('acme/notes')]), 4);
-  assert.deepEqual(views, [['7', 'number,headRefOid,isDraft', { repo: 'acme/notes' }]], 'one read gives the head, the number, and the draft state');
+  assert.deepEqual(views, [['7', 'number,headRefOid,isDraft,state', { repo: 'acme/notes' }]], 'one read gives the head, the number, and the draft state');
   assert.equal(lines.at(-1), 'unproven: 0 pass, and none proves this draft; not run on the draft, judged once it is marked ready: E2E; '
     + 'no check that must pass has passed here (E2E); mark it ready for the checks a draft holds back to run, then judge them again '
     + '(#7 head aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa) — still a draft: config.json github.reviewLoop is "auto", so this pull '
@@ -858,7 +858,33 @@ test('the draft state comes from the head read, costs no call of its own, and a 
   assert.equal(lines.at(-1), 'error: the head could not be read (gh gave no draft state)');
   views.length = 0;
   assert.equal(await runChecks(['7'], config, forge([row('E2E', 'SUCCESS')], true)), 0, 'a draft its required check passed on');
-  assert.deepEqual(views.map((call) => call[1]), ['number,headRefOid,isDraft', 'number,headRefOid,isDraft'], 'the ready verdict reads the head again, and nothing else');
+  assert.deepEqual(views.map((call) => call[1]), ['number,headRefOid,isDraft,state', 'number,headRefOid,isDraft,state'], 'the ready verdict reads the head again, and nothing else');
+});
+
+test('a merged or closed pull request gets no verdict: its head is frozen, so the branch\'s pushes count for nothing', async (t) => {
+  const lines = [];
+  t.mock.method(console, 'log', (line) => lines.push(line));
+  t.mock.method(console, 'error', (line) => lines.push(line));
+  const config = { github: { ...DEFAULTS.github } };
+  let checksRead = false;
+  const forge = (state) => ({
+    checks: () => { checksRead = true; return [row('E2E', 'SUCCESS')]; },
+    change: () => ({ number: 7, headRefOid: 'b'.repeat(40), isDraft: false, state }),
+  });
+  // A merged one's own commits reached the base; a closed one's did not, so its guidance carries them too.
+  const next = {
+    merged: 'carry commits made after it in a new pull request from the current base.',
+    closed: 'reopen it, or carry every commit of its branch the base lacks, its own included, in a new pull request from the current base.',
+  };
+  // A closed one's head is frozen only while it stays closed: reopening it is a way on.
+  const frozen = { merged: '', closed: ' while it stays closed' };
+  for (const [state, word] of [['MERGED', 'merged'], ['CLOSED', 'closed']]) {
+    assert.equal(await runChecks(['7'], config, forge(state)), 3, state);
+    assert.equal(lines.at(-1), `error: pull request #7 is ${word}, and its head is frozen${frozen[word]} at bbbbbbbbb. `
+      + `A push to its branch reaches neither it nor its base: ${next[word]}`);
+  }
+  assert.equal(checksRead, false, 'no check row of the frozen head is read');
+  assert.equal(await runChecks(['7'], config, forge('OPEN')), 0, 'an open one is judged as before');
 });
 
 test('-R works only for a remote of this checkout, whose config.json holds the policy; another repository is an error', async (t) => {
@@ -992,7 +1018,7 @@ test('the verdict names the head it is about, in the printed line and in --json'
   assert.deepEqual([json.verdict, json.head, json.number], ['ready', HEAD, 7]);
   // The head is read before the rows, so no verdict is computed for a pull request whose head could not be read, and
   // again after them for a ready verdict, which is the one a merge would act on.
-  assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft', 'checks', 'number,headRefOid,isDraft']);
+  assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft,state', 'checks', 'number,headRefOid,isDraft,state']);
 });
 
 test('a head read that fails refuses with the failed read, and never prints a verdict', async (t) => {
@@ -1007,7 +1033,7 @@ test('a head read that fails refuses with the failed read, and never prints a ve
     const forge = forgeHead(rows, { head });
     assert.equal(await runChecks(['7'], policy(), forge), 3, why);
     assert.equal(lines.at(-1), `error: the head could not be read (${why})`);
-    assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft'], 'the checks are never read');
+    assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft,state'], 'the checks are never read');
   }
   // A pull request gh answers for with no number is as unestablished as one with no head.
   const noNumber = { checks: () => rows, change: () => ({ headRefOid: HEAD }) };
@@ -1024,7 +1050,7 @@ test('a head that moved while the checks were read is a refusal of its own, told
   // The second read runs only when the verdict would be ready: a failing or pending verdict ends no merge.
   const failing = forgeHead([row('e2e', 'FAILURE')]);
   assert.equal(await runChecks(['7'], policy(), failing), 1);
-  assert.deepEqual(failing.calls.map((call) => call[0]), ['number,headRefOid,isDraft', 'checks']);
+  assert.deepEqual(failing.calls.map((call) => call[0]), ['number,headRefOid,isDraft,state', 'checks']);
   const second = forgeHead(rows, { head: () => (second.calls.length > 1 ? new Error('gh: HTTP 403: rate limit') : HEAD) });
   assert.equal(await runChecks(['7'], policy(), second), 3);
   assert.equal(lines.at(-1), 'error: the head could not be read (gh: HTTP 403: rate limit)', 'the failed read is named, not a moving branch');
@@ -1048,13 +1074,13 @@ test('no row set reports a verdict while the head read failed, whatever it would
       const code = await runChecks(['7', '--wait', '--interval-sec', '1'], policy(), forge, () => [], { sleep: async () => {}, now: () => 0 });
       assert.equal(code, 3, `${would}: ${why}`);
       assert.equal(lines.at(-1), `error: the head could not be read (${why})`);
-      assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft'], `the ${would} rows are never read`);
+      assert.deepEqual(forge.calls.map((call) => call[0]), ['number,headRefOid,isDraft,state'], `the ${would} rows are never read`);
     }
   }
   // With a head that reads, the second read still runs only for a ready verdict: a pending verdict ends no merge either.
   const pending = forgeHead([row('e2e', 'PENDING')]);
   assert.equal(await runChecks(['7'], policy(), pending), 2);
-  assert.deepEqual(pending.calls.map((call) => call[0]), ['number,headRefOid,isDraft', 'checks']);
+  assert.deepEqual(pending.calls.map((call) => call[0]), ['number,headRefOid,isDraft,state', 'checks']);
 });
 
 test('--head is checked for its shape at the argument, before any forge call, and pins the verdict to that head', async (t) => {
@@ -1107,7 +1133,7 @@ test('with no number given, the first read resolves the branch and every read af
   assert.equal(await runChecks(['--wait', '--interval-sec', '30'], policy(), forge, () => [], seams), 0);
   assert.equal(lines.at(-1), `ready: 1 pass (#7 head ${HEAD})`);
   // In order: the head, the rows, the poll's head, its rows, and the head the ready verdict is checked against again.
-  const head = 'number,headRefOid,isDraft';
+  const head = 'number,headRefOid,isDraft,state';
   assert.deepEqual(calls.map(([what, ref]) => [what, ref]),
     [[head, undefined], ['checks', 7], [head, 7], ['checks', 7], [head, 7]]);
 });

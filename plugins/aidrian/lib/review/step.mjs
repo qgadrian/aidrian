@@ -2,6 +2,7 @@
 // the review, and refuse a plan that cannot run. It fills the step context `s` that lib/review/run.mjs builds, which the
 // stages (lib/review/stages.mjs) then run.
 
+import { endedProblem } from '../change-ended.mjs';
 import { roundCapProblem } from '../pr-await-review.mjs';
 import { isolate } from './env.mjs';
 import { baseCatchUp, baseMergeOf, changedFiles, diffLines, fileAt, isAncestor, mergeBase, mergesBetween, parents, QUIET_TEST_FILES, quietDelta, remergeDiff, resolve } from './diff.mjs';
@@ -60,7 +61,7 @@ const HARNESS_INVARIANT = Object.freeze({
 });
 
 // The fields the review step reads of its pull request.
-const CHANGE_FIELDS = 'number,headRefOid,headRefName,baseRefName,url,title,body';
+const CHANGE_FIELDS = 'number,headRefOid,headRefName,baseRefName,url,title,body,state';
 
 // The files tracked at `commit`, none when git cannot list them.
 const trackedAt = (root, commit) => [...(trackedSet(root, commit) ?? [])];
@@ -136,6 +137,10 @@ export async function prepareStep(s) {
   // commit past it is named rather than an older round re-served (lib/review/pushed.mjs).
   const at = headToReview(root, info.headRefOid, info.headRefName);
   const head = at.head;
+  // A merged or closed pull request never adopts another head, so a round for this one would be a verdict about nothing:
+  // it stops before anything is read or written (change-ended.mjs).
+  const ended = endedProblem(info, { branchHead: head });
+  if (ended) throw new Error(ended);
   if (!resolve(root, head)) throw new Error(`the head ${head.slice(0, 7)} of pull request #${n} is not in this checkout: git fetch first`);
   // The round cap is the base branch's: an edit to the working copy's config, committed or not, cannot raise it. So is
   // what happens at it: github.extraRounds and its ceiling, github.maxExtraRounds. So are where the record is read from,

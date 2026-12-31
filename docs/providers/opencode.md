@@ -4749,6 +4749,8 @@ older release says nothing about the host installed today.
 | `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
+| `scripts/opencode-implementation-proof.mjs` | 2.7.0 | passed |
+| `scripts/opencode-product-feedback-proof.mjs` | 2.7.0 | passed |
 
 `node scripts/opencode-proof-readings.mjs` compares every row with the host on this machine, so an agent about to quote
 one of these probes learns first whether anyone has run it here. It exits non-zero for a row taken on another release
@@ -4756,6 +4758,9 @@ and for a row taken here that failed, and says which, because the answers differ
 says this host has already answered and the claim does not hold on it. It starts nothing itself: run the probe named,
 then move its row. The embedded-SDK probes have no row, because the
 version they read is a pinned dependency their own run asserts, not the host of the day.
+
+The `scripts/opencode-implementation-proof.mjs` row covers both of its modes, `--delivery` and `--concurrent`:
+it reads `passed` only when both passed on that host, so move it only after running both.
 
 `scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
 OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with

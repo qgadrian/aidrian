@@ -851,12 +851,23 @@ function owedProblem(state) {
   const { length } = owed(state);
   return length ? `${length} review ${length === 1 ? 'entry is' : 'entries are'} still owed` : null;
 }
+// Why the review record `state` certifies no review of `head`, or null when its last finished review is of exactly that
+// head, whatever its status, `none_needed` included. Only the head is compared: a reason code such as `review` groups an
+// uncovered head with a `none_needed` one the team keeps for the Human, so it cannot tell a ready step which it is. The
+// ready step reads it (`aidrian pr reviewed-head`, and the ready checks hold), and outcomeProblems starts from it.
+export function headProblem(state, head) {
+  if (!state) return NO_RECORD;
+  const outcome = state.outcome ?? null;
+  if (outcome === null) return 'its review record holds no finished review';
+  return outcome.head === head ? null : `the last review covered ${String(outcome.head).slice(0, 7)}, not head ${head.slice(0, 7)}`;
+}
+
 // Why the outcome of `state` is no review of `head` that may stand: one sentence, or one for each thing noneNeededProblems
 // gives of a `none_needed` one.
 function* outcomeProblems(state, head, unreviewed) {
-  const outcome = state.outcome ?? null;
-  if (outcome === null) return yield 'its review record holds no finished review';
-  if (outcome.head !== head) return yield `the last review covered ${String(outcome.head).slice(0, 7)}, not head ${head.slice(0, 7)}`;
+  const problem = headProblem(state, head);
+  if (problem) return yield problem;
+  const { outcome } = state;
   const status = `the review of head ${head.slice(0, 7)} is \`${outcome.status}\``;
   if (outcome.status === 'none_needed') for (const why of noneNeededProblems(outcome, unreviewed)) yield `${status}, and ${why}, so the merge waits for the Human`;
   else if (outcome.status !== 'received') yield status;

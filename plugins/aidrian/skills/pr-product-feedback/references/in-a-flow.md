@@ -39,6 +39,10 @@ Record each verdict with the item's command and `--by product-manager`, never `-
 
 ## Before `gh pr ready`
 
+0. Run `aidrian pr reviewed-head <n>`: green checks say nothing of whether the review covered this head, and ready says
+   it did. Exit 0: the review record certifies the pull request's head, `none_needed` included, so go on. Exit 2: no
+   review covered this head, or there is no record, so run a review round on it first. Exit 3: it stays a draft;
+   report the line.
 1. Run `aidrian pr product-feedback status <n> --json`. Exit 0: mark it ready as the flow says.
 2. Exit 2 with `reason` `not_rechecked`, so only fixes not re-checked are owed: run the `pr-product-feedback` skill on
    `<n>` with no `--full`. That is its re-check run: it walks only the fixed items and records each as confirmed or

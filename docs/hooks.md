@@ -1351,6 +1351,14 @@ hook. It reads the ready calls the ready hold reads, and decides in this order:
    and the draft was not just opened. The times are GitHub's; only the 30 seconds is read against this machine's clock, and
    an edit time ahead of it by more than that runs. A check that started after the change lifts the hold, and so does the
    end of the 30 seconds, for a project with no check that runs on an edit; the deny says when.
+5. With nothing else holding it, a draft whose review record on this machine holds a last finished review of another
+   commit than the head gh gives is held: ready says the review covered the head, and green checks do not show that.
+   The comparison is the head alone (`headProblem` in `lib/pr-auto-merge.mjs`), so a `none_needed` review of the head,
+   which the merge gate keeps for the Human under the same reason `review`, runs. No record, one it cannot read, or one
+   of another user runs: a person's ready in a project that runs no review engine is theirs. The deny names
+   `aidrian pr reviewed-head <n>`, the same comparison as a command, which exits 0 when the record certifies the head,
+   2 when it covers another or there is none, and 3 when a read fails. It is step 0 of the `pr-product-feedback`
+   skill's `references/in-a-flow.md` § Before `gh pr ready`, so the ready step reads it wherever this rule does not run.
 
 Every deny names the route: wait until every check reports, then mark it ready with `gh pr ready <n>` in a separate call.
 For a pending check the wait is `gh pr checks <n> --watch`. For a change no check has started since, and for an edit and a

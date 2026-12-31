@@ -9,20 +9,26 @@
 //   2. a check on the head whose run has not finished (queued, waiting, in progress) or a status that is pending or
 //      expected, from one `pr view` through the forge facade;
 //   3. a draft opened, or whose body or title changed, less than EDIT_WINDOW_MS ago, with no check started since: one
-//      GraphQL read for the edit times, only when nothing is pending.
+//      GraphQL read for the edit times, only when nothing is pending;
+//   4. a draft this machine's review record covers at another head than the one about to be readied (pr-auto-merge.mjs
+//      headProblem, which `aidrian pr reviewed-head` reads too), from the same view and the local record. No record holds
+//      nothing: a person's ready in a project that runs no review engine is theirs.
 // It lets the command run when it cannot read the call or the state: what the ready hold cannot read, a view or a read that
 // fails or passes the shared deadline (ready-hold.mjs deadlineForge), a pull request that is not a draft, an edit time
 // ahead of this clock by more than the window. The ready hold's override, `AIDRIAN_ALLOW_UNHELD_READY=1` in the hook's
-// own environment, lifts this hold too.
+// own environment, lifts this hold too. A record it cannot read, or one of another user, lets the command run.
 
+import { headProblem, scopedReview } from '../../pr-auto-merge.mjs';
 import { findProject } from '../../project.mjs';
+import { repoName } from '../../review-gate.mjs';
+import { recordProblem, withOwnRecords } from '../../review/state.mjs';
 import { walkCommands } from '../../shell-lex.mjs';
 import { deadlineForge, mayMarkReady, OVERRIDE, readReady } from './ready-hold.mjs';
 import { commandPath, readWords } from './review-request.mjs';
 
 // How long after an edit a check it re-queues may take to show. Past it, an edit that re-queued nothing holds nothing.
 export const EDIT_WINDOW_MS = 30_000;
-export const VIEW = 'url,number,isDraft,createdAt,statusCheckRollup';
+export const VIEW = 'url,number,isDraft,createdAt,statusCheckRollup,headRefOid';
 // The options of `gh pr edit` and `gh pr create` that take a value, so the words after them are read as gh reads them.
 const VALUES = new Set(['-t', '--title', '-b', '--body', '-F', '--body-file', '-B', '--base', '-H', '--head', '-m', '--milestone',
   '-a', '--assignee', '-l', '--label', '-p', '--project', '-r', '--reviewer', '-T', '--template', '-R', '--repo',
@@ -122,8 +128,27 @@ export function holdReason(view, forge, now, { elsewhere = false } = {}) {
   return unseen(edited) ? missingReason(n, edited.what, edited.at, ref) : null;
 }
 
+// The deny reason when the review record of the project at `folder`, or the session's at `cwd`, covers the draft `view`
+// at another head (headProblem), or null: with no record, or one it cannot read.
+function reviewReason(view, folder, cwd) {
+  const project = findProject(folder) ?? findProject(cwd);
+  const repo = repoName(view?.url ?? null);
+  const head = view?.headRefOid;
+  if (view?.isDraft !== true || !project || !repo || typeof head !== 'string' || !Number.isInteger(view.number)) return null;
+  try {
+    if (recordProblem(project, view.number)) return null;
+    const [state, refused] = withOwnRecords(() => scopedReview(project, { number: view.number, repo }));
+    const problem = !state || refused ? null : headProblem(state, head);
+    return problem && `Blocked: this marks pull request #${view.number} ready at ${head.slice(0, 7)}, and ${problem}. ` +
+      'Ready says the review covered the head, which green checks do not show. Run a review round on this head, then ' +
+      `\`aidrian pr reviewed-head ${view.number}\` until it exits 0, and mark it ready after that.`;
+  } catch {
+    return null;
+  }
+}
+
 // The deny reason for each ready call, { target, repo } at `folder`, read in turn under one deadline, or null.
-function judgeCalls(calls, seams) {
+function judgeCalls(calls, seams, cwd) {
   const forgeAt = deadlineForge(seams);
   const now = seams.now ?? Date.now;
   for (const { target, repo, folder } of calls) {
@@ -134,7 +159,7 @@ function judgeCalls(calls, seams) {
     } catch {
       continue;
     }
-    const reason = holdReason(view, forge, now, { elsewhere: Boolean(repo) || PULL_URL.test(String(target ?? '')) });
+    const reason = holdReason(view, forge, now, { elsewhere: Boolean(repo) || PULL_URL.test(String(target ?? '')) }) ?? reviewReason(view, folder, cwd);
     if (reason) return reason;
   }
   return null;
@@ -152,7 +177,7 @@ export function check(command, { cwd = process.cwd(), env = process.env, ...seam
   if (!readies.length) return null;
   if (!findProject(cwd) && !readies.some(({ folder }) => findProject(folder))) return null;
   if (entries.some((entry) => editsText(entry.invocation))) return SAME_COMMAND_REASON;
-  return judgeCalls(readies, seams);
+  return judgeCalls(readies, seams, cwd);
 }
 
 // The deny reason for one MCP call that marks ready, `given` as { owner, repo, pullNumber, draft, title?, body? }, or null.
@@ -162,5 +187,5 @@ export function checkMcp(given, { cwd = process.cwd(), env = process.env, ...sea
   if (!(Number.isInteger(n) && n > 0)) return null;
   if (typeof given.title === 'string' || typeof given.body === 'string') return SAME_COMMAND_REASON;
   const repo = typeof given.owner === 'string' && typeof given.repo === 'string' ? `${given.owner}/${given.repo}` : null;
-  return judgeCalls([{ target: String(n), repo, folder: cwd }], seams);
+  return judgeCalls([{ target: String(n), repo, folder: cwd }], seams, cwd);
 }

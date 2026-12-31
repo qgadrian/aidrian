@@ -14,6 +14,8 @@ import test from 'node:test';
 import { runGh } from '../plugins/aidrian/lib/forges/github-cli.mjs';
 import { createGithubForge } from '../plugins/aidrian/lib/forges/github.mjs';
 import { runReadyWait } from '../plugins/aidrian/lib/pr-ready-wait.mjs';
+import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { check, checkMcp, EDIT_WINDOW_MS, SAME_COMMAND_REASON } from '../plugins/aidrian/lib/rules/github/ready-checks.mjs';
 import { OVERRIDE } from '../plugins/aidrian/lib/rules/github/ready-hold.mjs';
 import { answer, URL7 } from './fixtures/ready-checks/gh.mjs';
@@ -162,6 +164,32 @@ test('the hold lets the command run when it cannot read the checks, with no draf
   const late = seam({ view: draft([run('CI', at(-1), 'IN_PROGRESS')]) });
   assert.equal(check('gh pr ready 7', { cwd: dir, env: {}, forge: late.forge, now: () => NOW, startedAt: NOW - 5_000 }), null);
   assert.equal(late.calls.length, 0);
+});
+
+// Lesson a6361b08: a lane marked a draft ready on green checks three commits past the head its review record covered.
+test('a draft whose review record covers another head is held, and one it covers, none_needed included, or with no record runs', (t) => {
+  const dir = repo(t);
+  const HEAD = 'a'.repeat(40);
+  const OLD = 'b'.repeat(40);
+  const record = (status, head) => {
+    const state = emptyState(7, 'acme/notes');
+    state.rounds.push({ head });
+    state.outcome = { status, head, at: '2026-11-11T11:00:00.000Z' };
+    writeLocalState(projectAt(dir), state);
+  };
+  const view = draft(GREEN, { headRefOid: HEAD });
+  assert.equal(judge(dir, { view, edits: {} }).reason, null, 'no record: a person\'s ready is theirs');
+  record('extension_check', OLD);
+  const held = judge(dir, { view, edits: {} }).reason;
+  assert.match(held ?? '', /^Blocked: this marks pull request #7 ready at aaaaaaa, and the last review covered bbbbbbb, not head aaaaaaa/u);
+  assert.ok(held.includes('`aidrian pr reviewed-head 7`'), held);
+  const mcp = checkMcp({ owner: 'acme', repo: 'notes', pullNumber: 7, draft: false }, { cwd: dir, env: {}, forge: seam({ view, edits: {} }).forge, now: () => NOW });
+  assert.equal(mcp, held, 'the MCP form is held the same');
+  record('none_needed', HEAD);
+  assert.equal(judge(dir, { view, edits: {} }).reason, null, 'none_needed on the head is a covered head');
+  record('received', HEAD);
+  assert.equal(judge(dir, { view, edits: {} }).reason, null);
+  assert.equal(judge(dir, { view: { ...view, isDraft: false }, edits: {} }).reason, null, 'not a draft');
 });
 
 test('the MCP form holds draft false while a check is pending, and refuses a body edit in the same call', (t) => {

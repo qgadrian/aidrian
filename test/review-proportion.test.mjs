@@ -7,7 +7,7 @@ import test from 'node:test';
 
 import { EXIT } from '../plugins/aidrian/lib/review/run.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { returnedLoops } from '../plugins/aidrian/lib/review/proportion.mjs';
+import { proportionOf, returnedLoops } from '../plugins/aidrian/lib/review/proportion.mjs';
 import { repo, finding, scripted, found, summaryOf } from './review-run-fixture.mjs';
 
 const baseConfig = { version: 1, github: { maxReviewRounds: 6, extraRounds: 'off' } };
@@ -101,4 +101,16 @@ test('a finding outside the files the pull request first changed is reported as 
   assert.deepEqual([second.status, second.proportion.raised], ['fix_required', []]);
   assert.equal(second.proportion.signals.drifting, true, 'drifting is carried for the session to see');
   assert.equal(second.proportion.signals.converging, false, 'and so is converging');
+});
+
+test('bloating is raised past half of the change, as § Proportion says, below the extra-round floor too', () => {
+  const at = (round, fix) => ({ round, head: `h${round}`, open: 1, findings: [{ title: 'x', file: 'src/app.js', line: 1 }], fix });
+  const read = (added) => proportionOf({
+    state: { rounds: [{}, {}] },
+    planHistory: () => ({ rounds: [at(1, { added, code_added: added, removed: 0, files: ['src/app.js'] }), at(2, null)], originalFiles: ['src/app.js'], originalCodeAdded: 40 }),
+  });
+  const past = read(21);
+  assert.equal(past.signals.bloating, false, 'the judge\'s floor keeps its own signal down');
+  assert.deepEqual(past.raised, ['bloating'], '21 of 40 lines is past half');
+  assert.deepEqual(read(20).raised, [], 'half itself is not past it');
 });

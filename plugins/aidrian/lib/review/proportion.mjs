@@ -5,8 +5,8 @@
 //
 //   - The signals are the extension judge's (lib/review/extension.mjs signals), read from the same round history
 //     (buildHistory), on every round, not only at the round cap.
-//   - `raised` names § Proportion's two conditions this round meets: `bloating`, the fixes past half of what the pull
-//     request first added and past BLOAT_MIN_LINES (extension.mjs), so a small change never raises it, and `looping`, but only for a finding back at a spot already fixed (returnedLoops),
+//   - `raised` names § Proportion's two conditions this round meets: `bloating`, the fixes past half of the code the
+//     pull request first added, § Proportion's threshold alone (pastHalf), and `looping`, but only for a finding back at a spot already fixed (returnedLoops),
 //     § Proportion's own words: one an itemized round between its two sightings reported as gone. A finding every
 //     round still reports is open work the review has not closed; the signal is reported and `raised` leaves it out.
 //     `converging` and `drifting` are reported beside them and never raised.
@@ -37,6 +37,12 @@ export function returnedLoops(rounds, loops = []) {
     && !round.findings.some((each) => twinMatch(loop, each))));
 }
 
+// § Proportion's own threshold: the fixes past half of the code the pull request first added. The extension judge's
+// `bloating` also needs BLOAT_MIN_LINES, its floor for the cap; `raised` keeps to the rule the session follows, so the
+// two never disagree on a small change. Unmeasured growth raises nothing.
+const pastHalf = (bloat) => Number.isInteger(bloat?.fix_added) && Number.isInteger(bloat?.original_added)
+  && bloat.fix_added * 2 > bloat.original_added;
+
 // § Proportion's reading of the round history for a `fix_required` round, as the result's `proportion`, or null when
 // there is nothing to read yet (fewer than MIN_ROUNDS rounds). `s` is the step context: its state and round history.
 export function proportionOf(s) {
@@ -47,7 +53,7 @@ export function proportionOf(s) {
   const history = planHistory();
   const read = signals(history);
   const returned = returnedLoops(history.rounds, read.evidence.looping);
-  const raised = { looping: read.looping === true && returned.length > 0, bloating: read.bloating === true };
+  const raised = { looping: read.looping === true && returned.length > 0, bloating: pastHalf(read.evidence.bloating) };
   return {
     signals: Object.fromEntries([...RAISED, ...REPORTED].sort().map((name) => [name, read[name]])),
     unknown: read.unknown,

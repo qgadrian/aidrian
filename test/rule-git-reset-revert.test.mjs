@@ -47,6 +47,31 @@ test('denies a soft or mixed reset to a base that moved past the branch, and all
   assert.deepEqual(calls, [], 'a reset that keeps no files, names no commit, or follows a HEAD move reads no ancestry');
 });
 
+test('a fetch earlier on the line refuses the reset, and a reset or checkout of paths does not stand for a HEAD move', () => {
+  const { calls, git } = movedBase();
+  const run = (command) => check(command, { cwd: REPO, env: {}, git });
+  // Read before the fetch, `old` is an ancestor; the fetch can move it past HEAD before the reset runs.
+  assert.match(run('git fetch origin && git reset --soft old') ?? '', /^Blocked: `git reset --soft old` runs after a fetch on the same line/u);
+  assert.match(run('git fetch && git reset base') ?? '', /Run the fetch on its own first/u);
+  assert.equal(run('git fetch && git rebase base && git reset --soft base'), null, 'a rebase after the fetch still moves HEAD');
+  assert.equal(run('git fetch && git reset --hard base'), null);
+  calls.length = 0;
+  for (const before of ['git reset -- a', 'git reset base a', 'git reset', 'git checkout -- a']) {
+    assert.match(run(`${before} && git reset --soft base`) ?? '', /^Blocked: `git reset --soft base` moves the branch/u, before);
+  }
+  assert.equal(calls.length, 4, 'each reset after a path form read its ancestry');
+  assert.equal(run('git checkout main && git reset --soft base'), null, 'a checkout of a branch moves HEAD');
+});
+
+test('the refusal quotes a ref the shell would read, in every command it suggests', () => {
+  const git = () => ({ status: 1, stdout: '', stderr: '' });
+  const message = check("git reset --soft 'origin/a;b$(x)'", { cwd: REPO, env: {}, git }) ?? '';
+  const quoted = "'origin/a;b$(x)'";
+  assert.ok(message.includes(`\`git reset --soft ${quoted}\``) && message.includes(`\`git rebase ${quoted}\``), message);
+  assert.doesNotMatch(message.replaceAll(quoted, ''), /a;b/u);
+  assert.match(check('git reset --soft origin/main', { cwd: REPO, env: {}, git }) ?? '', /`git rebase origin\/main`/u);
+});
+
 test('runs no git for a command with no reset', () => {
   const git = () => assert.fail('git ran');
   assert.equal(check('git status && npm test', { cwd: '/', env: {}, git }), null);

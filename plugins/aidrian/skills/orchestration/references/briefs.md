@@ -35,8 +35,7 @@ Handoff file: `/abs/state/dispatch/<branch>-<slice>-<agent>.json`
 The marker line holds only the path, because the marker names the first word after `Handoff file:`, or a backtick-quoted
 value there: an instruction written there, as in `Handoff file: write your handoff to <path>`, names the path `write`.
 The backticks keep a state folder with a space in its name whole; unquoted, the path would end at that space.
-Leave them out only when the path itself holds a backtick, as a branch name may: an unquoted path stops only at whitespace,
-so it needs a path with none. No marker can hold a path with both, so pick a branch name without a backtick.
+The quoted form ends at the first backtick, so keep backticks out of branch and folder names.
 An agent that read the marker as a file to open reported it absent from disk and worked from the prompt instead, which
 costs a read and a round of doubt.
 The agent writes its handoff there, then sends a short summary. On Claude Code the stop hook fills only that file when

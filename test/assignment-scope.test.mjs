@@ -134,15 +134,9 @@ test('the brief guide`s handoff templates keep a state folder holding a space wh
     const paths = handoffMarkers(filled);
     assert.equal(paths.length, 1, filled);
     assert.ok(paths[0].startsWith(`${state}/dispatch/`) && paths[0].endsWith('.json'), `${filled} parses as ${paths[0]}`);
-    // A branch with a backtick goes unquoted, as the guide says: the whole path still parses.
-    const bare = filled.replace(state, '/abs/state').replace(/`([^`]+)`/u, '$1').replace('<branch>', 'fix-a`b');
-    assert.match(handoffMarkers(bare)[0] ?? '', /fix-a`b-<slice>-<agent>\.json$/u, bare);
+    // The limit the guide states: a backtick in the path ends the quoted value there.
+    assert.notEqual(handoffMarkers(filled.replace('<branch>', 'fix-a`b'))[0], paths[0].replace('<branch>', 'fix-a`b'));
   }
-  assert.match(section, /Leave them out only when the path itself holds a backtick.*unquoted path stops only at whitespace/u);
-  // The case the guide says no form can write: a path with both a space and a backtick, quoted or not.
-  const both = `${state}/dispatch/fix-a\`b.json`;
-  assert.ok(![`Handoff file: \`${both}\``, `Handoff file: ${both}`].some((line) => handoffMarkers(line)[0] === both));
-  assert.match(section, /No marker can hold a path with both, so pick a branch name without a backtick/u);
 });
 
 // Pins the strict parser: unquoted prose after the marker gives its first word as the path, never skipped to find one.

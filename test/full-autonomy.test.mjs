@@ -6,7 +6,7 @@
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -235,15 +235,23 @@ test('a subagent may not set the full autonomy switch in the local file; other l
     ['Write', { file_path: LOCAL, content: on }],
     ['Edit', { file_path: LOCAL, old_string: '"enabled":false', new_string: '"enabled":true' }],
     ['Bash', { command: `echo '${on}' > ${LOCAL}` }],
-    ['apply_patch', { command: patch('-  "autonomy": { "full": { "enabled": false } }', '+  "autonomy": { "full": { "enabled": true } }') }],
-    ['apply_patch', { command: patch('   "autonomy": {', '     "full": {', '-      "enabled": false', '+      "enabled": true') }],
   ]) {
     const denied = machineSwitchWriteDenial(subagent(tool, toolInput), project, config);
     assert.ok(denied, `${tool}: ${JSON.stringify(toolInput)}`);
-    // A value on its own line is refused under the first switch whose shape it matches, as the waiver's is.
-    const named = tool !== 'Bash' && !toolInput.command?.includes('"enabled": false\n');
-    if (named) assert.match(denied.reason, /sets autonomy\.full in \.aidrian\.local\.json, and only the main session may let a recorded agent verdict or a filed issue stand in for the Human/u);
+    if (tool !== 'Bash') assert.match(denied.reason, /sets autonomy\.full in \.aidrian\.local\.json, and only the main session may let a recorded agent verdict or a filed issue stand in for the Human/u);
   }
+  // A patch is replayed on the file as written, so each is given the file in the shape its lines edit.
+  const file = path.join(r.dir, LOCAL);
+  const written = readFileSync(file, 'utf8');
+  for (const [text, lines] of [
+    ['{\n  "names": { "human": "x" },\n  "autonomy": { "full": { "enabled": false } }\n}\n', ['-  "autonomy": { "full": { "enabled": false } }', '+  "autonomy": { "full": { "enabled": true } }']],
+    [`${JSON.stringify({ names: { human: 'x' }, ...OFF }, null, 2)}\n`, ['   "autonomy": {', '     "full": {', '-      "enabled": false', '+      "enabled": true']],
+  ]) {
+    writeFileSync(file, text);
+    const denied = machineSwitchWriteDenial(subagent('apply_patch', { command: patch(...lines) }), project, config);
+    assert.match(denied?.reason ?? '', /sets autonomy\.full in \.aidrian\.local\.json, and only the main session may let a recorded agent verdict or a filed issue stand in for the Human/u, JSON.stringify(lines));
+  }
+  writeFileSync(file, written);
   assert.equal(machineSwitchWriteDenial(subagent('Edit', { file_path: LOCAL, old_string: '"human":"x"', new_string: '"human":"y"' }), project, config), null, 'another key');
   const { agent_id: _id, agent_type: _type, ...main } = subagent('Write', { file_path: LOCAL, content: on });
   assert.equal(machineSwitchWriteDenial(main, project, config), null, 'the main session may');

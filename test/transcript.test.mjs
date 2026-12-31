@@ -622,7 +622,8 @@ test('turnActions reads a filing`s pull request, class, and repository, and keep
   const route = { kind: 'file-residuals', command: 'aidrian pr file-residuals 1450 --brief' };
   const refusal = JSON.stringify({ effective: false, reason: 'review', why: 'held', pr: 1450, repo: 'Acme/Notes', route });
   assert.deepEqual(actions(run('g1', 'aidrian pr auto-merge 1450 --check --json', `Exit code 1\n${refusal}`, true)),
-    [{ kind: 'gate', pr: 1450, path: null, route: { ...route, repo: 'acme/notes' } }], 'the route keeps the gate`s repository');
+    [{ kind: 'gate', pr: 1450, path: null, route: { kind: 'file-residuals', security: false, repo: 'acme/notes', named: null, head: null } }],
+    'the route keeps the gate`s repository and its checked fields, never its command');
   const pass = JSON.stringify({ effective: true, reason: null, why: null, pr: 1450 });
   assert.deepEqual(actions(run('p1', 'git push && aidrian pr auto-merge 1450 --check --json', pass)).map(({ kind }) => kind), ['push', 'gate'], 'a push before the gate');
   assert.deepEqual(actions(run('p1', 'aidrian pr auto-merge 1450 --check --json && git push', pass)).map(({ kind }) => kind), ['gate', 'push'], 'a push after the gate');

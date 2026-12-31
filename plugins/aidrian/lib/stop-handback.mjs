@@ -255,21 +255,25 @@ function unfiled(actions) {
 
 // Whether a filing that ran (lib/transcript-actions.mjs turnActions) is the one `route` asks for: its kind, for
 // `file-residuals` its class (`--security` or not), and its repository. The pull request number is matched by the caller.
-// A filing that names no `--repo` files in the checkout's own repository, which is the route's when its command names
-// none (remotes.mjs repoFlag); one that names a repository files there, matched to the gate's `repo`; one whose
+// A filing that names no `--repo` files in the checkout's own repository, which is the route's when its command named
+// none (`named` null; remotes.mjs repoFlag); one that names a repository files there, matched to the gate's `repo`; one whose
 // `--repo` this cannot read (`repo` undefined) is none.
-const ROUTE_REPO = / --repo (\S+)/u;
 function filesRoute({ filing, security, repo }, route) {
   if (!route || route.kind !== filing || repo === undefined) return false;
-  if (filing === 'file-residuals' && security !== / --security(?: |$)/u.test(route.command)) return false;
-  return repo === null ? !ROUTE_REPO.test(route.command) : typeof route.repo === 'string' && repo === route.repo;
+  if (filing === 'file-residuals' && security !== route.security) return false;
+  return repo === null ? route.named === null : typeof route.repo === 'string' && repo === route.repo;
 }
+
+// The command a route asks for, built from its checked fields and the pull request's number alone, never from text the
+// call printed: the gate's own form (pr-auto-merge.mjs), with `<issue>`, and `<head>` when no full SHA was given.
+const routeCommand = (pr, { kind, security, named, head }) => `aidrian pr ${kind} ${pr}` +
+  (kind === 'file-residuals' ? `${security ? ' --security' : ''} --brief` : ` --issue <issue> --head ${head ?? '<head>'}`) + (named ? ` --repo ${named}` : '');
 
 // What follows MERGE_HAND_BACK_LEAD and the number in the reason for a held residual whose route did not run, by which
 // unfiled knows its own send-back.
 const ROUTE_TAIL = ' for findings it holds';
-const routeReason = ([pr, { command }], human) =>
-  `${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}, and gave the route that files them, ${quoteData(command)}, which this turn did not run, ` +
+const routeReason = ([pr, route], human) =>
+  `${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}, and gave the route that files them, \`${routeCommand(pr, route)}\`, which this turn did not run, ` +
   `and no fix was pushed after it. ${human} is the last resort for this merge, not the next step: fix each finding and run ` +
   'another review round, or run that route so the gate can pass, as the `orchestration` skill\'s ' +
   '`references/review-rules.md` § Disposition actions says. Hand the merge over only when neither can clear it, and say why. Then end the turn again.';

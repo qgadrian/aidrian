@@ -3293,7 +3293,10 @@ earlier in the turn, is read there as well.
 <a id="merge-hand-back-route"></a>**A filing route not taken.** The same check sends back, once a pull request, a turn
 whose gate refused under `--json` with a `route` of kind `file-residuals` or `file-findings`, which files what holds the
 merge, when the turn after that refusal neither ran that filing nor pushed. Such a session handed the Human a
-merge it could still clear. The reason names the route's command, quoted as data, and the rule it keeps:
+merge it could still clear. The reason names the route's command, built from the route's checked fields alone (its
+kind, the pull request's number, `--security`, an owner/name `--repo`, and a full-SHA `--head`) and never copied from
+the output, since a call's output can hold another command's line. A `--repo` that is no owner/name gives no route.
+It also names the rule it keeps:
 the `orchestration` skill's `references/review-rules.md` § Disposition actions, where fixing and another round, or the
 filing route, come first and the hand-over last.
 

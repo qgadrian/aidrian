@@ -69,6 +69,27 @@ function hasRef(ref, root, git) {
 // A value read from config passes this before it is built into a ref or given to a command.
 const REMOTE_NAME = /^[A-Za-z0-9_.][A-Za-z0-9._/-]*$/u;
 
+// Every value of `git config --get-all <key>` in `root`: the list, `null` when the key is unset, which git answers with
+// exit 1, and `undefined` when git did not answer at all. A key holding several values, as a remote's refspecs do, is
+// read whole rather than by its last.
+function configValues(key, root, git) {
+  const read = git(['config', '--get-all', key], root, READ);
+  if (read.status !== 0) return read.status === 1 ? null : undefined;
+  return read.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+}
+
+// Whether a remote fetches branches into the tracking namespace of its own name, which is what makes
+// `refs/remotes/<remote>/<branch>` the ref a push to it shows up in. Unset is git's own
+// `+refs/heads/*:refs/remotes/<remote>/*`, so it holds; a `remote.<name>.fetch` that maps `refs/heads/*` anywhere else
+// does not, and one that maps it nowhere leaves this view no namespace to read. `null` when the read gave no answer.
+function fetchesIntoItsOwn(remote, root, git) {
+  const values = configValues(`remote.${remote}.fetch`, root, git);
+  if (values === undefined) return null;
+  if (values === null) return true;
+  const branchSpecs = values.filter((spec) => spec.replace(/^\+/u, '').startsWith('refs/heads/*:'));
+  return branchSpecs.length === 1 && branchSpecs[0].endsWith(`:refs/remotes/${remote}/*`);
+}
+
 // One `git config --get <key>` in `root`: its value, `null` when the key is unset, which git answers with exit 1, and
 // `undefined` when git did not answer at all, which is no reading that the key is unset. A key is built from a branch
 // name the ref-name check already passed, so no text reaches git as an option.
@@ -132,12 +153,13 @@ function pushBranch(branch, root, git) {
 // `applies` false when there is no such folder, as a removed worktree leaves. `--no-optional-locks`, because this folder
 // is another agent's live worktree: a plain `git status` may take the index lock to write refreshed stat data, and this
 // report writes nothing (`lib/main-commits.mjs` reads the shared main checkout the same way).
-// `--untracked-files=normal` is given rather than left to the default: `status.showUntrackedFiles=no` in any config
-// would otherwise answer "clean" for a checkout whose only work is the files an agent has just written, which is the
+// `--untracked-files=normal` and `--ignore-submodules=none` are given rather than left to the default:
+// `status.showUntrackedFiles=no` and `submodule.<name>.ignore=all` are presentation settings, and either would answer
+// "clean" for a checkout whose only work is files an agent has just written or a submodule it changed, which is the
 // one kind of unlanded work this view exists to find.
 function dirtyTree(cwd, git) {
   if (typeof cwd !== 'string' || !existsSync(cwd)) return { dirty: null, applies: false };
-  const read = git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], cwd, READ);
+  const read = git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'], cwd, READ);
   return { dirty: read.status === 0 ? read.stdout.trim() !== '' : null, applies: true };
 }
 
@@ -178,7 +200,9 @@ export function branchReader(project, { git = runGit, base } = {}) {
     // checkout no longer holds is no reason to call its repository this one's.
     const destination = repo === null ? null : pushDestination(branch, root, git);
     const foreign = destination !== null && !destination.failed && destination.repo !== repo;
-    const unreadable = failedTree || Boolean(destination?.failed);
+    // A destination read short of either its repository or its ref leaves the branch unread; which of the two it was
+    // decides `foreign` alone, just above.
+    const unreadable = failedTree || Boolean(destination?.failed) || Boolean(destination?.refUnread);
     if (local !== true || foreign) {
       // Nothing of a remote this checkout's refs do not answer for, and nothing of a branch that is not here: the base
       // comparison needs a local branch too.
@@ -190,22 +214,30 @@ export function branchReader(project, { git = runGit, base } = {}) {
   };
 }
 
-// Where a branch pushes, and to which repository: `{ ref, repo, failed }`. `ref` is the remote-tracking ref of its push
-// remote (pushRemote), or null where there is none to compare — a remote that maps its branches by a refspec of its
-// own, whose ref may be another branch's, and a setting no read answered. `repo` is that remote's own repository, and
-// `failed` says the repository itself could not be read, which is never a repository of its own and never a reading
-// that the branch belongs elsewhere. The two are apart because a refspec hides the ref and not the repository: such an
-// artifact is still judged foreign or not, while what it pushed stays unread.
+// Where a branch pushes, and to which repository: `{ ref, repo, failed, refUnread }`. `ref` is the remote-tracking ref
+// its push lands in, or null where there is none to compare. `repo` is that remote's own repository and `failed` says
+// the repository itself could not be read; `refUnread` says the ref could not be settled, for any of the reasons
+// destinationUnread names. **The two are apart on purpose**: a refspec, a fetch mapping or an unresolved landing branch
+// hides the ref and not the repository, so such an artifact is still judged foreign or not from a repository that was
+// read, while what it pushed stays unread.
 function pushDestination(branch, root, git) {
   const name = pushRemote(branch, root, git);
   if (name === null) return { ref: null, repo: null, failed: true };
   const mapped = mapsItsOwnRefs(name, root, git);
-  const landing = mapped === false ? pushBranch(branch, root, git) : null;
+  const fetched = mapped === false ? fetchesIntoItsOwn(name, root, git) : null;
+  const landing = fetched === true ? pushBranch(branch, root, git) : null;
   const { repo, failed } = remoteRepository(name, root, git);
   // A refspec read that gave no answer, and a destination branch no configuration resolves, are failed reads of their
   // own, and reach `failed` rather than `ref` alone: a branch this checkout no longer holds never reaches the remote
   // reads, so only `failed` carries them there.
-  return { ref: landing === null ? null : `refs/remotes/${name}/${landing}`, repo, failed: failed || mapped === null || (mapped === false && landing === null) };
+  return { ref: landing === null ? null : `refs/remotes/${name}/${landing}`, repo, failed, refUnread: destinationUnread({ mapped, fetched, landing }) };
+}
+
+// Which of a destination's reads leave it unread: a refspec read or a fetch-mapping read that gave no answer, a remote
+// that maps its own push or fetch refs, and a landing branch no configuration resolves. Each of them means this view
+// has no ref to count against, which is a read short rather than a branch with nothing pushed.
+function destinationUnread({ mapped, fetched, landing }) {
+  return mapped !== false || fetched !== true || landing === null;
 }
 
 // What the remote and the base say about a branch this checkout holds: `{ pushed, unpushed, behind, foreign, failed }`.
@@ -218,7 +250,7 @@ function remoteFacts({ branch, destination, root, git, base }) {
   const behind = base ? countCommits(`${head}..${base}`, root, git) : null;
   const where = destination ?? pushDestination(branch, root, git);
   const remote = where.ref;
-  if (where.failed || remote === null) return { pushed: null, unpushed: null, behind, foreign: false, failed: true };
+  if (where.failed || where.refUnread || remote === null) return { pushed: null, unpushed: null, behind, foreign: false, failed: true };
   const pushed = hasRef(remote, root, git);
   // With no remote branch of that name, every commit the branch holds past the base is unpushed.
   const range = pushed === true ? `${remote}..${head}` : base && `${base}..${head}`;

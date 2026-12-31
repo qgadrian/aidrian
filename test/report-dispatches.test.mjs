@@ -325,8 +325,9 @@ const gitReader = (answers) => {
   const git = (args) => {
     const line = args.join(' ');
     calls.push(line);
-    // A setting no case gives a value for is unset, as git answers for a key it has nothing for.
-    return answers(line) ?? REMOTES[line] ?? (line.startsWith('config --get ') ? UNSET : { status: 128, stdout: '', stderr: 'no answer' });
+    // A setting no case gives a value for is unset, as git answers for a key it has nothing for — including a remote's
+    // fetch refspec, whose unset state is git's own `+refs/heads/*:refs/remotes/<remote>/*`.
+    return answers(line) ?? REMOTES[line] ?? (line.startsWith('config --get') ? UNSET : { status: 128, stdout: '', stderr: 'no answer' });
   };
   return { calls, read: branchReader({ root: '/repo' }, { git, base: 'ba5e' }) };
 };
@@ -336,7 +337,7 @@ const saysNone = { status: 1, stdout: '', stderr: '' };
 // A branch that is here and on origin, with no push setting of its own: what nearly every branch answers.
 const refsOf = (branch) => (line) => {
   if (line.endsWith(`refs/heads/${branch}^{commit}`) || line.endsWith(`refs/remotes/origin/${branch}^{commit}`)) return says('c0ffee');
-  return line.startsWith('config --get ') ? UNSET : null;
+  return line.startsWith('config --get') ? UNSET : null;
 };
 
 test('the git reader counts what the remote lacks one way and what the base holds the other', () => {
@@ -479,7 +480,7 @@ test('a commit count or a worktree status git did not answer is a failed read, n
   const broken = {
     'rev-list --count refs/remotes/origin/fix/one..refs/heads/fix/one': 'unpushed',
     'rev-list --count refs/heads/fix/one..ba5e': 'behind',
-    '--no-optional-locks status --porcelain --untracked-files=normal': 'dirty',
+    '--no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none': 'dirty',
   };
   for (const [line, field] of Object.entries(broken)) {
     const { read } = gitReader((asked) => (asked === line ? { status: 128, stdout: '', stderr: 'fatal' } : refsOf('fix/one')(asked) ?? says('0\n')));
@@ -489,14 +490,16 @@ test('a commit count or a worktree status git did not answer is a failed read, n
   }
 });
 
-test('the worktree status takes no optional lock and asks for untracked files by name', () => {
+test('the worktree status takes no optional lock and asks for every change a setting could hide', () => {
   const here = new URL('.', import.meta.url).pathname;
   const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
   read({ branch: 'fix/one', cwd: here });
   // No optional lock, because the folder is another agent's live worktree; untracked files by name, because
   // `status.showUntrackedFiles=no` in any config would otherwise call a checkout of just-written files clean.
-  assert.ok(calls.includes('--no-optional-locks status --porcelain --untracked-files=normal'), calls.join('; '));
-  assert.ok(!calls.some((line) => /^(--no-optional-locks )?status --porcelain$/u.test(line)), calls.join('; '));
+  // No optional lock, untracked files by name, and submodules by name: `status.showUntrackedFiles=no` and
+  // `submodule.<name>.ignore=all` are presentation settings that would otherwise call a checkout of unlanded work clean.
+  assert.ok(calls.includes('--no-optional-locks status --porcelain --untracked-files=normal --ignore-submodules=none'), calls.join('; '));
+  assert.ok(!calls.some((line) => /^(--no-optional-locks )?status --porcelain( --untracked-files=normal)?$/u.test(line)), calls.join('; '));
 });
 
 // What the orchestration skill's briefs reference promises a dispatcher, derived from the view rather than from the
@@ -726,6 +729,7 @@ test('a remote with a refspec of its own still says which repository an artifact
     'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
     'config --get branch.fix/one.pushRemote': says('fork\n'),
     'config --get remote.fork.push': says('refs/heads/*:refs/heads/mirror/*\n'),
+    'config --get-all remote.fork.fetch': UNSET,
     'remote get-url --push fork': says('https://github.com/someone/fork.git\n'),
     'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
   }[line] ?? null));
@@ -783,4 +787,33 @@ test('a push whose destination branch no configuration resolves is unread, never
 test('a branch whose merge setting names something git would refuse as a branch is unread', () => {
   const { read } = gitReader(upstreamPush('refs/heads/fix/one\u200b'));
   assert.equal(read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' }).failed, true);
+});
+
+test('a remote that fetches branches into another namespace leaves its ref unread, not unpushed', () => {
+  // `remote.origin.fetch` decides which tracking ref a push shows up in; with branches mapped elsewhere, the ref of
+  // the remote's own name holds nothing, and counting against it reported pushed work as stranded.
+  const mapped = (spec) => (line) => ({
+    'rev-parse --verify --quiet refs/heads/fix/one^{commit}': says('c0ffee'),
+    'config --get-all remote.origin.fetch': spec === null ? UNSET : says(spec),
+    'rev-parse --verify --quiet refs/remotes/origin/fix/one^{commit}': saysNone,
+    'rev-list --count ba5e..refs/heads/fix/one': says('1\n'),
+    'rev-list --count refs/heads/fix/one..ba5e': says('0\n'),
+  }[line] ?? null);
+  const elsewhere = gitReader(mapped('+refs/heads/*:refs/remotes/custom/*\n')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([elsewhere.pushed, elsewhere.unpushed, elsewhere.failed, elsewhere.foreign], [null, null, true, false]);
+  // Git's own mapping, written out or left unset, keeps the ref this view reads.
+  for (const spec of [null, '+refs/heads/*:refs/remotes/origin/*\n']) {
+    const own = gitReader(mapped(spec)).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+    assert.deepEqual([own.pushed, own.unpushed, own.failed], [false, 1, false], String(spec));
+  }
+  // A remote that maps `refs/heads/*` nowhere at all leaves this view no namespace to read.
+  const none = gitReader(mapped('+refs/tags/*:refs/tags/*\n')).read({ branch: 'fix/one', cwd: null, repo: 'github.com/owner/name' });
+  assert.deepEqual([none.pushed, none.failed], [null, true]);
+});
+
+test('a status setting cannot hide a submodule an agent changed', () => {
+  const here = new URL('.', import.meta.url).pathname;
+  const { calls, read } = gitReader((line) => refsOf('fix/one')(line) ?? says('0\n'));
+  read({ branch: 'fix/one', cwd: here });
+  assert.ok(calls.some((line) => line.includes('--ignore-submodules=none')), calls.join('; '));
 });

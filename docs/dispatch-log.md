@@ -607,9 +607,11 @@ line counts them all.
   `tracking`, which push to the branch whose changes this one integrates and whose name may differ. A remote that maps
   its branches by a refspec of its own, `remote.<name>.push`, has its ref left alone, since this view applies no
   refspec: its repository is read all the same, so such an artifact is still judged foreign or not, and what the branch
-  pushed stays unread. So is a destination branch no configuration resolves, as under `nothing`, and a refspec read
-  that gave no answer — which reaches a branch this checkout no longer holds as well, since such a branch never reaches
-  the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+  pushed stays unread, while its repository is read all the same, so the artifact is still judged foreign or not. So is
+  a remote whose `remote.<name>.fetch` maps `refs/heads/*` outside the tracking namespace of its own name, or nowhere,
+  since that mapping is what decides which ref a push shows up in; a destination branch no configuration resolves, as
+  under `nothing`; and a read of any of those that gave no answer — which reaches a branch this checkout no longer
+  holds as well, since such a branch never reaches the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
 - An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
   repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
   repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —
@@ -637,7 +639,7 @@ newline. The ledger carries only what its own writer could record
 dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
 A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
 `unpushed` until it is cleaned up; its pull request line says `merged` beside it.
-Five residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
+Six residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
 same `null` a branch with no pull request gives, so such a branch's draft state reads as none rather than unread;
 telling the two apart is the adapter's to do, in the call that keeps the partial answer. A branch checked out in two
 places at once, which git takes only with a forced checkout, is read in one of them, so work in the other is not read.

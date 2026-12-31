@@ -261,7 +261,22 @@ export default {
   // with that one as `raw_tool_name`, but rawToolName keeps the standard one, since a name alone cannot be read back.
   nativeToolName: (standard) => NATIVE_NAMES[standard] ?? mcpToolName(standard) ?? standard,
   rawToolName: (standard) => RAW_NAMES[standard] ?? standard,
-  toolResponse: responseObjects,
+  // An MCP call's result, direct or inside Code Mode, is `{ output, content }` (OpenCode 2.7.0). `output` is the
+  // server's structuredContent when it sent one, its only top-level name; an MCP app's answer also keeps it at
+  // `metadata.mcpApp.structuredContent`. Without it, `output` is the text blocks joined by newlines: null when that
+  // text is empty, and, when the tool declares no output schema and the text starts with `{` or `[`, parsed as JSON or
+  // left as the string when that fails. So an object `output` alone does not show the server sent structuredContent.
+  // `content` is the blocks, whose text need not be JSON (test/fixtures/hosts/opencode/tracker-read-structured.json
+  // shows structured `output` beside plain text). The candidates run: the result, `output` when it is a non-array
+  // object, then the first text block that parses, only when that value is a non-array object, as Codex's
+  // structuredContent does. Each caller picks among them its own way: the workspace reader takes the first with a
+  // usable value, so `output` wins only when it holds the field (opencode-adapter.test.mjs, the conflicting workspaces
+  // case), and the issue-text reader keeps the later of two equally complete reads of one issue
+  // (project-issue-text.test.mjs, the later of equals).
+  toolResponse(response) {
+    const [direct, ...rest] = responseObjects(response);
+    return [direct, ...(isObject(direct?.output) ? [direct.output] : []), ...rest].filter(Boolean);
+  },
   // A shell call's result, `{ output: { output, exitCode }, content, metadata }`: the command's output is the text under
   // `output.output`. The bridge sends only a call that completed, so none is interrupted.
   shellOutput: (response) => ({ output: typeof response?.output?.output === 'string' ? response.output.output : null, interrupted: false }),

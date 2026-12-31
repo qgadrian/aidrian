@@ -139,9 +139,16 @@ test('one real recovery lifecycle holds auth, interruptions, remote changes, 45-
   fs.writeFileSync(input, '');
   const fd = fs.openSync(input, 'r');
   t.after(() => fs.closeSync(fd));
-  const append = fs.appendFileSync;
+  // The append writes through its own open of the ledger, so the fault is injected on that descriptor.
+  const append = fs.appendFileSync, open = fs.openSync;
+  let ledgerFd;
+  t.mock.method(fs, 'openSync', (file, ...rest) => {
+    const opened = open(file, ...rest);
+    if (file === ledger) ledgerFd = opened;
+    return opened;
+  });
   t.mock.method(fs, 'appendFileSync', (file, ...rest) => {
-    if (file === ledger) throw Object.assign(new Error('injected append'), { code: 'EIO' });
+    if (file === ledger || (ledgerFd !== undefined && file === ledgerFd)) throw Object.assign(new Error('injected append'), { code: 'EIO' });
     return append(file, ...rest);
   });
   syncBuiltinESMExports();

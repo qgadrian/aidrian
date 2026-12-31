@@ -68,7 +68,7 @@ test('tail probing and final serialization cannot append unavailable attendance 
   fs.writeFileSync(indexPath, bytes);
   for (const [phase, end] of [['stat', 20_000], ['read', 20_001], ['serialize', 20_000], ['stat', 19_999]]) {
     let now = 0, cleaned = false, tailSeen = false, reached = false, tailFd;
-    const remove = fs.rmSync, stat = fs.statSync, open = fs.openSync, read = fs.readSync, stringify = JSON.stringify;
+    const remove = fs.rmSync, stat = fs.fstatSync, open = fs.openSync, read = fs.readSync, stringify = JSON.stringify;
     t.mock.method(performance, 'now', () => now);
     t.mock.method(fs, 'rmSync', (file, ...args) => {
       const removing = file === target && fs.existsSync(path.join(target, 'git', 'index'));
@@ -76,18 +76,19 @@ test('tail probing and final serialization cannot append unavailable attendance 
       if (removing) cleaned = true;
       return result;
     });
-    t.mock.method(fs, 'statSync', (file, ...args) => {
-      const result = stat(file, ...args);
-      if (cleaned && String(file).endsWith('/ledger.jsonl')) {
+    // The append opens the ledger once and stats and reads its tail through that descriptor.
+    t.mock.method(fs, 'openSync', (file, flags, ...args) => {
+      const fd = open(file, flags, ...args);
+      if (cleaned && String(file).endsWith('/ledger.jsonl') && typeof flags === 'number' && (flags & fs.constants.O_APPEND)) tailFd = fd;
+      return fd;
+    });
+    t.mock.method(fs, 'fstatSync', (fd, ...args) => {
+      const result = stat(fd, ...args);
+      if (tailFd !== undefined && fd === tailFd) {
         tailSeen = true;
         if (phase === 'stat') { now = end; reached = true; }
       }
       return result;
-    });
-    t.mock.method(fs, 'openSync', (file, ...args) => {
-      const fd = open(file, ...args);
-      if (tailSeen && String(file).endsWith('/ledger.jsonl')) tailFd = fd;
-      return fd;
     });
     t.mock.method(fs, 'readSync', (...args) => {
       const result = read(...args);

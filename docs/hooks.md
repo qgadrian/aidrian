@@ -3030,9 +3030,10 @@ and the send-back names it by number. The record differs from the fold in four w
   draft.
 - Only a `gh pr create --draft` is a draft, and never one with `--dry-run`, `--help` or `--web`. A `gh pr edit` after a
   `pr-write` run is none here, because the skill run that makes it one is no shell call.
-- A draft create whose output links no pull request writes a row with no number. The reader then answers that its read
-  failed (`unnumbered`) and names no draft, rather than reporting that no draft is owed, and no review clears it, since
-  none can name it. The same holds when telemetry
+- A draft create whose output links no pull request writes a row with no number. When the reader has no numbered draft
+  to name, it then answers that its read failed (`unnumbered`), rather than reporting that no draft is owed, and no
+  review clears it, since none can name it; a numbered draft still owed in the same window is named instead, with no
+  failed read. The reader answers that its read failed, naming no draft, when telemetry
   is off, when the log is no regular file, when the window does not parse, and when the read throws. A row a day old,
   another session's row, a subagent's row, another repository's row, and a row outside the log's bounded tail name
   nothing, the same way the `dispatch_owed` reader handles them.

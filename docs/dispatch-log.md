@@ -383,7 +383,9 @@ checkout's repository. The stop hands it to the check as the turn's one draft. T
 Only the note's entries of drafts still open count against its cap of eight, and an entry of a settled draft is dropped
 at the next write, so drafts already reviewed never hold back the reminder for a new one.
 A `draft_opened` row with no number makes the reader answer that its read failed (`unnumbered`) instead of reporting
-that no draft is owed, and no `draft_settled` row clears it, since none can name it. It names no draft either way. The read fails open in the
+that no draft is owed, and no `draft_settled` row clears it, since none can name it. That answer comes only when the
+reader has no numbered draft to name: a numbered draft still owed in the same window is named instead, with no failed
+read. The read fails open in the
 same cases `dispatch_owed`'s does.
 
 ### `decision_made` and `decision_escalated`: when `resolve` answers

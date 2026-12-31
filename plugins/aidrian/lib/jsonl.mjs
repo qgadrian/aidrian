@@ -23,11 +23,11 @@ export function appendRow(file, row) {
 export function appendRowsAtOnce(file, rows, beforeAppend = () => {}) {
   if (rows.length === 0) return;
   mkdirSync(path.dirname(file), { recursive: true });
-  const fd = openSync(file, APPEND_FLAGS, 0o666);
+  const { fd, readable } = openForAppend(file);
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw Object.assign(new Error(`${file}: not a regular file`), { code: 'ENOTREG' });
-    const text = `${endsCut(fd, stat.size) ? '\n' : ''}${rows.map((row) => `${JSON.stringify(row)}\n`).join('')}`;
+    const text = `${readable && endsCut(fd, stat.size) ? '\n' : ''}${rows.map((row) => `${JSON.stringify(row)}\n`).join('')}`;
     // Tail probes and serialization can spend the caller's remaining deadline. Check outside the
     // probe's best-effort catch, after all preparation and immediately before the single write.
     beforeAppend(rows);
@@ -39,6 +39,18 @@ export function appendRowsAtOnce(file, rows, beforeAppend = () => {}) {
 
 // Read and write, since the tail probe reads through the append's own open; O_APPEND keeps every write at the end.
 const APPEND_FLAGS = constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | (constants.O_NONBLOCK ?? 0);
+// A file this user may write but not read, such as one at mode 0200, still takes the row: it is opened write-only, with
+// the same non-blocking flags and regular-file check, and appended without the tail probe it cannot read.
+const WRITE_ONLY_FLAGS = (APPEND_FLAGS & ~constants.O_RDWR) | constants.O_WRONLY;
+
+function openForAppend(file) {
+  try {
+    return { fd: openSync(file, APPEND_FLAGS, 0o666), readable: true };
+  } catch (error) {
+    if (error.code !== 'EACCES' && error.code !== 'EPERM') throw error;
+    return { fd: openSync(file, WRITE_ONLY_FLAGS, 0o666), readable: false };
+  }
+}
 
 function endsCut(fd, size) {
   if (size === 0) return false;

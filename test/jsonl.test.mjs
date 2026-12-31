@@ -119,6 +119,16 @@ test('an append opens its file once, without waiting, and reads the cut tail thr
   assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"cut":\n{"id":2}\n');
 });
 
+// A write-only log took rows before the append and its tail probe shared one open; the probe is skipped, never the row.
+test('an append to an existing write-only file still lands', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && `${SKIP_REQUIRES}a non-root user, since root reads every file` }, (t) => {
+  const file = tempFile(t);
+  appendRow(file, { id: 1 });
+  fs.chmodSync(file, 0o200);
+  appendRow(file, { id: 2 });
+  fs.chmodSync(file, 0o600);
+  assert.equal(readFileSync(file, 'utf8'), '{"id":1}\n{"id":2}\n');
+});
+
 test('appends from concurrent processes all land, one per line', async (t) => {
   const file = tempFile(t);
   const jsonl = pathToFileURL(path.resolve(import.meta.dirname, '../plugins/aidrian/lib/jsonl.mjs')).href;

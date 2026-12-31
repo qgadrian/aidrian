@@ -17,7 +17,10 @@
 // when this checkout's remotes name several repositories.
 // Every deny says why the transcript's answers miss, and a chain of calls is judged call by call, wherever each runs
 // (shell-lex walkCommands): in a substitution, `sh -c`, `eval`, or a heredoc fed to a shell. A shell fed text the rule
-// cannot read as commands, such as a pipe into `bash`, is refused when that text names an approval.
+// cannot read as commands, such as a pipe into `bash`, is refused when that text names an approval, and so is a command
+// the word pass does not read whose text names one, such as an inline node or bun script that imports the CLI or pr.mjs
+// (product-feedback-answer.mjs textDenial), answered or not; for an interpreter's text the refusal opens with the
+// file-tool route (textRefusal).
 // The Human may also run the command in their own shell (`!` in a Claude Code prompt, or another terminal), which no
 // hook reads. Without a transcript the host writes in this shape (Codex), the approval is the Human's to run.
 
@@ -28,6 +31,7 @@ import { promptEntry } from '../transcript-prompts.mjs';
 import { findProject } from '../project.mjs';
 import { checkId, readLocalState } from '../review/state.mjs';
 import { aidrianArgs, walkCommands } from '../shell-lex.mjs';
+import { namesCall, textRefusal, textRoute } from './product-feedback-answer.mjs';
 import { callRepo, namesChange, NOTIFY_CLAUSE, severalRemotes } from './review-signoff.mjs';
 
 const LEAD = 'Blocked: `aidrian pr extend --human approve` records the Human\'s approval of an extra review round';
@@ -272,11 +276,26 @@ export function check(command, { cwd = process.cwd(), input = {} } = {}) {
   const project = findProject(cwd);
   if (!project) return null;
   const denies = [];
-  for (const { invocation, unread } of walkCommands(command, null)) {
+  const entries = walkCommands(command, null);
+  const judged = new Set();
+  let shellFed = false;
+  for (const entry of entries) {
+    const { invocation, unread } = entry;
     const hidden = unread !== undefined && /\bpr\s+extend\b[\s\S]*\bapprove\b/u.test(unread) ? reason(null, null, 'it runs in a shell fed text the rule cannot read as commands; run it as its own command') : null;
+    if (hidden || aidrianArgs(invocation)) judged.add(entry);
+    shellFed ||= Boolean(hidden);
     const call = hidden ? null : extendCall(aidrianArgs(invocation));
     const denied = hidden ?? (call && call.answer !== 'deny' ? judge(call, project, input) : null);
     if (denied && !denies.includes(denied)) denies.push(denied);
   }
+  // A command the word pass did not read whose text names an approval, such as an inline node or bun script that
+  // imports the CLI: no answer opens it, since the rule cannot tell which call it makes. A shell fed such text is
+  // refused above already, and the text it was fed from, as the `echo` of `echo … | bash`, is that same call.
+  const text = shellFed ? null : textRefusal(entries, judged, INLINE, (line) => namesCall(line, ['pr', 'extend'], 'pr.mjs') && /\bapprove\b/u.test(line), ROUTE);
+  if (text && !denies.includes(text)) denies.push(text);
   return denies.length ? denies.join('\n') : null;
 }
+
+const INLINE = reason(null, null, 'it runs in text the rule cannot read as commands, such as an interpreter\'s code or input; run it as its own command');
+// The file-tool route a call named only in an interpreter's text opens with (product-feedback-answer.mjs textRoute).
+const ROUTE = { text: textRoute('`aidrian pr extend --human approve`', 'it records no approval'), meant: 'record the Human\'s approval' };

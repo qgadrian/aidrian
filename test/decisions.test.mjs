@@ -442,7 +442,7 @@ test('the docs say what the code does for removed, rejected markers, undo refusa
   assert.match(folder, /A marker in a tracked Markdown file no index lists is a `problem`/u);
   assert.match(read('docs/config.md'), /a stack whose wordings do not chain, or a marker in a tracked Markdown file no index lists\./u);
   assert.match(read('docs/config.md'), /The base is the local `origin\/HEAD`, so after that answer merges, `resolve` stays paused until a fetch\./u);
-  assert.match(read('docs/hooks.md'), /The rule stops accidents and is no security boundary: a form it does not read, such as `xargs` or `npx`, runs\./u);
+  assert.match(read('docs/hooks.md'), /`xargs`, `npx`, and an interpreter's code or input, such as an inline node or bun script that imports the CLI\. The rule stops accidents and is no security boundary: a script file that runs the command passes\./u);
 });
 
 test('ageDays counts whole days from the marker date, and a date ahead of the clock is zero', () => {

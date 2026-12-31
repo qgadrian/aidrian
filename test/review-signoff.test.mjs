@@ -9,6 +9,7 @@ import test from 'node:test';
 import { repoName } from '../plugins/aidrian/lib/remotes.mjs';
 import { transcriptAnswers } from '../plugins/aidrian/lib/rules/review-extend.mjs';
 import { check, REASON, signoffMiss, SUBAGENT_REASON, TEXT_ROUTE, textReason, UNATTENDED_REASON } from '../plugins/aidrian/lib/rules/review-signoff.mjs';
+import { cliScript, inlineForms, tableScript, textOnly } from './inline-script-forms.mjs';
 
 // A deny of the sign-off: REASON, and after it the miss, when the session holds answers to go by.
 const denies = (got, why = '') => assert.ok(typeof got === 'string' && got.startsWith(REASON), `${why}: ${got}`);
@@ -362,6 +363,19 @@ test('a deny after the Human answered names the nearest miss', (t) => {
   assert.match(miss(accept, [{ 'o/r#9 at abc1234: ui/fit?': 'Not yet' }]), /the Human picked "Not yet"/u);
   execFileSync('git', ['remote', 'add', 'upstream', 'https://github.com/up/r.git'], { cwd });
   assert.match(miss(accept, good), /remotes name more than one repository: end the command with `--repo <owner>\/<name>`/u);
+});
+
+// A script that imports the CLI writes the words as a list, quoted and apart by commas, not by spaces alone.
+test('a sign-off an inline node or bun script runs through the CLI is refused, and one that signs nothing runs', (t) => {
+  const cwd = project(t);
+  // A script piped in from echo is the echo's text, which no interpreter's own words hold, so it keeps the plain refusal.
+  for (const command of [...inlineForms(cliScript(['pr', 'signoff', '9', '--last'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['signoff', '9', '--last']))]) {
+    assert.equal(check(command, { cwd }), command.startsWith('echo ') ? REASON : textReason(REASON), command);
+  }
+  for (const command of [...inlineForms(cliScript(['pr', 'review', '9'])), ...inlineForms(tableScript('pr.mjs', 'commands.pr', ['review', '9'])), 'node -e "console.log(1)"']) {
+    assert.equal(check(command, { cwd }), null, command);
+  }
+  for (const command of textOnly('Run aidrian pr signoff 9 --last yourself')) assert.equal(check(command, { cwd }), null, command);
 });
 
 // A subagent has no answer route: it is told to hand the question to its dispatcher, rather than retry.

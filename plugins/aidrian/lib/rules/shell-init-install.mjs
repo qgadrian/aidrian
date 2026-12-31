@@ -5,12 +5,14 @@
 // (shell-lex walkCommands): in a substitution, `sh -c`, `eval`, or a heredoc fed to a shell. A shell fed text the rule
 // cannot read as commands, such as a pipe into `bash`, is refused when that text names the command with either flag.
 // So is a program that runs its arguments, or a string it is given, as a command (shell-lex CARRIERS): `xargs`, `find -exec`,
-// `watch`, `script`, `parallel`, `arch`, and a shell the walk does not read, such as `fish -c`. Printing the function,
-// `aidrian shell-init zsh`, runs, and so does a program that only prints or searches the words, such as `echo` or
-// `grep`. Out of sight, as for every rule: a flag behind a variable, a script file or an interpreter (`python -c`,
-// `node -e`) that runs the command, and a shell alias or function that hides it.
+// `watch`, `script`, `parallel`, `arch`, and a shell the walk does not read, such as `fish -c`. So is an interpreter's code
+// or input that names the command, such as an inline node or bun script that imports the CLI or shell-init.mjs
+// (product-feedback-answer.mjs textDenial), whose refusal opens with the file-tool route (textRefusal). Printing the function, `aidrian shell-init zsh`, runs, and so does a program that only prints or searches
+// the words, such as `echo` or `grep`. Out of sight, as for every rule: a flag behind a variable, a script file that runs
+// the command, and a shell alias or function that hides it.
 
 import { aidrianArgs, CARRIERS, walkCommands } from '../shell-lex.mjs';
+import { namesCall, textRefusal, textRoute } from './product-feedback-answer.mjs';
 
 export const REASON =
   'Blocked: `aidrian shell-init --install` and `--uninstall` write the Human\'s shell startup file, which only the Human decides to change. ' +
@@ -27,14 +29,21 @@ const AIDRIAN_WORD = /(?:^|\/)(?:aidrian|cli\.mjs)$/u;
 
 // The deny reason for `command`, or null.
 export function check(command) {
-  for (const { invocation, unread } of walkCommands(command, null)) {
+  const entries = walkCommands(command, null);
+  const judged = new Set();
+  for (const entry of entries) {
+    const { invocation, unread } = entry;
     if (unread !== undefined && UNREAD.test(unread)) return REASON;
     const words = aidrianArgs(invocation);
+    if (words) judged.add(entry);
     if (words && words[0]?.text === 'shell-init' && words.slice(1).some((word) => FLAG.test(word.text))) return REASON;
     if (CARRIERS.has(invocation.program) && carries(invocation.args.map((token) => token.text))) return REASON;
   }
-  return null;
+  return textRefusal(entries, judged, REASON, (text) => namesCall(text, ['shell-init'], 'shell-init.mjs') && /\bshell-init\b[\s\S]*--(?:install|uninstall)\b/u.test(text), ROUTE);
 }
+
+// The file-tool route a call named only in an interpreter's text opens with (product-feedback-answer.mjs textRoute).
+const ROUTE = { text: textRoute('`aidrian shell-init --install` or `--uninstall`', 'it changes no startup file'), meant: 'change the Human\'s shell startup file' };
 
 // Whether the words a carrier runs hold the command: as words of their own, `aidrian`, then `shell-init`, then a flag,
 // or as one string, such as `watch 'aidrian shell-init zsh --install'`.

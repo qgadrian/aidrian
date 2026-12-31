@@ -266,7 +266,7 @@ It receives no custom instructions and runs no blocking `PreCompact` script.
 | Reset revert | `git reset --soft <commit>`, or a mixed reset to one, when `<commit>` is not an ancestor of HEAD, such as `origin/main` after it moved: the index or working tree keeps HEAD's files, so the next commit reverts everything the base gained. A reset to an ancestor, a hard reset, a reset of paths (`--`, `-p`, `--patch`, `--pathspec-from-file`), and one git cannot read all run. A soft or mixed reset with any git command before it on the same line, in any checkout, is refused without reading ancestry: a fetch, pull, remote update, commit, or rebase run first can move HEAD or the commit after the check read them, so the refusal says to run the reset as its own call, which is checked against the refs as they are. That splits the rebase-then-reset route into two calls: `git rebase <base>`, then `git reset --soft <base>`. The refusal quotes a ref the shell would read. Its one process is `git merge-base --is-ancestor`, bounded at 1 s, for a reset it matched | `AIDRIAN_ALLOW_RESET_REVERT=1` |
 | Kill by name | Killing processes by name | `AIDRIAN_ALLOW_PROCESS_KILL_BY_NAME=1` |
 | Command-line listing | Listing the command lines of other processes | `AIDRIAN_ALLOW_PROCESS_ARGS_LISTING=1` |
-| Shell startup file | `aidrian shell-init <shell> --install` or `--uninstall` from any agent, the main session's included, with `--wrap` or without: both write the Human's `~/.zshrc` or `~/.bashrc` ([Replacing the terminal](handoff.md#replacing-the-terminal)). It reads the command in a substitution, `sh -c`, `eval`, a heredoc or pipe fed to a shell, and carried by `xargs`, `find -exec`, `watch`, `script`, `parallel`, `arch`, or a shell the walk does not read, such as `fish -c`. Out of sight: a flag behind a variable, a script file or an interpreter (`python -c`, `node -e`) that runs it, and a shell alias or function that hides it | none: the deny says to hand the Human the command with the `!` prefix |
+| Shell startup file | `aidrian shell-init <shell> --install` or `--uninstall` from any agent, the main session's included, with `--wrap` or without: both write the Human's `~/.zshrc` or `~/.bashrc` ([Replacing the terminal](handoff.md#replacing-the-terminal)). It reads the command in a substitution, `sh -c`, `eval`, a heredoc or pipe fed to a shell, and carried by `xargs`, `find -exec`, `watch`, `script`, `parallel`, `arch`, or a shell the walk does not read, such as `fish -c`, and an interpreter's code or input that names it, such as an inline node or bun script that imports the CLI or `shell-init.mjs`, whose refusal opens with the route for text that only quotes the command. A commit message or a `gh api` body that quotes it runs. Out of sight: a flag behind a variable, a script file that runs it, and a shell alias or function that hides it | none: the deny says to hand the Human the command with the `!` prefix |
 | Counting grep in `&&` | A `grep -c` whose exit status an `&&` chain reads | `AIDRIAN_ALLOW_GREP_EXIT_CHAIN=1` |
 | Dependency link | An `ln` of a `node_modules` or `.venv` folder: a package manager run in the copy installs through the link and changes the original's packages. The deny sends the agent to install in its own task worktree, where `aidrian worktree new` already runs the project's bootstrap. For a worktree under review it names no install and no command: the reviewer installs nothing, there or in a copy, reviews read-only or reports that the run needs the pull request's own task worktree, and leaves that run to its owner. A pull request controls its tree, its bootstrap, and its package manager's hooks, so any install there runs its code | `AIDRIAN_ALLOW_DEPENDENCY_LINK=1` |
 | Interactive alias | A bare `rm`, `mv`, or `cp` that the session's shell has as an alias that asks for confirmation, such as `rm -i`, unless the call's own flags stop it from asking, as `rm -f` does. An agent's command has no terminal to answer, so the action is skipped, often with no error, or the call hangs. Claude Code only | none: the deny names `command rm`, which skips the alias |
@@ -462,10 +462,15 @@ What each rule matches:
   such as `aidrian "$@"`, is denied too, and so is a program the shell builds (`$x pr signoff`,
   `"$(command -v aidrian)" pr signoff`) and a call only text names: `xargs`, `parallel`, `npx`, an interpreter's code,
   or a variable or alias whose words hold `aidrian … pr signoff`, as the product-feedback rule reads its own (its
-  `textDenial`). A `--check` in such text is no dry run. A command that only handles text, such as `echo`, `grep`, or
-  `git commit -m`, still runs. A refusal for a sign-off named only in an interpreter's code or input opens with the
-  route for text that only quotes the command, as a handoff brief or a body for the Human does: write the file with
-  the file tool, which the rule does not read, and go on. The sign-off's own refusal follows, for text meant to record
+  `textDenial`). The words may also stand as a script's list of them, quoted and apart by commas, as an inline node or
+  bun script that imports the plugin's `cli.mjs` writes them, and `signoff` alone counts after an import of `pr.mjs`,
+  whose command table holds it. A `--check` in such text is no dry run.
+  A command that only handles text, such as `echo`, `grep`, `git commit -m`, also after `git -C <dir>`, or a `gh api`
+  body, still runs. Only the product-feedback rules count a `gh api` body as a call, since a feedback record is a
+  pull request comment.
+  A refusal for a sign-off named only in an interpreter's code or input opens with the route for text that only quotes
+  the command, as a handoff brief or a body for the Human does: write the file with the file tool, which the rule does
+  not read, and go on. The sign-off's own refusal follows, for text meant to record
   one. A background session that rewrote its brief through a Python heredoc was refused three times in one run, told
   only to stop, then split the command's words to get past the rule. Text piped into a shell keeps the refusal alone. A subagent and a session no Human attends are refused these shapes outside a project too.
   When the session holds answers and none approves the call, the deny names the nearest miss: a word the shell builds,
@@ -482,8 +487,16 @@ What each rule matches:
 - Decision answer: `aidrian decisions set` and `aidrian decisions undo`, also as `node …/cli.mjs` or `node …/bin/aidrian`,
   and in `sh -c`, `eval`, or a heredoc fed to a shell,
   in a call with an `agent_id`. The main session has none, so it stays allowed. A subagent on a host that sends no `agent_id` passes too.
-  The rule stops accidents and is no security boundary: a form it does not read, such as `xargs` or `npx`, runs.
-- Project run start: `aidrian project init`, read the same way as the decision answer, in a call with an `agent_id`. The same limit holds.
+  A command it does not read as words is refused when its text names the call, as the sign-off rule reads its own
+  (`textDenial`): `xargs`, `npx`, and an interpreter's code or input, such as an inline node or bun script that imports
+  the CLI. The rule stops accidents and is no security boundary: a script file that runs the command passes.
+  A script that imports `decisions-cli.mjs` and calls its command table with `set` or `undo` counts too. The three
+  Human-only rules this list names after the sign-off, this one, extra round approval, and the shell startup file, open
+  a refusal for an interpreter's code or input with the sign-off rule's route for text that only quotes the command: write
+  the file with the file tool (`textRefusal`).
+- Project run start: `aidrian project init`, as `aidrian`, `node …/cli.mjs`, or `node …/bin/aidrian`, and in `sh -c`, `eval`,
+  or a heredoc fed to a shell, in a call with an `agent_id`. It stops accidents and is no security boundary: a form it
+  does not read, such as `xargs`, `npx`, or an inline node script, runs.
 - Extra round approval: `aidrian pr extend <PR> --human approve`, also as `node …/cli.mjs` or `--human=approve`, while the
   pull request's check at the cap waits for the Human. It runs when the session transcript holds an AskUserQuestion
   answer, given after the judge's verdict, to a question naming `<owner>/<name>#<PR>` of the repository the call acts on
@@ -491,6 +504,9 @@ What each rule matches:
   "Approve". That repository is the call's `--repo`, one of this checkout's remotes, else the one repository the remotes
   name; with several, a call without `--repo` is refused, and the record read is that repository's. `--human deny` and `--verdict` run. With no check waiting for the Human in this
   machine's review record, as when the record came from another machine, the approval is refused.
+  A command it does not read as words whose text names an approval, such as an inline node or bun script that imports
+  the CLI, or `pr.mjs` and calls `extend` through its command table, is refused whatever the transcript holds, since the
+  rule cannot tell which call it makes (`textDenial`).
   Each call in a chain is judged against its own pull request, and the deny names every call it refuses. A deny says
   why the transcript's answers miss: none after the verdict, none naming `<owner>/<name>#<PR>` or `round <N>`, or the label picked.
   While the check waits for the judge, the deny names the judge's route: run the `dispatch` the review step prints and record

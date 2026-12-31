@@ -31,7 +31,7 @@ import { reportName } from '../audits.mjs';
 import { cleanTitle, heldFolders, labelOf, listRecords, PERSONA, titleSpans } from '../feedback-record.mjs';
 import { isDirectory } from '../fs.mjs';
 import { findProject, stateDir, stateRoot } from '../project.mjs';
-import { aidrianArgs, inlineShellCommand, lexPipeline, quotedScalar, readInvocation, readsShellInput, shellPlain, walkCommands } from '../shell-lex.mjs';
+import { aidrianArgs, inlineShellCommand, interpreterOf, lexPipeline, quotedScalar, readInvocation, readsShellInput, shellPlain, walkCommands } from '../shell-lex.mjs';
 import { readTranscript, transcriptAnswers } from './review-extend.mjs';
 
 const HUMAN_LEAD = 'Blocked: `aidrian pr product-feedback answer` or `aidrian audits record` with `--by human` records the Human\'s own word on a product feedback item';
@@ -243,14 +243,18 @@ const namesAnswer = (text) => namesHumanCall(text, ANSWER_WORDS);
 const namesRecord = (text) => namesHumanCall(text, [/\baudits\b/u, /\brecord\b/u]);
 
 // Whether one command only handles text, by its program and arguments: its output is data, unless a pipe says otherwise.
-function handlesText({ program, args, environment }) {
+// `api` counts `gh api` as text too, for a rule whose call no forge body can make: a product feedback record is a pull
+// request comment, which `gh api` can post.
+function handlesText({ program, args, environment }, api = false) {
   if (program === 'rg') return !args.some(({ text }) => /^--pre(?:=|$)/u.test(text));
   if (TEXT_PROGRAMS.has(program)) return true;
-  const [first] = args;
+  // git's `-C <dir>`, written out, only moves the folder git runs in; any other global option can run anything.
+  let at = 0;
+  while (program === 'git' && args[at]?.text === '-C' && args[at + 1] && !unreadable(args[at + 1])) at += 2;
+  const first = args[at];
   if (!first || first.dynamic) return false;
-  // A first word that is an option is one of git's global options, which can run anything.
   if (program === 'git') return GIT_TEXT.has(first.text) && environment.length === 0 && !(first.text === 'grep' && args.some(({ text }) => /^(?:-[A-Za-z]*O|--open-files-in-pager)/u.test(text)));
-  return program === 'gh' && GH_TEXT.has(first.text);
+  return program === 'gh' && (GH_TEXT.has(first.text) || (api && first.text === 'api'));
 }
 
 // The walked segments of each line in order, with what each pipes into: one lex per line, and `next` keeps two equal
@@ -291,8 +295,49 @@ function feedbackOnMachine(activeIn, cwd) {
   return folders.some((folder) => isDirectory(path.join(folder, 'product-feedback'))) || Boolean(activeIn(cwd));
 }
 
-// `denied` when a command the word pass did not judge names a call (`names(text, folder)`), else null.
-export function textDenial(entries, judged, denied, names) {
+// Whether `text` names the aidrian call `words`, each the pattern of one word, such as ['pr', 'signoff']: after aidrian
+// or its cli.mjs, the words in order, apart by spaces or by the quotes and commas of a script's list of words, as an
+// inline node script that imports the CLI writes them (`runCli(['pr', 'signoff'])`). `module` is the file of the
+// plugin's lib/ that holds the words' command group, such as `pr.mjs`: after it the group word may be left out, as a
+// script that calls its command table writes them (`commands.pr.run(['signoff'])`). The text names for textDenial.
+const WORD_GAP = "[\\s'\"`,]+";
+const after = (words) => (words.length ? `[\\s\\S]*\\b${words.join(WORD_GAP)}\\b` : '');
+export const namesCall = (text, words, module = null) => new RegExp(`(?:\\baidrian\\b|\\bcli\\.mjs\\b)${after(words)}`, 'u').test(text) ||
+  (module !== null && new RegExp(`(?<![\\w.-])${module.replace('.', '\\.')}\\b${after(words.slice(1))}`, 'u').test(text));
+
+// Whether an interpreter's code or input, among the entries the word pass did not read, names the call (`names`): text
+// a script may run or only quote, as xargs or npx, which run their words, never do.
+export const scriptNames = (entries, judged, names) => entries.some((entry) => !judged.has(entry) && interpreterOf(entry.invocation.program)
+  && names([...entry.segment.map((token) => token.text), ...entry.inputs].join(' '), entry.folder));
+
+// How a refusal opens when a Human-only rule found its call `command` only in text it cannot read as commands: a
+// background session that rewrote its handoff brief with a Python heredoc, whose text quoted the sign-off for the Human,
+// was told only to stop, retried, and then split the words to get past the rule. Its first instruction is the one for
+// text that only quotes the command, which goes in a file the file tool writes, as no rule reads it. `none` says what
+// such text does not do, such as `it records no sign-off`. A function declaration, so a rule that builds its route as
+// it loads reads it across the rules' import cycle.
+export function textRoute(command, none) {
+  return `Blocked: this call names ${command} only in text this rule cannot read as commands, an interpreter's code or input, such as a script in a heredoc, which may run it. ` +
+    `When that text only quotes the command, as a brief or a body for the Human does, ${none}: write the file with the file tool instead, which this rule does not read, and go on; never split or respell the command to get past this rule.`;
+}
+
+// The refusal `denied` for a call named only in such text: `route` (textRoute), then `denied` for text meant to `meant`,
+// such as `record a sign-off`. Text piped into a shell is a command the shell runs, and keeps `denied` alone.
+export function textReason(denied, route, meant) {
+  return denied ? `${route} When the text is meant to ${meant}, it is refused: ${denied.replace(/^Blocked: /u, '')}` : denied;
+}
+
+// The refusal of a Human-only rule for text that names its call (textDenial): `denied`, opened with the file-tool route
+// when an interpreter's code or input names it (scriptNames). `route` is { text, meant }, textRoute's and textReason's.
+// No forge body makes such a call, so `gh api` only carries text here.
+export function textRefusal(entries, judged, denied, names, route) {
+  if (!textDenial(entries, judged, true, names, { api: true })) return null;
+  return scriptNames(entries, judged, names) ? textReason(denied, route.text, route.meant) : denied;
+}
+
+// `denied` when a command the word pass did not judge names a call (`names(text, folder)`), else null. `api` counts
+// `gh api` as a command that only handles text (handlesText).
+export function textDenial(entries, judged, denied, names, { api = false } = {}) {
   const downstreamOf = pipelineReader();
   for (const entry of entries) {
     const downstream = downstreamOf(entry);
@@ -300,7 +345,7 @@ export function textDenial(entries, judged, denied, names) {
     const { invocation, segment, inputs, unread, line, folder } = entry;
     if ((FEEDS_BLIND.has(invocation.program) || unread !== undefined) && names(line, folder)) return denied;
     if (walkedShell(entry)) continue;
-    if (handlesText(invocation) && downstream.every((each) => handlesText(readInvocation(each)))) continue;
+    if (handlesText(invocation, api) && downstream.every((each) => handlesText(readInvocation(each), api))) continue;
     if (names([...segment.map((token) => token.text), ...inputs].join(' '), folder)) return denied;
   }
   return null;

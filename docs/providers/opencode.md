@@ -5047,8 +5047,9 @@ is surely not taken only when the service client says nothing it sent can have b
 401 or a 404); a 500, an answer too large, a timeout or a lost answer is sent once more, and when the second try fails
 too, even before it sends, as without a grant, the start is uncertain: its pending mark and launch claim stay, it
 keeps no start record, and the chain floor and unattended mark already filed under the session's id outlast the
-pending mark's 5 minutes, so the session stays held and custody fails closed until a person resumes. The
-gate's line names `opencode session list` and `opencode --session <id>` for finding it.
+pending mark's 5 minutes and hold for their 30 days, so the session stays held and custody fails closed: the adapter
+reads no typed prompt (`humanPrompt`), so attaching with `opencode --session <id>` and typing leaves the hold in place
+until they expire. The gate's line names `opencode session list` and `opencode --session <id>` for finding it.
 
 Read on OpenCode 2.7.0, 2026-12-30, from the service's own `/openapi.json` and one disposable session, created with
 `resume: false` so that no agent ran and then deleted:

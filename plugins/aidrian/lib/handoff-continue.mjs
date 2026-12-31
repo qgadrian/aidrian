@@ -688,7 +688,7 @@ function lstatOk(file) {
 function outsideProject(folder, root, store, env) {
   // The real path, through every symlink before any `..` is read, as the host's own start resolves it: a textual fold
   // of `link/..` would read a folder in another project as this one. A folder that cannot be resolved is in none.
-  // Residual (PR #1450): preflight and launch take the host's spelling, judged here by its real path; a `..` after a symlink or a symlink retargeted mid-start is accepted, since only the operator writes that path.
+  // Residual (PR #1450): preflight and launch take the host's spelling, judged here by its real path; a `..` after a symlink, or a symlink on it retargeted mid-start, a tracked one included, is accepted: the folder is the host's record of this session, and only a git write the operator's own sessions run changes a symlink on it.
   const real = safely(() => realpathSync.native(folder));
   const there = typeof real === 'string' ? safely(() => projectAt(real)) : null;
   if (!there || !sameFolder(there.checkouts.at(-1), root)) return 'is not in this project, whose settings allowed the background route';

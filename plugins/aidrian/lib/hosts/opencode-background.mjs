@@ -139,7 +139,7 @@ export function startBackground({ session, slug, chain, env, prompt, hold, ident
     return { problem: `the gate could not record the chain floor and unattended mark of the new session ${id}, so no message was sent to it`, uncertain: false };
   }
   const sent = retried(() => serviceCallSync('prompt', { session: id, message, text: prompt }, { env, run, authorize }));
-  // Residual (PR #1450): uncertain keeps no start record; the floor and mark are already filed under id, so the successor stays held, and custody fails closed until a person resumes.
+  // Residual (PR #1450): uncertain keeps no start record; the floor and mark are already filed under id, so the successor stays held, and custody fails closed until both expire at 30 days: no humanPrompt reader lifts them when someone types into it.
   if (!sent.ok) return { problem: `the service did not take the new session's first message (${sent.reason})`, uncertain: !surelyNot(sent) };
   return { id, session: id, name, cwd: place.cwd };
 }

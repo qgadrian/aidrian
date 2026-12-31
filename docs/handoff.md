@@ -551,7 +551,9 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    project's, `link/../x` is the `x` beside the link's target, and a folder that cannot be resolved is in no project.
    Folders compare by device and inode, never by case-folded text.
    The check judges the folder's real path, but the push preflight and the start take the folder as the host spells it,
-   so a `..` after a symlink, or a symlink retargeted during the start, is accepted: only the operator writes that path.
+   so a `..` after a symlink, or a symlink retargeted during the start, is accepted: the folder is the one the host
+   recorded for the handing-off session, and a symlink on it, a tracked one included, changes only through a write in
+   the operator's own folders, such as a pull or checkout one of the operator's sessions runs at that moment.
    The folder's own config must also name the gate's continuation store, as two linked
    worktrees with their own `origin` may not, or the new session would never read the chain floor the gate records.
    A folder that fails either starts nothing, and the handoff falls back with that reason, before anything is kept,
@@ -632,7 +634,9 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    is held by nothing else when no floor or mark was filed under its id before it started, so the line asks the Human to
    stop it before anything resumes the brief. A session whose adapter names it and files its floor and mark first
    (`identify`, as OpenCode's does) keeps its chain floor and unattended mark past the pending window when only its
-   first message's answer was lost, so it stays held until a person resumes.
+   first message's answer was lost. Both outlast the pending mark's 5 minutes and hold 30 days: OpenCode reads no
+   typed prompt (`humanPrompt`), so attaching to the successor and typing into it leaves the hold in place until they
+   expire.
    A start whose floor, mark, or start record (step 6) cannot be written is stopped through the host and falls back to
    the clear route; when the stop fails too, the gate prints `continue: none` and a `fallback:` line that names the
    running session and the host's command to stop it, arms no clear beside it, and leaves the pending mark to lapse. The gate never reports a background session it cannot hold to the

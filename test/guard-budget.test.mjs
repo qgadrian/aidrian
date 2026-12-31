@@ -50,7 +50,6 @@ const HANG_STOP = 120_000;
 const SHORT = { ...process.env, AIDRIAN_GUARD_BUDGET_MS: String(GUARD_BUDGET_MS) };
 const FROZEN = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/frozen-performance.mjs')).href;
 const CPU_USED = path.resolve(import.meta.dirname, 'fixtures/cpu-used.mjs');
-const SLOW_START = pathToFileURL(path.resolve(import.meta.dirname, 'fixtures/slow-start.mjs')).href;
 const CPU_LOGS = mkdtempSync(path.join(tmpdir(), 'aidrian-budget-cpu-'));
 after(() => rmSync(CPU_LOGS, { recursive: true, force: true }));
 // The environment of a hook whose clock stands `ms` past its start (test/fixtures/frozen-performance.mjs), as a loaded
@@ -76,20 +75,21 @@ function project(t, config = GATED) {
 const subagent = (cwd, tool, command) => ({ tool_name: tool, tool_input: { command }, agent_type: 'aidrian:explorer', agent_id: 'a5f0c1', cwd });
 const main = ({ agent_id: _id, agent_type: _type, ...input }) => input;
 
-// One hook run: `took` its wall time, `cpu` the processor time its own process spent (test/fixtures/cpu-used.mjs), null
-// when it wrote none, as when a kill stopped it. The kill is HANG_STOP, which stops a hook that never ends and no case
+// One hook run: `took` its wall time, `cpuLog` the file of the processor time its own process spent (test/fixtures/cpu-used.mjs),
+// absent when it wrote none, as when a kill stopped it; cpuOf reads it. The kill is HANG_STOP, which stops a hook that never ends and no case
 // here asserts; the wall time it allows races no deadline, and "in time" is the processor time (inTime).
 // A run on a frozen clock tests no deadline of the host, so it runs in this process (frozenRun); one on the real clock is a
 // process.
-async function run(input, env = late(0)) {
+// `spawn` stands in for spawnSync in a case that shapes the outcome itself.
+let runs = 0;
+async function run(input, env = late(0), spawn = spawnSync) {
   if (env.FROZEN_PERFORMANCE_MS !== undefined) return frozenRun(input, env);
-  const cpuLog = path.join(CPU_LOGS, 'cpu-used.json');
-  rmSync(cpuLog, { force: true });
+  const cpuLog = path.join(CPU_LOGS, `cpu-used-${runs++}.json`);
   const started = performance.now();
   // process-proof: only its own process spends the processor time these cases bound, and only a real one is killed
-  const result = spawnSync(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
-  const cpu = existsSync(cpuLog) ? JSON.parse(readFileSync(cpuLog, 'utf8')) : null;
-  return { ...result, took: performance.now() - started, cpu: cpu && (cpu.user + cpu.system) / 1000 };
+  const result = spawn(process.execPath, ['--import', CPU_USED, HOOK], { input: JSON.stringify(input), cwd: input.cwd, encoding: 'utf8', env: { ...env, CPU_USED_LOG: cpuLog }, timeout: HANG_STOP });
+  // The record is read only once ranToExit has named any cause: a signal during the exit preload's write can cut it off.
+  return { ...result, took: performance.now() - started, cpuLog };
 }
 
 // The hook called in this process, its call starting at 0 on a clock that then stands at FROZEN_PERFORMANCE_MS, as the
@@ -128,10 +128,75 @@ function cpuMs(body) {
   return (user + system) / 1000;
 }
 
-function inTime(result, label) {
-  assert.equal(result.signal, null, `${label}: never ended, and was killed after ${Math.round(result.took)} ms`);
-  assert.ok(result.cpu !== null && result.cpu < WELL_INSIDE, `${label}: took ${Math.round(result.cpu)} ms of processor time in ${Math.round(result.took)} ms`);
+// A run that did not reach its own exit fails with its cause, before anything reads its answer or its processor time.
+// spawnSync gives SIGTERM both for its own timeout and for a child that ended itself so; only the timeout carries
+// ETIMEDOUT. A spawn that failed has no signal, only its error.
+function ranToExit(result, label) {
+  const took = `after ${Math.round(result.took)} ms`;
+  if (result.error?.code === 'ETIMEDOUT') assert.fail(`${label}: killed by the HANG_STOP kill ${took}, so it was never measured`);
+  // An I/O error, such as ENOBUFS with SIGTERM or EPIPE after an exit, stays in the report beside the signal or status.
+  const io = result.error ? ` (${result.error.code ?? result.error.message})` : '';
+  if (result.signal) assert.fail(`${label}: stopped by ${result.signal}${io} ${took}, not by the HANG_STOP kill, so it was never measured`);
+  if (result.error && result.status === null) assert.fail(`${label}: never ran${io}, so it was never measured`);
+  if (result.error) assert.fail(`${label}: exited ${result.status} but its I/O failed${io}, so it was never measured`);
 }
+
+// The processor time of a run that reached its exit: a process's record read and parsed, or an in-process run's own figure.
+function cpuOf(result, label) {
+  if (result.cpuLog === undefined) return result.cpu;
+  let record;
+  try {
+    record = readFileSync(result.cpuLog, 'utf8');
+  } catch (error) {
+    // Only a record that is not there is a run that wrote none; one this process cannot read is a failed read.
+    if (error.code === 'ENOENT') return null;
+    return assert.fail(`${label}: its processor time record could not be read (${error.code ?? error.message}), so the bound was not measured`);
+  }
+  try {
+    const { user, system } = JSON.parse(record);
+    return (user + system) / 1000;
+  } catch (error) {
+    return assert.fail(`${label}: wrote a processor time record that does not parse (${error.message}), so the bound was not measured`);
+  }
+}
+
+function inTime(result, label) {
+  // A kill and a missing record are no measurement, so neither may read as a processor time, a zero included.
+  ranToExit(result, label);
+  const cpu = cpuOf(result, label);
+  assert.notEqual(cpu, null, `${label}: wrote no processor time, so the bound was not measured`);
+  assert.ok(cpu < WELL_INSIDE, `${label}: took ${Math.round(cpu)} ms of processor time in ${Math.round(result.took)} ms`);
+}
+
+// Results shaped as spawnSync gives them, so each cause shows without a run that waits HANG_STOP for it.
+test('inTime names a timeout, another signal and a spawn failure apart, each before the missing processor time', () => {
+  const unmeasured = { status: null, took: 5, cpu: null };
+  const timedOut = { ...unmeasured, signal: 'SIGTERM', error: Object.assign(new Error('spawnSync node ETIMEDOUT'), { code: 'ETIMEDOUT' }) };
+  assert.throws(() => inTime(timedOut, 'case'), { message: /^case: killed by the HANG_STOP kill after 5 ms/u });
+  assert.throws(() => inTime({ ...unmeasured, signal: 'SIGTERM' }, 'case'), { message: /^case: stopped by SIGTERM after 5 ms, not by the HANG_STOP kill/u });
+  const failed = { ...unmeasured, signal: null, error: Object.assign(new Error('spawnSync node ENOENT'), { code: 'ENOENT' }) };
+  assert.throws(() => inTime(failed, 'case'), { message: /^case: never ran \(ENOENT\)/u });
+  assert.throws(() => inTime({ ...unmeasured, signal: null }, 'case'), { message: /^case: wrote no processor time/u });
+});
+
+// Through run, with a stand-in for spawnSync that leaves a cut-off record, or a folder no read takes, and its outcome.
+test('inTime names a signal before it reads a cut-off processor time record, and keeps an I/O error in the report', async () => {
+  // A clock frozen for this suite would send run in-process, past the stand-in.
+  const { FROZEN_PERFORMANCE_MS: _frozen, ...unfrozen } = process.env;
+  const cut = (outcome, unreadable = false) => run({ cwd: CPU_LOGS }, unfrozen, (_file, _args, { env }) => {
+    if (unreadable) mkdirSync(env.CPU_USED_LOG);
+    else writeFileSync(env.CPU_USED_LOG, '{"user":12');
+    return { status: null, signal: null, ...outcome };
+  });
+  await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM' }), 'case'), { message: /^case: stopped by SIGTERM after \d+ ms/u });
+  await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM' }, true), 'case'), { message: /^case: stopped by SIGTERM after \d+ ms/u });
+  await assert.rejects(async () => inTime(await cut({ status: 0 }), 'case'), { message: /^case: wrote a processor time record that does not parse/u });
+  await assert.rejects(async () => inTime(await cut({ status: 0 }, true), 'case'), { message: /^case: its processor time record could not be read \(EISDIR\)/u });
+  await assert.rejects(async () => inTime(await run({ cwd: CPU_LOGS }, unfrozen, () => ({ status: 0, signal: null })), 'case'), { message: /^case: wrote no processor time/u });
+  const io = (code) => Object.assign(new Error(`spawnSync node ${code}`), { code });
+  await assert.rejects(async () => inTime(await cut({ signal: 'SIGTERM', error: io('ENOBUFS') }), 'case'), { message: /^case: stopped by SIGTERM \(ENOBUFS\) after \d+ ms/u });
+  await assert.rejects(async () => inTime(await cut({ status: 0, error: io('EPIPE') }), 'case'), { message: /^case: exited 0 but its I\/O failed \(EPIPE\)/u });
+});
 
 // The guards read a chain of 1900 links in each of 20 words whole, and the work costs them processor time they finish
 // well inside the host timeout. The clock stands at their start (late(0)), so their budget never runs out and they read
@@ -154,17 +219,20 @@ test('the guards read a chain of 1900 links in 20 words whole, for work they fin
 });
 
 // The same call as above, with the hook's start delayed past the host's own timeout, as a machine running several
-// sessions and suites at once delays it (test/fixtures/slow-start.mjs). The guards do the same work and spend the same
-// processor time; only the wall clock moves. While a run here was killed at the host's timeout, this case's shape was
-// what failed on a loaded machine and passed idle on the same code, and the kill reported it as a hook that answered too
-// late. The delay is wall time this process spends blocked, not busy, so it loads nothing while the other test files run.
+// sessions and suites at once delays it. The delay is set on the guards' own clock (late), which is all a slow start
+// changes for them: they start that far past their budget, are cut at their first check, and the subagent's call is
+// refused by the deadline, for processor time a slow start does not stretch. It used to be wall time, a real process
+// blocked for HOST_TIMEOUT + 500 ms under the HANG_STOP kill, and that made it the one case here with no wall-clock
+// headroom: a full run killed it at 120 s while it passed twice alone in under 11 s (#1413). Load did not order those
+// outcomes — the run that killed it had a peak one-minute load average of 32.84, and an earlier passing run of the same
+// case 49.21 — so no load figure explains a kill and none bounds one; this case now spends no wall clock to be killed in.
 test('a hook whose start a loaded machine delays past the host timeout still shows the guards\' work bounded', async (t) => {
   const dir = project(t);
   symlinkSync('.', path.join(dir, 'l'));
   const words = Array.from({ length: 20 }, (_, i) => path.join(...Array(1900).fill('l'), `w${i}`));
-  const slow = { ...SHORT, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --import ${SLOW_START}`.trim(), SLOW_START_MS: String(HOST_TIMEOUT + 500) };
-  const result = await run(subagent(dir, 'Bash', `rm ${words.join(' ')}`), slow);
-  assert.ok(result.took > HOST_TIMEOUT, `the start was delayed past the host timeout: ${Math.round(result.took)} ms`);
+  const result = await run(subagent(dir, 'Bash', `rm ${words.join(' ')}`), late(HOST_TIMEOUT + 500));
+  assert.equal(result.status, 2, `the guards started past their budget: ${result.stderr}`);
+  assert.match(result.stderr, /the guards could not finish reading this command in time/u);
   inTime(result, 'a start delayed past the host timeout');
 });
 
@@ -269,7 +337,7 @@ test('AIDRIAN_GUARD_BUDGET_MS above the hook\'s own budget cannot raise it: a ca
   const env = late(HELD_BUDGET_MS + 200);
   for (const raised of ['99999', String(HELD_BUDGET_MS + 100)]) {
     const refused = await run(subagent(dir, 'Bash', 'echo x > src/app.js'), { ...env, AIDRIAN_GUARD_BUDGET_MS: raised });
-    assert.equal(refused.signal, null, `${raised}: stopped after ${Math.round(refused.took)} ms`);
+    ranToExit(refused, raised);
     assert.equal(refused.status, 2, `${raised}: ${refused.stderr}`);
     assert.match(refused.stderr, /the guards could not finish reading this command in time/u, raised);
   }

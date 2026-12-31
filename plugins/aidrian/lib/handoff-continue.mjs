@@ -46,7 +46,7 @@ import { CONTINUE_ROUTES } from './config-schema.mjs';
 import { foldCase } from './fs.mjs';
 import { treeOf } from './git.mjs';
 import { grantFolder, issueGrant } from './write-grant.mjs';
-import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, MAY_HAVE_COMPACTED, launchBusy, OWNED_ELSEWHERE, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
+import { arm, cancelArmed, CHAIN_CEILING, chainLimit, chainOwner, checkedSha, claimBusy, claimStart, clearOwns, clearPending, dropStopping, floorFits, floorProgress, fresh, hasControl, keepBrief, MAY_HAVE_COMPACTED, launchBusy, OWNED_ELSEWHERE, lookStarted, noteEnding, noteFollow, noteFrom, noteLastEnding, noteStopping, openStore, ownerOfStarted, PLAIN_NAME, promote, readContainedBrief, readFollow, readFrom, readStarted, SESSION_ID, settleClaim, SLUG, slugOf, startedInBackground, storePath, sweep, takeEnding, takeReady, withLaunchLock } from './handoff-markers.mjs';
 import { continueRoutes, detectHost, promptReader, sessionIdentity, trustedTranscript } from './hosts/index.mjs';
 import { branchOf } from './handoff-sections.mjs';
 import { sectionItems } from './markdown-sections.mjs';
@@ -413,13 +413,33 @@ export function startGranter(env) {
 // The host's write needs a grant only this function issues, here, after every check passed: single-use, short-lived,
 // for this session and the message id the host names (lib/write-grant.mjs), so the host's helper refuses a write the
 // gate did not allow however it is run.
-function compactInPlace({ host, found, slug, hash, session, fallback, env, run }) {
+// A session that may already be owned elsewhere compacts nothing: the reads the clear route makes as it arms (armed),
+// with this session's launch claim taken under the launch lock in place of its marker, so no background start of this
+// session begins between the reads and the host's call, which runs outside the lock. Its refusal is the line armed
+// gives. The claim is settled once the host answered.
+function compactInPlace({ host, found, slug, hash, store, session, fallback, env, home, run }) {
   const handoff = host.capabilities.handoffContinue;
   const how = handoff.steps?.compact;
   if (typeof how !== 'string' || typeof handoff.compact !== 'function') {
     return none('this host lists the compact route but declares no compaction, so nothing was compacted; a person resumes the brief');
   }
-  const answer = safely(() => handoff.compact({ session, sha256: hash, env, run, authorize: granter(env, session, { fixed: true }) }));
+  const claim = safely(() => claimStart(store, session)) ?? { busy: 'unknown' };
+  if (!claim.claimed) return refusedLines({ handoff, held: { busy: claim.busy }, slug });
+  let result;
+  try {
+    const { earlier, unread } = priorStart(store, session);
+    result = unread || ownsWork(earlier, { session, env, home })
+      ? refusedLines({ handoff, held: { earlier, unread }, slug })
+      : compactLines({ answer: safely(() => handoff.compact({ session, sha256: hash, env, run, authorize: granter(env, session, { fixed: true }) })), how, found, slug, fallback });
+  } finally {
+    const cleanup = safely(() => settleClaim(store, session, claim.claimId));
+    if (cleanup && result) result = { ...result, err: [...result.err, `note claim: ${cleanup}`] };
+  }
+  return result;
+}
+
+// The lines of the host's answer to the compact route's call (compactInPlace).
+function compactLines({ answer, how, found, slug, fallback }) {
   if (answer?.ok !== true) {
     const why = typeof answer?.reason === 'string' && PLAIN_NAME.test(answer.reason) ? ` (${answer.reason})` : '';
     if (answer?.sent === true) return none(`${MAY_HAVE_COMPACTED}${why}; check before resuming the brief`);

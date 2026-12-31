@@ -755,7 +755,14 @@ loses the thread.
 
 - **It acts in the gate and arms nothing.** Every reader of an armed marker is the clear route's, so the compact route
   writes no marker, start record, or chain floor, and the store holds after it only what `aidrian handoff check` and
-  the gate's sweep left. `continue: compact` and its `say:` line print only once the host took the compaction; a host
+  the gate's sweep left, and the launch lock's own files.
+- **It compacts nothing beside a session that may own the work.** Before the host's call it makes the reads the clear
+  route makes as it arms: it takes this session's launch claim under the launch lock, which a claim that still holds,
+  as after a start whose outcome is unknown, or a clear that owns the work refuses, then reads the start record, and a
+  live one refuses too. Each refusal is the clear route's `continue: none` line, ending with `OWNED_ELSEWHERE`, and
+  nothing is asked of the host. The claim, held through the host's call, which runs outside the lock, keeps a
+  background start of this session from beginning in between, and is settled once the host answered.
+  `continue: compact` and its `say:` line print only once the host took the compaction; a host
   that did not, or one that lists the route and declares no `compact` or no `steps.compact`, prints `continue: none`
   and a `fallback:` line, and a person resumes the brief. When the host's answer says the request may have reached the
   service (`sent: true`), as a timed-out call or a 500 does, the `fallback:` line says the host may have compacted this
@@ -782,11 +789,11 @@ loses the thread.
   passes the check, gets a real grant and an early compaction of the session, with no credential exposed. The gate has
   no main-session check of its own; the only one is the [agent gates](hooks.md#agent-gates) hook, which reads the text
   of an `aidrian handoff continue` command, and an in-process call has none.
-- **The reminder ends the turn only when the session may compact.** In `auto` mode the reminder and the plan offer
-  end the turn on `continue: compact`, and on a `continue: none` whose `fallback:` line says the host may have
-  compacted this session, which the agent passes on word for word. Any other `continue: none` compacted nothing and
-  starts nothing, so the session keeps working, or builds, in the same turn instead of waiting for a person to resume
-  the brief ([Session length](hooks.md#session-length)).
+- **The reminder defers to the skill's continue step.** In `auto` mode the reminder and the plan offer end the turn
+  on `continue: compact`, and on a `continue: none` send the agent to the `session-handoff` skill's continue step, the
+  one place that says which `fallback:` lines end the turn: one that says the host may have compacted this session, or
+  one ending with `OWNED_ELSEWHERE`. On any other the session keeps working, or builds, in the same turn instead of
+  waiting for a person to resume the brief ([Session length](hooks.md#session-length)).
 - **Running work stays.** The `session-handoff` skill settles running agents for it as for `none`, since their results
   come back to this same session, and records what still runs under Still running.
 - **A question asked only in prose can be lost.** A compaction drops the transcript, so the brief's

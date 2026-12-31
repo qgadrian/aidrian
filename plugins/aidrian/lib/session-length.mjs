@@ -6,7 +6,7 @@
 
 import path from 'node:path';
 
-import { MAY_HAVE_COMPACTED, SESSION_ID } from './handoff-markers.mjs';
+import { SESSION_ID } from './handoff-markers.mjs';
 import { continueRoutes } from './hosts/index.mjs';
 import { CACHE_READ_MULT, CACHE_WRITE_1H_MULT, CACHE_WRITE_5M_MULT, priceFor } from './model-prices.mjs';
 import { hookCountsFolder } from './project.mjs';
@@ -338,13 +338,13 @@ const SET_UP = 'to write the brief and set up the continuation: its continue ste
 // What the auto reminder adds on the background route, where nothing the Human types follows the turn's end.
 const goesOn = (route) => (route === 'background' ? ': a new session goes on with the work in the background, and this one does nothing more' : '');
 // The auto ending on the compact route, which carries the host's own `how`, by what the gate's continue step printed.
-// `continue: compact`: the turn ends and the host compacts this session. `continue: none` whose `fallback:` line says the
-// request may have reached the host (MAY_HAVE_COMPACTED): the session may still compact, so the agent passes that line on
-// word for word and ends the turn. Any other `continue: none` compacted nothing and starts nothing, so nobody would
-// resume an ended turn: the session keeps working here instead, `stay` (docs/handoff.md, The gate makes the call).
+// `continue: compact`: the turn ends and the host compacts this session. `continue: none`: the skill's continue step is
+// the one source of which lines end the turn (one that may have compacted, MAY_HAVE_COMPACTED, or that another session
+// may own the work, OWNED_ELSEWHERE), so the reminder defers to it; on any other nobody would resume an ended turn, and
+// the session keeps working here instead, `stay` (docs/handoff.md, The reminder defers to the skill's continue step).
 const compactEnding = (how, { end, stay }) => `When it prints \`continue: compact\`, ${end}: ${how}. ` +
-  `When it prints \`continue: none\` with a \`fallback:\` line that begins "${MAY_HAVE_COMPACTED}", say that line word for word and end this turn. ` +
-  `When it prints \`continue: none\` otherwise, nothing compacts this session and nobody resumes the brief: say so in one line, and ${stay}`;
+  'When it prints `continue: none`, follow that step: it ends this turn when the session may still compact or another session may own the work. ' +
+  `On any other \`continue: none\`, nothing compacts this session and nobody resumes the brief: say so in one line, and ${stay}`;
 const askHow = (how) => `Say in it what a handoff takes from them: ${how}. `;
 
 // The message that sends the agent back for one more turn, in `ask` or `auto` mode. Doing nothing is a valid answer.

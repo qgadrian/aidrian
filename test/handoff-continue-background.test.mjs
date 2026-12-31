@@ -3095,7 +3095,6 @@ test('on OpenCode every continue: none after a start whose outcome is unknown sa
       writeFileSync(bad, brief());
       setting.file = bad;
     }, {}, /the slug "_widget" is not letters/u],
-    ['a compaction the host did not take', () => {}, { override: 'compact', answers: { compact: { ok: false, reason: 'refused', sent: false } } }, /the host did not compact this session \(refused\)/u],
     ['a confined issue session', (setting) => assert.ok(markUnattended(OC_SESSION, { root: setting.dir, env: openCodeEnv(setting), tags: { project: 'launch', issue: 'ENG-1' } })), {}, /^fallback: a confined issue session starts no continuation/u],
     ['a session another project\'s gate started', (setting) => assert.ok(markUnattended(OC_SESSION, { root: other.dir, env: openCodeEnv(setting) })), {}, /was started by a handoff gate of the project in/u],
     // The store turned refused after the start, its folder now writable by every user: its kept claim is still read.
@@ -3128,6 +3127,46 @@ test('on OpenCode every continue: none after a start whose outcome is unknown sa
   assert.equal(refused.out[0], 'continue: none', refused.out.join('\n'));
   assert.match(refused.out[1], /writable by every user/u);
   assert.ok(!refused.out[1].endsWith(OWNED_ELSEWHERE), refused.out[1]);
+});
+
+// The compact route asks the host to compact this session in place, so a session that may already be owned elsewhere
+// compacts nothing, even where the host would take the compaction: it gets the ownership stop the clear route gives,
+// and its launch claim, taken for the call, is gone after it.
+test('on OpenCode the compact route compacts nothing beside a live successor or an unresolved claim', async (t) => {
+  const answers = { compact: ({ session, message }) => ({ ok: true, id: message, session }) };
+  const cases = [
+    ['a live background successor', (setting) => {
+      assert.equal(openCodeGate(setting, { run: serviceRun({ own: setting.dir }).run }).out[0], 'continue: background');
+    }, /already started the background session ses_\w+ for the brief widget, which owns the work/u],
+    ['an unresolved earlier start', (setting) => {
+      const lost = serviceRun({ own: setting.dir, answers: { prompt: { ok: false, reason: 'no-answer', sent: true } } });
+      assert.ok(openCodeGate(setting, { run: lost.run }).out[1].endsWith(OWNED_ELSEWHERE), 'the first start kept its claim');
+    }, /an earlier start from this session is unresolved/u],
+  ];
+  for (const [label, own, pattern] of cases) {
+    await t.test(label, (t) => {
+      const setting = setup(t);
+      passCheck(setting);
+      own(setting);
+      const claim = path.join(setting.store.dir, `claim-${OC_SESSION}.json`);
+      const held = existsSync(claim);
+      const { run, calls } = serviceRun({ own: setting.dir, answers });
+      const result = openCodeGate(setting, { run, override: 'compact' });
+      assert.equal(result.out[0], 'continue: none', result.out.join('\n'));
+      assert.ok(result.out[1].endsWith(OWNED_ELSEWHERE), result.out[1]);
+      assert.match(result.out[1], pattern);
+      assert.ok(!calls.some((call) => call.op === 'compact'), 'no compaction asked');
+      assert.equal(existsSync(claim), held, 'the claim is as the earlier start left it');
+    });
+  }
+  // With neither, the same run compacts, and leaves no claim behind.
+  const plain = setup(t);
+  passCheck(plain);
+  const { run, calls } = serviceRun({ own: plain.dir, answers });
+  const result = openCodeGate(plain, { run, override: 'compact' });
+  assert.equal(result.out[0], 'continue: compact', result.out.concat(result.err).join('\n'));
+  assert.equal(calls.filter((call) => call.op === 'compact').length, 1);
+  assert.ok(!existsSync(path.join(plain.store.dir, `claim-${OC_SESSION}.json`)), 'the claim was settled');
 });
 
 test('the start granter issues only a create and prompts, for the one session it first names', () => {

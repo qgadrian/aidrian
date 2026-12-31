@@ -764,52 +764,52 @@ function noTranscriptProject(t, { config = {} } = {}) {
       tool_input: { command }, tool_response: { output: { output, exitCode }, content: [], metadata: { status } }, tool_use_id: 'call_1' }) });
   const gate = (session, output = PATH_REFUSAL, command = 'aidrian pr auto-merge 401 --check') => shell(session, command, output, { exitCode: 1 });
   // An OpenCode idle: no transcript, the turn's last message only.
-  const stop = (session, message = 'Done.', fields = {}) => hookCall(STOP_HOOK, { cwd: dir, env, input: JSON.stringify({ hook_event_name: 'Stop',
+  const idle = (session, message = 'Done.', fields = {}) => hookCall(STOP_HOOK, { cwd: dir, env, input: JSON.stringify({ hook_event_name: 'Stop',
     opencode: { version: '2.7.0' }, session_id: session, cwd: dir, stop_hook_active: false, last_assistant_message: message, ...fields }) });
   const read = (session, options = {}) => {
     const found = findProject(dir);
     return owed.handBackActions(found, loadConfig(found).config, session, options);
   };
   const note = (session) => path.join(state, 'handoffs', '.continue', `handback-${session}.json`);
-  return { dir, state, log, env, shell, gate, stop, read, note };
+  return { dir, state, log, env, shell, gate, idle, read, note };
 }
 const STOP_HOOK = HOOK;
 
 test('on a host with no transcript, a path refusal the report does not hand over is sent back once, from the row the Bash hook wrote', async (t) => {
   const p = noTranscriptProject(t);
   await p.gate('ses_path');
-  const sent = await p.stop('ses_path');
+  const sent = await p.idle('ses_path');
   assert.equal(sent.status, 2, 'the gap: a refusal with no item, on a payload with no transcript');
   assert.match(sent.stderr, SENT_401);
-  assert.deepEqual(await p.stop('ses_path'), QUIET_STOP, 'judged once: the next stop does not ask again');
-  assert.deepEqual(await p.stop('ses_other'), QUIET_STOP, 'another session`s row');
+  assert.deepEqual(await p.idle('ses_path'), QUIET_STOP, 'judged once: the next stop does not ask again');
+  assert.deepEqual(await p.idle('ses_other'), QUIET_STOP, 'another session`s row');
 
   // The control: the report holds the item, so nothing is sent back, and the row is judged and retired all the same.
   await p.gate('ses_handed');
-  assert.deepEqual(await p.stop('ses_handed', ITEM), QUIET_STOP);
-  assert.deepEqual(await p.stop('ses_handed'), QUIET_STOP, 'a row judged handed over is not judged again');
+  assert.deepEqual(await p.idle('ses_handed', ITEM), QUIET_STOP);
+  assert.deepEqual(await p.idle('ses_handed'), QUIET_STOP, 'a row judged handed over is not judged again');
   // A new refusal after the watermark is a new row, judged at the next stop.
   await p.gate('ses_handed');
-  assert.match((await p.stop('ses_handed')).stderr, SENT_401);
+  assert.match((await p.idle('ses_handed')).stderr, SENT_401);
 });
 
 test('on a host with no transcript, a route not taken is sent back once, and a later filing or push that ran closes it', async (t) => {
   const p = noTranscriptProject(t);
   const routeGate = (session) => p.gate(session, ROUTED, 'aidrian pr auto-merge 1450 --check --json');
   await routeGate('ses_route');
-  const held = await p.stop('ses_route', 'Accepted the residuals. For Adrian:\n- Medium: merge #1450.');
+  const held = await p.idle('ses_route', 'Accepted the residuals. For Adrian:\n- Medium: merge #1450.');
   assert.equal(held.status, 2, held.stderr);
   assert.match(held.stderr, SENT_ROUTE);
-  assert.deepEqual(await p.stop('ses_route', 'Accepted.'), QUIET_STOP, 'once');
+  assert.deepEqual(await p.idle('ses_route', 'Accepted.'), QUIET_STOP, 'once');
   await routeGate('ses_filed');
   await p.shell('ses_filed', 'aidrian pr file-residuals 1450 --security --brief', '{"status":"brief"}');
-  assert.deepEqual(await p.stop('ses_filed', 'Filed.'), QUIET_STOP, 'the route ran');
+  assert.deepEqual(await p.idle('ses_filed', 'Filed.'), QUIET_STOP, 'the route ran');
   await routeGate('ses_pushed');
   await p.shell('ses_pushed', 'git push origin HEAD', 'ok');
-  assert.deepEqual(await p.stop('ses_pushed', 'Pushed.'), QUIET_STOP, 'a fix was pushed');
+  assert.deepEqual(await p.idle('ses_pushed', 'Pushed.'), QUIET_STOP, 'a fix was pushed');
   await routeGate('ses_failed_push');
   await p.shell('ses_failed_push', 'git push origin HEAD', 'rejected', { exitCode: 1 });
-  assert.match((await p.stop('ses_failed_push', 'Pushed.')).stderr, SENT_ROUTE, 'a push that failed is no fix');
+  assert.match((await p.idle('ses_failed_push', 'Pushed.')).stderr, SENT_ROUTE, 'a push that failed is no fix');
 });
 
 test('on a host with no transcript, a later pass, a refusal for another reason, or a merge clears a refusal; a merge that did not complete does not', async (t) => {
@@ -817,19 +817,19 @@ test('on a host with no transcript, a later pass, a refusal for another reason, 
   const pass = 'auto-merge allowed for #401 at abc1234, this check merges nothing: squash, delete the branch, keep the worktree';
   await p.gate('ses_pass');
   await p.shell('ses_pass', 'aidrian pr auto-merge 401 --check', pass);
-  assert.deepEqual(await p.stop('ses_pass'), QUIET_STOP, 'a later pass');
+  assert.deepEqual(await p.idle('ses_pass'), QUIET_STOP, 'a later pass');
   await p.gate('ses_reason');
   await p.gate('ses_reason', JSON.stringify({ effective: false, reason: 'checks', why: 'a check failed', pr: 401 }), 'aidrian pr auto-merge 401 --check --json');
-  assert.deepEqual(await p.stop('ses_reason'), QUIET_STOP, 'a refusal for another reason');
+  assert.deepEqual(await p.idle('ses_reason'), QUIET_STOP, 'a refusal for another reason');
   await p.gate('ses_merged');
   await p.shell('ses_merged', 'gh pr merge 401 --squash', '✓ Squashed and merged pull request acme/notes#401');
-  assert.deepEqual(await p.stop('ses_merged', 'Merged #401 as asked.'), QUIET_STOP, 'a merge that exited 0');
+  assert.deepEqual(await p.idle('ses_merged', 'Merged #401 as asked.'), QUIET_STOP, 'a merge that exited 0');
   await p.gate('ses_unmerged');
   await p.shell('ses_unmerged', 'gh pr merge 401 --squash', '✓ Squashed and merged pull request acme/notes#401', { status: 'error' });
-  assert.match((await p.stop('ses_unmerged', 'Merged.')).stderr, SENT_401, 'a merge the host saw not complete');
+  assert.match((await p.idle('ses_unmerged', 'Merged.')).stderr, SENT_401, 'a merge the host saw not complete');
   await p.gate('ses_compound');
   await p.shell('ses_compound', 'gh pr merge 400 --squash && gh pr merge 401 --squash', 'ok');
-  assert.deepEqual(await p.stop('ses_compound', 'Merged both.'), QUIET_STOP, 'a compound call`s second merge');
+  assert.deepEqual(await p.idle('ses_compound', 'Merged both.'), QUIET_STOP, 'a compound call`s second merge');
 });
 
 test('on Codex, which reports no exit, a merge or a push never clears a refusal or a route, and the refusal is still sent back once', async (t) => {
@@ -840,29 +840,29 @@ test('on Codex, which reports no exit, a merge or a push never clears a refusal 
   const shell = (command, output) => hookCall(POST, { cwd: p.dir, env, input: JSON.stringify({ session_id: session, turn_id: 'turn-1',
     transcript_path: null, cwd: p.dir, hook_event_name: 'PostToolUse', model: 'gpt-5.5', permission_mode: 'default', tool_name: 'Bash',
     tool_input: { command }, tool_response: output, tool_use_id: 'call_shell' }) });
-  const stop = (message) => hookCall(STOP_HOOK, { cwd: p.dir, env, input: JSON.stringify({ session_id: session, turn_id: 'turn-2',
+  const codexIdle = (message) => hookCall(STOP_HOOK, { cwd: p.dir, env, input: JSON.stringify({ session_id: session, turn_id: 'turn-2',
     model: 'gpt-5.5', permission_mode: 'default', cwd: p.dir, hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: message }) });
   await shell('aidrian pr auto-merge 401 --check', PATH_REFUSAL);
   await shell('gh pr merge 401 --squash', '✓ Squashed and merged pull request acme/notes#401');
-  assert.match((await stop('Merged.')).stderr, SENT_401, 'the merge is not credited');
-  assert.deepEqual(await stop('Merged.'), QUIET_STOP, 'once');
+  assert.match((await codexIdle('Merged.')).stderr, SENT_401, 'the merge is not credited');
+  assert.deepEqual(await codexIdle('Merged.'), QUIET_STOP, 'once');
   await shell('aidrian pr auto-merge 1450 --check --json', ROUTED);
   await shell('git push origin HEAD', 'ok');
-  assert.match((await stop('Pushed.')).stderr, SENT_ROUTE, 'the push is not credited');
+  assert.match((await codexIdle('Pushed.')).stderr, SENT_ROUTE, 'the push is not credited');
 });
 
 test('a row an earlier check kept the stop from judging is judged at the next settled stop, and a stop a hook caused judges nothing', async (t) => {
   const p = noTranscriptProject(t);
   await p.gate('ses_preempted');
-  const announced = await p.stop('ses_preempted', 'Starting now unless Adrian says otherwise.');
+  const announced = await p.idle('ses_preempted', 'Starting now unless Adrian says otherwise.');
   assert.match(announced.stderr, new RegExp(`^${ANNOUNCE_LEAD}`, 'u'), 'the announce check goes first');
   assert.equal(existsSync(p.note('ses_preempted')), false, 'and retires nothing');
-  assert.deepEqual(await p.stop('ses_preempted', 'Done.', { stop_hook_active: true }), QUIET_STOP, 'the stop that send-back caused runs no check');
+  assert.deepEqual(await p.idle('ses_preempted', 'Done.', { stop_hook_active: true }), QUIET_STOP, 'the stop that send-back caused runs no check');
   assert.equal(existsSync(p.note('ses_preempted')), false, 'and retires nothing');
-  assert.deepEqual(await p.stop('ses_preempted', 'Done.', { background_tasks: [{ id: 'b1', type: 'shell', status: 'running' }] }), QUIET_STOP,
+  assert.deepEqual(await p.idle('ses_preempted', 'Done.', { background_tasks: [{ id: 'b1', type: 'shell', status: 'running' }] }), QUIET_STOP,
     'a background task still runs');
   assert.equal(existsSync(p.note('ses_preempted')), false, 'and its wake judges the row');
-  assert.match((await p.stop('ses_preempted')).stderr, SENT_401, 'the next settled stop judges it');
+  assert.match((await p.idle('ses_preempted')).stderr, SENT_401, 'the next settled stop judges it');
   assert.equal(existsSync(p.note('ses_preempted')), true);
 });
 
@@ -880,7 +880,7 @@ test('the hand-back reader keeps fresh main-thread rows of the session past the 
     [{ kind: 'gate', pr: 7, path: null, route: { kind: 'file-residuals', security: false, repo: null, named: 'a/b; rm -rf', head: null } }],
     [{ kind: 'merge', pr: 7 }, { kind: 'review', pr: 7 }]]) row({ actions });
   assert.deepEqual(p.read('ses_read'), { actions: [gate], unread: null }, 'a subagent`s row and every malformed row dropped whole');
-  assert.match((await p.stop('ses_read')).stderr, SENT_401, 'and the stop still reads the well-formed row');
+  assert.match((await p.idle('ses_read')).stderr, SENT_401, 'and the stop still reads the well-formed row');
   assert.deepEqual(p.read('ses_read', { window: { get rows() { throw new Error('boom'); } } }), { actions: [], unread: 'threw' });
   assert.deepEqual(p.read('ses_read', { tail: 10 }), { actions: [], unread: 'unparsable' });
   appendFileSync(p.log, 'not json\n');
@@ -888,19 +888,19 @@ test('the hand-back reader keeps fresh main-thread rows of the session past the 
   rmSync(p.log);
   mkdirSync(p.log);
   assert.deepEqual(p.read('ses_read'), { actions: [], unread: 'not-a-file' });
-  assert.deepEqual(await p.stop('ses_read'), QUIET_STOP, 'a log that is no file sends nothing back');
+  assert.deepEqual(await p.idle('ses_read'), QUIET_STOP, 'a log that is no file sends nothing back');
 
   const off = noTranscriptProject(t, { config: { telemetry: { enabled: false } } });
   await off.gate('ses_off');
   assert.equal(existsSync(off.log), false, 'telemetry off writes no row');
   assert.deepEqual(off.read('ses_off'), { actions: [], unread: 'telemetry' });
-  assert.deepEqual(await off.stop('ses_off'), QUIET_STOP);
+  assert.deepEqual(await off.idle('ses_off'), QUIET_STOP);
 });
 
 test('an unreadable watermark judges the day`s rows again once, and the note round-trips through the continuation store', async (t) => {
   const p = noTranscriptProject(t);
   await p.gate('ses_note');
-  assert.match((await p.stop('ses_note')).stderr, SENT_401);
+  assert.match((await p.idle('ses_note')).stderr, SENT_401);
   const through = JSON.parse(readFileSync(p.note('ses_note'), 'utf8')).through;
   const { projectStore } = await import('../plugins/aidrian/lib/handoff-continue.mjs');
   const found = findProject(p.dir);
@@ -908,8 +908,8 @@ test('an unreadable watermark judges the day`s rows again once, and the note rou
   assert.equal(handBackThrough(store, 'ses_note'), through);
   writeFileSync(p.note('ses_note'), '{"through": "soon"}\n');
   assert.equal(handBackThrough(store, 'ses_note'), 0, 'a note it cannot read is 0');
-  assert.match((await p.stop('ses_note')).stderr, SENT_401, 'so the rows are judged again');
-  assert.deepEqual(await p.stop('ses_note'), QUIET_STOP, 'once');
+  assert.match((await p.idle('ses_note')).stderr, SENT_401, 'so the rows are judged again');
+  assert.deepEqual(await p.idle('ses_note'), QUIET_STOP, 'once');
   assert.equal(handBackThrough(store, 'ses_bad'), 0);
   assert.equal(recordHandBack(store, 'ses_bad', 'soon'), null, 'a watermark that is no time is refused');
   assert.equal(recordHandBack({ refused: true }, 'ses_bad', 1), null, 'a refused store records nothing');
@@ -923,10 +923,10 @@ test('a host whose transcript the Stop hook folds reads no call_actions row, eve
     actions: [{ kind: 'gate', pr: 401, path: KILL, plain: true }] })}\n`);
   const transcript = path.join(p.state, 'session.jsonl');
   writeFileSync(transcript, `${JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'go' } })}\n`);
-  const stop = (fields) => hookCall(STOP_HOOK, { cwd: p.dir, env: { PATH: process.env.PATH, CLAUDECODE: '1', OPENCODE: '' }, input: JSON.stringify({
+  const claudeIdle = (fields) => hookCall(STOP_HOOK, { cwd: p.dir, env: { PATH: process.env.PATH, CLAUDECODE: '1', OPENCODE: '' }, input: JSON.stringify({
     hook_event_name: 'Stop', session_id: session, cwd: p.dir, stop_hook_active: false, last_assistant_message: 'Done.', ...fields }) });
-  assert.deepEqual(await stop({ transcript_path: transcript }), QUIET_STOP, 'a fold with no refusal');
-  assert.deepEqual(await stop({ transcript_path: path.join(p.state, 'missing.jsonl') }), QUIET_STOP, 'a transcript it cannot read');
+  assert.deepEqual(await claudeIdle({ transcript_path: transcript }), QUIET_STOP, 'a fold with no refusal');
+  assert.deepEqual(await claudeIdle({ transcript_path: path.join(p.state, 'missing.jsonl') }), QUIET_STOP, 'a transcript it cannot read');
   assert.equal(existsSync(p.note(session)), false);
 });
 
@@ -941,7 +941,7 @@ test('a stop that runs the review loop, the judge brief and the merge hand-back 
   });
   syncBuiltinESMExports();
   try {
-    assert.match((await p.stop('ses_once')).stderr, SENT_401);
+    assert.match((await p.idle('ses_once')).stderr, SENT_401);
   } finally {
     mock.restoreAll();
     syncBuiltinESMExports();

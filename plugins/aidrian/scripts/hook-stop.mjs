@@ -56,7 +56,8 @@
 //   mode to write the brief, or in either to do nothing (lib/session-length.mjs). A marker in the hooks' counts folder holds
 //   the ratio at the last cost firing and the ceiling's firings, so the cost reminder comes back once the ratio doubles
 //   in `ask` mode, or climbs one step in `auto` (lib/session-length.mjs nextRatio), and the ceiling once the context
-//   doubles. It reads a transcript or a host's usage lines, or a current sample for the ceiling alone on opted-in hosts.
+//   doubles. It reads a transcript or a host's usage lines, or on opted-in hosts a current sample, which the ceiling
+//   reads and the cost trigger too when the first call's context is known (lib/session-length.mjs sampleReminder).
 //   Its text follows the continue route the session's host can do
 //   (lib/session-length.mjs continuation): with `clear` or `background` the agent ends the turn after the brief, and on
 //   the background route in `auto` mode a Human who is not watching is no reason to skip the handoff. At the chain cap,
@@ -165,7 +166,8 @@ async function stopWithTranscript(input, project, config, host, reader) {
   const usage = input.usage_lines;
   let history = reader ? reader.size > 0 : typeof usage === 'string' && usage.length > 0;
   if (!history && (host.capabilities.contextSample !== true || !input.context_sample)) return;
-  const state = history ? resumeState(project, config) : null;
+  // The sample is priced with the same B as a whole read (sampleReminder), so both resolve it from the same state.
+  const state = resumeState(project, config);
   const workTools = host.capabilities.transcripts === false ? null : host.capabilities.workTools;
   let fold = reader && history && session.handoff.mode !== 'off' ? newUsageFold() : null;
   let resume = reader && history && state && workTools?.length ? newResumeFold(workTools) : null;
@@ -187,14 +189,15 @@ async function stopWithTranscript(input, project, config, host, reader) {
   }
   if (resume) recordResumeSample(state, input.session_id, resume.result);
   if (session.handoff.mode === 'off') return;
-  const handoff = history ? resolvedHandoff(session.handoff, state) : session.handoff;
+  const handoff = resolvedHandoff(session.handoff, state);
   const earlier = readOwnText(marker, MARKER_CAP);
   const decide = fold ? foldedReminder : history ? stopReminder : sampleReminder;
   const source = fold ?? (history ? usage : input.context_sample);
   // The route is read only on a stop that fires: on the background route it asks git for the base branch's config.
-  let reminder = decide(source, handoff, earlier, {}, host.capabilities.contextSample === true);
+  const samples = host.capabilities.contextSample === true;
+  let reminder = decide(source, handoff, earlier, {}, samples);
   if (!reminder) return;
-  if (reminder.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id));
+  if (reminder.reason) reminder = decide(source, handoff, earlier, await continuation(handoff, host, project, config, input.session_id), samples);
   writeMarker(marker, `${JSON.stringify(reminder.marker)}\n`);
   // At the chain cap the firing is recorded and nothing is asked: the gate would continue no brief.
   if (reminder.reason) deny(reminder.reason);

@@ -58,12 +58,14 @@ const flat = (text) => text.replace(/\s+/g, ' ');
 
 export const commands = {
   handoff: {
-    usage: '(check | snapshot) BRIEF [--prior BRIEF] | prepare-command BRIEF | prepare BRIEF | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner ID | end',
-    about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; prepare saves a checked copy for manual resume; route prints the continue route this host runs, and writes nothing; verify checks the copy against its sha256 and prints the verified brief; owner names the background session that owns the work of a handoff chain now; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
+    usage: '(check | snapshot) BRIEF [--prior BRIEF] | prepare-command BRIEF | prepare BRIEF | continue BRIEF [--route ROUTE] | route [--route ROUTE] | verify COPY SHA256 | owner (ID | --from SESSION) | end',
+    about: 'snapshot the brief a refresh supersedes, check the new brief holds the sections a resume needs, carries its identifiers, and wraps its lines, then arm its continuation; prepare saves a checked copy for manual resume; route prints the continue route this host runs, and writes nothing; verify checks the copy against its sha256 and prints the verified brief; owner names the background session that owns the work of a handoff chain now, from an id a say line named or, with --from, from the session that handed off; end asks the last background hop of a chain, its work done, to end itself once this turn ends',
     async run(args) {
       const { values, positionals } = parseArgs({ args, allowPositionals: true, options: HANDOFF_OPTIONS });
       const [action, brief, ...extra] = positionals;
       const usage = () => problem(usageLines('handoff', commands.handoff.usage, 'usage: ').join('\n'));
+      // --from belongs to owner alone.
+      if (values.from !== undefined && action !== 'owner') return usage();
       if (action === 'prepare' || action === 'prepare-command') {
         if (!brief || extra.length || values.prior !== undefined || values.route !== undefined) return usage();
         const project = projectAt(process.cwd());
@@ -102,13 +104,15 @@ export const commands = {
         return 0;
       }
       if (action === 'owner') {
-        // positionals: owner ID, the background session a say line named.
-        if (!brief || extra.length || values.prior !== undefined || values.route !== undefined) return usage();
+        // positionals: owner ID, the background session a say line named; or owner --from SESSION, the session that
+        // handed off. Exactly one of the two.
+        if (extra.length || values.prior !== undefined || values.route !== undefined || (brief === undefined) === (values.from === undefined)) return usage();
         const project = projectAt(process.cwd());
         const config = commandConfig(project, { exitCode: 2 });
         const { detectHost } = await import('./hosts/index.mjs');
-        const { ownerLines } = await import('./handoff-continue.mjs');
-        return printed(ownerLines(projectStore(project, config), detectHost(), brief));
+        const { ownerFromLines, ownerLines } = await import('./handoff-continue.mjs');
+        const store = projectStore(project, config);
+        return printed(values.from === undefined ? ownerLines(store, detectHost(), brief) : ownerFromLines(store, detectHost(), values.from));
       }
       if (action === 'end') {
         // positionals: end, and nothing else.

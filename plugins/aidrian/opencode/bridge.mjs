@@ -58,7 +58,7 @@ import { sessionMove } from '../lib/hosts/opencode-move.mjs';
 import { codeModeFlags, codeModeWrapper, configCodeModeFlags, envCodeModeFlags, infoRead, standardToolName } from '../lib/hosts/opencode-names.mjs';
 import { readServiceUsage } from '../lib/hosts/opencode-service.mjs';
 import { configExperimental } from '../lib/hosts/opencode-setup.mjs';
-import { contextSample, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
+import { contextSample, firstCallOf, readClientUsage, sessionTokenTotal } from '../lib/hosts/opencode-transcript.mjs';
 import { reviewStepTold } from '../lib/stop-review-loop.mjs';
 import { callOf, childTurn, endCall, forgetSession, idleContext, lastAssistantText, markOf, reviewDispatch, sessionCall, settledTurn, skipped } from './call.mjs';
 import { absolute, addBin, addGuardSetup, clearGuardSetup, guardClaim, newGuardSetup, nodeOf, tracer, withGuardSetup, withoutGuardSetup } from './environment.mjs';
@@ -140,7 +140,7 @@ async function registerAll(context, seams) {
     observeShellCall: seams?.observeShellCall,
     shellWakeTurn: seams?.shellWakeTurn,
     roots: new Map(), folders: new Map(), contexts: new Map(), stops: new Map(), starts: new Map(), listening: false,
-    reviewTurns: new Map(), launched: new Map(),
+    reviewTurns: new Map(), launched: new Map(), firsts: new Map(),
     // Where the Code Mode flags are read from beside the registry's tool list (codeModeRefusal): the service's own
     // environment, read on each call, and its config documents, read once here for this setup's Location.
     flagEnv: env, configFlags: configFlagsOf(env, context?.location?.directory),
@@ -440,16 +440,34 @@ function toolSteps(runner, hook, given) {
 // Accepted residual: this read runs on every such root idle, before Stop's own earlier exits, bounded by the route's
 // ten-second deadline and the reader's 8 MiB budget; it is not yet conditional on an enabled handoff check.
 async function usageOf(runner, sessionID, replyID) {
-  const lines = runner.historyClient ? await readClientUsage(runner.historyClient, sessionID) : await serviceLines(runner, sessionID);
+  // The first page's first call, heard as the read passes it, holds whether or not a later page fails; a complete
+  // read's first call holds whichever reply it ends on. Either prices a later sample of this root.
+  const onFirst = (first) => { if (first !== null) runner.firsts.set(sessionID, first); };
+  const lines = runner.historyClient ? await readClientUsage(runner.historyClient, sessionID, { onFirst })
+    : await serviceLines(runner, sessionID, onFirst);
+  onFirst(lines ? firstCallOf(lines) : null);
   return lines && finalCallOf(lines) === replyID ? lines : null;
 }
 
-async function serviceLines(runner, sessionID) {
+async function serviceLines(runner, sessionID, onFirst) {
   const { env } = runner;
   const named = (value) => typeof value === 'string' && value !== '';
   if (!named(env.XDG_STATE_HOME) && !named(env.HOME)) return null;
-  const read = await readServiceUsage(sessionID, { env, ...(named(env.HOME) ? { home: env.HOME } : {}) });
+  const read = await readServiceUsage(sessionID, { env, onFirst, ...(named(env.HOME) ? { home: env.HOME } : {}) });
   return read.status === 'read' ? read.lines : null;
+}
+
+// The idle's sample as Stop prices it when the whole read answered nothing: with `first`, the first call's context of
+// the root, when this process learned it from a whole read (usageOf), complete or not past its first page. No read of
+// its own, so a stalled source delays Stop once at most. Stop prefers the first a whole read saved in its marker
+// (session-length.mjs sampleReminder); the bridge cannot read that marker, since it loads no module beyond the lib
+// leaves, so it keeps its own per root, dropped with the session. A read that failed on its first page, a refused row
+// on that page, such as a finished reply with no usage (an errored one with no tokens), or a page with no call adds no
+// `first` of its own: a first this process cached from an earlier read still goes, and Stop applies the token ceiling
+// alone only when neither that nor the marker's saved first exists.
+function pricedSample(runner, sessionID, sample) {
+  const first = runner.firsts.get(sessionID);
+  return first === undefined ? sample : { ...sample, first };
 }
 
 // The message id of the reader's own final JSON Lines row when that row is a call, else null.
@@ -504,9 +522,9 @@ function idleSteps(runner, hook) {
       // session with no service file, a history holding an errored reply with no tokens, and a history whose final
       // projected row (the reader omits user messages and pending replies) is not this idle's reply read the same way.
       // hook-stop.mjs returns when it has neither the lines nor a sample, so keying the sample to the read's source
-      // would cost the longest sessions the only trigger they have today. The sample carries session.handoff.maxTokens alone: the cost ratio, the break-even estimate and the
-      // spend figure are unreachable without the lines.
-      const sample = usage ? null : reply?.sample;
+      // would cost the longest sessions the only trigger they have today. Stop prices the sample by the token ceiling and,
+      // with a first call's context (pricedSample), by the cost trigger; the spend figure is unreachable without the lines.
+      const sample = usage || !reply ? null : pricedSample(runner, sessionID, reply.sample);
       // A background task of this root's own is no reason to withhold the step: the idle where several task results land
       // at once is the one the review-loop check exists for, and reviewDispatch already narrows this to a turn that ran
       // the loop's own command and ended on text. reviewTurns below supplies it once a turn, busy or quiet.
@@ -560,6 +578,7 @@ function listen(runner) {
     await end(event);
     runner.stops.delete(sessionID);
     runner.reviewTurns.delete(sessionID);
+    runner.firsts.delete(sessionID);
     runner.starts.delete(sessionID);
     // dropBriefs clears this session's own launch record too.
     dropBriefs(runner, sessionID);

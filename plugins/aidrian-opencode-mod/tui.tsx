@@ -1,9 +1,10 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { RGBA } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from "solid-js"
+import { createEffect, createMemo, createRoot, createSignal, For, onCleanup, Show, untrack } from "solid-js"
 import { knowledgeDocs } from "./knowledge.mjs"
 import { manualHandoff } from "./manual-handoff.mjs"
 import { handoffEstimate } from "./handoff-estimate.mjs"
+import { handoffFollow, routeWatch } from "./handoff-follow.mjs"
 import { localTarget, memberIds, readSnapshot, snapshotRefresh } from "./snapshot.mjs"
 import { agentEntries, elapsedLabel, familyEntries, familySpends, profileLabel, runStart, snapshotLines, spendLabel } from "./rows.mjs"
 import { agentAnimation, agentStatus } from "./agent-status.mjs"
@@ -458,6 +459,13 @@ export default Plugin.define({
         return null
       },
     })
-    return () => clearInterval(clock)
+    // A background handoff of the session this terminal shows moves the terminal to the new session.
+    const follow = handoffFollow(context)
+    const unwatch = routeWatch(context, follow, { createRoot, createEffect })
+    return () => {
+      clearInterval(clock)
+      unwatch()
+      follow()
+    }
   },
 })

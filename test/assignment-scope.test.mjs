@@ -125,7 +125,7 @@ test('the brief guide`s handoff example parses to its absolute path, with the in
 test('the brief guide`s handoff templates keep a state folder holding a space whole', () => {
   const section = readFileSync(new URL('../plugins/aidrian/skills/orchestration/references/briefs.md', import.meta.url), 'utf8')
     .split('## The handoff file\n')[1].split('\n## ')[0];
-  const state = '/Users/Shared/Team State';
+  const state = '/abs/Team State';
   const inline = /(?<fence>`+) ?(?<template>Handoff file: .*?) ?\k<fence>(?!`)/u.exec(section);
   assert.ok(inline?.groups.template.includes('<state>'), 'the prose names the template with a <state> folder');
   const fencedLine = /^```\n[\s\S]*?^(?<line>Handoff file:.*)$[\s\S]*?^```$/mu.exec(section);
@@ -134,7 +134,11 @@ test('the brief guide`s handoff templates keep a state folder holding a space wh
     const paths = handoffMarkers(filled);
     assert.equal(paths.length, 1, filled);
     assert.ok(paths[0].startsWith(`${state}/dispatch/`) && paths[0].endsWith('.json'), `${filled} parses as ${paths[0]}`);
+    // A branch with a backtick goes unquoted, as the guide says: the whole path still parses.
+    const bare = filled.replace(state, '/abs/state').replace(/`([^`]+)`/u, '$1').replace('<branch>', 'fix-a`b');
+    assert.match(handoffMarkers(bare)[0] ?? '', /fix-a`b-<slice>-<agent>\.json$/u, bare);
   }
+  assert.match(section, /Leave them out only when the path itself holds a backtick.*unquoted path stops only at whitespace/u);
 });
 
 // Pins the strict parser: unquoted prose after the marker gives its first word as the path, never skipped to find one.

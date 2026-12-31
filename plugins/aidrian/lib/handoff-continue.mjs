@@ -988,7 +988,23 @@ export function ownerLines(store, host, id, { now = Date.now() } = {}) {
   const found = ownerOfStarted(store, id, { now });
   if (found === null) return refuseOwner(`no background start of the last day in this project's continuation store names the session ${id}`);
   if (found.ambiguous) return refuseOwner(`${found.ambiguous} background starts of the last day name a session that starts with ${id}: give more of its id`);
-  const { record, hops } = found;
+  return ownerFound(host, found);
+}
+
+// `aidrian handoff owner --from SESSION`: the same lines for the session that owns the work `session` handed off, read
+// from the start record `session` itself made (chainOwner), so a terminal showing `session` can ask without the id the
+// gate printed. Exit 1 when the store is refused, when `session` made no start in the last day, or when that start is a
+// project run's, whose issue session is no successor of this one.
+export function ownerFromLines(store, host, session, { now = Date.now() } = {}) {
+  if (store.refused) return refuseOwner(store.refused);
+  const own = readStarted(store, session, { now });
+  if (!own) return refuseOwner(`the session ${session} made no background start of the last day in this project's continuation store`);
+  if (own.project) return refuseOwner(`the session ${session} started the issue session of a project run, which owns no work of this session`);
+  return ownerFound(host, chainOwner(store, session, { now }));
+}
+
+// The `owner:` and `say:` lines for the { record, hops } a chain walk found.
+function ownerFound(host, { record, hops }) {
   const later = handoffs(hops - 1);
   const moved = hops > 1 ? `, after ${later} since` : ', which has not handed off since';
   const what = record.project ? `the issue ${record.project.issue} of the project run ${record.project.run}` : `the brief ${record.slug}`;

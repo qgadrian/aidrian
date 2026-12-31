@@ -679,6 +679,10 @@ the handoff goes on by the clear route with what to change, and nothing is kept,
    the first, which then stops, and the command follows each later start the store records, from the session `<id>`
    to the last. It prints `owner: <id>` and a `say:` line that names that session and how to open it, exit 0, or
    exits 1 when no start of the last day names `<id>`, or several do. It writes nothing.
+   `aidrian handoff owner --from <session>` asks the same from the other end: it reads the start record `<session>`
+   itself made, and prints the same two lines for the session that owns that work now. It exits 1 when the store is
+   refused, when `<session>` made no start in the last day, or when its start was a project run's issue session, which
+   owns no work of `<session>`. It takes exactly one of the id or `--from`. The OpenCode cockpit asks it at each idle.
    The line ends on what becomes of this session: with the
    [shell function](#replacing-the-terminal), that this terminal switches to the new session once the turn ends, with
    nothing to open by hand; without it, `This session has ended its work; the new one is <name>, open it with <the
@@ -1014,12 +1018,12 @@ aidrian shell-init zsh --uninstall  # removes it
 No agent runs either: the [Bash rule](hooks.md#bash-rules) `shell-init-install` refuses both to every agent call, the
 main session's too, and says to hand the Human the command with `!`. The session start's lines word it the same way.
 
-On OpenCode, the shell function replaces nothing: the optional cockpit moves its own terminal to the new session
-instead, once the old one goes idle and its start record names the successor, and shows a short toast saying where it
-went ([Follow a background handoff](providers/opencode.md#follow-a-background-handoff)). The old session stays open.
-Only a terminal with the cockpit follows, and only one that still shows the old session. The cockpit finds the
-session's store through its `binary` option, which asks the CLI for each session's state folder, or, without one,
-through its `manualHandoff` option when that names the session's folder; with neither, it does not follow.
+On OpenCode, the shell function replaces nothing: the optional cockpit, with its `binary` option set, moves its own
+terminal instead. At each idle of the root session it shows, it asks `aidrian handoff owner --from <that session>` once
+and opens the session that owns the work now, with a short toast saying where it went
+([Follow a background handoff](providers/opencode.md#follow-a-background-handoff)). The old session stays open. A
+terminal taken back to an old session of the chain moves to the latest owner again at that session's next idle; a busy
+or a route change before the answer moves nothing, and a failure is silent.
 It is unit-tested against OpenCode's terminal plugin context, not yet verified live or inside nvim's terminal.
 
 `--install` writes the block to `~/.zshrc`, `$ZDOTDIR/.zshrc` when `ZDOTDIR` is set, or `~/.bashrc`, creating the file

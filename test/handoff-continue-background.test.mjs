@@ -18,7 +18,7 @@ import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { checkBrief, chainOf, commands } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, startGranter, UNHOOKED, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, startGranter, UNHOOKED, ownerFromLines, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { CHAIN_CEILING, chainOwner, CLAIM_AGE, MAY_HAVE_COMPACTED, OWNED_ELSEWHERE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
@@ -2900,6 +2900,51 @@ test('`aidrian handoff owner` follows a stale say line\'s id to the session that
   const cli = spawnSync(CLI, ['handoff', 'owner', 'bb0a9173'], { cwd: setting.dir, encoding: 'utf8', env: setting.env });
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /^owner: a9a64642$/mu);
+});
+
+test('`aidrian handoff owner --from` names the owner of the work the session itself handed off, through a two-hop chain', (t) => {
+  const setting = setup(t);
+  chainStarts(setting.store, ['bb0a9173', 'f5fa4566']);
+  const owned = ownerFromLines(setting.store, claudeCode, SESSION);
+  assert.equal(owned.exitCode, 0);
+  assert.equal(owned.out[0], 'owner: f5fa4566');
+  assert.equal(owned.out[1], ownerLines(setting.store, claudeCode, 'bb0a9173').out[1], 'both forms print through one formatter');
+  // process-proof: the option is read by the command's own argument parser, which only the CLI runs.
+  const cli = spawnSync(CLI, ['handoff', 'owner', '--from', SESSION], { cwd: setting.dir, encoding: 'utf8', env: setting.env });
+  assert.equal(cli.status, 0, cli.stderr);
+  assert.match(cli.stdout, /^owner: f5fa4566$/mu);
+});
+
+test('`aidrian handoff owner --from` exits 1 with no start of the last day, a project run start, or a refused store', (t) => {
+  const none = setup(t);
+  assert.deepEqual(ownerFromLines(none.store, claudeCode, SESSION),
+    { exitCode: 1, out: [], err: [`aidrian handoff owner: the session ${SESSION} made no background start of the last day in this project's continuation store`] });
+  const run = setup(t);
+  chainStarts(run.store, ['aaaa1111'], { project: { run: 'r1', issue: '1', attempt: 1 } });
+  assert.deepEqual(ownerFromLines(run.store, claudeCode, SESSION).err,
+    [`aidrian handoff owner: the session ${SESSION} started the issue session of a project run, which owns no work of this session`]);
+  const loose = setup(t);
+  chainStarts(loose.store, ['bb0a9173']);
+  chmodSync(loose.state, 0o777);
+  const refused = openStore(loose.state, { checkouts: [loose.dir] });
+  assert.ok(refused.refused);
+  const answer = ownerFromLines(refused, claudeCode, SESSION);
+  assert.equal(answer.exitCode, 1);
+  assert.deepEqual(answer.err, [`aidrian handoff owner: ${refused.refused}`]);
+  // process-proof: the command opens the store itself, with the gate's own checks, from the folder it runs in.
+  const cli = spawnSync(CLI, ['handoff', 'owner', '--from', SESSION], { cwd: loose.dir, encoding: 'utf8', env: loose.env });
+  assert.equal(cli.status, 1);
+  assert.equal(cli.stdout, '');
+});
+
+test('`aidrian handoff owner` takes exactly one of an id or --from, and no other action takes --from', (t) => {
+  const setting = setup(t);
+  for (const args of [['handoff', 'owner'], ['handoff', 'owner', 'bb0a9173', '--from', SESSION], ['handoff', 'route', '--from', SESSION], ['handoff', 'end', '--from', SESSION]]) {
+    // process-proof: usage is what the command's own parser prints, so only the CLI shows it.
+    const cli = spawnSync(CLI, args, { cwd: setting.dir, encoding: 'utf8', env: setting.env });
+    assert.notEqual(cli.status, 0, args.join(' '));
+    assert.match(cli.stderr, /^ +aidrian handoff owner \(ID \| --from SESSION\)$/mu, args.join(' '));
+  }
 });
 
 // OpenCode's start goes through the running service's session routes (lib/hosts/opencode-background.mjs), each call

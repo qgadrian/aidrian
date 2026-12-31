@@ -12,12 +12,10 @@ import { coordinator } from '../plugins/aidrian/opencode/orchestration.mjs';
 import { limitRefresh, sessionUsage, usageLabel } from '../plugins/aidrian-opencode-mod/subscriptions.mjs';
 import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { isWorktreeRow } from '../plugins/aidrian/lib/session-links-writer.mjs';
 import { cliCall } from './cli-call.mjs';
-import { FOLLOW_EVERY, FOLLOW_FOR, handoffFollow } from '../plugins/aidrian-opencode-mod/handoff-follow.mjs';
-import { load } from '../plugins/aidrian-opencode-mod/load.mjs';
-import { noteStarted, openStore } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { handoffFollow, ownerOf } from '../plugins/aidrian-opencode-mod/handoff-follow.mjs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1451,52 +1449,28 @@ test('the cockpit start graph stays small', () => {
   assert.ok(seen.size <= 25, `${seen.size} files:\n${[...seen].join('\n')}`);
 });
 
-// A background handoff of the shown session moves this terminal to the new one. The fake context is the v2.7.0 TUI
-// context's shape: `data.on` returns an unsubscribe, `router.current()` the route, `router.navigate` and `toast.show`.
+// A background handoff of the shown session moves this terminal to the session that owns the work now. The fake context
+// is the v2.7.0 TUI context's shape: `data.on` returns an unsubscribe, `router.current()` the route, `router.navigate` and
+// `toast.show`. `ask` stands in for the CLI: each call waits until the test answers it.
 const OLD = 'ses_FollowOld';
 const NEW = 'ses_FollowNew';
-// Waits, on the real clock, until `ready()` holds: the CLI the follow starts answers in a child process.
-async function waitFor(ready, ms = 5000) {
-  for (const end = Date.now() + ms; !ready() && Date.now() < end;) await new Promise(done => setTimeout(done, 10));
-  for (let i = 0; i < 20; i++) await setImmediate();
-}
-
-// `layout(base)` may place the session's folder and the state folder elsewhere, as { directory, state }.
-function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentID = null, cli, locate, layout } = {}) {
-  const base = mkdtempSync(join(realpathSync(tmpdir()), 'cockpit-follow-'));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
-  const placed = layout?.(base);
-  const directory = placed?.directory ?? join(base, 'project');
-  const state = placed?.state ?? join(base, 'state');
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  mkdirSync(join(state, 'handoffs'), { recursive: true, mode: 0o700 });
-  const messages = [];
-  // A CLI that prints the state folder for `state --project <directory>` alone, or one that prints it and fails.
-  const tool = join(base, 'aidrian');
-  const calls = join(base, 'calls');
-  writeFileSync(tool, cli === 'failing'
-    ? `#!/bin/sh\necho "$@" >> '${calls}'\nprintf '%s\\n' '${state}'\nexit 1\n`
-    : `#!/bin/sh\necho "$@" >> '${calls}'\n[ "$1 $2 $3" = 'state --project ${directory}' ] || exit 2\nprintf '%s\\n' '${state}'\n`, { mode: 0o700 });
-  const options = cli ? { binary: tool } : { manualHandoff: { directory, state } };
+const FOLDER = '/work/project';
+function followSetting({ route = { type: 'session', sessionID: OLD }, parentID = null, binary = '/opt/aidrian/bin/aidrian' } = {}) {
   const handlers = new Map();
   const navigations = [];
   const toasts = [];
-  const loads = [];
-  const pending = new Map();
-  let next = 0;
-  // A second ahead of the disk, so a file written during the test is never dated after the clock that reads it.
-  let clock = Date.now() + 1000;
+  const asks = [];
   const view = { route };
   const context = {
-    options,
+    options: binary === null ? {} : { binary },
     data: {
       on: (type, handler) => {
         handlers.set(type, [...(handlers.get(type) ?? []), handler]);
         return () => handlers.set(type, handlers.get(type).filter(each => each !== handler));
       },
       session: {
-        get: id => (id === OLD || id === NEW ? { id, parentID, location: { directory } } : undefined),
-        message: { list: id => (id === OLD ? messages : []) },
+        get: id => (id === OLD ? { id, parentID, location: { directory: FOLDER } }
+          : id === NEW ? { id, parentID: null, title: 'Widget work', location: { directory: FOLDER } } : undefined),
       },
     },
     ui: {
@@ -1504,302 +1478,139 @@ function followSetting(t, { route = { type: 'session', sessionID: OLD }, parentI
       toast: { show: value => toasts.push(value) },
     },
   };
-  const timers = {
-    set: (run, ms) => { assert.equal(ms, FOLLOW_EVERY); pending.set(++next, run); return next; },
-    clear: id => pending.delete(id),
+  const ask = (...args) => new Promise((resolve, reject) => asks.push({ args, resolve, reject }));
+  const dispose = handoffFollow(context, { ask });
+  const emit = (type, sessionID, status) => {
+    const data = type === 'session.status' ? { sessionID, status: { type: status } } : { sessionID };
+    for (const handler of handlers.get(type) ?? []) handler({ type, data });
   };
-  const importer = path => { loads.push(path); return load(path); };
-  const dispose = handoffFollow(context, {
-    now: () => clock, timers, importer,
-    ...(locate ? { locate: (...args) => locate({ advance: ms => { clock += ms; }, state }, ...args) } : {}),
-  });
-  const settle = async () => { for (let i = 0; i < 20; i++) await setImmediate(); };
   return {
-    directory, state, view, navigations, toasts, loads, pending, dispose, handlers, messages,
-    now: () => clock,
-    advance: ms => { clock += ms; },
-    // What the view's route effect does: the route changes and the follow hears of it.
-    setRoute: to => { view.route = to; dispose.routed(to); },
-    busy: () => { for (const handler of handlers.get('session.status') ?? []) handler({ type: 'session.status', data: { sessionID: OLD, status: { type: 'busy' } } }); },
-    // Every timer due runs late, after `ms` passed.
-    late: async ms => {
-      clock += ms;
-      const due = [...pending.values()];
-      pending.clear();
-      for (const run of due) run();
-      await settle();
-    },
-    calls: () => { try { return readFileSync(calls, 'utf8').trim().split('\n'); } catch { return []; } },
-    emit: async (type = 'session.idle', sessionID = OLD) => {
-      const data = type === 'session.status' ? { sessionID, status: { type: 'idle' } } : { sessionID };
-      for (const handler of handlers.get(type) ?? []) handler({ type, data });
-      await settle();
-    },
-    // Two seconds pass and every timer due by then runs.
-    tick: async () => {
-      clock += FOLLOW_EVERY;
-      const due = [...pending.values()];
-      pending.clear();
-      for (const run of due) run();
-      await settle();
-    },
-    record: (over = {}, at = clock) => noteStarted(openStore(state, { checkouts: [directory] }), OLD, {
-      sha256: 'a'.repeat(64), slug: 'widget', brief: join(state, 'handoffs', '2026-12-31-widget.md'), chain: 1,
-      id: 'abcd1234', session: NEW, name: null, cwd: directory, ...over,
-    }, { now: at }),
+    view, navigations, toasts, asks, dispose, handlers,
+    idle: (sessionID = OLD) => emit('session.idle', sessionID),
+    statusIdle: (sessionID = OLD) => emit('session.status', sessionID, 'idle'),
+    busy: (sessionID = OLD) => emit('session.status', sessionID, 'busy'),
+    answer: async (at, id = NEW) => { asks[at].resolve(id); await setImmediate(); await setImmediate(); },
+    refuse: async at => { asks[at].reject(new Error('no owner')); await setImmediate(); await setImmediate(); },
   };
 }
 
-test('an idle of the shown session follows a start record that lands after it, once, with one toast', async t => {
-  const setting = followSetting(t);
-  assert.deepEqual(setting.loads, [], 'the handoff modules wait for the first idle');
-  await setting.emit();
-  await setting.emit('session.status');
-  assert.ok(setting.loads.includes('../aidrian/lib/handoff-markers.mjs'));
-  assert.equal(setting.pending.size, 1, 'one watch for the two idle events');
-  // An idle of a session this terminal does not show leaves the watch alone.
-  await setting.emit('session.idle', NEW);
-  assert.equal(setting.pending.size, 1);
+test('an idle of the shown root asks once who owns its work and moves there, with one toast', async () => {
+  const setting = followSetting();
+  setting.idle();
+  assert.equal(setting.asks.length, 1);
+  assert.equal(setting.asks[0].args[0], '/opt/aidrian/bin/aidrian');
+  assert.equal(setting.asks[0].args[1], FOLDER);
+  assert.equal(setting.asks[0].args[2], OLD);
+  await setting.answer(0);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
+  assert.deepEqual(setting.toasts, [{ variant: 'info', message: 'Handed off: now showing Widget work.' }]);
+});
+
+test('an idle status counts as an idle, and a second idle while one ask is out asks nothing more', async () => {
+  const setting = followSetting();
+  setting.statusIdle();
+  setting.idle();
+  assert.equal(setting.asks.length, 1);
+  await setting.answer(0);
+  assert.equal(setting.navigations.length, 1);
+});
+
+test('an idle of another session, or of a child, asks nothing', () => {
+  const other = followSetting({ route: { type: 'session', sessionID: NEW } });
+  other.idle();
+  assert.equal(other.asks.length, 0);
+  const child = followSetting({ parentID: 'ses_Parent' });
+  child.idle();
+  assert.equal(child.asks.length, 0);
+});
+
+test('a busy before the answer moves nothing, and the next idle asks again and moves', async () => {
+  const setting = followSetting();
+  setting.idle();
+  setting.busy();
+  await setting.answer(0);
   assert.deepEqual(setting.navigations, []);
-  assert.ok(setting.record({ name: 'Widget work' }));
-  await setting.tick();
+  setting.idle();
+  assert.equal(setting.asks.length, 2);
+  await setting.answer(1);
   assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
-  assert.equal(setting.toasts.length, 1);
-  assert.match(setting.toasts[0].message, /^Handed off: now showing Widget work\.$/u);
-  assert.equal(setting.pending.size, 0);
-  // The terminal now shows the new session; the old session's record moves nothing again.
-  setting.view.route = { type: 'session', sessionID: OLD };
-  await setting.emit();
-  await setting.tick();
-  assert.equal(setting.navigations.length, 1, 'one record switches once');
-  assert.equal(setting.toasts.length, 1);
 });
 
-test('the toast names the new session by its id when the record holds no name', async t => {
-  const setting = followSetting(t);
-  setting.record();
-  await setting.emit();
-  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
-  assert.equal(setting.toasts[0].message, `Handed off: now showing ${NEW}.`);
-});
-
-test('a terminal showing another session, or a child, never follows', async t => {
-  const other = followSetting(t, { route: { type: 'session', sessionID: NEW } });
-  other.record();
-  await other.emit();
-  assert.deepEqual(other.navigations, []);
-  assert.equal(other.pending.size, 0);
-  assert.deepEqual(other.loads, []);
-  const child = followSetting(t, { parentID: 'ses_Parent' });
-  child.record();
-  await child.emit();
-  assert.deepEqual(child.navigations, []);
-});
-
-test('a route that moves before the record lands stops the watch and switches nothing', async t => {
-  const setting = followSetting(t);
-  await setting.emit();
-  assert.equal(setting.pending.size, 1);
+test('a route away before the answer moves nothing', async () => {
+  const setting = followSetting();
+  setting.idle();
   setting.view.route = { type: 'home' };
-  await setting.tick();
-  assert.equal(setting.pending.size, 0, 'no timer outlives the route');
-  setting.record();
-  await setting.tick();
-  assert.deepEqual(setting.navigations, []);
-});
-
-test('a record from an earlier handoff, another folder, or a short id switches nothing', async t => {
-  const stale = followSetting(t);
-  stale.record({}, Date.now() - 2 * 60 * 60 * 1000);
-  await stale.emit();
-  assert.equal(stale.pending.size, 1, 'an old record may still be replaced by this idle`s gate');
-  for (let i = 0; i < 40 && stale.pending.size; i++) await stale.tick();
-  assert.deepEqual(stale.navigations, []);
-  const elsewhere = followSetting(t);
-  elsewhere.record({ cwd: join(elsewhere.state, 'other') });
-  await elsewhere.emit();
-  assert.deepEqual(elsewhere.navigations, []);
-  assert.equal(elsewhere.pending.size, 0);
-  const short = followSetting(t);
-  short.record({ session: null });
-  await short.emit();
-  assert.deepEqual(short.navigations, []);
-  assert.equal(short.pending.size, 0);
-});
-
-test('an unreadable store stops the watch', async t => {
-  const setting = followSetting(t);
-  const store = join(setting.state, 'handoffs', '.continue');
-  mkdirSync(store, { recursive: true, mode: 0o700 });
-  writeFileSync(join(store, `started-${OLD}.json`), 'not json');
-  await setting.emit();
-  assert.deepEqual(setting.navigations, []);
-  assert.equal(setting.pending.size, 0);
-});
-
-test('the watch gives up after a minute, and disposal ends it and its subscriptions', async t => {
-  const setting = followSetting(t);
-  await setting.emit();
-  let ticks = 0;
-  while (setting.pending.size) {
-    await setting.tick();
-    ticks++;
-    // A repeated idle of the same session keeps the minute it started.
-    if (ticks === 10) await setting.emit('session.status');
-    assert.ok(ticks <= FOLLOW_FOR / FOLLOW_EVERY, `still waiting after ${ticks} ticks`);
-  }
-  assert.equal(ticks, FOLLOW_FOR / FOLLOW_EVERY);
-  setting.record();
-  await setting.tick();
-  assert.deepEqual(setting.navigations, []);
-  const disposed = followSetting(t);
-  await disposed.emit();
-  assert.equal(disposed.pending.size, 1);
-  disposed.dispose();
-  assert.equal(disposed.pending.size, 0);
-  assert.equal([...disposed.handlers.values()].flat().length, 0);
-});
-
-test('with no manualHandoff, the configured CLI names the shown session`s store, and the terminal follows', async t => {
-  const setting = followSetting(t, { cli: 'working' });
-  await setting.emit();
-  await waitFor(() => setting.pending.size);
-  assert.deepEqual(setting.calls(), [`state --project ${setting.directory}`]);
-  assert.equal(setting.pending.size, 1);
-  setting.record();
-  await setting.tick();
-  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
-  assert.equal(setting.calls().length, 1, 'the folder is read once a watch');
-});
-
-test('a CLI that fails switches nothing, shows nothing, and ends the watch', async t => {
-  const setting = followSetting(t, { cli: 'failing' });
-  setting.record();
-  const errors = t.mock.method(console, 'error', () => {});
-  await setting.emit();
-  await waitFor(() => setting.calls().length === 1);
-  await waitFor(() => false, 200);
-  await setting.emit('session.status');
-  await waitFor(() => setting.calls().length === 2);
-  await waitFor(() => false, 200);
+  await setting.answer(0);
   assert.deepEqual(setting.navigations, []);
   assert.deepEqual(setting.toasts, []);
-  assert.equal(errors.mock.callCount(), 0);
-  assert.equal(setting.pending.size, 0);
 });
 
-test('without a CLI, manualHandoff serves only the folder it names', async t => {
-  const setting = followSetting(t);
-  setting.record();
-  const session = { id: OLD, parentID: null, location: { directory: join(setting.state, 'elsewhere') } };
-  const context = {
-    options: { manualHandoff: { directory: setting.directory, state: setting.state } },
-    data: { on: () => () => {}, session: { get: () => session } },
-    ui: { router: { current: () => ({ type: 'session', sessionID: OLD }) }, toast: { show: () => {} } },
-  };
-  let idle;
-  context.data.on = (type, handler) => { idle ??= handler; return () => {}; };
-  const navigations = [];
-  context.ui.router.navigate = to => navigations.push(to);
-  handoffFollow(context, { timers: { set: () => 1, clear: () => {} } });
-  idle({ type: 'session.idle', data: { sessionID: OLD } });
-  for (let i = 0; i < 20; i++) await setImmediate();
-  assert.deepEqual(navigations, []);
+test('a refused ask moves nothing and shows nothing, and the next idle still follows', async () => {
+  const setting = followSetting();
+  setting.idle();
+  await setting.refuse(0);
+  assert.deepEqual(setting.navigations, []);
+  assert.deepEqual(setting.toasts, []);
+  setting.idle();
+  assert.equal(setting.asks.length, 2);
+  await setting.answer(1);
+  assert.equal(setting.navigations.length, 1);
 });
 
-test('the follow module imports only node built-ins, load.mjs and rows.mjs, and the cockpit disposes it', () => {
+test('an answer that names the shown session itself moves nothing', async () => {
+  const setting = followSetting();
+  setting.idle();
+  await setting.answer(0, OLD);
+  assert.deepEqual(setting.navigations, []);
+  assert.deepEqual(setting.toasts, []);
+});
+
+test('returning to an old session and prompting it follows to the latest owner again', async () => {
+  const setting = followSetting();
+  setting.idle();
+  await setting.answer(0);
+  setting.view.route = { type: 'session', sessionID: OLD };
+  setting.busy();
+  setting.idle();
+  assert.equal(setting.asks.length, 2);
+  await setting.answer(1);
+  assert.equal(setting.navigations.length, 2);
+});
+
+test('disposal aborts the pending ask and stops listening; no binary, no subscription', async () => {
+  const setting = followSetting();
+  setting.idle();
+  const signal = setting.asks[0].args[3];
+  assert.equal(signal.aborted, false);
+  setting.dispose();
+  assert.equal(signal.aborted, true);
+  assert.equal([...setting.handlers.values()].flat().length, 0);
+  await setting.answer(0);
+  assert.deepEqual(setting.navigations, []);
+  for (const binary of [null, 'aidrian']) {
+    const none = followSetting({ binary });
+    assert.equal(none.handlers.size, 0);
+  }
+});
+
+test('ownerOf runs `handoff owner --from` in the session folder and takes only a full ses_ owner line', async t => {
+  const base = mkdtempSync(join(realpathSync(tmpdir()), 'cockpit-owner-'));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const tool = join(base, 'aidrian');
+  writeFileSync(tool, `#!/bin/sh\n[ "$*" = 'handoff owner --from ${OLD}' ] && [ "$(pwd -P)" = '${base}' ] || exit 2\n` +
+    `printf 'owner: ${NEW}\\nsay: The background session ${NEW} owns the work\\n'\n`, { mode: 0o700 });
+  // process-proof: ownerOf's whole job is the child process it starts, its arguments, its folder and its stdout.
+  assert.equal(await ownerOf(tool, base, OLD), NEW);
+  await assert.rejects(ownerOf(tool, base, 'ses_Other'));
+  const short = join(base, 'short');
+  writeFileSync(short, '#!/bin/sh\necho "owner: abcd1234"\n', { mode: 0o700 });
+  await assert.rejects(ownerOf(short, base, OLD));
+});
+
+test('the follow module imports only node built-ins, and the cockpit disposes it', () => {
   const source = readFileSync(new URL('../plugins/aidrian-opencode-mod/handoff-follow.mjs', import.meta.url), 'utf8');
-  assert.deepEqual([...source.matchAll(/^import .* from '([^']+)'/gmu)].map(([, path]) => path).filter(path => !path.startsWith('node:')),
-    ['./load.mjs', './rows.mjs']);
+  assert.deepEqual([...source.matchAll(/^import .* from '([^']+)'/gmu)].map(([, path]) => path).filter(path => !path.startsWith('node:')), []);
   const tui = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   assert.match(tui, /const follow = handoffFollow\(context\)/u);
   assert.match(tui, /clearInterval\(clock\)\n\s+follow\(\)/u);
-});
-
-test('a final reply that ends the turn minutes after the gate wrote its record still follows', async t => {
-  const setting = followSetting(t);
-  setting.messages.push({ id: 'msg_ask', role: 'user', time: { created: setting.now() } });
-  setting.advance(10000);
-  setting.record();
-  setting.advance(5 * 60 * 1000);
-  await setting.emit();
-  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
-});
-
-test('without a cached ask, the turn starts when the host said the session was busy', async t => {
-  const setting = followSetting(t);
-  setting.busy();
-  setting.advance(10000);
-  setting.record();
-  setting.advance(5 * 60 * 1000);
-  await setting.emit();
-  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
-});
-
-test('a record from before the turn that just ended is an earlier handoff and moves nothing', async t => {
-  const setting = followSetting(t);
-  setting.record();
-  setting.advance(5000);
-  setting.messages.push({ id: 'msg_back', role: 'user', time: { created: setting.now() } });
-  setting.advance(5000);
-  await setting.emit();
-  assert.deepEqual(setting.navigations, []);
-  assert.equal(setting.pending.size, 1, 'this turn`s gate may still write its own');
-});
-
-test('a route away and back between two reads ends the watch', async t => {
-  const setting = followSetting(t);
-  await setting.emit();
-  assert.equal(setting.pending.size, 1);
-  setting.setRoute({ type: 'home' });
-  setting.setRoute({ type: 'session', sessionID: OLD });
-  assert.equal(setting.pending.size, 0);
-  setting.record();
-  await setting.tick();
-  assert.deepEqual(setting.navigations, []);
-});
-
-test('a read that runs after the minute, or a lookup that ends after it, follows nothing', async t => {
-  const delayed = followSetting(t);
-  await delayed.emit();
-  delayed.record();
-  await delayed.late(FOLLOW_FOR + 1000);
-  assert.deepEqual(delayed.navigations, []);
-  assert.equal(delayed.pending.size, 0);
-  const slow = followSetting(t, { cli: 'working', locate: async ({ advance, state }) => { advance(FOLLOW_FOR + 1000); return state; } });
-  slow.record();
-  await slow.emit();
-  assert.deepEqual(slow.navigations, []);
-  assert.equal(slow.pending.size, 0);
-});
-
-test('a store in another checkout of the session`s repository is refused, as the gate refuses it', async t => {
-  const setting = followSetting(t, {
-    layout: base => {
-      const main = join(base, 'repo');
-      mkdirSync(main, { mode: 0o700 });
-      // process-proof: the gate's checkout list is git's own worktree listing, so the sibling must be a real linked worktree.
-      execFileSync('/bin/sh', ['-c', 'git init -q && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init && git worktree add -q "$1"', 'sh', join(base, 'repo-wt')],
-        { cwd: main, stdio: 'ignore' });
-      return { directory: join(base, 'repo-wt'), state: join(main, 'state') };
-    },
-  });
-  setting.record();
-  await setting.emit();
-  assert.deepEqual(setting.navigations, []);
-  assert.equal(setting.pending.size, 0);
-});
-
-test('a continuation folder another member of the group may write is refused, as the manual handoff refuses it', async t => {
-  const setting = followSetting(t);
-  setting.record();
-  chmodSync(join(setting.state, 'handoffs', '.continue'), 0o770);
-  await setting.emit();
-  assert.deepEqual(setting.navigations, []);
-  assert.equal(setting.pending.size, 0);
-});
-
-test('the cockpit tells the follow of every route change', () => {
-  const tui = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
-  assert.match(tui, /createEffect\(\(\) => follow\.routed\(context\.ui\.router\.current\(\)\)\)/u);
 });

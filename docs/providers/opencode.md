@@ -1916,31 +1916,22 @@ scripted keys, verifies the saved copy and checks for zero loopback model reques
 
 ### Follow a background handoff
 
-The cockpit also moves its terminal to the session a
-[background handoff](../handoff.md#the-background-route) started, as a Claude Code terminal follows one
-([Replacing the terminal](../handoff.md#replacing-the-terminal)). Once the root session this terminal shows goes idle,
-the cockpit asks the configured `binary` for that session's project state folder, `aidrian state --project <the
-session's folder>`, once per idle, so one global cockpit config follows every project. It then reads that session's
-start record, `started-<session>.json`, from the folder's continuation store. It opens the store as the handoff gate
-does, refused inside any checkout of the session's repository, its sibling worktrees included, and reads it only past
-the manual handoff's checks: the session's folder, the state folder, its `handoffs` folder and the continuation folder
-each real, absolute, and the user's alone, every folder above them included. The read is read-only.
-Without `binary`, a `manualHandoff` whose `directory` is the session's folder names the store instead. The gate writes
-that record during the turn, in its `aidrian handoff continue` call or the Stop hook the idle runs, so it may land after
-the idle: the cockpit reads again every 2 seconds, for one minute at most, and a read whose answer arrives after that
-minute follows nothing. A record counts when it was made during the turn that just ended, however long its last reply
-took: since the session's last ask in the terminal's cache, else since the host last said it was busy, else within a
-minute before the idle. It switches only when the record is that recent, names the new session by a full `ses_` id other than the old one,
-its folder is the session's own folder, and this terminal still shows the old session. Then it opens the new session,
-`router.navigate({ type: 'session', sessionID })`, and shows the toast `Handed off: now showing <name or id>.` The next
-hop follows the same way, since the terminal then shows the new session.
+With `binary` set, the cockpit also moves its terminal to the session that owns the work after a
+[background handoff](../handoff.md#the-background-route), as a Claude Code terminal follows one
+([Replacing the terminal](../handoff.md#replacing-the-terminal)). Each time the root session this terminal shows goes
+idle, the cockpit runs `aidrian handoff owner --from <that session>` once, in the session's folder. The command reads
+the start record that session made in its project's continuation store, with the gate's own checks, and follows each
+later handoff of the chain to the session that owns the work now. When it names a full `ses_` id other than the shown
+session's, and this terminal still shows that session, the cockpit opens the new one,
+`router.navigate({ type: 'session', sessionID })`, and shows the toast `Handed off: now showing <title or id>.`
 
-A terminal showing another session never moves, and the cockpit never calls `tui.session.select`, which would move
-every terminal in the folder. A route that changes, even away and back before the next read, a record from another folder or with a short id, a CLI that fails or prints no
-absolute folder, a store that cannot be read, or a minute without a record ends the wait with nothing moved; one record moves the terminal once,
-and a record from before the turn that just ended moves nothing, so returning to the old session stays there. Closing the cockpit ends every wait and timer. The store's modules load on
-the first idle, not when the terminal starts. A failure shows no toast and logs nothing. A terminal without the cockpit, or with
-neither `binary` nor a matching `manualHandoff`, does not follow. `test/opencode-cockpit.test.mjs` checks this against a fake of the v2.7.0 TUI context
+So the terminal always ends on the chain's latest owner: the next hop follows the same way, and a terminal taken back to
+an old session of the chain moves to the latest owner again at that session's next idle. A busy status of the session,
+or a route away from it, before the answer arrives moves nothing. A terminal showing another session, or a subagent,
+never asks. A failure, such as no handoff, a refused store, or a CLI that does not answer within 5 seconds, moves
+nothing and shows nothing. Closing the cockpit cancels a pending ask. The cockpit never calls `tui.session.select`,
+which would move every terminal in the folder. A terminal without the cockpit, or without `binary`, does not follow.
+`test/opencode-cockpit.test.mjs` checks this against a fake of the v2.7.0 TUI context
 ([`context.ts`](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/plugin/src/tui/context.ts):
 `data.on`, `ui.router`, `ui.toast`), listening to both `session.idle` and an idle `session.status`. It is not yet
 verified live, nor inside nvim's terminal.

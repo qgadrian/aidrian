@@ -136,6 +136,10 @@ setTimeout(() => process.exit(0), 600000);
     // pidRuns counts a zombie this process has not reaped yet as running, so the wait also covers the reaping.
     for (const end = Date.now() + 10_000; started.some(pidRuns) && Date.now() < end;) await delay(25);
     // One still running, as when blocked in a slow hook, is the test's own fake: killed, it never races the removal.
+    // Accepted limit: these pids were recorded during the test, so one the system reused within those seconds could
+    // be signalled; test-only and same user. Should it happen, pair each pid with its start time before signalling.
+    // Accepted limit: SIGKILL reaches the fake only, so a hook it started with spawnSync can briefly outlive it and
+    // write under the fixture's temp root during removal; a reliability effect only after a hook hung past the wait.
     for (const pid of started.filter(pidRuns)) {
       try {
         process.kill(pid, 'SIGKILL');

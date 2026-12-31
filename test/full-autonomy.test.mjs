@@ -1,6 +1,8 @@
 // Full autonomy's switch (lib/full-autonomy.mjs): the team's `autonomy.full.allow`, read from the forge on the default
 // branch and the base, and this machine's `autonomy.full` in the main checkout's local file, which, unset, follows the
 // team's `solo`. This release only reads it. No test starts a session or reads a real forge: each forge is a stand-in.
+// checks-removed: the replayed patch cases went with the replay; any file-edit call aimed at the local file is refused,
+// and test/config-guard.test.mjs holds that table.
 // Temporary repositories are made with `git init` under mkdtemp and driven with `git -C`; no test sets GIT_DIR.
 
 import '../scripts/test-state.mjs';
@@ -224,7 +226,7 @@ test('the preflight line says full autonomy is on and which floor reads it, and 
   assert.deepEqual(fullAutonomyLines({ project, forge: fakeForge(team({})), repo: REPO, host: 'github.com', prefix: '' }), []);
 });
 
-test('a subagent may not set the full autonomy switch in the local file; other local writes and the main session may', (t) => {
+test('a subagent may not set the full autonomy switch in the local file, nor write it at all; the main session may', (t) => {
   const r = repo(t, { local: { names: { human: 'x' }, ...OFF } });
   const project = findProject(r.dir);
   const config = { names: { human: 'the owner' } };
@@ -235,16 +237,14 @@ test('a subagent may not set the full autonomy switch in the local file; other l
     ['Write', { file_path: LOCAL, content: on }],
     ['Edit', { file_path: LOCAL, old_string: '"enabled":false', new_string: '"enabled":true' }],
     ['Bash', { command: `echo '${on}' > ${LOCAL}` }],
-    ['apply_patch', { command: patch('-  "autonomy": { "full": { "enabled": false } }', '+  "autonomy": { "full": { "enabled": true } }') }],
-    ['apply_patch', { command: patch('   "autonomy": {', '     "full": {', '-      "enabled": false', '+      "enabled": true') }],
   ]) {
     const denied = machineSwitchWriteDenial(subagent(tool, toolInput), project, config);
     assert.ok(denied, `${tool}: ${JSON.stringify(toolInput)}`);
-    // A value on its own line is refused under the first switch whose shape it matches, as the waiver's is.
-    const named = tool !== 'Bash' && !toolInput.command?.includes('"enabled": false\n');
-    if (named) assert.match(denied.reason, /sets autonomy\.full in \.aidrian\.local\.json, and only the main session may let a recorded agent verdict or a filed issue stand in for the Human/u);
+    if (tool !== 'Bash') assert.match(denied.reason, /removes \.aidrian\.local\.json, or may, which holds the machine's switches, and only the main session may change the machine's switches/u);
+    else assert.match(denied.reason, /sets autonomy\.full in \.aidrian\.local\.json, and only the main session may let a recorded agent verdict or a filed issue stand in for the Human/u);
   }
-  assert.equal(machineSwitchWriteDenial(subagent('Edit', { file_path: LOCAL, old_string: '"human":"x"', new_string: '"human":"y"' }), project, config), null, 'another key');
+  assert.match(machineSwitchWriteDenial(subagent('apply_patch', { command: patch('-  "autonomy": { "full": { "enabled": false } }', '+  "autonomy": { "full": { "enabled": true } }') }), project, config)?.reason ?? '', /removes \.aidrian\.local\.json, or may, which holds the machine's switches, and only the main session may change the machine's switches/u, 'a patch');
+  assert.equal(machineSwitchWriteDenial(subagent('Edit', { file_path: LOCAL, old_string: '"human":"x"', new_string: '"human":"y"' }), project, config)?.match, `changes ${LOCAL}`, 'another key is refused too');
   const { agent_id: _id, agent_type: _type, ...main } = subagent('Write', { file_path: LOCAL, content: on });
   assert.equal(machineSwitchWriteDenial(main, project, config), null, 'the main session may');
 });

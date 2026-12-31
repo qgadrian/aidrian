@@ -1624,16 +1624,33 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
   OpenCode name none. An edit that only removes one is refused as well: the Human sets and lifts overrides, in their
   own shell. The block is recorded as `config-guard`. Its known limits, as the command text alone shows: a name built at
   run time, and a copy or move of a file that already holds one.
-- With or without gates, a subagent may not target `.aidrian.local.json` with a Write, Edit, or apply_patch that changes a machine switch,
-  or a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy`, whether it names the file, a glob
-  that matches it, such as `.aidrian.local.js*`, or a glob that passes a link to it already on disk, such as `tee out/alias*`:
-  the [auto-merge](config.md#auto-merge), [unattended waiver](config.md#unattended-waiver), review-approvals, and
-  [full autonomy](config.md#full-autonomy) switches
-  are the main session's. An Edit of that file whose old text is not in it as written, or whose result is too large to
-  replay, is refused too. A patch that deletes that file, or moves it elsewhere, counts as changing every switch.
-  A patch that adds that file is judged as a Write of it. Any other Bash write, move, remove, truncate, or copy over that file counts as changing every
+- With or without gates, a subagent, or a main session no Human attends, may not write `.aidrian.local.json` with Write,
+  Edit, NotebookEdit, or any apply_patch operation that names it; the Human, or an attended main session, edits it.
+  The refusal says to return the lines for the Human to add in the main checkout. A file-edit call is refused the same
+  way when its target's links resolve to a file named `.aidrian.local.json`, in any case and in any project, and when
+  its target is one of this project's local files by identity: for a file on disk, the same device and inode, as a hard
+  link under another name has, or the file a link of that name leads to; for a target not made yet, a path whose final
+  name is the name a link of that name resolves to, in any case, in that link target's own folder, compared by device
+  and inode, or in any folder while that folder is not made yet, with no probe of the volume's case rules. Existing
+  files that differ only in case are two files where the volume tells them apart.
+  A link to the file made by a Bash route the guard does not parse is not seen: on every Bash call that spells the
+  file's name, a switch named or not, the guard refuses `ln`, `ln -s`, or `link` with it as an operand and `cp` with a
+  link option such as `-l` or `--link`, read as the writer parser reads `cp`'s options over every word in its place, a
+  variable's too, so a word after `--` or an option's value is no link flag.
+  A word built from a variable is one opaque word: never `--`, never split into option letters, and, when it starts
+  with `-`, an option that takes no value and gives no flag, so `cp -"$flags"` is no link.
+  The guard does not see `install -l`, `rsync --link-dest`, a built name, a glob, `find -exec` or `xargs`, or
+  interpreter code that builds the path.
+  The identity check is for file-edit tools only: a Bash write through a link already on disk under another name is
+  not seen, as the known limits below say.
+  Neither may run a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy` and
+  writes the file, whether it names the file, a glob that matches it, such as `.aidrian.local.js*`, or a glob that
+  passes a link to it already on disk, such as `tee out/alias*`: the [auto-merge](config.md#auto-merge),
+  [unattended waiver](config.md#unattended-waiver), review-approvals, and [full autonomy](config.md#full-autonomy)
+  switches are the main session's. Any other Bash write, move, remove, truncate, or copy over that file counts as changing every
   switch, since erasing a local `off` lets [`solo`](config.md#solo) turn it on: `rm`, `mv`, `: >`, or `cp` over it is
-  refused too, however its name is quoted. So is a link made from it (`ln`, `ln -s`, `cp -l`, `cp -s`); `git clean -x`
+  refused too, however its name is quoted. So is a link made from it (`ln`, `ln -s`, `link`, `cp -l`, `cp -s`), whether
+  or not the command names a switch; `git clean -x`
   or `-X`, and `git stash -a` or `--all`, run in the main checkout or a folder the guard cannot know; and a command that
   names the file and writes to a word built from a variable or a bracket glob. A read, such as `cat`, or a plain copy
   from it, runs. Its known limits: a link already on disk under another name, and a program that deletes what it

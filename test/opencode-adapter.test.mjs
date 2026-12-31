@@ -753,8 +753,9 @@ test('an OpenCode edit that turns a machine switch on is refused a subagent, as 
   writeFileSync(local, `${JSON.stringify({ github: { autoMerge: 'off' } })}\n`);
   const { config } = loadConfig(project);
   const ask = (input) => machineSwitchWriteDenial(opencode.hookInput(sentCall('edit', input, { cwd: root, agent_id: 'ses_child' })), project, config);
-  assert.match(ask({ path: local, oldString: '"off"', newString: '"on"' })?.match ?? '', /autoMerge/u, 'the edit turns the switch on');
-  assert.equal(ask({ path: local, oldString: '"off"', newString: '"off" ' }), null, 'an edit that leaves it as it was runs');
+  // Any edit of the local file is refused as changing every switch, whatever it writes.
+  assert.equal(ask({ path: local, oldString: '"off"', newString: '"on"' })?.match, `changes ${project.paths.local}`, 'the edit turns the switch on');
+  assert.equal(ask({ path: local, oldString: '"off"', newString: '"off" ' })?.match, `changes ${project.paths.local}`, 'a whitespace-only edit is refused too');
 });
 
 test('only the owner of a nested dispatch waits for its report without a correction', () => {

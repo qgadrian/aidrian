@@ -213,7 +213,7 @@ In a group such as `github`, set only the keys you change; the others keep their
 | `skills.listingBytes` | The most bytes all skill names and descriptions may add up to (`aidrian lint skills`). |
 | `session.handoff.mode` | What the [session-length reminder](handoff.md#the-reminder) and the plan handoff offer do: `"ask"`, `"auto"`, or `"off"`. |
 | `session.handoff.costRatio` | How many times a fresh session's cost each call must cost before the reminder fires, a number of 1.1 or more; it comes back once the ratio doubles since its last firing in `ask` mode, or climbs a step of `max(costRatio − 1, 1)` in `auto`, never below `costRatio`: [Handoff](handoff.md). |
-| `session.handoff.maxTokens` | An optional ceiling on the main session's context, in tokens, that fires the reminder on its own and doubles after each firing; `0`, the default, is off. |
+| `session.handoff.maxTokens` | An optional ceiling on the main session's context, in tokens, that fires the reminder on its own and doubles after each firing; `0`, the default, is off. A machine's own value goes over it: `"handoff": { "maxTokens": <n> }` in `.aidrian.local.json` sets this machine's ceiling, higher, lower, or `0` to turn the token reminder off on that machine; `costRatio` still applies. It is read only from the main checkout's file, never a worktree's copy, and a copy git tracks is ignored with an error. Unset follows the team; a value that is not a whole number of 0 or more is an error `aidrian check` reports, and the team's value stands. Only the Human, or a main session a Human attends, may change it: neither a subagent nor a main session no Human attends, such as one the [background route](handoff.md#the-background-route) started, may write the file ([Agent gates](hooks.md#agent-gates)). In a [project run](#project-run)'s attempt clone, which reader applies it depends on whether that reader can read the clone's link to the main checkout: one that can, such as Claude Code's Stop hook, which runs outside the sandbox, applies the machine's ceiling; one that cannot, such as a command the confined session runs inside its sandbox, applies the team's, since the start row records no `handoff.maxTokens`. |
 | `session.handoff.continue` | How the session goes on after its handoff: `"none"`, `"clear"`, `"compact"`, or `"background"`. The default follows `mode`: `"background"` with `mode: "auto"`, else `"none"`; a value set here wins. `"compact"` compacts the session in place once its turn ends and starts none, for a session the host's service serves: on OpenCode the machine's managed service, never one started with `--standalone` or `--server` ([The compact route](handoff.md#the-compact-route)). A route the host cannot do falls back to `"none"`; which routes each host does is its adapter's `capabilities.handoffContinue` ([Adding a host](providers/adding-a-host.md)): OpenCode lists `"background"` and `"compact"`, Claude Code `"clear"` and `"background"`, Codex none. `"background"` is read from the base branch, never a worktree's copy, and each machine turns it on too, with `"handoff": { "background": "on" }` in `.aidrian.local.json`; without both it falls back to `"clear"` where the host has it: [The background route](handoff.md#the-background-route). |
 | `session.handoff.maxChain` | How many handoffs in a row a session may continue before a person looks, a whole number above 0, or `"unlimited"`; `3` by default. On the background route it is the base branch's, and at most 5 for any number. `"unlimited"` lifts that cap, and then the progress check stops a chain: two background hops in a row with no change to the tree of the brief's branch and no new Done item fall back to the clear route ([The progress check](handoff.md#the-progress-check)); a chain floor still records at most 10,000 continuations, and a hop past that arms nothing: a person resumes the brief. `aidrian check` fails any other value. |
 | `session.handoff.resumeTokens` | The tokens a fresh session reads to resume from a brief, `B` of the [cost model](handoff.md#the-cost-model), a whole number above 0. When set it wins; `null`, the default, uses this project's measured median once 5 sessions resumed from a brief in the last 30 days, else 44,000 ([Resume tokens](handoff.md#resume-tokens)). `aidrian check` fails any other value. |
@@ -574,7 +574,7 @@ It fails when git tracks `.aidrian.local.json`, in any case, and the switch then
 The switch counts only in the main checkout's file: a task worktree's own copy never turns it on or off, though its other keys apply as usual.
 Read from a worktree, the main checkout's file gets every check it gets when read there, and its errors are reported the same:
 an error anywhere in it reads an unset switch `"off"`, so it never follows a team default of on, whatever the worktree's copy holds.
-A subagent may not write `autoMerge` into that file: [the config guard](hooks.md#agent-gates).
+A subagent may not write the file: [the config guard](hooks.md#agent-gates).
 
 `aidrian check` also warns, while `allow` is true and [`review.visual`](review.md#visual-review) is unset, when git
 tracks a screen file, since a session could then merge a screen change no capture checked; setting
@@ -903,7 +903,7 @@ that file, read afresh, on each read ([Project run](#project-run)): a machine th
 one that turns it off, even during a wait, stops the session's waiver from the driver's next wait read on; when the
 driver cannot publish it, a halt turns every switch off in the run's clones and their sessions are stopped.
 A driver gone or idle for more than 30 minutes drops it to off there, which parks the merge for the Human.
-A subagent may not write it ([the config guard](hooks.md#agent-gates)).
+A subagent may not write the file ([the config guard](hooks.md#agent-gates)).
 `aidrian check` warns when the machine switch is on and the team's is not.
 Set [`requires.aidrian`](#plugin-version) to the release that ships the key: an older plugin rejects it.
 
@@ -2084,7 +2084,7 @@ head close a flow invariant no reviewer could verify: [Sign-off by the Human](re
 An invariant of a flow's list names its approvers, GitHub logins, in `approvers`; `aidrian lint review` fails a name
 that is not one. Each machine turns the path on too, with `"reviewApprovals": "on"` in `.aidrian.local.json`;
 `"off"` or no setting keeps it off. Like the auto-merge switch, it counts only in the main checkout's untracked file,
-and a subagent may not write it ([the config guard](hooks.md#agent-gates)). These two are also the switches an error
+and a subagent may not write the file ([the config guard](hooks.md#agent-gates)). These two are also the switches an error
 elsewhere in that file leaves as written, where the four unattended ones read `"off"`: turning either off takes `"off"`
 or no setting, never an error ([Auto-merge](#auto-merge)).
 
@@ -3838,8 +3838,11 @@ default of `"on"` or the team's [`solo`](#solo), read from the base branch as an
 An `unset` `autoMerge` is off for the run's merges, which no Human attends, whatever the team's default
 ([Merge trust](review.md#merge-trust)).
 `handoff.background` is not recorded and reads off there, since a confined issue session starts no continuation
-([handoff](handoff.md#the-background-route)). A start row or a machine file from an older plugin, which lacks a switch,
-such as `fullAutonomy`, reads it off, and so does any other value.
+([handoff](handoff.md#the-background-route)). `handoff.maxTokens` is not recorded either: a reader that cannot read the link,
+such as the session's own commands, applies the team's `session.handoff.maxTokens`, and one that can, such as Claude
+Code's Stop hook, which runs outside the sandbox, applies the machine's from the main checkout's file.
+A start row or a machine file from an older plugin, which lacks a switch, such as `fullAutonomy`, reads it off, and so
+does any other value.
 Each switch is then lowered by the run's machine file, `<state>/runs/<run>/machine.json`: the driver writes the same
 switches there as the main checkout's `.aidrian.local.json` holds them, read afresh for every write, when the start
 launches the session and again on each read of `aidrian project wait`, owner-only, through a temporary file and a rename.

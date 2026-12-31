@@ -732,7 +732,7 @@ Limits:
 under the agent and model the service gave the session ([the record](providers/opencode.md#the-background-route)).
 - No Human attends the new session, so the [agent gates](hooks.md#agent-gates) hook refuses it the machine's switches
   in `.aidrian.local.json`, as it refuses a subagent: `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`,
-  `unattendedSignoff`, `handoff.background`, `autonomy.full`, and `review.productFeedback`. The hook knows such a session by its
+  `unattendedSignoff`, `handoff.background`, `handoff.maxTokens`, `autonomy.full`, and `review.productFeedback`. The hook knows such a session by its
   unattended mark, read on every call before it runs, wherever the call runs: with no project at the call's folder,
   the mark's project is the one guarded, and from another project, the mark's project's store and switches are guarded
   beside that project's. The folder `$XDG_STATE_HOME/aidrian/unattended/` is the user's alone (0700), each mark too

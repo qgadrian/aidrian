@@ -53,6 +53,14 @@ function runsGate({ invocation }) {
   return words?.[0]?.text === 'pr' && words[1]?.text === 'auto-merge';
 }
 
+// The filing a walked command runs, `aidrian pr file-residuals` or `aidrian pr file-findings`, as its kind, or null.
+function filingKind({ invocation }) {
+  const words = aidrianArgs(invocation);
+  return words?.[0]?.text === 'pr' && ['file-residuals', 'file-findings'].includes(words[1]?.text) ? words[1].text : null;
+}
+// Whether a walked command is a `git push`.
+const pushes = ({ invocation }) => invocation?.program === 'git' && invocation.args?.some((token) => token.text === 'push');
+
 // The pull request number a word names, as `12`, `#12`, or a pull request URL; null for any other word.
 const PR_ARGUMENT = /^(?:#?(\d+)|https?:\/\/\S+\/pull\/(\d+)\/?)$/u;
 const prNumber = (text) => {
@@ -195,22 +203,24 @@ function actionOf(block) {
   if (block.name === 'Skill' && typeof block.input?.skill === 'string') {
     const skill = block.input.skill.replace(/^\//u, '');
     const loop = baseName(skill) === LOOP_SKILL;
-    return { skill, review: REVIEW_SKILLS.has(baseName(skill)), loop, loopPull: loop ? argsPull(block.input.args) : null, draft: false, edit: false, reviews: [], filed: [], edits: [], gates: [], merges: [] };
+    return { skill, review: REVIEW_SKILLS.has(baseName(skill)), loop, loopPull: loop ? argsPull(block.input.args) : null, draft: false, edit: false, reviews: [], filed: [], edits: [], gates: [], merges: [], filings: [], pushed: false };
   }
   if (block.name !== SHELL_TOOL || typeof block.input?.command !== 'string') return null;
   // Quotes or escapes can spell an executable without its contiguous name. Those and aidrianArgs' script form
   // (node, nodejs or bun running cli.mjs) still go through the lexer.
-  if (!/gh|aidrian|cli\.mjs|['"\\]/u.test(block.input.command)) return null;
+  if (!/gh|aidrian|cli\.mjs|push|['"\\]/u.test(block.input.command)) return null;
   const reviews = matching(block.input.command, runsReview).map(aidrianTarget);
   const filed = matching(block.input.command, (walked) => runsReview(walked) && writesStdout(walked)).map(aidrianTarget);
   const draft = runs(block.input.command, createsDraft);
   const edits = matching(block.input.command, editsPr).map(editTarget);
   const gates = matching(block.input.command, runsGate).map(aidrianTarget);
   const merges = matching(block.input.command, (walked) => mergeTarget(walked) !== null).map(mergeTarget);
+  const filings = matching(block.input.command, (walked) => filingKind(walked) !== null).map((walked) => ({ kind: filingKind(walked), pr: aidrianTarget(walked) }));
+  const pushed = runs(block.input.command, pushes);
   const review = reviews.length > 0;
   const edit = edits.length > 0;
-  return review || draft || edit || gates.length || merges.length
-    ? { skill: null, review, loop: review, loopPull: null, draft, edit, reviews, filed, edits, gates, merges, command: block.input.command }
+  return review || draft || edit || gates.length || merges.length || filings.length || pushed
+    ? { skill: null, review, loop: review, loopPull: null, draft, edit, reviews, filed, edits, gates, merges, filings, pushed, command: block.input.command }
     : null;
 }
 
@@ -465,7 +475,8 @@ function reviewTracker() {
 }
 
 // What the main session did since the Human's last prompt, in transcript order: { kind: 'draft' | 'review', pr },
-// { kind: 'gate', pr, path }, { kind: 'merge', pr }, { kind: 'reply', text }, and { kind: 'sent-back', text }, or the
+// { kind: 'gate', pr, path, route? }, { kind: 'merge', pr }, { kind: 'filing', filing, pr }, { kind: 'push' },
+// { kind: 'reply', text }, and { kind: 'sent-back', text }, or the
 // whole transcript's with no such prompt. A `pr` of null is a pull request the transcript does not name.
 // A draft is a draft create that opened a pull request, the one its URL names, or a `gh pr edit` that ran after a
 // pr-write run (a Skill call that ran, or a typed command), of the pull request its target or its printed URL names,
@@ -551,8 +562,13 @@ function foldActions(lines) {
         writing = false;
       }
       for (const pr of call.looped) review(pr);
-      for (const { pr, path: file } of call.verdicts) actions.push({ kind: 'gate', pr, path: file });
+      for (const { pr, path: file, route } of call.verdicts) actions.push({ kind: 'gate', pr, path: file, ...(route ? { route } : {}) });
       for (const pr of call.merged) actions.push({ kind: 'merge', pr });
+      // A filing or a push counts once it ran: a refused one changed nothing the gate reads.
+      if (call.ran && !call.skill) {
+        for (const { kind, pr } of call.filings) actions.push({ kind: 'filing', filing: kind, pr });
+        if (call.pushed) actions.push({ kind: 'push' });
+      }
     }
   }
   if (pending && humanPrompt(first)) actions.push(pending);

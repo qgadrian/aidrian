@@ -386,6 +386,65 @@ test('mergeHandBack asks once per refusal, in a session no Human types into, by 
   assert.ok(merge('Done.', [refused(), quoted]), 'the lead quoted inside another check`s reason is data');
 });
 
+// Lesson 00771f35: a session accepted security and medium findings as residuals, the gate refused with a route that files
+// them, and the session handed Adrian the merge without running it or pushing a fix.
+const ROUTE = { kind: 'file-residuals', command: 'aidrian pr file-residuals 1450 --security --brief' };
+const routed = (pr = 1450, route = ROUTE) => ({ kind: 'gate', pr, path: null, route });
+
+test('mergeHandBack sends back a held residual whose filing route the turn neither ran nor followed with a push, once', () => {
+  const reason = merge('Residuals accepted. For Adrian:\n- Medium: merge #1450 with `gh pr merge 1450 --squash`.', [routed()]);
+  assert.match(reason ?? '', /^This turn's `aidrian pr auto-merge` run refused #1450 for findings it holds, and gave the route that files them, "aidrian pr file-residuals 1450 --security --brief"/u);
+  assert.match(reason, /Adrian is the last resort for this merge, not the next step: fix each finding and run another review round, or run that route/u);
+  assert.match(reason, /§ Disposition actions/u);
+  const ran = { kind: 'filing', filing: 'file-residuals', pr: 1450 };
+  assert.equal(merge('Done.', [routed(), ran]), null, 'the route ran');
+  assert.equal(merge('Done.', [routed(), { kind: 'push' }]), null, 'a fix was pushed');
+  assert.equal(merge('Done.', [routed(), { kind: 'gate', pr: 1450, path: null }]), null, 'a later gate gave no route');
+  assert.equal(merge('Done.', [routed(), { kind: 'merge', pr: 1450 }]), null, 'it merged');
+  assert.ok(merge('Done.', [routed(), { kind: 'filing', filing: 'file-findings', pr: 1450 }]), 'another filing kind is not the route');
+  assert.ok(merge('Done.', [routed(), { kind: 'filing', filing: 'file-residuals', pr: 9 }]), 'a filing of another pull request');
+  assert.ok(merge('Done.', [{ kind: 'push' }, routed()]), 'a push before the refusal');
+  const sentBack = { kind: 'sent-back', text: `Stop hook feedback:\n[node hook-stop.mjs]: ${reason}` };
+  assert.equal(merge('Still handing it over.', [routed(), sentBack]), null, 'asked once');
+  assert.ok(merge('Done.', [routed(), sentBack, routed()]), 'a refusal after the send-back is a new one');
+  assert.equal(merge('Done.', [{ kind: 'gate', pr: 1450, path: null }]), null, 'a refusal with no route is not this branch');
+});
+
+test('the Stop hook reads the filing route from the gate`s --json line in a Claude Code transcript', async (t) => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stop-route-')));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, 'project');
+  mkdirSync(path.join(dir, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(dir, '.aidrian/config.json'), JSON.stringify({ version: 1, names: { human: 'Adrian', ai: 'HAL9K' } }));
+  const temp = path.join(base, 'tmp');
+  mkdirSync(temp);
+  const env = { ...process.env, TMPDIR: temp };
+  delete env.AIDRIAN_SHELL_PID;
+  const line = (entry) => JSON.stringify(entry);
+  const bash = (id, command, output, error) => [
+    line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] } }),
+    line({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: output, is_error: error }] } }),
+  ];
+  const gate = JSON.stringify({ effective: false, reason: 'review', why: 'an accepted residual waived a finding above low severity, so the merge waits for the Human', pr: 1450, route: ROUTE });
+  const head = [
+    line({ type: 'user', origin: { kind: 'human' }, message: { role: 'user', content: 'land #1450' } }),
+    ...bash('g1', 'aidrian pr auto-merge 1450 --check --json', `Exit code 1\n${gate}`, true),
+  ];
+  const message = 'Accepted the residuals. For Adrian:\n- Medium: merge #1450.';
+  let count = 0;
+  const stop = (entries) => {
+    count += 1;
+    const transcript = path.join(base, `session-${count}.jsonl`);
+    writeFileSync(transcript, `${entries.flat().join('\n')}\n`);
+    return callHook(handle, { hook_event_name: 'Stop', session_id: 'abc-123', transcript_path: transcript, cwd: dir, stop_hook_active: false, last_assistant_message: message }, { cwd: dir, env });
+  };
+  const held = await stop(head);
+  assert.equal(held.status, 2, held.stderr);
+  assert.match(held.stderr, /run refused #1450 for findings it holds/u);
+  assert.equal((await stop([...head, ...bash('f1', 'aidrian pr file-residuals 1450 --security --brief', '{"status":"brief"}', false)])).status, 0, 'the route ran');
+  assert.equal((await stop([...head, ...bash('p1', 'git push origin HEAD', 'ok', false)])).status, 0, 'a fix was pushed');
+});
+
 test('the Stop hook asks for a refusal a continuation gets after the merge hand-back send-back, and not again for the first', async (t) => {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-stop-merge-again-')));
   t.after(() => rmSync(base, { recursive: true, force: true }));

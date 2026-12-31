@@ -1,4 +1,4 @@
-// The verdicts `aidrian pr auto-merge` printed in a call's output: [{ pr, path }], one per verdict, where `path` is the
+// The verdicts `aidrian pr auto-merge` printed in a call's output: [{ pr, path, route? }], one per verdict, where `path` is the
 // changed file of a refusal that names one, else null (lib/pr-auto-merge.mjs runAutoMerge prints them). A verdict is a
 // line that starts `auto-merge allowed for #<n> at <sha>`, then a comma, what followed the verdict (with --check, that the
 // check merges nothing; without it, where GitHub holds the merge), and a colon, or `auto-merge off for #<n>: `,
@@ -9,11 +9,16 @@
 // and a file outside the project's folder. A refusal for a rename whose old path cannot be told, a file count, or any
 // other reason names none. The lines after a refusal's first, and the object's `others`, list what else refuses
 // (pr-auto-merge.mjs otherRefusals), and are no verdict.
+// A --json refusal whose `route` files what holds the merge, `file-residuals` or `file-findings`, carries it as `route`,
+// { kind, command }, for the merge hand-back check (stop-handback.mjs mergeHandBack); no other verdict has one.
 // test/transcript.test.mjs builds those sentences from pathsProblem itself, so its wording and this reader stay in step.
 // The `s` flag lets the sentence hold a line separator, such as U+2028 in a path, which `.` would stop at.
 const GATE_LINE = /^auto-merge (on|allowed|off) for #(\d+)(?: at [0-9a-f]+[^:]*: |: )(.*)$/su;
 // Candidate only, including JSON-escaped transcript content. The settled gate call remains the authority.
-export const isGateRefusal = (text) => /auto-merge off for #|\\?"reason\\?"\s*:\s*\\?"paths\\?"/u.test(text);
+export const isGateRefusal = (text) => /auto-merge off for #|\\?"reason\\?"\s*:\s*\\?"paths\\?"|\\?"kind\\?"\s*:\s*\\?"file-(?:residuals|findings)\\?"/u.test(text);
+const FILING = new Set(['file-residuals', 'file-findings']);
+const filingRoute = ({ effective, route }) =>
+  (!effective && FILING.has(route?.kind) && typeof route.command === 'string' ? { kind: route.kind, command: route.command } : null);
 const CHANGED_PATH = /^it changes ("(?:[^"\\]|\\.)*"),/u;
 const changedPath = (why) => {
   const quoted = typeof why === 'string' ? CHANGED_PATH.exec(why)?.[1] : undefined;
@@ -40,7 +45,8 @@ export function gateVerdicts(output) {
       continue;
     }
     if (typeof object?.effective !== 'boolean' || !Number.isSafeInteger(object.pr) || object.pr < 1) continue;
-    verdicts.push({ pr: object.pr, path: !object.effective && object.reason === 'paths' ? changedPath(object.why) : null });
+    const route = filingRoute(object);
+    verdicts.push({ pr: object.pr, path: !object.effective && object.reason === 'paths' ? changedPath(object.why) : null, ...(route ? { route } : {}) });
   }
   return verdicts;
 }

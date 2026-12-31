@@ -3287,10 +3287,20 @@ earlier in the turn, is read there as well.
 - A background task still running holds it, and so does a stop with no final message. The announce and review-loop
   checks are not held that way: this one is about the report the Human reads, which a later stop can still carry.
 - It has no switch and follows no `github.reviewLoop` setting. The transcript is parsed for it only when it holds a
-  refusal as the gate prints it.
+  refusal as the gate prints it, or a `route` of kind `file-residuals` or `file-findings`.
 - A subagent's calls are not read, so a gate an `orchestrator` runs is its own report's to hand over.
 
+<a id="merge-hand-back-route"></a>**A filing route not taken.** The same check sends back, once a pull request, a turn
+whose gate refused under `--json` with a `route` of kind `file-residuals` or `file-findings`, which files what holds the
+merge, when the turn after that refusal neither ran that filing (`aidrian pr file-residuals` or `aidrian pr
+file-findings`, of that kind and pull request, with no error) nor ran a `git push`. Such a session handed the Human a
+merge it could still clear. The reason names the route's command, quoted as data, and the rule it keeps:
+the `orchestration` skill's `references/review-rules.md` § Disposition actions, where fixing and another round, or the
+filing route, come first and the hand-over last. A later gate of that pull request with no route, a merge of it, and its
+own send-back naming it end it. A path refusal of the turn is asked for first.
+
 It reads Claude Code transcripts only (`lib/transcript-actions.mjs` `turnActions`); on Codex, whose rollout is not read, it is silent.
+On Codex and OpenCode, where no transcript is read, the filing route has only the rule text behind it.
 It runs after the review-loop check and before the hand-back check, since its item carries the rating that check asks for;
 the hand-back check still reads the report that adds the item.
 

@@ -208,9 +208,11 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
     else if (action.kind === 'merge') last.set(action.pr, { file: null, at });
   });
   const refused = [...last].filter(([, { file }]) => typeof file === 'string' && file !== '');
-  if (!refused.length) return null;
+  const routed = unfiled(actions);
+  if (!refused.length && !routed.length) return null;
   const message = finalMessage(input, transcript);
   if (!message.trim()) return null;
+  if (!refused.length) return routeReason(routed[0], human);
   const names = humanNames(human);
   const itemsOf = (text) => handBackLists(text, names).flatMap(({ items }) => items);
   const finalItems = itemsOf(message);
@@ -224,6 +226,36 @@ export function mergeHandBack(input, transcript, actions, { human = 'the Human',
   if (!missing.length) return null;
   return missing.length === 1 ? oneRefusal(missing[0], human) : severalRefusals(missing, human);
 }
+
+// The refusals of the turn that held a residual and gave a route that files it (pr-auto-merge-verdicts.mjs gateVerdicts
+// `route`), with neither that route run for the pull request nor a push after the refusal, each [pr, route], in turn
+// order: the session handed a merge to the Human that it could still clear (orchestration review-rules.md § Disposition
+// actions). A later gate of the pull request with no route, a merge of it, and a send-back of this check naming it
+// (ROUTE_TAIL) end it, so each is sent back once. A transcript the host does not write, as on Codex or OpenCode, reads
+// none, and the rule text is what holds there.
+function unfiled(actions) {
+  const open = new Map();
+  actions.forEach((action) => {
+    if (action?.kind === 'push') open.clear();
+    else if (action?.kind === 'sent-back') {
+      for (const pr of open.keys()) if (sentBackLines(action.text).some((line) => line.startsWith(`${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}`))) open.delete(pr);
+    } else if (!Number.isSafeInteger(action?.pr)) return;
+    else if (action.kind === 'gate') {
+      if (action.route) open.set(action.pr, action.route);
+      else open.delete(action.pr);
+    } else if (action.kind === 'merge' || (action.kind === 'filing' && open.get(action.pr)?.kind === action.filing)) open.delete(action.pr);
+  });
+  return [...open];
+}
+
+// What follows MERGE_HAND_BACK_LEAD and the number in the reason for a held residual whose route did not run, by which
+// unfiled knows its own send-back.
+const ROUTE_TAIL = ' for findings it holds';
+const routeReason = ([pr, { command }], human) =>
+  `${MERGE_HAND_BACK_LEAD}${pr}${ROUTE_TAIL}, and gave the route that files them, ${quoteData(command)}, which this turn did not run, ` +
+  `and no fix was pushed after it. ${human} is the last resort for this merge, not the next step: fix each finding and run ` +
+  'another review round, or run that route so the gate can pass, as the `orchestration` skill\'s ' +
+  '`references/review-rules.md` § Disposition actions says. Hand the merge over only when neither can clear it, and say why. Then end the turn again.';
 
 // The pull requests a send-back's text asks this check to hand over: those a reason line that starts with
 // MERGE_HAND_BACK_LEAD names, as oneRefusal and severalRefusals write them, `#<n>` or `#<n>, #<m>`.

@@ -1521,6 +1521,9 @@ test('an idle of the shown session follows a start record that lands after it, o
   await setting.emit('session.status');
   assert.ok(setting.loads.includes('../aidrian/lib/handoff-markers.mjs'));
   assert.equal(setting.pending.size, 1, 'one watch for the two idle events');
+  // An idle of a session this terminal does not show leaves the watch alone.
+  await setting.emit('session.idle', NEW);
+  assert.equal(setting.pending.size, 1);
   assert.deepEqual(setting.navigations, []);
   assert.ok(setting.record({ name: 'Widget work' }));
   await setting.tick();
@@ -1562,10 +1565,11 @@ test('a route that moves before the record lands stops the watch and switches no
   await setting.emit();
   assert.equal(setting.pending.size, 1);
   setting.view.route = { type: 'home' };
+  await setting.tick();
+  assert.equal(setting.pending.size, 0, 'no timer outlives the route');
   setting.record();
   await setting.tick();
   assert.deepEqual(setting.navigations, []);
-  assert.equal(setting.pending.size, 0, 'no timer outlives the route');
 });
 
 test('a record from an earlier handoff, another folder, or a short id switches nothing', async t => {
@@ -1604,6 +1608,8 @@ test('the watch gives up after a minute, and disposal ends it and its subscripti
   while (setting.pending.size) {
     await setting.tick();
     ticks++;
+    // A repeated idle of the same session keeps the minute it started.
+    if (ticks === 10) await setting.emit('session.status');
     assert.ok(ticks <= FOLLOW_FOR / FOLLOW_EVERY, `still waiting after ${ticks} ticks`);
   }
   assert.equal(ticks, FOLLOW_FOR / FOLLOW_EVERY);

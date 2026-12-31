@@ -70,6 +70,9 @@ test('returnedLoops needs an itemized round in between that found the spot fixed
   assert.deepEqual(returnedLoops([at(1, [twin]), at(2, [twin]), at(3, [twin])], [loop]), [], 'it never left');
   assert.deepEqual(returnedLoops([at(1, [twin]), at(2, null), at(3, [twin])], [loop]), [], 'a round with no list cannot say');
   assert.deepEqual(returnedLoops([at(1, [twin]), at(2, [twin])], [{ ...loop, round: 2 }]), [], 'no round sits between them');
+  const gap = [at(1, [twin]), at(2, [{ title: 'other', file: 'src/app.js', line: 9 }]), at(3, [twin])];
+  assert.deepEqual(returnedLoops(gap, [{ ...loop, match: 'place' }]).length, 1, 'a pairing by place names the spot');
+  assert.deepEqual(returnedLoops(gap, [{ ...loop, match: 'title' }]), [], 'a pairing by title alone names no spot');
 });
 
 test('fixes that outgrow the change are raised as bloating, and the round stays fix_required', async (t) => {

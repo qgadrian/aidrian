@@ -1332,7 +1332,9 @@ reads (`converging`, `looping`, `drifting`, `bloating`), from the same round his
 back, and the only fix measured would be the change under review. `raised` names which of § Proportion's two
 conditions the round meets:
 
-- **`bloating`**, the fixes since round 1 past `BLOAT_PERCENT` of the lines of code the pull request first added.
+- **`bloating`**, the fixes since round 1 past `BLOAT_PERCENT` of the lines of code the pull request first added, and
+  past `BLOAT_MIN_LINES`, the extra-round check's floor: below it the share says nothing, so on a small change the
+  signal stays down where § Proportion's "half" alone would raise it.
 - **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
   itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
   is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in

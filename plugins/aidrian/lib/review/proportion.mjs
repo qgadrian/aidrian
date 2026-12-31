@@ -6,7 +6,7 @@
 //   - The signals are the extension judge's (lib/review/extension.mjs signals), read from the same round history
 //     (buildHistory), on every round, not only at the round cap.
 //   - `raised` names § Proportion's two conditions this round meets: `bloating`, the fixes past half of what the pull
-//     request first added, and `looping`, but only for a finding back at a spot already fixed (returnedLoops),
+//     request first added and past BLOAT_MIN_LINES (extension.mjs), so a small change never raises it, and `looping`, but only for a finding back at a spot already fixed (returnedLoops),
 //     § Proportion's own words: one an itemized round between its two sightings reported as gone. A finding every
 //     round still reports is open work the review has not closed; the signal is reported and `raised` leaves it out.
 //     `converging` and `drifting` are reported beside them and never raised.
@@ -29,10 +29,11 @@ const MIN_ROUNDS = 2;
 // fixed, never one that never left. A loop counts only where an itemized round between the two reported no twin of the
 // finding, so that round found the spot fixed and a later one found it again. A finding every round in between still
 // reported is open work the review has not closed yet, not a spiral; a round in between with no itemized list cannot
-// say either way, so it does not count.
+// say either way, so it does not count. A loop the signals paired by title alone (twinMatch `title`) names no spot:
+// two findings with one title in different files are no return, so only an `id` or `place` pairing counts.
 export function returnedLoops(rounds, loops = []) {
   const itemized = (Array.isArray(rounds) ? rounds : []).filter((round) => Array.isArray(round.findings));
-  return loops.filter((loop) => itemized.some((round) => round.round > loop.earlier_round && round.round < loop.round
+  return loops.filter((loop) => loop.match !== 'title' && itemized.some((round) => round.round > loop.earlier_round && round.round < loop.round
     && !round.findings.some((each) => twinMatch(loop, each))));
 }
 

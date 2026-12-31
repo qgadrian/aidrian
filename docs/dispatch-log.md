@@ -507,6 +507,146 @@ Most costly sessions, top 3:
 day, model, and effort, and each of the most costly sessions, and `kept_logged` and `sides_kept_logged`, each a count of `sessions` and their `cost_usd`.
 `--prs` belongs to the default view and to `reviews`.
 
+### Dispatches
+
+`aidrian report dispatches` reconciles each dispatch of the window against what it left in the repository, rather than
+against whether it is still alive. It answers the question a dispatcher cannot answer from its own turn: of the agents
+it dispatched, which are holding work that nobody has landed.
+
+```console
+$ aidrian report dispatches --session ses_1a2b
+Dispatches, from /home/you/.local/state/aidrian/projects/notes-1a2b3c4d/dispatch-log.jsonl, since 6h: 3 in session ses_1a2b
+Not settled, worst first: 3
+  1. aidrian-harness-mechanic "Worktree with no hooks" (ses_9f12), dispatched 2026-12-30T09:20:00.000Z, no stop row, quiet 4h03m: work only this worktree holds
+     fix/hooks-refusal (github.com/you/notes): 1 commit the remote does not have, 9 behind the base branch
+     pull request 1422 (github.com/you/notes): open, draft, 25 passed / 0 failed / 0 pending
+  2. aidrian-harness-mechanic "Two writers in one worktree" (ses_9f13), dispatched 2026-12-30T09:21:00.000Z, no stop row, quiet 2h54m: pushed, and its pull request is still a draft
+     fix/mutate-restore (github.com/you/notes): pushed, 9 behind the base branch
+     pull request 1423 (github.com/you/notes): open, draft, 25 passed / 0 failed / 0 pending
+  3. aidrian-harness-mechanic "Decider limits" (ses_9f14), dispatched 2026-12-30T09:22:00.000Z, no stop row, quiet 4h01m: no branch and no pull request recorded
+Ended, with nothing left behind: 0
+Worktrees holding work no dispatch above accounts for, from the branch each one was created for: 1
+     fix/first-pass (github.com/you/notes): never pushed, 2 commits of its own
+```
+
+**What it joins.** The log's [`dispatch`](#dispatch-after-each-agent-tool-call) rows say which agent was dispatched, and
+its [`stop`](#stop-when-a-subagent-ends) rows whether one ever ended. The session's
+[pull request ledger](hooks.md#session-ledger) says which branch and which pull request that agent's own shell wrote,
+under its `agentId`: a subagent's call carries its parent's session id, so a dispatcher's own ledger already holds its
+dispatches' branches. Git then says what became of each branch and the forge what became of each pull request, a branch
+with no recorded number included, since the adapter resolves a branch to its pull request
+([`changesState`](providers/adding-a-host.md#adding-a-forge)) — so a draft opened by a call no row names still shows.
+Every ref of every dispatch goes in **one** forge call. No transcript is read, and nothing is written: the worktree's
+own status is read with `--no-optional-locks`, since the folder is another agent's live checkout.
+
+**What ends a dispatch.** A `stop` row of its own place among its agent's turns, which the hook did not
+[send it back](hooks.md#send-back-causes) at, or a call the host reported as finished, with a `completed` status or a
+wall time. The oldest dispatch of an agent takes its oldest such stop, the next the next, and a dispatch past the last
+stop has none: an agent with fewer stops than `dispatch` rows has exactly that many turns no stop ended, and they are
+its newest, which is the turn a dispatcher is waiting on. An agent resumed by a message writes a `stop` row and no
+`dispatch` row ([`resumed`](#dispatch-after-each-agent-tool-call)), so an agent can hold more stops than dispatches;
+each dispatch then has one of its own.
+
+**It is a count of rows, never a comparison of their times.** A host writes a foreground call's `dispatch` row once the
+call is over, after its agent's own pushes, and a background one's at its launch, which a fast child can finish before,
+so every reading built on those times is a guess — and how many rows the hooks wrote is a fact no lateness changes.
+Its residual is the other row that writes a stop and no dispatch: an agent sent a message, which ends a turn of its own,
+leaves a stop that this count hands to the agent's next dispatch, so a resumed turn after a message can read as ended.
+Telling that stop from a dispatched turn's needs a field no row carries, and every reading of the times was unsound,
+so the count stands and the case is named here.
+
+**An agent, not a turn.** A resumed agent keeps its id and writes another `dispatch` row, and nothing in the log or the
+ledger says which turn wrote a row: a host writes a foreground call's `dispatch` row when the call ends, after its
+agent's own pushes, and gives a wall time for some calls and none for others, so no boundary read from those times
+holds. Rather than guess one, this view reports each dispatch with everything its agent recorded and the stop its agent
+reached. What that costs: an agent dispatched more than once has its turns share their artifacts, so one turn's draft
+shows under another. Which turn *ended* is not shared: a stop belongs to the turn of its own place, so a resumed turn
+with no stop of its own is never counted as settled. What it buys is that no turn's own work is left out,
+which is the half that settles a dispatch — and the lines of such turns differ only in their task and their time, which
+a reader of a report about unlanded work loses nothing by seeing twice.
+
+**The state of each dispatch**, worst first: `unpushed`, a branch holding commits the remote does not have or a worktree
+holding uncommitted work; `unknown`, an artifact of its own that could not be read; `draft`, everything pushed and an
+open pull request still a draft; `none`, no branch and no pull request in the ledger; `pushed`, anything else. Whether a stop
+row ended it is a field of its own, not a state: an agent that reported and left a commit in its worktree is the same
+unlanded work as one that never reported, so both are listed. A dispatch is **settled**, and only counted, when a stop
+row ended it and its state is `none` or `pushed`. Ties are broken by a dispatch with no stop row first, then by the
+longest quiet: the age of the last row the dispatch wrote, which is never a reading of whether it runs.
+
+**The worktrees line** holds the checkouts of this repository git lists now, the main checkout among them, by the branch
+each one is on, that hold unpushed commits or uncommitted work and that no dispatch above names: the ledger records a
+branch from its first push or a `gh pr` call, so an agent that created a worktree, committed, and stopped before pushing
+leaves no row of its own, and this is the one line its work shows in. It is git's own list, so a checkout made by any
+means is read, and one removed and made again elsewhere is read where it is now. The same list says where a dispatch's
+own branch is read: **a status is read only in a checkout git lists for that very branch**, never in the folder a ledger
+row named, which a worktree removed, moved or switched to another task no longer is, and reading a status there would
+show another branch's work as this one's. A checkout on no branch, as a detached one is, carries nothing to compare with
+a remote and is in no line; the report counts those under a `Partial:` line rather than leaving the gap unsaid. Which dispatch a checkout belongs to is not knowable from it,
+which is why they sit under the list rather than in it, and the repository has only one `origin`, so no line names it.
+A branch whose work is all pushed is in no line at all; one git could not read keeps a line, since a read that failed
+is no reading of a clean tree. The worst 10 are named, by uncommitted work and then by commits no remote has, and the
+line counts them all.
+
+- `--session ID` reads one session's dispatches, as a dispatcher reads its own; with none, every session's in the
+  window, and the line counts them. `--since` is `6h` by default, the hours a dispatcher's own turn covers, and the
+  newest 64 dispatches are read, with a `Partial:` line for the rest.
+- A dispatch whose dispatcher was a subagent is left out: those are that subagent's to reconcile. A `dispatch` row
+  written before `main_thread` existed carries none and stays.
+- A branch is compared with **the remote it pushes to**, by name, as the configuration states it:
+  `branch.<name>.pushRemote`, then `remote.pushDefault`, then the branch's own `branch.<name>.remote`, then `origin`.
+  In a triangular setup a branch fetches from one remote and pushes to another, and whether work left this machine is a
+  question about where it goes. The name is read from the configuration rather than from `<branch>@{push}`, which
+  answers the same `128` for a branch with no destination, a destination whose tracking ref was never fetched, and a
+  branch this checkout no longer holds. Whether that remote's own repository, as `git remote get-url --push` gives it,
+  is the one the ledger row recorded the push to is what decides a foreign artifact, whether or not a branch of that
+  name is still here: a branch that pushes elsewhere has its commits unread rather than counted against a ref that
+  answers for another repository, and one whose destination could not be read is unread for that reason instead, never
+  reported as another repository's; a setting git did not answer for is unread too, and no lower setting stands in for
+  it. **Which branch the push lands on** is read from the configuration too: the branch's own name under the values of
+  `push.default` that push by name, git's own default among them, and `branch.<name>.merge` under `upstream` and
+  `tracking`, which push to the branch whose changes this one integrates and whose name may differ. A remote that maps
+  its branches by a refspec of its own, `remote.<name>.push`, has its ref left alone, since this view applies no
+  refspec: its repository is read all the same, so such an artifact is still judged foreign or not, and what the branch
+  pushed stays unread, while its repository is read all the same, so the artifact is still judged foreign or not. So is
+  a remote whose `remote.<name>.fetch` maps `refs/heads/*` outside the tracking namespace of its own name, or nowhere,
+  since that mapping is what decides which ref a push shows up in; a destination branch no configuration resolves, as
+  under `nothing`; and a read of any of those that gave no answer — which reaches a branch this checkout no longer
+  holds as well, since such a branch never reaches the remote reads. A branch from the worktree list carries no repository of its own, so its destination answers for it as it is.
+- An artifact keeps its repository: two repositories hold branches of one name and a pull request number is a
+  repository's own, so each is named with its repository, and a pull request a branch resolved to is named by the
+  repository the forge answered with, which for a fork's branch is the parent. A foreign branch keeps its local facts —
+  the branch here, and its checkout's own state — and the view never settles such a dispatch.
+- A branch's line carries every fact the readers confirmed beside the reads that failed, so a checkout whose status
+  came back dirty says so even where the commit counts did not answer, and `git did not answer for the rest` closes
+  such a line.
+- Every text a row carries — a description, an agent type, an id — is printed without the characters no display text
+  keeps, so a newline or an escape sequence in one cannot forge a row of this report.
+- A branch's lookup carries the `rank` its asking row's kind gives it, an open pull request first for a `gh pr` call
+  and the token user's own for a push, and that rank is part of what is asked: a push and a later `gh pr` call of one
+  branch each get their own answer, in the one call, while the branch itself keeps one line of git facts.
+- `--json` prints `session`, `sessions`, `dispatches`, each with its `state`, `ended`, `ended_at`, `quiet_ms`,
+  `ledger_read`, `branches` and `changes`, then `worktrees`, `detached`, `cut` and `unread`.
+
+**Its limits.** A read that fails answers nothing, never an empty value: a ledger that cannot be read leaves every
+dispatch of that session `unknown` rather than "no branch and no pull request recorded", a branch git says nothing about
+never reads as pushed, a commit count or a worktree status git did not answer leaves that dispatch unsettled, a forge
+call that fails leaves every pull request unread rather than not a draft, and `unread` and the `Partial:` line name each
+kind of read the view has none from. A branch the forge resolves to no pull request is a branch without one, which is no
+failure: only the call failing is, and a ref the adapter's own cap left out of the call is unread rather than answered.
+Every time a row carries is printed in the form this view parsed it, since `Date.parse` takes some strings holding a
+newline. The ledger carries only what its own writer could record
+([Session ledger](hooks.md#session-ledger)), so an agent that pushed in a way no row names has no branch here, and a
+dispatch on a host that writes no `dispatch` rows, as [Codex](providers/codex.md) writes none, is in no view at all.
+A branch whose pull request was squash-merged keeps commits origin's own branch does not have, so it reads as
+`unpushed` until it is cleaned up; its pull request line says `merged` beside it.
+Six residuals stay. A forge answer that resolved some refs and left others out of its data reaches this view as the
+same `null` a branch with no pull request gives, so such a branch's draft state reads as none rather than unread;
+telling the two apart is the adapter's to do, in the call that keeps the partial answer. A branch checked out in two
+places at once, which git takes only with a forced checkout, is read in one of them, so work in the other is not read.
+And a remote whose fetch and push URLs name different repositories has one tracking ref for both, which a fetch can
+fill from the fetch repository, so a commit counted as pushed may sit in that one rather than where the branch pushes;
+reading that apart needs the network, which no view here touches.
+
 ### When the report is incomplete
 
 Every view says so under its first line, and `--json` carries the same facts in `coverage`:

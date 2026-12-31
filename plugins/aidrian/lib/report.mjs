@@ -24,24 +24,27 @@ export function parseSince(value, now = Date.now()) {
 }
 
 // The views of `aidrian report`; the first is the default.
-const VIEWS = ['agents', 'docs', 'sessions', 'reviews', 'findings', 'health'];
+const VIEWS = ['agents', 'docs', 'sessions', 'dispatches', 'reviews', 'findings', 'health'];
 // The views that read the review bot's pull requests, and so take --prs.
 const PR_VIEWS = ['agents', 'reviews', 'health'];
 // `aidrian report reviews` and `health` read this many merged pull requests unless --prs says otherwise.
 const DEFAULT_PRS = 20;
+// The window a view reads with no --since, where it is not the 7d the others take.
+const DEFAULT_SINCE = Object.freeze({ health: '30d', dispatches: '6h' });
 
 export const commands = {
   report: {
-    usage: '[agents|docs|sessions|reviews|findings|health] [--since 7d] [--prs N] [--json] [--project DIR]',
+    usage: '[agents|docs|sessions|dispatches|reviews|findings|health] [--since 7d] [--prs N] [--session ID] [--json]\n        [--project DIR]',
     about: 'summarize the dispatch log per agent type with hook denies, per knowledge doc read (docs), or per session ' +
-      '(sessions), the bot reviews of the last N merged pull requests (reviews), each review specialist\'s precision from the ' +
+      '(sessions), reconcile each dispatch of the window against the branch, pull request and commits it left behind ' +
+      '(dispatches, since 6h by default, --session ID for one session\'s own), the bot reviews of the last N merged pull requests (reviews), each review specialist\'s precision from the ' +
       'review manifests (findings), or every signal against its threshold ' +
       '(health, since 30d by default); --prs N on the default view adds reviews',
     async run(args) {
       const { values, positionals } = parseArgs({
         args,
         allowPositionals: true,
-        options: { since: { type: 'string' }, prs: { type: 'string' }, json: { type: 'boolean' }, project: { type: 'string' } },
+        options: { since: { type: 'string' }, prs: { type: 'string' }, session: { type: 'string' }, json: { type: 'boolean' }, project: { type: 'string' } },
       });
       const view = positionals[0] ?? VIEWS[0];
       if (positionals.length > 1 || !VIEWS.includes(view)) {
@@ -52,6 +55,10 @@ export const commands = {
         console.error(`--prs belongs to aidrian report, aidrian report reviews, and aidrian report health, not aidrian report ${view}`);
         return 1;
       }
+      if (view !== 'dispatches' && values.session !== undefined) {
+        console.error(`--session belongs to aidrian report dispatches, not aidrian report ${view}`);
+        return 1;
+      }
       const prs = Number(values.prs ?? DEFAULT_PRS);
       if (!Number.isInteger(prs) || prs < 1) {
         console.error('--prs takes a whole number above 0');
@@ -59,8 +66,9 @@ export const commands = {
       }
       const project = projectAt(path.resolve(values.project ?? '.'));
       const config = commandConfig(project);
-      // Health judges each signal on a sample, so it reads a month by default.
-      const since = values.since ?? (view === 'health' ? '30d' : '7d');
+      // Health judges each signal on a sample, so it reads a month by default; the dispatches view reconciles the work
+      // in flight, so it reads the hours a dispatcher's own turn covers.
+      const since = values.since ?? DEFAULT_SINCE[view] ?? '7d';
       let sinceMs;
       try {
         sinceMs = parseSince(since);
@@ -110,6 +118,29 @@ export const commands = {
         const notes = coverageLines(cover, { hookDenies: true, sendBacks: true });
         const options = { file, since, skipped, notes, runsWithoutUsage: cover.runs_without_usage };
         console.log(values.json ? JSON.stringify({ file, rotated, since, skipped, coverage: cover, ...health }) : formatHealth(health, options));
+        return 0;
+      }
+      if (view === 'dispatches') {
+        // The log says what was dispatched; the ledger, git, and the forge say what each dispatch left in the
+        // repository. Every read answers null when it fails, and the view names what it could not read.
+        const { summarizeDispatches } = await import('./report-dispatches.mjs');
+        const { formatDispatches } = await import('./report-dispatches-text.mjs');
+        const { branchReader, changesReader, ledgerReader, worktreeReader } = await import('./report-dispatch-reads.mjs');
+        let state = null;
+        try {
+          state = stateDir(project, { config });
+        } catch {
+          // The ledger reader answers null without it, and the view says a ledger could not be read.
+        }
+        const read = {
+          ledger: ledgerReader(project, state),
+          worktrees: worktreeReader(project, state),
+          branch: branchReader(project),
+          changes: changesReader(forgeFor(project.root)),
+        };
+        const summary = summarizeDispatches(rows, { sinceMs, session: values.session ?? null, read });
+        const notes = coverageLines(cover, { docReads: false });
+        console.log(values.json ? JSON.stringify({ file, rotated, since, skipped, coverage: cover, ...summary }) : formatDispatches(summary, { file, since, notes }));
         return 0;
       }
       if (view === 'sessions') {

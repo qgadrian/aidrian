@@ -101,7 +101,9 @@ const confirmedElsewhere = ({ rechecked, head }) => rechecked?.status === 'confi
 // `decidedBy` is the team's review.productFeedback.decidedBy, as `status` reads it from GitHub: with `product-manager`,
 // a `by: product-manager` decision counts as the Human's would, but where a held verdict waits for the Human's own word;
 // with anything else, it counts as a session's. On a defect, the product manager's verdict counts only as fix-now or a
-// defer with a reason: any other decision on a defect stays the Human's. A decision or re-check a hand-over wrote
+// defer with a reason: any other decision on a defect stays the Human's. A `defer` answers nothing without a reason,
+// whatever the kind and whoever gave it: on a defect that reason is what says a real finding was accepted unfixed.
+// A decision or re-check a hand-over wrote
 // (HANDED) counts only with `product-manager`, so the opt-in off lets no session data answer, and with `handed` (handedStands).
 // `superseded` is a product-manager item no input of a later read of the same pull request matched by title, which
 // `record --supersede` marked with that read (`superseded`, { at, head }). It is owed no answer, and the mark says
@@ -117,12 +119,13 @@ export function itemState(item, entry, { decidedBy = 'human', handed = false } =
   if (!counts(entry)) return 'unanswered';
   const human = entry.by === 'human' || (manager && entry.by === PRODUCT_MANAGER);
   if (entry.by !== 'human' && !openDecisions(item, entry).includes(decision)) return 'unanswered';
-  if (item.kind === 'minor') {
-    if (decision === 'defer') return entry.reason?.trim() ? 'answered' : 'unanswered';
-    return human ? 'answered' : 'unanswered';
-  }
-  if (item.kind === 'choice' ? !human : decision !== 'fix-now' && !human) return 'unanswered';
   const reasonedDefer = decision === 'defer' && Boolean(entry.reason?.trim());
+  // A defer puts an item off, so it says why, whatever its kind and whoever deferred it, the Human included. On a
+  // defect that reason is the one record of a real finding accepted unfixed, which the feedback comment prints beside
+  // the re-check that found it still showing. Without it the item is still open, and whoever decides it may answer again.
+  if (decision === 'defer' && !reasonedDefer) return 'unanswered';
+  if (item.kind === 'minor') return human || reasonedDefer ? 'answered' : 'unanswered';
+  if (item.kind === 'choice' ? !human : decision !== 'fix-now' && !human) return 'unanswered';
   if (item.kind === 'defect' && entry.by === PRODUCT_MANAGER && decision !== 'fix-now' && !reasonedDefer) return 'unanswered';
   return decision === 'fix-now' && !(confirmedElsewhere(item) && counts(item.rechecked)) ? 'not_rechecked' : 'answered';
 }

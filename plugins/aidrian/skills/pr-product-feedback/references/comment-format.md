@@ -66,6 +66,9 @@ Leave out a section with nothing in it, except "Not checked", which always says 
   <10 characters of its re-check head>", "Reopened at <its re-check head>: still shows", "Deferred: <reason>", or, in
   the choices table, "Decided: <the decision>" in place of the recommendation. A re-check head is that item's
   `rechecked.head` in `items --json`.
+- An item whose `rechecked.status` is `reopened` and whose `decision` is `defer` was accepted unfixed, and says so:
+  "Accepted, still shows at <10 characters of its re-check head>: <reason>". It stays in its own section, among the
+  findings, never under "Looks right": the finding is real, and this line is the record that it was knowingly left.
 - With no persona report, "Not checked" says that no persona walked the change, and why: none of its tasks pass through
   the change, the project has no usable persona, or the lint skipped them. "How it was checked" names only the
   product-manager read.

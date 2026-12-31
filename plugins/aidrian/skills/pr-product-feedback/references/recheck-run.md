@@ -24,7 +24,16 @@ nothing else. `<pr>`, `<number>`, and `<state>` are what the skill names them; s
    persona's task now unavailable or a width out of reach, leave the item unrecorded: say so in the reply, naming that
    observation. So a finding two personas share stays unrecorded when one persona's observation could not be walked,
    however clean the other's were, and showing in one observation reopens it, however clean the rest are.
-4. Start from the last posted body at `<state>/tmp/product-feedback-<number>.md`, and change only the lines of items
+4. A finding recorded `reopened` is owed a re-check again, so re-checking it is the way on only while the fix is still
+   coming. When the finding is real and the work is deliberately not being done in this pull request, after the
+   `reopened` is recorded, whoever decides the item accepts it unfixed with the item's `accepted` command from
+   `items --json`, `answer '<pr>' <id> defer --by <human or product-manager> --reason '<why>'`, whose reason says why,
+   in the Human's own words or the ruling's. Never `confirmed`: the finding still shows, and `confirmed` would say a fix
+   holds that nobody made. Where the acceptance is the Human's, ask them with the host's verified question tool (such as
+   `AskUserQuestion`), under the skill's step 5 authority check, and follow
+   [in-a-flow.md](in-a-flow.md) § Before `gh pr ready` for a host whose answers that rule cannot read.
+   The reason reaches the comment, as [comment-format.md](comment-format.md) words it.
+5. Start from the last posted body at `<state>/tmp/product-feedback-<number>.md`, and change only the lines of items
    whose state changed, as [comment-format.md](comment-format.md) words them. When that file is gone, keep the earlier comment and post nothing
    new: say so in the reply. Else post it as step 5 says: it edits the same comment.
    A re-check updates `rechecked.head` on the item alone. When `items --json` shows `recorded_head` differs

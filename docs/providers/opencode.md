@@ -1841,7 +1841,8 @@ warning colour once a handoff is due, at the ceiling, or reminded, and muted bel
 [recorded](../handoff.md#the-recorded-figure) in its own file beside the session-length marker at the session's last
 settled idle, which the snapshot returns without a transcript, so it is the last idle's figure,
 not a live one: during a long turn it stands still until the turn ends, and the cockpit's next poll, every
-**Refresh seconds**, picks up the new one. Neither the cockpit nor the snapshot reads the history for it. It shows
+**Refresh seconds**, picks up the new one. Overlapping idles, or a session deleted mid-idle, can briefly show an older
+figure or leave a stale one until the next idle or the age sweep; the reminder's decisions never read the figure. Neither the cockpit nor the snapshot reads the history for it. It shows
 nothing before the first idle, for a sample-priced session whose first call's context is unknown, and with the
 **Handoff estimate** toggle off, which clears the row at once. **Estimate handoff cost**, below, stays for an on-demand
 look with the default assumptions. The row is checked through `rows()` by `test/opencode-cockpit.test.mjs`, not in a

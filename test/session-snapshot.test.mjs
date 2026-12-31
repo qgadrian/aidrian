@@ -440,6 +440,10 @@ test('without --transcript the handoff is the Stop hook`s recorded figure, in th
   const measured = { tokens: 90_000, source: 'measured', samples: 5 };
   recorded(env, { ratio, breakEven, level, nextRatio, context, ceiling, resume: measured, at: RECORDED_AT });
   assert.deepEqual(env.run(['--session', ID]).json.handoff.resume, measured);
+  // A measured B of 0, the median of samples that each measured 0, is a B the estimate was priced with, not a bad record.
+  const zero = { tokens: 0, source: 'measured', samples: 5 };
+  recorded(env, { ratio, breakEven, level, nextRatio, context, ceiling, resume: zero, at: RECORDED_AT });
+  assert.deepEqual(env.run(['--session', ID]).json.handoff?.resume, zero);
   assert.deepEqual(priced.resume, DEFAULT_B, 'while the project`s own B is still the default');
   // With a transcript the record is not read: the transcript prices the session.
   recorded(env, { ratio: 9, breakEven: 1, level: 'ceiling', nextRatio: 2, context: 1, ceiling: null, resume: DEFAULT_B, at: RECORDED_AT });

@@ -313,11 +313,12 @@ const count = (value) => Number.isSafeInteger(value) && value >= 0;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/u;
 const RESUME_SOURCES = new Set(['config', 'measured', 'default']);
 
-// A recorded B as resumeTokens gives it, { tokens, source, samples }, checked, or null.
+// A recorded B as resumeTokens gives it, { tokens, source, samples }, checked, or null. A measured B may be 0, the
+// median of samples that each measured 0; a configured or default one is positive, as resumeTokens gives them.
 function recordedResume(resume) {
   if (resume === null || typeof resume !== 'object' || Array.isArray(resume)) return null;
   const { tokens, source, samples } = resume;
-  const valid = Number.isSafeInteger(tokens) && tokens > 0 && typeof source === 'string' && RESUME_SOURCES.has(source) &&
+  const valid = Number.isSafeInteger(tokens) && (tokens > 0 || (tokens === 0 && source === 'measured')) && typeof source === 'string' && RESUME_SOURCES.has(source) &&
     (source === 'config' ? samples === null : count(samples));
   return valid ? { tokens, source, samples } : null;
 }

@@ -262,12 +262,15 @@ export default {
   nativeToolName: (standard) => NATIVE_NAMES[standard] ?? mcpToolName(standard) ?? standard,
   rawToolName: (standard) => RAW_NAMES[standard] ?? standard,
   // An MCP call's result, direct or inside Code Mode, is `{ output, content }` (OpenCode 2.7.0). `output` is the
-  // server's structuredContent when it sent one, which OpenCode passes under no other name. Without it, `output` is the
-  // text blocks joined by newlines, null when there are none, and parsed as JSON when the tool declares no output
-  // schema and that text starts with `{` or `[`, so an object `output` alone does not show the server sent
-  // structuredContent. `content` is the blocks, whose text need not be JSON
-  // (test/fixtures/hosts/opencode/tracker-read-structured.json). `output` reads after the result itself and before
-  // the blocks, as Codex's structuredContent does, so it wins when it and a block disagree.
+  // server's structuredContent when it sent one, its only top-level name; an MCP app's answer also keeps it at
+  // `metadata.mcpApp.structuredContent`. Without it, `output` is the text blocks joined by newlines: null when that
+  // text is empty, and, when the tool declares no output schema and the text starts with `{` or `[`, parsed as JSON or
+  // left as the string when that fails. So an object `output` alone does not show the server sent structuredContent.
+  // `content` is the blocks, whose text need not be JSON (test/fixtures/hosts/opencode/tracker-read-structured.json).
+  // The candidates run: the result, `output` when it is a non-array object, then the first text block that parses, as
+  // Codex's structuredContent does. Each caller picks among them its own way: the workspace reader takes the first
+  // with a usable value, so `output` wins only when it holds the field (opencode-adapter.test.mjs, the conflicting
+  // workspaces case), and the issue-text reader keeps the later of two equally complete reads.
   toolResponse(response) {
     const [direct, ...rest] = responseObjects(response);
     return [direct, ...(isObject(direct?.output) ? [direct.output] : []), ...rest].filter(Boolean);

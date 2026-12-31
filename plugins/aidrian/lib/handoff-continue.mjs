@@ -995,12 +995,14 @@ export function ownerLines(store, host, id, { now = Date.now() } = {}) {
 // from the start record `session` itself made (chainOwner), so a terminal showing `session` can ask without the id the
 // gate printed. Exit 1 when the store is refused, when `session` made no start in the last day, or when that start is a
 // project run's, whose issue session is no successor of this one.
-export function ownerFromLines(store, host, session, { now = Date.now() } = {}) {
+// The record is read once: the checks and the walk use the same one, so a sweep or a replacement between two reads
+// cannot pass one record and print another. `read` is that one read, replaced only by a test.
+export function ownerFromLines(store, host, session, { now = Date.now(), read = readStarted } = {}) {
   if (store.refused) return refuseOwner(store.refused);
-  const own = readStarted(store, session, { now });
+  const own = read(store, session, { now });
   if (!own) return refuseOwner(`the session ${session} made no background start of the last day in this project's continuation store`);
   if (own.project) return refuseOwner(`the session ${session} started the issue session of a project run, which owns no work of this session`);
-  return ownerFound(host, chainOwner(store, session, { now }));
+  return ownerFound(host, chainOwner(store, session, { now, first: own }));
 }
 
 // The `owner:` and `say:` lines for the { record, hops } a chain walk found.

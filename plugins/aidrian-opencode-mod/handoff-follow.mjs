@@ -27,52 +27,76 @@ export function followSuccessor(context, id) {
   context.ui.toast.show({ variant: 'info', message: `Handed off: now showing ${name}.` });
 }
 
-// At each idle of the root session this terminal shows, asks once who owns its work now and moves the terminal there.
-// A busy status of that session, or a route away from it, before the answer leaves the terminal where it is. Failures
-// are silent. Returns the function that stops listening and cancels a pending ask.
+// OpenCode v2.7.0 publishes a turn's end as one of these, each with `data.sessionID`, and its start as
+// `session.execution.started`; its own TUI reads running and idle from them (packages/tui, notifications.ts).
+// `session.idle` and `session.status` are declared in its schema but not published.
+export const ENDED = ['session.execution.succeeded', 'session.execution.interrupted', 'session.execution.failed'];
+export const STARTED = 'session.execution.started';
+
+const routeKey = (route) => (route?.type === 'session' ? `session:${route.sessionID}` : String(route?.type));
+
+// At the end of each turn of the root session this terminal shows, asks once who owns its work now, then asks once
+// more for that session's owner, which may have handed off while the first answer was on its way, and moves the
+// terminal to the last one named. A start of the session's next turn, or any route change, before the answers arrive
+// moves nothing. Failures are silent. Returns the function that stops listening and cancels a pending ask, with
+// `routed(route)`, which the view calls with the route whenever it changes.
 export function handoffFollow(context, { ask = ownerOf } = {}) {
+  const none = Object.assign(() => {}, { routed: () => {} });
   const binary = context.options?.binary;
-  if (typeof binary !== 'string' || !isAbsolute(binary) || typeof context.data?.on !== 'function') return () => {};
+  if (typeof binary !== 'string' || !isAbsolute(binary) || typeof context.data?.on !== 'function') return none;
   const pending = new Map();
   const controller = new AbortController();
   let disposed = false;
+  let seen;
+  try {
+    seen = routeKey(context.ui.router.current());
+  } catch {
+    seen = undefined;
+  }
 
-  function status(event) {
+  const live = (old, token) => pending.get(old) === token && !disposed && shown(context) === old;
+
+  async function follow(old, directory, token) {
+    const first = await ask(binary, directory, old, controller.signal);
+    if (!live(old, token) || first === old) return;
+    const latest = await ask(binary, directory, first, controller.signal).catch(() => first);
+    if (!live(old, token)) return;
+    pending.delete(old);
+    followSuccessor(context, latest === old ? first : latest);
+  }
+
+  function ended(event) {
     try {
-      const data = event?.data ?? event?.properties;
-      const old = data?.sessionID;
-      if (disposed || typeof old !== 'string') return;
-      const kind = event.type === 'session.idle' ? 'idle' : data?.status?.type;
-      if (kind === 'busy') pending.delete(old);
-      if (kind !== 'idle' || pending.has(old) || shown(context) !== old) return;
+      const old = event?.data?.sessionID;
+      if (disposed || typeof old !== 'string' || pending.has(old) || shown(context) !== old) return;
       const session = context.data.session.get(old);
       const directory = session?.location?.directory;
       if (!session || session.parentID != null || typeof directory !== 'string' || !isAbsolute(directory)) return;
       const token = {};
       pending.set(old, token);
-      ask(binary, directory, old, controller.signal).then((id) => {
-        if (pending.get(old) !== token) return;
-        pending.delete(old);
-        if (disposed || shown(context) !== old || id === old) return;
-        followSuccessor(context, id);
-      }, () => {
+      follow(old, directory, token).catch(() => {}).finally(() => {
         if (pending.get(old) === token) pending.delete(old);
-      }).catch(() => {});
+      });
     } catch {
       // A hook never breaks the terminal.
     }
   }
 
+  function started(event) {
+    const old = event?.data?.sessionID;
+    if (typeof old === 'string') pending.delete(old);
+  }
+
   const off = [];
-  for (const type of ['session.idle', 'session.status']) {
+  for (const [type, handler] of [...ENDED.map((type) => [type, ended]), [STARTED, started]]) {
     try {
-      const unsubscribe = context.data.on(type, status);
+      const unsubscribe = context.data.on(type, handler);
       if (typeof unsubscribe === 'function') off.push(unsubscribe);
     } catch {
-      // A host without this event leaves the other one.
+      // A host without this event leaves the others.
     }
   }
-  return () => {
+  const dispose = () => {
     disposed = true;
     controller.abort();
     for (const unsubscribe of off.splice(0)) {
@@ -83,4 +107,11 @@ export function handoffFollow(context, { ask = ownerOf } = {}) {
       }
     }
   };
+  // Any route change, away and back included, ends every pending ask.
+  dispose.routed = (route) => {
+    const key = routeKey(route);
+    if (key !== seen) pending.clear();
+    seen = key;
+  };
+  return dispose;
 }

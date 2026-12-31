@@ -666,8 +666,10 @@ function startRecords(store, { now }) {
 // walk ends at a record that names no full session id and at a session met twice, and never takes a project run's
 // start, which is another piece of work than the brief's: the session that made it owns the brief still. Null when
 // `session` made no start.
-export function chainOwner(store, session, { now = Date.now() } = {}) {
-  let record = readStarted(store, session, { now });
+// `first`, when given, is the start record of `session` the caller already read: the walk starts from it rather than
+// reading it again, so a caller that checked it walks from the very record it checked.
+export function chainOwner(store, session, { now = Date.now(), first } = {}) {
+  let record = first ?? readStarted(store, session, { now });
   if (!record) return null;
   const seen = new Set([foldCase(session)]);
   let hops = 1;

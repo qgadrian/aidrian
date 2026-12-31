@@ -1450,10 +1450,11 @@ test('the cockpit start graph stays small', () => {
 });
 
 // A background handoff of the shown session moves this terminal to the session that owns the work now. The fake context
-// is the v2.7.0 TUI context's shape: `data.on` returns an unsubscribe, `router.current()` the route, `router.navigate` and
-// `toast.show`. `ask` stands in for the CLI: each call waits until the test answers it.
+// is the v2.7.0 TUI context's shape: `data.on` returns an unsubscribe, and events arrive as OpenCode publishes them,
+// `session.execution.*` with `data.sessionID`. `ask` stands in for the CLI: each call waits until the test answers it.
 const OLD = 'ses_FollowOld';
 const NEW = 'ses_FollowNew';
+const LATER = 'ses_FollowLater';
 const FOLDER = '/work/project';
 function followSetting({ route = { type: 'session', sessionID: OLD }, parentID = null, binary = '/opt/aidrian/bin/aidrian' } = {}) {
   const handlers = new Map();
@@ -1461,6 +1462,7 @@ function followSetting({ route = { type: 'session', sessionID: OLD }, parentID =
   const toasts = [];
   const asks = [];
   const view = { route };
+  const titles = { [NEW]: 'Widget work', [LATER]: 'Widget work later' };
   const context = {
     options: binary === null ? {} : { binary },
     data: {
@@ -1470,116 +1472,167 @@ function followSetting({ route = { type: 'session', sessionID: OLD }, parentID =
       },
       session: {
         get: id => (id === OLD ? { id, parentID, location: { directory: FOLDER } }
-          : id === NEW ? { id, parentID: null, title: 'Widget work', location: { directory: FOLDER } } : undefined),
+          : titles[id] ? { id, parentID: null, title: titles[id], location: { directory: FOLDER } } : undefined),
       },
     },
     ui: {
-      router: { current: () => view.route, navigate: to => { navigations.push(to); view.route = to; } },
+      router: { current: () => view.route, navigate: to => { navigations.push(to); route_(to); } },
       toast: { show: value => toasts.push(value) },
     },
   };
   const ask = (...args) => new Promise((resolve, reject) => asks.push({ args, resolve, reject }));
   const dispose = handoffFollow(context, { ask });
-  const emit = (type, sessionID, status) => {
-    const data = type === 'session.status' ? { sessionID, status: { type: status } } : { sessionID };
-    for (const handler of handlers.get(type) ?? []) handler({ type, data });
-  };
+  // What the view's route effect does: the route changes and the follow hears of it.
+  function route_(to) { view.route = to; dispose.routed(to); }
+  const emit = (type, sessionID) => { for (const handler of handlers.get(type) ?? []) handler({ type, data: { sessionID } }); };
+  const settle = async () => { for (let i = 0; i < 5; i++) await setImmediate(); };
   return {
-    view, navigations, toasts, asks, dispose, handlers,
-    idle: (sessionID = OLD) => emit('session.idle', sessionID),
-    statusIdle: (sessionID = OLD) => emit('session.status', sessionID, 'idle'),
-    busy: (sessionID = OLD) => emit('session.status', sessionID, 'busy'),
-    answer: async (at, id = NEW) => { asks[at].resolve(id); await setImmediate(); await setImmediate(); },
-    refuse: async at => { asks[at].reject(new Error('no owner')); await setImmediate(); await setImmediate(); },
+    view, navigations, toasts, asks, dispose, handlers, go: route_,
+    ended: (sessionID = OLD, type = 'session.execution.succeeded') => emit(type, sessionID),
+    started: (sessionID = OLD) => emit('session.execution.started', sessionID),
+    answer: async (at, id = NEW) => { asks[at].resolve(id); await settle(); },
+    refuse: async at => { asks[at].reject(new Error('no owner')); await settle(); },
   };
 }
 
-test('an idle of the shown root asks once who owns its work and moves there, with one toast', async () => {
+test('the end of a turn of the shown root asks who owns its work, asks that session once more, and moves, with one toast', async () => {
   const setting = followSetting();
-  setting.idle();
+  setting.ended();
   assert.equal(setting.asks.length, 1);
-  assert.equal(setting.asks[0].args[0], '/opt/aidrian/bin/aidrian');
-  assert.equal(setting.asks[0].args[1], FOLDER);
-  assert.equal(setting.asks[0].args[2], OLD);
-  await setting.answer(0);
+  assert.deepEqual(setting.asks[0].args.slice(0, 3), ['/opt/aidrian/bin/aidrian', FOLDER, OLD]);
+  await setting.answer(0, NEW);
+  assert.equal(setting.asks.length, 2, 'the owner may have handed off while the answer was on its way');
+  assert.deepEqual(setting.asks[1].args.slice(0, 3), ['/opt/aidrian/bin/aidrian', FOLDER, NEW]);
+  assert.deepEqual(setting.navigations, []);
+  await setting.refuse(1);
   assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
   assert.deepEqual(setting.toasts, [{ variant: 'info', message: 'Handed off: now showing Widget work.' }]);
 });
 
-test('an idle status counts as an idle, and a second idle while one ask is out asks nothing more', async () => {
+test('a successor that hands off during the lookup is followed to the session after it', async () => {
   const setting = followSetting();
-  setting.statusIdle();
-  setting.idle();
-  assert.equal(setting.asks.length, 1);
-  await setting.answer(0);
-  assert.equal(setting.navigations.length, 1);
+  setting.ended();
+  await setting.answer(0, NEW);
+  // The successor ended its own turn meanwhile; this terminal does not show it, so only the second ask can see it.
+  setting.ended(NEW);
+  await setting.answer(1, LATER);
+  assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: LATER }]);
+  assert.deepEqual(setting.toasts, [{ variant: 'info', message: 'Handed off: now showing Widget work later.' }]);
 });
 
-test('an idle of another session, or of a child, asks nothing', () => {
+test('an interrupted or failed turn asks too; the session.idle and session.status OpenCode never publishes ask nothing', async () => {
+  for (const type of ['session.execution.interrupted', 'session.execution.failed']) {
+    const setting = followSetting();
+    setting.ended(OLD, type);
+    assert.equal(setting.asks.length, 1, type);
+  }
+  const setting = followSetting();
+  assert.equal(setting.handlers.has('session.idle'), false);
+  assert.equal(setting.handlers.has('session.status'), false);
+});
+
+test('a second end while one ask is out asks nothing more', async () => {
+  const setting = followSetting();
+  setting.ended();
+  setting.ended();
+  assert.equal(setting.asks.length, 1);
+});
+
+test('an end of another session, or of a child, asks nothing', () => {
   const other = followSetting({ route: { type: 'session', sessionID: NEW } });
-  other.idle();
+  other.ended();
   assert.equal(other.asks.length, 0);
   const child = followSetting({ parentID: 'ses_Parent' });
-  child.idle();
+  child.ended();
   assert.equal(child.asks.length, 0);
 });
 
-test('a busy before the answer moves nothing, and the next idle asks again and moves', async () => {
+test('a new turn before the answer moves nothing, and the next end asks again and moves', async () => {
   const setting = followSetting();
-  setting.idle();
-  setting.busy();
+  setting.ended();
+  setting.started();
   await setting.answer(0);
+  assert.equal(setting.asks.length, 1, 'no second ask for a lookup the new turn ended');
   assert.deepEqual(setting.navigations, []);
-  setting.idle();
-  assert.equal(setting.asks.length, 2);
+  setting.ended();
   await setting.answer(1);
+  await setting.refuse(2);
   assert.deepEqual(setting.navigations, [{ type: 'session', sessionID: NEW }]);
 });
 
 test('a route away before the answer moves nothing', async () => {
   const setting = followSetting();
-  setting.idle();
-  setting.view.route = { type: 'home' };
+  setting.ended();
+  setting.go({ type: 'home' });
   await setting.answer(0);
   assert.deepEqual(setting.navigations, []);
   assert.deepEqual(setting.toasts, []);
 });
 
-test('a refused ask moves nothing and shows nothing, and the next idle still follows', async () => {
+test('a route away and back while the ask is out moves nothing, and the next end still follows', async () => {
   const setting = followSetting();
-  setting.idle();
+  setting.ended();
+  setting.go({ type: 'home' });
+  setting.go({ type: 'session', sessionID: OLD });
+  await setting.answer(0);
+  assert.equal(setting.asks.length, 1);
+  assert.deepEqual(setting.navigations, []);
+  setting.ended();
+  await setting.answer(1);
+  await setting.refuse(2);
+  assert.equal(setting.navigations.length, 1);
+});
+
+test('a route change between the two asks moves nothing', async () => {
+  const setting = followSetting();
+  setting.ended();
+  await setting.answer(0);
+  setting.go({ type: 'home' });
+  setting.go({ type: 'session', sessionID: OLD });
+  await setting.answer(1, LATER);
+  assert.deepEqual(setting.navigations, []);
+});
+
+test('a refused ask moves nothing and shows nothing, and the next end still follows', async () => {
+  const setting = followSetting();
+  setting.ended();
   await setting.refuse(0);
+  assert.equal(setting.asks.length, 1);
   assert.deepEqual(setting.navigations, []);
   assert.deepEqual(setting.toasts, []);
-  setting.idle();
+  setting.ended();
   assert.equal(setting.asks.length, 2);
   await setting.answer(1);
+  await setting.refuse(2);
   assert.equal(setting.navigations.length, 1);
 });
 
 test('an answer that names the shown session itself moves nothing', async () => {
   const setting = followSetting();
-  setting.idle();
+  setting.ended();
   await setting.answer(0, OLD);
+  assert.equal(setting.asks.length, 1);
   assert.deepEqual(setting.navigations, []);
   assert.deepEqual(setting.toasts, []);
 });
 
 test('returning to an old session and prompting it follows to the latest owner again', async () => {
   const setting = followSetting();
-  setting.idle();
+  setting.ended();
   await setting.answer(0);
-  setting.view.route = { type: 'session', sessionID: OLD };
-  setting.busy();
-  setting.idle();
-  assert.equal(setting.asks.length, 2);
-  await setting.answer(1);
+  await setting.refuse(1);
+  setting.go({ type: 'session', sessionID: OLD });
+  setting.started();
+  setting.ended();
+  assert.equal(setting.asks.length, 3);
+  await setting.answer(2);
+  await setting.refuse(3);
   assert.equal(setting.navigations.length, 2);
 });
 
 test('disposal aborts the pending ask and stops listening; no binary, no subscription', async () => {
   const setting = followSetting();
-  setting.idle();
+  setting.ended();
   const signal = setting.asks[0].args[3];
   assert.equal(signal.aborted, false);
   setting.dispose();
@@ -1613,4 +1666,5 @@ test('the follow module imports only node built-ins, and the cockpit disposes it
   const tui = readFileSync(new URL('../plugins/aidrian-opencode-mod/tui.tsx', import.meta.url), 'utf8');
   assert.match(tui, /const follow = handoffFollow\(context\)/u);
   assert.match(tui, /clearInterval\(clock\)\n\s+follow\(\)/u);
+  assert.match(tui, /createEffect\(\(\) => follow\.routed\(context\.ui\.router\.current\(\)\)\)/u);
 });

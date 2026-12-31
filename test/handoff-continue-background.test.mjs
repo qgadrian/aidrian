@@ -2937,6 +2937,24 @@ test('`aidrian handoff owner --from` exits 1 with no start of the last day, a pr
   assert.equal(cli.stdout, '');
 });
 
+test('`aidrian handoff owner --from` checks and walks the one start record it read, so a removal after that read changes nothing', (t) => {
+  const setting = setup(t);
+  chainStarts(setting.store, ['bb0a9173']);
+  const file = path.join(setting.store.dir, `started-${SESSION}.json`);
+  let reads = 0;
+  // The first record is read, then a sweep removes it before anything else reads it.
+  const read = (...args) => {
+    reads += 1;
+    const record = readStarted(...args);
+    rmSync(file);
+    return record;
+  };
+  const owned = ownerFromLines(setting.store, claudeCode, SESSION, { read });
+  assert.equal(reads, 1);
+  assert.equal(owned.exitCode, 0);
+  assert.equal(owned.out[0], 'owner: bb0a9173');
+});
+
 test('`aidrian handoff owner` takes exactly one of an id or --from, and no other action takes --from', (t) => {
   const setting = setup(t);
   for (const args of [['handoff', 'owner'], ['handoff', 'owner', 'bb0a9173', '--from', SESSION], ['handoff', 'route', '--from', SESSION], ['handoff', 'end', '--from', SESSION]]) {

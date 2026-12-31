@@ -1918,23 +1918,32 @@ scripted keys, verifies the saved copy and checks for zero loopback model reques
 
 With `binary` set, the cockpit also moves its terminal to the session that owns the work after a
 [background handoff](../handoff.md#the-background-route), as a Claude Code terminal follows one
-([Replacing the terminal](../handoff.md#replacing-the-terminal)). Each time the root session this terminal shows goes
-idle, the cockpit runs `aidrian handoff owner --from <that session>` once, in the session's folder. The command reads
+([Replacing the terminal](../handoff.md#replacing-the-terminal)). Each time a turn of the root session this terminal
+shows ends, the cockpit runs `aidrian handoff owner --from <that session>` in the session's folder. The command reads
 the start record that session made in its project's continuation store, with the gate's own checks, and follows each
-later handoff of the chain to the session that owns the work now. When it names a full `ses_` id other than the shown
-session's, and this terminal still shows that session, the cockpit opens the new one,
-`router.navigate({ type: 'session', sessionID })`, and shows the toast `Handed off: now showing <title or id>.`
+later handoff of the chain to the session that owns the work now. The cockpit then asks the same of that session once
+more, since it may have handed off in turn while the first answer was on its way, and takes the second answer when there
+is one. When the answer is a full `ses_` id other than the shown session's, and this terminal still shows that session,
+the cockpit opens it, `router.navigate({ type: 'session', sessionID })`, and shows the toast
+`Handed off: now showing <title or id>.`
 
-So the terminal always ends on the chain's latest owner: the next hop follows the same way, and a terminal taken back to
-an old session of the chain moves to the latest owner again at that session's next idle. A busy status of the session,
-or a route away from it, before the answer arrives moves nothing. A terminal showing another session, or a subagent,
-never asks. A failure, such as no handoff, a refused store, or a CLI that does not answer within 5 seconds, moves
-nothing and shows nothing. Closing the cockpit cancels a pending ask. The cockpit never calls `tui.session.select`,
-which would move every terminal in the folder. A terminal without the cockpit, or without `binary`, does not follow.
+A turn's end is what OpenCode 2.7.0 publishes for it, `session.execution.succeeded`, `interrupted` or `failed`, each
+carrying `data.sessionID`, which is what its own terminal reads for running and idle. `session.execution.started` of
+the session, the start of its next turn, cancels a pending ask. `session.idle` and `session.status` are declared in its
+schema but not published, so the cockpit does not listen to them. The plugin API has no route event: its router is a
+store, so the cockpit watches `router.current()` reactively, as OpenCode's own plugins do, and any route change while
+an ask is out, away and back included, cancels it.
+
+So the terminal ends on the chain's latest owner: the next hop follows the same way, and a terminal taken back to an
+old session of the chain moves to the latest owner again when that session's next turn ends. A terminal showing another
+session, or a subagent, never asks. A failure, such as no handoff, a refused store, or a CLI that does not answer within
+5 seconds, moves nothing and shows nothing. Closing the cockpit cancels a pending ask. The cockpit never calls
+`tui.session.select`, which would move every terminal in the folder. A terminal without the cockpit, or without
+`binary`, does not follow.
 `test/opencode-cockpit.test.mjs` checks this against a fake of the v2.7.0 TUI context
 ([`context.ts`](https://github.com/anomalyco/opencode/blob/v2.7.0/packages/plugin/src/tui/context.ts):
-`data.on`, `ui.router`, `ui.toast`), listening to both `session.idle` and an idle `session.status`. It is not yet
-verified live, nor inside nvim's terminal.
+`data.on`, `ui.router`, `ui.toast`) that delivers the `session.execution.*` events as OpenCode publishes them. It is
+not yet verified live, nor inside nvim's terminal.
 
 ### Context meter and provider usage
 

@@ -2046,9 +2046,9 @@ An item is answered when it has a final decision from the [triage vocabulary](pe
 
 | Kind | What counts | Extra rule |
 | --- | --- | --- |
-| `defect` | `fix-now` from anyone; any other final decision only with `by: human`; a `defer` only with a reason, from whoever may decide the item ([Who decides](#who-decides)) | `fix-now` counts only once re-checked as confirmed at a different head |
-| `choice` | a final decision with `by: human`; `decided` alone is not final and stays owed; a `defer` only with a reason, from whoever may decide the item ([Who decides](#who-decides)) | `fix-now` counts only once re-checked as confirmed at a different head |
-| `minor` | `defer` from anyone, with a reason; any other final decision only with `by: human` | none |
+| `defect` | `fix-now` from anyone; `defer` with a reason from the Human, or from the product manager where [Who decides](#who-decides) delegates; any other final decision only with `by: human` | `fix-now` counts only once re-checked as confirmed at a different head |
+| `choice` | a final decision from the Human, or from the product manager where [Who decides](#who-decides) delegates; a `defer` only with a reason; `decided` alone is not final and stays owed | `fix-now` counts only once re-checked as confirmed at a different head |
+| `minor` | `defer` from anyone, with a reason; any other final decision from the Human, or from the product manager where [Who decides](#who-decides) delegates | none |
 
 An item with no final decision that a fresh product-manager read superseded (`record --supersede`) is owed nothing, whatever this
 table would say: that read replaced the one that found it. A decision outranks the mark on every path, so a supersede hides no

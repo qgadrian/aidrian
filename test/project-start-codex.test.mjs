@@ -78,8 +78,9 @@ function codexConfig({ trusted = 'all', off = null, network = true, roots = null
 // call. Then it runs each of `mode.hooks`, { script, input }, as Codex runs a hook in its folder, and records their exit
 // codes in `<bin>/hook-results.json`; then it runs until it is stopped, until `bin` is gone, or ten minutes at most.
 // With `mode.exitNote`, it writes there as it exits whether `bin` was still there. The fixture's cleanup stops every
-// fake the script started, and waits for each to end, before it removes the fixture's folder (beforeRemoval).
-function fakeCodex(t, bin, mode) {
+// fake the script started, and waits for each to end, before it removes the fixture's folder (beforeRemoval): it waits
+// `stopWait` milliseconds for a fake to end by itself, then kills it with the hooks it runs.
+function fakeCodex(t, bin, mode, { stopWait = 10_000 } = {}) {
   const record = path.join(bin, 'codex-call.json');
   const pids = path.join(bin, 'codex-pids');
   const stop = path.join(bin, 'codex-stop');
@@ -129,24 +130,29 @@ setTimeout(() => process.exit(0), 600000);
 `, { mode: 0o755 });
   // A fake still running when the test ends writes under the fixture's folder, as its hook does: the removal then meets
   // ENOTEMPTY. Asked to end, it is awaited by pid, with the event loop free so this process reaps it.
+  // A start runs the fake detached, so it leads a process group that holds every hook it started: the wait and the kill
+  // cover the group, and a hook blocked past the wait never outlives the fake to write during the removal.
   beforeRemoval(t, async () => {
     if (!existsSync(bin)) return;
     writeFileSync(stop, '');
     const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [];
     // pidRuns counts a zombie this process has not reaped yet as running, so the wait also covers the reaping.
-    for (const end = Date.now() + 10_000; started.some(pidRuns) && Date.now() < end;) await delay(25);
-    // One still running, as when blocked in a slow hook, is the test's own fake: killed, it never races the removal.
-    // Accepted limit: these pids were recorded during the test, so one the system reused within those seconds could
-    // be signalled; test-only and same user. Should it happen, pair each pid with its start time before signalling.
-    // Accepted limit: SIGKILL reaches the fake only, so a hook it started with spawnSync can briefly outlive it and
-    // write under the fixture's temp root during removal; a reliability effect only after a hook hung past the wait.
-    for (const pid of started.filter(pidRuns)) {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {
-        // Ended since the check.
+    const runs = (pid) => pidRuns(pid) || pidRuns(-pid);
+    for (const end = Date.now() + stopWait; started.some(runs) && Date.now() < end;) await delay(25);
+    // One still running, as when blocked in a slow hook, is the test's own fake: killed with its hooks, it never races
+    // the removal. Accepted limit: these pids were recorded during the test, so one the system reused within those
+    // seconds could be signalled; test-only and same user. Should it happen, pair each pid with its start time first.
+    const left = started.filter(runs);
+    for (const pid of left) {
+      for (const target of [-pid, pid]) {
+        try {
+          process.kill(target, 'SIGKILL');
+        } catch {
+          // No such group, or ended since the check.
+        }
       }
     }
+    for (const end = Date.now() + 10_000; left.some(runs) && Date.now() < end;) await delay(25);
   });
   const call = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null);
   return { call };
@@ -253,6 +259,40 @@ test('the fixture stops a fake codex still running as its test ends before it re
   });
   for (let step = 0; step < 200 && !existsSync(note); step += 1) pauseSync(25);
   assert.equal(readFileSync(note, 'utf8'), 'true', 'the fake ended while its folder was still there');
+});
+
+test('the fixture kills a hook its fake codex is blocked in, with the fake, before it removes the folder', async (t) => {
+  // Outside the fixture's folder, so the hook's script and its pid outlive the removal.
+  const notes = mkdtempSync(path.join(tmpdir(), 'aidrian-fake-hook-'));
+  const hookPid = path.join(notes, 'hook-pid');
+  const script = path.join(notes, 'hang.cjs');
+  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(hookPid)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`);
+  let pids = [];
+  t.after(() => {
+    for (const pid of pids) {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Killed by the fixture's cleanup, as it should be.
+      }
+    }
+    rmSync(notes, { recursive: true, force: true });
+  });
+  await t.test('a test whose fake codex is blocked in a hook as it ends', (inner) => {
+    // process-proof: only a real hook process under a detached fake shows that the cleanup's kill reaches it.
+    const fx = runFixture(inner, { init: false });
+    const fake = fakeCodex(inner, fx.bin, { event: 'thread', hooks: [{ script, input: {} }] }, { stopWait: 0 });
+    const fd = openSync(path.join(fx.root, 'fake.log'), 'w');
+    const { pid } = launchCommand(path.join(fx.bin, 'codex'), [], { cwd: fx.root, env: process.env, fd });
+    closeSync(fd);
+    pids = [pid];
+    for (let step = 0; step < 400 && !existsSync(hookPid); step += 1) pauseSync(25);
+    assert.equal(fake.call()?.pid, pid, 'the fake started');
+    assert.ok(existsSync(hookPid), 'the fake runs its hook');
+    pids.push(Number(readFileSync(hookPid, 'utf8')));
+    assert.equal(pidRuns(pids[1]), true, 'the hook is blocked');
+  });
+  assert.equal(pidRuns(pids[1]), false, 'the hook outlived the fixture cleanup that killed its fake');
 });
 
 test('a start lasts less than a pending mark holds, by 30 seconds at least', () => {

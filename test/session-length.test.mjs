@@ -358,6 +358,10 @@ test('shownStatus is handoffStatus`s figure with its time, read against the mark
   for (const first of [undefined, null, -1, 1.5, '40000']) assert.equal(shownStatus({ ...usage, first }, handoff, marker, at), null, `first ${first}`);
   assert.equal(shownStatus({ ...usage, calls: 0 }, handoff, marker, at), null, 'no call');
   assert.equal(shownStatus({ ...usage, first: 0 }, handoff, marker, at).ratio, 150_000 / 30_000, 'a first measured at 0 is a value');
+  // A fresh session that costs nothing, W 0 and B 0: the ratio is unbounded, returned as null and not Infinity, at due.
+  const unbounded = shownStatus({ ...usage, first: 0 }, { ...handoff, resumeTokens: 0, maxTokens: 0 }, null, at);
+  assert.deepEqual([unbounded.ratio, unbounded.level], [null, 'due']);
+  assert.ok(Number.isFinite(unbounded.breakEven));
   // A sample's one call prices as sampleReminder priced the firing it recorded.
   const sample = { tokens: 210_000, boundary: null, model: OPENCODE_MODEL };
   const fired = sampleReminder(sample, { ...handoff, maxTokens: 0 }, JSON.stringify({ first: 40_000 }));

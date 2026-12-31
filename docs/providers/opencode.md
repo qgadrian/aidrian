@@ -4986,8 +4986,11 @@ its checks passed, whose token reaches the process in its environment alone
 ([The gate makes the call](../handoff.md#the-gate-makes-the-call)). No agent gate reads shell text for this call.
 That process makes one write, `POST /api/session/<id>/compact` with
 `{"id": "msg_…", "delivery": "queue"}`, which the schema describes as delivered once the agent finishes its current
-work, and `serviceCall` accepts no other: a create, a prompt, or any other name answers `invalid` before the record is
-read. The route, its body and its answer, a `compaction` item naming the session, were read from the service's own
+work, and `compactSession` asks `serviceCall` for no other. `serviceCall` answers `invalid`, before the record is read,
+for a name it does not make or a request out of shape, and `ungranted` for any of its four writes (compact, and the
+[background route](#automatic-continuation)'s create, prompt and interrupt) without the grant for that session and
+operation key (`lib/hosts/opencode-grants.mjs`); with it, the write proceeds.
+The route, its body and its answer, a `compaction` item naming the session, were read from the service's own
 `/openapi.json` on 2.7.0.
 On OpenCode 2.7.0, on 2026-12-30, the call ran once against the running service, on a throwaway session made for it
 with no history and a model of no provider, so nothing it started could call a model; it was deleted after (`204`, then

@@ -630,6 +630,38 @@ test('turnActions reads a filing`s pull request, class, and repository, and keep
   assert.deepEqual(actions(run('p1', 'aidrian pr auto-merge 1450 --check --json && git push', pass)).map(({ kind }) => kind), ['gate', 'push'], 'a push after the gate');
 });
 
+// Pinned before callActions was drawn out of foldActions, on the code it replaced: every hand-back action kind of a
+// settled call, in one turn, in the order the merge hand-back check reads them.
+test('turnActions folds a turn of mixed gate, filing, push, background, skill, and merge calls into one exact action list', () => {
+  const run = (id, command, output = 'ok', isError = false) => [turn.call(id, 'Bash', { command }), turn.result(id, output, isError)];
+  const head = 'a'.repeat(40);
+  const why = pathsProblem(changed('AGENTS.md'), '', { startDocs: { docs: ['AGENTS.md'], folder: null } });
+  const routed = JSON.stringify({ effective: false, reason: 'review', why: 'held', pr: 1450, repo: 'Acme/Notes',
+    route: { kind: 'file-findings', command: `aidrian pr file-findings 1450 --issue <issue> --head ${head}` } });
+  const pass = JSON.stringify({ effective: true, reason: null, why: null, pr: 57 });
+  const background = [turn.call('b1', 'Bash', { command: 'git push origin HEAD' }),
+    JSON.stringify({ type: 'user', toolUseResult: { backgroundTaskId: 'b7k2' }, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'b1', content: 'Command running in background with ID: b7k2.', is_error: false }] } })];
+  const lines = [
+    turn.human('go'),
+    run('g1', 'aidrian pr auto-merge 12', `Exit code 1\n${gateLine(12, why)}`, true),
+    run('g2', 'aidrian pr auto-merge 1450 --check --json', `Exit code 1\n${routed}`, true),
+    run('f1', 'aidrian pr file-findings 1450 --issue 9 --repo acme/notes', '{"status":"filed"}'),
+    run('p1', 'git push origin HEAD && aidrian pr auto-merge 57 --check --json && git push origin HEAD', pass),
+    background,
+    [turn.call('s1', 'Skill', { skill: 'aidrian:knowledge' }), turn.result('s1', 'Launching skill: aidrian:knowledge')],
+    run('m1', 'gh pr merge 12 --squash', '✓ Squashed and merged pull request acme/notes#12 (fix: a)'),
+  ];
+  assert.deepEqual(turnActions(lines.flat().join('\n')), [
+    { kind: 'gate', pr: 12, path: 'AGENTS.md', plain: true },
+    { kind: 'gate', pr: 1450, path: null, route: { kind: 'file-findings', security: false, repo: 'acme/notes', named: null, head } },
+    { kind: 'filing', filing: 'file-findings', pr: 1450, security: false, repo: 'acme/notes' },
+    { kind: 'push' },
+    { kind: 'gate', pr: 57, path: null },
+    { kind: 'push' },
+    { kind: 'merge', pr: 12 },
+  ]);
+});
+
 // R3-16: another command's output in the same call must not choose the filing a send-back recommends.
 test('turnActions keeps a gate`s route only from a call that runs that one --check --json gate, for its pull request', () => {
   const run = (id, command, output) => [turn.call(id, 'Bash', { command }), turn.result(id, output, true)];

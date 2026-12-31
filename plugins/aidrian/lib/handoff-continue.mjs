@@ -352,6 +352,19 @@ function granter(env, bound, { fixed = false } = {}) {
   };
 }
 
+// The start's grants: only a session's create and its prompts, for the one session the first grant names, which only
+// the host knows before it creates it; any other key, or another session, gets none.
+export function startGranter(env) {
+  const issue = granter(env, null);
+  let bound = null;
+  return (message, target) => {
+    if (typeof message !== 'string' || !(message === 'create' || message.startsWith('prompt:'))) return null;
+    if (typeof target !== 'string') return null;
+    bound ??= target;
+    return target === bound ? issue(message, target) : null;
+  };
+}
+
 // The compact route, once the brief passed every check: the host compacts this session, the one that ran the gate, in
 // place, through its adapter's `compact`, and the session goes on with a summary of its own conversation. Like the
 // background route it acts here and arms no marker, since every reader of an armed marker is the clear route's; unlike
@@ -468,6 +481,7 @@ function startInBackground(ready) {
     return none(`this session holds a project run's driver mark that cannot be read whole, so its continuation could not be held as the run's driver; it starts no background session, and a person resumes the brief ${slug}`);
   }
   let confirmedEnded;
+  let passedEarlier = null;
   const fallBack = (why) => {
     const routed = byClear(host, why);
     if (routed.route !== 'clear') return none(routed.fallback);
@@ -492,13 +506,15 @@ function startInBackground(ready) {
     session,
     driver,
     // `start`, the folder the push preflight judged, so the host starts there and never looks it up again.
-    // `authorize`, the grant a host's service write needs (granter): the start's for the session it creates, which only
-    // the host names, and the stop's for the started session alone.
-    launch: (hold) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, run, wait, start, asked, authorize: granter(env, session) }),
+    // `authorize`, the grant a host's service write needs: the start's create and prompts for the one session it
+    // creates, which only the host names (startGranter), and the stop's for the started session alone (granter).
+    // `passed`, the id of the earlier start the hold passed as ended, so a host that derives its ids makes new ones.
+    launch: (hold) => handoff.startBackground({ session, slug, chain: chain + 1, env, prompt, hold, passed: () => passedEarlier, run, wait, start, asked, authorize: startGranter(env) }),
     stop: (id) => handoff.stopBackground?.({ id, env, run, authorize: granter(env, id, { fixed: true }) }),
     // A driver's last start may be one of its run's issues, which the run's caps count while it runs: the start gate's
     // read of the same record (run-driver.mjs drivenRunStart). Every other record waits for the host's listing.
     ended: (earlier) => {
+      passedEarlier = typeof earlier?.id === 'string' ? earlier.id : null;
       if (driver && drivenRunStart(session, earlier, { env, home })) return true;
       const answer = handoff.sessionEnded?.({ id: earlier.id, session: earlier.session, env, run });
       // Only this record was confirmed done. Another launch can publish before clear is armed.

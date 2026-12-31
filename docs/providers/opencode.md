@@ -4966,7 +4966,7 @@ be reached names the input it waits for, never "unsupported":
 | Reminder behaviour in each mode | Reachable. With `continue: "background"`, the default, or `"compact"`, `auto` runs the `session-handoff` skill and `ask` asks first, and both carry the route's phrase, which names the managed service as the prerequisite, never a `--standalone` or `--server` session. On `continue: background` and `continue: compact` the turn ends; a `continue: none` whose `fallback:` line says a background session may have started, or that the host may have compacted this session, is passed on word for word and the work stops there; on any other `continue: none`, which started and compacted nothing, the session keeps working in the same turn. With no route, the reminder words `mode: "auto"` as "write the brief, then tell the Human its path and that the `session-continue` skill resumes it", `ask` as one question to the Human, and `off` as silence. The [mode trials](#hooks) ran each mode at exactly 10,000 input tokens: `auto` and `ask` each sent their own reminder once, and `off` sent none. | None. |
 | A trusted fresh destination | Reachable on the background route. `startFolder` names the folder the service records for the handing-off session, the [push preflight](../handoff.md#the-push-preflight) is asked about it and answers `unknown`, since this host says nothing of a push, and the start checks the folder is one on this machine before the create, since the host accepts a path that does not exist ([the trial](#named-model-profiles)). | None. |
 | Authorized brief delivery | Reachable on the background route: the started session's first message is the gate's, naming the store's checked copy and its sha256, which `aidrian handoff verify` holds the copy to. The compact route delivers nothing, since its session keeps its own summary. With no `clear` route the session-end promotion and the session-start claim never run on this host, and by hand the brief still travels checked: `aidrian handoff check`, then [a checked copy](#prepare-a-checked-brief-for-manual-handoff) and `aidrian handoff verify`, which [refuses changed bytes](#details-and-verification). | For delivery into a cleared session: a clear route, and a session start that can add context to the session it begins. |
-| Exactly one submission | Reachable. A start names its new session and first message by ids derived from the handing-off session and that message, which the service returns unchanged when asked again ([the background route](#the-background-route)), and a compaction is named by a message id derived from the session and the brief. A review obligation is held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
+| Exactly one submission | Reachable. A start names its new session and first message by ids derived from the handing-off session, that message and the earlier start the gate passed as ended, which the service returns unchanged when asked again ([the background route](#the-background-route)), and a compaction is named by a message id derived from the session and the brief. A review obligation is held by the continuation object, not by a route: an obligation is recorded only by the check that names it in the reminder the session receives, so a restarted bridge that supplies the same review evidence again adds no second send-back. | None. |
 
 A store whose folder cannot be listed is not a store with no continuation: the shared delivery tells the two apart and
 says so (see [the clear route](../handoff.md#the-clear-route)). On this host nothing claims from that store at a start,
@@ -5026,13 +5026,16 @@ before the record is read, a session id against `^ses`, a message id against `^m
 with no control character, and nothing of an answer but the fields the call names comes back, so no title, prompt or
 tool output of another session reaches the gate. The transport is the [usage read](#the-usage-read-over-the-service)'s,
 with no proxy and the header set after the request is built. Three writes, four bounds: the session id the create
-names is derived from the gate's own session and first message, the folder is the one the push preflight judged and
-the start found on this machine, each write takes a grant of the gate's, and the credential reaches no argument, log
-line or error.
+names is derived from the gate's own session, its first message and the earlier start its hold passed as ended, the
+folder is the one the push preflight judged and the start found on this machine, with no start at all when the gate
+passes none, each write takes a grant of the gate's, and the credential reaches no argument, log line or error.
 
 The ids are derived, not drawn, so a retry is the same request: a create or a first message whose answer was lost is
-sent once more under the same id, and the service returns the session or message it already holds. A create the
-service answers with another folder is refused, never used. A create that failed starts nothing, since no message
+sent once more under the same id, and the service returns the session or message it already holds. A later attempt
+the gate allows, after the earlier started session ended, derives from that start's id too, so it names new ones and
+never gets back the old session and its old first message. A create the service answers with another folder, or with
+a session whose agent already ran (`time.busy` set), is refused, never used, and a first message the service answers
+for another session or message id is out of shape. A create that failed starts nothing, since no message
 reached the session; a first message lost twice may have started the agent, so the start is uncertain, its pending
 mark stays, and the gate's line names `opencode session list` and `opencode --session <id>` for finding it.
 
@@ -5048,7 +5051,8 @@ Read on OpenCode 2.7.0, 2026-12-30, from the service's own `/openapi.json` and o
 
 Each write, `create`, `prompt` and `interrupt` here as `compact` on the compact route, runs only with a single-use
 grant the gate issues once its checks passed (`lib/write-grant.mjs`), for the session and the key that write names in
-`lib/hosts/opencode-grants.mjs`: the start's two for the session it creates, the stop's for the started session alone.
+`lib/hosts/opencode-grants.mjs`: the start's for the create and the prompts of the one session it creates, which
+refuses any other key or session (`startGranter`), the stop's for the started session alone.
 The token travels in the writing process's environment, never as an argument, and the service module takes it before it
 reads the record, so the helper refuses a write the gate did not allow however it is run. The two reads need none.
 How a person opens the started session is `opencode --session <id>`: `opencode --help` on 2.7.0 lists

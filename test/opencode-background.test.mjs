@@ -88,7 +88,7 @@ test('each session call sends its own route, method and checked body, and keeps 
     'no title, project or other field of the session leaves the call');
   assert.deepEqual(await serviceCall('active', {}, { env }), { ok: true, ids: ['ses_running01'] });
   const ask = { id: 'ses_aidriannew0001', directory: FOLDER, title: 'widget · 1', agent: 'build', model: { id: 'claude-x', providerID: 'anthropic' } };
-  assert.deepEqual(await granted('create', ask), { ok: true, id: ask.id, directory: FOLDER });
+  assert.deepEqual(await granted('create', ask), { ok: true, id: ask.id, directory: FOLDER, busy: null }, 'created idle: its agent never ran');
   const text = 'Handoff continuation: the first message';
   assert.deepEqual(await granted('prompt', { session: ask.id, message: 'msg_aidriannew0001', text }), { ok: true, id: 'msg_aidriannew0001', session: ask.id },
     'the prompt text is not echoed back');
@@ -101,6 +101,14 @@ test('each session call sends its own route, method and checked body, and keeps 
     { method: 'POST', url: `/api/session/${ask.id}/interrupt`, body: null },
   ]);
   assert.ok(service.asked.every((call) => call.authorization === HEADER), 'every call carries the header');
+});
+
+test('a first message the service answers for another session or message is out of shape, not a start', async (t) => {
+  const { granted } = await stub(t);
+  for (const id of ['ses_aidrianmine01', 'ses_aidrianother1']) assert.equal((await granted('create', { id, directory: FOLDER, title: 'widget · 1' })).ok, true);
+  // The service holds the message id under the other session already, and returns that message unchanged.
+  assert.equal((await granted('prompt', { session: 'ses_aidrianother1', message: 'msg_aidrianshared1', text: 'go' })).ok, true);
+  assert.deepEqual(await granted('prompt', { session: 'ses_aidrianmine01', message: 'msg_aidrianshared1', text: 'go' }), { ok: false, reason: 'malformed', sent: true });
 });
 
 test('a request out of shape is refused before the service record is read or anything is sent', async (t) => {
@@ -141,7 +149,7 @@ test('the command line answers on standard output and no output or argument of i
   // process-proof: the route runs this file as a command of its own, so only a process shows what its streams carry.
   const { stdout, stderr } = await execFile(process.execPath, args,
     { env: { ...process.env, XDG_STATE_HOME: service.env.XDG_STATE_HOME, NODE_DEBUG: 'http,https,net,tls', [GRANT_ENV]: token, [GRANT_FOLDER_ENV]: folder }, encoding: 'utf8', timeout: 15000 });
-  assert.deepEqual(JSON.parse(stdout.trim()), { ok: true, id: 'ses_aidriannew0002', directory: FOLDER });
+  assert.deepEqual(JSON.parse(stdout.trim()), { ok: true, id: 'ses_aidriannew0002', directory: FOLDER, busy: null });
   // The control: the header reached the service, and the debug logger was on in that process.
   assert.equal(service.asked.at(-1).authorization, HEADER);
   assert.match(stderr, /^HTTP \d+:/mu);
@@ -182,17 +190,21 @@ function authorizer() {
 const startWith = (run, extra = {}) => {
   const held = [];
   const grants = authorizer();
-  const answer = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: (ask) => { held.push(ask); return true; }, run, authorize: grants.authorize, ...extra });
+  const answer = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: (ask) => { held.push(ask); return true; }, run, authorize: grants.authorize, start: OWN_FOLDER, ...extra });
   return { answer, held, grants: grants.asked };
 };
+// startFolder's answer for the handing-off session, as the gate passes it on as `start`.
+const OWN_FOLDER = { cwd: FOLDER, own: { agent: 'build' } };
 
-test('the start creates the session idle in the folder the service records, after the hold, and only then sends the brief', () => {
+test('the start creates the session idle in the folder the gate judged, after the hold, and only then sends the brief', () => {
   const { run, calls } = serviceRun();
+  assert.deepEqual(startFolder({ session: OWN, env: {}, run }), OWN_FOLDER, 'the folder and agent the service records');
+  calls.length = 0;
   const { answer, held } = startWith(run);
-  assert.deepEqual(calls.map((call) => call.op), ['session', 'active', 'create', 'prompt']);
+  assert.deepEqual(calls.map((call) => call.op), ['active', 'create', 'prompt']);
   assert.ok(calls.every((call) => call.command === process.execPath && call.file === SERVICE), 'the service\'s own command line, by node');
   assert.deepEqual(held, [{ cwd: FOLDER, known: ['ses_running01'] }], 'held before the create, with the sessions the service runs now');
-  const [, , create, prompt] = calls;
+  const [, create, prompt] = calls;
   assert.match(create.request.id, /^ses_aidrian[0-9a-f]{24}$/u);
   assert.deepEqual(create.request, { id: create.request.id, directory: FOLDER, title: 'widget · 1', agent: 'build' });
   assert.deepEqual(prompt.request, { session: create.request.id, message: prompt.request.message, text: PROMPT }, 'the gate\'s first message, as it wrote it');
@@ -200,10 +212,33 @@ test('the start creates the session idle in the folder the service records, afte
   // The ids are the start's own: the same session and first message name the same ones, and another names others.
   const again = serviceRun();
   startWith(again.run);
-  assert.deepEqual(again.calls.slice(2).map((call) => call.request), [create.request, prompt.request]);
+  assert.deepEqual(again.calls.slice(1).map((call) => call.request), [create.request, prompt.request]);
   const other = serviceRun();
   startWith(other.run, { prompt: `${PROMPT}4` });
-  assert.notEqual(other.calls[2].request.id, create.request.id);
+  assert.notEqual(other.calls[1].request.id, create.request.id);
+  // Another attempt, after the hold passed an earlier start as ended, names new ones for both, from that start's id.
+  const later = serviceRun();
+  startWith(later.run, { passed: () => 'ses_aidrianearlier1' });
+  assert.notEqual(later.calls[1].request.id, create.request.id);
+  assert.notEqual(later.calls[2].request.message, prompt.request.message);
+});
+
+test('a create the service answers with a session whose agent already ran starts nothing and sends no message', () => {
+  const { run, calls } = serviceRun({ create: ({ id, directory }) => ({ ok: true, id, directory, busy: 5 }) });
+  const { answer } = startWith(run);
+  assert.equal(answer.uncertain, false);
+  assert.match(answer.problem, /already holds a session under the id ses_aidrian[0-9a-f]{24} whose agent already ran, so none was started/u);
+  assert.ok(!calls.some((call) => call.op === 'prompt'));
+  // A session just created, which never ran, is started.
+  assert.ok(startWith(serviceRun({ create: ({ id, directory }) => ({ ok: true, id, directory, busy: null }) }).run).answer.id);
+});
+
+test('with no folder the gate judged, the start makes no call at all', () => {
+  const { run, calls } = serviceRun();
+  const { answer, held } = startWith(run, { start: undefined });
+  assert.match(answer.problem, /the gate passed no folder its push preflight judged/u);
+  assert.deepEqual(held, []);
+  assert.deepEqual(calls, [], 'no folder read, no create');
 });
 
 test('the start goes where the gate\'s judged folder says, and a hold that refuses starts nothing', () => {
@@ -219,9 +254,9 @@ test('the start goes where the gate\'s judged folder says, and a hold that refus
   assert.deepEqual(gone.held, []);
   assert.deepEqual(missing.calls, []);
   const refused = serviceRun();
-  const none = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: () => false, run: refused.run });
+  const none = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: () => false, run: refused.run, start: OWN_FOLDER });
   assert.match(none.problem, /pending mark/u);
-  assert.deepEqual(refused.calls.map((call) => call.op), ['session', 'active'], 'no create without the hold');
+  assert.deepEqual(refused.calls.map((call) => call.op), ['active'], 'no create without the hold');
 });
 
 test('a write whose answer leaves it open is sent once more under the same ids, and only a lost first message is uncertain', () => {
@@ -255,13 +290,10 @@ test('a session the service already holds under the start\'s id in another folde
   assert.ok(!calls.some((call) => call.op === 'prompt'));
 });
 
-test('a service the start cannot reach starts nothing, and says which read failed', () => {
+test('a service the start cannot reach names no folder, and an answer the command line did not give is none', () => {
   const { run, calls } = serviceRun({ session: { ok: false, reason: 'absent', sent: false } });
   assert.equal(startFolder({ session: OWN, env: {}, run }), null);
-  const { answer, held } = startWith(run);
-  assert.match(answer.problem, /did not name the folder of this session/u);
-  assert.deepEqual(held, []);
-  assert.ok(!calls.some((call) => ['create', 'prompt'].includes(call.op)));
+  assert.deepEqual(calls.map((call) => call.op), ['session']);
   // A command line that printed nothing it can read is no answer, and may have sent its request.
   assert.deepEqual(serviceCallSync('active', {}, { env: {}, run: () => ({ status: null, stdout: '', error: { code: 'ETIMEDOUT' } }) }), { ok: false, reason: 'no-answer', sent: true });
 });
@@ -287,19 +319,19 @@ test('each write asks the gate for a grant of its own and carries it in the envi
   const { run, calls } = serviceRun();
   const { answer, grants } = startWith(run);
   assert.ok(answer.id);
-  const [, , create, prompt] = calls;
+  const [, create, prompt] = calls;
   assert.deepEqual(grants, [{ session: create.request.id, message: 'create' }, { session: create.request.id, message: `prompt:${prompt.request.message}` }],
     'one grant a write, for the session it creates and the key the service module checks');
   for (const write of [create, prompt]) {
     assert.equal(write.options.env[GRANT_ENV], 'a'.repeat(64));
     assert.equal(write.options.env[GRANT_FOLDER_ENV], '/grants');
   }
-  for (const read of calls.slice(0, 2)) assert.equal(read.options.env[GRANT_ENV], undefined, `${read.op} carries no grant`);
-  // A gate that gives no grant: the reads run, and no write does.
+  assert.equal(calls[0].options.env[GRANT_ENV], undefined, `${calls[0].op} carries no grant`);
+  // A gate that gives no grant: the read runs, and no write does.
   const none = serviceRun();
-  const refused = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: () => true, run: none.run, authorize: () => null });
+  const refused = startBackground({ session: OWN, slug: 'widget', chain: 1, env: {}, prompt: PROMPT, hold: () => true, run: none.run, authorize: () => null, start: OWN_FOLDER });
   assert.deepEqual(refused, { problem: 'the service did not create the new session (ungranted)', uncertain: false });
-  assert.deepEqual(none.calls.map((call) => call.op), ['session', 'active']);
+  assert.deepEqual(none.calls.map((call) => call.op), ['active']);
   const unauthorized = serviceRun();
   assert.equal(stopBackground({ id: 'ses_started01', env: {}, run: unauthorized.run }), false);
   assert.deepEqual(unauthorized.calls, []);

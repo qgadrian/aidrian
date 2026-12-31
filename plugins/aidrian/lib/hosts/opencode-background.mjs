@@ -5,10 +5,11 @@
 // JSON that prints. The credential is read in that process from the service's record and never comes back: what
 // travels here is the call's name, its checked request and the fields serviceCall keeps of the answer.
 //
-// The new session's id and its first message's id are derived from the handing-off session and the first message the
-// gate wrote, which holds the brief's sha256, so a retry of either call names the same ones, and the service, which
-// returns an existing session or message unchanged, makes no second session and sends no second message. A session the
-// service already holds under that id in another folder is refused, never used.
+// The new session's id and its first message's id are derived from the handing-off session, the first message the
+// gate wrote, which holds the brief's sha256, and the earlier start the gate's hold passed as ended, so a retry of
+// either call within one attempt names the same ones, and the service, which returns an existing session or message
+// unchanged, makes no second session and sends no second message, while each attempt the gate allows names new ones. A
+// session the service already holds under that id in another folder, or whose agent already ran, is refused, never used.
 
 import { createHash } from 'node:crypto';
 import { statSync } from 'node:fs';
@@ -65,9 +66,10 @@ export function serviceCallSync(op, request, { env, run = runCommand, authorize 
 // Whether a failed write surely did not happen: nothing was sent, or the service refused it.
 const surelyNot = (answer) => answer.sent === false || REFUSALS.has(answer.reason);
 
-// The ids the start uses for the new session and its first message, from the handing-off session and the first message.
-function startIds(session, prompt) {
-  const digest = createHash('sha256').update(`aidrian background start\u0000${session}\u0000${prompt}`).digest('hex');
+// The ids the start uses for the new session and its first message, from the handing-off session, the first message,
+// and `passed`, the id of the earlier start the hold passed as ended, or null when there was none.
+function startIds(session, prompt, passed) {
+  const digest = createHash('sha256').update(`aidrian background start\u0000${session}\u0000${prompt}\u0000${passed ?? ''}`).digest('hex');
   return { id: `ses_aidrian${digest.slice(0, 24)}`, message: `msg_aidrian${digest.slice(24, 48)}` };
 }
 
@@ -82,32 +84,39 @@ export function startFolder({ session, env, run = runCommand }) {
 }
 
 // Starts the session that resumes a brief, through the service: { id, session, name, cwd }, or { problem, uncertain }.
-// `start` is startFolder's answer, which the gate judged; without it the folder is read here. `hold({ cwd, known })`,
-// the gate's, files the pending mark that holds every session the service did not list as running, `known`, until the
-// new session's own mark is written: the session is created only after it, and created idle, so nothing runs before
-// its first message. Then the first message, `prompt`, starts its agent. A create that failed starts nothing, as no
-// message reached the session; a message that failed in a way that may still have reached it is sent once more under
-// the same id, and when that too gives no clear answer the start is uncertain. The session is named `<slug> · <chain>`.
-export function startBackground({ session, slug, chain, env, prompt, hold, start, run = runCommand, authorize }) {
+// `start` is startFolder's answer, which the gate judged; without it nothing starts, since no other folder was judged.
+// `hold({ cwd, known })`, the gate's, files the pending mark that holds every session the service did not list as
+// running, `known`, until the new session's own mark is written: the session is created only after it, and created
+// idle, so nothing runs before its first message. `passed()`, the gate's, answers after the hold the id of the earlier
+// start it passed as ended, which the ids are derived from. Then the first message, `prompt`, starts its agent. A
+// create that failed starts nothing, as no message reached the session, and so does one that returns a session whose
+// agent already ran; a message that failed in a way that may still have reached it is sent once more under the same
+// id, and when that too gives no clear answer the start is uncertain. The session is named `<slug> · <chain>`.
+export function startBackground({ session, slug, chain, env, prompt, hold, passed, start, run = runCommand, authorize }) {
   if (!isSession(session)) return { problem: 'this session\'s id is not one the service names a session by' };
-  const place = start ?? startFolder({ session, env, run });
-  if (!place) return { problem: 'the service did not name the folder of this session, so no folder is known to start the new one in' };
+  const place = start;
+  if (!place) return { problem: 'the gate passed no folder its push preflight judged, so no folder is known to start the new one in' };
   // The service creates a session in a folder that is not there, so the start checks it first.
   if (!isFolder(place.cwd)) return { problem: `the folder ${JSON.stringify(place.cwd)} is not a folder on this machine, so no session was started in it` };
   // The gate's slug and chain always fit the title's shape; a caller that passes others starts nothing.
   const name = `${slug} · ${chain}`;
   if (!TITLE.test(name)) return { problem: `the session name ${JSON.stringify(name)} is not one the service is given` };
-  const { id, message } = startIds(session, prompt);
   const active = serviceCallSync('active', {}, { env, run });
   const known = active.ok ? active.ids : undefined;
   if (typeof hold !== 'function' || !hold({ cwd: place.cwd, known })) {
     return { problem: 'the gate could not record the pending mark that holds the new session as unattended until its own mark is written' };
   }
+  const earlier = typeof passed === 'function' ? passed() : null;
+  const { id, message } = startIds(session, prompt, typeof earlier === 'string' ? earlier : null);
   const ask = { id, directory: place.cwd, title: name, ...(place.own ?? {}) };
   const created = retried(() => serviceCallSync('create', ask, { env, run, authorize }));
   if (!created.ok) return { problem: `the service did not create the new session (${created.reason})`, uncertain: false };
   if (created.id !== id || created.directory !== place.cwd) {
     return { problem: `the service already holds a session under the id ${id} in another folder, so none was started`, uncertain: false };
+  }
+  // A session created now is idle and never ran: one whose agent ran is an earlier start's, and a message to it starts nothing new.
+  if (created.busy !== null && created.busy !== undefined) {
+    return { problem: `the service already holds a session under the id ${id} whose agent already ran, so none was started`, uncertain: false };
   }
   const sent = retried(() => serviceCallSync('prompt', { session: id, message, text: prompt }, { env, run, authorize }));
   if (!sent.ok) return { problem: `the service did not take the new session's first message (${sent.reason})`, uncertain: !surelyNot(sent) };

@@ -306,21 +306,23 @@ const CALLS = {
       ? { id: data.id, session } : null),
   },
   // A root session in `directory` under the id `id`. The service returns a session that already has that id unchanged,
-  // so a retry makes no second one; the caller compares the folder it answers with the one it asked for.
+  // so a retry makes no second one; the caller compares the folder it answers with the one it asked for, and reads
+  // `busy`, when its agent last started, or null, to tell a session just created from one whose agent already ran.
   create: {
     valid: ({ id, directory, title, agent, model }) => is(SESSION, id) && isFolder(directory) && is(TITLE, title)
       && (agent === undefined || is(AGENT, agent)) && (model === undefined || isModel(model)),
     request: ({ id, directory, title, agent, model }) => ({ method: 'POST', path: '/api/session',
       json: { id, title, location: { directory }, ...(agent ? { agent } : {}), ...(model ? { model: modelOf(model) } : {}) } }),
-    keep: (data) => (is(SESSION, data?.id) && isFolder(data?.location?.directory) ? { id: data.id, directory: data.location.directory } : null),
+    keep: (data) => (is(SESSION, data?.id) && isFolder(data?.location?.directory)
+      ? { id: data.id, directory: data.location.directory, busy: timeOf(data.time?.busy) } : null),
   },
   // The first message of `session`, under the message id `message`, which starts its agent. Sending the same id again
-  // returns the first message and adds none.
+  // returns the first message and adds none. An answer that names another session or message is out of shape.
   prompt: {
     valid: ({ session, message, text }) => is(SESSION, session) && is(MESSAGE, message) && typeof text === 'string'
       && text.length > 0 && text.length <= TEXT_CAP,
     request: ({ session, message, text }) => ({ method: 'POST', path: `/api/session/${session}/prompt`, json: { id: message, text } }),
-    keep: (data) => (is(MESSAGE, data?.id) && is(SESSION, data?.sessionID) ? { id: data.id, session: data.sessionID } : null),
+    keep: (data, { session, message }) => (data?.id === message && data?.sessionID === session ? { id: message, session } : null),
   },
   // Stops the agent of `session` if it runs: `interrupted` is false when nothing ran.
   interrupt: {

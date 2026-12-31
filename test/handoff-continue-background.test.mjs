@@ -18,7 +18,7 @@ import test from 'node:test';
 
 import { DEFAULTS } from '../plugins/aidrian/lib/config.mjs';
 import { checkBrief, chainOf, commands } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, UNHOOKED, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
+import { BACKGROUND_HOPS, backgroundNotice, backgroundPrompt, continueBrief, deliverCleared, routeOf, STALL_HOPS, startGranter, UNHOOKED, ownerLines, unattendedHere, unhookedLine } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { handoffEnvDenial } from '../plugins/aidrian/lib/handoff-guard.mjs';
 import claudeCode from '../plugins/aidrian/lib/hosts/claude-code.mjs';
 import { CHAIN_CEILING, chainOwner, CLAIM_AGE, MAY_HAVE_COMPACTED, OWNED_ELSEWHERE, claimStart, dropClaim, keepClaim, launchBusy, noteFollow, noteFrom, noteStarted, openStore, promote, readArmed, readFrom, readHop, readStarted, startedInBackground, takeEnding, takeReady } from '../plugins/aidrian/lib/handoff-markers.mjs';
@@ -2897,13 +2897,76 @@ test('on OpenCode each write of the start runs with a grant of its own the gate 
   assert.ok(calls.filter((call) => ['session', 'active'].includes(call.op)).every((call) => call.options.env.AIDRIAN_WRITE_GRANT === undefined));
 });
 
+test('on OpenCode a second start after the first started session ended names a new session, never the old one as started', (t) => {
+  const setting = setup(t);
+  passCheck(setting);
+  // A service that holds what it was asked to create, and whose agent ran once its first message came: a create under
+  // an id it holds returns that session unchanged, as 2.7.0 does, with its run times.
+  const held = new Map();
+  const answers = {
+    create: ({ id, directory }) => ({ ok: true, id, directory, busy: held.get(id)?.busy ?? null }),
+    prompt: ({ session, message }) => {
+      held.set(session, { busy: 5, idle: 9 });
+      return { ok: true, id: message, session };
+    },
+    session: ({ session }) => ({ ok: true, id: session, directory: setting.dir, agent: 'build', ...(held.get(session) ?? { busy: null, idle: null }) }),
+  };
+  const first = serviceRun({ own: setting.dir, answers });
+  assert.equal(openCodeGate(setting, { run: first.run }).out[0], 'continue: background');
+  const old = first.calls.find((call) => call.op === 'create').request.id;
+  // The started session ran and went idle, and its start record is gone, as the sweep removes one a day old: the same
+  // brief hands off again, so the first message is the same one and its ids name the old session.
+  rmSync(path.join(setting.store.dir, `started-${OC_SESSION}.json`));
+  const second = serviceRun({ own: setting.dir, answers });
+  const again = openCodeGate(setting, { run: second.run });
+  assert.ok(second.calls.some((call) => call.op === 'create'), again.out.join('\n'));
+  assert.notEqual(again.out[0], 'continue: background', again.out.join('\n'));
+  assert.match(again.out[1], /whose agent already ran, so none was started/u);
+  assert.ok(!second.calls.some((call) => call.op === 'prompt'), 'no message to the old session');
+  assert.equal(readStarted(setting.store, OC_SESSION), null, 'the old session is not recorded as started again');
+});
+
+test('on OpenCode a start after an earlier one the hold passed as ended derives new ids from that start', (t) => {
+  const setting = setup(t);
+  passCheck(setting);
+  const ask = (passed) => {
+    const { run, calls } = serviceRun({ own: setting.dir });
+    const answer = HOSTS.find((host) => host.id === 'opencode').capabilities.handoffContinue.startBackground({
+      session: OC_SESSION, slug: 'widget', chain: 1, env: {}, prompt: 'p', hold: () => true, passed, run,
+      start: { cwd: setting.dir, own: {} }, authorize: () => ({ token: 'a'.repeat(64), folder: '/grants' }) });
+    return { answer, ids: calls.filter((call) => ['create', 'prompt'].includes(call.op)).map((call) => call.request.id ?? call.request.message) };
+  };
+  const none = ask(() => null);
+  assert.deepEqual(ask(() => null).ids, none.ids, 'a retry of one attempt names the same ids');
+  const after = ask(() => 'ses_aidrianearlier1');
+  assert.ok(after.answer.id);
+  assert.notDeepEqual(after.ids, none.ids);
+  assert.ok(!after.ids.some((id) => none.ids.includes(id)), 'neither the session nor the message is the first attempt\'s');
+});
+
+test('the start granter issues only a create and prompts, for the one session it first names', () => {
+  const env = { XDG_STATE_HOME: mkdtempSync(path.join(tmpdir(), 'aidrian-start-granter-')) };
+  try {
+    const authorize = startGranter(env);
+    assert.equal(authorize('interrupt', 'ses_aidriannew0001'), null, 'no interrupt');
+    assert.equal(authorize('msg_aidriancompact1', 'ses_aidriannew0001'), null, 'no compaction');
+    assert.ok(authorize('create', 'ses_aidriannew0001')?.token);
+    assert.ok(authorize('prompt:msg_aidriannew0001', 'ses_aidriannew0001')?.token);
+    assert.equal(authorize('create', 'ses_aidrianother1'), null, 'no other session');
+    assert.equal(authorize('prompt:msg_aidriannew0001', OC_SESSION), null, 'not the handing-off session either');
+    assert.equal(authorize('interrupt', 'ses_aidriannew0001'), null, 'no interrupt for its own session');
+  } finally {
+    rmSync(env.XDG_STATE_HOME, { recursive: true, force: true });
+  }
+});
+
 test('on OpenCode a service the gate cannot reach starts nothing, says which read failed, and a person resumes the brief', (t) => {
   const setting = setup(t);
   passCheck(setting);
   const absent = { ok: false, reason: 'absent', sent: false };
   const { run, calls } = serviceRun({ own: setting.dir, answers: { session: absent, active: absent, create: absent, prompt: absent } });
   const result = openCodeGate(setting, { run });
-  assert.deepEqual(result.out, ['continue: none', 'fallback: no background session started, since the service did not name the folder of this session, so no folder is known to start the new one in; a person resumes the brief'],
+  assert.deepEqual(result.out, ['continue: none', 'fallback: no background session started, since the gate passed no folder its push preflight judged, so no folder is known to start the new one in; a person resumes the brief'],
     'no clear route to fall back to on this host');
   assert.ok(!calls.some((call) => ['create', 'prompt'].includes(call.op)), 'nothing was asked to start');
   assert.equal(readStarted(setting.store, OC_SESSION), null, 'no start recorded');

@@ -1927,7 +1927,11 @@ shown session's, and this terminal still shows that session, the cockpit opens i
 
 The terminal then shows the new session, so that session's next end is followed the same way. It may have ended
 already, before the terminal arrived, so the cockpit runs one lookup for it at once, by the same path; when that
-lookup finds nothing, or fails, the terminal stays on it.
+lookup finds nothing, or fails, the terminal stays on it. The terminal can therefore sit one hop behind. This happens
+when the new session is not yet in OpenCode's session cache, so that one lookup does not run, or when its successor
+hands off while the lookup is out. In both cases the shown session's next turn end catches the terminal up; nothing
+polls in between. A successor id the local store names but the connected server cannot open leaves the terminal on a
+missing session until the next turn ends.
 
 Only a session whose folder is this terminal's own launch folder, with no workspace, is looked up: the same local
 boundary the cockpit's snapshot keeps. A session the connected server places anywhere else, or in a workspace, is never

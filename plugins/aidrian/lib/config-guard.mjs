@@ -96,8 +96,9 @@ const SWITCHES = Object.freeze([
   Object.freeze({ key: 'reviewApprovals', valueIn: (parsed) => parsed?.reviewApprovals, name: 'reviewApprovals', why: 'only the main session may let a named approver\'s review close a flow invariant, or stop it', patched: /^[+-].*reviewApprovals/mu }),
   Object.freeze({ key: 'unattendedSignoff', valueIn: (parsed) => parsed?.unattendedSignoff, name: 'unattendedSignoff', why: 'only the main session may let a judge\'s ruling close a flow invariant in place of the Human', patched: /^[+-].*unattendedSignoff/mu }),
   Object.freeze({ key: 'autonomy', valueIn: (parsed) => parsed?.autonomy?.full, name: 'autonomy.full', why: 'only the main session may let a recorded agent verdict or a filed issue stand in for the Human', patched: /^[+-].*(?:autonomy|"full"\s*:|"enabled"\s*:)/mu }),
-  Object.freeze({ key: 'background', valueIn: (parsed) => parsed?.handoff?.background, name: 'handoff.background', why: 'only the main session may let a handoff start sessions in the background with no Human', patched: /^[+-].*"background"\s*:/mu }),
-  Object.freeze({ key: 'maxTokens', valueIn: (parsed) => parsed?.handoff?.maxTokens, name: 'handoff.maxTokens', why: 'only the main session may change this machine\'s handoff token ceiling', patched: /^[+-].*"maxTokens"\s*:/mu }),
+  // A JSON value may sit on a line of its own, below its key, so while the file sets the switch any changed line may change it.
+  Object.freeze({ key: 'background', valueIn: (parsed) => parsed?.handoff?.background, name: 'handoff.background', why: 'only the main session may let a handoff start sessions in the background with no Human', patched: whileSet(/^[+-].*"background"/mu, (parsed) => parsed?.handoff?.background) }),
+  Object.freeze({ key: 'maxTokens', valueIn: (parsed) => parsed?.handoff?.maxTokens, name: 'handoff.maxTokens', why: 'only the main session may change this machine\'s handoff token ceiling', patched: whileSet(/^[+-].*"maxTokens"/mu, (parsed) => parsed?.handoff?.maxTokens) }),
   // In a pretty-printed file the value sits on its own line, under a key the patch does not touch.
   Object.freeze({ key: 'productFeedback', valueIn: (parsed) => parsed?.review?.productFeedback, name: 'review.productFeedback', why: 'only the main session may choose whether this machine owes product feedback', patched: /^[+-].*(?:productFeedback|"auto"\s*:)/mu }),
   // Which keychain entry gives a project run's issue sessions their forge token (lib/project-token.mjs), as the reader
@@ -106,14 +107,15 @@ const SWITCHES = Object.freeze([
   // or deletes or moves a file, which no added or removed line shows.
   Object.freeze({
     key: 'forgeTokenKeychain', valueIn: (parsed) => localForgeTokenKeychain(parsed, []) ?? undefined, name: 'projectRun.forgeTokenKeychain', why: 'only the main session may choose which keychain entry gives a project run\'s sessions their forge token',
-    patched: (text, before) => /^[+-].*(?:projectRun|forgeTokenKeychain|"service"\s*:|"account"\s*:)/mu.test(text) || (selectsKeychain(before) && /^(?:[+-](?![+-])|\*\*\* (?:Delete File|Move to):)/mu.test(text)),
+    patched: whileSet(/^[+-].*(?:projectRun|forgeTokenKeychain|"service"\s*:|"account"\s*:)/mu, (parsed) => localForgeTokenKeychain(parsed, []) ?? undefined),
   }),
 ]);
 
-// Whether the local file's text `text` selects a keychain entry for the forge token, as the reader takes it.
-function selectsKeychain(text) {
-  const set = switchIn(text, (parsed) => localForgeTokenKeychain(parsed, []) ?? undefined);
-  return set !== undefined;
+// A switch's `patched` test for a value a patch, which is not applied here, may change unseen: a patch changes it when
+// a line it adds or removes has the `shape`, or, while the file on disk `before` sets it (`valueIn`), when it adds or
+// removes any line, or deletes or moves a file, which no added or removed line shows.
+function whileSet(shape, valueIn) {
+  return (text, before) => shape.test(text) || (switchIn(before, valueIn) !== undefined && /^(?:[+-](?![+-])|\*\*\* (?:Delete File|Move to):)/mu.test(text));
 }
 
 // What a Bash write to the local file that names no key, or a patch that deletes or moves it, changes: every switch in
@@ -259,7 +261,8 @@ export const bashCall = (input) => input.tool_name === 'Bash';
 // `"off"` to `"on"`, a JSON escape, a removed key, and a file left unparsable; an Edit it cannot replay, unreplayable
 // tells apart. A patch changes it when a line it adds or
 // removes names the key, or the switch's own `patched` shape: a patch is not applied here, so a value on a line of its own
-// that names neither, or a key spelled with a JSON escape, is not seen. Each operation of a patch whose file is the
+// that names neither, or a key spelled with a JSON escape, is not seen, except for a switch whose `patched` is whileSet's,
+// where any changed line counts while the file sets it. Each operation of a patch whose file is the
 // local file named `local` is judged alone, against that file as it is on disk, from the call's folder `cwd`; one that
 // adds the file, also as a Write of the lines it adds; one that moves a file into it, by the moved file and its update
 // lines, as the new local file.

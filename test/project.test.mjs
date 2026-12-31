@@ -425,6 +425,9 @@ test('handoff.maxTokens comes only from the main checkout\'s local file: 0 count
     assert.equal(read(dir), value);
     assert.equal(read(worktree), value, 'the main checkout says so, whatever the worktree\'s copy says');
   }
+  writeFileSync(own, local(-1));
+  const ignored = findProject(worktree);
+  assert.deepEqual([ignored.localHandoffMaxTokens, ignored.errors], [90000, []], 'a bad value in the worktree\'s copy, which is never read, is no error');
   writeFileSync(main, JSON.stringify({ handoff: { background: 'off', maxTokens: 0 } }));
   const both = findProject(dir);
   assert.deepEqual([both.errors, both.warnings, both.localHandoffMaxTokens, both.localHandoffBackground], [[], [], 0, 'off'], 'both keys together');

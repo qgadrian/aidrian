@@ -510,7 +510,7 @@ function readLocal(checkouts, { errors, warnings }, unreadable, read) {
   if (!holder) return none;
   const main = checkouts.at(-1);
   const raw = readJson(holder, LOCAL, errors);
-  const own = raw && checkedLocal(raw, holder);
+  const own = raw && checkedLocal(raw, holder, holder === main);
   if (own) {
     errors.push(...own.problems);
     warnings.push(...own.unknown);
@@ -530,7 +530,8 @@ function readLocal(checkouts, { errors, warnings }, unreadable, read) {
 // Every check of the local file `raw`, read from `dir`, whichever checkout it is in: { raw, sources, autoMerge,
 // unattendedWaiver, reviewApprovals, problems, unknown }, with each switch as the file sets it, `problems` every error in
 // it, and `unknown` the warning for each key, top-level or in `github`, that this plugin does not read and ignores.
-function checkedLocal(raw, dir) {
+// `handoff.maxTokens` is checked only when `isMain`, the main checkout's file: a worktree's copy of it is never read.
+function checkedLocal(raw, dir, isMain) {
   const found = [];
   for (const key of Object.keys(raw)) {
     if (!LOCAL_KEYS.includes(key)) found.push(`${LOCAL}: unknown key ${quoteName(key)}`);
@@ -541,7 +542,7 @@ function checkedLocal(raw, dir) {
   const reviewApprovals = localReviewApprovals(raw, found);
   const unattendedSignoff = localUnattendedSignoff(raw, found);
   const handoffBackground = localHandoffBackground(raw, found);
-  const handoffMaxTokens = localHandoffMaxTokens(raw, found);
+  const handoffMaxTokens = isMain ? localHandoffMaxTokens(raw, found) : undefined;
   const fullAutonomy = localFullAutonomy(raw, found);
   const forgeTokenKeychain = localForgeTokenKeychain(raw, found, LOCAL);
   const { errors: problems, warnings: unknown } = splitUnknownKeys(found, LOCAL);
@@ -554,7 +555,7 @@ function mainLocal(main, errors, warnings) {
   if (!isFile(path.join(main, LOCAL))) return undefined;
   const raw = readJson(main, LOCAL, errors);
   if (!raw) return null;
-  const file = checkedLocal(raw, main);
+  const file = checkedLocal(raw, main, true);
   errors.push(...file.problems);
   warnings.push(...file.unknown);
   return file;

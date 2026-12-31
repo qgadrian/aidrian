@@ -857,6 +857,20 @@ test('a subagent may not change this machine\'s handoff token ceiling; other loc
   assert.equal((await run(main)).status, 0, 'the main session may');
 });
 
+test('a subagent\'s patch may not change a handoff switch whose value sits on a line below its key; one to a file that sets neither runs', async (t) => {
+  const { dir } = project(t, { version: 1 });
+  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  const patch = (from, to) => ['apply_patch', { command: `*** Begin Patch\n*** Update File: .aidrian.local.json\n@@\n-${from}\n+${to}\n*** End Patch\n` }];
+  for (const [key, value, from, to] of [['maxTokens', '150000', '      150000', '      0'], ['background', '"off"', '      "off"', '      "on"']]) {
+    writeFileSync(path.join(dir, '.aidrian.local.json'), `{\n  "names": { "human": "x" },\n  "handoff": {\n    "${key}":\n      ${value}\n  }\n}\n`);
+    const result = await run(subagent(dir, ...patch(from, to)));
+    assert.equal(result.status, 2, key);
+    assert.match(result.stderr, new RegExp(`sets handoff\\.${key} in \\.aidrian\\.local\\.json`, 'u'), key);
+  }
+  writeFileSync(path.join(dir, '.aidrian.local.json'), '{\n  "names": { "human": "x" }\n}\n');
+  assert.equal((await run(subagent(dir, ...patch('  "names": { "human": "x" }', '  "names": { "human": "y" }')))).status, 0, 'no handoff switch is set');
+});
+
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {
   const { dir } = project(t, { version: 1 });
   const state = stateDir(findProject(dir));
@@ -876,6 +890,7 @@ test('a main session the background handoff route started may not set any machin
     ['reviewApprovals', { reviewApprovals: 'on' }],
     ['unattendedSignoff', { unattendedSignoff: 'on' }],
     ['handoff.background', { handoff: { background: 'on' } }],
+    ['handoff.maxTokens', { handoff: { maxTokens: 0 } }],
     ['review.productFeedback', { review: { productFeedback: { auto: true } } }],
     ['projectRun.forgeTokenKeychain', { projectRun: { forgeTokenKeychain: { service: 'other', account: 'me' } } }],
   ];

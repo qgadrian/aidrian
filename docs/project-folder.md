@@ -106,9 +106,11 @@ It writes nothing at all when a symlink would take a write outside the project, 
   These two are the only `github` keys the file takes; an error in that group reads both `"off"`.
   `reviewApprovals`, the machine's [review approvals](review.md#sign-off-by-the-human) choice, must be `"on"` or `"off"`;
   anything else is an error, and it reads `"off"`.
-  `handoff`, the machine's [background handoff](handoff.md#the-background-route) choice, reads only `background`,
+  `handoff` reads two keys. `background`, the machine's [background handoff](handoff.md#the-background-route) choice, is
   `"on"` or `"off"`; another value is an error, and it reads `"off"`. Unset is off, unless the team sets
-  [`solo`](config.md#solo).
+  [`solo`](config.md#solo). `maxTokens`, the machine's own token ceiling for the handoff reminder, is a whole number of 0
+  or more and replaces the team's `session.handoff.maxTokens` on this machine; another value is an error and the team's
+  value stands ([Keys](config.md#keys)). It is read only from the main checkout's file.
   `autonomy`, the machine's [full autonomy](config.md#full-autonomy) choice, reads only `full`, `{ "enabled": true }` or
   `{ "enabled": false }`; another value is an error, and it reads `"off"`. Unset is off, unless the team sets `solo`.
   When it is on and config.json `autonomy.full.allow` is false, check prints
@@ -116,6 +118,7 @@ It writes nothing at all when a symlink would take a write outside the project, 
   When git tracks `.aidrian.local.json`, in any case, a branch could carry it,
   so `github.autoMerge`, `github.unattendedWaiver`, `reviewApprovals`, `handoff.background`, and `autonomy.full` read `"off"` and check names the
   error, with the fix `git rm --cached .aidrian.local.json`. So does a checkout where git cannot say whether it tracks the file.
+  In either case `handoff.maxTokens` is ignored, with the same error, and the team's ceiling holds.
   `review.productFeedback` takes only `auto`, true or false. In the main checkout's file, a tracked copy, or a checkout where git
   cannot say, has its value ignored and the same error: [Product feedback](config.md#product-feedback).
   A key the plugin does not read, such as one a newer release adds, top-level or a field inside a setting, is a warning,

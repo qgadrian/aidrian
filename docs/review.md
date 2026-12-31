@@ -1335,6 +1335,8 @@ conditions the round meets:
 - **`bloating`**, the fixes since round 1 past half of the lines of code the pull request first added, § Proportion's
   threshold and no other. `signals.bloating` is the extra-round check's reading, which also needs `BLOAT_MIN_LINES`, so
   on a small change it can stay false while `raised` names `bloating`: the session follows `raised`.
+  `evidence.bloating.limit` is the extra-round threshold, and `evidence.bloating.scope_limit` the one `raised` reads.
+  A round whose fix history has a head it cannot read measures only the fixes it can: the total is a lower bound.
 - **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
   itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
   is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in

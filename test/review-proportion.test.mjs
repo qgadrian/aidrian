@@ -112,5 +112,7 @@ test('bloating is raised past half of the change, as § Proportion says, below t
   const past = read(21);
   assert.equal(past.signals.bloating, false, 'the judge\'s floor keeps its own signal down');
   assert.deepEqual(past.raised, ['bloating'], '21 of 40 lines is past half');
+  assert.equal(past.evidence.bloating.scope_limit, 20, 'the evidence names the threshold raised reads');
+  assert.ok(past.reasons.some((reason) => reason.startsWith('bloating: ')), 'and the reasons say why');
   assert.deepEqual(read(20).raised, [], 'half itself is not past it');
 });

@@ -40,6 +40,8 @@ export function returnedLoops(rounds, loops = []) {
 // § Proportion's own threshold: the fixes past half of the code the pull request first added. The extension judge's
 // `bloating` also needs BLOAT_MIN_LINES, its floor for the cap; `raised` keeps to the rule the session follows, so the
 // two never disagree on a small change. Unmeasured growth raises nothing.
+// RESIDUAL: a fix interval whose head this machine cannot read is left out of the total (extension.mjs signals), so a
+// partial history can keep `bloating` down; the signal is advisory, and the PR body's Accepted residuals names it.
 const pastHalf = (bloat) => Number.isInteger(bloat?.fix_added) && Number.isInteger(bloat?.original_added)
   && bloat.fix_added * 2 > bloat.original_added;
 
@@ -54,11 +56,18 @@ export function proportionOf(s) {
   const read = signals(history);
   const returned = returnedLoops(history.rounds, read.evidence.looping);
   const raised = { looping: read.looping === true && returned.length > 0, bloating: pastHalf(read.evidence.bloating) };
+  // The judge's `limit` is its own threshold; `scope_limit` is § Proportion's, the one `raised` reads, and a round past it
+  // that the judge's floor kept down still gets its reason.
+  const bloat = read.evidence.bloating;
+  const scoped = bloat ? { bloating: { ...bloat, scope_limit: Math.floor(bloat.original_added / 2) } } : {};
+  const reasons = raised.bloating && read.bloating !== true
+    ? [...read.reasons, `bloating: the fixes added ${bloat.fix_added} lines of code, past half of the ${bloat.original_added} the pull request first added`]
+    : read.reasons;
   return {
     signals: Object.fromEntries([...RAISED, ...REPORTED].sort().map((name) => [name, read[name]])),
     unknown: read.unknown,
-    reasons: read.reasons,
-    evidence: { ...read.evidence, ...(returned.length ? { returned } : {}) },
+    reasons,
+    evidence: { ...read.evidence, ...scoped, ...(returned.length ? { returned } : {}) },
     raised: RAISED.filter((name) => raised[name]),
   };
 }

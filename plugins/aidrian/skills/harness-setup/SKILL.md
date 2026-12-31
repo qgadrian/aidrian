@@ -12,7 +12,7 @@ Take a project from no aidrian setup to a checked one, or, on a set-up project, 
 It writes no project file itself: `harness-librarian` makes every setup write; in step 6, the fix table's owner.
 It never commits, pushes, opens a pull request, or files an issue.
 It never sets `AIDRIAN_ALLOW_MAIN_WRITE` or adds a `git.mainCheckout.allowWrites` entry. No dispatch passes a model or effort.
-Each local-file entry a librarian returns, and a `blocked` dispatch's config lines, is a pending edit for step 5; go on.
+A local-file entry a librarian returns, or a `blocked` dispatch's lines, is a pending edit in the file it names.
 
 The project root is `git rev-parse --show-toplevel`. The plugin root is this skill's folder plus `../..`, absolute.
 Run `aidrian` and `aidrian-knowledge` from the PATH, else from `<plugin root>/bin/`.
@@ -93,7 +93,7 @@ In this order, printing each label in backticks as is, at the start of its own l
 5. `git status --porcelain`, and the commit to make:
    `chore(aidrian): set up the project folder and first knowledge docs`. When the guard was written in the main checkout,
    say the Human makes that commit from a terminal before creating any task worktree.
-6. The line `Pending edits:`, then each one's file in the main checkout and exact lines, whatever its status; else `none`.
+6. The line `Pending edits:`, then each one's file as returned and exact lines, in any status; else `none`.
 
 **Done when** the report has all six parts.
 
@@ -105,6 +105,6 @@ For a problem whose fix the Human accepts, dispatch only two fixes, each told "d
 `split-doc` to `harness-librarian`, and a fix for one of the project's own agents to the agent that owns its file.
 For every other fix row, relay the fix and the lesson `harness-health` offers.
 In a guarded main checkout, dispatch nothing: say to apply the fix from a task worktree.
-With nothing written, end the report with `changed no file`.
+Print step 5's part 6. With nothing written, end the report with `changed no file`.
 
 **Done when** the report ends with what changed, or `changed no file`.

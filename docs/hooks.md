@@ -1627,9 +1627,11 @@ config.json, `.aidrian.json`, and `.aidrian.local.json`, also the main checkout'
 - With or without gates, a subagent, or a main session no Human attends, may not write `.aidrian.local.json` with Write,
   Edit, NotebookEdit, or any apply_patch operation that names it; the Human, or an attended main session, edits it.
   The refusal says to return the lines for the Human to add in the main checkout. A file-edit call is refused the same
-  way when its target is that file by identity, whatever its name: a path whose links resolve to the file, or to the
-  file a link named `.aidrian.local.json` leads to, or an existing file with the same device and inode, as a hard link
-  under another name has. A link or a hard link made after the call is not seen.
+  way when its target's links resolve to a file named `.aidrian.local.json`, in any case and in any project, and when
+  its target is one of this project's local files by identity: for a file on disk, the same device and inode, as a hard
+  link under another name has, or the file a link of that name leads to; for one not made yet, the exact path a link of
+  that name resolves to. Names that differ only in case are two files where the volume tells them apart.
+  A link or a hard link made after the call is not seen.
   Neither may run a Bash command that names `autoMerge`, `unattendedWaiver`, `reviewApprovals`, or `autonomy` and
   writes the file, whether it names the file, a glob that matches it, such as `.aidrian.local.js*`, or a glob that
   passes a link to it already on disk, such as `tee out/alias*`: the [auto-merge](config.md#auto-merge),

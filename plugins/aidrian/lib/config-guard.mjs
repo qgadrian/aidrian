@@ -11,7 +11,7 @@
 // unless its code is one of the few that only read (READS). The guard keeps a gate from changing for the next session;
 // within a session, the gates a subagent started with hold anyway (lib/gate-snapshot.mjs).
 
-import { readdirSync } from 'node:fs';
+import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -142,12 +142,12 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
   const { files, names, globs, interpreted = [] } = writeTargets(input);
   const local = project.paths.local;
   const locals = configFiles(project).filter((file) => path.basename(file) === local).map((file) => [file]);
-  // A file-edit tool is also judged by identity with each local file the project reads: the path its links resolve to,
-  // and, for a file on disk, the same device and inode, so a link to it, the file a link of its name leads to, and a
-  // hard link under another name all count. Bash is judged by the name it spells.
-  const guarded = isBash || opaque ? [] : locals.map(([file]) => [file, foldCase(canonical(file))]);
+  // A file-edit tool is also judged by the name its links resolve to, in any case, so a link to any project's local file
+  // counts, and by identity with each local file this project reads (sameLocalFile), so the file a link of its name
+  // leads to and a hard link under another name count. Bash is judged by the name it spells.
+  const resolvedName = (file) => path.basename(canonical(file)).toLowerCase() === local;
   const isLocal = (file) => path.basename(file).toLowerCase() === local
-    || guarded.some(([at, real]) => foldCase(canonical(file)) === real || sameFile(file, at));
+    || (!isBash && !opaque && (resolvedName(file) || locals.some(([at]) => sameLocalFile(file, at))));
   const targets = files.filter(isLocal);
   const seen = linkWalk(input);
   const linked = (glob) => glob.unsure === false && locals.some(([file]) => globLinksTo(glob, canonical(file), seen));
@@ -185,6 +185,18 @@ export function machineSwitchWriteDenial(input, project, { names: { human } }, {
     return { match: `changes ${local}`, reason: projectRuleReason(input, `it writes, moves, links, or removes ${local}, or may, which holds the machine's switches, and ${only(hit.why)}; to read the file, use Read${back}${edit}`, human) };
   }
   return { match: `sets ${hit.name} in ${local}`, reason: projectRuleReason(input, `it sets ${hit.name} in ${local}, and ${only(hit.why)}${edit}`, human) };
+}
+
+// Whether the path `file` is the local file `at`: for a file on disk, by device and inode (glob-links.mjs sameFile), so
+// two files whose names differ only in case stay two on a volume that tells them apart; for one not made yet, by the
+// exact path its links resolve to, as the file a link to it would create.
+export function sameLocalFile(file, at) {
+  try {
+    statSync(file);
+    return sameFile(file, at);
+  } catch {
+    return canonical(file) === canonical(at);
+  }
 }
 
 // `text` with its quotes, backslashes, and backticks taken out, so a word split by them, as `rm .aid""rian.local.json`

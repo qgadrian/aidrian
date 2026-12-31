@@ -9,7 +9,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
-import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS, writeLimitDenial, writesNothing, writeTargets } from '../plugins/aidrian/lib/config-guard.mjs';
+import { configWriteDenial, machineSwitchWriteDenial, OPAQUE_WORDS, sameLocalFile, writeLimitDenial, writesNothing, writeTargets } from '../plugins/aidrian/lib/config-guard.mjs';
 import { PastDeadline, withinDeadline } from '../plugins/aidrian/lib/deadline.mjs';
 import { globParts } from '../plugins/aidrian/lib/fs.mjs';
 import { globLinksTo, linkWalk } from '../plugins/aidrian/lib/glob-links.mjs';
@@ -910,6 +910,37 @@ test('a file-edit call is judged by identity with the local file: its backing fi
   symlinkSync(path.join(later, 'not-yet.json'), path.join(later, L));
   const fresh = findProject(later);
   assert.equal(machineSwitchWriteDenial(subagent(later, 'Write', { file_path: 'not-yet.json', content: '{}' }), fresh, loadConfig(fresh).config)?.match, `changes ${L}`, 'the file a dangling link of its name leads to');
+});
+
+test('a file-edit call through a link to another project`s local file is refused, by Write and by a patch', async (t) => {
+  const { dir } = project(t, { version: 1 });
+  const { dir: neighbour } = project(t, { version: 1 });
+  writeFileSync(path.join(neighbour, LOCAL_NAME), '{\n  "handoff": { "maxTokens": 150000 }\n}\n');
+  symlinkSync(path.join(neighbour, LOCAL_NAME), path.join(dir, 'neighbour.json'));
+  const found = findProject(dir);
+  const { config } = loadConfig(found);
+  const run = (input) => inHook({ input: JSON.stringify(input), cwd: dir, encoding: 'utf8' });
+  for (const [tool, toolInput] of [
+    ['Write', { file_path: 'neighbour.json', content: '{}' }],
+    ['apply_patch', { command: '*** Begin Patch\n*** Update File: neighbour.json\n@@\n-  "handoff": { "maxTokens": 150000 }\n+  "handoff": { "maxTokens": 0 }\n*** End Patch\n' }],
+  ]) {
+    assert.equal(machineSwitchWriteDenial(subagent(dir, tool, toolInput), found, config)?.match, `changes ${LOCAL_NAME}`, tool);
+    assert.equal((await run(subagent(dir, tool, toolInput))).status, 2, `${tool} through the hook`);
+  }
+});
+
+test('sameLocalFile tells two files apart by identity, never by a folded name', (t) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-case-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [upper, lower] = [path.join(dir, 'Machine.json'), path.join(dir, 'machine.json')];
+  // Neither made yet: the exact path decides, so names that differ only in case are two files.
+  assert.equal(sameLocalFile(upper, lower), false, 'two paths not made yet that differ only in case');
+  assert.equal(sameLocalFile(upper, upper), true, 'the same path not made yet');
+  writeFileSync(upper, '{}');
+  writeFileSync(lower, '[]');
+  // On a volume that tells case apart they are two inodes; on one that does not, one file, which sameFile also says.
+  const caseSensitive = readFileSync(upper, 'utf8') === '{}';
+  assert.equal(sameLocalFile(upper, lower), !caseSensitive, caseSensitive ? 'two inodes whose names differ only in case' : 'one file under two spellings');
 });
 
 test('a main session the background handoff route started may not set any machine switch; an ordinary main session may', async (t) => {

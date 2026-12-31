@@ -38,6 +38,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { pauseSync, pidRuns } from '../plugins/aidrian/lib/fs.mjs';
+import { processState } from '../plugins/aidrian/lib/hosts/process-identity.mjs';
 import { casesRan, emptyFilter, filterGiven, formatSummary, nameFilters, reporterArgs } from './run-failures.mjs';
 
 const SETUP = pathToFileURL(path.join(import.meta.dirname, 'test-state.mjs')).href;
@@ -88,9 +89,12 @@ function readLog(log, held) {
 // Waits until no test file that logged its start still runs, for at most `limit` milliseconds. A file outlives a
 // runner a signal ended, and the row it appends as it exits is its last write to the log folder: removed before that
 // write, the folder can be left behind with the row in it. A runner that ended by itself waited for its files already.
+// Only a whole pid above 1 is probed, so a bad line never names this process's group or init; a zombie no parent reaped
+// yet writes nothing more, so it counts as ended, and the table is read only while the signal-free probe finds the pid.
 function awaitFiles(lines, limit = ORPHAN_WAIT_MS) {
-  const pids = lines.filter(isStart).map((line) => line.pid).filter(Number.isInteger);
-  for (const end = Date.now() + limit; pids.some(pidRuns) && Date.now() < end;) pauseSync(20);
+  const pids = lines.filter(isStart).map((line) => line.pid).filter((pid) => Number.isInteger(pid) && pid > 1);
+  const runs = (pid) => pidRuns(pid) && !processState(pid)?.zombie;
+  for (const end = Date.now() + limit; pids.some(runs) && Date.now() < end;) pauseSync(20);
 }
 
 const seconds = (ms) => (ms / 1000).toFixed(1);

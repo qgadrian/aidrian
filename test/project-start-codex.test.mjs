@@ -12,7 +12,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { psProgram } from '../plugins/aidrian/lib/hosts/process-identity.mjs';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -68,6 +68,37 @@ function codexConfig({ trusted = 'all', off = null, network = true, roots = null
   // /tmp holds the whole fixture on Linux, so the sandbox's own /tmp is excluded unless `slashTmp`.
   const sandbox = `[sandbox_workspace_write]\n${network ? 'network_access = true\n' : ''}${slashTmp ? '' : 'exclude_slash_tmp = true\n'}${roots ? `writable_roots = [${roots.map((each) => JSON.stringify(each)).join(', ')}]\n` : ''}`;
   return `[plugins."${id}"]\nenabled = true\n${trusted === 'none' ? '' : trust}${sandbox}${extra}`;
+}
+
+// The pid a pid file's text names, or null: a whole number above 1 alone, so an empty or half-written file, 0, or 1
+// never becomes a signal to this process's own group, every process, or init.
+const pidOf = (text) => (/^[1-9][0-9]*$/u.test(String(text).trim()) && Number(text) > 1 ? Number(text) : null);
+
+// The process table's pid, group, and whether each is a zombie, with no command line read; null when it cannot be read.
+function groupTable() {
+  const program = psProgram();
+  if (!program) return null;
+  const ran = spawnSync(program, ['-A', '-o', 'pid=', '-o', 'pgid=', '-o', 'stat='], { encoding: 'utf8', maxBuffer: PS_BUFFER, env: { ...process.env, LC_ALL: 'C' } });
+  if (ran.status !== 0) return null;
+  return ran.stdout.split('\n').flatMap((line) => {
+    const [pid, pgid, stat] = line.trim().split(/\s+/u);
+    return stat ? [{ pid: Number(pid), pgid: Number(pgid), zombie: stat.startsWith('Z') }] : [];
+  });
+}
+
+// The pids of `pids` whose process, or a process of whose group, runs and is no zombie in `rows`; all of them when the
+// table could not be read.
+const liveIn = (pids, rows) => (rows ? pids.filter((pid) => rows.some((row) => (row.pid === pid || row.pgid === pid) && !row.zombie)) : pids);
+
+// The signal targets for a fake `pid` the cleanup must kill, from the table's `rows`: its group and itself while it
+// leads the group and `isFake(pid)` finds the fake's own command line; its group alone while the group holds a live
+// process and the fake ended, since the system gives no new process a pid whose group still exists; else none, as when
+// the pid was reused by another process once the fake and its group ended.
+function stopTargets(pid, rows, isFake) {
+  if (!pidOf(pid) || !rows) return [];
+  const leader = rows.find((row) => row.pid === pid && !row.zombie);
+  if (leader) return isFake(pid) ? (leader.pgid === pid ? [-pid, pid] : [pid]) : [];
+  return rows.some((row) => row.pgid === pid && !row.zombie) ? [-pid] : [];
 }
 
 // A fake `codex` in `bin`. It records its arguments, folder, pid, inherited session and thread ids, and the cache variables it got
@@ -135,24 +166,38 @@ setTimeout(() => process.exit(0), 600000);
   beforeRemoval(t, async () => {
     if (!existsSync(bin)) return;
     writeFileSync(stop, '');
-    const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number) : [];
-    // pidRuns counts a zombie this process has not reaped yet as running, so the wait also covers the reaping.
+    const started = existsSync(pids) ? readFileSync(pids, 'utf8').split('\n').map(pidOf).filter(Boolean) : [];
+    // A zombie no parent reaped yet is gone: it writes nothing. The signal-free probe answers each step; the table,
+    // which tells a zombie apart, every tenth step and at the end, so a fake that ends by itself costs no ps call.
     const runs = (pid) => pidRuns(pid) || pidRuns(-pid);
-    for (const end = Date.now() + stopWait; started.some(runs) && Date.now() < end;) await delay(25);
+    const settle = async (watched, limit) => {
+      for (let end = Date.now() + limit, step = 1; ; step += 1) {
+        const running = watched.filter(runs);
+        const late = Date.now() >= end;
+        const left = running.length && (late || step % 10 === 0) ? liveIn(running, groupTable()) : running;
+        if (!left.length || late) return left;
+        await delay(25);
+      }
+    };
+    const left = await settle(started, stopWait);
+    if (!left.length) return;
     // One still running, as when blocked in a slow hook, is the test's own fake: killed with its hooks, it never races
-    // the removal. Accepted limit: these pids were recorded during the test, so one the system reused within those
-    // seconds could be signalled; test-only and same user. Should it happen, pair each pid with its start time first.
-    const left = started.filter(runs);
-    for (const pid of left) {
-      for (const target of [-pid, pid]) {
-        try {
-          process.kill(target, 'SIGKILL');
-        } catch {
-          // No such group, or ended since the check.
-        }
+    // the removal. Its pid is signalled only while the table and its command line show it is still that fake.
+    // The suite's quick scripts (scripts/quick-scripts.mjs) run the fake from its copy in `bin/.run`.
+    const fake = [bin, realpathSync(bin)].flatMap((dir) => [path.join(dir, 'codex'), path.join(dir, '.run', 'codex')]);
+    const isFake = (pid) => {
+      const ran = spawnSync(psProgram(), ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', maxBuffer: PS_BUFFER });
+      return ran.status === 0 && fake.some((file) => ran.stdout.includes(file));
+    };
+    const rows = groupTable();
+    for (const target of left.flatMap((pid) => stopTargets(pid, rows, isFake))) {
+      try {
+        process.kill(target, 'SIGKILL');
+      } catch {
+        // Ended since the check.
       }
     }
-    for (const end = Date.now() + 10_000; left.some(runs) && Date.now() < end;) await delay(25);
+    await settle(left, 10_000);
   });
   const call = () => (existsSync(record) ? JSON.parse(readFileSync(record, 'utf8')) : null);
   return { call };
@@ -266,10 +311,11 @@ test('the fixture kills a hook its fake codex is blocked in, with the fake, befo
   const notes = mkdtempSync(path.join(tmpdir(), 'aidrian-fake-hook-'));
   const hookPid = path.join(notes, 'hook-pid');
   const script = path.join(notes, 'hang.cjs');
-  writeFileSync(script, `require('node:fs').writeFileSync(${JSON.stringify(hookPid)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`);
+  // The hook publishes its pid whole, written aside and renamed, so the test never reads a half-written one.
+  writeFileSync(script, `const fs = require('node:fs');\nfs.writeFileSync(${JSON.stringify(`${hookPid}.part`)}, String(process.pid));\nfs.renameSync(${JSON.stringify(`${hookPid}.part`)}, ${JSON.stringify(hookPid)});\nsetInterval(() => {}, 1000);\n`);
   let pids = [];
   t.after(() => {
-    for (const pid of pids) {
+    for (const pid of pids.filter(pidOf)) {
       try {
         process.kill(pid, 'SIGKILL');
       } catch {
@@ -289,10 +335,34 @@ test('the fixture kills a hook its fake codex is blocked in, with the fake, befo
     for (let step = 0; step < 400 && !existsSync(hookPid); step += 1) pauseSync(25);
     assert.equal(fake.call()?.pid, pid, 'the fake started');
     assert.ok(existsSync(hookPid), 'the fake runs its hook');
-    pids.push(Number(readFileSync(hookPid, 'utf8')));
-    assert.equal(pidRuns(pids[1]), true, 'the hook is blocked');
+    const hook = pidOf(readFileSync(hookPid, 'utf8'));
+    assert.ok(hook, 'the hook published its pid');
+    pids.push(hook);
+    assert.equal(gone(hook), false, 'the hook is blocked');
   });
-  assert.equal(pidRuns(pids[1]), false, 'the hook outlived the fixture cleanup that killed its fake');
+  // A zombie its parent has not reaped yet is gone too: it writes nothing more.
+  assert.equal(gone(pids[1]), true, 'the hook outlived the fixture cleanup that killed its fake');
+});
+
+test('the fixture cleanup signals no pid an empty, half-written, or low pid file names', () => {
+  assert.deepEqual(['', '\n', '0', '1', '-4242', '42x', '4 2'].map(pidOf), [null, null, null, null, null, null, null]);
+  assert.equal(pidOf('4242\n'), 4242);
+  // A table where pid 0 and 1 lead live groups, as this process's own group and init do to kill(0) and kill(-1).
+  const rows = [{ pid: 0, pgid: 0, zombie: false }, { pid: 1, pgid: 1, zombie: false }];
+  for (const pid of [0, 1, Number(''), -1]) assert.deepEqual(stopTargets(pid, rows, () => true), [], String(pid));
+});
+
+test('the fixture cleanup kills a fake and its group only while the pid is still that fake, or its group outlives it', () => {
+  const fake = () => true;
+  const other = () => false;
+  const live = (pid, pgid = pid) => ({ pid, pgid, zombie: false });
+  assert.deepEqual(stopTargets(4242, [live(4242), live(4243, 4242)], fake), [-4242, 4242], 'the fake, blocked in its hook');
+  assert.deepEqual(stopTargets(4242, [live(4242, 7)], fake), [4242], 'a fake in another group is killed alone');
+  assert.deepEqual(stopTargets(4242, [live(4242), live(4243, 4242)], other), [], 'the pid was reused by another process');
+  assert.deepEqual(stopTargets(4242, [{ pid: 4242, pgid: 4242, zombie: true }, live(4243, 4242)], other), [-4242], 'the fake ended and its hook runs on');
+  assert.deepEqual(stopTargets(4242, [{ pid: 4242, pgid: 4242, zombie: true }, { pid: 4243, pgid: 4242, zombie: true }], fake), [], 'only zombies are left');
+  assert.deepEqual(stopTargets(4242, null, fake), [], 'the table cannot be read');
+  assert.deepEqual(liveIn([4242, 5000], [{ pid: 4242, pgid: 4242, zombie: true }, live(5001, 5000)]), [5000], 'a zombie group is gone');
 });
 
 test('a start lasts less than a pending mark holds, by 30 seconds at least', () => {

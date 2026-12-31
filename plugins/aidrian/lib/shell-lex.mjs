@@ -876,7 +876,6 @@ function wrapperOption({ text, dynamic }, valueFlags) {
 }
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh']);
-const SHELL_VALUE_OPTIONS = new Set(['-o', '+o', '-O', '+O']);
 
 // Mode selection is separate from knowing what an operand expands to. Borrow the original normalized token:
 // dynamic inline code is still an identified inline operand; a dynamic option cannot select a known mode.
@@ -897,12 +896,13 @@ export function shellExecution({ program, args }) {
       i += 1;
       break;
     }
-    if (SHELL_VALUE_OPTIONS.has(text)) {
-      if (!args[i + 1]) return { kind: 'unknown', operand: null, reason: 'missing-operand' };
-      i += 1;
-    } else if (/^-[a-zA-Z]+$/u.test(text)) {
-      inline ||= text.includes('c');
-      stdin ||= text.includes('s');
+    if (/^[-+][a-zA-Z]+$/u.test(text)) {
+      inline ||= text.startsWith('-') && text.includes('c');
+      stdin ||= text.startsWith('-') && text.includes('s');
+      if (text.includes('o') || (program === 'bash' && text.includes('O'))) {
+        if (!args[i + 1]) return { kind: 'unknown', operand: null, reason: 'missing-operand' };
+        i += 1;
+      }
     } else if (/^[-+]\S/u.test(text)) continue;
     else break;
   }

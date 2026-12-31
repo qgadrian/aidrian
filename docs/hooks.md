@@ -3615,6 +3615,7 @@ Inline shell operands use the shared `inlineShellOperand` reader after invocatio
 selected token itself, as borrowed read-only data, so attribution checks that operand's dynamic metadata before
 parsing its text. A static prefix such as `echo` does not make `"echo $BODY"` a static child command.
 Skipped option values and later positional arguments do not become command operands merely because they expand.
+Short shell-option groups with `-` or `+` consume the next argument for `o` (and Bash's `O`), just as standalone value options do.
 The existing `inlineShellCommand` text view remains compatible, including dynamic text and empty-string operands.
 Consequently `flock /tmp/lock -c "xargs printf"`, the same command with a lock named `xargs`, and
 `sh -c "xargs printf"` expose the same nested executable hazard; the lock filename grants no exemption.

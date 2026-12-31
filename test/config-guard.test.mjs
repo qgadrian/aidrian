@@ -78,6 +78,7 @@ test('execution mode and logical ownership reach the config guard independently'
     ['terminated script data', `bash -- /dev/null <<'EOF'\n${body}\nEOF`, false],
     ['explicit stdin before minus', `bash -s - /dev/null <<'EOF'\n${body}\nEOF`, true],
     ['grouped stdin', `bash -es marker <<'EOF'\n${body}\nEOF`, true],
+    ['grouped value option preserves inline guard', `bash -eo monitor -c '${body}'`, true],
     ['unknown mode limit', `bash "$MODE" <<'EOF'\n${body}\nEOF`, false],
     ['unknown retains outer protection', `bash "$MODE" <<'EOF'\necho ok\nEOF\n${body}`, true],
     ['detached quoted', `<<'EOF'\n${body}\nEOF\nbash </dev/null`, false],

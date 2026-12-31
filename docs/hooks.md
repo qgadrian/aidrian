@@ -1353,9 +1353,11 @@ hook. It reads the ready calls the ready hold reads, and decides in this order:
    end of the 30 seconds, for a project with no check that runs on an edit; the deny says when.
 5. With nothing else holding it, a draft is held when its review record on this machine certifies no review of the head
    gh gives: ready says the review covered the head, and green checks do not show that. The record certifies the head
-   only when its last outcome is on that head and is `received` or `none_needed`, or `round_limit` with a round
-   recorded on that head (`coverageProblem` in `lib/pr-auto-merge.mjs`). Every other status, an unknown one included, is
-   held: `too_large` and `error` record the head they tried and review nothing. The test is the outcome itself, never
+   only when its last outcome is on that head and is `received` or `none_needed`, or `round_limit` with a completed
+   pass on that head (`coverageProblem` in `lib/pr-auto-merge.mjs`): a result an attest or a finished stage recorded
+   there, with its count of findings. A round entry alone is not one, since a round opens before its passes run and
+   stays when a dispatched agent never attests. Every other status, an unknown one included, is held: `too_large` and
+   `error` record the head they tried and review nothing. The test is the outcome itself, never
    the gate's reason `review`, which also holds a `none_needed` review the team keeps for the Human. The merge gate's
    own comparison, `headProblem`, stays the head alone, and the gate judges the status apart. No record, one it cannot
    read, or one of another user runs: a person's ready in a project that runs no review engine is theirs. The deny names

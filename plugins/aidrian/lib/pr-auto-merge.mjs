@@ -161,7 +161,7 @@ import { provesSession, readUnattendedMark, UNPROVABLE_HOLD } from './unattended
 import { holdersOf } from './review/holds.mjs';
 import { bodyAccepts, heldWaivers, raisedOf } from './review/settled.mjs';
 import { countedFor, humanMerge } from './review/settled-bot.mjs';
-import { foreignRecordWhy, owed, withOwnRecords } from './review/state.mjs';
+import { foreignRecordWhy, owed, sameCommit, withOwnRecords } from './review/state.mjs';
 import { capCauses, waiverKind } from './review/waiver.mjs';
 import { runOf, waivedReview } from './review/waiver-stand.mjs';
 import { resolveFullAutonomy } from './full-autonomy.mjs';
@@ -861,13 +861,21 @@ export function headProblem(state, head) {
   return outcome.head === head ? null : `the last review covered ${String(outcome.head).slice(0, 7)}, not head ${head.slice(0, 7)}`;
 }
 
-// The outcomes that are a review of the head they name. `round_limit` is one only after a round ran on that head
+// The outcomes that are a review of the head they name. `round_limit` is one only after a pass completed on that head
 // (coverageProblem); every other status, an unknown one included, is an attempt that reviewed nothing, such as
 // `too_large` and `error`, which record the head they tried.
 const COVERING = new Set(['received', 'none_needed']);
 
+// Whether `state` holds a completed pass on `head`: a result an attest or a finished stage recorded there, with its count
+// of findings. A round entry is not one: a round opens before its passes run, and stays when a dispatched agent never
+// attests. Neither is a dispatch note, nor a result that only carries earlier findings forward (state.mjs).
+function passCompletedOn(state, head) {
+  const passes = state.passes !== null && typeof state.passes === 'object' ? Object.values(state.passes) : [];
+  return passes.some((result) => sameCommit(result?.head, head) && Number.isInteger(result.findings));
+}
+
 // Why the review record `state` does not certify a review of `head`, or null when it does: its last outcome is on `head`
-// (headProblem) and is `received` or `none_needed`, or `round_limit` with a recorded round on `head`. It fails closed:
+// (headProblem) and is `received` or `none_needed`, or `round_limit` with a completed pass on `head`. It fails closed:
 // any other status is no coverage. A reason code such as the gate's `review` cannot stand in, since it groups an uncovered
 // head with a `none_needed` one the team keeps for the Human. The ready step reads it: `aidrian pr reviewed-head`, and
 // the ready checks hold.
@@ -876,9 +884,8 @@ export function coverageProblem(state, head) {
   if (problem) return problem;
   const { status } = state.outcome;
   if (COVERING.has(status)) return null;
-  const rounds = Array.isArray(state.rounds) ? state.rounds : [];
-  if (status === 'round_limit' && rounds.some((round) => round?.head === head)) return null;
-  const why = status === 'round_limit' ? ', with no round recorded on it' : '';
+  if (status === 'round_limit' && passCompletedOn(state, head)) return null;
+  const why = status === 'round_limit' ? ', with no completed pass on it' : '';
   return `the last review attempt of head ${head.slice(0, 7)} ended \`${String(status)}\`${why}, which is no review of it`;
 }
 

@@ -2,7 +2,7 @@
 // current head, the first step before `gh pr ready` (pr-product-feedback/references/in-a-flow.md). CI green and a
 // reviewed head are different facts, and `aidrian pr checks` reads only the first. Read-only.
 // Exit 0 when the record certifies a review of the head (pr-auto-merge.mjs coverageProblem): its last outcome on the head
-// is `received` or `none_needed`, or `round_limit` after a round on it; 2 for any other outcome, one of another head, or no
+// is `received` or `none_needed`, or `round_limit` after a pass completed on it; 2 for any other outcome, another head, or no
 // record; 3 on a usage error or a read that fails.
 
 import { forgeFor } from './forges/index.mjs';

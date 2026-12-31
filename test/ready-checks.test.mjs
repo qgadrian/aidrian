@@ -244,7 +244,7 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
         },
       };
     };
-    const code = await runReadyWait(argv, { forgeAt, now: () => clock, sleep, log: (line) => out.push(line), error: (line) => out.push(line) });
+    const code = await runReadyWait(argv, { forgeAt, now: () => clock, sleep, cwd: dir, log: (line) => out.push(line), error: (line) => out.push(line) });
     return { code, out, calls, budgets, polls: step + 1 };
   };
   const edits = { lastEditedAt: at(-2_000) };
@@ -257,8 +257,10 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   ]);
   assert.equal(shown.code, 0, shown.out.join('\n'));
   assert.equal(shown.polls, 4);
-  // Clear of CI only: the review record is a separate hold of the same hook, so the clear line names its check first.
-  assert.match(shown.out.at(-1), /^clear of CI: .*run `aidrian pr reviewed-head 7` until it exits 0, then mark it ready with `gh pr ready 7`$/u);
+  // No review record, as for a pull request reviewed by hand: the hook's review hold lets ready run, so the clear line
+  // names no reviewed-head, which exits 2 on no record and would send the session round a loop.
+  assert.match(shown.out.at(-1), /^clear: .*: mark it ready with `gh pr ready 7`$/u);
+  assert.ok(!shown.out.at(-1).includes('reviewed-head'), shown.out.at(-1));
   // Still held when the timeout ends: exit 2, naming the hold. The last sleep is cut short, so the last poll reads with
   // two seconds left, and a check that clears before the timeout is seen.
   const held = await wait(['7', '--timeout-sec', '10'], [{ view: draft([run('CI', at(-1_000), 'IN_PROGRESS')]), edits }]);
@@ -273,11 +275,29 @@ test('ready-wait waits until the run an edit re-queues has shown and finished, a
   // A call that names another repository, by `-R` or by a URL, an Enterprise one included, is named by the URL gh gave.
   const other = await wait(['7', '-R', 'acme/notes'], [{ view: draft(GREEN), edits: {} }]);
   assert.ok(other.out.at(-1).endsWith(`\`gh pr ready ${URL7}\``), other.out.at(-1));
-  assert.ok(other.out.at(-1).includes('`aidrian pr reviewed-head 7 --repo acme/notes`'), other.out.at(-1));
   const enterprise = 'https://github.example/acme/notes/pull/7';
   const linked = await wait([enterprise, '--timeout-sec', '1'], [{ view: draft([run('CI', at(-1_000), 'IN_PROGRESS')], { url: enterprise }), edits }]);
   assert.ok(linked.out.at(-1).includes(`\`gh pr checks ${enterprise} --watch\``) && linked.out.at(-1).includes(`\`aidrian pr ready-wait ${enterprise}\` again`), linked.out.at(-1));
   assert.equal((await wait(['7', '-R', 'github.example/acme/notes'], [{ view: draft(GREEN), edits: {} }])).code, 0, 'a host in -R');
+  // A review record of another head: clear of CI, and the line names a review round and reviewed-head before the ready,
+  // with the repository as the call named it, its Enterprise host kept, by a URL and by -R alike.
+  const HEAD = 'a'.repeat(40);
+  const state = emptyState(7, 'acme/notes');
+  state.rounds.push({ head: 'b'.repeat(40) });
+  state.outcome = { status: 'received', head: 'b'.repeat(40), at: '2026-11-11T11:00:00.000Z' };
+  writeLocalState(projectAt(dir), state);
+  const stale = await wait(['7'], [{ view: draft(GREEN, { headRefOid: HEAD }), edits: {} }]);
+  assert.equal(stale.code, 0);
+  assert.match(stale.out.at(-1), /^clear of CI: .*does not cover its head aaaaaaa\. Run a review round on this head, then `aidrian pr reviewed-head 7` until it exits 0, then mark it ready with `gh pr ready 7`$/u);
+  const reviewedBy = async (argv, url) => (await wait(argv, [{ view: draft(GREEN, { headRefOid: HEAD, url }), edits: {} }])).out.at(-1);
+  for (const argv of [[enterprise], ['7', '-R', 'github.example/acme/notes']]) {
+    const line = await reviewedBy(argv, enterprise);
+    assert.ok(line.includes('`aidrian pr reviewed-head 7 --repo github.example/acme/notes`') && line.endsWith(`\`gh pr ready ${enterprise}\``), line);
+  }
+  assert.ok((await reviewedBy(['7', '-R', 'acme/notes'], URL7)).includes('`aidrian pr reviewed-head 7 --repo acme/notes`'), 'github.com needs no host');
+  state.outcome = { status: 'received', head: HEAD, at: '2026-11-11T12:00:00.000Z' };
+  writeLocalState(projectAt(dir), state);
+  assert.match(await reviewedBy(['7'], URL7), /^clear: .*: mark it ready with `gh pr ready 7`$/u, 'a record of the head names no review step');
   // Not a draft: clear at once. A view gh cannot read, or a bad argument: exit 3.
   assert.equal((await wait(['7'], [{ view: { ...draft(GREEN), isDraft: false } }])).code, 0);
   assert.equal((await wait(['7'], [{ view: null }])).code, 3);

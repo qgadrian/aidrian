@@ -1,4 +1,4 @@
-// `aidrian pr reviewed-head PR [--repo OWNER/NAME]`: whether this machine's review record certifies the pull request's
+// `aidrian pr reviewed-head PR [--repo [HOST/]OWNER/NAME]`: whether this machine's review record certifies the pull request's
 // current head, the first step before `gh pr ready` (pr-product-feedback/references/in-a-flow.md). CI green and a
 // reviewed head are different facts, and `aidrian pr checks` reads only the first. Read-only.
 // Exit 0 when the record's last finished review is of the head, `none_needed` included (pr-auto-merge.mjs headProblem);
@@ -9,7 +9,7 @@ import { headProblem, scopedReview } from './pr-auto-merge.mjs';
 import { repoName } from './review-gate.mjs';
 import { recordProblem, withOwnRecords } from './review/state.mjs';
 
-const USAGE = 'usage: aidrian pr reviewed-head PR [--repo OWNER/NAME]';
+const USAGE = 'usage: aidrian pr reviewed-head PR [--repo [HOST/]OWNER/NAME]';
 const SHA = /^[0-9a-f]{40}$/u;
 
 export function runReviewedHead(argv, project, { forge = forgeFor(project.root), log = console.log, error = console.error } = {}) {

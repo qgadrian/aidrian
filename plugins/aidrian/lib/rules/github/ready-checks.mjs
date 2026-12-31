@@ -130,7 +130,7 @@ export function holdReason(view, forge, now, { elsewhere = false } = {}) {
 
 // The deny reason when the review record of the project at `folder`, or the session's at `cwd`, covers the draft `view`
 // at another head (headProblem), or null: with no record, or one it cannot read.
-function reviewReason(view, folder, cwd) {
+export function reviewReason(view, folder, cwd) {
   const project = findProject(folder) ?? findProject(cwd);
   const repo = repoName(view?.url ?? null);
   const head = view?.headRefOid;

@@ -40,23 +40,45 @@ test('the send-back is accepted only when it names both briefs, oldest first, wi
   }
 });
 
-// The shape OpenCode 2.6.7 gave the live probe: the children's results are `synthetic` messages inside the turn the
-// review step is read from, so the idle check holds both that they are there and that the step is still readable.
+// The shape OpenCode gave the live probe: the children's results are `synthetic` messages inside the turn the review
+// step is read from, so the idle check holds both that they are there and that the step is still readable.
 const assistant = (name, state, id = `msg_${name}`) => ({ id, type: 'assistant', finish: 'tool-calls',
   content: [{ type: 'tool', name, state: { status: 'completed', ...state } }] });
 const result = JSON.stringify({ repo: 'o/r', head, pr: 42, status: 'dispatch',
   dispatch: [{ repo: 'o/r', head, pr: 42, agent: 'critic', pass: 'local', brief: 'brief' }] });
-const live = () => [{ type: 'user', id: 'msg_user' },
-  assistant('subagent', { input: { agent: 'general', prompt: `Handoff file: ${markers[0]}` } }, 'msg_launch'),
-  { id: 'msg_woke', type: 'synthetic', text: '<background-result kind="subagent" sessionID="ses_child" state="completed">\nREPLY\n</background-result>' },
+const launch = assistant('subagent', { input: { agent: 'general', prompt: `Handoff file: ${markers[0]}` } }, 'msg_launch');
+const woke = { id: 'msg_woke', type: 'synthetic', metadata: { source: 'subagent', childID: child, agent: 'general', state: 'completed' },
+  text: '<background-result kind="subagent" sessionID="ses_child" state="completed">\nREPLY\n</background-result>' };
+const live = () => [{ type: 'user', id: 'msg_user' }, launch, woke,
   assistant('skill', { input: { id: 'pr-review-loop' } }),
   assistant('shell', { metadata: { status: 'completed', exit: 0, truncated: false },
     input: { command: 'aidrian pr review 42' }, content: [{ type: 'text', text: result }] }),
   { id: 'msg_done', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Review dispatched.' }] }];
 
+// OpenCode 2.7.0's listing, as the live probe recorded it on 2027-01-01: the root also idles after the launch, while
+// the child runs, and lists it there with no status field. Once the child's result lands, the listing is empty.
+const running = { kind: 'subagent', sessionID: 'ses_root', childSessionID: child, agent: 'general', description: 'Review fixture architecture' };
+const early = { sessionID: 'ses_root', background: [running], messages: [{ type: 'user', id: 'msg_user' }, launch,
+  { id: 'msg_wait', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'Waiting for the children.' }] }] };
+const sentBack = (row) => ({ ...row, messages: [...row.messages,
+  { id: 'msg_sent', type: 'synthetic', text: `The review workflow requested a reviewer for #42. ${child}` },
+  { id: 'msg_end', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'done' }] }] });
+
 test('the idle check holds the woken turn, an empty background list and the review step the route read', () => {
   const row = { sessionID: 'ses_root', background: [], messages: live() };
   assert.equal(verifyIdle([row], { root: 'ses_root', pr: 42, head }), 1);
+  // 2.7.0's run: an idle with the child still running comes first, and one after the send-back comes last; the check
+  // reads the idle in between, the one the Stop route acted on.
+  assert.equal(verifyIdle([early, row, sentBack(row)], { root: 'ses_root', pr: 42, head }), 1);
+  for (const rows of [
+    // The child is listed only while it runs: dropped from the early idle, or still listed once its result landed.
+    [{ ...early, background: [] }, row],
+    [early, { ...row, background: [running] }],
+    [early, row, sentBack({ ...row, background: [running] })],
+    // With only the send-back's own idle recorded, the idle the route read is missing.
+    [sentBack(row)]]) {
+    assert.throws(() => verifyIdle(rows, { root: 'ses_root', pr: 42, head }), assert.AssertionError, JSON.stringify(rows.map((r) => r.background.length)));
+  }
   for (const change of [{ background: [{ kind: 'shell', shellID: 'busy' }] },
     { sessionID: 'ses_other' },
     // A turn with no synthetic message is some other session's: this probe's clause is the woken root.

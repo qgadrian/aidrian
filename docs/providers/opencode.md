@@ -3194,7 +3194,7 @@ send-back names each brief by child and file ([the dispatch record](../hooks.md#
 boundary reaches the Stop hook, so the hook still cannot tell a first idle from one after a resume; it does not need
 to, since the record names what was issued whether or not the parent compacted.
 
-`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7, with the plugin
+`node scripts/opencode-brief-retirement-proof.mjs` ran that whole path live on OpenCode 2.6.7 and 2.7.0, with the plugin
 installed from a snapshot of the committed tree into a disposable home and a loopback provider for every call. One root
 dispatched `aidrian-architect` with one handoff file, replaced that brief by resuming the same child with a second
 file, ran `pr-review-loop` and a real `aidrian pr review 7` against a fake forge, and went idle. The Stop hook blocked
@@ -4779,7 +4779,7 @@ older release says nothing about the host installed today.
 | `scripts/opencode-assignment-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-brief-compaction-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-locale-owner-proof.mjs` | 2.7.0 | passed |
-| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | failed |
+| `scripts/opencode-brief-retirement-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-implementation-proof.mjs` | 2.7.0 | passed |
 | `scripts/opencode-product-feedback-proof.mjs` | 2.7.0 | passed |
 
@@ -4802,10 +4802,15 @@ node scripts/opencode-implementation-proof.mjs --concurrent
 The row reads `passed` only when both passed on that host, so move it only after running both.
 
 `scripts/opencode-brief-retirement-proof.mjs` is the row that shows what the table is for. Its claim was read on
-OpenCode 2.6.7 and the page recorded that version; on 2.7.0, read 2026-12-30, the run fails at `verifyIdle` with
-`a background task was still listed at the idle the route read`, the root's own `background` holding the completed
-`aidrian-architect` subagent where 2.6.7 left it empty. What the rest of its criterion does on this host is therefore
-unread, and the send-back claims below it stand on the 2.6.7 run alone until someone settles that listing.
+OpenCode 2.6.7, and the page recorded that version. On 2.7.0, read 2026-12-30, the run failed at `verifyIdle` with
+`a background task was still listed at the idle the route read`. A reading of every root idle on 2027-01-01 found the
+cause in the probe, not the host or the bridge. 2.7.0 also idles the root after the launch and after the resume, while
+the `aidrian-architect` child still runs. At those idles only, it lists the child as
+`{ kind, sessionID, childSessionID, agent, description }`, with no status field, and each result lands after its idle.
+The idle the Stop route acts on, after `aidrian pr review 7`, lists nothing, as on 2.6.7. The probe had read the
+first root idle as that one. It now checks that every root idle lists the child exactly while a call of it awaits its
+result, and reads the last idle before the send-back. So a completed child is never listed here, and the adapter's
+`running` for every listed entry stays right. The run passes on 2.7.0.
 
 ## Limits
 

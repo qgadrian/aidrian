@@ -25,14 +25,31 @@ export function expectedReason(child, markers, pr, head) {
     { reviewLoop: 'auto', dispatches: markers.map((marker) => ({ child, marker })), earlier: [] });
 }
 
-// What the root's own idle carried, as the Stop route reads it. The child's result arrives as a `synthetic` message,
-// which wakes the root and begins its next turn: the review step is read from that turn, so the strict child-evidence
-// rule, which counts a prompt alone as a boundary, reads no turn in this live shape at all. That is the negative
-// control of the fix in `call.mjs`: the recorded context fails the old rule and passes the new one.
+// Whether the root still waits on its child at an idle whose context is `messages`: a `subagent` call, the launch or
+// a resume, whose `completed` result has not yet landed. Results are counted, not matched to calls, since the two
+// calls of this run dispatch the same child.
+const waiting = (messages) => messages.filter((m) => m.type === 'assistant' && Array.isArray(m.content))
+  .flatMap((m) => m.content).filter((p) => p?.type === 'tool' && p.name === 'subagent').length >
+  messages.filter((m) => m.type === 'synthetic' && m.metadata?.source === 'subagent' && m.metadata.state === 'completed').length;
+
+// What the root's own idles carried, as the Stop route reads them. OpenCode 2.7.0 idles the root after the launch and
+// after the resume, while the child still runs, and lists the child in `background` at those idles only. So every
+// root idle must list the child exactly while a call of it awaits its result. The idle the route reads is the last one
+// before the send-back, and it lists nothing. The child's result arrives as a `synthetic` message, which wakes the root
+// and begins its next turn: the review step is read from that turn, so the strict child-evidence rule, which counts a
+// prompt alone as a boundary, reads no turn in this live shape at all. That is the negative control of the fix in
+// `call.mjs`: the recorded context fails the old rule and passes the new one.
 export function verifyIdle(rows, { root, pr, head }) {
   assert.ok(rows.length >= 1, 'the observer recorded no root idle');
-  const [{ sessionID, background, messages }] = rows;
-  assert.equal(sessionID, root);
+  for (const row of rows) {
+    assert.equal(row.sessionID, root);
+    const listed = row.background.filter((entry) => entry.kind === 'subagent' && entry.sessionID === root);
+    assert.equal(listed.length === row.background.length && listed.length <= 1, true, 'a background entry other than the child was listed');
+    assert.equal(listed.length === 1, waiting(row.messages), 'the child was listed at an idle other than while it ran');
+  }
+  const before = rows.filter((row) => !row.messages.some((m) => m.type === 'synthetic' && m.text?.startsWith(DISPATCH_LEAD)));
+  assert.ok(before.length >= 1, 'no root idle came before the send-back');
+  const { background, messages } = before.at(-1);
   assert.deepEqual(background, [], 'a background task was still listed at the idle the route read');
   const start = messages.findLastIndex((m) => m.type === 'user');
   const woken = messages.slice(start + 1).filter((m) => m.type === 'synthetic');

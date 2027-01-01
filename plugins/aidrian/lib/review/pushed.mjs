@@ -3,8 +3,9 @@
 // this checkout's branch tracks the pull request's branch on a remote of its head repository, two local facts win over
 // a stale report, the same rule `aidrian pr await-review` follows: an upstream commit the reported head is a strict
 // ancestor of is the pull request's real head, and a local commit past that one is work not pushed yet, which the step
-// names instead of reviewing the older head. The remote's URL must name the head repository on the pull request's own
-// host: the same owner and name on another host, or in a folder on disk, is another repository. A checkout on any other
+// names instead of reviewing the older head. The URL git fetches from, after any `insteadOf` rewrite, must name the head
+// repository on the pull request's own host: the same owner and name on another host, or in a folder on disk, is
+// another repository. A checkout on any other
 // branch, such as one stacked on the pull request, or tracking a branch of the same name in another repository, such as
 // a fork's, reads the report. So does one whose pull request names no head repository, as a deleted fork's does, or
 // whose remote still names a renamed one, or reaches the host through an SSH config alias.
@@ -20,12 +21,12 @@ const line = (root, args) => {
 };
 
 // Whether checked-out branch `local` tracks `branch` on a remote whose URL names `headRepo` (`host/owner/name`). The
-// URL is the remote's own `remote.<name>.url`, the value remotes.mjs remotesNaming reads, and remoteIdentity reads it:
-// a network remote alone, with its host.
+// URL is the one git fetches from, `git remote get-url <remote>`, which applies `url.<base>.insteadOf` as
+// `aidrian pr await-review`'s pushedHead does, and remoteIdentity reads it: a network remote alone, with its host.
 function tracksHead(root, local, branch, headRepo) {
   if (line(root, ['config', `branch.${local}.merge`]) !== `refs/heads/${branch}`) return false;
   const remote = line(root, ['config', `branch.${local}.remote`]);
-  const identity = remote && remoteIdentity(line(root, ['config', '--get', `remote.${remote}.url`]));
+  const identity = remote && remoteIdentity(line(root, ['remote', 'get-url', remote]));
   return Boolean(identity) && `${identity.host}/${identity.path}` === headRepo.toLowerCase();
 }
 

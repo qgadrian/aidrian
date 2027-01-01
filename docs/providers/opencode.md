@@ -2334,7 +2334,8 @@ Under the lock the refresh takes the first of these that applies, in this order:
    account answer `quiet` for the next half hour. A `settings.json` that is there and cannot be read stops the
    fallback alone, since the run loads it, with `reason: "settings.json cannot be read"`; it never stops the
    direct read, which loads no settings. A run that never started, such as `claude` refusing to spawn with
-   `ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet.
+   `ENOENT` or `EACCES`, answers `failed` with `spent: false` and buys no quiet. A run whose output passed its
+   buffer started and spent its reply, so it answers `failed` with `spent: true` and buys the quiet.
 
 Every request counts toward the floor whatever its answer. The budget is shared with anything else on this
 machine that reads the same endpoint for the same account, such as cswap: aidrian's six an hour can add to a
@@ -2364,7 +2365,7 @@ was paid for, which only the fallback can do:
 | `unwritten` | yes | 1 | the reply was made and no newer usable reading was found afterwards. The usual cause is a run without the mod, but the shared file cannot establish a cause: a reading can also be replaced, removed, or expire while a run is in flight |
 | `unavailable` | no | 1 | nothing was read or run: the signed-in Claude account cannot be read from `.claude.json` (the reason names which read failed), another login is set (rule 2), the login's store is not that account's profile (`credential store differs from account file`), the login changed during the read (`account changed`), `settings.json` cannot be read for the fallback, the cache folder `~/.cache/aidrian` or the run folder is not this user's plain folder, the lock cannot be made for any reason but another holder (the reason names the error, such as `EACCES`), or no checked `claude` or `node` outside this checkout |
 | `unreadable` | no, or yes after a reply | 1 | the file is there and holds no reading this can use — a link, another user's file or one with a second name (which the cockpit shows as no reading either), unopenable, not JSON, not a reading, not windows, or taken in the future. Not the same as none: a schedule that cannot tell them apart keeps buying runs that can never land |
-| `failed` | no, or yes | 1 | the direct read got no answer, another `4xx`, or windows it could not write (all free); or the reply failed, or gave no reply inside its timeout (both spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
+| `failed` | no, or yes | 1 | the direct read got no answer, another `4xx`, or windows it could not write (all free); or the reply failed, wrote more output than its buffer holds, or gave no reply inside its timeout (all spent); or it never started, as `reason` names with the spawn error such as `ENOENT`, with nothing spent |
 
 The run is capped at one turn: print mode otherwise runs as many as it is asked for, and a `Stop` hook of
 this machine's own can ask for another, so a reading could cost any number of replies. A timeout ends a

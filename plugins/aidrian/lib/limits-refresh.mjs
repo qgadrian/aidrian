@@ -502,11 +502,15 @@ async function fallbackRun({ home, key, before, now, values, exec, clock, login,
     // The clock of this moment, not of before the run: a window that reset while it ran is no percentage to report.
     const ended = clock();
     // A spawn error, such as ENOENT or EACCES, names its code as a string: no process started and no reply was spent,
-    // so it buys no quiet, and repairing what stopped it and asking again works at once.
-    if (typeof error.code === 'string' && !error.killed) {
+    // so it buys no quiet, and repairing what stopped it and asking again works at once. Output past maxBuffer also
+    // names a string code and no kill, yet the process ran and its reply was spent, so it takes the spent branch.
+    const overflowed = error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+    if (typeof error.code === 'string' && !error.killed && !overflowed) {
       return answer({ status: 'failed', spent: false, reason: `the run did not start: ${error.code}`, ...shown(before, ended) });
     }
-    const failedWhy = error.killed ? `no reply within ${TIMEOUT_MS / 1000}s` : 'the run failed';
+    let failedWhy = 'the run failed';
+    if (error.killed) failedWhy = `no reply within ${TIMEOUT_MS / 1000}s`;
+    else if (overflowed) failedWhy = 'the run wrote more output than its buffer holds';
     return answer({ status: 'failed', spent: true, reason: withQuiet(failedWhy, await quietAfter(home, key, ended)), ...shown(before, ended) });
   }
 

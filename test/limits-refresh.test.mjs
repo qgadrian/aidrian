@@ -595,6 +595,38 @@ test('a run that never started is failed but unspent, and buys no quiet; a timeo
   assert.equal((await g.refresh({ exec: async () => ({}) })).answer.status, 'quiet', 'a timeout buys the quiet');
 });
 
+// With no wait of the cockpit's own, the quiet a spent run buys is what keeps each due poll from spending another
+// reply. A `claude` that ran and exited non-zero spent one.
+test('a run that exited non-zero is failed and spent, and the next refresh is quiet with no run', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const first = await f.refresh({ exec: async () => { calls += 1; throw Object.assign(new Error('exit 1'), { code: 1, killed: false, signal: null }); } });
+  assert.equal(first.code, 1);
+  assert.equal(first.answer.status, 'failed');
+  assert.equal(first.answer.spent, true);
+  assert.match(first.answer.reason, /the run failed/u);
+  const next = await f.refresh({ exec: async () => { calls += 1; await f.newer(); return {}; } });
+  assert.equal(next.answer.status, 'quiet');
+  assert.equal(next.answer.spent, false);
+  assert.equal(calls, 1, 'the quiet makes no second run');
+});
+
+// execFile names output past maxBuffer with a string code and no kill, like a spawn error, but the process ran and
+// spent its reply.
+test('a run whose output passed the buffer is failed and spent, and the next refresh is quiet with no run', async (t) => {
+  const f = await staleFixture(t);
+  let calls = 0;
+  const overflow = Object.assign(new RangeError('stdout maxBuffer length exceeded'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
+  const first = await f.refresh({ exec: async () => { calls += 1; throw overflow; } });
+  assert.equal(first.code, 1);
+  assert.equal(first.answer.status, 'failed');
+  assert.equal(first.answer.spent, true);
+  assert.doesNotMatch(first.answer.reason, /did not start/u);
+  const next = await f.refresh({ exec: async () => { calls += 1; await f.newer(); return {}; } });
+  assert.equal(next.answer.status, 'quiet');
+  assert.equal(calls, 1, 'the quiet makes no second run');
+});
+
 // This hands the caller's credentials to whatever it runs, and a checkout can put its own `claude` on PATH.
 test('findClaude leaves out a relative entry, one inside the checkout, and a file anyone else can write', async (t) => {
   const base = await mkdtemp(join(tmpdir(), 'limits-path-'));

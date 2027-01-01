@@ -1271,11 +1271,13 @@ const runsInside = (home, folder) => {
 // for a merge a session no Human attends makes of another repository than its own (fromProject).
 // `note` takes a non-blocking line for the session, such as unreadableProject's: the hook prints what it collects as the
 // call's additional context, so a host that shows the agent none loses the note alone and never a refusal.
-export function check(command, { cwd = process.cwd(), env = process.env, input = {}, viewPr = viewPrAt(cwd), waiverForge = null, startedAt = Date.now(), now = Date.now, home, unattendedMark = () => heldMark(input?.session_id, home ? { home } : {}), trustForge = null, source = () => driverSource(input?.session_id, home ? { home } : {}), note = () => {} } = {}) {
-  return withRecordMemo(() => checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }));
+// `project` is the project at `cwd` when the caller has read it already, as hook-bash.mjs does once for its rules, null
+// for no project; left undefined, as the hook leaves it for a read that threw, this rule reads it itself.
+export function check(command, { cwd = process.cwd(), project, env = process.env, input = {}, viewPr = viewPrAt(cwd), waiverForge = null, startedAt = Date.now(), now = Date.now, home, unattendedMark = () => heldMark(input?.session_id, home ? { home } : {}), trustForge = null, source = () => driverSource(input?.session_id, home ? { home } : {}), note = () => {} } = {}) {
+  return withRecordMemo(() => checkCommand(command, { cwd, project, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }));
 }
 
-function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }) {
+function checkCommand(command, { cwd, project, env, input, viewPr, waiverForge, startedAt, now, unattendedMark, trustForge, source, note }) {
   // The project at the folder the call runs in, read ahead of the loop and so outside every try this rule has: a git
   // call that cannot start left the rule altogether, before it read the mark at all, and hook-bash.mjs's
   // `catch { continue; }` let the merge through that rule alone. A read that cannot answer reads as no project here,
@@ -1287,7 +1289,9 @@ function checkCommand(command, { cwd, env, input, viewPr, waiverForge, startedAt
   // two decide alike and the note tells them apart, so it is still set for the merge this call turns out to hold.
   let unreadable = false;
   try {
-    found = findProject(cwd);
+    // A read the caller made already is taken as it stands; one that failed there reaches this rule undefined, so
+    // this read fails again here and the note below still says so.
+    found = project !== undefined ? project : findProject(cwd);
   } catch {
     // A folder whose project cannot be read is no project here; the mark, if there is one, still holds the call.
     unreadable = true;

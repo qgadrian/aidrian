@@ -33,8 +33,7 @@ const VALUE_FLAGS = {
 const ROOT = ['-R', '--repo'];
 
 // The deny reason for `command`, or null.
-export function check(command, { cwd = process.cwd(), env = process.env } = {}) {
-  const project = findProject(cwd);
+export function check(command, { cwd = process.cwd(), project = findProject(cwd), env = process.env } = {}) {
   if (!project) return null;
   const { config } = loadConfig(project);
   if (!config.github.reviewGate.enabled) return null;

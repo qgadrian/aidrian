@@ -359,8 +359,7 @@ function pendingRoute(project, invocation) {
 }
 
 // The deny reason for `command`, or null.
-export function check(command, { cwd = process.cwd(), env = process.env, input = {} } = {}) {
-  const project = findProject(cwd);
+export function check(command, { cwd = process.cwd(), project = findProject(cwd), env = process.env, input = {} } = {}) {
   if (!project) return null;
   const { config } = loadConfig(project);
   if (!botNamed(config.github.reviewer)) return null;

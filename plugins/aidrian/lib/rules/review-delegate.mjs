@@ -133,8 +133,7 @@ const CARRIED = 'it runs through a program that runs its words as a command (suc
   'so the rule cannot judge the call: run it as its own command';
 
 // The deny reason for `command`, or null. On only inside a project. `input` is the hook payload, for its transcript.
-export function check(command, { cwd = process.cwd(), input = {} } = {}) {
-  const project = findProject(cwd);
+export function check(command, { cwd = process.cwd(), project = findProject(cwd), input = {} } = {}) {
   if (!project) return null;
   const denies = [];
   for (const { invocation, unread } of walkCommands(command, null)) {

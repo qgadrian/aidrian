@@ -7,6 +7,7 @@
 import { anchorClones } from '../lib/attempt-clone.mjs';
 import { noteGuardFiring } from '../lib/guard-receipt.mjs';
 import { block, isMain, print, runHook } from '../lib/hook-io.mjs';
+import { findProject } from '../lib/project.mjs';
 import * as attribution from '../lib/rules/attribution.mjs';
 import * as decisionsSet from '../lib/rules/decisions-set.mjs';
 import * as findingsFiled from '../lib/rules/findings-filed.mjs';
@@ -36,8 +37,9 @@ import * as projectInit from '../lib/rules/project-init.mjs';
 import * as pushFirst from '../lib/rules/push-first.mjs';
 import * as shellInitInstall from '../lib/rules/shell-init-install.mjs';
 
-// Which rules start a process. Every rule first reads the command alone, and most stop there. A rule that needs the
-// project finds it (findProject), which runs git once inside a project folder. Past that, only these start one, and only
+// Which rules start a process. The hook opens the project at the call's folder once (findProject), which runs git inside
+// a project folder, and hands it to the rules that read that folder; push-first and main-checkout open their own. Every
+// rule first reads the command alone, and most stop there. Past that, only these start one, and only
 // for a command they matched: attribution, git for a commit's trailers; pr-body, gh for the open pull requests, bounded
 // at 3 s; public-text, git for the main checkout, for the private words file, and with any pattern, for the checkout's
 // remotes and the deny's body file path, with its patterns run under a budget that ends 2 s after this process started
@@ -112,7 +114,23 @@ async function body(input, { start = 0 } = {}) {
   // They are printed together once every rule has run, so a later rule's block is the only thing the agent reads then,
   // and a rule that throws loses its own note alone.
   const notes = [];
-  const context = { cwd: typeof input.cwd === 'string' ? input.cwd : process.cwd(), env: process.env, input, startedAt: performance.timeOrigin + start, note: (text) => notes.push(text) };
+  const cwd = typeof input.cwd === 'string' ? input.cwd : process.cwd();
+  // `project`: the project at the call's folder, opened once for the rules that read that folder (as hook-agent-gates.mjs
+  // reads at most once a call), null for no project. It is opened when a rule first asks, so a command an earlier rule
+  // blocks pays no read for it. A read that throws gives undefined, so each of those rules opens its own and keeps its
+  // own failure handling. main-checkout and push-first open their own, at the folder they judge.
+  let opened;
+  const context = {
+    cwd,
+    env: process.env,
+    input,
+    startedAt: performance.timeOrigin + start,
+    note: (text) => notes.push(text),
+    get project() {
+      opened ??= { value: openOnce(cwd) };
+      return opened.value;
+    },
+  };
   for (const [name, rule] of RULES) {
     // A rule that throws lets the command through that rule alone: the later rules still run.
     let reason = null;
@@ -124,6 +142,15 @@ async function body(input, { start = 0 } = {}) {
     if (reason) await block(input, name, reason);
   }
   if (notes.length) print(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: notes.join('\n') } }));
+}
+
+// The project at `cwd` for context.project, or undefined when the read throws.
+function openOnce(cwd) {
+  try {
+    return findProject(cwd);
+  } catch {
+    return undefined;
+  }
 }
 
 export const handle = withAttemptWarning('PreToolUse', body);

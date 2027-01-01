@@ -4,15 +4,20 @@
 //   aidrian plan set FILE --plan in-progress|complete|blocked
 //   aidrian plan record FILE --by WHO (--text TEXT | --text-file FILE)
 //   aidrian plan marks FILE
+//   aidrian plan adopt FILE
 //
 // `set` changes one slice's `status` line, and with `--note` adds to its `notes` field, or the frontmatter's `status`. `record`
 // appends one dated entry to `## Revision history`. Neither touches another byte: the edit works on the plan's own text,
 // and never writes YAML again. What a slice must do is planning-agent's, and so are the statuses `ready` and
 // `open-questions`, which say a plan is decision-complete, and every plan git tracks.
-// Exit 0 prints the lines it changed, old and new, and records the session the host names as one that marked the plan
+// For `set` and `record`, exit 0 prints the lines it changed, old and new, and records the session the host names as one that marked the plan
 // (markSession), which never changes the plan, the output, or the exit status, then warns on stderr of the other
 // sessions that marked the plan recently (warnOthers), which changes neither either. `marks` prints that warning on
-// stdout, and takes no lock and writes nothing. Exit 2 gives the reason, and writes nothing. An unknown option, an
+// stdout, and takes no lock and writes nothing. `adopt` changes no byte of the plan and takes no lock: it only records
+// the session's mark, as a session resuming a handoff brief does for the plan the brief names, so the plan's progress
+// shows before its first `set`, then warns as `set` does. It refuses a file and an operand as the others do; with no
+// session the host names, or a record refused or not written, it exits 1 with one line, since the record is all it
+// does (adoptPlan). Exit 2 gives the reason, and writes nothing. An unknown option, an
 // invalid config.json, a plan another process keeps locked, or a write the system refuses exits 1, and leaves the plan
 // as it was. docs/project-folder.md#marking-a-plan has the rules. Which plan a session no Human attends may edit is the
 // write guard's to judge, before the command runs (unattended-shell.mjs planTarget).
@@ -32,7 +37,7 @@ import { LOCKED, withLocks } from './jsonl.mjs';
 import { fenceOf, LIST_ITEM } from './markdown-sections.mjs';
 import { apply, EMPTY, fieldAt, lineEnd, oneLineValue, outline, ownBlock, refuse, REFUSED, sectionEnd, sliceName, slices, SLICE_STATUSES, statusOf, uncommented } from './plan-file.mjs';
 import { projectAt, projectCheckouts, stateDir } from './project.mjs';
-import { OTHER_MARK_WINDOW_MS, otherMarks, recordPlanMark, SESSION_FOLDERS } from './session-plan-marks.mjs';
+import { isPlanRow, OTHER_MARK_WINDOW_MS, otherMarks, recordPlanMark, SESSION_FOLDERS } from './session-plan-marks.mjs';
 import { usageLines } from './usage.mjs';
 
 // Without `ready` and `open-questions`: they say the plan is decision-complete, which planning-agent alone asserts.
@@ -45,13 +50,15 @@ const ACTIONS = {
   record: { options: { project: word, by: word, text: word, 'text-file': word }, edit: recordEdit },
   // Reads alone: no edit, so no lock, and no mark.
   marks: { options: { project: word }, edit: null },
+  // No edit and no lock either: the session's mark alone.
+  adopt: { options: { project: word }, edit: null },
 };
 
 export const commands = {
   plan: {
     usage: `set FILE SLICE ${SLICE_STATUSES.join('|')} [--note TEXT] [--project DIR] | set FILE --plan ${PLAN_STATUSES.join('|')} [--project DIR] ` +
-      '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR] | marks FILE [--project DIR]',
-    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is; marks names the other sessions that marked the plan recently, and refuses nothing',
+      '| record FILE --by WHO (--text TEXT | --text-file FILE) [--project DIR] | adopt FILE [--project DIR] | marks FILE [--project DIR]',
+    about: 'mark a slice or a local plan with its status, or record an outcome that changes no slice in its revision history; --note adds to the notes a slice has, and an empty one clears them; any other line stays as it is; marks names the other sessions that marked the plan recently, and refuses nothing; adopt records this session as one working on the plan and changes no byte of it',
     run: planCommand,
   },
 };
@@ -69,6 +76,7 @@ export function planCommand([action, ...args]) {
     const config = commandConfig(project);
     const state = stateDir(project, { config });
     const file = planFile(given, state);
+    if (action === 'adopt') return adoptPlan(project, config, state, file);
     if (edit === null) return showMarks(project, config, state, file);
     const changes = change(file, make);
     console.log(visible([file, ...(changes.length ? changes.flatMap(shown) : ['nothing to change: the plan holds that already'])]));
@@ -92,14 +100,30 @@ export function planCommand([action, ...args]) {
 function markSession(project, state, file) {
   const session = hostSession();
   if (session === null) return null;
-  let written = false;
-  try {
-    written = recordPlanMark({ state, checkouts: projectCheckouts(project), session, plan: path.basename(file) });
-  } catch {
-    // Written stays false.
-  }
-  if (!written) console.error(visible([`the plan is marked, and not recorded for session ${session}: this shell cannot write the session's folder under ${state}`]));
+  const failed = recordMark(project, state, file, session);
+  if (failed) console.error(visible([`the plan is marked, and not recorded for session ${session}: ${failed}`]));
   return session;
+}
+
+// Records the mark of `session` on the plan `file`, the one writer `set`, `record`, and `adopt` share. Returns null
+// once the record holds it, else which read or write refused it, in words: recordPlanMark says only whether it holds
+// the mark, so the two reads it can fail on are taken first and named apart from the write. Never throws.
+function recordMark(project, state, file, session) {
+  const plan = path.basename(file);
+  if (!isPlanRow({ at: new Date().toISOString(), kind: 'plan', plan })) return 'the session record takes no plan of this file name';
+  let checkouts = null;
+  try {
+    checkouts = projectCheckouts(project);
+  } catch {
+    // Stays null, and is said below.
+  }
+  if (!Array.isArray(checkouts)) return 'git could not list the checkouts of the project';
+  try {
+    if (recordPlanMark({ state, checkouts, session, plan })) return null;
+  } catch {
+    // Said below, as the write that failed.
+  }
+  return `this shell cannot write the session's folder under ${state}`;
 }
 
 // The session the host names to this shell when it passes SESSION_ID, else null, also when the adapter throws.
@@ -152,6 +176,25 @@ function showMarks(project, config, state, file) {
     return 1;
   }
   console.log(visible(lines.length ? lines : [`no other session marked this plan within ${WINDOW}`]));
+  return 0;
+}
+
+// `aidrian plan adopt`: the record markSession writes, through the same recordMark, then the warning `set` gives, and
+// nothing else. Recording is the whole command, so a shell whose host names no session, and a record refused or not
+// written, each exit 1 with one line naming which, rather than passing for a mark.
+function adoptPlan(project, config, state, file) {
+  const session = hostSession();
+  if (session === null) {
+    console.error(visible([`${file}: not adopted: the host names no session to this shell`]));
+    return 1;
+  }
+  const failed = recordMark(project, state, file, session);
+  if (failed) {
+    console.error(visible([`${file}: not adopted for session ${session}: ${failed}`]));
+    return 1;
+  }
+  console.log(visible([file, `adopted for session ${session}`]));
+  warnOthers(project, config, state, file, session);
   return 0;
 }
 

@@ -80,6 +80,10 @@ number it names. When a person typed the resume, the next brief carries `Chain: 
    Report anything surprising in two to five lines before you go on: commits beyond Done, unexplained changes,
    a pull request that merged or closed. Surprises do not stop you; ignoring them does.
    Rerun a verification command from the brief before you rely on its outcome.
+   On a typed resume whose brief names a local plan in `<state>/plans/`, run `env -C <wt> aidrian plan adopt <plan>`
+   once, the plan by its absolute path, each path safely quoted as one argument.
+   Nothing links this session to the one that marked it, so without the mark the plan's progress does not show for
+   this session until its first `aidrian plan set`. It changes no byte of the plan.
 4. **Continue at Next steps, step 1.** Keep the Decisions locked, read the Key paths before you edit them,
    and read the Open risks and questions before the step each bears on.
    A brief without Still running or Open risks and questions has nothing of either to take.

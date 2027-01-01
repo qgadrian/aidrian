@@ -92,8 +92,8 @@ number it names. When a person typed the resume, the next brief carries `Chain: 
    is two folders above this skill's folder: the session stops once the turn ends, with its servers, and the host keeps
    its conversation. Run it bare, as its own lone call, from any folder: no `env -C <worktree>`, no other prefix.
    A bare `aidrian`, any other path, or any prefix stops nothing. On `end: stays`, its `reason:` line says why
-   the session stays open. When that reason is `this host cannot end a session from inside it`, or the command
-   exits with an error, end the final report with `Done: this session's work ended with no handoff; it stays open until closed.`
+   the session stays open. On `this host cannot end a session from inside it`, or an error,
+   end the final report with `Done: this session's work ended with no handoff; it stays open until closed.`
 
 ## Rules
 

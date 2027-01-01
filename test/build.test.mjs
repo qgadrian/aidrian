@@ -502,5 +502,5 @@ test('a hooks.json command the bridge cannot run without a shell fails the route
   const prompt = scratchHooks(t, { Stop: [{ hooks: [{ type: 'prompt', command: NODE('hook-stop'), timeout: 5 }] }] });
   assert.throws(() => renderRoutes(prompt), /Stop hook .*: type must be "command"/);
   const badMatcher = scratchHooks(t, { PreToolUse: [{ matcher: 'mcp__(', hooks: [hook(NODE('hook-x'))] }] });
-  assert.throws(() => renderRoutes(badMatcher), /PreToolUse: Invalid regular expression/);
+  assert.throws(() => renderRoutes(badMatcher), /PreToolUse: matcher "mcp__\(" is no regular expression this host can compile$/);
 });

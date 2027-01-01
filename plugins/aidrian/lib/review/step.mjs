@@ -166,7 +166,7 @@ export async function prepareStep(s) {
   const closing = closingSwitch({ project, committed, forge, repo, url: info.url, base: info.baseRefName });
   // The proportion stop's consent (run.mjs proportionStop): full autonomy, or the team's github.autoMerge.allow, read
   // only once a step asks it.
-  const consent = stopConsent({ project, forge, repo, url: info.url, base: info.baseRefName });
+  const consent = stopConsent({ project, forge, repo, url: info.url, base: info.baseRefName, pr: n });
 
   // The config in force, and what in the change touches how the project is reviewed.
   // The head's review config is read from the head commit, not this checkout, which may be on another branch; only

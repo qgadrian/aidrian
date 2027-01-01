@@ -73,13 +73,20 @@ test('a first head that was part of the change splits nothing: the rest pushed l
   assert.deepEqual(second.proportion.stop.overflow, []);
 });
 
-test('overflowBase: every first file, ignored ones too, both paths of a rename, and none for a partial first head', (t) => {
+test('overflowBase: every first file, ignored ones too, a whole-file rename, and none once a fix removed a first file\'s line', (t) => {
   const base = (files) => overflowBase({ stopFiles: () => files });
-  assert.deepEqual(base({ firstAll: ['a', 'gen/x'], nowAll: ['a', 'gen/x', 'o'], moved: [] }), ['a', 'gen/x']);
-  assert.deepEqual(base({ firstAll: ['a'], nowAll: ['b'], moved: [['a', 'b']] }), ['a', 'b']);
-  assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'b', 'c'], moved: [] }), null, 'more new files than first ones');
-  for (const missing of [{ firstAll: null }, { nowAll: null }, { moved: null }, { firstAll: [] }]) {
-    assert.equal(base({ firstAll: ['a'], nowAll: ['a'], moved: [], ...missing }), null, JSON.stringify(missing));
+  const same = (file, removed = 0) => ({ from: file, to: file, removed });
+  assert.deepEqual(base({ firstAll: ['a', 'gen/x'], nowAll: ['a', 'gen/x', 'o'], fixed: [same('a'), same('o')] }), ['a', 'gen/x']);
+  assert.deepEqual(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0 }] }), ['a', 'b']);
+  assert.deepEqual(base({ firstAll: ['a'], nowAll: ['a', 'o'], fixed: [same('o', 4)] }), ['a'], 'a line removed from a file the fixes brought in');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'b', 'c'], fixed: [] }), null, 'more new files than first ones');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['a', 'o'], fixed: [same('a', 1), same('o')] }), null, 'a fix removed a line from a first file');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 2 }] }), null, 'a rename that lost lines');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [same('a', null)] }), null, 'a binary first file');
+  assert.equal(base({ firstAll: ['a', 'b'], nowAll: ['b'], fixed: [{ from: 'a', to: 'b', removed: 0 }] }), null, 'a first file renamed onto another');
+  assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [{ from: 'o', to: 'a', removed: 0 }] }), null, 'a file renamed onto a first file');
+  for (const missing of [{ firstAll: null }, { nowAll: null }, { fixed: null }, { firstAll: [] }, { fixed: [{ from: 'a' }] }]) {
+    assert.equal(base({ firstAll: ['a'], nowAll: ['a'], fixed: [], ...missing }), null, JSON.stringify(missing));
   }
   assert.equal(overflowBase({ originalFiles: ['a'] }), null, 'a history that cannot read them');
   // process-proof: the history reads the first change's files from git, a file review.ignore lists among them.
@@ -109,7 +116,7 @@ test('a later stage that blocks on a finding and a flow rebuilds the split, so i
   const s = {
     head: 'h2', map: {}, consent: () => ({ on: true }),
     state: { rounds: [{ head: 'h1' }, { head: 'h2' }], passes: {}, index: {} },
-    planHistory: () => ({ rounds: [at(1, { added: 30, code_added: 30, removed: 0, files: ['src/app.js'] }), at(2, null)], originalFiles: ['src/app.js'], originalCodeAdded: 40, stopFiles: () => ({ firstAll: ['src/app.js'], nowAll: ['src/app.js', 'src/other.js'], moved: [] }) }),
+    planHistory: () => ({ rounds: [at(1, { added: 30, code_added: 30, removed: 0, files: ['src/app.js'] }), at(2, null)], originalFiles: ['src/app.js'], originalCodeAdded: 40, stopFiles: () => ({ firstAll: ['src/app.js'], nowAll: ['src/app.js', 'src/other.js'], fixed: [] }) }),
   };
   assert.equal(await proportionStop(s, { open: [entry(f('R2-1', 'src/other.js'))] }), true, 'the first stage is all overflow');
   assert.equal(await proportionStop(s, { open: [entry(f('R2-2', 'src/app.js'))], flows: [{ flow: 'booking' }] }), false);

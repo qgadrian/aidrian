@@ -348,7 +348,8 @@ function unfiledSplit(s, split, why) {
 // so no later cap inherits the mark. The record it would leave is first held to the round cap floor's own reading
 // (round-cap-filed.mjs fileableAtCap): where that floor could not file it, as when a slice and the cross-cutting pass
 // name one mistake by two ids or the cause cannot list every finding, the round stays `fix_required`, every finding
-// to fix, and `proportion.stop.unfiled` says why.
+// to fix, and `proportion.stop.unfiled` says why. So it stays where the review bot's verdict on the head, read from
+// the forge as the filing reads it (extension.mjs stopConsent botBlocks), refuses the filing and no wait would clear it.
 async function proportionCap(s, extra) {
   const { state, head } = s;
   noteFindings(s, extra);
@@ -360,12 +361,16 @@ async function proportionCap(s, extra) {
   answerRequests(s);
   const { fileableAtCap } = await import('./round-cap-filed.mjs');
   const trial = fileableAtCap({ ...state, outcome: { ...(state.outcome ?? {}), status: 'round_limit', head, cap: cause } }, head);
-  if (!trial.ok) {
+  // The review bot's verdict on the head, as the filing reads it: one no wait clears refuses the filing, so the fix
+  // route stays; one still pending keeps the stop, whose merge gate waits for it.
+  let blocked = trial.ok ? null : trial.why;
+  blocked ??= typeof s.consent?.botBlocks === 'function' ? s.consent.botBlocks(head) : 'the review bot\'s verdict cannot be read';
+  if (blocked) {
     if (round) {
       if (kept) round.cap = kept.cap;
       else delete round.cap;
     }
-    unfiledSplit(s, s.proportionSplit ?? { overflow: [], fix: [], unnamed: 0 }, trial.why);
+    unfiledSplit(s, s.proportionSplit ?? { overflow: [], fix: [], unnamed: 0 }, blocked);
     return finish(s, 'fix_required', extra);
   }
   const reading = s.proportionRead;

@@ -1,8 +1,8 @@
 // Where the proportion stop (plugins/aidrian/lib/review/proportion.mjs, docs/review.md#the-proportion-stop) cannot
 // prove a filing would take the overflow, it keeps the fix route, every finding in `proportion.stop.fix` and the reason
-// as `unfiled`, never a stop: a consent read that failed, a review bot that is not set, and code moved out of a first
-// file that keeps a stub at its old path. And a bot review the Human asked for, answered on the stop's head, is credited
-// before the stop asks the round cap floor. review-proportion-scope.test.mjs tests the rest of where it holds back.
+// as `unfiled`, never a stop: a consent read that failed, and a review bot that is not set. And a bot review the Human
+// asked for, answered on the stop's head, is credited before the stop asks the round cap floor.
+// review-proportion-moved.test.mjs tests moved code and the bot's verdict, review-proportion-scope.test.mjs the rest.
 import '../scripts/test-state.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -10,27 +10,12 @@ import test from 'node:test';
 import { stopConsent } from '../plugins/aidrian/lib/review/extension.mjs';
 import { recordPending } from '../plugins/aidrian/lib/review/pending.mjs';
 import { readLocalState } from '../plugins/aidrian/lib/review/state.mjs';
-import { grown, src, outside, stopRepo, twoRounds } from './review-proportion-fixture.mjs';
+import { grown, outside, stopRepo, twoRounds } from './review-proportion-fixture.mjs';
 import { finding, found, scripted } from './review-run-fixture.mjs';
 
 const AUTO_MERGE = { version: 1, github: { maxReviewRounds: 6, extraRounds: 'off', autoMerge: { allow: true } } };
 const NO_BOT = { ...AUTO_MERGE, github: { ...AUTO_MERGE.github, reviewer: 'none' } };
 const URL = 'https://github.com/o/r/pull/7';
-
-test('a first file whose code a fix moved out, leaving a stub at its old path, stays a first file: its finding is fixed', async (t) => {
-  // process-proof: git's copy detection between the first reviewed head and the pushed one.
-  const r = stopRepo(t);
-  const seen = scripted(found(finding), found(outside({ file: 'src/main.js' })));
-  await r.step({ exec: seen.exec });
-  // The code moves to src/main.js and grows past half of the change; src/app.js keeps a re-export. `git diff -M` reads
-  // that as a modified file and an added one, so only copy detection pairs them.
-  r.write('src/main.js', `${src(2)}${'//\n'.repeat(45)}`);
-  r.write('src/app.js', "export * from './main.js';\n");
-  r.commit();
-  const second = await r.step({ exec: seen.exec });
-  assert.equal(second.status, 'fix_required', JSON.stringify(second.proportion_stop ?? null));
-  assert.deepEqual(second.proportion.stop.overflow, []);
-});
 
 test('with no review bot set, the stop keeps the fix route and says why, since no filing stands without the bot', async (t) => {
   const r = stopRepo(t, { local: 'off', config: NO_BOT });

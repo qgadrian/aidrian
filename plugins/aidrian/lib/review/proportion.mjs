@@ -97,19 +97,28 @@ export function proportionOf(s, history = null) {
   };
 }
 
-// The files a finding must sit outside to be overflow, from the round history's `stopFiles()` (buildHistory): every file the pull
-// request changed at its first round, the files review.ignore lists included, with both paths of every rename git
-// finds from that head to now that touches one of them, so a first file moved later stays a first file. Null, so the
-// stop files nothing, when git cannot tell any of it, or when the first head was not the whole change: the files the
-// pull request changes now outside that set outnumber the set, as when round 1 reviewed a part of the change and the
-// rest was pushed after. The stop bounds what the fixes added, never the change's own first scope.
+// The files a finding must sit outside to be overflow, from the round history's `stopFiles()` (buildHistory): every file
+// the pull request changed at its first round, the files review.ignore lists included, and the new path of a first
+// file a fix renamed whole. Null, so the stop files nothing, when git cannot tell any of it; when a fix removed a line
+// from a first file, or replaced one with another file, since its code may then have moved anywhere, into a file that
+// exists already too, and no reading of git's can say where; or when the first head was not the whole change: the
+// files the pull request changes now outside that set outnumber the first files, as when round 1 reviewed a part of
+// the change and the rest was pushed after. The stop bounds what the fixes added, never the change's own first scope.
 export function overflowBase(history) {
-  const { firstAll = null, nowAll = null, moved = null } = (typeof history?.stopFiles === 'function' ? history.stopFiles() : null) ?? {};
-  if (!Array.isArray(firstAll) || !firstAll.length || !Array.isArray(nowAll) || !Array.isArray(moved)) return null;
+  const { firstAll = null, nowAll = null, fixed = null } = (typeof history?.stopFiles === 'function' ? history.stopFiles() : null) ?? {};
+  if (!Array.isArray(firstAll) || !firstAll.length || !Array.isArray(nowAll) || !Array.isArray(fixed)) return null;
+  const first = new Set(firstAll);
   const base = new Set(firstAll);
-  for (const pair of moved) {
-    if (!Array.isArray(pair) || pair.length !== 2) return null;
-    if (base.has(pair[0]) || base.has(pair[1])) pair.forEach((file) => base.add(file));
+  for (const change of fixed) {
+    if (typeof change?.from !== 'string' || typeof change.to !== 'string') return null;
+    if (!first.has(change.from) && !first.has(change.to)) continue;
+    // A binary first file counts no lines (`removed` null): what it lost cannot be told.
+    if (change.removed !== 0) return null;
+    if (change.from !== change.to) {
+      // A file renamed onto a first file's path: that file's own text is gone.
+      if (!first.has(change.from) || first.has(change.to)) return null;
+      base.add(change.to);
+    }
   }
   const outside = nowAll.filter((file) => !base.has(file)).length;
   return outside > firstAll.length ? null : [...base];

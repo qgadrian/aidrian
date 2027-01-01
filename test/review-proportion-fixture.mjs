@@ -9,8 +9,9 @@ import { found, finding, repo, scripted } from './review-run-fixture.mjs';
 export const ALLOW = { autonomy: { full: { allow: true } } };
 export const baseConfig = { version: 1, github: { maxReviewRounds: 6, extraRounds: 'off' }, ...ALLOW };
 export const src = (n) => `export const app = ${n};\n${'// pad\n'.repeat(29)}`;
-// A fix past half of what the pull request first added, so round 2 raises `bloating`.
-export const grown = () => `export const app = 2;\n${[...Array(60).keys()].map((i) => `export const n${i} = ${i};`).join('\n')}\n`;
+// A fix past half of what the pull request first added, so round 2 raises `bloating`. It only adds lines: a fix that
+// removes a line from a first file turns the stop's split off (proportion.mjs overflowBase).
+export const grown = () => `${src(2)}${[...Array(60).keys()].map((i) => `export const n${i} = ${i};`).join('\n')}\n`;
 export const outside = (more = {}) => ({ file: 'src/other.js', line: 3, title: 'the other module logs too much', body: 'x', severity: 'medium', ...more });
 export const inside = { file: 'src/app.js', line: 20, title: 'the name reads as a number', body: 'x', severity: 'medium' };
 
@@ -23,6 +24,9 @@ export function stopRepo(t, { local = 'on', config = baseConfig, change = (write
   writeFileSync(path.join(r.dir, '.aidrian.local.json'), JSON.stringify({ autonomy: { full: { enabled: local === 'on' } } }));
   Object.assign(r.forge, {
     repository: () => ({ default_branch: 'main' }),
+    // The review trail the filing reads the bot's verdict from (round-cap-filed.mjs botOf): by default, one where the
+    // bot has not reviewed the head yet, a verdict still pending.
+    reviewTrail: () => ({ head: r.git('rev-parse', 'HEAD'), reviews: [], reviewsComplete: true, comments: [], commentsComplete: true, ...r.trail }),
     contents: (_repo, file) => {
       if (file !== '.aidrian/config.json') throw Object.assign(new Error('gh: Not Found (HTTP 404)'), { stderr: 'gh: Not Found (HTTP 404)' });
       return { type: 'file', encoding: 'base64', content: Buffer.from(JSON.stringify(config)).toString('base64') };

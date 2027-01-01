@@ -35,12 +35,13 @@ import { knownPrefix, runGit } from '../git.mjs';
 import { sessionIdentity } from '../hosts/index.mjs';
 // A cycle (pr-auto-merge.mjs → … → this file), benign while neither uses the other's exports as it loads.
 import { branchPolicies } from '../pr-auto-merge.mjs';
+import { trailPaths } from '../project.mjs';
 // A cycle too (round-cap-filed.mjs → … → this file), benign for the same reason.
-import { NO_BOT_SET, noBotSet } from './round-cap-filed.mjs';
+import { botOf, NO_BOT_SET, noBotSet } from './round-cap-filed.mjs';
 import { givenRepo, hostOf, repoFlag, repoName } from '../remotes.mjs';
 import { readGate, asLanded } from './waiver-stand.mjs';
 import { appendVerdict, JUDGE_ID, unreadRepo, urlRef, USAGE, VERDICT_UNREAD, verdictNext, waiverGate } from './waiver.mjs';
-import { changedFiles, diffLines, mergeBase, renamedPaths, resolve } from './diff.mjs';
+import { changedFiles, cLocale, diffLines, fixChanges, mergeBase, resolve } from './diff.mjs';
 import { holdToBase } from './in-force.mjs';
 import { classify } from './plan.mjs';
 import { postContext, readReading, shellQuote } from './dispatch.mjs';
@@ -102,10 +103,14 @@ export function closingSwitch({ project, committed, forge, repo, url, base }) {
 // (round-cap-filed.mjs botOf). `unfiled` says why the stop is off where the team did not decline it: a read that failed,
 // or no review bot set. The stop then keeps the fix route and names that reason (run.mjs proportionStop); a team
 // that declined gets no `unfiled`, and § Proportion's scope decision stands as before.
-export function stopConsent({ project, forge, repo, url, base }) {
+// The function's `botBlocks(head)` says why the review bot's verdict on `head`, read from pull request `pr`'s review
+// trail as the filing reads it (round-cap-filed.mjs runFileFindings), refuses the filing no wait would clear, or null:
+// a verdict still pending is null, since the merge gate waits for it; a failed read is a reason too.
+export function stopConsent({ project, forge, repo, url, base, pr = null }) {
   let on = null;
+  let read = null;
   const unread = (why) => ({ on: false, why, unfiled: `the stop's consent could not be read (${why}), so nothing is filed; a later step may read it` });
-  return () => (on ??= (() => {
+  const consent = () => (on ??= (() => {
     try {
       const host = hostOf(url);
       const prefix = knownPrefix(project.root);
@@ -115,11 +120,24 @@ export function stopConsent({ project, forge, repo, url, base }) {
       const consent = residualConsent({ autonomy: resolveFullAutonomy({ project, policies, base }), policies, base });
       if (!consent.on) return consent.unread ? unread(consent.why) : { on: false, why: consent.why };
       if (noBotSet(policies)) return { on: false, why: NO_BOT_SET, unfiled: `${NO_BOT_SET}, so the overflow cannot be filed` };
+      read = { host, prefix, policies };
       return { on: true, why: consent.why };
     } catch (error) {
       return unread(String(error?.message ?? error).split('\n')[0]);
     }
   })());
+  consent.botBlocks = (head) => {
+    const answer = consent();
+    if (!answer.on) return answer.unfiled ?? answer.why;
+    try {
+      if (!Number.isSafeInteger(pr)) return 'the pull request\'s number is not known, so the review bot\'s verdict cannot be read';
+      const bot = botOf(read.policies, forge.reviewTrail(repo, pr, { host: read.host, paths: trailPaths(read.prefix) }), head);
+      return bot && bot.kind !== 'pending' ? `the review bot's verdict refuses the filing: ${bot.why}` : null;
+    } catch (error) {
+      return `the review bot's verdict could not be read (${String(error?.message ?? error).split('\n')[0]}), so nothing is filed; a later step may read it`;
+    }
+  };
+  return consent;
 }
 
 // Grants the closing round on `entry`, the check at the cap, for `head`: only where no round reviewed `head` and the cap
@@ -281,10 +299,16 @@ export function buildHistory({ root, rounds, baseTip, head, review = {} }) {
   const current = now && tip ? attempt(() => kept(changedFiles(root, mergeBase(root, tip, now), now))) : null;
   // What the proportion stop reads (proportion.mjs overflowBase), read from git only when it asks, once, each part null
   // when git cannot tell: `firstAll` and `nowAll`, every file the pull request changed at its first round and changes
-  // now, the files review.ignore lists included, and `moved`, the renames git finds from that first head to now.
-  const names = (ref) => (ref && tip ? attempt(() => changedFiles(root, mergeBase(root, tip, ref), ref).map((change) => change.file)) : null);
+  // now, the files review.ignore lists included, and `fixed`, what the fixes did to each file from that first head to
+  // now (diff.mjs fixChanges). Every read runs under the C locale and reads machine output (diff.mjs cLocale).
   let stop = null;
-  const stopFiles = () => (stop ??= { firstAll: names(first), nowAll: names(now), moved: first && now ? attempt(() => renamedPaths(root, first, now)) : null });
+  const stopFiles = () => (stop ??= (() => {
+    const c = cLocale();
+    const sha = (ref) => (ref ? resolve(root, ref, c) : null);
+    const [from, to, base] = [sha(rounds[0]?.head), sha(head), sha(baseTip)];
+    const names = (ref) => (ref && base ? attempt(() => changedFiles(root, mergeBase(root, base, ref, c), ref, c).map((change) => change.file)) : null);
+    return { firstAll: names(from), nowAll: names(to), fixed: from && to ? attempt(() => fixChanges(root, from, to)) : null };
+  })());
   // The pull request's own added lines at one head, per file.
   const own = new Map();
   const ownAdded = (sha) => {

@@ -375,7 +375,8 @@ export const latestBotSignal = ({ reviews, reviewComments, issueComments = [], r
   const objected = (sha) => reviews.some((r) => r.user?.login === reviewer && typeof r.commit_id === 'string' && sameCommit(r.commit_id, sha) && (r.state !== 'APPROVED' || inlineOf(reviewComments, r).length > 0));
   // A review of the bot's, of any commit, that is no approval and has no inline comment: a finding it holds lives in its
   // body, which no thread answers, so resolved threads cannot read over a card that still says a finding is unresolved.
-  const unthreaded = reviews.some((r) => r.user?.login === reviewer && r.state !== 'APPROVED' && inlineOf(reviewComments, r).length === 0);
+  // A dismissed one holds nothing: a push never clears it from the history (`objected` still reads one of the head).
+  const unthreaded = reviews.some((r) => r.user?.login === reviewer && !['APPROVED', 'DISMISSED'].includes(r.state) && inlineOf(reviewComments, r).length === 0);
   const answered = card !== null && recordsFinding(card) && securityDone(cardState(newestCard(issueComments, reviewer).body).security_review)
     && isCleanReceipt(comment.body) && !objected(card.commit_sha) && !(card.has_unresolved_findings === true && unthreaded);
   const settled = answered && threadsResolved(threads, reviewComments, reviewer, card.has_unresolved_findings === true);

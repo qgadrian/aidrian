@@ -96,9 +96,10 @@ crosses them.
   resolved, or they could not be read. Check that each finding is fixed in a pushed commit or accepted, reply, and
   resolve its thread, then run the step again: it reads the threads again and needs no push. Never resolve a thread
   whose finding still stands. A card that still reads a finding unresolved also needs one bot thread resolved: when
-  the bot's threads are only open ones, answer and resolve them as above; when the bot opened none, its finding lives in
-  its review body, so fix it and push. On such a card, a bot review that is no approval and has no inline comment holds
-  the head without `threads_open`, and its finding is fixed the same way.
+  the bot's threads are only open ones, answer and resolve them as above. When no review and no thread of the bot's was
+  read at all, nothing shows a finding to fix: read the bot's card and answers on the pull request again before any push.
+  On such a card, a bot review that is neither an approval nor dismissed and has no inline comment holds the head
+  without `threads_open`: its finding lives in its body, so fix it and push.
   After the Human chose a fallback for the bot's usage limit on that head, neither is read again: only a new commit clears it.
 - `flows[]`: flows not signed off: `violated` invariants are findings to fix; `unverified` need a verdict with evidence.
   A `disputed` invariant has a `violated` verdict and another reviewer's `holds` or `not_affected` with evidence.

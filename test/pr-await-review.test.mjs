@@ -1512,6 +1512,9 @@ test('latestBotSignal: a clean receipt beside a card written before its threads 
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('COMMENTED')), [undefined, undefined, true, undefined, head], 'a body-only review after a resolved thread');
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('CHANGES_REQUESTED')), [undefined, undefined, true, undefined, head], 'a body-only request for changes');
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('APPROVED')), [true, true, undefined, undefined, head], 'an approval of an earlier head');
+  // A dismissed review of an earlier head stays in the history through every push, so it holds nothing; one of the head
+  // is an objection, as the dismissal case of the settled-answer test reads.
+  assert.deepEqual(read(() => [threadBy(BOT_NAME, true)], middle('DISMISSED')), [true, true, undefined, undefined, head], 'a dismissed review of an earlier head');
   // A review of the head by the bot with an inline comment is a finding of this run, whatever its thread says.
   const onHead = { reviews: [{ id: 6, user: BOT, submitted_at: T(6), commit_id: head, state: 'COMMENTED' }], reviewComments: [{ id: 61, user: BOT, pull_request_review_id: 5 }, { id: 64, user: BOT, pull_request_review_id: 6 }] };
   assert.deepEqual(read(() => [threadBy(BOT_NAME, true), threadBy(BOT_NAME, true, 64)], onHead), [undefined, undefined, true, undefined, head], 'an inline comment on the head, its thread resolved');

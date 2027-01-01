@@ -38,7 +38,7 @@ import { holdsMerge, isClosed, isFindingId, isMint, listOf, normalizeFindings, r
 import { keepHuman, keepStandIns, keepWork, reconcilePasses, sameReview } from './record-merge.mjs';
 import { escapeLines, fillWithheld, findingsTable, flagName, isPostId, isPrivate, JUDGE_RULING, NO_JUDGE, plainChecker, postedCopy, SESSION_VERDICT, untextedBlocking, WITHHELD } from './publish.mjs';
 import { summaryLines as quotaLines } from './quota.mjs';
-import { ruledLines } from './settled.mjs';
+import { preExistingLines, ruledLines } from './settled.mjs';
 import { splitPasses } from './split.mjs';
 
 export const SUMMARY_MARKER = '<!-- aidrian-review-summary -->';
@@ -1170,7 +1170,7 @@ function assemble({ header, planLines, flowLines, outsideHead }, state, post) {
   lines.push(...outsideLines(copy, outsideHead, open));
   // The secondary sections fold into one Details block. GitHub renders the Markdown inside it only after a blank line,
   // and each section starts with one. No reader parses where they sit: refreshSummary reads only the plan-fed lines.
-  const details = [...quotaLines(copy), ...ruledLines(copy), ...carriedLines(copy), ...extensionLines(copy), ...waiverLines(copy), ...delegationLines(copy)];
+  const details = [...quotaLines(copy), ...ruledLines(copy), ...preExistingLines(copy), ...carriedLines(copy), ...extensionLines(copy), ...waiverLines(copy), ...delegationLines(copy)];
   const overrides = [...(Array.isArray(copy.overrides) ? copy.overrides : []), ...(open ? [] : overruleLines(copy))];
   if (overrides.length) details.push('', OVERRIDES_HEADING, ...overrides.map((each) => `- ${clip(each)}`));
   details.push('', CITATION_LINE);

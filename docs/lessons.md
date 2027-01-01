@@ -259,8 +259,15 @@ A signal with target `plugin` lands in the [plugin's inbox](#the-plugins-inbox).
   The tracker write guard's [refusal of a write with no read yet](config.md#how-a-write-is-judged) counts once at most, at the session's end,
   and only when no read was recorded, so a batch of first writes never fires this, and a session stuck on that refusal files no lesson by itself.
   With `telemetry.enabled` or `telemetry.hookDenies` off, such a session leaves no row either, though the agent still sees each refusal.
-- **`aidrian pr await-review --request` stops at the round limit**, config.json `github.maxReviewRounds`.
-  Key `review-rounds`; P2, `project`.
+- **`aidrian pr await-review --request` or `aidrian pr review` stops at the round limit while the last round still had open work**,
+  config.json `github.maxReviewRounds`. Key `review-rounds`; P2, `project`.
+  Open work is an open or uncounted finding, a failing check, a removed test, a flow whose invariants are not all held,
+  or a review bot answer that was not clean; an approving bot review with no inline comment is clean.
+  A last round that came back clean records nothing, though the command still stops with `round_limit` and exit 4.
+  After a push, `aidrian pr review` reads the current head's cap evidence, such as a deleted flow test or an attest on
+  that head, not only the last reviewed round's. A carried bot cap there has lost the bot's clean answer, so a plan that
+  hits its own cap before asking the bot files the lesson even for a round the bot answered clean; a cause rebuilt for
+  a round an older plugin kept none for holds no flow evidence, so a violated invariant there is not counted.
   It stays quiet: it fires once per pull request and round count, and a re-run at the same count adds nothing.
 - **A tool runs on a server the [tracker](config.md#tracker) lists name, and neither list names the tool.**
   Key `tracker-unlisted:<tool>`; P2, `gap`; target `project`.

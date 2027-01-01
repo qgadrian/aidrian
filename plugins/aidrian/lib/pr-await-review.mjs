@@ -41,7 +41,7 @@
 // when `retry_recommended` is true), 3 blocked_quota, 4 round_limit, 5 review_required, 10 extension_check,
 // 11 extension_ask, 1 error. Read-only except the
 // --request comment and,
-// at round_limit, a lesson in the local lesson inbox (lib/lesson-signals.mjs). With no review bot (config.json
+// at round_limit when the bot's last answer was not clean, a lesson in the local lesson inbox (lib/lesson-signals.mjs). With no review bot (config.json
 // `github.reviewer` null or "none", or `--reviewer none`) it ends at once as `no_reviewer`: it runs no gh, posts nothing,
 // and waits for nothing.
 // The default timeout is 840 s: a foreground Claude Code Bash call stops at 900 s, gh calls included.
@@ -715,8 +715,16 @@ async function botRevalidate({ project, config, forge, base, record, reviewer, e
   return true;
 }
 
+// Whether a bot answer (latestBotSignal) leaves nothing open: a 👍, a clean comment, or an approving review with no
+// inline comment, as the bot history reads it (extension.mjs botRounds). The review stage records a pass by it (stages.mjs recordBot).
+export const cleanBotAnswer = (signal) => signal?.kind === 'thumbs_up' || (signal?.kind === 'comment' && signal.clean === true)
+  || (signal?.kind === 'review' && signal.state === 'APPROVED' && !(signal.line_comments >= 1));
+
+// Whether the bot's last answer may still hold work: anything but a clean one, no answer at all included.
+export const lastBotRoundOpen = (signal) => !cleanBotAnswer(signal);
+
 // The CLI body: prints the result JSON and returns its exit code; a usage or gh error prints one line and returns 1.
-// At round_limit, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.
+// At round_limit after a last bot round that was not clean, `project` gets a lesson; `deps` replaces awaitReview's forge, clock, and sleep, and `env`, in tests.
 export async function runAwaitReview(args, config, project = null, deps = {}) {
   try {
     const gate = project && config.github.reviewGate.enabled ? await reviewGate(project, config) : null;
@@ -816,7 +824,7 @@ export async function runAwaitReview(args, config, project = null, deps = {}) {
       if (result.requested) markRequestsSent(project, result.pr, result.head_sha ?? null, result.repo);
       if (ANSWERED.has(result.status) && result.head_sha) answerOwed(project, result.pr, 'request', { head: result.head_sha, by: result.reviewer ?? 'bot', repo: result.repo });
     }
-    if (result.status === 'round_limit' && project) {
+    if (result.status === 'round_limit' && project && lastBotRoundOpen(result.signal)) {
       const { recordSignal, roundLimitSignal } = await import('./lesson-signals.mjs');
       const where = sessionIdentity();
       const signal = roundLimitSignal({ repo: result.repo, pr: result.pr, maxRounds: result.max_rounds, rounds: result.codex_rounds, ...where });

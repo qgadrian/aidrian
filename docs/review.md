@@ -850,13 +850,25 @@ A finding may add `"cites"`, the written project rule it breaks, which turns a `
 checks it ([Finding ids](#finding-ids)), and a mint mark in the file is never read.
 
 A `fix_now` finding recorded `accepted` stops blocking only while the pull request body accepts it too.
+So does a `low` finding the table gives `drop_unless_cited` that cites no rule, recorded `open` or `accepted`, an exec
+reviewer's included, whose disposition is the table's reading on its own axes: it blocks until round N
+([Small gaps](#small-gaps)) unless a line of the body accepts it.
+A low finding that cites a written rule, from any reviewer, an exec reviewer's `cites` included, is never cleared as a dropped low:
+its citation makes it `fix_now`, so a body line clears it only as any `fix_now` finding, once its reviewer recorded it `accepted`.
+An exec reviewer's finding carries no such record, so a body line never clears its cited low.
 Every step of `aidrian pr review` reads the body before it reads any result, and marks such a finding `accepted_by: "residual"`
 while an item of the Accepted residuals section (`github.pullRequest.residuals.section`) names it, every item read.
-An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`.
+An item names it as an [anchored residual](#reviewers) names a raised finding: `<title>: <why>`, or `<title> (<file>): <why>`,
+with the engine's exact title.
 The step takes the mark off once no item names it, and the finding blocks again.
+An exec finding is marked on the step after the one that first records it, which reuses the result on the same head,
+so the step that finds it returns `fix_required`, and the next one, once the body names it, `received`.
+An exec result recorded before the step tagged it `exec` takes no mark until the pass runs again, which a step on the same
+head never makes it do, as it reuses the result: the body line clears it only after the pass reruns on a new head.
 Only a finding of `medium` or `low` severity with no security mark, on a pull request from inside the team, takes the mark.
 A `high` or `critical` finding, one flagged `security`, and a twin of a security finding never do, nor does a `needs_axis`
-one, which is classified first. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
+one, or an exec finding with no `likelihood` or `affects`, which is classified first. A security finding of any severity, low
+included, or a `fix_now` finding not recorded `accepted`, still needs a fix. The mark comes from the step alone: a findings file, a reviewer's output, or a posted copy
 cannot give it, and the blocking test checks severity and security again whatever the record says.
 The summary's findings table shows such a finding as `accepted by a residual line of the body`.
 While the record holds a `medium` one accepted that way, `aidrian pr auto-merge` refuses, and the merge waits for the Human,
@@ -864,7 +876,8 @@ as for a [waiver above low](#reviewers), and no judge's waiver at the round cap 
 A `low` one lets auto-merge through, waived at the cap or not, only while the body at the head, which the gate reads once,
 still names it: a line dropped after the step keeps the merge off until the next step.
 A security mark a twin brings later makes the finding block on the write that brings it: the pass's `open` count follows,
-and its index entry opens.
+and its index entry opens. So does a marked finding that lost `likelihood` or `affects`, as in a posted copy whose text
+check withheld the word, and both hold the merge for the Human, whatever their severity.
 The mark stays until the next step takes it off, so on a write outside a step, such as `aidrian pr attest`,
 auto-merge and a judge's waiver at the round cap keep holding the finding.
 An attest that raises the count notes a finished outcome as `incomplete` (**An attest after a finished review** below).
@@ -879,10 +892,11 @@ settles a repeat as an anchor, only while the body lists it. `aidrian pr attest`
 prints still holds the finding, until the next step.
 
 Each finding then has an outcome in the finding index: `open`; `fixed`, when a pass lists it as fixed; `accepted`, when
-it is accepted and no longer blocks, or repeated as already ruled; or `not_reported`, when the pass it is listed to
-returns a result for the head without it. Only `aidrian pr attest` closes a finding as fixed: a finding left out is
-never read as fixed. Flow results gate the review step; they are not a merge gate by themselves, so protect the branch
-with the checks the review posts.
+it is accepted and no longer blocks, repeated as already ruled, or [outside the change](#findings-outside-the-change);
+or `not_reported`, when the pass it is listed to returns a result for the head without it.
+Only `aidrian pr attest` closes a finding as fixed: a finding left out is never read as fixed.
+Flow results gate the review step; they are not a merge gate by themselves, so protect the branch with the checks the
+review posts.
 
 **An attest after a finished review.** A `received` or `none_needed` outcome holds no pass of its plan with a finding
 open, and `aidrian pr auto-merge` and the [merge guard](hooks.md#merge-guard) trust it without reading a count.
@@ -920,6 +934,61 @@ The attest compares the merged passes with that detached opening support again u
 saving. If a concurrent write changes the completed decision or plan instead, it refuses the write and asks for a
 retry; it cannot safely reconcile new authority. It does not recompute the review, reread judge switches, or delete
 the ruling.
+
+### Findings outside the change
+
+A finding whose file the pull request's own change does not touch is `pre_existing`, unless it is one of those that
+stay blocking below: the step reports it, and it never blocks its pass.
+It never counts in a pass's `open`, in a round's `open` or `findings`, or in the signals the check at the round cap
+reads, so it never causes `fix_required` or `round_limit` alone.
+
+- **The change** is every file the pull request adds, changes, or deletes against the merge base with the base branch's
+  current tip, read from commits (`git diff --no-renames`, so a rename is both paths).
+  After a merge from the base whose resolution the step reviews alone, it is still the whole change, never the merge
+  commit's own edits: a file the pull request changed before the merge stays in it, and a file only the base added is
+  outside it.
+- **Whole files, not lines.** A finding in a changed file stays open whatever its line. A line-range rule would need
+  each hunk read at each head, and a reviewer may rightly flag an untouched line that a changed line now breaks.
+- **Nothing launders a finding.** Every doubt keeps it open. The engine alone sets the flag: it drops any
+  `pre_existing` a reviewer prints, a findings file holds, or a posted copy brings, and classifies again at the start
+  of every step. So a finding attested in a file the change does not touch is classified by the next step, and a
+  result reused from an earlier head opens its finding again once the change touches its file; its pass then runs again.
+  A finding with no file, or a file the engine did not record, such as `./x`, `a/../x`, or an absolute path, stays
+  open. So does one in a file the change deleted, which git does not track at the head, and one in a file deleted and
+  added again with other content. When the change cannot be read, no finding is outside it, and the step result's
+  `pre_existing_error` names the read that failed and git's reason.
+- **A count never hides a finding inside the change.** Once a pass's list holds a finding outside the change, its
+  `open` is never below the listed findings that block. So an attest that gives counts alone over the kept list, and
+  already leaves the outside finding out, is not lowered a second time when the next step flags that finding again.
+  One exception: when such an attest also counts a finding its list does not name as open, the next step can subtract
+  that unlisted blocker, since the floor counts only listed findings. Only a separate gate-level attest, `aidrian pr
+  attest` without `--pass`, still holds the merge then: `attest --pass` records the pass alone and writes no gate-level
+  record, so without one the next step's `received` is what the merge checks read.
+- **Security and medium fixes stay blocking.** A finding marked `security`, one of `high` or `critical` severity, one
+  from a pass the plan holds to the security reviewer, which marks every finding it reports, and one of `medium`
+  severity the table says to fix (`fix_now`) or has not rated (`needs_axis`, or no disposition at all, as an exec
+  reviewer's finding the table did not accept) block wherever their file is.
+  Only a `low` finding, or a `medium` one the table rated and does not say to fix, can be outside the change.
+  A blocking one is fixed or waived by the Human, as everywhere else ([The reviewer's axes](#the-reviewers-axes)).
+  A mark or a `fix_now` that arrives after the step classified a finding, as a security twin's mark or a later round's
+  reading does, makes it block from that write on: its pass counts it open, its index entry opens, and the next step
+  takes the flag off.
+- **Reported.** Every step result that runs the stages carries `pre_existing`, a list of `{ pass, id, title, file,
+  line, severity }`, empty when there is none. The summary comment lists them per pass under **Outside this change
+  (not counted)**. In the finding index the entry is `accepted` with `pre_existing: true`: its row reads
+  `outside this change`. On a public repository the posted copy drops `pre_existing` from pass findings and index
+  entries, so the public summary has no such section and shows the entry as plainly `accepted`; the local record and a
+  private copy keep it, and a handover on another machine that misreads it refuses.
+  It gets no inline thread, since only a blocking finding does; a thread an earlier head gave it is answered
+  `Outside this pull request's change.` and resolved.
+  Accepted is no closed state, so a later head that changes the file opens the entry, and any such thread, again.
+
+A finding accepted above low by the table keeps its hold on the merge for the Human wherever its file is
+([The reviewer's axes](#the-reviewers-axes)). Rulings, carried rulings, the review bot's count, and a flow's violated
+invariant are never classified.
+
+This is the automatic step's rule, by location. The `pr-review` skill's manual `pre_existing` is a reviewer's call by
+behaviour, a failure that also happens at the base, whatever file it is in ([Small gaps](#small-gaps)).
 
 ## Paths
 
@@ -991,8 +1060,9 @@ A project adds its own in `review.reviewers`:
   it with `git --literal-pathspecs diff <from> <earlierBase> -- <file>`, the reverse of its own change at `from`;
   `--literal-pathspecs` reads a file name such as `*` or `:(exclude)x` as a name, never a pathspec, and each name is
   passed as one argument, quoted for the shell, as `-- 'name'`, never pasted unquoted)
-  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security }], "verdicts": [...] }`;
-  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, and `cost` may be left out.
+  and prints `{ "findings": [{ id, file, line, title, body, severity, likelihood, affects, cost, already_ruled, security, cites }], "verdicts": [...] }`;
+  a finding keeps only those keys, and `id`, `already_ruled`, `security`, `likelihood`, `affects`, `cost`, and `cites` may be left out.
+  `cites` is empty or the written project rule the finding breaks, which keeps a body line from clearing it.
   `likelihood`, `affects`, and `cost` are the reviewer's own rating of the worst realistic case, in the
   [disposition table](../plugins/aidrian/lib/finding-disposition.json)'s words, which `aidrian pr disposition --vocab`
   lists, and the step hands them to the table ([The reviewer's axes](#the-reviewers-axes)). A value that is not one of
@@ -1126,7 +1196,9 @@ first one closed are security findings too; the twin match reads the finding ind
 a repository that is not private, unless [`review.publish.publicSecurity`](#publishing) is `"full"`, the posted record
 holds no file or line for a security finding, in its own entries, the index, or an extra round's looping and drifting evidence, and its residual
 row names it by id ([The record](#the-record)). The match errs toward withholding: a nearby finding under the same file
-can be read as a twin.
+can be read as a twin. A record posted to a repository that is not private holds no looping evidence entry at all,
+only the `looping` signal, each entry counted as withheld: an entry's rounds and match tie two findings together, and
+a body twin of a security finding is not itself marked, so it posts its own place in its round and pass.
 
 **Names on the pull request.** A reviewer, an agent, a stage, a pass id, and a flow and invariant pair are posted only
 where the plan or the config defines them: the plan note the step keeps, which holds every pass an engine plan of the
@@ -1420,8 +1492,11 @@ conditions the round meets:
   A round whose fix history has a head it cannot read measures only the fixes it can: the total is a lower bound.
 - **`looping`**, but only for a finding back at a spot already fixed, which is § Proportion's own wording: one an
   itemized round between its two sightings reported as gone. A finding every round since still reports never left; it
-  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. A round in
-  between whose findings are not itemized, such as one that passed, cannot say either way, so it raises nothing.
+  is open work the review has not closed, and `signals.looping` reports it while `raised` leaves it out. The rounds in
+  between are read without bodies, so a round whose only twin of the finding pairs [by body](#extra-rounds), under a
+  new id and title and more than 3 lines away, reads as having reported it gone, and the finding counts as back. A
+  round in between whose findings are not itemized, such as one that passed, cannot say either way, so it raises
+  nothing.
   `proportion.evidence.returned` lists the loops that count, each with its two rounds, file, and line.
 
 `converging` and `drifting` are reported and never raised.
@@ -1493,7 +1568,12 @@ in any round, with `cost` `bounded` when it is left out:
   the hold into a waiver of the residual.
 - `acceptable_as_is`: recorded the same way, with no row in `residuals`, since it needs no body line. Today's table
   gives it to no finding that carries both axes.
-- Any other, `fix_now` or `drop_unless_cited`: the finding blocks, as one with no axes does.
+- `fix_now`: the finding blocks, as one with no axes does, and needs a fix.
+- `drop_unless_cited`: the finding blocks until round N, unless a residual line of the body,
+  `<title> (<file>): <why>` with the engine's title, names it ([Findings one by one](#findings-one-by-one)).
+  A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+  finding from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer recorded `accepted`
+  clears by a body line.
 
 The table rules this way only on a finding of `medium` severity or lower that is no security finding: not `critical` or
 `high`, no `security` flag, and on no pass the head's plan holds to the security reviewer, the rule a residual line of
@@ -1565,7 +1645,11 @@ readers or revenue, needs a contrived setup, or costs a structural change. It is
 project rule or documented anti-pattern, which `aidrian pr disposition --cites <doc>#<section>` and a manifest finding's
 `cites` record: the table then gives `fix_now`. The late-round rule above is the bound: from round N a low bot
 finding is a residual, cited or not. An exec reviewer's low finding the table gives `drop_unless_cited` on its own axes
-still blocks until round N ([The reviewer's axes](#the-reviewers-axes)).
+blocks until round N, or until a residual line of the body names it ([The reviewer's axes](#the-reviewers-axes),
+[Findings one by one](#findings-one-by-one)); one that cites a written rule is `fix_now`, and never clears that way.
+A security finding of any severity, low included, still needs a fix, and no body line names it. So does a `fix_now`
+finding, a cited low included, from an exec reviewer or with no reviewer's `accepted`; an itemized one its reviewer
+recorded `accepted` clears by a body line ([Findings one by one](#findings-one-by-one)).
 
 Two routes still keep a small gap out of the pull request: the `pr-review` skill's `pre_existing`, for a failure that also
 happens at the base, and the `issue-implement` skill's new issue, for work found outside the issue's scope.
@@ -1714,8 +1798,17 @@ The stop changes neither the cap nor the rules below: an extra round over a red 
      A review-bot answer with no inline comment counts one open finding, a floor, since it may hold more.
      A floor decides only what it proves: a floor at least the previous exact count is a red flag,
      an exact count under the previous floor converges, and anything else leaves the signal unknown.
-   - **looping**: a finding comes back after a fix, in the same file within 3 lines, or under the same title (its words of
-     four letters or more, without markup, in any order).
+   - **looping**: a finding comes back after a fix, in the same file within 3 lines, under the same title (its words of
+     four letters or more, without markup, in any order), or in the same file with the same body, so a finding reworded
+     at a moved line still loops. Two bodies are the same when each holds at least 6 distinct words of five letters or
+     more, and the words they share are at least 60% of the smaller body's. Each round keeps a finding's first 600
+     characters of body for this match, as its `excerpt`, never as its `body`, so a reader of the whole finding, such as
+     the security stand-in at the cap, takes the pass's report. The judge's copy of the round history leaves the excerpt
+     out, and no posted copy of the record holds it, since a text check over the cut alone can pass where the whole body
+     failed. A machine that builds on a copy fills the excerpt back from the same round of its own record, by the
+     finding's id and mint mark, so on another machine a round holds no excerpt, and the body match there pairs nothing. The body match reads the review step's own rounds
+     alone: the bot's rounds that `aidrian pr await-review --request` counts keep each inline comment's title and
+     place, never its body.
    - **drifting**: a finding after round 1 sits in a file the pull request did not change at its first round.
    - **bloating**: the fixes since round 1 added more than 50% of the lines of code (outside `review.nonBehaviour` files) the pull request first added, and more
      than 40 lines. A fix is how the pull request's own diff (each head against its merge base with the base branch)
@@ -2629,7 +2722,8 @@ that holds no text loosens no hold. A finding's `file` is kept only as a path of
 at the reviewed head, and its `line` only as a positive line number within that file; otherwise neither is recorded,
 the finding keeps its id, and the pass's `dropped` notes name the id, never the value. A check that cannot run, as on a
 checkout without the reviewed head, records neither. The looping signal at the [round cap](#extra-rounds) matches by
-id, by place, or by title where both titles are held, and its reason names the id, never the title.
+id, by place, by title where both titles are held, or by body in the same file in the review step's own rounds, and its
+reason names the id, never the title.
 
 A step marks the record as floored before it mints an id, and notes on `dispatched`, for each agent pass, its stage,
 whether the plan requires the security reviewer for it, the delta base its input named, and the ids it listed.
@@ -2671,14 +2765,18 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   holds no text for is never closed by omission, and a step that stops on an open, blocking finding with no text closes
   nothing.
 - *No reopening.* An id closed as `fixed` or `not_reported` is final: a finding reported after it, by id or by title and
-  file, is a new finding with a new id. The looping signal still ties the two, by place or by title.
+  file, is a new finding with a new id. The looping signal still ties the two, by place, by title, or, in the
+  review step's own rounds, by body.
 - *Closing range.* A closed entry gets `closed_in: { from, to }`, two full SHAs: `to` is the head of the result that
   closed it, and `from` the head that last recorded it open or accepted when that is an ancestor of `to`, else the
   merge base. A fix in a quiet push gets that push alone, and a rebased head gets a range git can show. An entry closed
   as `fixed` or `not_reported` posts no title on any repository.
 - *Two writers.* A step writes the record whole under local cooperative locks, and each write keeps what a write it did not read made in
-  the index, as it merges `pending`: before every write, from this machine's record on disk, and, with
-  `review.publish.inline` on, from the pull request's posted record, read again just before the step posts. For an id
+  the index, as it merges `pending`: before every write, from this machine's record on disk, and, whatever
+  `review.publish.inline` says, from the pull request's posted record, read again just before a finished step or a clean
+  merge's carry posts anything or saves its outcome. When that read fails, the step publishes no summary, so the posted
+  record stays as it was, a `received` is saved as the retry (`incomplete` with `retry_recommended`, the reason naming
+  the failed read), and `summary_error` says so. For an id
   both hold as one finding (no two different mint marks), the security mark, which only widens, is kept, a `fixed` or
   `not_reported` state, with its `closed_in`, wins over one that is not, and a post another write mapped (`reviewId`,
   `commentId`, or `fallbackId`) is kept where this write maps none, and so is each reply another write set aside in
@@ -2724,6 +2822,14 @@ A pass's list still holds each of its findings in full; a re-recorded list and a
   returns `incomplete` with `retry_recommended` and `recorded_meanwhile` (the passes, and `extensions`), so no merge
   counts it as finished and no owed review is answered by it, and the next step decides from the record with them,
   reading the checks again from it.
+  A `received` outcome is checked once more against the passes' counts after the write normalizes the record: a
+  security mark merged in from the posted copy or from this machine's record, on a reviewed head or a clean merge
+  that carries a review, can make a finding the step accepted block again and raise its pass's `open` count. A clean
+  merge's carry ends as every finished step does: it reads the posted copy again, sweeps, and normalizes the record
+  before it answers any thread, so a finding a mark opened again is never answered as accepted.
+  When a pass of the plan then holds a blocking finding in the record, judged by the record's own count, including a
+  result reused from an earlier head, which the step no longer reuses once its count is above 0, the step saves the
+  same retry, with those passes as `recorded_meanwhile`, never `received` beside an open finding.
   Limits stay, each failing closed. The round evidence the step derived before its save (a round's open findings
   and the cap's cause) is saved beside that retry until the next step on that head derives it again. A finding the
   step closed as not reported while a concurrent `aidrian pr attest` reported it again keeps its closed index entry
@@ -2768,6 +2874,15 @@ which the review step alone writes, are kept from the comment.
   pull request altogether.
   A dispute's `support` receipt posts whole and unchanged or not at all: any nested key, member or value removed by
   filtering omits the entire receipt, even if the remaining object would look valid.
+  A finding's `cites` whose text a check withholds posts as `"withheld"`, and the copy that is not private always posts
+  that word: each copy says a finding cites a rule, never which, so a machine that builds on it never reads a cited low
+  as a dropped one a body line clears ([Findings one by one](#findings-one-by-one)). Only a finding's own `cites` key,
+  and a pass result's `exec` tag, skip the text checks that read a key as a name; the same word elsewhere, such as a
+  flow named `cites` or `exec` under `signoffs`, is checked as any other name.
+  The same goes for values: a finding's own `accepted_by`, `state`, and `from` skip the text checks when they hold
+  one of the words the engine writes there (such as `residual`), so a text rule never strips the mark that made a
+  pass's open count 0. The same word in a title, a body, a path, or any other field is still checked, and so are the
+  words a project's disposition table names.
 - **Not private.** The copy holds only the engine's own keys, each value only when it has the shape of its key (a SHA,
   a date, a count, a word the engine defines, a defined name, a tracked path): no title, body, evidence, reason, note,
   or person's name. Without text, the waived-repeat lines show the count, the id, the file, and the severity; an Extra
@@ -2797,7 +2912,9 @@ which the review step alone writes, are kept from the comment.
   - *Private.* The machine builds on the copy, and keeps what its own record holds: a finding's text, place, and
     security mark by its id and mint mark together, an index entry's fields, its recording reviewer included, from its
     own index entry, and a string outside a finding by its entry's head and time. A closed entry takes no finding's body
-    or evidence. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
+    or evidence. A round's finding fills from the same round of this machine's record (its head and date) alone, so it
+    gets back its own excerpt, and a pass's finding never fills from a round. A looping evidence entry that a copy which
+    is not private left out never comes back. A restarted record that reuses an id, or another machine that minted the same id, gets none of it.
     A private copy still passes the text checks, and a slice's contracts and cross-slice notes post whole or not at
     all: a pass whose holds or not_affected verdict lost its evidence, or a slice that lost its report, and that this
     machine's own same-head result does not fill, is not counted as finished, so it runs again here. Missing verdict
@@ -2980,7 +3097,8 @@ Neither holds the finding's title or body, but a notification email the forge al
   step stops for a held record, from this machine's record alone and with no write, before a stop for a finding with
   no text, and before a stop for a local commit past the pull request's head. A step that sets the mark itself, through what its own reviewers report, its plan, or the ids it gives
   late, and goes on to its result, deletes in that same step: the delete runs again when the step finishes, before it
-  posts anything or writes the record. It skips a comment it already deleted, failed to delete, or left to another
+  posts anything or writes the record. So does a clean merge's carry, and that second sweep also reaches a mark another
+  machine's posted record brought in the read just before it. It skips a comment it already deleted, failed to delete, or left to another
   member's machine; one it kept, such as one spared under `"full"` for holding none of a finding's text, is checked
   again against every finding that is a security finding by then. A step that stops early after
   its plan note or late ids set a mark (`too_large`, `unsatisfied`, `none_needed`) posts nothing and publishes no

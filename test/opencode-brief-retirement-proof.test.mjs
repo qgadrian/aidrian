@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { expectedReason, verifyIdle, verifyRetirement } from '../scripts/opencode-brief-retirement-proof.mjs';
+import { childResult, expectedReason, verifyIdle, verifyRetirement } from '../scripts/opencode-brief-retirement-proof.mjs';
 
 test('importing the live runner with its path in argv starts no host', () => {
   const path = fileURLToPath(new URL('../scripts/opencode-brief-retirement-proof.mjs', import.meta.url));
@@ -64,6 +64,24 @@ const sentBack = (row) => ({ ...row, messages: [...row.messages,
   { id: 'msg_sent', type: 'synthetic', text: `The review workflow requested a reviewer for #42. ${child}` },
   { id: 'msg_end', type: 'assistant', finish: 'stop', content: [{ type: 'text', text: 'done' }] }] });
 
+test('a child result is a completed result of that child, in the session shape and the provider shape alike', () => {
+  const text = woke.text;
+  assert.equal(childResult(woke, child), true);
+  assert.equal(childResult({ role: 'user', content: text }, child), true);
+  for (const message of [
+    { ...woke, metadata: { ...woke.metadata, childID: 'ses_other' } },
+    { ...woke, metadata: { ...woke.metadata, state: 'error' } },
+    { ...woke, metadata: undefined },
+    { ...woke, text: text.replace(child, 'ses_other') },
+    { id: 'msg_sent', type: 'synthetic', text: 'The review workflow requested a reviewer for #42.' },
+    { role: 'user', content: text.replace('state="completed"', 'state="error"') },
+    { role: 'user', content: text.replace(child, 'ses_other') },
+    { role: 'user', content: `Quoted: ${text}` },
+    { role: 'assistant', content: text }, null]) {
+    assert.equal(childResult(message, child), false, JSON.stringify(message));
+  }
+});
+
 test('the idle check holds the woken turn, an empty background list and the review step the route read', () => {
   const row = { sessionID: 'ses_root', background: [], messages: live() };
   assert.equal(verifyIdle([row], { root: 'ses_root', child, pr: 42, head }), 1);
@@ -82,7 +100,10 @@ test('the idle check holds the woken turn, an empty background list and the revi
     [{ ...early, background: [(({ childSessionID, ...rest }) => rest)(running)] }, row],
     // Only this child's result ends its wait: another child's, or one naming none, leaves it running at the route's idle.
     [early, { ...row, messages: live().map((m) => (m === woke ? { ...woke, metadata: { ...woke.metadata, childID: 'ses_other' } } : m)) }],
-    [early, { ...row, messages: live().map((m) => (m === woke ? { ...woke, metadata: { source: 'subagent', state: 'completed' } } : m)) }]]) {
+    [early, { ...row, messages: live().map((m) => (m === woke ? { ...woke, metadata: { source: 'subagent', state: 'completed' } } : m)) }],
+    // A synthetic message that is no result of the child, between its last result and the review loop, opens the turn
+    // the route reads: that turn was not woken by the child.
+    [early, { ...row, messages: live().toSpliced(3, 0, { id: 'msg_other', type: 'synthetic', text: 'Another notice.' }) }]]) {
     assert.throws(() => verifyIdle(rows, { root: 'ses_root', child, pr: 42, head }), assert.AssertionError, JSON.stringify(rows.map((r) => r.background.length)));
   }
   for (const change of [{ background: [{ kind: 'shell', shellID: 'busy' }] },

@@ -25,13 +25,26 @@ export function expectedReason(child, markers, pr, head) {
     { reviewLoop: 'auto', dispatches: markers.map((marker) => ({ child, marker })), earlier: [] });
 }
 
+// Whether `message` is a completed result of `child`, in either shape this run reads: a `synthetic` message of the
+// session context, whose metadata and text must both name the child, or a `user` message of a provider request, which
+// carries the text alone. Every count and choice of child results in this probe goes through it, so another synthetic
+// message, such as a send-back, or another child's result is never read as this child's.
+export function childResult(message, child) {
+  const tag = `<background-result kind="subagent" sessionID="${child}" state="completed"`;
+  if (message?.type === 'synthetic') {
+    const meta = message.metadata;
+    return meta?.source === 'subagent' && meta.state === 'completed' && meta.childID === child
+      && typeof message.text === 'string' && message.text.startsWith(tag);
+  }
+  return message?.role === 'user' && typeof message.content === 'string' && message.content.startsWith(tag);
+}
+
 // Whether the root still waits on its child at an idle whose context is `messages`: a `subagent` call, the launch or
 // a resume, whose `completed` result has not yet landed. Results are counted, not matched to calls, since the two
-// calls of this run dispatch the same child; only a result of `child` counts.
+// calls of this run dispatch the same child.
 const waiting = (messages, child) => messages.filter((m) => m.type === 'assistant' && Array.isArray(m.content))
   .flatMap((m) => m.content).filter((p) => p?.type === 'tool' && p.name === 'subagent').length >
-  messages.filter((m) => m.type === 'synthetic' && m.metadata?.source === 'subagent' && m.metadata.state === 'completed'
-    && m.metadata.childID === child).length;
+  messages.filter((m) => childResult(m, child)).length;
 
 // What the root's own idles carried, as the Stop route reads them. OpenCode 2.7.0 idles the root after the launch and
 // after the resume, while the child still runs, and lists the child in `background` at those idles only. So every
@@ -55,9 +68,10 @@ export function verifyIdle(rows, { root, child, pr, head }) {
   const { background, messages } = before.at(-1);
   assert.deepEqual(background, [], 'a background task was still listed at the idle the route read');
   const start = messages.findLastIndex((m) => m.type === 'user');
-  const woken = messages.slice(start + 1).filter((m) => m.type === 'synthetic');
+  const woken = messages.slice(start + 1).filter((m) => childResult(m, child));
   assert.ok(woken.length > 0, 'no child result woke the root inside the turn the route read');
   assert.equal(childTurn(messages), null, 'the live shape no longer needs the synthetic boundary');
+  // The turn the review step is read from opens at the child's latest result, not at any later synthetic message.
   assert.deepEqual(reviewDispatch(messages), { evidence: { kind: 'dispatch', pr, head }, turn: woken.at(-1).id });
   return woken.length;
 }
@@ -119,8 +133,7 @@ function prepare(project) {
     `Check the ${i ? 'replacement' : 'initial'} brief.\nHandoff file: ${marker}`);
   const launches = [], seen = new Set();
   let child, delivered = [], receipts = 0, answer = 'Waiting for the children.';
-  const completed = (messages) => messages.filter((m) => m.role === 'user' && typeof m.content === 'string' &&
-    m.content.includes(`<background-result kind="subagent" sessionID="${child}" state="completed"`)).length;
+  const completed = (messages) => messages.filter((m) => childResult(m, child)).length;
   return {
     call({ messages }) {
       if (messages.some((m) => m.role === 'system' && typeof m.content === 'string' && m.content.includes(system))) {

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkParents } from './opencode-proof.mjs';
 import { proofVersion } from './opencode-proof-version.mjs';
+import { helperStep } from './opencode-setup-trace.mjs';
 
 const prompts = ['Run the prompt probe', 'Finish the prompt probe'];
 const reply = 'I finished the first step.';
@@ -70,8 +71,9 @@ function serve(turns) {
 export function verify(dir, trace, calls, output, turns, routed = true) {
   const steps = trace.map(({ step, script, status }) => [step, script, status]);
   if (routed) assert.deepEqual(steps, prompts.flatMap(() => [['setup', undefined, 1], ['run', 'hook-prompt.mjs', 0]]));
+  // Unrouted, the advisory prompt helper runs on both prompts: the first has no reply, so its payload carries none.
   else assert.deepEqual(steps.filter(([, script]) => ['names-reminder.mjs', 'hook-prompt.mjs'].includes(script)),
-    [['run', 'names-reminder.mjs', 0]]);
+    prompts.map(() => helperStep));
   const session_id = calls[0]?.session_id;
   assert.match(session_id, /^ses_[a-zA-Z0-9]+$/u);
   const version = proofVersion(calls[0].opencode?.version);
@@ -79,7 +81,8 @@ export function verify(dir, trace, calls, output, turns, routed = true) {
     hook_event_name: 'UserPromptSubmit', opencode: { version }, session_id, cwd: dir, prompt,
     ...(i ? { last_assistant_message: reply } : {}),
   })));
-  else assert.deepEqual(calls, [{ cwd: dir, session_id, opencode: { version }, last_assistant_message: reply }]);
+  else assert.deepEqual(calls, prompts.map((prompt, i) => ({ cwd: dir, session_id, opencode: { version },
+    ...(i ? { last_assistant_message: reply } : {}) })));
   assert.equal(output, `${reminder}\n`);
   assert.equal(turns.length, 2);
   for (const [i, messages] of turns.entries()) {

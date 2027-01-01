@@ -8,7 +8,7 @@ import { after, test } from 'node:test';
 
 import { callHook } from '../plugins/aidrian/lib/hook-io.mjs';
 import { handle } from '../plugins/aidrian/scripts/names-reminder.mjs';
-import { handle as promptHandle } from '../plugins/aidrian/scripts/hook-prompt.mjs';
+import { handle as promptHandle, promptBody } from '../plugins/aidrian/scripts/hook-prompt.mjs';
 import { lastReply, lastReplyFile } from '../plugins/aidrian/lib/names.mjs';
 import { openTranscript } from '../plugins/aidrian/lib/transcript-lines.mjs';
 
@@ -54,4 +54,13 @@ test('subagents, missing projects and replies without violations pass silently',
   ]) {
     assert.deepEqual(await callHook(handle, { ...payload, ...fields }), { status: 0, stdout: '', stderr: '' });
   }
+});
+
+test('the helper prints what the prompt hook`s body prints for the same payload, with no attempt warning', async () => {
+  for (const fields of [{}, { session_id: 'other' }, { last_assistant_message: 'Done.' }, { agent_id: 'child' }, { cwd: '/' }]) {
+    const input = { ...payload, ...fields };
+    assert.deepEqual(await callHook(handle, input), await callHook(promptBody, input), JSON.stringify(fields));
+  }
+  // A payload with no folder runs nothing, where the prompt hook would read the process's own folder.
+  assert.deepEqual(await callHook(handle, { ...payload, cwd: undefined }), { status: 0, stdout: '', stderr: '' });
 });

@@ -52,6 +52,37 @@ function check({ trace, calls, output, turns }) {
   verify('/probe', trace, calls, output, turns);
 }
 
+// The unrouted run, as the bridge runs it now: the advisory prompt helper on both prompts, the first with no reply.
+function helperEvidence() {
+  const { turns } = evidence();
+  const start = { step: 'run', script: 'hook-session-start.mjs', status: 0 };
+  const helper = { step: 'run', script: 'names-reminder.mjs', status: 0 };
+  const trace = [{ step: 'setup', status: 3 }, start, helper, { step: 'run', script: 'hook-stop.mjs', status: 0 },
+    start, helper, { step: 'run', script: 'hook-stop.mjs', status: 0 }];
+  const base = { cwd: '/probe', session_id: 'ses_probe', opencode: { version: '2.7.0' } };
+  const calls = [{ ...base }, { ...base, last_assistant_message: 'I finished the first step.' }];
+  return { trace, calls, output: `${reminder}\n`, turns };
+}
+
+test('unrouted, the helper runs on both prompts, with no reply field on the first', () => {
+  const check = ({ trace, calls, output, turns }) => verify('/probe', trace, calls, output, turns, false);
+  check(helperEvidence());
+  for (const change of [
+    // The expectation before the helper ran on a prompt with no reply before it: one run, one payload.
+    e => { e.trace.splice(2, 1); e.calls.shift(); },
+    e => e.trace.splice(2, 1),
+    e => e.calls.shift(),
+    e => { e.calls[0].last_assistant_message = 'Done.'; },
+    e => { delete e.calls[1].last_assistant_message; },
+    e => { e.calls[0].prompt = 'Run the prompt probe'; },
+    e => e.trace.push({ step: 'run', script: 'hook-prompt.mjs', status: 0 }),
+  ]) {
+    const sample = helperEvidence();
+    change(sample);
+    assert.throws(() => check(sample), assert.AssertionError);
+  }
+});
+
 test('the first reply contains a word that would trigger the names reminder', () => {
   const sample = evidence();
   assert.deepEqual(replyWords(sample.turns[1][1].content), ['I']);

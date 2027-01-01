@@ -19,7 +19,7 @@ import path from 'node:path';
 import test, { after } from 'node:test';
 
 import { manualSkills } from '../plugins/aidrian/lib/handoff-brief.mjs';
-import { DISPATCH_CAP } from '../plugins/aidrian/lib/handoff-markers.mjs';
+import { DISPATCH_CAP, noteStarted } from '../plugins/aidrian/lib/handoff-markers.mjs';
 import { LAUNCH_CAP } from '../plugins/aidrian/opencode/briefs.mjs';
 import { shownDescription } from '../plugins/aidrian/opencode/install.mjs';
 import { absent, attended, checkNotice, excluded, limited, offeredSkills, unavailableSkills } from './opencode-skill-catalog-fixture.mjs';
@@ -30,6 +30,8 @@ import { infoRead, RAW_NAMES, STANDARD_NAMES, standardToolName } from '../plugin
 import { HELD_BUDGET_MS } from '../plugins/aidrian/lib/deadline.mjs';
 import { sectionLines } from '../plugins/aidrian/lib/markdown-sections.mjs';
 import { projectAt } from '../plugins/aidrian/lib/project.mjs';
+import { loadConfig } from '../plugins/aidrian/lib/config.mjs';
+import { projectStore } from '../plugins/aidrian/lib/handoff-continue.mjs';
 import { emptyState, writeLocalState } from '../plugins/aidrian/lib/review/state.mjs';
 import { canBlock, OVERFLOW_REASON, REWRITE_CONFLICT } from '../plugins/aidrian/lib/hook-result.mjs';
 import { summaryContext } from '../plugins/aidrian/lib/summary-context.mjs';
@@ -2030,8 +2032,17 @@ test('the bridge can run the session start, both idle stops, and the after-hooks
   assert.deepEqual(DELIVERED, ['hook-agent-post.mjs', 'hook-bash-post.mjs', 'hook-markdown-wrap.mjs', 'hook-session-end.mjs', 'hook-session-start.mjs', 'hook-stop.mjs', 'hook-subagent-stop.mjs', 'hook-tracker-post.mjs']);
 });
 
+// The Runs cell of a script the bridge runs through its advisory prompt helper, names-reminder.mjs, which runs the
+// script's body and can add lines to a prompt, never refuse one.
+const HELPER_RUNS = 'yes, as the advisory prompt helper';
+
 test('the OpenCode page`s Hooks table has a row for each hooks.json script, and its yes rows are the scripts the bridge can run', () => {
   const rows = hookRows(PAGE);
+  // The helper row is the prompt hook alone: the helper imports that script's body, and the bridge's prompt callback
+  // runs the helper.
+  assert.deepEqual(rows.filter((row) => row.runs === HELPER_RUNS).map((row) => row.script), ['hook-prompt.mjs']);
+  assert.match(readFileSync(path.join(PLUGIN, 'scripts/names-reminder.mjs'), 'utf8'), /^import \{ promptBody \} from '\.\/hook-prompt\.mjs';$/mu);
+  assert.match(readFileSync(path.join(PLUGIN, 'opencode/session-hooks.mjs'), 'utf8'), /const script = 'names-reminder\.mjs';/u);
   assert.deepEqual(rows.map((row) => row.script).sort(), [...hooksJsonScripts()].sort());
   assert.equal(new Set(rows.map((row) => row.script)).size, rows.length, 'one row a script');
   assert.deepEqual(rows.filter((row) => row.runs === 'yes').map((row) => row.script).sort(), DELIVERED);
@@ -2046,7 +2057,7 @@ test('the OpenCode page`s Hooks table has a row for each hooks.json script, and 
   assert.match(rows.find((row) => row.script === 'hook-bash-post.mjs').verified, /^live on OpenCode .*root check records/u);
   assert.match(rows.find((row) => row.script === 'hook-session-start.mjs').verified, /^live on OpenCode /u);
   for (const row of rows) {
-    assert.ok(['yes', 'no', 'opt-in'].includes(row.runs), row.script);
+    assert.ok(['yes', 'no', 'opt-in', HELPER_RUNS].includes(row.runs), row.script);
     assert.ok(row.verified === '-' || row.verified === 'fixture only' || row.verified === 'script not run' || /^live on OpenCode \d+\.\d+\.\d+/u.test(row.verified), `${row.script}: ${row.verified}`);
     if (row.runs === 'no') assert.notEqual(row.why, '', `${row.script} says why it does not run`);
     else assert.notEqual(row.verified, '-', `${row.script} says how it was verified`);
@@ -2103,7 +2114,7 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
   for (const row of rows) {
     const routes = GENERATED.filter((route) => route.script === row.script);
     assert.equal(row.route, routeCell(routes), `${row.script}: the installed route`);
-    assert.equal(row.native === '—', row.runs === 'yes', `${row.script}: only a script whose route runs has no stand-in`);
+    assert.equal(row.native === '—', row.runs === 'yes' || row.runs === HELPER_RUNS, `${row.script}: only a script whose route or body runs has no stand-in`);
     assert.notEqual(row.native, '', `${row.script}: what the host does in its place`);
     // A hook that never runs and has nothing in its place names the input OpenCode does not supply, in its own words:
     // the check reads only that the cell says something is missing and names it exactly, not whether the name is right.
@@ -2117,7 +2128,7 @@ test('the OpenCode page`s Hooks table states each script`s installed route, its 
   assert.deepEqual(rows.filter((row) => row.runs === 'no' && row.native === 'none').map((row) => row.script),
     ['hook-enter-worktree.mjs', 'hook-plan-exit.mjs']);
   assert.deepEqual(rows.filter((row) => row.native !== 'none' && row.native !== '—').map((row) => row.script),
-    ['hook-prompt.mjs', 'hook-agent-pre.mjs', 'hook-compact.mjs']);
+    ['hook-agent-pre.mjs', 'hook-compact.mjs']);
 });
 
 test('the reason check is red for a claim scoped to a release, and for a reading taken on a version the table was not verified on', () => {
@@ -2130,11 +2141,13 @@ test('the reason check is red for a claim scoped to a release, and for a reading
   // The same claim restated in the no-equivalent list, which no other check reads: the entry is named by its tool.
   const entry = PAGE.replace('`opencode_session_move` does its job,', '`opencode_session_move` does its job on 2.6.7,');
   assert.deepEqual(staleReasons(entry), { unread: [], dated: ['EnterWorktree'] }, 'a list entry dated to a release');
-  // `unread` still governs the reason cells that do record a reading: the rows with a native equivalent, which say
-  // which version delivered it. Those keep their versions, so a reading moved off the table's own is still caught.
-  const stale = PAGE.replace('shared names reminder on 2.6.6', 'shared names reminder on 2.4.1');
-  assert.deepEqual(staleReasons(stale), { unread: ['hook-prompt.mjs: 2.4.1'], dated: [] },
+  // `unread` still governs a reason cell that records a reading: one that says which version delivered it keeps its
+  // version, so a reading moved off the table's own is still caught, and one on a version the table holds passes.
+  const reading = (version) => PAGE.replace('the background-handoff line both reach the next prompt.', `the background-handoff line both reach the next prompt, as read on ${version}.`);
+  assert.notEqual(reading('2.4.1'), PAGE);
+  assert.deepEqual(staleReasons(reading('2.4.1')), { unread: ['hook-prompt.mjs: 2.4.1'], dated: [] },
     'a reading on a version no row of the table was verified on');
+  assert.deepEqual(staleReasons(reading('2.6.6')), { unread: [], dated: [] }, 'a reading on a version the table was verified on');
 });
 
 test('the installed route cell is red for a route added, dropped, or moved to another callback', () => {
@@ -4456,6 +4469,56 @@ test('native names context sends only the root reply and ignores a failed helper
   status = 2;
   assert.equal(await submit('ses_main'), 1);
   assert.equal(calls.filter(call => path.basename(call.args[0]) === 'names-reminder.mjs').length, 2);
+});
+
+// The prompt helper run for real, in this process, on what the bridge sent: the text of the part it adds to the prompt of
+// `sessionID`, or null when it adds none.
+async function helperPart(name, context, sessionID) {
+  const real = fakeSpawn((child, call) => {
+    const script = path.basename(call.args[0]);
+    if (script !== 'names-reminder.mjs') return answers(child, script === 'hook-session-start.mjs' ? startAnswer(call) : { status: 0 });
+    hookCall(path.join(PLUGIN, 'scripts/names-reminder.mjs'), { input: call.stdin, cwd: call.options.cwd, env: call.options.env }).then((result) => answers(child, result));
+  });
+  await startBridge(name, { context, spawn: real, env: HOOK_ENV, scripts: scriptsFolder(`${name}-helper`, ['hook-session-start.mjs', 'names-reminder.mjs', 'hook-bash-post.mjs']) });
+  const prompt = { text: 'what next?', files: [] };
+  await context.hooks.prompt({ sessionID, prompt });
+  assert.equal(prompt.text, 'what next?');
+  assert.ok(prompt.files.length <= 1, JSON.stringify(prompt.files));
+  return prompt.files[0] ? Buffer.from(prompt.files[0].uri.split(',')[1], 'base64').toString('utf8') : null;
+}
+
+test('a root session that handed its work to a background session gets the handoff line on its next prompt, before the names reminder', { skip: WITHOUT_POSIX }, async () => {
+  const project = checkout('prompt-handoff', {});
+  const store = projectStore(projectAt(project), loadConfig(projectAt(project)).config, HOOK_ENV);
+  const brief = path.join(project, 'briefs/2026-12-31-widget.md');
+  const record = { sha256: 'a'.repeat(64), slug: 'widget', brief, chain: 1, id: 'ses_next', session: 'ses_next', name: null, cwd: project };
+  assert.ok(noteStarted(store, 'ses_main', record));
+  assert.ok(noteStarted(store, 'ses_child', record));
+  const reply = (text) => ({ type: 'assistant', finish: 'stop', content: [{ type: 'text', text }] });
+  const handed = 'Handoff: this session handed the work of the brief widget to the background session ses_next, which owns it now: `opencode --session ses_next` opens it. ' +
+    'Before doing any of that work here, tell the Human, so the two sessions do not work on it at once.';
+  const names = 'Names: the last reply said "I". In this reply, call the human "the Human" and yourself "OpenCode"; a word that quotes someone goes in quotes or backticks.';
+  const sessions = { ses_main: { location: { directory: project } }, ses_child: { parentID: 'ses_main', location: { directory: project } } };
+  const at = (messages) => fakeContext({ sessions, messages: { ses_main: messages, ses_child: messages } });
+  assert.equal(await helperPart('prompt-handoff', at([reply('Handed off.')]), 'ses_main'), handed);
+  assert.equal(await helperPart('prompt-handoff-names', at([reply('I handed it off.')]), 'ses_main'), `${handed}\n${names}`, 'the names reminder follows it, as it reads alone');
+  // With no reply the names reminder can read, the handoff line still comes, and no names reminder with it: an
+  // interrupted turn, a completed reply with no text, one over the cap, and a session with no reply at all.
+  const interrupted = { type: 'assistant', finish: 'tool-calls', content: [{ type: 'text', text: 'I was cut off.' }] };
+  for (const [name, messages] of [['interrupted', [interrupted]], ['empty', [reply('')]], ['over-cap', [reply(`I ${'x'.repeat(32768)}`)]], ['none', []]]) {
+    assert.equal(await helperPart(`prompt-handoff-${name}`, at(messages), 'ses_main'), handed, name);
+  }
+  // A child session's prompt adds nothing, though the store holds a start record under its id.
+  assert.equal(await helperPart('prompt-handoff-child', at([reply('Handed off.')]), 'ses_child'), null);
+  // A session in a folder with no project adds nothing.
+  const bare = fakeContext({ sessions: { ses_main: { location: { directory: OWN_DIR } } }, messages: { ses_main: [reply('Handed off.')] } });
+  assert.equal(await helperPart('prompt-handoff-bare', bare, 'ses_main'), null);
+  // A store the helper cannot read adds no line and throws nothing: the names reminder still comes, alone.
+  const file = path.join(store.dir, 'started-ses_main.json');
+  rmSync(file);
+  mkdirSync(file);
+  assert.equal(await helperPart('prompt-handoff-unread', at([reply('Handed off.')]), 'ses_main'), null);
+  assert.equal(await helperPart('prompt-handoff-unread-names', at([reply('I handed it off.')]), 'ses_main'), names);
 });
 
 test('the start runs once a root session, awaited before the first callback`s routes, and its lines reach every request as a system part', async () => {

@@ -556,8 +556,9 @@ function checkReason(input, transcript, config, host, review = { announced: null
       const reason = mergeHandBack(input, null, actions, { human: names.human, unread });
       // Judged once: this stop retires the rows it judged, whatever the check answered. A stop a background task holds
       // judged none (mergeHandBack waits for its wake), so it leaves them to that wake's stop.
-      // Accepted residual: the whole batch retires, so a second route, or a route beside a path refusal, that the check
-      // did not report is dropped, as are rows a blank final message left unsent; at most one missed send-back per batch.
+      // Accepted residual: the whole batch retires. Every missing path refusal goes back in one reason, but a filing
+      // route goes back only with none missing, and only the first, so every other route is dropped unreported, as are
+      // rows a blank final message left unsent.
       if (handBack && actions === handBack.actions && !backgroundRunning(input)) handBack.retire();
       return reason;
     }],

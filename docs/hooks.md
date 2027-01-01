@@ -3391,7 +3391,9 @@ earlier in the turn, is read there as well.
   or `--disable-auto=false --body "$B"`, counts as a toggle. A merge with no target, or one this
   cannot read as a number, counts for the number gh printed in its `merged pull request` line; gh prints that line on a
   terminal only, so one that printed no number clears a refusal only when it is the one refusal that stands then.
-  A refused or failed merge clears nothing.
+  A merge in a call that ended in error clears nothing. Unlike a filing or a push ([below](#merge-hand-back-route)),
+  a merge is read by the whole call's exit, not each command's, so a fallback that succeeds after a failed merge, as in
+  `gh pr merge 12 || echo failed`, clears the refusal: an accepted residual that can only clear a refusal, never raise one.
 - The turn is the one the [review-loop check](#review-loop-check) reads: since the Human's last prompt. A refusal before
   the Human last wrote never counts. A host with no transcript reads its rows since the last stop that judged them
   instead ([below](#merge-hand-back-no-transcript)).
@@ -3455,8 +3457,12 @@ actions the fold would give that call, and both the path refusal and the filing 
 there is every row since the last settled stop that ran this check, which writes a watermark, so each batch is judged
 once, whether the report handed it over or the stop sent it back; a row a stop never judged, because an earlier check
 sent it back first, a hook caused it, or a background task held it, is judged at the next settled stop.
-The limits this accepts: the check reports one item and retires the whole batch, so a second route, or a route beside
-a path refusal, is dropped unreported, as is a batch whose final message is blank; a continuation a hook caused can
+A filing or a push is credited as on the transcript path: only when the host reports the call's exit as zero and the
+line is one whose exit shows each command ran and succeeded ([above](#merge-hand-back-route)).
+The limits this accepts: the stop retires the whole batch whatever the check reported. Every path refusal the report
+left out goes back in one reason, but a filing route goes back only when no path refusal is missing, and then only the
+first, so with three routes outstanding the stop reports the first and retires the other two; a batch whose final
+message is blank retires unsent; a continuation a hook caused can
 finish unchecked, its refusal waiting for a later settled stop of the day; a shell `workdir` in another project files the
 row in that project's log, which this session's stop never reads; and a merge is credited by the whole call's exit, so
 `gh pr merge 12 || echo failed` clears its refusal. OpenCode is verified live on 2.7.0 with a scripted model

@@ -1193,11 +1193,15 @@ A decision that changes what any slice must do is content, so it never goes in a
   the host names, `<state>/sessions/<session id>/` (`lib/session-plan-marks.mjs`), within 16 KB, its newest rows kept.
   Every mark appends its row, so a plan's newest row is its last mark, which the warning reads, and its first is the
   one an ancestor's handoff cut reads. The snapshot ignores rows more than 60 seconds ahead of its own clock, and an
-  ancestor's rows count only up to its handoff time. An append that reaches 16 KB compacts the record to its newest
-  8 KB, which can drop old rows, a plan's mark included, and a session's repeats of one plan bring that compaction on.
-  So another plan's only row can go after as few as 27 marks of one plan by the same session after it, with 255-byte
-  plan names, or 86 with 38-byte ones, a common length. Within 2 hours, the warning then misses
-  that session for the other plan, and the snapshot counts one plan where it marked two.
+  ancestor's rows count only up to its handoff time. An append that would pass 16 KB rewrites the record as the new
+  row plus the newest earlier rows that fit in 8 KB, which can drop old rows, a plan's mark included, and a session's
+  repeats of one plan bring that rewrite on. The cap counts each row as JSON, with its newline: 58 bytes plus the
+  plan name, and one more for each `"` in it, which JSON escapes. Another plan's only row, of `p` bytes, stays while
+  the `k` rows of repeats after it, each of `r` bytes, leave room for it, `k × r + p ≤ 8192`. So it can go at the
+  repeat after `⌊(8192 − p) / r⌋ + 1` of them, whatever the record held before: after as few as 15 repeats, where
+  both names are 255 bytes of `"` and the rows 565 and 564 bytes, the longest a plan name makes; 27 with 255-byte
+  names of no `"`, 313-byte rows; and 86 with 96-byte rows, a 38-byte name, a common length. Within 2 hours, the
+  warning then misses that session for the other plan, and the snapshot counts one plan where it marked two.
   Exit 0 then prints the [warning](#another-session-marked-the-plan) on stderr, when it names anything, and nothing more.
   The session is the one the host's shell variable names ([Claude Code](providers/claude-code.md#session-ids),
   [Codex](providers/codex.md#session-ids), [OpenCode](providers/opencode.md#session-ids)): a mark in a Claude Code
@@ -1225,7 +1229,8 @@ exit status and stdout stay as they were. Each line is one of:
   changed within the window is read, and the dispatch log only once another session's mark is found.
 - `a recent handoff brief names this plan: <path>`, for at most three briefs in `<state>/handoffs/` changed within
   the window whose text names the plan's whole file name: the start of the text, a `/`, whitespace, a quote, a
-  backtick, or a bracket before it, and one of those, the end, or a sentence's closing `.` after it. So `new-a.md`,
+  backtick, a bracket, or a Markdown emphasis `*` before it, as in `**a.md**`, and one of those, the end, or a
+  sentence's closing `.` after it. `_` is a file name's character, so `_a.md_` is not one. So `new-a.md`,
   `v2+a.md`, and `a.md.bak` are no reference to `a.md`, and neither is `a.md,`.
   Each is read as the handoff gate reads one: no symlink, no other user's file.
   A brief records no writer, so it is listed beside the sessions, never tied to one, and it says nothing about whether

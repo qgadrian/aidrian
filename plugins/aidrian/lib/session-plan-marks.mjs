@@ -48,9 +48,12 @@ export const isPlanRow = (row) => row !== null && typeof row === 'object' && !Ar
 // whose folder resolves inside none of `checkouts`, through sessionFolder and appendRows. Every mark appends its row,
 // so the newest row of a plan is its last mark, which otherMarks reads, and its first is the one an ancestor's handoff
 // cut reads. Readers apply their own limits: the snapshot ignores rows more than 60 seconds ahead of its clock
-// (session-links.mjs AHEAD_MS), and an ancestor's rows count only up to its handoff time. An append that reaches
-// PLANS_MAX_BYTES compacts the record to its newest half, which can drop old rows, a plan's only mark included, and a
-// session's repeats of one plan can bring that compaction on.
+// (session-links.mjs AHEAD_MS), and an ancestor's rows count only up to its handoff time. An append that would pass
+// PLANS_MAX_BYTES rewrites the record as the new row plus the newest earlier rows that fit in half of it, counted as
+// serialized JSON lines, which can drop old rows, a plan's only mark included, and a session's repeats of one plan can
+// bring that rewrite on: another plan's row of p bytes goes once k repeat rows of r bytes after it pass
+// k * r + p > PLANS_MAX_BYTES / 2, after as few as 15 repeats for the longest rows a plan name makes, 565 bytes for
+// 252 `"` and `.md` (docs/project-folder.md#marking-a-plan).
 // Returns whether the record holds the mark. Never throws.
 export function recordPlanMark({ state, checkouts, session, plan, now = new Date() }) {
   try {
@@ -218,10 +221,11 @@ function briefsNaming(store, plan, recent, note) {
 }
 
 // Whether a text names the file `name` whole: right before it the start of the text or a BOUND, a path's `/`,
-// whitespace, a quote, a backtick, or a bracket, so `new-a.md` and `v2+a.md` are no reference to `a.md`; right after
+// whitespace, a quote, a backtick, a bracket, or a Markdown emphasis `*`, so `new-a.md` and `v2+a.md` are no
+// reference to `a.md`, while `**a.md**` is, and `_`, a file name's character, is no bound; right after
 // it a BOUND, the end of the text, or a `.` that ends a sentence, one the end or a BOUND follows, as in
 // `Resume <state>/plans/a.md.`, where `a.md.bak` is another file.
-const BOUND = '[\\s/\'"`‘’“”()[\\]{}<>]';
+const BOUND = '[\\s/\'"`‘’“”()[\\]{}<>*]';
 function namesFile(name) {
   const literal = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
   return new RegExp(String.raw`(?<=^|${BOUND})` + literal + String.raw`(?=$|${BOUND}|\.(?:$|${BOUND}))`, 'u');

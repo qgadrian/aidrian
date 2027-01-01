@@ -698,20 +698,27 @@ test('records the session that marked the plan, on each host, for set and record
   }
 });
 
-// Every mark appends, so one plan marked again and again brings on the compaction at 16 KiB, which keeps the newest
-// 8 KiB: another plan's only row then goes once enough repeats sit after it. docs/project-folder.md#marking-a-plan
-// states the floor, the fewest repeats after the other plan's row that can drop it, whatever the record held before:
-// 27 with 255-byte names (313-byte rows) and 86 with 38-byte ones (96-byte rows). This pins both numbers: over every
-// size the record can hold before the other plan's mark for the long names, and for the short ones over the sizes
-// whose first compaction comes near the floor, since a record that compacts sooner keeps the row and then needs half
-// the cap's worth of repeats more.
+// Every mark appends, so one plan marked again and again brings on the rewrite at 16 KiB, which keeps the new row and
+// the newest earlier rows that fit in 8 KiB, counted as serialized JSON lines: another plan's only row, of p bytes,
+// goes once k repeat rows of r bytes after it pass k * r + p > 8192. docs/project-folder.md#marking-a-plan states the
+// floor, the fewest repeats after it that can drop it, whatever the record held before, floor((8192 - p) / r) + 2:
+// 15 for the longest rows a plan name makes, 252 `"` and `.md`, which JSON escapes to 565 bytes, beside a 564-byte
+// row; 27 for 255-byte names of no `"` (313 bytes); 86 for 96-byte rows. The case pins each by running the writer:
+// over every size the record can hold before the other plan's mark for the long rows, and for the short ones over
+// the sizes whose first rewrite comes near the floor, since a record that rewrites sooner keeps the row and then
+// needs half the cap's worth of repeats more.
 test('repeats of one plan drop another plan`s only row no sooner than the floor the docs state', (t) => {
   const state = realpathSync(mkdtempSync(path.join(tmpdir(), 'aidrian-plan-marks-')));
   t.after(() => rmSync(state, { recursive: true, force: true }));
+  const bytes = (plan) => Buffer.byteLength(`${JSON.stringify({ at: new Date(0).toISOString(), kind: 'plan', plan })}\n`);
+  const half = PLANS_MAX_BYTES / 2;
+  // No name makes a longer row: past 255 bytes, or with a `\`, the other character JSON escapes that a name may hold
+  // (a hidden one is refused), the mark is refused.
+  for (const refused of [`${'"'.repeat(253)}.md`, `${'\\'.repeat(10)}.md`]) assert.equal(recordPlanMark({ state, checkouts: [], session: 'ses_refused', plan: refused }), false);
   let sessions = 0;
-  // The repeats of `repeated` after the one mark of another plan that drop that mark, over a record that held `before`
+  // The repeats of `repeated` after the one mark of `other` that drop that mark, over a record that held `before`
   // rows of `repeated` first, or Infinity when `most` repeats leave it.
-  const dropsAfter = (repeated, before, most) => {
+  const dropsAfter = (repeated, other, before, most) => {
     sessions += 1;
     const session = `ses_floor${sessions}`;
     const file = path.join(state, 'sessions', session, PLANS);
@@ -720,19 +727,28 @@ test('repeats of one plan drop another plan`s only row no sooner than the floor 
     const mark = (plan) => assert.equal(recordPlanMark({ state, checkouts: [], session, plan, now: new Date(row(plan).at) }), true);
     mark(repeated);
     writeFileSync(file, Array.from({ length: before }, () => `${JSON.stringify(row(repeated))}\n`).join(''));
-    mark('other-plan.md');
+    mark(other);
     for (let repeats = 1; repeats <= most; repeats += 1) {
       mark(repeated);
-      if (!readFileSync(file, 'utf8').includes('"other-plan.md"')) return repeats;
+      const rows = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      if (!rows.some(({ plan }) => plan === other)) return repeats;
     }
     return Infinity;
   };
-  for (const [name, floor, scan] of [[`${'x'.repeat(252)}.md`, 27, 'all'], [`${'y'.repeat(35)}.md`, 86, 'near']]) {
-    const row = Buffer.byteLength(`${JSON.stringify({ at: new Date(0).toISOString(), kind: 'plan', plan: name })}\n`);
-    const full = Math.floor(PLANS_MAX_BYTES / row);
+  const cases = [
+    [`${'"'.repeat(252)}.md`, `${'"'.repeat(251)}a.md`, 565, 564, 15, 'all'],
+    [`${'x'.repeat(252)}.md`, 'other-plan.md', 313, 71, 27, 'all'],
+    [`${'y'.repeat(35)}.md`, 'other-plan.md', 96, 71, 86, 'near'],
+    [`${'y'.repeat(31)}"""".md`, `${'y'.repeat(30)}""""z.md`, 100, 100, 82, 'near'],
+  ];
+  for (const [repeated, other, r, p, stated, scan] of cases) {
+    assert.deepEqual([bytes(repeated), bytes(other)], [r, p], 'the serialized rows, escaping counted');
+    const floor = Math.floor((half - p) / r) + 2;
+    assert.equal(floor, stated, `${r}-byte repeats, ${p}-byte row: the floor the docs state`);
+    const full = Math.floor(PLANS_MAX_BYTES / r);
     const befores = scan === 'all' ? Array.from({ length: full + 1 }, (_, at) => at) : [-2, -1, 0, 1, 2].map((step) => full - floor + step);
-    const counts = befores.map((before) => dropsAfter(name, before, floor));
-    assert.equal(Math.min(...counts), floor, `${Buffer.byteLength(name)}-byte names, ${row}-byte rows`);
+    const counts = befores.map((before) => dropsAfter(repeated, other, before, floor));
+    assert.equal(Math.min(...counts), floor, `${r}-byte repeats, ${p}-byte row: the writer drops it first at the floor`);
   }
 });
 

@@ -189,8 +189,9 @@ test('a brief names the plan only at a bound: a name joined to it by `+`, `.`, `
     const texts = [`Resume v2${joint}${plan} now`, `Resume ${plan}${joint}v2 now`, `Resume ${joint}${plan}${joint}`];
     assert.deepEqual(texts.map(names), [false, false, false], `${joint}: a joined name is another plan`);
   }
-  const bounds = ['/', ' ', '\t', '\n', "'", '"', '`', '(', ')', '[', ']', '{', '}', '<', '>', '“', '”'];
-  const texts = [...bounds.map((edge) => `x${edge}${plan}${edge}x`), plan, `Resume ${plan}.`, `Resume ${plan}. Then S2.`];
+  const bounds = ['/', ' ', '\t', '\n', "'", '"', '`', '(', ')', '[', ']', '{', '}', '<', '>', '“', '”', '*'];
+  const texts = [...bounds.map((edge) => `x${edge}${plan}${edge}x`), plan, `Resume ${plan}.`, `Resume ${plan}. Then S2.`,
+    `Resume **${plan}**.`, `Resume *${plan}*, then S2`];
   assert.deepEqual(texts.map(names), texts.map(() => true), 'each bound, the text`s ends, and a sentence`s end name the plan');
 });
 

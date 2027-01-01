@@ -772,7 +772,8 @@ facts measured in the page: horizontal overflow, text cut off by its box, and co
   edit is passed over for the next such comment, and with none left a new captures comment is posted, which later
   steps edit, so a refused edit never blocks the captures. Settling the comment once a visual pass has its result, and
   an ingest's rewrite, take every such comment whose heading names the head, in order, and edit the first the forge
-  lets the session edit.
+  lets the session edit; settling passes over one that already says the passes reviewed the head, so a member's it
+  cannot edit never leaves the session's own stale.
   It uploads only images this capture wrote and listed, checked by hash and PNG signature, and each hash
   once. The visibility is read at upload time, so a repository made public later stops uploading by itself, and the
   review summary shows the mode and the visibility. Without gh-image the images stay local and the review goes on.

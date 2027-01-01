@@ -94,8 +94,8 @@ export async function captureAndAttach(s) {
 // capture's reason, such as a preview still deploying, asked to wait and run the review again, which no longer holds, so
 // the comment is edited to say the passes reviewed the head without the capture. The comments are aidrian's own that
 // show this head, tried in order (visual.mjs editFirst), so one posted beside a member's the session could not edit is
-// settled even when that member's shows the same head; when one already says so they are left alone, and a failed edit
-// is tried again by the next step.
+// settled even when that member's shows the same head or already says so; those that already say so are left alone,
+// and a failed edit is tried again by the next step.
 export function settleCaptures(s) {
   const { project, forge, repo, n, head, comments, state, onPr } = s;
   if (!onPr || state.visual?.head !== head || !visualReviewed(state)) return;
@@ -105,9 +105,12 @@ export function settleCaptures(s) {
   const manifest = s.manifest ?? readManifest(project, n, head);
   if (!manifest || manifest.head !== head) return;
   const body = capturesBody(manifest, state.captures ?? {}, { mode: state.visual.mode, visibility: state.visual.visibility ?? null, error: state.visual.error ?? null, reviewed: true });
-  if (shown.some((comment) => comment.body === body)) return;
+  // Only a comment not yet settled is tried: one that already says so, such as a member's the session cannot edit,
+  // never stands in for the session's own.
+  const stale = shown.filter((comment) => comment.body !== body);
+  if (!stale.length) return;
   try {
-    const edited = editFirst(forge, repo, shown, body);
+    const edited = editFirst(forge, repo, stale, body);
     if (edited) edited.body = body;
   } catch {}
 }

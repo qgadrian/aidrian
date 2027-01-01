@@ -1018,6 +1018,28 @@ test('settling the capture passes over a member`s comment of the same head the s
   assert.match(own.body, /the visual passes reviewed this head without the capture\./u, 'the comment it could edit is settled');
 });
 
+test('settling the capture still settles the session`s own comment when a member`s it cannot edit already says so', async (t) => {
+  const r = capturesRepo(t);
+  r.comments.push(planted(91, 'amy', 'MEMBER', '1234567'));
+  const edit = r.forge.editComment;
+  r.forge.editComment = (...args) => {
+    if (args[1] === 91) throw new Error('gh: HTTP 403 Resource not accessible by integration');
+    return edit(...args);
+  };
+  const first = await r.step({ exec: clean });
+  const [own] = marked(r).filter((c) => c.id !== 91);
+  const stale = own.body;
+  recordPass(r.project, { pr: 7, repo: 'o/r', pass: first.dispatch[0].pass, head: first.head, reviewer: 'designer', findingsText: '[]', verdictsText: JSON.stringify([{ flow: 'look', invariant: 'matches-design', verdict: 'holds', evidence: 'src/ui/a.js:1' }]) });
+  await r.step({ exec: clean });
+  const settled = own.body;
+  assert.notEqual(settled, stale);
+  // A teammate's session settled its own comment of this head first, and the session's went back to the stale body.
+  r.comments.find((c) => c.id === 91).body = settled;
+  own.body = stale;
+  await r.step({ exec: clean });
+  assert.equal(own.body, settled, 'a settled comment the session cannot edit does not leave its own stale');
+});
+
 test('the capture step edits the session`s own captures comment in any letter case, and with no login only a member`s', async (t) => {
   const own = capturesRepo(t);
   own.forge.viewer = () => 'session-bot';

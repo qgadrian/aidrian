@@ -990,7 +990,8 @@ export const checksProblem = (policy, working, where, unread = null) => checksPr
 // and is no declaration, so the sentence names the file to repair instead. Each reads as the same refusal: nothing
 // stands in for a forge check.
 export function noRequiredChecks(github, where = null, unread = null) {
-  const on = where ? ` on ${where}` : '';
+  // `where` names the branch, whose name is the repository's text: escaped as the strict read's sentence is.
+  const on = where ? ` on ${onOneLine(where)}` : '';
   if (github.checks === NO_CHECKS && unread) {
     return `auto-merge is off because the default branch's config does not pass a strict read (${unread}), so its github.checks "none"${on} is no declaration this plugin reads and the Human merges; repair that file first`;
   }
@@ -1004,20 +1005,34 @@ export function noRequiredChecks(github, where = null, unread = null) {
 // `aidrian pr checks` holds a github.checks "none" declaration to (pr-checks.mjs forgeConfirmer), or null. It reads only
 // the texts those reads kept, so it asks the forge nothing: a pointer that does not parse or names no config.json, and a
 // config that does not parse or has any error, each fail, where the lenient read fell back to a default. `prefix` is
-// the project's folder from the top of the repository, as those reads took it.
+// the project's folder from the top of the repository, as those reads took it, so the sentence names each file by its
+// path from there, the file to repair in a repository of several projects. The sentence carries the branch's own text,
+// such as a JSON parser's quote of the pointer, and a hook writes it to a terminal, so it is escaped (onOneLine).
 export function strictReadProblem({ main, texts = [] }, prefix = '') {
+  const inside = prefix ?? '';
   const kept = new Map(texts.filter((each) => each.branch === main).map(({ file, text }) => [file, text]));
+  const unread = new Set();
   const read = (name) => {
-    const file = `${prefix ?? ''}${name}`;
-    if (!kept.has(file)) throw new Error(`${file} on ${main} was not read`);
+    const file = `${inside}${name}`;
+    if (!kept.has(file)) {
+      unread.add(file);
+      throw new Error(`${file} on ${main} was not read`);
+    }
     return kept.get(file);
   };
   try {
-    const file = strictConfigPathIn(read);
-    strictConfigFromText(read(file), file, () => true);
+    let file;
+    try {
+      file = strictConfigPathIn(read);
+    } catch (error) {
+      // strictConfigPathIn names the pointer as the project sees it; a read this made already names the whole path.
+      if (unread.size) throw error;
+      throw new Error(`${inside}${error?.message ?? error}`);
+    }
+    strictConfigFromText(read(file), `${inside}${file}`, () => true);
     return null;
   } catch (error) {
-    return String(error?.message ?? error).split('\n')[0];
+    return onOneLine(String(error?.message ?? error).split('\n')[0]);
   }
 }
 

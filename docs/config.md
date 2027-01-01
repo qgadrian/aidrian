@@ -353,7 +353,9 @@ repository waiting to be configured.
   no forge checks, rather than as a list nobody filled in; the refusal is the same either way. A default branch whose
   `"none"` came through a fallback, such as a folder pointer that does not parse, is refused in the same place, but its
   sentence names the strict read that failed, as [`aidrian pr checks`](#no-forge-checks) refuses that branch, so the
-  operator repairs the file rather than adding checks. The session reports the
+  operator repairs the file rather than adding checks. It names that file by its path from the top of the repository,
+  such as `packages/api/.aidrian.json` for a project in that folder, with each control character of the branch's text
+  escaped, as the gate's plain answer escapes one. The session reports the
   reviewed head and the Human merges. A team that wants auto-merge adds checks on the forge, names them in
   `github.requiredChecks`, and sets `github.checks` back to `"expected"`, or leaves it out.
 - No flow reads the verdict as proof. A judge's `land`, a sign-off, a pull request body line, and a reply each name the

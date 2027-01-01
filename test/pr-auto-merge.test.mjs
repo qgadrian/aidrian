@@ -9,7 +9,7 @@ import test from 'node:test';
 
 import { commands } from '../plugins/aidrian/lib/pr.mjs';
 import { computeVerdict } from '../plugins/aidrian/lib/pr-checks.mjs';
-import { branchPolicies, closingProblems, headPolicyProblem, keepBranchWhy, movedPointer, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
+import { branchPolicies, closingProblems, headPolicyProblem, keepBranchWhy, movedPointer, noRequiredChecks, pathsProblem, reviewProblem, runAutoMerge, runAutoMergeCommand, strictReadProblem } from '../plugins/aidrian/lib/pr-auto-merge.mjs';
 import { mergeConsent } from '../plugins/aidrian/lib/merge-consent.mjs';
 import { markOnce } from '../plugins/aidrian/lib/closing-words.mjs';
 import { configFromText, loadConfig } from '../plugins/aidrian/lib/config.mjs';
@@ -1705,6 +1705,25 @@ test('checks: a default branch whose "none" comes through a broken folder pointe
   assert.deepEqual([result.code, json(result).reason, json(result).effective, userCalls(result.calls)], [1, 'checks', false, []]);
   assert.doesNotMatch(json(result).why, /declares no forge checks/u);
   assert.match(json(result).why, /^auto-merge is off because the default branch's config does not pass a strict read \(\.aidrian\.json: invalid JSON \(.*\)\), so its github\.checks "none" on acme\/notes main is no declaration this plugin reads and the Human merges; repair that file first$/u);
+});
+
+test('checks: the strict read names the file to repair by its path from the top of the repository, and escapes the branch text it quotes', () => {
+  const none = JSON.stringify({ version: 1, github: { checks: 'none' } });
+  const at = (texts, prefix) => strictReadProblem({ main: 'main', texts: Object.entries(texts).map(([file, text]) => ({ branch: 'main', file, text })) }, prefix);
+  // A nested project's broken pointer and broken config each name their own file, not the project's name for it.
+  assert.match(at({ 'packages/api/.aidrian.json': '{ not json', 'packages/api/.aidrian/config.json': none }, 'packages/api/'), /^packages\/api\/\.aidrian\.json: invalid JSON \(/u);
+  assert.match(at({ 'packages/api/.aidrian.json': '{"dir":"cfg"}', 'packages/api/cfg/config.json': null }, 'packages/api/'), /^packages\/api\/\.aidrian\.json: it names cfg, which holds no config\.json$/u);
+  assert.match(at({ 'packages/api/.aidrian.json': null, 'packages/api/.aidrian/config.json': '{ not json' }, 'packages/api/'), /^packages\/api\/\.aidrian\/config\.json: invalid JSON \(/u);
+  assert.equal(at({ '.aidrian.json': null }, ''), '.aidrian/config.json on main was not read');
+  assert.equal(at({ 'packages/api/.aidrian.json': null, 'packages/api/.aidrian/config.json': none }, 'packages/api/'), null);
+  // The parser quotes the pointer's own bytes, control characters included, and a hook writes the sentence to stderr.
+  const quoted = at({ '.aidrian.json': '\u001b[31m', '.aidrian/config.json': none }, '');
+  assert.doesNotMatch(quoted, /\p{Cc}/u, quoted);
+  assert.match(quoted, /\\u001b\[31m/u, quoted);
+  const where = noRequiredChecks({ checks: 'none', requiredChecks: [] }, 'acme/notes ma\u001b]0;x\u0007in', quoted);
+  assert.doesNotMatch(where, /\p{Cc}/u, where);
+  assert.match(where, /"none" on acme\/notes ma\\u001b\]0;x\\u0007in is no declaration/u, where);
+  assert.match(noRequiredChecks({ checks: 'expected', requiredChecks: [] }, 'acme/notes \u001bmain'), /^the default branch names no required checks \(github\.requiredChecks on acme\/notes \\u001bmain\)/u);
 });
 
 test('checks: a working copy whose github.checks is not the default branch`s is off, since aidrian pr checks reads the working copy', (t) => {

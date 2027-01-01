@@ -748,6 +748,11 @@ test('for a session no Human attends, the merge guard refuses a repository that 
   const why = merge(r, MERGE, { trail: broken }) ?? '';
   assert.match(why, /auto-merge is off because the default branch's config does not pass a strict read \(\.aidrian\.json: invalid JSON \(.*\)\), so its github\.checks "none" is no declaration this plugin reads and the Human merges; repair that file first/u, why);
   assert.doesNotMatch(why, /declares no forge checks/u, why);
+  // The parser quotes the pointer's own bytes, and the guard's denial goes to stderr: they come through escaped.
+  const quoting = trailOf(none, { checks: { head: HEAD, rows: [], complete: true }, branches: { default: { name: 'main', pointer: '\u001b[31m', config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' });
+  const quoted = merge(r, MERGE, { trail: quoting }) ?? '';
+  assert.match(quoted, /does not pass a strict read \(\.aidrian\.json: invalid JSON \(Unexpected token '\\u001b'/u, quoted);
+  assert.doesNotMatch(quoted, /\u001b/u, quoted);
   // A passing check the forge reports, such as a deploy app's status, lifts nothing either.
   assert.match(merge(r, MERGE, { trail: trailOf(none, { checks: { head: HEAD, rows: [{ name: 'deploy', state: 'SUCCESS' }], complete: true }, branches: { default: { name: 'main', pointer: null, config: none, knowledge: null }, base: { name: 'release', pointer: null, config: none } }, base: 'release' }) }) ?? '', /declares no forge checks/u, 'a passing deploy status');
 });

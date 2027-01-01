@@ -369,8 +369,8 @@ export function noteDraft(store, session, seen, { now = Date.now() } = {}) {
 }
 
 // The merge hand-back watermark of `session`, in `handback-<session>.json`, as { through, at }: `through` is the time of
-// the last settled stop that judged the session's `call_actions` rows on a host that reads no transcript
-// (lib/dispatch-owed.mjs handBackActions), so no row at or before it is judged twice. It lives a day, as the rows do.
+// the newest `call_actions` row the last settled stop that judged the session's rows read, on a host that reads no
+// transcript (lib/dispatch-owed.mjs handBackActions `newest`), so no row at or before it is judged twice. It lives a day, as the rows do.
 // A note that cannot be read is null, which judges again, once, what the day still holds.
 const isHandBackNote = (value) => isObject(value) && Object.keys(value).length === 2
   && Number.isFinite(value.through) && Number.isFinite(value.at);

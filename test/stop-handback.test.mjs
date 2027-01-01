@@ -768,7 +768,9 @@ function noTranscriptProject(t, { config = {} } = {}) {
     opencode: { version: '2.7.0' }, session_id: session, cwd: dir, stop_hook_active: false, last_assistant_message: message, ...fields }) });
   const read = (session, options = {}) => {
     const found = findProject(dir);
-    return owed.handBackActions(found, loadConfig(found).config, session, options);
+    // The reader's `newest` cursor is checked through the watermark the stop writes from it, in its own case below.
+    const { actions, unread } = owed.handBackActions(found, loadConfig(found).config, session, options);
+    return { actions, unread };
   };
   const note = (session) => path.join(state, 'handoffs', '.continue', `handback-${session}.json`);
   return { dir, state, log, env, shell, gate, idle, read, note };
@@ -913,6 +915,21 @@ test('an unreadable watermark judges the day`s rows again once, and the note rou
   assert.equal(handBackThrough(store, 'ses_bad'), 0);
   assert.equal(recordHandBack(store, 'ses_bad', 'soon'), null, 'a watermark that is no time is refused');
   assert.equal(recordHandBack({ refused: true }, 'ses_bad', 1), null, 'a refused store records nothing');
+});
+
+test('the watermark is the newest row the stop read, so a row stamped before the stop but missing from its window is judged at the next settled stop', async (t) => {
+  const p = noTranscriptProject(t);
+  await p.gate('ses_race');
+  const [first] = readFileSync(p.log, 'utf8').trim().split('\n').map((line) => JSON.parse(line)).filter((row) => row.event === 'call_actions');
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  // A row another shell call appended after the stop read its window, though stamped before the stop began.
+  const between = new Date(Date.parse(first.ts) + 2).toISOString();
+  assert.match((await p.idle('ses_race')).stderr, SENT_401);
+  assert.equal(JSON.parse(readFileSync(p.note('ses_race'), 'utf8')).through, Date.parse(first.ts), 'the watermark is the row read, not the stop`s clock');
+  appendFileSync(p.log, `${JSON.stringify({ event: 'call_actions', ts: between, session_id: 'ses_race', main_thread: true,
+    actions: [{ kind: 'gate', pr: 402, path: KILL, plain: true }] })}\n`);
+  assert.match((await p.idle('ses_race')).stderr, /refused #402 at its path check/u, 'the late row is judged at the next settled stop');
+  assert.deepEqual(await p.idle('ses_race'), QUIET_STOP, 'once');
 });
 
 test('a host whose transcript the Stop hook folds reads no call_actions row, even when its fold finds no refusal', async (t) => {

@@ -417,9 +417,12 @@ send-back the transcript path would not.
 readers share, so a stop still reads the log once. It keeps rows of the stopping session's main thread, a day at most,
 later than the session's watermark, and drops a row whole when any action has a wrong shape: a route's fields become a
 command the send-back recommends, so each is held to the grammar the gate's reader gives it. The stop hands the actions
-to the check in log order. The settled stop that runs the check then writes its own time as the watermark, in the
-[continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the check answered, so a
-row is judged once whether its report handed the refusal over or the stop sent it back. The watermark retires the
+to the check in log order. The settled stop that runs the check then writes the time of the newest row it read as the
+watermark, in the [continuation object](hooks.md#the-continuation-object)'s `handback-<session>.json`, whatever the
+check answered, so a row is judged once whether its report handed the refusal over or the stop sent it back. The
+watermark is a row's time, not the stop's clock: an earlier check of the stop can read the window first, and a row
+appended after that read is stamped before the stop yet missing from the window, so it is judged at the next settled
+stop. A row stamped in the same millisecond as the newest row read, and missing from the window, is judged as read. The watermark retires the
 whole batch, whatever the check reported. Every path refusal the report left out goes back in one reason, so none of
 those is dropped. A filing route goes back only when no path refusal is missing, and then only the first, so any other
 route in the batch is dropped unreported: with three routes outstanding, the stop reports the first and retires the

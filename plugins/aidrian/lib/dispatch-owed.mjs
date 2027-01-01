@@ -351,25 +351,31 @@ const isAction = (action) => typeof action === 'object' && action !== null && !A
 // the window in log order, of the session's main thread, fresh (OWED_WINDOW_MS), later than `through`, the time the
 // session's last judging stop wrote (lib/continuation.mjs handBackThrough), and whose every action has its shape. A row
 // with one malformed action is dropped whole. Every failed read gives no actions, and `unread` names it.
-// SHORTCUT: a row stamped at the same millisecond as `through` is judged as before it. A call's post-tool hook ends
-// before the stop that follows it, and dispatch-log.mjs stamps whole milliseconds, so none is written after it in practice.
+// `newest` is the cursor a judging stop writes as the watermark: the latest time among the session's rows this read
+// took past `through`, malformed ones too, or `through` when it took none. It is tied to the rows the window held, not to
+// the stop's clock, so a row written after the window was read, though stamped before the stop, is judged next time.
+// SHORTCUT: a row stamped at the same millisecond as `newest` that the window did not hold is judged as before it.
+// dispatch-log.mjs stamps whole milliseconds, and two shell calls of one session a millisecond apart, the second landing
+// between the stop's window read and its check, is contrived.
 export function handBackActions(project, config, session, { now = Date.now(), tail = TAIL_BYTES, window, through = 0 } = {}) {
   try {
-    if (!logging(config)) return { actions: [], unread: 'telemetry' };
-    if (typeof session !== 'string' || session === '') return { actions: [], unread: null };
+    if (!logging(config)) return { actions: [], unread: 'telemetry', newest: through };
+    if (typeof session !== 'string' || session === '') return { actions: [], unread: null, newest: through };
     const { rows, unread } = window ?? logWindow(project, config, { tail });
-    if (rows === null) return { actions: [], unread };
+    if (rows === null) return { actions: [], unread, newest: through };
     const actions = [];
+    let newest = through;
     for (const row of rows) {
       if (!mainRowOf(row, 'call_actions', session)) continue;
       const at = Date.parse(row.ts);
       if (!fresh(at, now, OWED_WINDOW_MS) || !(at > through)) continue;
+      newest = Math.max(newest, at);
       if (!Array.isArray(row.actions) || row.actions.length === 0 || !row.actions.every(isAction)) continue;
       for (const action of row.actions) actions.push(action);
     }
-    return { actions, unread: null };
+    return { actions, unread: null, newest };
   } catch (error) {
-    return { actions: [], unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw' };
+    return { actions: [], unread: error?.code === 'ENOTREG' ? 'not-a-file' : 'threw', newest: through };
   }
 }
 

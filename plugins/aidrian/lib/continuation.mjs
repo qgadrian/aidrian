@@ -185,8 +185,8 @@ export function recordDraftObligation(store, session, evidence, { now = Date.now
 export const draftObligationsHeld = (store, session, { now = Date.now(), open } = {}) =>
   seenIn('draft', store, session, now).filter(stillOpen(open)).length;
 
-// The merge hand-back watermark of `session` on a host that reads no transcript: the time of the last settled stop that
-// judged its `call_actions` rows (lib/dispatch-owed.mjs handBackActions), 0 when the note is missing or cannot be read,
+// The merge hand-back watermark of `session` on a host that reads no transcript: the time of the newest `call_actions`
+// row the last settled stop that judged its rows read (lib/dispatch-owed.mjs handBackActions `newest`), 0 when the note is missing or cannot be read,
 // which judges the day's rows again, once. It holds no obligation, so it reads none of the rules above.
 export const handBackThrough = (store, session, { now = Date.now() } = {}) =>
   NOTES.handback.read(store, session, { now })?.through ?? 0;

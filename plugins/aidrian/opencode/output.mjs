@@ -56,10 +56,14 @@ export const CODEMODE_UNREAD_REFUSAL = 'Blocked: aidrian cannot read the tools O
 // A question OpenCode cancelled because nothing attends the run. OpenCode 2.6.7 offers the question tool whoever is
 // there, and its unattended runner cancels each question with a message of its own, which ends "Continue without an
 // answer; make reasonable assumptions and state them", so a step that must ask is handed a licence to proceed instead
-// of being held. CANCELLED_QUESTION is the part of that message the bridge matches, and UNANSWERED_QUESTION is what it
+// of being held. CANCELLED_QUESTION is that message whole, as 2.6.7 and 2.7.0 write it, and the bridge replaces it only
+// when the call's error is exactly that: a guard's refusal of a question reaches this callback as the same tool's error,
+// and the question guard's scope refusal quotes the question, which may itself quote these words, so a part of the
+// message would turn a refusal the model must act on into one that says nobody attends. UNANSWERED_QUESTION is what it
 // says in its place, on that call alone: the fact, and what an absent decision is not. A refusal would break the
 // session, so this is a message, never a block (docs/providers/opencode.md#limits).
-export const CANCELLED_QUESTION = /cannot ask the user questions/;
+export const CANCELLED_QUESTION = 'This non-interactive run cannot ask the user questions, so the question was cancelled. '
+  + 'Continue without an answer; make reasonable assumptions and state them.';
 export const UNANSWERED_QUESTION = 'This OpenCode run has nobody attending, so the question reached no one and the Human decided nothing. An unanswered question is not an answer: it is neither approval nor agreement nor a default, and a step that must ask is not satisfied by assuming. Where this question was a decision gate, stop here and report what stayed undecided, the options weighed and what each costs, and the one question the Human answers next. Go on only where the choice is reversible and nothing else waits on it, and then name the assumption in the report as the session\'s own, unconfirmed by the Human.';
 
 // Replaces the error of the errored `AskUserQuestion` call OpenCode cancelled for want of anyone to ask, so the model
@@ -71,7 +75,7 @@ export const UNANSWERED_QUESTION = 'This OpenCode run has nobody attending, so t
 export function sayUnanswered(event, name) {
   if (name !== 'AskUserQuestion' || event?.status !== 'error') return false;
   const message = event.error?.message;
-  if (typeof message !== 'string' || !CANCELLED_QUESTION.test(message)) return false;
+  if (message !== CANCELLED_QUESTION) return false;
   event.error = { message: UNANSWERED_QUESTION };
   return true;
 }

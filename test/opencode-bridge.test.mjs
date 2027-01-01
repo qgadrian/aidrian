@@ -2733,7 +2733,7 @@ const CANCELLED_TEXT = 'This non-interactive run cannot ask the user questions, 
 const questionEvent = (fields = {}) => ({ tool: 'question', sessionID: 'ses_root', id: 'call_q', input: { questions: [] }, status: 'error', error: { message: CANCELLED_TEXT }, ...fields });
 
 test('a question OpenCode cancelled for want of anyone to ask ends with what nothing decided means, never with its licence to assume', async () => {
-  assert.match(CANCELLED_TEXT, CANCELLED_QUESTION, 'the phrase the bridge matches is the one this version writes');
+  assert.equal(CANCELLED_TEXT, CANCELLED_QUESTION, 'the message the bridge matches is the one this version writes, whole');
   assert.doesNotMatch(UNANSWERED_QUESTION, /make reasonable assumptions|Continue without an answer/, 'the replacement never tells the model to proceed without an answer');
   const { fire, calls } = await bridge();
   const event = questionEvent();
@@ -2807,6 +2807,39 @@ test('a refused question call is reported as refused, not as unanswered; the con
   const cancelled = questionEvent(call(control));
   await after(cancelled);
   assert.deepEqual(cancelled.error, { message: UNANSWERED_QUESTION });
+});
+
+// The question guard's scope refusal quotes the question it refused, so a question about OpenCode's own cancellation
+// carries the host's words into the refusal. Only the host's whole message is a cancellation: this refusal, which the
+// model must act on by asking again, reaches it as the guard wrote it.
+test('a scope refusal that quotes OpenCode`s cancellation words stays the guard`s refusal, never the unanswered words', async () => {
+  const project = path.join(ROOT, 'ask-scope-project');
+  mkdirSync(path.join(project, '.aidrian'), { recursive: true });
+  writeFileSync(path.join(project, '.aidrian/config.json'), '{ "version": 1 }\n');
+  const input = { questions: [{ question: 'Fix "cannot ask the user questions" in this pull request too?', header: 'Scope',
+    options: [{ label: 'Yes (Recommended)', description: 'Fold it in.' }, { label: 'No', description: 'A follow-up.' }] }] };
+  const judged = await hookCall(path.join(PLUGIN, 'scripts/hook-ask.mjs'), { cwd: project, env: { ...process.env, CLAUDECODE: '1' },
+    input: JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'AskUserQuestion', cwd: project, tool_input: input }) });
+  assert.equal(judged.status, 2);
+  const reason = judged.stderr.trim();
+  assert.match(reason, /^Blocked: this is /u, 'the scope rule refused it');
+  assert.ok(reason.includes('cannot ask the user questions'), 'the refusal quotes the host`s words');
+
+  const context = fakeContext();
+  const spawn = fakeSpawn((child, call) => answers(child, path.basename(call.args[0]) === 'hook-ask.mjs' ? { status: 2, stderr: `${reason}\n` } : { status: 0 }));
+  await setup(context, { guards: SESSION_GUARDS, spawn: spawn.spawn, env: ENV, node: process.execPath });
+  const call = { tool: 'question', sessionID: 'ses_root', id: 'call_scope', input: structuredClone(input) };
+  await assert.rejects(context.hooks['execute.before'](call), { message: reason });
+  const refused = questionEvent({ ...call, error: { message: reason } });
+  const copy = structuredClone(refused);
+  await context.hooks['execute.after'](refused);
+  assert.deepEqual(refused, copy, 'the scope refusal reaches the model as the guard wrote it');
+  // The host's message with anything around it is no cancellation either; the message alone is.
+  for (const message of [`Error: ${CANCELLED_TEXT}`, `${CANCELLED_TEXT} `, CANCELLED_TEXT.slice(0, -1)]) {
+    const other = questionEvent({ error: { message } });
+    await context.hooks['execute.after'](other);
+    assert.deepEqual(other.error, { message }, JSON.stringify(message));
+  }
 });
 
 test('a PreToolUse context is kept for its call and ends its completed result; an errored call`s result is left as it was, and the kept context is gone', async () => {

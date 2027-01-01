@@ -96,7 +96,8 @@ Two choices, in this order:
    `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark; the **GitHub** checks that
    decide the same two on a direct call; the first rule of the **tracker** check, which whatever `tracker.enabled` says
    lets no session merge or mark a pull request ready through a tracker's own tool; and the **question guard**, which
-   refuses a question to the Human that says "you" or "I" where it should name both sides. It adds nothing to what a
+   refuses a question to the Human that says "you" or "I" where it should name both sides, and one about doing more
+   in this pull request or branch whose own option recommends yes. It adds nothing to what a
    subagent's report is checked for: the child-Stop checks above are already running.
    Three more wait on a key this project may not set, so name the key beside each rather than the check: the per-agent
    **agent gate** on `agents` in config.json or the local file; the **write rules**' refusal of an edit to a tracked

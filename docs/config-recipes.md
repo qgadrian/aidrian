@@ -336,7 +336,8 @@ What a default install there does not run, on any recipe below:
   `merge-review`, `ready-hold` and `ready-checks`, which hold a merge and a ready mark.
 - The **write rules**, the refusal of an edit to a tracked file in the main checkout among them.
 - The **GitHub** and **tracker** checks of a direct call.
-- The **question guard**, which refuses a question to the Human that says "you" or "I" where it should name both sides.
+- The **question guard**, which refuses a question to the Human that says "you" or "I" where it should name both sides,
+  and one about doing more in this pull request or branch whose own option recommends yes.
 - The whole **agent gate** hook: the per-agent tool gates, the config guard that stops a subagent writing
   `.aidrian/config.json` or this machine's switches, and the handoff, project-run, confine and attempt-clone guards.
 

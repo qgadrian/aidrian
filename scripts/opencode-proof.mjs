@@ -14,9 +14,11 @@ const knowledge = process.argv.includes('--knowledge');
 const startContext = process.argv.includes('--start-context');
 import { mergeGuards } from './opencode-merge-probes.mjs';
 const guards = process.argv.includes('--guards');
-// `--ask` runs the question guard on two `question` calls; with `--capture` it writes them as the `ask` pair.
-const ask = process.argv.includes('--ask');
-const capturing = process.argv.includes('--capture');
+// `--ask` runs the question guard on two `question` calls; with `--capture` it writes them as the `ask` pair. Both are
+// read only when this file is the command that ran: the probes that import it take `--capture` as their own flag.
+const entry = process.argv[1] === fileURLToPath(import.meta.url);
+const ask = entry && process.argv.includes('--ask');
+const capturing = entry && process.argv.includes('--capture');
 if ([knowledge, startContext, guards, ask].filter(Boolean).length > 1) throw new Error('Choose one probe mode');
 if (capturing && !ask) throw new Error('--capture writes the pair of --ask alone');
 import { capturePair } from './opencode-proof-stage.mjs';

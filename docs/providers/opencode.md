@@ -3441,7 +3441,7 @@ the script never runs, the last column names the input OpenCode does not supply,
 | `hook-write.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | The [live probe](#live-file-tool-probe) covers terms refusals and controls for `write`, `edit` and `patch` in roots, direct and resumed children, and grandchildren. |
 | `hook-mcp-github.mjs` | `PreToolUse` on `execute.before` (2 matchers) | opt-in | none | live on OpenCode 2.6.6 | `node scripts/opencode-github-proof.mjs` verified pending-review refusals and permitted comments for direct `github` and `plugin_github` calls, including [child sessions](#child-guard-probes). |
 | `hook-tracker-pre.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.6.6 | CI replays the direct workspace refusal and control through the tracker hook and checks child identity. |
-| `hook-ask.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | Routed by the `ask` row of `SESSION_GUARDS`. `node scripts/opencode-proof.mjs --ask` verified a `question` call that says "you" refused, and the same question naming the Human let through, which OpenCode then cancelled, as a run nobody attends does, and the bridge reported as [unanswered](#unattended-questions). The host's question input has the fields the rule reads under the same names, so the adapter maps the tool's name alone. |
+| `hook-ask.mjs` | `PreToolUse` on `execute.before` | opt-in | none | live on OpenCode 2.7.0 | Routed by the `ask` row of `SESSION_GUARDS`. `node scripts/opencode-proof.mjs --ask` verified a `question` call that says "you" refused, and the same question naming the Human let through, which OpenCode then cancelled, as a run nobody attends does, and the bridge reported as [unanswered](#unattended-questions). The rule also refuses a question about doing more in this pull request or branch whose own option recommends yes (`ask-scope`); a bridge case covers that refusal, and no live run has exercised it. The host's question input has the fields the rule reads under the same names, so the adapter maps the tool's name alone. |
 | `hook-agent-pre.mjs` | `PreToolUse` on `execute.before` | no | native model choices | - | Not routed: no guard row admits it, because exported agents and [coordinated sessions](#coordinated-sessions-and-personal-settings) use native model choices independently of this hook. |
 | `hook-markdown-wrap.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-markdown-proof.mjs` verified both writes and one [scripted follow-up edit](#hook-context-in-a-tool-result) on a local Git installation. |
 | `hook-agent-post.mjs` | `PostToolUse` on `execute.after` | yes | — | live on OpenCode 2.6.6 | `node scripts/opencode-role-proof.mjs` verified the root, resumed and nested dispatch records. |
@@ -4887,11 +4887,13 @@ the Human answers next (`UNANSWERED_QUESTION` in `plugins/aidrian/opencode/outpu
 A hook never breaks a session, so this is a message and never a refusal, and nothing else about the call changes.
 OpenCode reads an error with a string `message` and no `error` of its own as the tool error of that message,
 the shape the cancellation itself has, so the replacement imports none of OpenCode's classes.
-It needs the `execute.after` hook, which the installed routes register. A reworded OpenCode message that no
-longer says `cannot ask the user questions` would leave the original in place, so `test/opencode-bridge.test.mjs`
-pins this version's text. `node scripts/opencode-proof.mjs --ask` produced the replacement live on OpenCode 2.7.0, on
-a question that passed the question guard. A question that guard refused never ran, so OpenCode cancelled nothing and
-the model reads the guard's refusal as it was written, never these words (`test/opencode-bridge.test.mjs`).
+It needs the `execute.after` hook, which the installed routes register. The bridge matches that message whole
+(`CANCELLED_QUESTION`), never a part of it: a reworded OpenCode message would leave the original in place, so
+`test/opencode-bridge.test.mjs` pins this version's text. `node scripts/opencode-proof.mjs --ask` produced the
+replacement live on OpenCode 2.7.0, on a question that passed the question guard. A question that guard refused never
+ran, so OpenCode cancelled nothing, and its refusal reaches `execute.after` as the call's error. The model reads it as
+the guard wrote it, never these words, whichever rule refused: the scope refusal quotes the question, which may itself
+quote the host's words, and it stays a refusal all the same (`test/opencode-bridge.test.mjs`).
 
 **An answered question carries no answerer.** The `question` tool asks through a session form, and
 [any client with the server's password may reply to it](https://github.com/anomalyco/opencode/blob/v2.6.7/packages/core/src/tool/plugin/question.ts)

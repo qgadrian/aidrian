@@ -59,6 +59,17 @@ test('probe setup isolates the checkout and pending review from inherited Git pa
   assert.equal(JSON.parse(readFileSync(path.join(state, record), 'utf8')).pending[0].kind, 'request');
 });
 
+// The GitHub, child-idle and child-delivery probes import this probe and take `--capture` as their own flag, so a flag
+// this probe reads for itself must not stop their import.
+test('a probe that imports the live proof under its own --capture flag loads it, whatever else its arguments name', () => {
+  const probe = new URL('../scripts/opencode-proof.mjs', import.meta.url);
+  // One Node process: only a real process has the importer's own arguments on process.argv.
+  const out = execFileSync(process.execPath, ['--input-type=module', '--eval',
+    `const { ASK_CALLS } = await import(${JSON.stringify(probe.href)}); console.log(ASK_CALLS.length);`,
+    '--', '--capture', '--ask', '--child'], { encoding: 'utf8' });
+  assert.equal(out.trim(), '2');
+});
+
 test('the macOS probe detects ACL entries even when extended attributes hide the plus sign', () => {
   const inspect = (marker, entries = '') => macAcl('/parent', (command, args) => {
     assert.equal(command, '/bin/ls');

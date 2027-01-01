@@ -193,6 +193,16 @@ test('a tracked or broken local file wins over solo', (t) => {
     const project = repo(t, options).project();
     assert.deepEqual(onOff(switches(project, fakeForge())), ALL_OFF, name);
   }
+  // An inherited GIT_LITERAL_PATHSPECS would read the `:(icase)` magic as name text, and git would say it tracks nothing.
+  const tracked = repo(t, { local: {}, tracked: true });
+  const inherited = process.env.GIT_LITERAL_PATHSPECS;
+  process.env.GIT_LITERAL_PATHSPECS = '1';
+  try {
+    assert.deepEqual(onOff(switches(tracked.project(), fakeForge())), ALL_OFF, 'a tracked file under an inherited GIT_LITERAL_PATHSPECS');
+  } finally {
+    if (inherited === undefined) delete process.env.GIT_LITERAL_PATHSPECS;
+    else process.env.GIT_LITERAL_PATHSPECS = inherited;
+  }
 });
 
 test('an unknown key in the local file is ignored, so the switches it leaves unset follow solo as if it were not there', (t) => {

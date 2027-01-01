@@ -17,7 +17,7 @@ import { parseArgs } from 'node:util';
 import { CONFIG_ERROR, commandConfig, loadConfig } from './config.mjs';
 import { forgeFor } from './forges/index.mjs';
 import { isWithin } from './fs.mjs';
-import { checkoutRoots, cloneGitProblem, hardenedArgs, isIgnored } from './git.mjs';
+import { checkoutRoots, cloneGitProblem, hardenedArgs, isIgnored, withoutPathspecSettings } from './git.mjs';
 import { noteWorktree, openStore } from './handoff-markers.mjs';
 import { hooksPathProblem } from './hooks-path.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
@@ -504,7 +504,8 @@ function treeState(dir, folders) {
 function filesIn(dir, folders) {
   const glob = (folder) => `:(exclude,glob)**/${folder.replace(/[*?[\\]/gu, '\\$&')}/**`;
   const untracked = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=no']);
-  const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)]);
+  // With no inherited pathspec setting, which would read the exclude magic as name text and list the folders' files.
+  const ignored = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignored=traditional', '--', '.', ...folders.map(glob)], { env: withoutPathspecSettings() });
   const staged = git(dir, ['ls-files', '--stage', '-z']);
   if (untracked.status !== 0 || ignored.status !== 0 || staged.status !== 0) return null;
   return new Map([...records(untracked.stdout), ...records(ignored.stdout), ...gitlinks(dir, staged.stdout)]);

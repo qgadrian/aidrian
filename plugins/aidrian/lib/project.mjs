@@ -13,7 +13,7 @@ import { anchorReaders, RECORDED_SWITCHES } from './attempt-clone.mjs';
 import { loadConfig, pluginRepository } from './config.mjs';
 import { localForgeTokenKeychain, splitUnknownKeys } from './config-local.mjs';
 import { foldPath, insidePath, isDirectory, isFile, isObject, isWithin, joinedInside, knownFields, quoteName, readJson } from './fs.mjs';
-import { checkoutRoots, mainRoot, readOriginUrl, readPrefix, readRemoteUrls, repositoryCheckouts, runGit } from './git.mjs';
+import { checkoutRoots, mainRoot, readOriginUrl, readPrefix, readRemoteUrls, repositoryCheckouts, runGit, withoutPathspecSettings } from './git.mjs';
 import { sessionIdentity } from './hosts/index.mjs';
 import { stateRoot } from './state-root.mjs';
 import { readUnattendedMark } from './unattended-mark.mjs';
@@ -345,9 +345,6 @@ export function configFiles(project) {
   return [...new Set(project.checkouts.flatMap((base) => names.map((name) => path.join(base, name))))];
 }
 
-// The git settings that change how every pathspec of a call reads.
-const PATHSPEC_ENV = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS'];
-
 // The mode of the entry `commit` holds at exactly `name`, from the project root: '' when it holds none, and null when
 // there is no such commit here. The name is a literal path, never pathspec magic such as a leading colon, and only an
 // entry at that very path counts. The `:(literal)` magic rather than git's --literal-pathspecs keeps the question one
@@ -355,8 +352,7 @@ const PATHSPEC_ENV = ['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB
 // read that magic as file name text and list nothing, so the read runs without them. Throws as committedConfigFile does.
 function committedMode(project, commit, name, git) {
   const options = git() ?? {};
-  const env = Object.fromEntries(Object.entries(options.env ?? process.env).filter(([key]) => !PATHSPEC_ENV.includes(key)));
-  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, { ...options, env });
+  const listed = runGit(['ls-tree', '-z', commit, '--', `:(literal)${name}`], project.root, { ...options, env: withoutPathspecSettings(options.env) });
   if (listed.status === 128) return null;
   if (listed.status !== 0) throw new Error(`git ls-tree ${commit} -- ${name} failed`);
   const entry = listed.stdout.split('\0').find((line) => line.includes('\t') && line.slice(line.indexOf('\t') + 1) === name);
@@ -561,7 +557,7 @@ function readLocal(checkouts, { errors, warnings }, unreadable, read) {
   } else unreadable.push(holder === checkouts[0] ? LOCAL : path.join(holder, LOCAL));
   const mainFile = holder === main ? own : mainLocal(main, errors, warnings);
   let asked = null;
-  const tracked = () => (asked ??= runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, typeof read === 'function' ? read() : undefined)).status;
+  const tracked = () => (asked ??= localTracked(main, typeof read === 'function' ? read() : undefined)).status;
   const switches = machineSwitches(mainFile, tracked, errors);
   const feedbackAuto = mainFeedbackAuto(mainFile?.raw, tracked, errors);
   const forgeTokenKeychain = mainKeychain(mainFile, tracked, errors);
@@ -715,7 +711,13 @@ function mainFeedbackAuto(raw, tracked, errors) {
 export function mayFollowTeamDefault(project, options) {
   if (typeof project.recordedFollow === 'boolean') return project.recordedFollow;
   const main = project.checkouts.at(-1);
-  return runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, options).status === 1;
+  return localTracked(main, options).status === 1;
+}
+
+// git's answer to whether the checkout `main` tracks a local file under any case: 0 when it does, 1 when it does not.
+// Run without an inherited pathspec setting, which would read the `:(icase)` magic as file name text. `options` are runGit's.
+function localTracked(main, options) {
+  return runGit(['ls-files', '--error-unmatch', '--', `:(icase)${LOCAL}`], main, { ...options, env: withoutPathspecSettings(options?.env) });
 }
 
 // The machine settings of the local file's `github` group, the only keys it takes: { autoMerge, unattendedWaiver, problems }.

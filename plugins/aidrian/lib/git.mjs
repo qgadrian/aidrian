@@ -322,6 +322,13 @@ export const LOCATION_VARS = Object.freeze([
 // `env` (this process's by default) without LOCATION_VARS, a copy.
 export const withoutLocation = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !LOCATION_VARS.includes(name)));
 
+// The settings that change how every pathspec of a git call reads: under GIT_LITERAL_PATHSPECS a `:(literal)` or
+// `:(glob)` prefix is file name text, and the call lists nothing.
+const PATHSPEC_VARS = Object.freeze(['GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS']);
+
+// `env` (this process's by default) without PATHSPEC_VARS, a copy: for a call whose pathspecs spell their own magic.
+export const withoutPathspecSettings = (env = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !PATHSPEC_VARS.includes(name)));
+
 // Drops LOCATION_VARS for the rest of a command, so each of its git calls reads and writes only the repository at its
 // own folder, whatever the caller's environment points git at: from this process's own environment, in place, which
 // every call that names no environment takes, and from `env`, whose copy without them it returns. `aidrian project`

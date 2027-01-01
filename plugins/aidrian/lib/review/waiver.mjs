@@ -57,7 +57,7 @@ import { hostOf, mergeHint, pullUrl } from '../remotes.mjs';
 import { forgeRepo, repoName } from '../review-gate.mjs';
 import { localRefSolo, viewSolo } from '../solo.mjs';
 import { bodyAcceptedHeld, isFindingId, LATE_ACCEPTED, noHigher, severityOf, stepAcceptedHeld } from './findings.mjs';
-import { boundedReads, holdToBase } from './in-force.mjs';
+import { boundedReads, holdToBase, OutOfTime } from './in-force.mjs';
 import { JUDGE_AGENT, NO_JUDGE } from './publish.mjs';
 import { baseMovedProblem, botProblem, flowsFloor, readHumanSignoffs, recordedFlows, signoffProblems, unsignedFlows } from './merge-trust.mjs';
 import { postContext, readReading } from './dispatch.mjs';
@@ -327,9 +327,6 @@ export function runAt({ project, config, run, mark = null }) {
 // merge time (takeWaivedMerge): its `waived` rows.
 const takenMerges = (found) => new Set(found.rows.filter((row) => row?.event === 'waived' && Number.isInteger(row.pr)).map((row) => row.pr));
 
-// Thrown when a count runs out of the hook's time.
-class OutOfTime extends Error {}
-
 // How many pull requests the project run `run` merged, other than `pr`, on a judge's verdict: those the merge guard took
 // from the budget at merge time (takenMerges), and its ledger's merged results whose review record, read in `project`,
 // holds a `waive` that stands for the head its outcome names, the head that merged (waiverFor); or null when the run's
@@ -419,14 +416,32 @@ export function waiverFor(state, head, kind) {
 // The forge methods the waiver calls, each under the one `deadline` (a Date.now() value): a call gets the time left, at
 // most its own cap, is stopped with SIGKILL at it, and none begins at or after the deadline. `make(options)` builds the
 // forge facade for one call's options, forgeFor's at the project root unless a test passes its own.
+// The facade's [RAN_OUT] says whether one of its calls threw OutOfTime: a reader that wraps the error in its own, as the
+// policy reads do (pr-auto-merge.mjs branchText), keeps no class, and this still tells the deadline from a failure.
+export const RAN_OUT = Symbol('ran out of time');
+
 export function budgetedForge(make, deadline, now = Date.now) {
+  let ranOut = false;
+  const outOfTime = (message, cause) => {
+    ranOut = true;
+    return new OutOfTime(message, cause === undefined ? undefined : { cause });
+  };
   const call = (name, cap) => (...args) => {
     // Whole milliseconds: execFileSync refuses a fractional timeout, and `startedAt` (performance.timeOrigin) is one.
     const left = Math.floor(deadline - now());
-    if (left <= 0) throw new Error(`no time left in the hook to read ${name}`);
-    return make({ timeoutMs: Math.min(cap, left), killSignal: 'SIGKILL' })[name](...args);
+    if (left <= 0) throw outOfTime(`no time left in the hook to read ${name}`);
+    try {
+      return make({ timeoutMs: Math.min(cap, left), killSignal: 'SIGKILL' })[name](...args);
+    } catch (error) {
+      // A read that failed once the deadline had passed was stopped at it: the same text, as a deadline's throw.
+      if (deadline - now() <= 0) throw outOfTime(error?.message ?? String(error), error);
+      throw error;
+    }
   };
   return {
+    get [RAN_OUT]() {
+      return ranOut;
+    },
     change: call('change', VIEW_TIMEOUT_MS), repository: call('repository', READ_TIMEOUT_MS), contents: call('contents', READ_TIMEOUT_MS),
     // The head's compare with its base, and its git tree, which the policy-file lift reads (pr-auto-merge.mjs
     // headPolicyProblem).
@@ -480,7 +495,9 @@ export function waiverGate({ project, forge, repo, host, base, prefix, localSolo
   return { on: effective, reason, refusing, why };
 }
 
+// The denial's note when the gate threw: out of the hook's time (OutOfTime), or any other failure of the check.
 const UNREAD_NOTE = ', and the team\'s github.unattendedWaiver could not be read in time';
+const FAILED_NOTE = ', and the check of the team\'s github.unattendedWaiver failed';
 
 // The key of a review trail kept in the merge guard's `memo`, so merge trust reads it only when the waiver did not.
 export const trailKey = (repo, host, pr, prefix) => `${String(repo).toLowerCase()}|${String(host).toLowerCase()}|${pr}|${prefix}`;
@@ -500,16 +517,18 @@ export const trailKey = (repo, host, pr, prefix) => `${String(repo).toLowerCase(
 // pointer to another folder reads them over REST too) and the review bot's verdict, and, when it lists a rename, the
 // rename's old path (wholeTrail). With the gate on, a verdict stands
 // only when capProblem passes and the bot passed exactly the head (merge-trust.mjs botProblem).
-// Any throw, from a read or the clock, is the `unread` denial: the hook's own catch would let the merge run.
+// Any throw, from a read or the clock, is a denial: the hook's own catch would let the merge run. A deadline's throw,
+// told by its class (OutOfTime), never its text, says the read ran out of time; any other says the check failed.
 export function guardWaiver(args) {
+  const spent = {};
   try {
-    return readWaiver(args);
-  } catch {
-    return { allow: false, note: UNREAD_NOTE, route: '' };
+    return readWaiver(args, spent);
+  } catch (error) {
+    return { allow: false, note: error instanceof OutOfTime || spent.reads?.[RAN_OUT] ? UNREAD_NOTE : FAILED_NOTE, route: '' };
   }
 }
 
-function readWaiver({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false, shared = null }) {
+function readWaiver({ project, state, pr, head, named = false, repo = null, view = null, forge = null, startedAt, now = Date.now, memo = null, destination = null, unattended = false, shared = null }, spent = {}) {
   const none = { allow: false, note: '', route: '' };
   const local = project.localUnattendedWaiver;
   if ((local !== 'on' && local !== 'unset') || !state?.outcome || owed(state).length) return none;
@@ -534,15 +553,19 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
     if (!localSolo) return none;
   }
   const unread = local === 'on' ? { ...none, note: UNREAD_NOTE } : none;
+  // A read that threw: out of time only for a deadline's throw (OutOfTime), else the check failed.
+  const failed = local === 'on' ? { ...none, note: FAILED_NOTE } : none;
+  const lost = (error) => (error instanceof OutOfTime || spent.reads?.[RAN_OUT] ? unread : failed);
   // The one start check, before the first forge read: every one follows it.
   if (!startOpen(shared, startedAt, now)) return unread;
   const reads = budgetedForge(forge ?? ((options) => forgeFor(project.root, options)), deadline, now);
+  spent.reads = reads;
   let seen = view?.baseRefName && view?.url ? view : (shared?.view ?? null);
   if (!seen) {
     try {
       seen = reads.change(String(pr), VIEW_FIELDS, { repo: destination ? `${destination.host}/${destination.repo}` : repo });
-    } catch {
-      return unread;
+    } catch (error) {
+      return lost(error);
     }
   }
   const base = typeof seen?.baseRefName === 'string' && seen.baseRefName !== '' ? seen.baseRefName : null;
@@ -550,14 +573,14 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   // The host as gh takes it from the URL (remotes.mjs pullUrl), which every later read names.
   const host = at?.host ?? (typeof seen?.url === 'string' ? hostOf(seen.url) : null);
   const home = typeof seen?.url === 'string' ? repoName(seen.url) : null;
-  if (!base || !host || !home) return unread;
+  if (!base || !host || !home) return failed;
   // The pull request gh found must be the one the merge names, on its host, in its repository, by its number.
   if (destination && (!at || at.host !== destination.host || `${at.owner}/${at.name}`.toLowerCase() !== destination.repo || at.number !== destination.number)) {
     return { ...none, route: ` A judge's verdict cannot stand for this head: gh found ${seen.url}, not the pull request the merge names, https://${destination.host}/${destination.repo}/pull/${destination.number}.` };
   }
   const rest = Math.floor(deadline - now());
   const prefix = rest > 0 ? knownPrefix(project.root, { timeout: Math.min(READ_TIMEOUT_MS, rest) }) : null;
-  if (prefix === null) return unread;
+  if (prefix === null) return rest > 0 ? failed : unread;
   // One read gives both branches' policy files and the review bot's verdict: the review trail, which merge trust reads
   // too (merge-review.mjs unattendedProblem takes it from `memo`). Only a pointer to another folder reads the policies
   // over REST as well.
@@ -565,16 +588,16 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   let policies;
   try {
     trail = shared?.trail?.key === trailKey(home, host, pr, prefix) ? shared.trail.value : reads.reviewTrail(home, pr, { host, paths: trailPaths(prefix) });
-  } catch {
-    return unread;
+  } catch (error) {
+    return lost(error);
   }
   // The policy is the base's on the trail, the read merge trust judges: a view's base a retarget has since moved is not.
   const moved = baseMovedProblem(trail, base);
   if (moved) return { ...none, route: ` A judge's verdict cannot stand for this head: ${moved}.` };
   try {
     policies = trailPolicies(trail, { repo: home, base }, prefix) ?? branchPolicies(reads, { repo: home, host, base }, prefix);
-  } catch {
-    return unread;
+  } catch (error) {
+    return lost(error);
   }
   if (memo) memo.trail = { key: trailKey(home, host, pr, prefix), value: trail };
   const gate = waiverGate({ project, forge: reads, repo: home, host, base, prefix, localSolo, memo, policies });
@@ -634,7 +657,7 @@ function readWaiver({ project, state, pr, head, named = false, repo = null, view
   }
   return {
     ...none,
-    route: ` Or, under the unattended waiver this repository allows (github.unattendedWaiver), a run with no Human present reads \`waiver\` in the JSON of \`aidrian pr review ${pr} --repo ${home}\`, and only when it says a judge may rule runs the one judge its \`dispatch\` names, as the pr-review-loop skill's references/review-plan.md § At the cap says, then records that judge's verdict with \`aidrian pr extend ${pr} --verdict land|stop --reason "<evidence>" --head ${head} --judge <agent id> --repo ${home}\`, and on \`land\` merges naming that head.`,
+    route: ` Or, under the unattended waiver this repository allows (github.unattendedWaiver), a run with no Human present reads \`waiver\` in the JSON of \`aidrian pr review ${pr} --repo ${home}\`, and only when it says a judge may rule runs the one judge its \`dispatch\` names, as the pr-review-loop skill's references/review-plan.md § At the cap: a judge's waiver says, then records that judge's verdict with \`aidrian pr extend ${pr} --verdict land|stop --reason "<evidence>" --head ${head} --judge <agent id> --repo ${home}\`, and on \`land\` merges naming that head.`,
   };
 }
 

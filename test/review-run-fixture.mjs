@@ -49,12 +49,14 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
   git('add', '-A');
   git('commit', '-q', '-m', 'change');
   const comments = [];
+  const forged = {};
   // A private repository, and a pull request from inside the team: the summary comment carries the whole record
   // (lib/review/publish.mjs postedCopy). A test of another reading sets its own.
   const forge = {
     visibility: () => 'PRIVATE',
     pull: () => ({ author_association: 'MEMBER', base: { repo: { fork: false } } }),
-    change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', url: 'https://github.com/o/r/pull/7', isCrossRepository: false }),
+    // The forge's base commit: main's tip unless a case sets `forged.oid`, which may be any value the forge returns.
+    change: () => ({ number: 7, headRefOid: git('rev-parse', 'HEAD'), baseRefName: 'main', baseRefOid: 'oid' in forged ? forged.oid : git('rev-parse', 'main'), url: 'https://github.com/o/r/pull/7', isCrossRepository: false }),
     repo: () => 'o/r',
     conversationComments: () => comments,
     reviews: () => [],
@@ -81,7 +83,7 @@ export function repo(t, { baseConfig = { version: 1 }, change, headConfig, baseF
       console.log = log;
     }
   };
-  return { dir, git, write, forge, comments, project, step, cli, commit: (msg = 'next') => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD')) };
+  return { dir, git, write, forge, forged, comments, project, step, cli, commit: (msg = 'next') => (git('add', '-A'), git('commit', '-q', '-m', msg), git('rev-parse', 'HEAD')) };
 }
 
 export const clean = async () => ({ status: 'done', findings: [], verdicts: [], dropped: [] });

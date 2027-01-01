@@ -1379,10 +1379,13 @@ at once as `incomplete`; the cap (`round_limit`) and a usage-limit notice (`bloc
 bot's stage, after the earlier stages, as before. An answer for a commit other than the one under review counts for
 nothing. A flow's required checks are read for that commit too.
 
-**Merge from the base branch.** A head is a clean merge from the base branch when all four hold: it is a two-parent
+**Merge from the base branch.** A head is a clean merge from the base branch when all five hold: it is a two-parent
 merge commit; its first parent is the head of the last `received` outcome; its other parent is an ancestor of the
-base branch tip; and git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the
-merge commit's tree exactly. A clean merge dispatches no reviewer and opens no round, unless the record holds an
+base branch tip; that parent is also an ancestor of the forge's base commit of the pull request, its `baseRefOid`; and
+git's own merge of the two parents (`git merge-tree --write-tree`) has no conflict and gives the merge commit's tree
+exactly. The local base tip can hold a commit a force push took off the base branch, and the forge's commit is the one
+the pull request merges into. A forge that reports no base commit, one that is no commit id, or one this checkout has
+not fetched carries nothing: the merge is reviewed whole, and the plan's reasons name which of the three it was. A clean merge dispatches no reviewer and opens no round, unless the record holds an
 overrule or a judge's acceptance ([A ruling on a later head](#a-ruling-on-a-later-head)), or a pass holds a finding that
 blocks once the body is read again. That is a `fix_now` finding the body no longer names, which a residual line accepted
 ([Findings one by one](#findings-one-by-one)), or one a write after the outcome opened without judging it again:
@@ -1407,7 +1410,8 @@ merge head keep that scope, through the `remerge` entry of the record.
 
 **Catch-up at the round cap.** A head at the round cap catches up with the base branch when all of these hold.
 Every commit on its first-parent chain back to the last round's head is a two-parent merge.
-Each merge's other parent is an ancestor of the base branch tip.
+Each merge's other parent is an ancestor of the base branch tip, and of the forge's base commit of the pull request,
+its `baseRefOid`; a forge base commit that is missing, malformed, or not fetched here is no catch-up.
 And the pull request's own diff, from its merge base with the base branch tip, is the same at both heads.
 That diff keeps git's three lines of context around each change, so one edit moved to another occurrence of a line reads differently.
 The `index` lines with their blob ids, and each hunk header, whole, do not count in it.
@@ -1427,8 +1431,13 @@ Neither the carry, the catch-up, nor the resolution-only round applies when the 
 and the merge's base parent to the base branch's current tip, changes how the project is reviewed: a rule that lands on
 the base after the merged commit counts too, on every later step for the merge head. That covers the config's `review`
 group (a flow, a rule, a reviewer, the plan command), a file the plan command, a visual hook, or a reviewer command
-names, or a flow's invariants doc or a doc an invariant cites. The reviewed head was never judged against those rules, so the merge head is reviewed as before, and
-the plan's reasons name what changed. A change elsewhere in the config, outside `review`, does not count.
+names, or a flow's invariants doc or a doc an invariant cites. It also covers what a reviewer is given to read besides
+the diff: the text of the review gate's checklist, `github.reviewGate.checklist`, while the gate is on, and of
+`review.visual.checklist`, its path before any `#`, each at the base tip; and the `github.reviewGate` settings
+themselves, the gate turned on or off or its checklist moved. Each is read from the committed config at both ends,
+never passed in, and a config at either end that does not parse counts as a change. The reviewed head was never judged
+against those rules, so the merge head is reviewed as before, and the plan's reasons name what changed. A change
+elsewhere in the config, outside `review` and `github.reviewGate`, does not count.
 
 An octopus merge, the merge of a side branch, a merge with no `received` review before it, and every head that is not a
 merge plan the whole change, from the merge base. So does a merge git cannot read this way, such as under a git older
@@ -1462,7 +1471,10 @@ holding a merge git cannot read this way, such as an octopus merge, reviews the 
 instead; so does every pass when the step reviews the whole change for the merge, and every pass when the base branch,
 from the earlier head's merge base to its tip, changes how the project is reviewed, as above: the earlier head was
 reviewed without that rule, so its result is no ground to narrow the review, and no pass reuses its earlier result
-there, even one whose files the range does not touch. The round count still reads the
+there, even one whose files the range does not touch. Nor does a delta narrow past a base tip the forge does not hold:
+the merges it leaves out are those the local base tip reaches, so when that tip is not an ancestor of the forge's base
+commit of the pull request, as after a force push to the base, or the forge reports no readable base commit, every pass
+reviews the pull request's whole change, and the plan's reasons say why. The round count still reads the
 range's whole change, as a push's: a merge that brings code opens a round, one that brings only prose keeps it.
 The limit: the plan reads the merge-base diff, so a file whose conflict a merge resolved exactly to the base's text is
 missing from it. A delta pass still reads that resolution, but in a split review the file gets no slice, and its path

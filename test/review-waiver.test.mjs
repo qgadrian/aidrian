@@ -613,7 +613,7 @@ test('a head the last review step did not cover is never waived: after received,
   }
 });
 
-test('a clock that crosses the deadline, or a read that throws outside the forge, is a denial, never a throw', (t) => {
+test('a clock that crosses the deadline, or a read that throws outside the forge, is a denial, never a throw; only the deadline reads as out of time', (t) => {
   const r = repo(t, { local: ON });
   r.record(5, (state) => (roundLimit(state), waiver(state)));
   const project = r.project();
@@ -624,7 +624,8 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   const out = guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: advancing });
   assert.deepEqual([out.allow, out.note, out.route], [false, ', and the team\'s github.unattendedWaiver could not be read in time', '']);
   // A clock that fails on its third reading, the time left after the view, where no forge call's catch is: the throw is
-  // the unread denial, not the hook's catch, which would let the merge run.
+  // a denial, not the hook's catch, which would let the merge run. It is no deadline, so the note says the check failed.
+  const FAILED = ', and the check of the team\'s github.unattendedWaiver failed';
   let reads = 0;
   let failsAt = 3;
   const failing = () => {
@@ -632,7 +633,18 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
     if (reads === failsAt) throw new RangeError('the clock passed the deadline');
     return 0;
   };
-  assert.deepEqual(guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: failing }), { allow: false, note: ', and the team\'s github.unattendedWaiver could not be read in time', route: '' });
+  assert.deepEqual(guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: failing }), { allow: false, note: FAILED, route: '' });
+  // A throw before any read, from a forge the gate cannot even build: a denial with no word of time.
+  const broken = () => {
+    throw new Error('no time left in the hook, says a forge that merely failed');
+  };
+  const early = guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: broken, startedAt: 0, now: () => 0 });
+  assert.deepEqual([early.allow, early.note, early.route], [false, FAILED, ''], 'a message that reads like a deadline is not one: the class decides');
+  // The hold's own deadline, from the git reads it bounds (in-force.mjs boundedReads), keeps the note of time.
+  let holdTick = 0;
+  const holdClock = () => (holdTick += 100_000) - 100_000;
+  const held = guardWaiver({ project, state, pr: 5, head: HEAD, named: true, forge: teamForge(), startedAt: 0, now: holdClock });
+  assert.deepEqual([held.allow, held.note], [false, ', and the team\'s github.unattendedWaiver could not be read in time']);
   // Through the guard: a denial reason, and the merge does not run. The hold reads the clock once a git read, first.
   let holdReads = 0;
   baseProblem(project, { repo: 'origin', git: () => ((holdReads += 1), {}) });
@@ -640,7 +652,8 @@ test('a clock that crosses the deadline, or a read that throws outside the forge
   reads = 0;
   failsAt = holdReads + 3;
   const reason = merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { startedAt: 0, now: failing });
-  assert.match(reason ?? '', /is `round_limit`.*could not be read in time/su);
+  assert.match(reason ?? '', /is `round_limit`.*the check of the team's github\.unattendedWaiver failed/su);
+  assert.doesNotMatch(reason, /in time/u);
 });
 
 test('a verdict counts only for a merge that names its head', (t) => {
@@ -658,7 +671,7 @@ test('a verdict counts only for a merge that names its head', (t) => {
 test('without a verdict that stands for this head and kind, the denial is today\'s, plus the route under both switches', (t) => {
   const r = repo(t, { local: ON });
   const command = `gh pr merge 5 --match-head-commit ${HEAD}`;
-  const route = /for the Human to run\. Or, under the unattended waiver this repository allows \(github\.unattendedWaiver\), a run with no Human present reads `waiver` in the JSON of `aidrian pr review 5 --repo acme\/notes`, and only when it says a judge may rule runs the one judge its `dispatch` names, as the pr-review-loop skill's references\/review-plan\.md § At the cap says, then records that judge's verdict with `aidrian pr extend 5 --verdict land\|stop --reason "<evidence>" --head abcdef1234567890abcdef1234567890abcdef12 --judge <agent id> --repo acme\/notes`, and on `land` merges naming that head\.$/u;
+  const route = /for the Human to run\. Or, under the unattended waiver this repository allows \(github\.unattendedWaiver\), a run with no Human present reads `waiver` in the JSON of `aidrian pr review 5 --repo acme\/notes`, and only when it says a judge may rule runs the one judge its `dispatch` names, as the pr-review-loop skill's references\/review-plan\.md § At the cap: a judge's waiver says, then records that judge's verdict with `aidrian pr extend 5 --verdict land\|stop --reason "<evidence>" --head abcdef1234567890abcdef1234567890abcdef12 --judge <agent id> --repo acme\/notes`, and on `land` merges naming that head\.$/u;
   for (const [name, edit] of [
     ['no entry', (state) => roundLimit(state)],
     ['an entry for another head', (state) => (roundLimit(state), waiver(state, { head: NEXT }))],
@@ -721,10 +734,11 @@ test('the team refuses on the default or the base branch: today\'s denial, and n
   assert.doesNotMatch(merge(r, `gh pr merge 5 --match-head-commit ${HEAD}`, { forge: refused }) ?? '', /aidrian pr waive|recorded verdict/u, 'the base read over REST refuses too');
 });
 
-test('a team it cannot read keeps the denial, and says so', (t) => {
+test('a team it cannot read keeps the denial, and says the check failed, with no word of time', (t) => {
   const r = repo(t, { local: ON });
   r.record(5, (state) => (roundLimit(state), waiver(state)));
-  const unread = /is `round_limit`: stopped at its round limit, and not running, and the team's github\.unattendedWaiver could not be read in time\. Only the Human/u;
+  // No read here ran out of the hook's time: each failed, so the note names the check, not the clock.
+  const unread = /is `round_limit`: stopped at its round limit, and not running, and the check of the team's github\.unattendedWaiver failed\. Only the Human/u;
   const command = `gh pr merge 5 --match-head-commit ${HEAD}`;
   const failing = Object.assign(() => ({ change: () => ({ number: 5, headRefOid: HEAD, baseRefName: 'main', url: URL }), reviewTrail: () => { throw new Error('gh: HTTP 502'); }, repository: () => assert.fail('no read after a failure'), contents: () => assert.fail('no read after a failure') }), {});
   assert.match(merge(r, command, { forge: failing }) ?? '', unread, 'a failed read');
